@@ -1293,6 +1293,8 @@ namespace g3
             }
         }
 
+        // Note: on the radix path (m >= RadixThreshold) this returns sc.IdxA directly;
+        // callers must copy or finish reading it before the next call on the same LeafScratch.
         [MethodImpl(JitHints.Optimize)]
         internal static int[] InsertionOrderSlice(DelaunayMesh2.CutItem[] items, int lo, int m, LeafScratch sc)
         {

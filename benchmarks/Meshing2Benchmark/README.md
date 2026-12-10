@@ -179,7 +179,7 @@ Phase breakdown at 1,000,000 points (`--dc-phases --sizes 1000000 --kinds unifor
 
 ### M1 Option C: output-identical 1T overhead recovery (`N >= 16,384`), 2026-12-10
 
-Bit-identical to Option C above on all non-fallback runs (`seam_fb == 0`, `degen_fb == 0`: `Vertices`, `InputToVertex`, `Triangles` slot order, and `Neighbours` slot order match `origin/master` `d75c9a69` bit-for-bit): (1) leaf-ordered spatial `Pts[]` and spatial `V[]` kept through `MergeTree` and `Publish` (with `Rep[]` global input-index tie-breaks), (2) packed `CutItem` sequential `PartitionAlternatingCutsPacked`, (3) pre-sliced `flatV`/`flatH` with per-worker reused `LeafScratch` eliminating `FlatAsm`'s 48 MB copy, and (4) lazy `mark`/`startAt` on the prebuilt root kernel. Allocation columns below report process-wide allocations across all threads (`GC.GetTotalAllocatedBytes(true)`).
+Bit-identical to Option C above including forced seam fallbacks (`Vertices`, `InputToVertex`, `Triangles` slot order, and `Neighbours` slot order match `origin/master` `d75c9a69` bit-for-bit): (1) leaf-ordered spatial `Pts[]` and spatial `V[]` kept through `MergeTree` and `Publish` (with `Rep[]` global input-index tie-breaks), (2) packed `CutItem` sequential `PartitionAlternatingCutsPacked`, (3) pre-sliced `flatV`/`flatH` with per-worker reused `LeafScratch` eliminating `FlatAsm`'s 48 MB copy, and (4) lazy `mark`/`startAt` on the prebuilt root kernel. Allocation columns below report process-wide allocations across all threads (`GC.GetTotalAllocatedBytes(true)`).
 
 Phase breakdown at 1,000,000 points on the VM (2 cores, `.NET 10.0.15` x64 Linux; `perf --dc-phases --sizes 1000000 --kinds uniform,clustered,grid,utm --threads 1,2 --repeats 3`, `seam_fb = 0` on all rows):
 

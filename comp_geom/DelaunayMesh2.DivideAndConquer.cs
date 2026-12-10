@@ -139,6 +139,7 @@ namespace g3
             public readonly int Infinite;
             public readonly CutNode[] Cuts;
             public readonly LeafSpan[] Leaves;
+            public CutItem[] Items;
 
             public FlatLeafAssembly(Vector2d[] pts, int[] input, int[] vertex, int[] rep,
                 int[] v, int[] h, int totalSlots, int infinite, CutNode[] cuts, LeafSpan[] leaves)
@@ -477,7 +478,7 @@ namespace g3
                 for (int b = 0; b < leafCount; ++b) BuildOne(b, sc);
             }
 
-            return new FlatLeafAssembly(flatPts, flatInput, flatVertex, flatRep, flatV, flatH, totalSlots, globalInf, cuts, spans);
+            return new FlatLeafAssembly(flatPts, flatInput, flatVertex, flatRep, flatV, flatH, totalSlots, globalInf, cuts, spans) { Items = items };
         }
 
         /// <summary>
@@ -517,7 +518,7 @@ namespace g3
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var cut = assembly.Cuts[cutBase + p];
-                    next[p] = MergePair(assembly.Pts, assembly.Input, assembly.Vertex, assembly.Rep,
+                    next[p] = MergePair(assembly.Pts, assembly.Items, assembly.Input, assembly.Vertex, assembly.Rep,
                         cut, prevLevel[2 * p], prevLevel[2 * p + 1],
                         assembly.V, assembly.H, assembly.Infinite, seamLimitOverride,
                         cancellationToken, out bool seamFb, out bool degenFb);
@@ -584,7 +585,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static SubtreeNode BuildSubtreeSerial(Vector2d[] flatPts, int[] flatInput, int[] flatVertex, int[] flatRep,
+        static SubtreeNode BuildSubtreeSerial(CutItem[] items, Vector2d[] flatPts, int[] flatInput, int[] flatVertex, int[] flatRep,
             int lo, int hi, int[] flatV, int[] flatH, int globalInf, CancellationToken cancellationToken)
         {
             int m = hi - lo;
@@ -592,6 +593,7 @@ namespace g3
             var subItems = new CutItem[m];
             for (int i = 0; i < m; ++i) {
                 int pos = lo + i;
+                if (items != null) { subItems[i] = items[pos]; continue; }
                 var pt = flatPts[pos];
                 subItems[i] = new CutItem(pt.x, pt.y, flatInput[pos]);
             }
@@ -944,7 +946,7 @@ namespace g3
         /// invariant fails.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        static SubtreeNode MergePair(Vector2d[] pts, int[] flatInput, int[] flatVertex, int[] flatRep,
+        static SubtreeNode MergePair(Vector2d[] pts, CutItem[] items, int[] flatInput, int[] flatVertex, int[] flatRep,
             CutNode cut, SubtreeNode left, SubtreeNode right,
             int[] flatV, int[] flatH, int inf, int seamLimitOverride, CancellationToken cancellationToken,
             out bool hitSeamFallback, out bool hitDegenerateFallback)
@@ -973,7 +975,7 @@ namespace g3
 
             if (cut.HasCrossCutDuplicate) {
                 hitDegenerateFallback = true;
-                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             long seamLimit = seamLimitOverride > 0 ? seamLimitOverride : SeamWorkLimit(cut.Hi - cut.Lo);
@@ -1023,7 +1025,7 @@ namespace g3
                 int gRStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
                 if (gRStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 int lStartIdx = p <= 1 ? 0 : (LessCut(pts, flatRep, L[0], L[p - 1], cut.AxisX) ? p - 1 : 0);
@@ -1036,7 +1038,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curLBot = L[lBotIdx];
                     if (p >= 2) {
@@ -1066,7 +1068,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curLTop = L[lTopIdx];
                     if (p >= 2) {
@@ -1104,7 +1106,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1118,7 +1120,7 @@ namespace g3
                     while (g != gRTop) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1139,7 +1141,7 @@ namespace g3
                 int gLStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
                 if (gLStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 int rStartIdx = q <= 1 ? 0 : (LessCut(pts, flatRep, R[0], R[q - 1], cut.AxisX) ? 0 : q - 1);
@@ -1150,7 +1152,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curRBot = R[rBotIdx];
                     int oL = ExactPredicates.Orient2d(pts[lBot], pts[curRBot], pts[lBotCw]);
@@ -1181,7 +1183,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curRTop = R[rTopIdx];
                     int oL = ExactPredicates.Orient2d(pts[curRTop], pts[lTop], pts[lTopCcw]);
@@ -1224,7 +1226,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1238,7 +1240,7 @@ namespace g3
                     while (g != gLTopPrev) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1257,12 +1259,12 @@ namespace g3
                 int gLStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
                 if (gLStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
                 int gRStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
                 if (gRStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 // Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left).
@@ -1275,7 +1277,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int oL = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]);
                     if (oL < 0) {
@@ -1304,7 +1306,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                        return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int oL = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]);
                     if (oL < 0) {
@@ -1342,7 +1344,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1356,7 +1358,7 @@ namespace g3
                     while (g != gRTop) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1374,7 +1376,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1388,7 +1390,7 @@ namespace g3
                     while (g != gLTopPrev) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1404,7 +1406,7 @@ namespace g3
             if (allLeftDeleted && allRightDeleted) {
                 Debug.Assert(false, "Dwyer zipper cannot delete all ghosts on both sides when combined input has area.");
                 hitSeamFallback = true;
-                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             // 5. Emit lower hull ghost gLow = (inf, rBot, lBot).
@@ -1427,7 +1429,7 @@ namespace g3
             while (leftHead >= 0 || rightHead >= 0) {
                 if (++work > seamLimit) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 // Prune non-Delaunay right triangles along rightHead (strict InCircle > 0).
@@ -1446,7 +1448,7 @@ namespace g3
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[r1], pts[r2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         int tw1 = flatH[rNext];
                         int n1;
@@ -1496,7 +1498,7 @@ namespace g3
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[l1], pts[l2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                            return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         int tw1 = flatH[lPrev];
                         int n1;
@@ -1533,7 +1535,7 @@ namespace g3
                 if (!leftValid && !rightValid) {
                     Debug.Assert(false, "Dwyer zipper reached unreachable state with non-empty chains and no valid candidate.");
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                    return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 bool pickLeft;
@@ -1586,7 +1588,7 @@ namespace g3
             if (curL != lTop || curR != rTop || freeSlots.Count != 1) {
                 Debug.Assert(false, "Dwyer zipper ended with mismatched tangent endpoints or spare slot count.");
                 hitSeamFallback = true;
-                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
+                return BuildSubtreeSerial(items, pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             // 7. Close upper hull ghost gHigh = (inf, lTop, rTop).

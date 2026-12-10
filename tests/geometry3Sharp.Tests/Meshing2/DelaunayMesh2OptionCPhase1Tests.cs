@@ -1050,6 +1050,57 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(res1, res4, $"{kind}-{n}-1T-eq-4T");
         }
 
+        [Theory]
+        [InlineData("uniform", 16384, 0, 3566865663904843311UL)]
+        [InlineData("grid", 16384, 0, 8278175376908940228UL)]
+        [InlineData("duplicates", 16384, 0, 6306783676270555456UL)]
+        [InlineData("two_column_strip", 2048, 512, 7632860835085017080UL)]
+        public void MasterOptionC_ForcedFallback_ExactSlotOrderHashes_MatchBitIdentically(
+            string kind, int n, int parallelMinPoints, ulong expectedHash)
+        {
+            Vector2d[] pts;
+            if (kind == "two_column_strip") {
+                int half = n / 2;
+                pts = new Vector2d[2 * half];
+                for (int i = 0; i < half; ++i) {
+                    pts[2 * i] = new Vector2d(0.0 + (i & 1) * 1e-4, i);
+                    pts[2 * i + 1] = new Vector2d(1.0 + (i & 1) * 1e-4, i + 0.37);
+                }
+            } else {
+                pts = MakeAdversarial(kind, n);
+            }
+
+            int prev = DelaunayMesh2.SeamWorkLimitOverrideForTests;
+            try {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = 8;
+
+                var opt1 = new DelaunayMesh2 { MaxThreads = 1 };
+                var opt4 = new DelaunayMesh2 { MaxThreads = 4 };
+                if (parallelMinPoints > 0) {
+                    opt1.ParallelMinPoints = parallelMinPoints;
+                    opt1.DivideAndConquer = true;
+                    opt4.ParallelMinPoints = parallelMinPoints;
+                    opt4.DivideAndConquer = true;
+                }
+
+                var res1 = opt1.Compute(pts);
+                Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+                int fb1 = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                Assert.True(fb1 > 0, $"Expected SeamWorkLimitOverrideForTests=8 to trigger fallback on {kind}-{n}, got {fb1}.");
+                Assert.Equal(Triangulation2Status.Success, res1.Status);
+                Assert.True(res1.Mesh.IsValid(out string why), why);
+                Assert.Equal(expectedHash, ExactSlotOrderHash(res1.Mesh));
+
+                var res4 = opt4.Compute(pts);
+                Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+                Assert.Equal(fb1, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(expectedHash, ExactSlotOrderHash(res4.Mesh));
+                AssertBitIdentical(res1, res4, $"{kind}-{n}-fallback-1T-eq-4T");
+            } finally {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = prev;
+            }
+        }
+
         [Fact]
         public void LeafScratch_StampWraparound_AndLazyMarkStartAt_WorkCorrectly()
         {
