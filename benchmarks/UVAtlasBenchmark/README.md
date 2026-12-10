@@ -227,3 +227,18 @@ parallel, so times are relative; the output of `spectral_ab.py`):
   definite (more null modes than the translations). There the caller keeps LSCM.
 - Time: 2.2x LSCM in all, 2.0x on the charts with at least 2000 triangles (the next-pair estimate costs about 4 more
   solves).
+
+## Chart growing with a heap (2026-12-10)
+
+`MeshChartSegmentation.Segment` adds charts one at a time and floods the whole mesh after each; the flood used a
+`SortedSet<Tuple<double, int, int>>` and is now a binary heap with the same (cost, triangle, chart) order, so the UVs and
+chart labels are unchanged bit for bit (tests `ChartSegmentationGrowTests`). Procedural proxy of a large Thingi10K case
+(8 spiral tentacles from marching cubes, 38,220 triangles, closed, one component; `Auto`, MaxAreaDistortion 0.25,
+MaxConformalDistortion 1.25; 128 charts, `DistortionLimitExceeded`; linux, net10.0, one thread):
+
+| step | before | after |
+|---|---|---|
+| chart segmentation | 14.6 s | 4.7 s |
+| cone attempt (64 cones, discarded: area distortion 0.37) | 6.7 s | 6.7 s |
+| 128 charts flattened, SLIM and Tutte fallbacks, assembly | 2.2 s | 2.2 s |
+| total | 23.6 s | 14.0 s |
