@@ -169,9 +169,11 @@ namespace geometry3Sharp.Tests
             }
             // pinned: how much L1 decides on this knot (the margin rule, the bound and the search all change it; the
             // results do not depend on it, the verify mode checks each decision). Re-pinned for #2409 open-classification
-            // lever 1 (BoundaryBound BVH in piece_cost -> gradient_bound; before: 3640 decided, 22887 saved; result unchanged).
-            Assert.Equal(3956, serial.Counts["l1_patch_decided"]);
-            Assert.Equal(23921, serial.Counts["l1_evaluations_saved"]);
+            // lever 1 (BoundaryBound BVH in piece_cost -> gradient_bound; before: 3640 decided, 22887 saved; result unchanged)
+            // and #2409 R1 (412 cut input triangles culled before merge/triangulation; before: 3956 decided, 23921 saved; result unchanged).
+            Assert.Equal(412, serial.OpenRegionCulled);
+            Assert.Equal(3854, serial.Counts["l1_patch_decided"]);
+            Assert.Equal(22227, serial.Counts["l1_evaluations_saved"]);
         }
     }
 }

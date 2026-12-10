@@ -995,6 +995,8 @@ namespace g3
             public List<long> Pairs;
             public List<Index2i> Cuts;
             public List<Index2i> ExtraPts;
+            public List<Index2i> ExtraCrossTouches;
+            public List<Index2i> ExtraPointTouches;
             public int Self;
             public int ExtraInter;
         }
@@ -1160,6 +1162,8 @@ namespace g3
                 List<long> localPairs = null;
                 List<Index2i> localCuts = null;
                 List<Index2i> localExtraPts = null;
+                List<Index2i> localExtraCrossTouches = null;
+                List<Index2i> localExtraPointTouches = null;
                 int localSelf = 0, localExtraInter = 0;
 
                 for (int i = start; i < end; ++i) {
@@ -1225,17 +1229,23 @@ namespace g3
                             localExtraInter += nCornerOnly;
                             if (isCornerOfW == false)
                                 (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(wi, v));
+                            if (crossMeshMask != null) {
+                                (localExtraCrossTouches ?? (localExtraCrossTouches = new List<Index2i>())).Add(new Index2i(wi, ma));
+                                (localExtraPointTouches ?? (localExtraPointTouches = new List<Index2i>())).Add(new Index2i(v, W.Mesh));
+                            }
                             (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pIdx, wi));
                         }
                     }
                 }
                 // Allocation-only elision: an empty chunk merges as a no-op (localSelf and localExtraInter imply Pairs or Cuts).
                 // Stryker disable once Statement
-                if (localPairs != null || localCuts != null || localExtraPts != null) {
+                if (localPairs != null || localCuts != null || localExtraPts != null || localExtraCrossTouches != null || localExtraPointTouches != null) {
                     chunkResults[c] = new WalkChunkResult {
                         Pairs = localPairs,
                         Cuts = localCuts,
                         ExtraPts = localExtraPts,
+                        ExtraCrossTouches = localExtraCrossTouches,
+                        ExtraPointTouches = localExtraPointTouches,
                         Self = localSelf,
                         ExtraInter = localExtraInter
                     };
@@ -1270,6 +1280,8 @@ namespace g3
                 List<long> localPairs = null;
                 List<Index2i> localCuts = null;
                 List<Index2i> localExtraPts = null;
+                List<Index2i> localExtraCrossTouches = null;
+                List<Index2i> localExtraPointTouches = null;
                 int localSelf = 0, localExtraInter = 0;
                 List<int> activeA = ws.ActiveA, activeB = ws.ActiveB;
                 List<LineSweepEvent> evList = ws.EvList;
@@ -1421,6 +1433,10 @@ namespace g3
                                         localExtraInter += cA;
                                         if (isCornerOfU == false)
                                             (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ui, vA));
+                                        if (crossMeshMask != null) {
+                                            (localExtraCrossTouches ?? (localExtraCrossTouches = new List<Index2i>())).Add(new Index2i(ui, ma));
+                                            (localExtraPointTouches ?? (localExtraPointTouches = new List<Index2i>())).Add(new Index2i(vA, mb));
+                                        }
                                         (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pAIdx, ui));
                                     }
                                 }
@@ -1442,6 +1458,10 @@ namespace g3
                                         localExtraInter += cB;
                                         if (isCornerOfT == false)
                                             (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ti, vB));
+                                        if (crossMeshMask != null) {
+                                            (localExtraCrossTouches ?? (localExtraCrossTouches = new List<Index2i>())).Add(new Index2i(ti, mb));
+                                            (localExtraPointTouches ?? (localExtraPointTouches = new List<Index2i>())).Add(new Index2i(vB, ma));
+                                        }
                                         (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pBIdx, ti));
                                     }
                                 }
@@ -1460,11 +1480,13 @@ namespace g3
                 }
                 // Allocation-only elision: an empty chunk merges as a no-op (localSelf implies Pairs or Cuts; localExtraInter can be non-zero alone on vertex-vertex touches).
                 // Stryker disable once Statement
-                if (localPairs != null || localCuts != null || localExtraPts != null || localExtraInter != 0) {
+                if (localPairs != null || localCuts != null || localExtraPts != null || localExtraCrossTouches != null || localExtraPointTouches != null || localExtraInter != 0) {
                     chunkResults[c] = new WalkChunkResult {
                         Pairs = localPairs,
                         Cuts = localCuts,
                         ExtraPts = localExtraPts,
+                        ExtraCrossTouches = localExtraCrossTouches,
+                        ExtraPointTouches = localExtraPointTouches,
                         Self = localSelf,
                         ExtraInter = localExtraInter
                     };
@@ -1678,6 +1700,8 @@ namespace g3
             out int selfCount,
             out bool[] extraNeeded,
             out List<Index2i> extraPoints,
+            out List<Index2i> extraCrossTouches,
+            out List<Index2i> extraPointTouches,
             out int extraIntersecting,
             out LinearCoplanarState state,
             out List<AxisAlignedBox3d> meshBoxes,
@@ -1687,6 +1711,8 @@ namespace g3
             selfCount = 0;
             extraNeeded = null;
             extraPoints = null;
+            extraCrossTouches = null;
+            extraPointTouches = null;
             extraIntersecting = 0;
             state = null;
             meshBoxes = null;
@@ -2522,6 +2548,8 @@ namespace g3
                     selfCount = 0;
                     extraNeeded = null;
                     extraPoints = null;
+                    extraCrossTouches = null;
+                    extraPointTouches = null;
                     extraIntersecting = 0;
                     state = null;
                     return false;
@@ -2531,6 +2559,7 @@ namespace g3
 
             // Execute deduplicated non-coplanar walks in parallel chunks and merge serially in ascending task order.
             var extraPts = new List<Index2i>();
+            List<Index2i> extraCross = null, extraPtTouch = null;
             int extraInter = 0;
             void merge_walk_chunks(WalkChunkResult[] chunks)
             {
@@ -2549,6 +2578,16 @@ namespace g3
                     if (cr.ExtraPts != null) {
                         for (int j = 0; j < cr.ExtraPts.Count; ++j)
                             extraPts.Add(cr.ExtraPts[j]);
+                    }
+                    if (cr.ExtraCrossTouches != null) {
+                        var dst = extraCross ?? (extraCross = new List<Index2i>());
+                        for (int j = 0; j < cr.ExtraCrossTouches.Count; ++j)
+                            dst.Add(cr.ExtraCrossTouches[j]);
+                    }
+                    if (cr.ExtraPointTouches != null) {
+                        var dst = extraPtTouch ?? (extraPtTouch = new List<Index2i>());
+                        for (int j = 0; j < cr.ExtraPointTouches.Count; ++j)
+                            dst.Add(cr.ExtraPointTouches[j]);
                     }
                     self += cr.Self;
                     extraInter += cr.ExtraInter;
@@ -2584,6 +2623,8 @@ namespace g3
             selfCount = self;
             extraNeeded = neededExtra;
             extraPoints = extraPts.Count > 0 ? extraPts : null;
+            extraCrossTouches = extraCross;
+            extraPointTouches = extraPtTouch;
             extraIntersecting = extraInter;
             return true;
         }
@@ -3425,6 +3466,24 @@ namespace g3
                     TriActivePlane = triActivePlane,
                     Planes = lookups
                 };
+            }
+            if (crossMeshMask != null) {
+                for (int apIdx = 0; apIdx < activePlanes.Length; ++apIdx) {
+                    PlaneMeshEntry[] entries = activePlanes[apIdx].Entries;
+                    ulong planeMask = 0;
+                    for (int ei = 0; ei < entries.Length; ++ei)
+                        if (entries[ei].Mesh < 64)
+                            planeMask |= 1UL << entries[ei].Mesh;
+                    if ((planeMask & (planeMask - 1)) == 0)
+                        continue;
+                    for (int ei = 0; ei < entries.Length; ++ei) {
+                        int m = entries[ei].Mesh;
+                        ulong other = planeMask & ~(1UL << m);
+                        List<int> tris = entries[ei].Tris;
+                        for (int i = 0; i < tris.Count; ++i)
+                            crossMeshMask[tris[i]] |= other;
+                    }
+                }
             }
         }
     }

@@ -147,12 +147,15 @@ namespace geometry3Sharp.Tests
             // Since #2409 open-classification lever 1 (BoundaryBound BVH), tighter gradient bounds carry more safe steps
             // on this knot (before: 14531 traced, 55589 carried, 953 cross_steps; sum 70120, l2_direct, l2_cross_fallbacks,
             // l2_exact_centroids, and the result mesh are unchanged).
-            Assert.Equal(9550, serial.Counts["l2_traced"]);
-            Assert.Equal(60570, serial.Counts["l2_carried"]);
-            Assert.Equal(4916, serial.Counts["l2_direct"]);
-            Assert.Equal(949, serial.Counts["l2_cross_steps"]);
+            // Since #2409 R1 (early open-region culling), 412 cut input triangles are culled before merge/triangulation
+            // (before: 9550 traced, 60570 carried, 4916 direct, 949 cross_steps, 2458 exact_centroids; result unchanged).
+            Assert.Equal(412, serial.OpenRegionCulled);
+            Assert.Equal(8835, serial.Counts["l2_traced"]);
+            Assert.Equal(53777, serial.Counts["l2_carried"]);
+            Assert.Equal(4258, serial.Counts["l2_direct"]);
+            Assert.Equal(774, serial.Counts["l2_cross_steps"]);
             Assert.Equal(0, serial.Counts["l2_cross_fallbacks"]);
-            Assert.Equal(2458, serial.Counts["l2_exact_centroids"]);
+            Assert.Equal(2129, serial.Counts["l2_exact_centroids"]);
         }
     }
 }

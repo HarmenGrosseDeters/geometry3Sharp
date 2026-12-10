@@ -1559,6 +1559,9 @@ namespace g3
             CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
             RefreshCounts = null;
             MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
+            crossMeshMask = null;
+            PostCulled = null;
+            PostCulledCount = 0;
         }
 
         /// <summary>
@@ -1597,6 +1600,13 @@ namespace g3
                 return;
             merge_points();
             clock.Lap("merge.points");
+            if (PostIntersectionCuller != null) {
+                PostCulled = new bool[Triangles.Count];
+                PostIntersectionCuller.PostIntersectionCullOpen();
+                clock.Lap("merge.cull_open");
+                if (cancelled())
+                    return;
+            }
             // (#1775) With RegionClipping on, endpoint_budget_lower_bound excludes ghost segments via is_ghost_segment
             // (RegionOf, flatMask and regionClipped are frozen after find_intersections), so the bound stays sound.
             if (EnableEarlyPieceBudgetCheck && MaxPieces > 0) {
@@ -1660,7 +1670,7 @@ namespace g3
             Output.Capacity = Math.Max(Output.Capacity, Output.Count + pieceCount);
             for (int ti = 0; ti < Triangles.Count; ++ti) {
                 InputTriangle t = Triangles[ti];
-                if (Culled[ti] || triangulated(t) == false)
+                if (is_culled(ti) || triangulated(t) == false)
                     continue;
                 if (pieces[ti] != null)
                     Output.AddRange(pieces[ti]);
@@ -1709,7 +1719,7 @@ namespace g3
                 if ((ti & 127) == 0 && cancelled())
                     return 0;
                 InputTriangle t = Triangles[ti];
-                if (!Culled[ti] && !t.Degenerate && triangulated(t))
+                if (!is_culled(ti) && !t.Degenerate && triangulated(t))
                     remaining -= 1L + t.Points.Count + 2L * t.Segments.Count;
             }
             if (remaining >= 0 || cancelled())
@@ -1720,7 +1730,7 @@ namespace g3
                 if ((ti & 127) == 0 && cancelled())
                     return 0;
                 InputTriangle t = Triangles[ti];
-                if (Culled[ti] || t.Degenerate || !triangulated(t))
+                if (is_culled(ti) || t.Degenerate || !triangulated(t))
                     continue;
                 lowerBound++;
                 if (t.Points.Count > 0 || t.Segments.Count > 0) {
@@ -1847,7 +1857,7 @@ namespace g3
         int predicted_pieces(int ti)
         {
             InputTriangle t = Triangles[ti];
-            if (Culled[ti] || t.Degenerate || triangulated(t) == false)
+            if (is_culled(ti) || t.Degenerate || triangulated(t) == false)
                 return 0;
             if (t.Points.Count == 0 && t.Segments.Count == 0)
                 return 1;
@@ -2626,6 +2636,23 @@ namespace g3
         // per input triangle, after Compute: culled by the early-out; and their number
         internal bool[] Culled;
         internal int CulledCount;
+        // (#2409 R1) post-intersection early region cull (keeps Culled/CulledCount dedicated to t3a_cull so safeSurfaceEdges stays active)
+        internal bool TrackCrossMeshTouch;
+        internal ExactMeshBoolean PostIntersectionCuller;
+        internal bool[] PostCulled;
+        internal int PostCulledCount;
+        ulong[] crossMeshMask;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool is_culled(int ti)
+        {
+            return Culled[ti] || (PostCulled != null && PostCulled[ti]);
+        }
+
+        internal bool TouchesMesh(int ti, int mesh)
+        {
+            return crossMeshMask == null || (uint)mesh >= 64u || (crossMeshMask[ti] & (1UL << mesh)) != 0;
+        }
         // per mesh: whether Compute triangulates its triangles and outputs their pieces (null: all meshes, the default). A mesh that
         // is not takes part in the intersections as usual (the segments and points it adds to the other meshes' triangles are
         // the same), but its own triangles are neither triangulated nor output, and not counted in PredictedPieces. The pieces
@@ -2701,10 +2728,14 @@ namespace g3
             clock.Lap("intersections.trees");
             cull(boxes, trees);
             clock.Lap("intersections.cull");
+            ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
+            crossMeshMask = crossMask;
             var pairs = new List<long>();
             int self = 0;
             bool[] extraNeeded = null;
             List<Index2i> extraPoints = null;
+            List<Index2i> extraCrossTouches = null;
+            List<Index2i> extraPointTouches = null;
             int extraIntersecting = 0;
             LinearCoplanarState linearState = null;
             List<AxisAlignedBox3d> meshBoxes = null;
@@ -2722,7 +2753,7 @@ namespace g3
                 skipLinearForPrecomputed = nonEmpty <= 1 && covered == nonEmpty;
             }
             bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections && skipLinearForPrecomputed == false
-                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
+                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraCrossTouches, out extraPointTouches, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
@@ -2858,6 +2889,32 @@ namespace g3
                     IntersectingPairs += extraIntersecting;
                 if (linearState != null)
                     run_active_coplanar_passes(linearState);
+                if (crossMask != null) {
+                    if (extraCrossTouches != null)
+                        foreach (Index2i ec in extraCrossTouches)
+                            crossMask[ec.a] |= 1UL << ec.b;
+                    var ptMask = new ulong[PointCount];
+                    for (int ti = 0; ti < Triangles.Count; ++ti) {
+                        if (triDegenerate[ti] || Culled[ti])
+                            continue;
+                        ulong bit = 1UL << triMesh[ti];
+                        Index3i c = triCorners[ti];
+                        ptMask[c.a] |= bit;
+                        ptMask[c.b] |= bit;
+                        ptMask[c.c] |= bit;
+                    }
+                    if (extraPointTouches != null)
+                        foreach (Index2i ep in extraPointTouches)
+                            ptMask[ep.a] |= 1UL << ep.b;
+                    for (int ti = 0; ti < Triangles.Count; ++ti) {
+                        if (triDegenerate[ti] || Culled[ti])
+                            continue;
+                        Index3i c = triCorners[ti];
+                        ulong shared = (ptMask[c.a] | ptMask[c.b] | ptMask[c.c]) & ~(1UL << triMesh[ti]);
+                        if (shared != 0)
+                            crossMask[ti] |= shared;
+                    }
+                }
             }
             clock.Lap("intersections.intersect");
             CandidatePairs = pairs.Count;
@@ -3950,11 +4007,29 @@ namespace g3
                 return;
             System.Threading.Interlocked.Increment(ref IntersectingPairs);
             if (c == 0) {
-                lock (T.Lock) T.AddPoint(lo);
-                lock (U.Lock) U.AddPoint(lo);
+                lock (T.Lock) {
+                    T.AddPoint(lo);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
+                }
+                lock (U.Lock) {
+                    U.AddPoint(lo);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ui] |= 1UL << T.Mesh;
+                }
             } else {
-                lock (T.Lock) { T.AddSegment(new Segment(lo, hi, 4 * ui)); T.AddPartner(ui); }
-                lock (U.Lock) { U.AddSegment(new Segment(lo, hi, 4 * ti)); U.AddPartner(ti); }
+                lock (T.Lock) {
+                    T.AddSegment(new Segment(lo, hi, 4 * ui));
+                    T.AddPartner(ui);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
+                }
+                lock (U.Lock) {
+                    U.AddSegment(new Segment(lo, hi, 4 * ti));
+                    U.AddPartner(ti);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ui] |= 1UL << T.Mesh;
+                }
             }
         }
 
@@ -4066,8 +4141,16 @@ namespace g3
                     regionClipped[RegionOf[ti]] = false;
                     regionClipped[RegionOf[ui]] = false;
                 }
-                lock (T.Lock) T.AddCoplanar(ui);
-                lock (U.Lock) U.AddCoplanar(ti);
+                lock (T.Lock) {
+                    T.AddCoplanar(ui);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
+                }
+                lock (U.Lock) {
+                    U.AddCoplanar(ti);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ui] |= 1UL << T.Mesh;
+                }
                 return;
             }
             bool any = false;
@@ -4083,8 +4166,16 @@ namespace g3
             }
             if (any) {
                 System.Threading.Interlocked.Increment(ref IntersectingPairs);
-                lock (T.Lock) T.AddCoplanar(ui);
-                lock (U.Lock) U.AddCoplanar(ti);
+                lock (T.Lock) {
+                    T.AddCoplanar(ui);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ti] |= 1UL << U.Mesh;
+                }
+                lock (U.Lock) {
+                    U.AddCoplanar(ti);
+                    if (crossMeshMask != null && T.Mesh != U.Mesh)
+                        crossMeshMask[ui] |= 1UL << T.Mesh;
+                }
             }
         }
 
@@ -4308,6 +4399,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void prepare_triangle(int ti, PrepareScratch scratch)
         {
+            if (PostCulled != null && PostCulled[ti])
+                return;
             InputTriangle t = Triangles[ti];
             // (the coplanar triangles that it meets only at shared vertices or edges are added by the pair loop, in the order the
             // loop ran, without a point or a segment: ascending before the early return, as prepare_touched makes it for the others;
@@ -4424,6 +4517,8 @@ namespace g3
         {
             output = null;
             constraints = null;
+            if (PostCulled != null && PostCulled[ti])
+                return;
             InputTriangle t = Triangles[ti];
             // (untouched triangles are output as they are, by the caller)
             if (t.Degenerate || (t.Points.Count == 0 && t.Segments.Count == 0))
