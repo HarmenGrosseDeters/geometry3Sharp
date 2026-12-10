@@ -11,6 +11,7 @@ name: Benchmark A/B
 # the job fails on a hash difference, a failed run or a regression (B more than 2 % slower with non-overlapping ranges).
 # Manual only (workflow_dispatch). The Thingi10K meshes are fetched at run time on the GitHub-hosted runner and never committed,
 # uploaded or pushed: only model ids, times and hashes appear in the job log and the job summary. No data branch is written.
+# (Option values are passed as --name=value: a value that starts with -- would otherwise be read as an option by argparse.)
 # Report and logic: tools/benchmark_ab.py (tests: tools/test_benchmark_ab.py). Pair cases (T6, thingi-pairs) are not part of it yet:
 # the models here are paired with their rotated copy by `export`, as in the runtime watch.
 on:
@@ -101,5 +102,5 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
         run: |
           python3 scripts/tools/benchmark_ab.py run --dll-a "$PWD/out_a/BooleanComparison.dll" --dll-b "$PWD/out_b/BooleanComparison.dll" \
-            --switch "$SWITCH" --args-a "$ARGS_A" --args-b "$ARGS_B" --common "$COMMON" --cases "$DIRS" --ops "$OPS" --pairs "$PAIRS" --timeout "$TIMEOUT_S" \
+            --switch="$SWITCH" --args-a="$ARGS_A" --args-b="$ARGS_B" --common="$COMMON" --cases "$DIRS" --ops "$OPS" --pairs "$PAIRS" --timeout "$TIMEOUT_S" \
             --label-a "A" --label-b "B"
