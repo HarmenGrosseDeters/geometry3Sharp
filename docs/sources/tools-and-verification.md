@@ -96,7 +96,7 @@ the request/result protocol that `BooleanComparison obb` implements; `obb-runner
 Licence check (2026-12-10, commit be1a7c31c6d344790b3112a60828877c9394377a; only the licence files and the runner tables were read): the
 repository is MIT (Solidean, 2026); no code was taken over, `obb-runner/` implements the documented layout and is Boost like the rest of this repository.
 The runners wrap other libraries under their own terms (GPL, LGPL, non-commercial, proprietary; the README lists them); we neither build nor
-redistribute them. Copying `obb-runner/` into that repository is a contribution under its MIT licence (owner decision, not taken here).
+redistribute them. Copying `obb-runner/` into that repository would be a contribution under its MIT licence; owner decision 2026-12-10: deferred until the benchmark has shown its use, and only if that project accepts heavily AI-generated code.
 No code of the runners repository was taken over. Its benchmark cases (Nefertiti, dental scans, iterated cube
 grid) are not published; `cube_grid_*` of the `sequence` class is a case of our own modelled after the
 description of the iterated cube grid.
