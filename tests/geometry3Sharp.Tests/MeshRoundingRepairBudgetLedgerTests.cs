@@ -23,11 +23,12 @@ namespace geometry3Sharp.Tests
         }
 
         // weight: ScanWeightOnThisThread (0: the default weight)
-        static Ledger Union(DMesh3[] m, long budget = 5000000, long weight = 0, bool noBatch = false, bool check = false, ExactMeshBoolean reuse = null)
+        static Ledger Union(DMesh3[] m, long budget = 5000000, long weight = 0, bool noBatch = false, bool check = false, ExactMeshBoolean reuse = null, bool legacy = false)
         {
             MeshRoundingRepair.ScanWeightOnThisThread = weight;
             MeshRoundingRepair.NoHubBatchOnThisThread = noBatch;
             MeshRoundingRepair.CheckOnThisThread = check;
+            MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
             try {
                 ExactMeshBoolean op = reuse ?? new ExactMeshBoolean(new DMesh3(m[0]), new DMesh3(m[1]), Ops.Union) { RoundingMaxPairTests = budget };
                 Assert.True(op.Compute(), op.Error);
@@ -42,6 +43,7 @@ namespace geometry3Sharp.Tests
                 MeshRoundingRepair.ScanWeightOnThisThread = 0;
                 MeshRoundingRepair.NoHubBatchOnThisThread = false;
                 MeshRoundingRepair.CheckOnThisThread = false;
+                MeshRoundingRepair.LegacyEffortOnThisThread = false;
             }
         }
 
@@ -139,7 +141,8 @@ namespace geometry3Sharp.Tests
         public void TheLedger_IsInvariant(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
+            // (the other frames only obey the law: a smaller input keeps the test under 5 s)
+            DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(s.IsExact ? 240 : 100);
             Ledger l = Union(new[] { Invariance.Transformed(m[0], s), Invariance.Transformed(m[1], s) });
             AssertTheLaw(l);
             if (s.IsExact) {
@@ -182,6 +185,45 @@ namespace geometry3Sharp.Tests
             fresh.Apply();
             Assert.Equal(fresh.ScanUnits, r.ScanUnits);
             Assert.Equal(fresh.PairTests, r.PairTests);
+        }
+
+        // the ledger with batch queries (240), index queries and two-hub fallbacks to the box tree: the fallback charges no scan units
+        [Fact]
+        public void TheLedger_OfTheShiftedCylinder_WithBatchIndexAndFallbacks_IsPinned()
+        {
+            Ledger l = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240));
+            Assert.Equal(26079, l.Exact);
+            Assert.Equal(24613, l.Neighbours);
+            Assert.Equal(41422, l.ScanUnits);
+            Assert.Equal(27657, l.Effort);
+            Assert.True(l.BatchQueries > 0 && l.IndexQueries > 0);
+            AssertTheLaw(l);
+        }
+
+        // the old effort path (the reference of the identity) charges no scan units
+        [Fact]
+        public void TheLegacyEffort_ChargesNoScanUnits()
+        {
+            Ledger l = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240), legacy: true);
+            Assert.Equal(0, l.ScanUnits);
+            Assert.Equal(l.Exact + l.Neighbours / 16, l.Effort);
+        }
+
+        // class 16: the ledger does not depend on the numbering of the input's vertices and triangles
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void TheLedger_IsTheSameForARenumberedInput(int seed)
+        {
+            foreach (DMesh3[] m in new[] { MeshRoundingRepairFanCylinderTests.FanCylZ(240), MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240) }) {
+                Ledger a = Union(m), b = Union(new[] { Invariance.Permuted(m[0], seed), Invariance.Permuted(m[1], seed) });
+                Assert.Equal(a.Exact, b.Exact);
+                Assert.Equal(a.Neighbours, b.Neighbours);
+                Assert.Equal(a.ScanUnits, b.ScanUnits);
+                Assert.Equal(a.Effort, b.Effort);
+                Assert.Equal(a.Hash, b.Hash);
+            }
         }
     }
 }

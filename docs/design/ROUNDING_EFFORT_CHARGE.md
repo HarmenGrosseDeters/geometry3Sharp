@@ -12,12 +12,16 @@ terms, each a quantity of the mesh and the edit:
 |---|---|---|
 | `ExactPairTests` | the exact triangle pair tests the evaluations make | 1 |
 | `EnumeratedNeighbours` | per query of an added triangle, the box neighbours the edit does not remove, the pass of the old partners did not test, and the star filter does not take | 1/16 (`NeighbourWeight`) |
-| `ScanUnits` | per added triangle that the hub index or the hub batch answers, the vertex-star size of its hub (`Mesh.GetVtxEdgeCount`, before the edit) | 1/1024 (`ScanWeight`) |
+| `ScanUnits` | per added triangle that the hub index or the hub batch answers, the number of edges at its hub (`Mesh.GetVtxEdgeCount`, before the edit; the triangles of a closed manifold hub) | 1/1024 (`ScanWeight`) |
 
 The old side of an evaluation charges its exact tests only. A query that is left to the box tree (two hubs, a moved hub, fewer than
 64 edges, wide around its hub) also counts the neighbours the star filter takes, as the tree lists them all; it charges no scan units.
 
 ## Why the scan term
+
+One caveat: the batch answers an added triangle whose azimuth range is wide, which the index leaves to the box tree (no scan units,
+the filtered neighbours counted at 1/16), so for such a triangle in a batched edit the charge depends on the structure. No tested
+input has one.
 
 The hub index and the batch list a hub's star by a search in sorted azimuth ranges. The neighbours they keep do not show that work:
 before lever B it was not charged at all (the "uncharged index scans" of #2509), so its time was bounded by the structure, not by the
@@ -39,8 +43,13 @@ builds and machines; wall-clock and visit counts are not.
 | FanCylZ 30000 | - | - | - | 1.50M | 5.02M | 12M |
 | ShiftedCylinder 5000 (#1630) | 555201 | 32197 | 16356 | 587398 | 603753 | 5M |
 
-The scan term grows with n^2 (4n queries at a hub of n edges), the rest with n. No FanCylZ size up to 30000 slices stops at the default budget with the charge (the 40000-slice run did not complete in
-the measuring harness, on master either), so the size where the stop first moves is not measured. The reports of the corpus (thingi-pairs, abc-pairs, strata) count the runs whose stop or result
+The scan term grows with n^2 (4n queries at a hub of n edges), the rest with n. No FanCylZ size up to 30000 slices stops at the default budget with the charge. Beyond that the generator is no help: the
+`FanCylZ` input is rejected as not closed from 40000 slices on (it fails on master the same way, so it is the input, not the
+charge). The extrapolation, effort about 50 n + n^2 / 256 against a budget that grows to 20M (4 x 5M) near 50000 slices, puts the
+first stop near 65000 slices, where master still finishes clean; it is not measured. A measurement needs a fan generator that is
+closed at that size.
+
+The reports of the corpus (thingi-pairs, abc-pairs, strata) count the runs whose stop or result
 changes; the weight is the owner's to set from them.
 
 ## The ledger tests
