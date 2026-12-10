@@ -3135,8 +3135,20 @@ namespace g3
         // they enumerated divided by NeighbourWeight. Before #2380 every enumerated neighbour counted as one pair test; most are
         // not tested since the partner lists and the star filters (O2, O3a, O3c), and the fan caps of #1630 reached the budget
         // with work that was not done. The enumeration still counts, at 1/16, so that its time stays bounded
-        long pairTests { get { return ExactPairTests + enumeratedNeighbours / NeighbourWeight; } }
+        long pairTests { get { return ExactPairTests + enumeratedNeighbours / NeighbourWeight + scanUnits / scan_weight(); } }
         internal const long NeighbourWeight = 16;
+        // the scan charge (#2478 lever B, owner 2026-12-09): a hub query answered by the hub index or the batch lists the star of
+        // its hub by a structure whose work the neighbours it keeps do not show (a search of the sorted azimuth ranges, the wide and
+        // the changed wedges). It is charged by a quantity of the mesh, not of the structure: the vertex-star size of the hub
+        // (Mesh.GetVtxEdgeCount, the triangles at it before the edit), once per added triangle the query answers, in units
+        // that count 1 / ScanWeight pair tests each. So the charge is the same for every way of listing the star (the index, the
+        // batch, a different tree or sort), and a change of the structure moves the time, not the stop
+        internal const long ScanWeight = 1024;
+        // for tests: a weight in place of ScanWeight on this thread (0: ScanWeight)
+        [ThreadStatic] internal static long ScanWeightOnThisThread;
+        static long scan_weight() { return ScanWeightOnThisThread > 0 ? ScanWeightOnThisThread : ScanWeight; }
+        long scanUnits;
+        internal long ScanUnits { get { return scanUnits; } }
         // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
         // the last Apply, the evaluation cap, and which of the two limits stopped the repair)
         internal long Evaluations { get { return evaluations; } }
@@ -3148,6 +3160,7 @@ namespace g3
             WitnessTests = WitnessHits = WitnessExits = TieExits = 0;
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
+            scanUnits = 0;
         }
 
         // MaxPairTests times min(max(1, defects / scale), maxGrowth), at most long.MaxValue; MaxPairTests where scale is not
@@ -3685,8 +3698,9 @@ namespace g3
         // queries are ordered, #2407), so the same tests in the same order: the same mesh. The effort counts the neighbours the
         // loop keeps (not removed, not taken by the star filter), as for the batch and for near; a query of near counts those the
         // filter takes too, as near lists them all and the count must bound that work. near's structures are synced as the query
-        // would have left them (sync_near), so every other query keeps its order. The effort never exceeds the one of the code
-        // before, and a run that reached neither the budget nor, in the joint stage, 15/16 of it makes the same edits and tests. A
+        // would have left them (sync_near), so every other query keeps its order. The effort of the neighbours never exceeds the
+        // one of the code before; the scan charge (#2478 lever B, ScanUnits) adds the hub's star size to it, and a run that reached
+        // neither the budget nor, in the joint stage, 15/16 of it makes the same edits and tests. A
         // query the index cannot answer (t at two hubs, h moved by the edit or with fewer than HubDegree edges, t wide around h)
         // queries near as before
         [ThreadStatic] internal static bool NoHubIndexOnThisThread;
@@ -3717,6 +3731,7 @@ namespace g3
         internal readonly long[] HubIndexFallbackReasons = new long[8];
         internal enum HubIndexReason { Answered, TwoHubs, MovedHub, FewEdges, Wide, TooManyHubs, OtherStar, NoStar }
         HubIndexReason lastHubIndexReason;
+        int lastIndexHub;
         bool hubIndexBuilt;
 
         // the triangles of a star whose azimuth range is at most W wide, sorted by the start of the range (Lo, Ids: from the sort; CLo,
@@ -3973,6 +3988,7 @@ namespace g3
             if (starIndex.TryGetValue(h, out si) == false)
                 return fallback(HubIndexReason.NoStar);
             lastHubIndexReason = HubIndexReason.Answered;
+            lastIndexHub = h;
             // (near's structures as the query of near would leave them)
             sync_near();
             HubIndexQueries++;
@@ -4766,7 +4782,11 @@ namespace g3
                     int count = batch_neighbours(t, ref tris[i], tris, degen, removedSet, scratch);
                     if (legacyEffort)
                         enumeratedNeighbours += count;
+                    else
+                        scanUnits += Mesh.GetVtxEdgeCount(batchHub);
                 } else if (hub_index_neighbours(t, ref tris[i], scratch)) {
+                    if (legacyEffort == false)
+                        scanUnits += Mesh.GetVtxEdgeCount(lastIndexHub);
                     if (check)
                         check_listed(t, ref tris[i], -1, scratch, removedSet);
                 } else {

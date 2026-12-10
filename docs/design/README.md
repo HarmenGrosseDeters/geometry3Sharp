@@ -56,6 +56,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md) | `SafeRounding` reference-triangle drift bound (D1) |
 | [ROUNDING_DRIFT_APEX.md](ROUNDING_DRIFT_APEX.md) | Drift charged to the apex of an edit (Z3 pilot lemma) |
 | [ROUNDING_EXACT_PAIRS.md](ROUNDING_EXACT_PAIRS.md) | Skipping pairs already decided by the exact arrangement |
+| [ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md) | The effort charge of `MeshRoundingRepair`: what each term counts, the scan charge, the pinned ledger |
 | [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md) | Practical 3D snap-rounding leads, falsification runs, and recommendation |
 | [BOOLEAN_PROPERTY_TESTS.md](BOOLEAN_PROPERTY_TESTS.md) | Metamorphic and property-based tests (CsCheck) for booleans |
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
