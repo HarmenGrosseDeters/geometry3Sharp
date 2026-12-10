@@ -311,6 +311,7 @@ GX answer #2427 issuecomment-7602472553.
   - Opposite-sheet share is 0 everywhere.
   - Options for the owner: A park patch snapping (recommended; 2-3 of 4,524 models, quality only); B raise the default budget (owner decision, 0/3 clean gain, more time); C 2-3 day small-patch spike (V&L-style, target 107543).
   - Probe branch claude/project-thread-89lj1d / draft #2543 stays as is (not for merge).
+- **Owner decision 2026-12-11 ~00:06 Berlin: option A, patch-wise snap rounding PARKED** (#2427 issuecomment-7603552451). The default budget is unchanged. Draft #2543 is closed (branch kept). Week plan #2541 is updated (6186160d). Revisit only if a real corpus shows opposite-sheet stalls.
 - **Correction to the Brief 1 cross-check above:** Löffler, van Dijk, Wolff (arXiv 1608.08844) DOES prove APX-hardness (Euclidean max movement, Corollary 2); verified on arXiv.
 
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
