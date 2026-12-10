@@ -301,6 +301,10 @@ GX answer #2427 issuecomment-7602472553.
   - All four hit the evaluation limit, and their largest move is 0.79-1.0 of the drift bound.
   - The other 26 are degenerate-only at that stop (11 with <= 15 degenerate triangles).
   - The stop rule does not fire. Step 2 can be limited to these 4 models (+ hub/42327 references): 2 failures = "do not build". Step 2 needs the defect-clusters `repair:<id>` mode.
+- **Census step 2 done (2026-12-11 ~00:15 Berlin, #2427 issuecomment-7603235127):** certify-thingi run 48665565837 on probe branch claude/project-thread-89lj1d (draft #2543, not for merge; library probe hook, counts match the corpus rows). The build rule passes formally: 3 of 4 models (60458, 107543, 44874) have qualifying clusters; 1716279's only intersecting cluster is giant; giant share 55 %.
+  - The real clusters are NOT opposite-sheet: vertex-disjoint near-parallel share mostly 0-0.36, against 0.67-0.85 on the 42327 references. They are small tangles (largest 25 / 162 defect triangles in 107543 / 44874).
+  - Defect-triangle headroom p10 is about 1.0: the rounding never edited them before the 5M pair-test budget.
+  - Recommendation: don't start the week yet. First a budget probe: the 3 models at RoundingMaxPairTests 4x / 16x. Kill patch snapping if >= 2 of 3 become rounding-clean with the rounding under 20 s.
 - **Correction to the Brief 1 cross-check above:** Löffler, van Dijk, Wolff (arXiv 1608.08844) DOES prove APX-hardness (Euclidean max movement, Corollary 2); verified on arXiv.
 
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
