@@ -1,6 +1,6 @@
 # Tunnel digger game: design note and dig-latency spike
 
-Status: spike measured 2026-12-10 (this note); the game itself is not started. Idea: [ROADMAP.md](../ROADMAP.md) (game example, owner 2026-12-09). Findings it builds on:
+Status: spike and chunked dig prototype measured 2026-12-10 (section 4a); the gate passed; the game itself is not started. Idea: [ROADMAP.md](../ROADMAP.md) (game example, owner 2026-12-09). Findings it builds on:
 [DOGFOODING_DEMOS_2026-11.md](../research/DOGFOODING_DEMOS_2026-11.md) (WebAssembly speed and bits).
 
 ## 1. Idea and purpose
@@ -53,6 +53,23 @@ on a published build) run the same scenes, with the parameters `{"Mode":"tunnel"
   (blobs AOT: 11 ms at 12 triangles, about 290 ms at 24k). With the world as one mesh the interactive budget (about 100 to 200 ms per dig) holds up to roughly 2 to 8k triangles in AOT and 1 to 2k interpreted (interpolated from one run each).
 - **AOT is needed:** interpreted is 4 to 5 times slower than AOT here, at 12 MB against 48 MB of download.
 
+## 4a. Chunked dig prototype (step 2 of the plan)
+
+`demos/G3Demos/Demos/DigChunks.cs` (`ChunkedWorld`, engine part, game independent; `DigChunks.Run`, the measurement). The world is a box of 24 by 24 by 8 units split into closed blocks; a dig is one exact difference per chunk whose open bounds overlap the cutter's bounds (a chunk that only touches the cutter is skipped). The run first digs 1 sphere per step (radius 0.5, 10 vertices per cube edge) until the world has 50k triangles (all chunks, seam faces included), then measures 24 digs while it grows to about 73k. Every 4th dig is aligned with a chunk plane: a box with a face exactly in the plane (coplanar case) or a sphere centred in it. Run natively with `DigSpikeNative dig-chunks '{"Chunk":4}'`, in the browser with `e2e/dig-chunks-gate.mjs` (pins the native bits).
+
+| Chunk edge (grid) | Native median / p95 / max ms | Browser AOT median / p95 / max ms | Seam digs, AOT median / max |
+|---|---|---|---|
+| 2 (12x12x4) | 24 / 64 / 68 | 40 / 71 / 90 | 45 / 51 |
+| 4 (6x6x2) | 22 / 70 / 77 | 35 / 82 / 143 | 34 / 69 |
+| 8 (3x3x1) | 33 / 96 / 163 | not run | not run |
+| 24 (one mesh) | 155 / 180 / 187 | 727 / 868 / 892 | 727 / 892 |
+
+- **Gate passed:** median 35 ms (chunk 4, at 50k to 73k world triangles) against the limit of 100 ms; the p95 is 82 ms. Chunking is 7 times faster than one mesh natively and 20 times in the browser.
+- **Bits:** the hash chain and the final hash of the chunk 4 and chunk 2 runs are identical native and in the browser. All Booleans succeed, also for the coplanar and the straddling cutters; every chunk is closed, winding-closed and manifold.
+- **Seams:** the tunnel faces in grid planes inside the world (`seamTris`: 6,072 of 73k at chunk 4, 14,724 at chunk 2) are the internal coplanar faces that rendering must hide; the count grows with the chunk count. Chunk 4 is the default for the game.
+- **A failed chunk Boolean is an error:** `ChunkedWorld.Dig` leaves the chunk unchanged and reports the failure; a game must treat it as an error (show it, count it, never continue silently), as the demos do, because the neighbouring chunks of that dig have already changed and the world would no longer match the player's cut.
+- Not done here: merging chunks across seams (union) and `Reducer` on far chunks (step 4).
+
 ## 5. Decision: AOT (owner 2026-12-10)
 
 The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting the 48 MB download against 12 MB for the interpreted build. `.github/workflows/pages.yml` already publishes the demos AOT-compiled, so no workflow change is needed. The interpreted build stays a measurement baseline only.
@@ -81,7 +98,7 @@ The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting 
 ## 8. Plan
 
 1. This note, the spike, the browser check script (this PR).
-2. Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved. `demos/DigSpikeNative` is not built by CI and can break when `Core.cs` or `ComplexShapes.cs` change: this step either folds the native host into the e2e check or adds a build line to the linux job (a workflow change, owner decision).
+2. (done, section 4a) Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved. `demos/DigSpikeNative` is not built by CI and can break when `Core.cs` or `ComplexShapes.cs` change: this step either folds the native host into the e2e check or adds a build line to the linux job (a workflow change, owner decision).
 3. Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
 4. Lining, navigation mesh and LOD.
 5. A guide and a compiled example in `docs/examples/` (the dig sequence without the browser).
