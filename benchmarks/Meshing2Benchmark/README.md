@@ -177,6 +177,57 @@ Phase breakdown at 1,000,000 points (`--dc-phases --sizes 1000000 --kinds unifor
 
 (4/6-core timings are run separately on the GitHub runner and on the owner's machine.)
 
+### M1 Option C: output-identical 1T overhead recovery (`N >= 16,384`), 2026-12-10
+
+Bit-identical to Option C above on all non-fallback runs (`seam_fb == 0`, `degen_fb == 0`: `Vertices`, `InputToVertex`, `Triangles` slot order, and `Neighbours` slot order match `origin/master` `d75c9a69` bit-for-bit): (1) leaf-ordered spatial `Pts[]` and spatial `V[]` kept through `MergeTree` and `Publish` (with `Rep[]` global input-index tie-breaks), (2) packed `CutItem` sequential `PartitionAlternatingCutsPacked`, (3) pre-sliced `flatV`/`flatH` with per-worker reused `LeafScratch` eliminating `FlatAsm`'s 48 MB copy, and (4) lazy `mark`/`startAt` on the prebuilt root kernel. Allocation columns below report process-wide allocations across all threads (`GC.GetTotalAllocatedBytes(true)`).
+
+Phase breakdown at 1,000,000 points on the VM (2 cores, `.NET 10.0.15` x64 Linux; `perf --dc-phases --sizes 1000000 --kinds uniform,clustered,grid,utm --threads 1,2 --repeats 3`, `seam_fb = 0` on all rows):
+
+| Kind | Threads | Copy+Val | Partition | LeafBuild | FlatAsm | MergeTree | Publish | Total | Alloc |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| uniform | 1 | 7.0 ms | 78.2 ms | 900.6 ms | 0.0 ms | 9.9 ms | 363.4 ms | 1355.4 ms | 177.2 MB |
+| uniform | 2 | 8.9 ms | 46.3 ms | 450.3 ms | 0.0 ms | 7.3 ms | 194.8 ms | 707.3 ms | 179.6 MB |
+| clustered | 1 | 7.1 ms | 66.8 ms | 947.4 ms | 0.0 ms | 10.4 ms | 358.7 ms | 1356.7 ms | 176.8 MB |
+| clustered | 2 | 6.3 ms | 43.1 ms | 463.7 ms | 0.0 ms | 7.4 ms | 185.1 ms | 705.2 ms | 179.2 MB |
+| grid | 1 | 7.2 ms | 41.3 ms | 1458.5 ms | 0.0 ms | 11.0 ms | 903.7 ms | 2438.6 ms | 203.0 MB |
+| grid | 2 | 5.2 ms | 25.9 ms | 763.4 ms | 0.0 ms | 7.9 ms | 562.5 ms | 1372.0 ms | 213.0 MB |
+| utm | 1 | 7.6 ms | 78.6 ms | 902.2 ms | 0.0 ms | 10.0 ms | 372.6 ms | 1360.0 ms | 188.6 MB |
+| utm | 2 | 9.7 ms | 52.5 ms | 475.8 ms | 0.0 ms | 7.2 ms | 193.4 ms | 730.3 ms | 191.0 MB |
+
+Alternating A/B (median of 5 interleaved rounds, `perf --sizes 1000000 --threads 1|2|4 --repeats 1`, VM, 2 cores, `.NET 10.0.15` x64) vs `origin/master` (`d75c9a69`) Option C:
+
+| Kind (1M) | Threads | Master Option C (ms) | New Option C (ms) | Speedup | Master Alloc (MB) | New Alloc (MB) |
+|---|---:|---:|---:|---:|---:|---:|
+| uniform | 1 | 1702.0 | 1362.8 | 1.25× | 278.0 | 177.2 |
+| uniform | 2 | 942.6 | 749.8 | 1.26× | 278.0 | 179.6 |
+| uniform | 4 | 1024.5 | 835.5 | 1.23× | 278.0 | 184.4 |
+| utm | 1 | 1695.8 | 1402.2 | 1.21× | 278.0 | 188.6 |
+| utm | 2 | 934.6 | 776.3 | 1.20× | 278.0 | 191.0 |
+| utm | 4 | 1012.4 | 824.9 | 1.23× | 278.1 | 195.9 |
+| clustered | 1 | 1595.9 | 1413.9 | 1.13× | 277.7 | 176.8 |
+| clustered | 2 | 968.4 | 777.3 | 1.25× | 277.7 | 179.2 |
+| clustered | 4 | 976.7 | 838.8 | 1.16× | 277.7 | 184.0 |
+| grid | 1 | 2547.1 | 2384.8 | 1.07× | 300.1 | 203.0 |
+| grid | 2 | 1438.5 | 1357.9 | 1.06× | 307.7 | 213.0 |
+| grid | 4 | 1571.5 | 1453.3 | 1.08× | 307.8 | 218.0 |
+
+Alternating A/B vs the single-tree kernel (`DivideAndConquer = false`, `perf --ab --sizes 1000000 --kinds uniform,utm,grid,clustered --threads 1,2,4 --repeats 5`, median of 5 alternating rounds, VM, 2 cores, `.NET 10.0.15` x64, `seam_fb = 0` on all rows):
+
+| Kind (1M) | Threads | Single-Tree (ms) | Option C (ms) | Speedup | Single-Tree Alloc (MB) | Option C Alloc (MB) |
+|---|---:|---:|---:|---:|---:|---:|
+| uniform | 1 | 1412.3 | 1318.7 | 1.07× | 185.0 | 177.2 |
+| uniform | 2 | 1142.9 | 727.6 | 1.57× | 185.1 | 179.6 |
+| uniform | 4 | 1212.1 | 788.1 | 1.54× | 185.3 | 184.4 |
+| utm | 1 | 1372.0 | 1307.0 | 1.05× | 185.0 | 188.6 |
+| utm | 2 | 1121.2 | 710.1 | 1.58× | 185.1 | 191.0 |
+| utm | 4 | 1156.9 | 768.5 | 1.51× | 185.3 | 195.9 |
+| clustered | 1 | 1449.3 | 1349.0 | 1.07× | 185.0 | 176.8 |
+| clustered | 2 | 1144.2 | 706.0 | 1.62× | 185.2 | 179.2 |
+| clustered | 4 | 1257.3 | 804.1 | 1.56× | 185.3 | 184.0 |
+| grid | 1 | 2547.2 | 2426.8 | 1.05× | 207.9 | 203.0 |
+| grid | 2 | 2089.1 | 1393.7 | 1.50× | 215.7 | 213.0 |
+| grid | 4 | 2167.8 | 1381.4 | 1.57× | 215.9 | 218.0 |
+
 ## M2: constrained Delaunay (`g3.ConstrainedDelaunayMesh2`), 2026-11-01
 
 Registered for M2 with the features `m2.cdt`, `m2.domain`, `m2.regions`, `m2.noding`: their 26 catalogue rows of milestone M2 are covered and their golden rows

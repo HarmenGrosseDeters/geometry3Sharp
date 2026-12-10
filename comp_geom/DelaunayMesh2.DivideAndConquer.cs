@@ -104,58 +104,55 @@ namespace g3
             }
         }
 
-        /// <summary> Per-leaf build output prior to flat assembly. </summary>
-        internal readonly struct LeafBuildResult
+        /// <summary> Packed point coordinate and global input index for cache-local alternating median-cut partitioning. </summary>
+        internal struct CutItem
         {
-            public readonly DelaunayKernel2 Kernel;
-            public readonly bool HasArea;
-            public readonly int PointLo, PointHi;
-            public readonly int[] Chain;
-            public readonly int[] SortedChainMembers;
+            public double X;
+            public double Y;
+            public int Idx;
 
-            public LeafBuildResult(DelaunayKernel2 kernel, bool hasArea, int pointLo, int pointHi, int[] chain = null, int[] sortedChainMembers = null)
+            public CutItem(double x, double y, int idx)
             {
-                Kernel = kernel;
-                HasArea = hasArea;
-                PointLo = pointLo;
-                PointHi = pointHi;
-                Chain = chain;
-                SortedChainMembers = sortedChainMembers;
+                X = x;
+                Y = y;
+                Idx = idx;
             }
         }
 
         /// <summary>
         /// Flat assembled half-edge structure across all <see cref="Leaves"/>:
-        /// each leaf <c>b</c> owns disjoint slot range <c>[2 * PointLo, 2 * PointHi)</c>,
-        /// <see cref="V"/> holds global vertex indices in <c>0..N-1</c> (or <see cref="Infinite"/> = <c>N</c>, or <c>-1</c> for unused spare slots),
+        /// each leaf <c>b</c> owns disjoint point range <c>[PointLo, PointHi)</c> in leaf-local BRIO-Hilbert spatial order
+        /// and disjoint triangle slot range <c>[2 * PointLo, 2 * PointHi)</c>.
+        /// <see cref="V"/> holds spatial vertex indices in <c>0..N-1</c> (or <see cref="Infinite"/> = <c>N</c>, or <c>-1</c> for unused spare slots),
+        /// <see cref="Rep"/> maps each spatial vertex to its smallest global input index in <c>0..N-1</c>,
         /// and <see cref="H"/> holds global half-edge twin indices within <c>0..3*TotalSlots-1</c>.
         /// </summary>
         internal sealed class FlatLeafAssembly
         {
+            public readonly Vector2d[] Pts;
+            public readonly int[] Input;
+            public readonly int[] Vertex;
+            public readonly int[] Rep;
             public readonly int[] V;
             public readonly int[] H;
-            public readonly int[] GlobalVertex;
-            public readonly int[] GlobalRep;
             public readonly int TotalSlots;
             public readonly int Infinite;
-            public readonly int[] Perm;
             public readonly CutNode[] Cuts;
             public readonly LeafSpan[] Leaves;
-            public readonly LeafBuildResult[] LeafResults;
 
-            public FlatLeafAssembly(int[] v, int[] h, int[] globalVertex, int[] globalRep, int totalSlots, int infinite,
-                int[] perm, CutNode[] cuts, LeafSpan[] leaves, LeafBuildResult[] leafResults)
+            public FlatLeafAssembly(Vector2d[] pts, int[] input, int[] vertex, int[] rep,
+                int[] v, int[] h, int totalSlots, int infinite, CutNode[] cuts, LeafSpan[] leaves)
             {
+                Pts = pts;
+                Input = input;
+                Vertex = vertex;
+                Rep = rep;
                 V = v;
                 H = h;
-                GlobalVertex = globalVertex;
-                GlobalRep = globalRep;
                 TotalSlots = totalSlots;
                 Infinite = infinite;
-                Perm = perm;
                 Cuts = cuts;
                 Leaves = leaves;
-                LeafResults = leafResults;
             }
         }
 
@@ -194,35 +191,55 @@ namespace g3
                 : CopyAndValidateSerial(points);
             cancellationToken.ThrowIfCancellationRequested();
 
-            int[] perm = PartitionAlternatingCuts(vertices, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
+            var items = PartitionAlternatingCutsPacked(vertices, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
             cancellationToken.ThrowIfCancellationRequested();
 
-            var leafResults = BuildLeaves(vertices, perm, leafLo, leafHi, runner, cancellationToken);
-            var assembly = AssembleFlatLeaves(vertices.Length, perm, cuts, leafResults, runner);
-
-            var kernel = MergeTree(vertices, assembly, runner, cancellationToken, out bool hasArea);
+            var assembly = BuildAndAssembleFlatLeaves(items, cuts, leafLo, leafHi, runner, cancellationToken);
+            var kernel = MergeTree(assembly, runner, cancellationToken, out bool hasArea);
             return Publish(kernel, vertices, hasArea, null, runner);
         }
 
         /// <summary>
-        /// Deterministic alternating x/y median cuts into <paramref name="leafCount"/> (a power of two) leaves.
-        /// Uses lexicographic <c>(x, y, inputIndex)</c> for vertical cuts and <c>(y, x, inputIndex)</c> for horizontal cuts
-        /// so adjacent subtrees have strictly disjoint convex-hull interiors (Guibas &amp; Stolfi 1985; Dwyer 1987).
+        /// Deterministic alternating x/y median cuts into <paramref name="leafCount"/> (a power of two) leaves,
+        /// returning the input-index permutation (wrapper over <see cref="PartitionAlternatingCutsPacked"/>).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static int[] PartitionAlternatingCuts(Vector2d[] vertices, int leafCount,
             DelaunayKernel2.ParallelRunner runner, out CutNode[] cuts, out int[] leafLo, out int[] leafHi)
         {
-            int n = vertices.Length;
+            var items = PartitionAlternatingCutsPacked(vertices, leafCount, runner, out cuts, out leafLo, out leafHi);
+            int n = items.Length;
             var perm = new int[n];
+            for (int i = 0; i < n; ++i) perm[i] = items[i].Idx;
+            return perm;
+        }
+
+        /// <summary>
+        /// Deterministic alternating x/y median cuts into <paramref name="leafCount"/> (a power of two) leaves
+        /// over packed <see cref="CutItem"/> records so Quickselect scans sequentially in cache instead of
+        /// gathering randomly from <paramref name="vertices"/>. Produces the exact same element-for-element
+        /// partition order as indirect <c>perm[]</c> selection.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static CutItem[] PartitionAlternatingCutsPacked(Vector2d[] vertices, int leafCount,
+            DelaunayKernel2.ParallelRunner runner, out CutNode[] cuts, out int[] leafLo, out int[] leafHi)
+        {
+            int n = vertices.Length;
+            var items = new CutItem[n];
             if (runner != null && n >= 4096) {
                 int blocks = runner.Blocks(n, 4096);
                 runner.For(blocks, b => {
                     DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, n, out int lo, out int hi);
-                    for (int i = lo; i < hi; ++i) perm[i] = i;
+                    for (int i = lo; i < hi; ++i) {
+                        var p = vertices[i];
+                        items[i] = new CutItem(p.x, p.y, i);
+                    }
                 });
             } else {
-                for (int i = 0; i < n; ++i) perm[i] = i;
+                for (int i = 0; i < n; ++i) {
+                    var p = vertices[i];
+                    items[i] = new CutItem(p.x, p.y, i);
+                }
             }
 
             int depth = 0;
@@ -247,61 +264,61 @@ namespace g3
                     int lo = curLo[node], hi = curHi[node];
                     int mid = lo + ((hi - lo) >> 1);
                     if (hi - lo > 1)
-                        NthElement(vertices, perm, lo, hi - 1, mid, axisX);
-                    int splitIdx = mid < hi ? perm[mid] : (lo < hi ? perm[lo] : 0);
+                        NthElementPacked(items, lo, hi - 1, mid, axisX);
+                    CutItem splitItem = mid < hi ? items[mid] : (lo < hi ? items[lo] : default(CutItem));
+                    int splitIdx = splitItem.Idx;
 
                     // Under lexicographic (x, y, idx) / (y, x, idx), a duplicate straddles the cut iff
-                    // some point in [lo, mid) has the exact same coordinates as perm[mid].
+                    // some point in [lo, mid) has the exact same coordinates as items[mid].
                     // When that happens, shift mid deterministically past the duplicate class unless all points in [lo, hi) are identical.
                     bool hasCrossCutDup = false;
                     if (mid > lo && mid < hi) {
-                        double px = vertices[splitIdx].x, py = vertices[splitIdx].y;
+                        double px = splitItem.X, py = splitItem.Y;
                         int leftDup = 0;
                         for (int i = lo; i < mid; ++i) {
-                            var pt = vertices[perm[i]];
-                            if (pt.x == px && pt.y == py) ++leftDup;
+                            if (items[i].X == px && items[i].Y == py) ++leftDup;
                         }
                         if (leftDup > 0) {
                             int rightDup = 0;
                             for (int i = mid; i < hi; ++i) {
-                                var pt = vertices[perm[i]];
-                                if (pt.x == px && pt.y == py) ++rightDup;
+                                if (items[i].X == px && items[i].Y == py) ++rightDup;
                             }
                             if (mid - leftDup > lo && (mid + rightDup >= hi || leftDup <= rightDup)) {
                                 int a = lo, b = mid - 1;
                                 while (a < b) {
-                                    while (a < b && !(vertices[perm[a]].x == px && vertices[perm[a]].y == py)) ++a;
-                                    while (a < b && (vertices[perm[b]].x == px && vertices[perm[b]].y == py)) --b;
-                                    if (a < b) { int t = perm[a]; perm[a] = perm[b]; perm[b] = t; ++a; --b; }
+                                    while (a < b && !(items[a].X == px && items[a].Y == py)) ++a;
+                                    while (a < b && (items[b].X == px && items[b].Y == py)) --b;
+                                    if (a < b) { var t = items[a]; items[a] = items[b]; items[b] = t; ++a; --b; }
                                 }
                                 mid -= leftDup;
-                                int best = perm[mid];
+                                CutItem best = items[mid];
                                 for (int i = mid + 1; i < hi; ++i) {
-                                    int c = perm[i];
-                                    if (vertices[c].x == px && vertices[c].y == py && c < best) best = c;
+                                    var c = items[i];
+                                    if (c.X == px && c.Y == py && c.Idx < best.Idx) best = c;
                                 }
-                                splitIdx = best;
+                                splitItem = best;
+                                splitIdx = best.Idx;
                             } else if (mid + rightDup < hi) {
                                 int a = mid, b = hi - 1;
                                 while (a < b) {
-                                    while (a < b && (vertices[perm[a]].x == px && vertices[perm[a]].y == py)) ++a;
-                                    while (a < b && !(vertices[perm[b]].x == px && vertices[perm[b]].y == py)) --b;
-                                    if (a < b) { int t = perm[a]; perm[a] = perm[b]; perm[b] = t; ++a; --b; }
+                                    while (a < b && (items[a].X == px && items[a].Y == py)) ++a;
+                                    while (a < b && !(items[b].X == px && items[b].Y == py)) --b;
+                                    if (a < b) { var t = items[a]; items[a] = items[b]; items[b] = t; ++a; --b; }
                                 }
                                 mid += rightDup;
-                                int best = perm[mid];
+                                CutItem best = items[mid];
                                 for (int i = mid + 1; i < hi; ++i) {
-                                    int c = perm[i];
-                                    if (LessCut(vertices, c, best, axisX)) best = c;
+                                    if (LessCut(in items[i], in best, axisX)) best = items[i];
                                 }
-                                splitIdx = best;
+                                splitItem = best;
+                                splitIdx = best.Idx;
                             } else {
                                 hasCrossCutDup = true;
                             }
                         }
                     }
 
-                    double splitCoord = n > 0 ? (axisX ? vertices[splitIdx].x : vertices[splitIdx].y) : 0.0;
+                    double splitCoord = n > 0 ? (axisX ? splitItem.X : splitItem.Y) : 0.0;
                     levelCuts[cutBase + node] = new CutNode(axisX, lo, mid, hi, splitCoord, splitIdx, hasCrossCutDup);
                     nextLo[2 * node] = lo;
                     nextHi[2 * node] = mid;
@@ -320,218 +337,159 @@ namespace g3
 
             leafLo = curLo;
             leafHi = curHi;
-            return perm;
+            return items;
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static bool IsCollinearRange(Vector2d[] pts, int[] perm, int lo, int hi)
+        static bool IsCollinearRange(CutItem[] items, int lo, int hi)
         {
             int m = hi - lo;
             if (m < 3) return true;
-            var p0 = pts[perm[lo]];
+            var p0 = new Vector2d(items[lo].X, items[lo].Y);
             int j = lo + 1;
-            while (j < hi && pts[perm[j]].x == p0.x && pts[perm[j]].y == p0.y) ++j;
+            while (j < hi && items[j].X == p0.x && items[j].Y == p0.y) ++j;
             if (j >= hi) return true;
-            var p1 = pts[perm[j]];
+            var p1 = new Vector2d(items[j].X, items[j].Y);
             for (int i = j + 1; i < hi; ++i) {
-                if (ExactPredicates.Orient2d(p0, p1, pts[perm[i]]) != 0)
+                if (ExactPredicates.Orient2d(p0, p1, new Vector2d(items[i].X, items[i].Y)) != 0)
                     return false;
             }
             return true;
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int[] BuildSortedChain(Vector2d[] pts, int[] perm, int lo, int hi, out int[] sortedMembers)
+        static int[] BuildSpatialChain(CutItem[] src, int srcLo, int ptLo, int m,
+            Vector2d[] flatPts, int[] flatInput, int[] flatVertex, int[] flatRep)
         {
-            int m = hi - lo;
-            if (m <= 0) {
-                sortedMembers = null;
-                return new int[0];
-            }
-            var buf = new int[m];
-            Array.Copy(perm, lo, buf, 0, m);
-            SortByCutX(pts, buf, 0, m - 1);
+            if (m <= 0) return new int[0];
+            var buf = new CutItem[m];
+            Array.Copy(src, srcLo, buf, 0, m);
+            SortCutItemsByX(buf, 0, m - 1);
+
             int distinct = 1;
-            var prev = pts[buf[0]];
+            double prevX = buf[0].X, prevY = buf[0].Y;
             for (int i = 1; i < m; ++i) {
-                var cur = pts[buf[i]];
-                if (cur.x != prev.x || cur.y != prev.y) {
+                if (buf[i].X != prevX || buf[i].Y != prevY) {
                     ++distinct;
-                    prev = cur;
+                    prevX = buf[i].X;
+                    prevY = buf[i].Y;
                 }
             }
-            if (distinct == m) {
-                sortedMembers = null;
-                return buf;
-            }
+
             var chain = new int[distinct];
-            chain[0] = buf[0];
+            int curRep = ptLo;
+            flatPts[ptLo] = new Vector2d(buf[0].X, buf[0].Y);
+            flatInput[ptLo] = buf[0].Idx;
+            flatVertex[ptLo] = ptLo;
+            flatRep[ptLo] = buf[0].Idx;
+            chain[0] = ptLo;
             int k = 1;
-            prev = pts[buf[0]];
+            prevX = buf[0].X; prevY = buf[0].Y;
             for (int i = 1; i < m; ++i) {
-                int idx = buf[i];
-                var cur = pts[idx];
-                if (cur.x != prev.x || cur.y != prev.y) {
-                    chain[k++] = idx;
-                    prev = cur;
+                int pos = ptLo + i;
+                var cur = buf[i];
+                flatPts[pos] = new Vector2d(cur.X, cur.Y);
+                flatInput[pos] = cur.Idx;
+                flatRep[pos] = cur.Idx;
+                if (cur.X != prevX || cur.Y != prevY) {
+                    curRep = pos;
+                    chain[k++] = pos;
+                    prevX = cur.X;
+                    prevY = cur.Y;
                 }
+                flatVertex[pos] = curRep;
             }
-            sortedMembers = buf;
             return chain;
         }
 
+        /// <summary>
+        /// Builds all Option C leaves directly into pre-sliced flat <c>Pts</c>/<c>Input</c>/<c>Vertex</c>/<c>Rep</c>
+        /// and <c>V</c>/<c>H</c> arrays using per-worker reusable <see cref="DelaunayKernel2.LeafScratch"/> buffers,
+        /// eliminating both per-leaf half-edge allocations and the 48 MB flat assembly copy.
+        /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        static void AssignChainReps(int[] chain, int[] sortedMembers, int[] globalVertex, int[] globalRep)
+        internal static FlatLeafAssembly BuildAndAssembleFlatLeaves(CutItem[] items, CutNode[] cuts,
+            int[] leafLo, int[] leafHi, DelaunayKernel2.ParallelRunner runner, CancellationToken cancellationToken)
         {
-            if (chain == null || chain.Length == 0) return;
-            if (sortedMembers == null) {
-                for (int i = 0; i < chain.Length; ++i) {
-                    int gIdx = chain[i];
-                    globalVertex[gIdx] = gIdx;
-                    if (globalRep != null) globalRep[gIdx] = gIdx;
-                }
-                return;
-            }
-            int curRep = sortedMembers[0];
-            globalVertex[curRep] = curRep;
-            if (globalRep != null) globalRep[curRep] = curRep;
-            int cIdx = 1;
-            int nextRep = cIdx < chain.Length ? chain[cIdx] : -1;
-            for (int i = 1; i < sortedMembers.Length; ++i) {
-                int gIdx = sortedMembers[i];
-                if (gIdx == nextRep) {
-                    curRep = gIdx;
-                    ++cIdx;
-                    nextRep = cIdx < chain.Length ? chain[cIdx] : -1;
-                }
-                globalVertex[gIdx] = curRep;
-                if (globalRep != null) globalRep[gIdx] = gIdx;
-            }
-        }
-
-        [MethodImpl(JitHints.Optimize)]
-        internal static LeafBuildResult[] BuildLeaves(Vector2d[] vertices, int[] perm, int[] leafLo, int[] leafHi,
-            DelaunayKernel2.ParallelRunner runner, CancellationToken cancellationToken)
-        {
+            int n = items.Length;
             int leafCount = leafLo.Length;
-            var results = new LeafBuildResult[leafCount];
+            int totalSlots = Math.Max(4, 2 * n);
+            var flatPts = new Vector2d[n];
+            var flatInput = new int[n];
+            var flatVertex = new int[n];
+            var flatRep = new int[n];
+            var flatV = new int[3 * totalSlots];
+            var flatH = new int[3 * totalSlots];
+            var spans = new LeafSpan[leafCount];
+            int globalInf = n;
 
-            void BuildOne(int b)
+            // Mark any trailing padding slots beyond 2*n as dead (-1).
+            for (int s = 2 * n; s < totalSlots; ++s) flatV[3 * s] = -1;
+
+            int maxLeaf = 0;
+            for (int b = 0; b < leafCount; ++b) {
+                int m = leafHi[b] - leafLo[b];
+                if (m > maxLeaf) maxLeaf = m;
+            }
+
+            void BuildOne(int b, DelaunayKernel2.LeafScratch sc)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int lo = leafLo[b], hi = leafHi[b], m = hi - lo;
-                if (IsCollinearRange(vertices, perm, lo, hi)) {
-                    var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
-                    results[b] = new LeafBuildResult(null, false, lo, hi, chain, sortedMembers);
+                int slotStart = 2 * lo, slotEnd = 2 * hi;
+
+                if (IsCollinearRange(items, lo, hi)) {
+                    var chain = BuildSpatialChain(items, lo, lo, m, flatPts, flatInput, flatVertex, flatRep);
+                    for (int s = slotStart; s < slotEnd; ++s) flatV[3 * s] = -1;
+                    spans[b] = new LeafSpan(lo, hi, slotStart, 0, slotStart, slotEnd, -1, false, chain);
                     return;
                 }
-                var leafPts = new Vector2d[m];
-                var leafInput = new int[m];
-                for (int i = 0; i < m; ++i) {
-                    int idx = perm[lo + i];
-                    leafPts[i] = vertices[idx];
-                    leafInput[i] = idx;
-                }
-                var localOrder = DelaunayKernel2.InsertionOrder(leafPts);
-                var orderedPts = new Vector2d[m];
-                var orderedInput = new int[m];
+
+                var localOrder = DelaunayKernel2.InsertionOrderSlice(items, lo, m, sc);
                 for (int r = 0; r < m; ++r) {
-                    int lr = localOrder[r];
-                    orderedPts[r] = leafPts[lr];
-                    orderedInput[r] = leafInput[lr];
+                    var it = items[lo + localOrder[r]];
+                    int pos = lo + r;
+                    flatPts[pos] = new Vector2d(it.X, it.Y);
+                    flatInput[pos] = it.Idx;
+                    flatVertex[pos] = -1;
+                    flatRep[pos] = it.Idx;
                 }
-                var kernel = new DelaunayKernel2(orderedPts, orderedInput);
-                bool hasArea = kernel.Build(cancellationToken);
+
+                bool hasArea = DelaunayKernel2.BuildSliceInPlace(
+                    flatPts, flatInput, flatVertex, flatRep,
+                    lo, m, flatV, flatH, slotStart, globalInf,
+                    sc, cancellationToken, out int used, out int anyGhost);
+
                 if (!hasArea) {
-                    var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
-                    results[b] = new LeafBuildResult(null, false, lo, hi, chain, sortedMembers);
+                    var chain = BuildSpatialChain(items, lo, lo, m, flatPts, flatInput, flatVertex, flatRep);
+                    for (int s = slotStart; s < slotEnd; ++s) flatV[3 * s] = -1;
+                    spans[b] = new LeafSpan(lo, hi, slotStart, 0, slotStart, slotEnd, -1, false, chain);
                 } else {
-                    results[b] = new LeafBuildResult(kernel, true, lo, hi);
+                    for (int s = slotStart + used; s < slotEnd; ++s) flatV[3 * s] = -1;
+                    spans[b] = new LeafSpan(lo, hi, slotStart, used, slotStart + used, slotEnd, anyGhost, true);
                 }
             }
 
             if (runner != null && leafCount > 1) {
-                runner.For(leafCount, BuildOne);
+                runner.For(leafCount, () => new DelaunayKernel2.LeafScratch(maxLeaf), BuildOne);
             } else {
-                for (int b = 0; b < leafCount; ++b) BuildOne(b);
-            }
-            return results;
-        }
-
-        [MethodImpl(JitHints.Optimize)]
-        internal static FlatLeafAssembly AssembleFlatLeaves(int totalPoints, int[] perm, CutNode[] cuts,
-            LeafBuildResult[] leafResults, DelaunayKernel2.ParallelRunner runner)
-        {
-            int leafCount = leafResults.Length;
-            int totalSlots = Math.Max(4, 2 * totalPoints);
-            var flatV = new int[3 * totalSlots];
-            var flatH = new int[3 * totalSlots];
-            var globalVertex = new int[totalPoints];
-            var globalRep = new int[totalPoints];
-            var spans = new LeafSpan[leafCount];
-            int globalInf = totalPoints;
-
-            // Mark any trailing padding slots beyond 2*totalPoints as dead (-1).
-            for (int s = 2 * totalPoints; s < totalSlots; ++s) flatV[3 * s] = -1;
-
-            void CopyLeaf(int b)
-            {
-                var lr = leafResults[b];
-                var lk = lr.Kernel;
-                int lo = lr.PointLo, hi = lr.PointHi;
-                int slotStart = 2 * lo, slotEnd = 2 * hi;
-                int used = lr.HasArea ? lk.TriangleSlots : 0;
-                int anyGhost = -1;
-
-                if (lr.HasArea) {
-                    int heOff = 3 * slotStart;
-                    int heCount = 3 * used;
-                    int lInf = lk.Infinite;
-                    var lv = lk.V;
-                    var lh = lk.H;
-                    var lRep = lk.Representative;
-                    for (int e = 0; e < heCount; ++e) {
-                        int v = lv[e];
-                        int gv = v == lInf ? globalInf : lRep[v];
-                        flatV[heOff + e] = gv;
-                        flatH[heOff + e] = lh[e] + heOff;
-                        if (gv == globalInf && anyGhost < 0) anyGhost = slotStart + (e / 3);
-                    }
-                    var lInput = lk.Input;
-                    var lVertex = lk.Vertex;
-                    int m = hi - lo;
-                    for (int r = 0; r < m; ++r) {
-                        int gIdx = lInput[r];
-                        globalVertex[gIdx] = lRep[lVertex[r]];
-                        globalRep[gIdx] = gIdx;
-                    }
-                } else if (lo < hi) {
-                    AssignChainReps(lr.Chain, lr.SortedChainMembers, globalVertex, globalRep);
-                }
-
-                for (int s = slotStart + used; s < slotEnd; ++s) flatV[3 * s] = -1;
-                spans[b] = new LeafSpan(lo, hi, slotStart, used, slotStart + used, slotEnd, anyGhost, lr.HasArea, lr.Chain);
+                var sc = new DelaunayKernel2.LeafScratch(maxLeaf);
+                for (int b = 0; b < leafCount; ++b) BuildOne(b, sc);
             }
 
-            if (runner != null && leafCount > 1) {
-                runner.For(leafCount, CopyLeaf);
-            } else {
-                for (int b = 0; b < leafCount; ++b) CopyLeaf(b);
-            }
-
-            return new FlatLeafAssembly(flatV, flatH, globalVertex, globalRep, totalSlots, globalInf, perm, cuts, spans, leafResults);
+            return new FlatLeafAssembly(flatPts, flatInput, flatVertex, flatRep, flatV, flatH, totalSlots, globalInf, cuts, spans);
         }
 
         /// <summary>
-        /// Runs the bottom-up parallel Dwyer (1987) / Guibas &amp; Stolfi (1985) merge tree over <paramref name="assembly"/>,
-        /// compacts unused slots at the root, and wraps the result in a <see cref="DelaunayKernel2"/> ready for
+        /// Runs the bottom-up parallel Dwyer (1987) / Guibas &amp; Stolfi (1985) merge tree over <paramref name="assembly"/>
+        /// in leaf-ordered spatial coordinates, compacts unused slots at the root, and wraps the result in a
+        /// <see cref="DelaunayKernel2"/> ready for
         /// <see cref="Publish(DelaunayKernel2, Vector2d[], bool, string, DelaunayKernel2.ParallelRunner)"/>.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal static DelaunayKernel2 MergeTree(Vector2d[] vertices, FlatLeafAssembly assembly,
+        internal static DelaunayKernel2 MergeTree(FlatLeafAssembly assembly,
             DelaunayKernel2.ParallelRunner runner, CancellationToken cancellationToken, out bool hasArea)
         {
-            int n = vertices.Length;
             int leafCount = assembly.Leaves.Length;
             int depth = 0;
             for (int k = leafCount; k > 1; k >>= 1) ++depth;
@@ -559,8 +517,9 @@ namespace g3
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var cut = assembly.Cuts[cutBase + p];
-                    next[p] = MergePair(vertices, assembly.Perm, cut, prevLevel[2 * p], prevLevel[2 * p + 1],
-                        assembly.V, assembly.H, assembly.GlobalVertex, assembly.Infinite, seamLimitOverride,
+                    next[p] = MergePair(assembly.Pts, assembly.Input, assembly.Vertex, assembly.Rep,
+                        cut, prevLevel[2 * p], prevLevel[2 * p + 1],
+                        assembly.V, assembly.H, assembly.Infinite, seamLimitOverride,
                         cancellationToken, out bool seamFb, out bool degenFb);
                     if (seamFb) pairSeamFb[p] = 1;
                     if (degenFb) pairDegenFb[p] = 1;
@@ -585,15 +544,14 @@ namespace g3
             var root = cur[0];
             hasArea = root.HasArea;
 
-            var identityInput = assembly.GlobalRep;
             if (!hasArea) {
-                return new DelaunayKernel2(vertices, identityInput, assembly.GlobalVertex, assembly.GlobalRep,
+                return new DelaunayKernel2(assembly.Pts, assembly.Input, assembly.Vertex, assembly.Rep,
                     assembly.V, assembly.H, 0);
             }
 
             int liveCount = CompactDeadSlots(assembly.V, assembly.H, assembly.TotalSlots);
             Debug.Assert(liveCount == root.LiveSlots);
-            return new DelaunayKernel2(vertices, identityInput, assembly.GlobalVertex, assembly.GlobalRep,
+            return new DelaunayKernel2(assembly.Pts, assembly.Input, assembly.Vertex, assembly.Rep,
                 assembly.V, assembly.H, liveCount);
         }
 
@@ -626,64 +584,47 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static SubtreeNode BuildSubtreeSerial(Vector2d[] vertices, int[] perm, int lo, int hi,
-            int[] flatV, int[] flatH, int[] globalVertex, int globalInf, CancellationToken cancellationToken)
+        static SubtreeNode BuildSubtreeSerial(Vector2d[] flatPts, int[] flatInput, int[] flatVertex, int[] flatRep,
+            int lo, int hi, int[] flatV, int[] flatH, int globalInf, CancellationToken cancellationToken)
         {
             int m = hi - lo;
-            if (IsCollinearRange(vertices, perm, lo, hi)) {
-                var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
-                for (int s = 2 * lo; s < 2 * hi; ++s) flatV[3 * s] = -1;
-                if (lo < hi)
-                    AssignChainReps(chain, sortedMembers, globalVertex, null);
-                return new SubtreeNode(lo, hi, false, -1, 0, 2 * lo, 2 * hi, chain);
-            }
-            var subPts = new Vector2d[m];
-            var subInput = new int[m];
-            for (int i = 0; i < m; ++i) {
-                int idx = perm[lo + i];
-                subPts[i] = vertices[idx];
-                subInput[i] = idx;
-            }
-            var localOrder = DelaunayKernel2.InsertionOrder(subPts);
-            var orderedPts = new Vector2d[m];
-            var orderedInput = new int[m];
-            for (int r = 0; r < m; ++r) {
-                int lr = localOrder[r];
-                orderedPts[r] = subPts[lr];
-                orderedInput[r] = subInput[lr];
-            }
-            var kernel = new DelaunayKernel2(orderedPts, orderedInput);
-            bool hasArea = kernel.Build(cancellationToken);
-
             int slotStart = 2 * lo, slotEnd = 2 * hi;
-            int used = hasArea ? kernel.TriangleSlots : 0;
-            int anyGhost = -1;
-            int[] resChain = null;
-            if (hasArea) {
-                int heOff = 3 * slotStart;
-                int heCount = 3 * used;
-                int lInf = kernel.Infinite;
-                var lv = kernel.V;
-                var lh = kernel.H;
-                var lRep = kernel.Representative;
-                for (int e = 0; e < heCount; ++e) {
-                    int v = lv[e];
-                    int gv = v == lInf ? globalInf : lRep[v];
-                    flatV[heOff + e] = gv;
-                    flatH[heOff + e] = lh[e] + heOff;
-                    if (gv == globalInf && anyGhost < 0) anyGhost = slotStart + (e / 3);
-                }
-                var lInput = kernel.Input;
-                var lVertex = kernel.Vertex;
-                for (int r = 0; r < m; ++r)
-                    globalVertex[lInput[r]] = lRep[lVertex[r]];
-            } else {
-                resChain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
-                if (lo < hi)
-                    AssignChainReps(resChain, sortedMembers, globalVertex, null);
+            var subItems = new CutItem[m];
+            for (int i = 0; i < m; ++i) {
+                int pos = lo + i;
+                var pt = flatPts[pos];
+                subItems[i] = new CutItem(pt.x, pt.y, flatInput[pos]);
+            }
+
+            if (IsCollinearRange(subItems, 0, m)) {
+                var chain = BuildSpatialChain(subItems, 0, lo, m, flatPts, flatInput, flatVertex, flatRep);
+                for (int s = slotStart; s < slotEnd; ++s) flatV[3 * s] = -1;
+                return new SubtreeNode(lo, hi, false, -1, 0, slotStart, slotEnd, chain);
+            }
+
+            var sc = new DelaunayKernel2.LeafScratch(m);
+            var localOrder = DelaunayKernel2.InsertionOrderSlice(subItems, 0, m, sc);
+            for (int r = 0; r < m; ++r) {
+                var it = subItems[localOrder[r]];
+                int pos = lo + r;
+                flatPts[pos] = new Vector2d(it.X, it.Y);
+                flatInput[pos] = it.Idx;
+                flatVertex[pos] = -1;
+                flatRep[pos] = it.Idx;
+            }
+
+            bool hasArea = DelaunayKernel2.BuildSliceInPlace(
+                flatPts, flatInput, flatVertex, flatRep,
+                lo, m, flatV, flatH, slotStart, globalInf,
+                sc, cancellationToken, out int used, out int anyGhost);
+
+            if (!hasArea) {
+                var chain = BuildSpatialChain(subItems, 0, lo, m, flatPts, flatInput, flatVertex, flatRep);
+                for (int s = slotStart; s < slotEnd; ++s) flatV[3 * s] = -1;
+                return new SubtreeNode(lo, hi, false, -1, 0, slotStart, slotEnd, chain);
             }
             for (int s = slotStart + used; s < slotEnd; ++s) flatV[3 * s] = -1;
-            return new SubtreeNode(lo, hi, hasArea, anyGhost, used, slotStart + used, slotEnd, resChain);
+            return new SubtreeNode(lo, hi, true, anyGhost, used, slotStart + used, slotEnd);
         }
 
         // ---------------------------------------------------------------- Dwyer / Guibas-Stolfi seam merge
@@ -756,7 +697,7 @@ namespace g3
         /// (<paramref name="findMax"/> = true) or minimum (<paramref name="findMax"/> = false) in cut order.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        static int FindExtremeGhost(Vector2d[] pts, int[] flatV, int[] flatH, int inf,
+        static int FindExtremeGhost(Vector2d[] pts, int[] flatRep, int[] flatV, int[] flatH, int inf,
             int startGhost, bool axisX, bool findMax, long workLimit, ref long work)
         {
             int cur = startGhost;
@@ -765,12 +706,12 @@ namespace g3
                 if (++work > workLimit) return -1;
                 int nxt = NextGhost(flatV, flatH, cur, inf);
                 GhostInfo(flatV, nxt, inf, out int nxtV, out _, out _, out _, out _);
-                bool nxtBetter = findMax ? LessCut(pts, curV, nxtV, axisX) : LessCut(pts, nxtV, curV, axisX);
+                bool nxtBetter = findMax ? LessCut(pts, flatRep, curV, nxtV, axisX) : LessCut(pts, flatRep, nxtV, curV, axisX);
                 if (nxtBetter) { cur = nxt; curV = nxtV; continue; }
 
                 int prv = PrevGhost(flatV, flatH, cur, inf);
                 GhostInfo(flatV, prv, inf, out int prvV, out _, out _, out _, out _);
-                bool prvBetter = findMax ? LessCut(pts, curV, prvV, axisX) : LessCut(pts, prvV, curV, axisX);
+                bool prvBetter = findMax ? LessCut(pts, flatRep, curV, prvV, axisX) : LessCut(pts, flatRep, prvV, curV, axisX);
                 if (prvBetter) { cur = prv; curV = prvV; continue; }
                 return cur;
             }
@@ -811,13 +752,13 @@ namespace g3
             return ExactPredicates.Orient2d(pts[R[0]], pts[R[q - 1]], pts[L[0]]) == 0;
         }
 
-        static int[] MergeSortedChains(Vector2d[] pts, int[] L, int[] R)
+        static int[] MergeSortedChains(Vector2d[] pts, int[] flatRep, int[] L, int[] R)
         {
             int p = L.Length, q = R.Length;
             var merged = new int[p + q];
             int i = 0, j = 0, k = 0;
             while (i < p && j < q) {
-                if (LessCut(pts, L[i], R[j], axisX: true)) merged[k++] = L[i++];
+                if (LessCut(pts, flatRep, L[i], R[j], axisX: true)) merged[k++] = L[i++];
                 else merged[k++] = R[j++];
             }
             while (i < p) merged[k++] = L[i++];
@@ -1003,8 +944,9 @@ namespace g3
         /// invariant fails.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        static SubtreeNode MergePair(Vector2d[] pts, int[] perm, CutNode cut, SubtreeNode left, SubtreeNode right,
-            int[] flatV, int[] flatH, int[] globalVertex, int inf, int seamLimitOverride, CancellationToken cancellationToken,
+        static SubtreeNode MergePair(Vector2d[] pts, int[] flatInput, int[] flatVertex, int[] flatRep,
+            CutNode cut, SubtreeNode left, SubtreeNode right,
+            int[] flatV, int[] flatH, int inf, int seamLimitOverride, CancellationToken cancellationToken,
             out bool hitSeamFallback, out bool hitDegenerateFallback)
         {
             hitSeamFallback = false;
@@ -1019,19 +961,19 @@ namespace g3
                 var L = left.Chain;
                 var R = right.Chain;
                 if (cut.HasCrossCutDuplicate) {
-                    int rep = Math.Min(L[0], R[0]);
-                    for (int i = cut.Lo; i < cut.Hi; ++i) globalVertex[perm[i]] = rep;
-                    return new SubtreeNode(cut.Lo, cut.Hi, false, -1, 0, 2 * cut.Lo, 2 * cut.Hi, new[] { rep });
+                    int repSpatial = flatRep[L[0]] < flatRep[R[0]] ? L[0] : R[0];
+                    for (int pos = cut.Lo; pos < cut.Hi; ++pos) flatVertex[pos] = repSpatial;
+                    return new SubtreeNode(cut.Lo, cut.Hi, false, -1, 0, 2 * cut.Lo, 2 * cut.Hi, new[] { repSpatial });
                 }
                 if (IsCollinearChainUnion(pts, L, R)) {
-                    var merged = MergeSortedChains(pts, L, R);
+                    var merged = MergeSortedChains(pts, flatRep, L, R);
                     return new SubtreeNode(cut.Lo, cut.Hi, false, -1, 0, 2 * cut.Lo, 2 * cut.Hi, merged);
                 }
             }
 
             if (cut.HasCrossCutDuplicate) {
                 hitDegenerateFallback = true;
-                return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             long seamLimit = seamLimitOverride > 0 ? seamLimitOverride : SeamWorkLimit(cut.Hi - cut.Lo);
@@ -1078,13 +1020,13 @@ namespace g3
                 Debug.Assert(left.SpareEnd - left.SpareCursor >= 2 * p);
                 Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
 
-                int gRStart = FindExtremeGhost(pts, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
+                int gRStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
                 if (gRStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
-                int lStartIdx = p <= 1 ? 0 : (LessCut(pts, L[0], L[p - 1], cut.AxisX) ? p - 1 : 0);
+                int lStartIdx = p <= 1 ? 0 : (LessCut(pts, flatRep, L[0], L[p - 1], cut.AxisX) ? p - 1 : 0);
                 int lBotIdx = lStartIdx;
                 int gRBot = gRStart;
                 GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
@@ -1094,7 +1036,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curLBot = L[lBotIdx];
                     if (p >= 2) {
@@ -1124,7 +1066,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curLTop = L[lTopIdx];
                     if (p >= 2) {
@@ -1162,7 +1104,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1176,7 +1118,7 @@ namespace g3
                     while (g != gRTop) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1194,13 +1136,13 @@ namespace g3
                 Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
                 Debug.Assert(right.SpareEnd - right.SpareCursor >= rightBudget + 2);
 
-                int gLStart = FindExtremeGhost(pts, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
+                int gLStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
                 if (gLStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
-                int rStartIdx = q <= 1 ? 0 : (LessCut(pts, R[0], R[q - 1], cut.AxisX) ? 0 : q - 1);
+                int rStartIdx = q <= 1 ? 0 : (LessCut(pts, flatRep, R[0], R[q - 1], cut.AxisX) ? 0 : q - 1);
                 int gLBot = gLStart;
                 GhostInfo(flatV, gLBot, inf, out lBot, out int lBotCw, out _, out _, out _);
                 int rBotIdx = rStartIdx;
@@ -1208,7 +1150,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curRBot = R[rBotIdx];
                     int oL = ExactPredicates.Orient2d(pts[lBot], pts[curRBot], pts[lBotCw]);
@@ -1239,7 +1181,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int curRTop = R[rTopIdx];
                     int oL = ExactPredicates.Orient2d(pts[curRTop], pts[lTop], pts[lTopCcw]);
@@ -1282,7 +1224,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1296,7 +1238,7 @@ namespace g3
                     while (g != gLTopPrev) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1312,15 +1254,15 @@ namespace g3
                 Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
                 Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
 
-                int gLStart = FindExtremeGhost(pts, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
+                int gLStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
                 if (gLStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
-                int gRStart = FindExtremeGhost(pts, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
+                int gRStart = FindExtremeGhost(pts, flatRep, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
                 if (gRStart < 0) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 // Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left).
@@ -1333,7 +1275,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int oL = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]);
                     if (oL < 0) {
@@ -1362,7 +1304,7 @@ namespace g3
                 while (true) {
                     if (++work > seamLimit) {
                         hitSeamFallback = true;
-                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                     }
                     int oL = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]);
                     if (oL < 0) {
@@ -1400,7 +1342,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1414,7 +1356,7 @@ namespace g3
                     while (g != gRTop) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
                         int nextG = (int)((uint)flatH[eNext] / 3u);
@@ -1432,7 +1374,7 @@ namespace g3
                     do {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1446,7 +1388,7 @@ namespace g3
                     while (g != gLTopPrev) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
                         int prevG = (int)((uint)flatH[ePrev] / 3u);
@@ -1462,7 +1404,7 @@ namespace g3
             if (allLeftDeleted && allRightDeleted) {
                 Debug.Assert(false, "Dwyer zipper cannot delete all ghosts on both sides when combined input has area.");
                 hitSeamFallback = true;
-                return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             // 5. Emit lower hull ghost gLow = (inf, rBot, lBot).
@@ -1485,7 +1427,7 @@ namespace g3
             while (leftHead >= 0 || rightHead >= 0) {
                 if (++work > seamLimit) {
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 // Prune non-Delaunay right triangles along rightHead (strict InCircle > 0).
@@ -1504,7 +1446,7 @@ namespace g3
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[r1], pts[r2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         int tw1 = flatH[rNext];
                         int n1;
@@ -1554,7 +1496,7 @@ namespace g3
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[l1], pts[l2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
-                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                            return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                         }
                         int tw1 = flatH[lPrev];
                         int n1;
@@ -1591,7 +1533,7 @@ namespace g3
                 if (!leftValid && !rightValid) {
                     Debug.Assert(false, "Dwyer zipper reached unreachable state with non-empty chains and no valid candidate.");
                     hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
                 }
 
                 bool pickLeft;
@@ -1603,7 +1545,7 @@ namespace g3
                     int s = ExactPredicates.InCircle(pts[curL], pts[curR], pts[lCand], pts[rCand]);
                     // Strict Delaunay: pick left iff rCand is strictly outside (curL, curR, lCand),
                     // or on a cocircular tie (s == 0) break deterministically by global vertex index.
-                    pickLeft = s < 0 || (s == 0 && lCand < rCand);
+                    pickLeft = s < 0 || (s == 0 && flatRep[lCand] < flatRep[rCand]);
                 }
 
                 int slot = Pop(freeSlots);
@@ -1644,7 +1586,7 @@ namespace g3
             if (curL != lTop || curR != rTop || freeSlots.Count != 1) {
                 Debug.Assert(false, "Dwyer zipper ended with mismatched tangent endpoints or spare slot count.");
                 hitSeamFallback = true;
-                return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                return BuildSubtreeSerial(pts, flatInput, flatVertex, flatRep, cut.Lo, cut.Hi, flatV, flatH, inf, cancellationToken);
             }
 
             // 7. Close upper hull ghost gHigh = (inf, lTop, rTop).
@@ -1705,85 +1647,162 @@ namespace g3
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool LessCut(Vector2d[] pts, int[] rep, int a, int b, bool axisX)
+        {
+            if (axisX) {
+                double ax = pts[a].x, bx = pts[b].x;
+                if (ax != bx) return ax < bx;
+                double ay = pts[a].y, by = pts[b].y;
+                if (ay != by) return ay < by;
+                return rep[a] < rep[b];
+            } else {
+                double ay = pts[a].y, by = pts[b].y;
+                if (ay != by) return ay < by;
+                double ax = pts[a].x, bx = pts[b].x;
+                if (ax != bx) return ax < bx;
+                return rep[a] < rep[b];
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool LessCut(in CutItem a, in CutItem b, bool axisX)
+        {
+            if (axisX) {
+                if (a.X != b.X) return a.X < b.X;
+                if (a.Y != b.Y) return a.Y < b.Y;
+                return a.Idx < b.Idx;
+            } else {
+                if (a.Y != b.Y) return a.Y < b.Y;
+                if (a.X != b.X) return a.X < b.X;
+                return a.Idx < b.Idx;
+            }
+        }
+
         [MethodImpl(JitHints.Optimize)]
-        static void SortByCutX(Vector2d[] pts, int[] idx, int lo, int hi)
+        static void SortCutItemsByX(CutItem[] items, int lo, int hi)
         {
             while (lo < hi) {
                 if (hi - lo <= 16) {
                     for (int i = lo + 1; i <= hi; ++i) {
-                        int key = idx[i], j = i - 1;
-                        while (j >= lo && LessCut(pts, key, idx[j], axisX: true)) {
-                            idx[j + 1] = idx[j];
+                        CutItem key = items[i];
+                        int j = i - 1;
+                        while (j >= lo && LessCut(in key, in items[j], axisX: true)) {
+                            items[j + 1] = items[j];
                             --j;
                         }
-                        idx[j + 1] = key;
+                        items[j + 1] = key;
                     }
                     return;
                 }
                 int mid = lo + ((hi - lo) >> 1);
-                if (LessCut(pts, idx[mid], idx[lo], axisX: true)) { int t = idx[mid]; idx[mid] = idx[lo]; idx[lo] = t; }
-                if (LessCut(pts, idx[hi], idx[lo], axisX: true)) { int t = idx[hi]; idx[hi] = idx[lo]; idx[lo] = t; }
-                if (LessCut(pts, idx[hi], idx[mid], axisX: true)) { int t = idx[hi]; idx[hi] = idx[mid]; idx[mid] = t; }
-                int piv = idx[mid];
+                if (LessCut(in items[mid], in items[lo], axisX: true)) { var t = items[mid]; items[mid] = items[lo]; items[lo] = t; }
+                if (LessCut(in items[hi], in items[lo], axisX: true)) { var t = items[hi]; items[hi] = items[lo]; items[lo] = t; }
+                if (LessCut(in items[hi], in items[mid], axisX: true)) { var t = items[hi]; items[hi] = items[mid]; items[mid] = t; }
+                CutItem piv = items[mid];
                 int i2 = lo, j2 = hi;
                 while (i2 <= j2) {
-                    while (LessCut(pts, idx[i2], piv, axisX: true)) ++i2;
-                    while (LessCut(pts, piv, idx[j2], axisX: true)) --j2;
+                    while (LessCut(in items[i2], in piv, axisX: true)) ++i2;
+                    while (LessCut(in piv, in items[j2], axisX: true)) --j2;
                     if (i2 <= j2) {
-                        int t = idx[i2]; idx[i2] = idx[j2]; idx[j2] = t;
+                        var t = items[i2]; items[i2] = items[j2]; items[j2] = t;
                         ++i2; --j2;
                     }
                 }
                 if (j2 - lo < hi - i2) {
-                    if (lo < j2) SortByCutX(pts, idx, lo, j2);
+                    if (lo < j2) SortCutItemsByX(items, lo, j2);
                     lo = i2;
                 } else {
-                    if (i2 < hi) SortByCutX(pts, idx, i2, hi);
+                    if (i2 < hi) SortCutItemsByX(items, i2, hi);
                     hi = j2;
                 }
             }
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void NthElement(Vector2d[] pts, int[] idx, int lo, int hi, int k, bool axisX)
+        static void NthElementPacked(CutItem[] items, int lo, int hi, int k, bool axisX)
         {
             int depthLimit = 64;
             while (lo < hi) {
                 if (hi - lo <= 16) {
                     for (int i = lo + 1; i <= hi; ++i) {
-                        int key = idx[i], j = i - 1;
-                        while (j >= lo && LessCut(pts, key, idx[j], axisX)) {
-                            idx[j + 1] = idx[j];
+                        CutItem key = items[i];
+                        int j = i - 1;
+                        while (j >= lo && LessCut(in key, in items[j], axisX)) {
+                            items[j + 1] = items[j];
                             --j;
                         }
-                        idx[j + 1] = key;
+                        items[j + 1] = key;
                     }
                     return;
                 }
                 if (depthLimit-- <= 0) {
-                    Array.Sort(idx, lo, hi - lo + 1, Comparer<int>.Create((a, b) => LessCut(pts, a, b, axisX) ? -1 : (a == b ? 0 : 1)));
+                    Array.Sort(items, lo, hi - lo + 1, Comparer<CutItem>.Create((a, b) => LessCut(in a, in b, axisX) ? -1 : (a.Idx == b.Idx ? 0 : 1)));
                     return;
                 }
 
                 int mid = lo + ((hi - lo) >> 1);
-                if (LessCut(pts, idx[mid], idx[lo], axisX)) { int t = idx[mid]; idx[mid] = idx[lo]; idx[lo] = t; }
-                if (LessCut(pts, idx[hi], idx[lo], axisX)) { int t = idx[hi]; idx[hi] = idx[lo]; idx[lo] = t; }
-                if (LessCut(pts, idx[hi], idx[mid], axisX)) { int t = idx[hi]; idx[hi] = idx[mid]; idx[mid] = t; }
+                if (LessCut(in items[mid], in items[lo], axisX)) { var t = items[mid]; items[mid] = items[lo]; items[lo] = t; }
+                if (LessCut(in items[hi], in items[lo], axisX)) { var t = items[hi]; items[hi] = items[lo]; items[lo] = t; }
+                if (LessCut(in items[hi], in items[mid], axisX)) { var t = items[hi]; items[hi] = items[mid]; items[mid] = t; }
 
                 int pivPos = hi - 1;
-                int piv = idx[mid];
-                idx[mid] = idx[pivPos];
-                idx[pivPos] = piv;
+                CutItem piv = items[mid];
+                items[mid] = items[pivPos];
+                items[pivPos] = piv;
 
+                double pivX = piv.X, pivY = piv.Y;
+                int pivIdx = piv.Idx;
                 int i2 = lo, j2 = pivPos;
-                while (true) {
-                    while (LessCut(pts, idx[++i2], piv, axisX)) { }
-                    while (LessCut(pts, piv, idx[--j2], axisX)) { }
-                    if (i2 >= j2) break;
-                    int t = idx[i2]; idx[i2] = idx[j2]; idx[j2] = t;
+                if (axisX) {
+                    while (true) {
+                        while (true) {
+                            ++i2;
+                            double x = items[i2].X;
+                            if (x < pivX) continue;
+                            if (x != pivX) break;
+                            double y = items[i2].Y;
+                            if (y < pivY) continue;
+                            if (y != pivY || items[i2].Idx >= pivIdx) break;
+                        }
+                        while (true) {
+                            --j2;
+                            double x = items[j2].X;
+                            if (x > pivX) continue;
+                            if (x != pivX) break;
+                            double y = items[j2].Y;
+                            if (y > pivY) continue;
+                            if (y != pivY || items[j2].Idx <= pivIdx) break;
+                        }
+                        if (i2 >= j2) break;
+                        CutItem t = items[i2]; items[i2] = items[j2]; items[j2] = t;
+                    }
+                } else {
+                    while (true) {
+                        while (true) {
+                            ++i2;
+                            double y = items[i2].Y;
+                            if (y < pivY) continue;
+                            if (y != pivY) break;
+                            double x = items[i2].X;
+                            if (x < pivX) continue;
+                            if (x != pivX || items[i2].Idx >= pivIdx) break;
+                        }
+                        while (true) {
+                            --j2;
+                            double y = items[j2].Y;
+                            if (y > pivY) continue;
+                            if (y != pivY) break;
+                            double x = items[j2].X;
+                            if (x > pivX) continue;
+                            if (x != pivX || items[j2].Idx <= pivIdx) break;
+                        }
+                        if (i2 >= j2) break;
+                        CutItem t = items[i2]; items[i2] = items[j2]; items[j2] = t;
+                    }
                 }
-                idx[pivPos] = idx[i2];
-                idx[i2] = piv;
+                items[pivPos] = items[i2];
+                items[i2] = piv;
 
                 if (i2 == k) return;
                 if (k < i2) hi = i2 - 1;

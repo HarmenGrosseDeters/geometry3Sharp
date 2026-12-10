@@ -231,15 +231,16 @@ namespace geometry3Sharp.Tests
             var vertices = DelaunayMesh2.CopyAndValidateSerial(pts);
             int k = 16;
 
-            var permSer = DelaunayMesh2.PartitionAlternatingCuts(vertices, k, null, out var cutsSer, out var loSer, out var hiSer);
-            DelaunayMesh2.FlatLeafAssembly asmSer, asmPar;
-            {
-                var lr = DelaunayMesh2.BuildLeaves(vertices, permSer, loSer, hiSer, null, default);
-                asmSer = DelaunayMesh2.AssembleFlatLeaves(n, permSer, cutsSer, lr, null);
-            }
+            var itemsSer = DelaunayMesh2.PartitionAlternatingCutsPacked(vertices, k, null, out var cutsSer, out var loSer, out var hiSer);
+            var permSer = new int[n];
+            for (int i = 0; i < n; ++i) permSer[i] = itemsSer[i].Idx;
+            DelaunayMesh2.FlatLeafAssembly asmSer = DelaunayMesh2.BuildAndAssembleFlatLeaves(itemsSer, cutsSer, loSer, hiSer, null, default);
+            DelaunayMesh2.FlatLeafAssembly asmPar;
 
             using (var runner = new DelaunayKernel2.ParallelRunner(4)) {
-                var permPar = DelaunayMesh2.PartitionAlternatingCuts(vertices, k, runner, out var cutsPar, out var loPar, out var hiPar);
+                var itemsPar = DelaunayMesh2.PartitionAlternatingCutsPacked(vertices, k, runner, out var cutsPar, out var loPar, out var hiPar);
+                var permPar = new int[n];
+                for (int i = 0; i < n; ++i) permPar[i] = itemsPar[i].Idx;
                 Assert.Equal(permSer, permPar);
                 Assert.Equal(cutsSer.Length, cutsPar.Length);
                 for (int i = 0; i < cutsSer.Length; ++i) {
@@ -249,8 +250,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(cutsSer[i].Hi, cutsPar[i].Hi);
                     Assert.Equal(cutsSer[i].SplitInputIndex, cutsPar[i].SplitInputIndex);
                 }
-                var lrPar = DelaunayMesh2.BuildLeaves(vertices, permPar, loPar, hiPar, runner, default);
-                asmPar = DelaunayMesh2.AssembleFlatLeaves(n, permPar, cutsPar, lrPar, runner);
+                asmPar = DelaunayMesh2.BuildAndAssembleFlatLeaves(itemsPar, cutsPar, loPar, hiPar, runner, default);
             }
 
             // Every input index appears once across the K leaves, and alternating x/y cut ordering holds (ties by input index).
@@ -373,10 +373,9 @@ namespace geometry3Sharp.Tests
                 new Vector2d(2, 0.5),  // 5
             };
             var verts = DelaunayMesh2.CopyAndValidateSerial(pts);
-            var perm = DelaunayMesh2.PartitionAlternatingCuts(verts, 2, null, out var cuts, out var lo, out var hi);
-            var leaves = DelaunayMesh2.BuildLeaves(verts, perm, lo, hi, null, default);
-            var asm = DelaunayMesh2.AssembleFlatLeaves(verts.Length, perm, cuts, leaves, null);
-            var kernel = DelaunayMesh2.MergeTree(verts, asm, null, default, out bool hasArea);
+            var items = DelaunayMesh2.PartitionAlternatingCutsPacked(verts, 2, null, out var cuts, out var lo, out var hi);
+            var asm = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, lo, hi, null, default);
+            var kernel = DelaunayMesh2.MergeTree(asm, null, default, out bool hasArea);
             Assert.True(hasArea);
             Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
             Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
@@ -386,7 +385,7 @@ namespace geometry3Sharp.Tests
             for (int t = 0; t < kernel.TriangleSlots; ++t) {
                 int a = kernel.V[3 * t], b = kernel.V[3 * t + 1], c = kernel.V[3 * t + 2];
                 if (a == kernel.Infinite || b == kernel.Infinite || c == kernel.Infinite) continue;
-                var tri = new[] { a, b, c };
+                var tri = new[] { kernel.Representative[a], kernel.Representative[b], kernel.Representative[c] };
                 Array.Sort(tri);
                 if (tri[0] == 1 && tri[1] == 2 && tri[2] == 3) hasLeftPick = true;
                 if (tri[0] == 1 && tri[1] == 3 && tri[2] == 4) hasRightPick = true;
@@ -430,10 +429,9 @@ namespace geometry3Sharp.Tests
 
             foreach (var (name, pts) in new[] { ("left-ear", leftEar), ("right-ear", rightEar) }) {
                 var verts = DelaunayMesh2.CopyAndValidateSerial(pts);
-                var perm = DelaunayMesh2.PartitionAlternatingCuts(verts, 2, null, out var cuts, out var lo, out var hi);
-                var leaves = DelaunayMesh2.BuildLeaves(verts, perm, lo, hi, null, default);
-                var asm = DelaunayMesh2.AssembleFlatLeaves(verts.Length, perm, cuts, leaves, null);
-                var kernel = DelaunayMesh2.MergeTree(verts, asm, null, default, out bool hasArea);
+                var items = DelaunayMesh2.PartitionAlternatingCutsPacked(verts, 2, null, out var cuts, out var lo, out var hi);
+                var asm = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, lo, hi, null, default);
+                var kernel = DelaunayMesh2.MergeTree(asm, null, default, out bool hasArea);
                 Assert.True(hasArea);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
@@ -573,10 +571,9 @@ namespace geometry3Sharp.Tests
                 new Vector2d(10.0, 5.0),  // 5
             };
             var verts = DelaunayMesh2.CopyAndValidateSerial(pts);
-            var perm = DelaunayMesh2.PartitionAlternatingCuts(verts, 2, null, out var cuts, out var lo, out var hi);
-            var leaves = DelaunayMesh2.BuildLeaves(verts, perm, lo, hi, null, default);
-            var asm = DelaunayMesh2.AssembleFlatLeaves(verts.Length, perm, cuts, leaves, null);
-            var kernel = DelaunayMesh2.MergeTree(verts, asm, null, default, out bool hasArea);
+            var items = DelaunayMesh2.PartitionAlternatingCutsPacked(verts, 2, null, out var cuts, out var lo, out var hi);
+            var asm = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, lo, hi, null, default);
+            var kernel = DelaunayMesh2.MergeTree(asm, null, default, out bool hasArea);
             Assert.True(hasArea);
             Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
 
@@ -585,7 +582,7 @@ namespace geometry3Sharp.Tests
             for (int t = 0; t < kernel.TriangleSlots; ++t) {
                 int a = kernel.V[3 * t], b = kernel.V[3 * t + 1], c = kernel.V[3 * t + 2];
                 if (a == kernel.Infinite || b == kernel.Infinite || c == kernel.Infinite) continue;
-                var s = new[] { a, b, c };
+                var s = new[] { kernel.Representative[a], kernel.Representative[b], kernel.Representative[c] };
                 Array.Sort(s);
                 if (s[0] == 3 && s[1] == 4 && s[2] == 5) { hasRightTri = true; break; }
             }
@@ -999,6 +996,126 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2_400_000_000L, DelaunayMesh2.SeamWorkLimit(300_000_000));
             Assert.Equal(256L, DelaunayMesh2.SeamWorkLimit(0));
             Assert.Equal(256L, DelaunayMesh2.SeamWorkLimit(32));
+        }
+
+        static ulong ExactSlotOrderHash(TriangulationMesh2 m)
+        {
+            const ulong Offset = 14695981039346656037UL;
+            const ulong Prime = 1099511628211UL;
+            ulong h = Offset;
+            h ^= (ulong)(uint)m.Vertices.Count; h *= Prime;
+            h ^= (ulong)(uint)m.TriangleCount; h *= Prime;
+            for (int i = 0; i < m.Vertices.Count; ++i) {
+                h ^= (ulong)BitConverter.DoubleToInt64Bits(m.Vertices[i].x); h *= Prime;
+                h ^= (ulong)BitConverter.DoubleToInt64Bits(m.Vertices[i].y); h *= Prime;
+            }
+            for (int i = 0; i < m.InputToVertex.Count; ++i) {
+                h ^= (ulong)(uint)m.InputToVertex[i]; h *= Prime;
+            }
+            for (int t = 0; t < m.TriangleCount; ++t) {
+                var tri = m.Triangles[t];
+                var nb = m.Neighbours[t];
+                h ^= (ulong)(uint)tri.a; h *= Prime;
+                h ^= (ulong)(uint)tri.b; h *= Prime;
+                h ^= (ulong)(uint)tri.c; h *= Prime;
+                h ^= (ulong)(uint)nb.a; h *= Prime;
+                h ^= (ulong)(uint)nb.b; h *= Prime;
+                h ^= (ulong)(uint)nb.c; h *= Prime;
+            }
+            return h;
+        }
+
+        [Theory]
+        [InlineData("uniform", 16384, 10241614620578070276UL)]
+        [InlineData("grid", 16384, 16204560873103875542UL)]
+        [InlineData("duplicates", 16384, 12804902216767830721UL)]
+        [InlineData("along_cuts", 16384, 14791842565980337460UL)]
+        [InlineData("clustered", 16384, 17856886015583076239UL)]
+        [InlineData("utm", 16384, 9115060622437321705UL)]
+        [InlineData("rotated_diagonal", 16384, 17416386745169515782UL)]
+        [InlineData("uniform", 65536, 17607892202206728121UL)]
+        public void MasterOptionC_ExactSlotOrderHashes_MatchBitIdentically(string kind, int n, ulong expectedHash)
+        {
+            var pts = MakeAdversarial(kind, n);
+            var res1 = new DelaunayMesh2 { MaxThreads = 1 }.Compute(pts);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+            Assert.Equal(Triangulation2Status.Success, res1.Status);
+            Assert.True(res1.Mesh.IsValid(out string why), why);
+            ulong h1 = ExactSlotOrderHash(res1.Mesh);
+            Assert.Equal(expectedHash, h1);
+
+            var res4 = new DelaunayMesh2 { MaxThreads = 4 }.Compute(pts);
+            AssertBitIdentical(res1, res4, $"{kind}-{n}-1T-eq-4T");
+        }
+
+        [Fact]
+        public void LeafScratch_StampWraparound_AndLazyMarkStartAt_WorkCorrectly()
+        {
+            // 1. Force stamp wraparound in BuildSliceInPlace across two leaves reusing one LeafScratch.
+            var pts = MakeAdversarial("uniform", 512);
+            var verts = DelaunayMesh2.CopyAndValidateSerial(pts);
+            var items = DelaunayMesh2.PartitionAlternatingCutsPacked(verts, 4, null, out var cuts, out var lo, out var hi);
+            int n = items.Length;
+            int totalSlots = Math.Max(4, 2 * n);
+            var flatPts = new Vector2d[n];
+            var flatInput = new int[n];
+            var flatVertex = new int[n];
+            var flatRep = new int[n];
+            var flatV = new int[3 * totalSlots];
+            var flatH = new int[3 * totalSlots];
+            var spans = new DelaunayMesh2.LeafSpan[4];
+            var sc = new DelaunayKernel2.LeafScratch(256);
+            // Pre-seed Mark with values that unchecked int overflow would collide with.
+            for (int k = 0; k < sc.Mark.Length; ++k) sc.Mark[k] = (k & 1) == 0 ? int.MinValue : int.MinValue + 1;
+            sc.Stamp = int.MaxValue - 3;
+            for (int b = 0; b < 4; ++b) {
+                int l = lo[b], h = hi[b], m = h - l;
+                var ord = DelaunayKernel2.InsertionOrderSlice(items, l, m, sc);
+                for (int r = 0; r < m; ++r) {
+                    var it = items[l + ord[r]];
+                    int pos = l + r;
+                    flatPts[pos] = new Vector2d(it.X, it.Y);
+                    flatInput[pos] = it.Idx;
+                    flatVertex[pos] = -1;
+                    flatRep[pos] = it.Idx;
+                }
+                bool area = DelaunayKernel2.BuildSliceInPlace(flatPts, flatInput, flatVertex, flatRep,
+                    l, m, flatV, flatH, 2 * l, n, sc, default, out int used, out int anyGhost);
+                Assert.True(area);
+                for (int s = 2 * l + used; s < 2 * h; ++s) flatV[3 * s] = -1;
+                spans[b] = new DelaunayMesh2.LeafSpan(l, h, 2 * l, used, 2 * l + used, 2 * h, anyGhost, true);
+            }
+            Assert.True(sc.Stamp > 0 && sc.Stamp < int.MaxValue - 3,
+                $"Expected LeafScratch stamp to wrap cleanly to a small positive value, got {sc.Stamp}.");
+            var asm = new DelaunayMesh2.FlatLeafAssembly(flatPts, flatInput, flatVertex, flatRep, flatV, flatH, totalSlots, n, cuts, spans);
+            var kernel = DelaunayMesh2.MergeTree(asm, null, default, out bool hasArea);
+            Assert.False(kernel.HasMarkAboveStampForTests());
+            var wrapped = DelaunayMesh2.Publish(kernel, verts, hasArea, null, null);
+            var normal = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 256, DivideAndConquer = true }.Compute(pts);
+            AssertBitIdentical(normal, wrapped, "stamp-wraparound");
+
+            // 2. Small cocircular tie count (0 < ties <= 4096) exercises lazy EnsureMark() in CanonicalizeSmallTies
+            //    and lazy EnsureStartAt() in Fan on the prebuilt Option C kernel.
+            var smallTiePts = new List<Vector2d>(16384);
+            // 16 disjoint cocircular unit squares -> 16 ties (well below SmallTieCap = 4096).
+            for (int q = 0; q < 16; ++q) {
+                double ox = 10.0 + q * 3.0;
+                smallTiePts.Add(new Vector2d(ox, 10.0));
+                smallTiePts.Add(new Vector2d(ox + 1.0, 10.0));
+                smallTiePts.Add(new Vector2d(ox + 1.0, 11.0));
+                smallTiePts.Add(new Vector2d(ox, 11.0));
+            }
+            var extra = MakeAdversarial("uniform", 16384 - smallTiePts.Count);
+            smallTiePts.AddRange(extra);
+            var arr = smallTiePts.ToArray();
+            var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(arr);
+            var dc1 = new DelaunayMesh2 { MaxThreads = 1 }.Compute(arr);
+            var dc4 = new DelaunayMesh2 { MaxThreads = 4 }.Compute(arr);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            AssertOracleContract(oracle, dc1, "lazy-mark-small-ties");
+            AssertBitIdentical(dc1, dc4, "lazy-mark-small-ties-1T-eq-4T");
         }
     }
 }
