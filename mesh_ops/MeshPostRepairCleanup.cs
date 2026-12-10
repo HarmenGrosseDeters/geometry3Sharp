@@ -726,6 +726,7 @@ namespace gs
             readonly AxisAlignedBox3d[] compBoxes;
             readonly Dictionary<int, int> compOfFirstTri;
             readonly AxisAlignedBox3d meshBounds;
+            readonly int firstVertexId;
             readonly List<int> openIndices;
             readonly int[][] walkedComps;
             readonly DSubmesh3[] subs;
@@ -748,6 +749,11 @@ namespace gs
                 subs = new DSubmesh3[numComps];
                 trees = new DMeshAABBTree3[numComps];
                 meshBounds = mesh.GetBounds();
+                firstVertexId = DMesh3.InvalidID;
+                foreach (int vi in mesh.VertexIndices()) {
+                    firstVertexId = vi;
+                    break;
+                }
 
                 for (int c = 0; c < numComps; ++c) {
                     int first = compStart[c], count = compStart[c + 1] - first;
@@ -823,11 +829,14 @@ namespace gs
                 if (gone == null || gone.Count == 0 || mesh.VertexCount == 0)
                     return meshBounds;
                 bool touchesBoundary = false;
+                bool firstVertTouched = false;
                 for (int gi = 0; gi < gone.Count && !touchesBoundary; ++gi) {
                     int[] g = gone[gi];
                     for (int ti = 0; ti < g.Length && !touchesBoundary; ++ti) {
                         Index3i tv = mesh.GetTriangle(g[ti]);
                         for (int k = 0; k < 3; ++k) {
+                            if (tv[k] == firstVertexId)
+                                firstVertTouched = true;
                             Vector3d p = mesh.GetVertex(tv[k]);
                             if (!(p.x > meshBounds.Min.x && p.x < meshBounds.Max.x)
                                 || !(p.y > meshBounds.Min.y && p.y < meshBounds.Max.y)
@@ -837,6 +846,16 @@ namespace gs
                             }
                         }
                     }
+                }
+                if (touchesBoundary == false && firstVertTouched) {
+                    var firstTris = new HashSet<int>();
+                    foreach (int t in mesh.VtxTrianglesItr(firstVertexId))
+                        firstTris.Add(t);
+                    foreach (int[] g in gone)
+                        foreach (int t in g)
+                            firstTris.Remove(t);
+                    if (firstTris.Count == 0)
+                        touchesBoundary = true;
                 }
                 if (touchesBoundary == false)
                     return meshBounds;

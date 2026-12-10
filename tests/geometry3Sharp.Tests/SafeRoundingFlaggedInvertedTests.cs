@@ -469,5 +469,335 @@ namespace geometry3Sharp.Tests
                 gParallel.SerialOnThisThread = prevSerial;
             }
         }
+
+        [Fact]
+        public void BoundsWithout_RemovedFirstVertexExposesNaNVertex_MatchesReference()
+        {
+            // Reviewer repro (#2550): removing small box (vertices 0..7) removes the mesh's first vertex
+            // strictly inside meshBounds, exposing isolated NaN vertex 8 before big box (vertices 9..16).
+            DMesh3 m = ClosedBox(new Vector3d(2, 2, 2), new Vector3d(3, 3, 3));
+            m.AppendVertex(new Vector3d(double.NaN, 1, 1));
+            new MeshEditor(m).AppendMesh(ClosedBox(Vector3d.Zero, new Vector3d(10, 10, 10)));
+
+            MeshRoundingRepair.component_labels(m, out int[] compStart, out int[] compTris);
+            int len0 = compStart[1] - compStart[0];
+            var state = new byte[m.MaxTriangleID];
+            var walk = new List<int>(len0);
+            MeshRoundingRepair.walk_component(m, compTris[compStart[0]], state, new List<int>(), walk);
+            int[] firstComp = walk.ToArray();
+            Assert.Equal(12, firstComp.Length);
+
+            var gone = new List<int[]> { firstComp };
+            var rest = new DMesh3(m);
+            foreach (int t in firstComp)
+                rest.RemoveTriangle(t);
+            AxisAlignedBox3d expected = rest.GetBounds();
+
+            var eval = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+            AxisAlignedBox3d actual = eval.bounds_without(gone);
+
+            Assert.True(double.IsNaN(expected.Min.x));
+            Assert.True(double.IsNaN(expected.Max.x));
+            Assert.True(double.IsNaN(actual.Min.x));
+            Assert.True(double.IsNaN(actual.Max.x));
+            Assert.Equal(expected.Min.y, actual.Min.y);
+            Assert.Equal(expected.Max.y, actual.Max.y);
+            Assert.Equal(expected.Min.z, actual.Min.z);
+            Assert.Equal(expected.Max.z, actual.Max.z);
+        }
+
+        [Fact]
+        public void RandomDifferential_AndSurfacesMeet_MatchesFindInvertedComponents()
+        {
+            // Deterministic crossing depth-2 case that requires surfaces_meet to suppress flagging:
+            // outer [0,10]^3 (outward, depth 0) encloses middle [1,9]^3 (inverted cavity of outer, depth 1, with face center pushed inward to (2.5,5,5) crossing inner),
+            // which encloses inner [3,7]^3 (inverted, depth 2 -> cavity == false), so surfaces_meet must clear inner; kills a mutant skipping surfaces_meet.
+            {
+                DMesh3 mMeet = ClosedBox(Vector3d.Zero, new Vector3d(10, 10, 10), false);
+                DMesh3 middle = new GridBox3Generator { Box = new Box3d(new Vector3d(5, 5, 5), new Vector3d(4, 4, 4)), EdgeVertices = 5 }.Generate().MakeDMesh();
+                middle.ReverseOrientation(false);
+                foreach (int vid in middle.VertexIndices()) {
+                    Vector3d p = middle.GetVertex(vid);
+                    if (p.x > 8.99 && Math.Abs(p.y - 5.0) < 0.01 && Math.Abs(p.z - 5.0) < 0.01) {
+                        middle.SetVertex(vid, new Vector3d(2.5, 5.0, 5.0));
+                        break;
+                    }
+                }
+                DMesh3 inner = ClosedBox(new Vector3d(3, 3, 3), new Vector3d(7, 7, 7), true);
+                new MeshEditor(mMeet).AppendMesh(middle);
+                new MeshEditor(mMeet).AppendMesh(inner);
+                MeshRoundingRepair.component_labels(mMeet, out int[] cs, out int[] ct);
+                int innerComp = -1;
+                for (int c = 0; c + 1 < cs.Length; ++c)
+                    if (cs[c + 1] - cs[c] == 12 && mMeet.GetVertex(mMeet.GetTriangle(ct[cs[c]]).a).x > 2.5 && mMeet.GetVertex(mMeet.GetTriangle(ct[cs[c]]).a).x < 7.5)
+                        innerComp = c;
+                Assert.True(innerComp >= 0);
+                var walk = new List<int>(12);
+                MeshRoundingRepair.walk_component(mMeet, ct[cs[innerComp]], new byte[mMeet.MaxTriangleID], new List<int>(), walk);
+                var cands = new List<int[]> { walk.ToArray() };
+                var evalMeet = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(mMeet, cs, ct);
+                List<int[]> expMeet = MeshPostRepairCleanup.FindInvertedComponents(mMeet);
+                List<int[]> resMeet = evalMeet.Evaluate(cands, new List<int[]>());
+                Assert.Empty(expMeet);
+                Assert.Empty(resMeet);
+            }
+
+            // Reduced differential suite across random multi-box scenes (outward/inverted, nested, shared faces, crossing, opened, candidate-in-gone)
+            int nonEmptyCases = 0, candInGoneHits = 0;
+            for (int seed = 0; seed < 300; ++seed) {
+                var rng = new Random(seed * 997 + 17);
+                int nBoxes = 2 + rng.Next(6);
+                var m = new DMesh3();
+                for (int b = 0; b < nBoxes; ++b) {
+                    int x0 = rng.Next(0, 5), y0 = rng.Next(0, 5), z0 = rng.Next(0, 5);
+                    int dx = 1 + rng.Next(1, 5), dy = 1 + rng.Next(1, 5), dz = 1 + rng.Next(1, 5);
+                    bool inv = rng.Next(2) == 0;
+                    DMesh3 box = ClosedBox(new Vector3d(x0, y0, z0), new Vector3d(x0 + dx, y0 + dy, z0 + dz), inv);
+                    if (rng.Next(4) == 0) {
+                        int openTris = 1 + rng.Next(2);
+                        for (int k = 0; k < openTris && box.TriangleCount > 1; ++k) {
+                            foreach (int tid in box.TriangleIndices()) {
+                                box.RemoveTriangle(tid);
+                                break;
+                            }
+                        }
+                    }
+                    new MeshEditor(m).AppendMesh(box);
+                }
+
+                MeshRoundingRepair.component_labels(m, out int[] compStart, out int[] compTris);
+                int nc = compStart.Length - 1;
+                var allComps = new List<int[]>(nc);
+                var candidates = new List<int[]>();
+                var state = new byte[m.MaxTriangleID];
+                var stack = new List<int>();
+                for (int c = 0; c < nc; ++c) {
+                    int len = compStart[c + 1] - compStart[c];
+                    var walk = new List<int>(len);
+                    MeshRoundingRepair.walk_component(m, compTris[compStart[c]], state, stack, walk);
+                    int[] arr = walk.ToArray();
+                    allComps.Add(arr);
+                    bool closed = true;
+                    foreach (int t in arr) {
+                        Index3i te = m.GetTriEdges(t);
+                        if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) {
+                            closed = false;
+                            break;
+                        }
+                    }
+                    if (closed && MeshPostRepairCleanup.volume_sign(m, arr) < 0)
+                        candidates.Add(arr);
+                }
+                if (candidates.Count == 0)
+                    continue;
+
+                var gone = new List<int[]>();
+                var isCandGone = new bool[allComps.Count];
+                for (int c = 0; c < allComps.Count; ++c) {
+                    if (rng.Next(3) == 0) {
+                        gone.Add(allComps[c]);
+                        if (candidates.Contains(allComps[c]))
+                            isCandGone[c] = true;
+                    }
+                }
+                foreach (bool g in isCandGone)
+                    if (g) { candInGoneHits++; break; }
+
+                var eval = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+                List<int[]> actual = eval.Evaluate(candidates, gone);
+
+                var rest = new DMesh3(m);
+                foreach (int[] g in gone)
+                    foreach (int t in g)
+                        rest.RemoveTriangle(t);
+                var flagged = new bool[m.MaxTriangleID];
+                foreach (int[] fc in MeshPostRepairCleanup.FindInvertedComponents(rest))
+                    foreach (int t in fc)
+                        flagged[t] = true;
+                var expected = new List<int[]>();
+                for (int i = 0; i < candidates.Count; ++i)
+                    if (flagged[candidates[i][0]])
+                        expected.Add(candidates[i]);
+
+                if (expected.Count > 0)
+                    nonEmptyCases++;
+
+                Assert.Equal(expected.Count, actual.Count);
+                for (int i = 0; i < expected.Count; ++i)
+                    Assert.True(ReferenceEquals(expected[i], actual[i]), $"seed={seed} mismatch at {i}");
+            }
+
+            Assert.True(nonEmptyCases > 40);
+            Assert.True(candInGoneHits > 10);
+        }
+
+        [Fact]
+        public void LargeOpenBowl_AboveBoxBlock_BlockClosedMergeAndNotAContainer()
+        {
+            // GridBox3Generator(EdgeVertices=48) has 26,508 tris (> BoxBlock = 16,384).
+            // Deleting triangles strictly in face 0 & face 1 (compTris index < 8,000, all in block 0) makes:
+            // - block 0 open (bClosed[0] == false), later block(s) closed (bClosed[last] == true),
+            // - |FastWindingNumber(0,0,0)| ~ 0.62 (between 0.5 and 0.75), so OpenBodies does NOT enclose center
+            //   while mistakenly treating it as a closed container (dropping isClosed[j]==false) WOULD suppress the candidate.
+            DMesh3 openBowl = new GridBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 2)),
+                EdgeVertices = 48
+            }.Generate().MakeDMesh();
+            int perFace = 2 * 47 * 47; // 4,418 tris per face
+            var toRemove = new List<int>();
+            // Remove interior regions strictly within face 0 (indices 0..perFace-1) and ~65% of face 1 (indices perFace..2*perFace-1)
+            // so total open-region solid angle keeps |FWN(0,0,0)| ~ 0.62 and every boundary triangle stays in block 0 (index < 16,384).
+            for (int t = 0; t < 2 * perFace; ++t) {
+                Vector3d c = openBowl.GetTriCentroid(t);
+                int interiorAxes = (Math.Abs(c.x) < 1.85 ? 1 : 0) + (Math.Abs(c.y) < 1.85 ? 1 : 0) + (Math.Abs(c.z) < 1.85 ? 1 : 0);
+                if (t < perFace) {
+                    if (interiorAxes >= 2)
+                        toRemove.Add(t);
+                } else {
+                    int midAxes = (Math.Abs(c.x) < 1.80 ? 1 : 0) + (Math.Abs(c.y) < 1.80 ? 1 : 0) + (Math.Abs(c.z) < 1.80 ? 1 : 0);
+                    if (midAxes >= 2)
+                        toRemove.Add(t);
+                }
+            }
+            foreach (int t in toRemove)
+                openBowl.RemoveTriangle(t);
+            Assert.True(openBowl.TriangleCount > 18000);
+
+            DMesh3 cand = SafeRoundingInsideOutResidueTests.Bipyramid(17, 1e-4, 1e-8, Vector3d.Zero, true);
+            DMesh3 m = new DMesh3(openBowl);
+            new MeshEditor(m).AppendMesh(cand);
+
+            MeshRoundingRepair.component_labels(m, out int[] compStart, out int[] compTris);
+            Assert.Equal(3, compStart.Length);
+            int bowlIdx = (compStart[1] - compStart[0]) > 1000 ? 0 : 1;
+            int bowlFirst = compStart[bowlIdx], bowlCount = compStart[bowlIdx + 1] - bowlFirst;
+            Assert.True(bowlCount > 16384);
+
+            // Verify every boundary-edge triangle of openBowl lies in block 0 (index < 16384)
+            int boundaryInLaterBlock = 0, boundaryInBlock0 = 0;
+            for (int i = 0; i < bowlCount; ++i) {
+                Index3i te = m.GetTriEdges(compTris[bowlFirst + i]);
+                if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) {
+                    if (i < 16384) boundaryInBlock0++;
+                    else boundaryInLaterBlock++;
+                }
+            }
+            Assert.True(boundaryInBlock0 > 0);
+            Assert.Equal(0, boundaryInLaterBlock);
+
+            // Confirm winding number magnitude at origin is between 0.5 and 0.75
+            var tree = new DMeshAABBTree3(new DSubmesh3(openBowl, openBowl.TriangleIndices()).SubMesh, true);
+            double w0 = Math.Abs(tree.FastWindingNumber(Vector3d.Zero));
+            Assert.InRange(w0, 0.52, 0.73);
+
+            int candIdx = 1 - bowlIdx;
+            var candWalk = new List<int>(34);
+            MeshRoundingRepair.walk_component(m, compTris[compStart[candIdx]], new byte[m.MaxTriangleID], new List<int>(), candWalk);
+            var candidates = new List<int[]> { candWalk.ToArray() };
+
+            List<int[]> expected = MeshPostRepairCleanup.FindInvertedComponents(m);
+            Assert.Single(expected);
+
+            var evalParallel = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+            List<int[]> actualPar = evalParallel.Evaluate(candidates, new List<int[]>());
+            Assert.Single(actualPar);
+            Assert.Equal(expected[0][0], actualPar[0][0]);
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                var evalSerial = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+                List<int[]> actualSer = evalSerial.Evaluate(candidates, new List<int[]>());
+                Assert.Single(actualSer);
+                Assert.Equal(expected[0][0], actualSer[0][0]);
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
+
+        [Fact]
+        public void LargeClosedDome_AboveBoxBlock_BlockBoxMergeIncludesNonZeroBlocks()
+        {
+            // GridBox3Generator(EdgeVertices=42) has 6 * 2 * 41^2 = 20,172 triangles (> BoxBlock = 16,384 => 2 blocks).
+            // Pushing vertices that appear ONLY in block 1 (index >= 16384) out to z=5 creates a closed dome whose
+            // block-0 AABB stops at z<=1 while the full component box extends to z=5 around the cavity at (0,0,3).
+            DMesh3 dome = new GridBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)),
+                EdgeVertices = 42
+            }.Generate().MakeDMesh();
+            Assert.Equal(20172, dome.TriangleCount);
+
+            MeshRoundingRepair.component_labels(dome, out int[] dStart, out int[] dTris);
+            Assert.Equal(2, dStart.Length);
+            var inBlock0Vert = new bool[dome.MaxVertexID];
+            for (int i = 0; i < 16384; ++i) {
+                Index3i tv = dome.GetTriangle(dTris[i]);
+                inBlock0Vert[tv.a] = inBlock0Vert[tv.b] = inBlock0Vert[tv.c] = true;
+            }
+            // Detect the dominant face (axis & sign) of block-1-only interior vertices, then push those vertices out to distance 5 along that face normal.
+            AxisAlignedBox3d block0Box = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < 16384; ++i)
+                block0Box.Contain(dome.GetTriBounds(dTris[i]));
+            int domeAxis = -1;
+            double domeSign = 0;
+            foreach (int vid in dome.VertexIndices()) {
+                if (inBlock0Vert[vid])
+                    continue;
+                Vector3d p = dome.GetVertex(vid);
+                for (int a = 0; a < 3; ++a) {
+                    if (Math.Abs(p[a]) > 0.99 && Math.Abs(p[(a + 1) % 3]) < 0.7 && Math.Abs(p[(a + 2) % 3]) < 0.7) {
+                        domeAxis = a;
+                        domeSign = Math.Sign(p[a]);
+                        break;
+                    }
+                }
+                if (domeAxis >= 0)
+                    break;
+            }
+            Assert.True(domeAxis >= 0);
+
+            int pushed = 0;
+            foreach (int vid in dome.VertexIndices()) {
+                if (inBlock0Vert[vid])
+                    continue;
+                Vector3d p = dome.GetVertex(vid);
+                if (p[domeAxis] * domeSign > 0.99 && Math.Abs(p[(domeAxis + 1) % 3]) < 0.7 && Math.Abs(p[(domeAxis + 2) % 3]) < 0.7) {
+                    p[domeAxis] = domeSign * 5.0;
+                    dome.SetVertex(vid, p);
+                    pushed++;
+                }
+            }
+            Assert.True(pushed > 100);
+            Assert.True(dome.IsClosed());
+            Assert.True(Math.Max(Math.Abs(block0Box.Min[domeAxis]), Math.Abs(block0Box.Max[domeAxis])) <= 1.0 + 1e-12);
+
+            Vector3d cavCenter = Vector3d.Zero;
+            cavCenter[domeAxis] = domeSign * 3.0;
+            DMesh3 cavity = SafeRoundingInsideOutResidueTests.Bipyramid(17, 1e-4, 1e-8, cavCenter, true);
+            DMesh3 m = new DMesh3(dome);
+            new MeshEditor(m).AppendMesh(cavity);
+
+            MeshRoundingRepair.component_labels(m, out int[] compStart, out int[] compTris);
+            Assert.Equal(3, compStart.Length);
+            int candIdx = (compStart[1] - compStart[0]) == 34 ? 0 : 1;
+            var candWalk = new List<int>(34);
+            MeshRoundingRepair.walk_component(m, compTris[compStart[candIdx]], new byte[m.MaxTriangleID], new List<int>(), candWalk);
+            var candidates = new List<int[]> { candWalk.ToArray() };
+
+            List<int[]> expected = MeshPostRepairCleanup.FindInvertedComponents(m);
+            Assert.Empty(expected);
+
+            var evalParallel = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+            Assert.Empty(evalParallel.Evaluate(candidates, new List<int[]>()));
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            gParallel.SerialOnThisThread = true;
+            try {
+                var evalSerial = new MeshPostRepairCleanup.FlaggedInvertedEvaluator(m, compStart, compTris);
+                Assert.Empty(evalSerial.Evaluate(candidates, new List<int[]>()));
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
     }
 }
