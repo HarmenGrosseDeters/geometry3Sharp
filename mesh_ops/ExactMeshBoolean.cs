@@ -730,6 +730,16 @@ namespace g3
         /// </summary>
         internal bool TracedSurfaceCarry = true;
         /// <summary>
+        /// #2409 B1: carried_crossings' CrossingGrid keeps a candidate only where the 2D segment U ∩ plane(t) (padded by the
+        /// error bounds of its ends) can meet the step's box, not where U's clipped box does (bit-identical output; off: the
+        /// box test alone, for A/B tests; also off with DisableFilters)
+        /// </summary>
+        internal bool CrossingFootprint = true;
+        /// <summary> #2409 B1: count the candidates the footprint dropped and passed (FootprintDropped, FootprintPassed; for tests and benchmarks, off: no shared counter in the hot path) </summary>
+        internal bool CountFootprint;
+        /// <summary> #2409 B1 (tests): every step of carried_crossings also runs on all box candidates of the grid, and throws where the filtered step's crossings or degenerate flag differ </summary>
+        internal bool VerifyCrossingFootprint;
+        /// <summary>
         /// #2409 lever 1: surface carry is disabled for an open mesh whose boundary segment count exceeds this cap
         /// (defaults to 20000, matching AntipodalMaxBoundarySegments, so raising AntipodalMaxBoundarySegments cannot
         /// push surface carry past the ns &lt;= 20000 regime where the non-hypot summation bound stays well below 1e-6)
@@ -1086,6 +1096,7 @@ namespace g3
             PerPatchMismatches = 0;
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
             TracedStatus1RaySkipped = 0;
+            footprintDropped = footprintPassed = 0;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
@@ -5330,6 +5341,15 @@ namespace g3
             readonly double[] box;      // per candidate: min i, min j, max i, max j
             readonly int[] stamp;
             int query;
+            // #2409 B1: per candidate k, fp[6k..6k+5] = (x, y of the two footprint centres, half-extents rx, ry): the 2D segment
+            // U ∩ plane(t) lies within the segment of the centres padded by (rx, ry); fp[6k] is NaN where there is no footprint
+            // (corners on or near the plane, near-parallel or coplanar U: the clipped box alone decides); pl[4k..4k+3] = U.PlaneApprox
+            // (the plane guard of footprint_dropped). Null with CrossingFootprint off
+            readonly double[] fp, pl;
+            // (scratch of build_footprint, one candidate at a time)
+            readonly Vector3d[] scratchC = new Vector3d[3];
+            readonly double[] scratchCe = new double[3], scratchG = new double[3], scratchGe = new double[3];
+            readonly int[] scratchSg = new int[3];
 
             public CrossingGrid(ExactMeshBoolean b, ExactMeshArrangement.InputTriangle t, int m)
             {
@@ -5358,6 +5378,12 @@ namespace g3
                 tri = ids.ToArray();
                 box = boxes.ToArray();
                 stamp = new int[tri.Length];
+                if (b.CrossingFootprint && b.DisableFilters == false) {
+                    fp = new double[6 * tri.Length];
+                    pl = new double[4 * tri.Length];
+                    for (int k = 0; k < tri.Length; ++k)
+                        build_footprint(arr, t, arr.Triangles[tri[k]], fp, 6 * k, pl, 4 * k);
+                }
                 int n = tri.Length;
                 int side = Math.Max(1, (int)Math.Sqrt(n));
                 nx = ny = side;
@@ -5397,13 +5423,116 @@ namespace g3
                 return !(c >= 0) ? 0 : c >= count ? count - 1 : (int)c;      // (NaN: 0 on every runtime, #804)
             }
 
-            // f(triangle) for each candidate of the segment p-q (grid coordinates, each within error of the exact point)
+            // the exact-bound distance of corner c of U to plane(t) (sign of A x + B y + C z - D, as plane_side_abs): the computed
+            // value g, and eps with |exact - g| <= eps for the exact corner within e of c per coordinate
+            static double plane_dist(double[] pa, Vector3d c, double e, out double eps)
+            {
+                double a = pa[0] * c.x, b = pa[1] * c.y, cc = pa[2] * c.z, d = pa[3];
+                double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(cc) + Math.Abs(d);
+                // (as plane_side_abs: below this magnitude 1e-14 mag does not bound the roundings; no footprint)
+                eps = (mag < 1e-290) ? double.PositiveInfinity : 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-12);
+                return a + b + cc - d;
+            }
+
+            // one end of the footprint: on the edge a-b (a the corner alone on its side of plane(t), |g| the distances), where the
+            // parameter s = |ga| / (|ga| + |gb|) of the exact point lies in [lo, hi] from the distances' error bounds; the centre and
+            // half-extents in the projection (i, j) of a box that holds every point (1 - s) a + s b with the exact corners within
+            // ea, eb of the approximations
+            internal void foot_end(Vector3d ca, Vector3d cb, double ga, double gb, double ea, double eb, double ua, double ub, out double cx, out double cy, out double rx, out double ry)
+            {
+                double alo = ga - ea, ahi = ga + ea, blo = gb - eb, bhi = gb + eb;
+                double lo = alo / (alo + bhi), hi = ahi / (ahi + blo);
+                lo = MathUtil.MaxExact(0.0, lo * (1 - 1e-12)); hi = MathUtil.MinExact(1.0, hi * (1 + 1e-12));
+                double e = MathUtil.MaxExact(ua, ub);
+                double x0 = ca[i] + lo * (cb[i] - ca[i]), x1 = ca[i] + hi * (cb[i] - ca[i]);
+                double y0 = ca[j] + lo * (cb[j] - ca[j]), y1 = ca[j] + hi * (cb[j] - ca[j]);
+                double mx = 1e-14 * (Math.Abs(ca[i]) + Math.Abs(cb[i])), my = 1e-14 * (Math.Abs(ca[j]) + Math.Abs(cb[j]));
+                cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
+                rx = Math.Abs(x1 - x0) / 2 + e + mx; ry = Math.Abs(y1 - y0) / 2 + e + my;
+            }
+
+            // #2409 B1: the footprint of U in plane(t), where the signs of its corners' distances to plane(t) are certain (more than
+            // twice their error bound) and not all alike: the segment between the points of the two edges at the corner alone on
+            // its side. Otherwise fp[o] = NaN: no footprint
+            void build_footprint(ExactMeshArrangement arr, ExactMeshArrangement.InputTriangle t, ExactMeshArrangement.InputTriangle U, double[] f, int o, double[] pls, int po)
+            {
+                f[o] = double.NaN;
+                double[] ua = U.PlaneApprox;
+                for (int q = 0; q < 4; ++q)
+                    pls[po + q] = ua[q];
+                double[] pt = t.PlaneApprox;
+                Vector3d[] c = scratchC;
+                double[] ce = scratchCe, g = scratchG, ge = scratchGe;
+                int[] sg = scratchSg;
+                for (int k = 0; k < 3; ++k) {
+                    c[k] = arr.Approx(U.Corners[k]);
+                    ce[k] = arr.ApproxError(U.Corners[k]) * (1 + 1e-15);
+                    g[k] = plane_dist(pt, c[k], ce[k], out ge[k]);
+                    if (!(Math.Abs(g[k]) > 2 * ge[k]) || !(Math.Abs(g[k]) < double.MaxValue) || !(ge[k] < double.MaxValue))
+                        return;
+                    sg[k] = g[k] > 0 ? 1 : -1;
+                }
+                int a;
+                if (sg[0] == sg[1] && sg[1] == sg[2])
+                    return;
+                a = sg[1] == sg[2] ? 0 : sg[0] == sg[2] ? 1 : 2;
+                int b1 = (a + 1) % 3, b2 = (a + 2) % 3;
+                double ax1, ay1, rx1, ry1, ax2, ay2, rx2, ry2;
+                foot_end(c[a], c[b1], Math.Abs(g[a]), Math.Abs(g[b1]), ge[a], ge[b1], ce[a], ce[b1], out ax1, out ay1, out rx1, out ry1);
+                foot_end(c[a], c[b2], Math.Abs(g[a]), Math.Abs(g[b2]), ge[a], ge[b2], ce[a], ce[b2], out ax2, out ay2, out rx2, out ry2);
+                double rx = MathUtil.MaxExact(rx1, rx2), ry = MathUtil.MaxExact(ry1, ry2);
+                if (!(Math.Abs(ax1) < double.MaxValue && Math.Abs(ay1) < double.MaxValue && Math.Abs(ax2) < double.MaxValue && Math.Abs(ay2) < double.MaxValue
+                    && rx < double.MaxValue && ry < double.MaxValue))
+                    return;
+                f[o] = ax1; f[o + 1] = ay1; f[o + 2] = ax2; f[o + 3] = ay2; f[o + 4] = rx; f[o + 5] = ry;
+            }
+
+            // true where the footprint of candidate k provably misses the query box [ax, bx] x [ay, by]: the segment of the centres,
+            // padded by (rx, ry), against the box (the separating axes of the box and of the segment's line, with a margin for
+            // the roundings); false (keep) where the footprint is missing or a value is not finite
+            internal bool footprint_misses(int k, double ax, double ay, double bx, double by)
+            {
+                int o = 6 * k;
+                double c1x = fp[o], c1y = fp[o + 1], c2x = fp[o + 2], c2y = fp[o + 3], rx = fp[o + 4], ry = fp[o + 5];
+                if (c1x != c1x)
+                    return false;
+                if (MathUtil.MinExact(c1x, c2x) - rx > bx || MathUtil.MaxExact(c1x, c2x) + rx < ax
+                    || MathUtil.MinExact(c1y, c2y) - ry > by || MathUtil.MaxExact(c1y, c2y) + ry < ay)
+                    return true;
+                double dx = c2x - c1x, dy = c2y - c1y;
+                double mx = (ax + bx) / 2, my = (ay + by) / 2, hx = (bx - ax) / 2, hy = (by - ay) / 2;
+                double cr = dx * (my - c1y) - dy * (mx - c1x);
+                double reach = (hx + rx) * Math.Abs(dy) + (hy + ry) * Math.Abs(dx);
+                double s = Math.Abs(mx) + Math.Abs(my) + Math.Abs(c1x) + Math.Abs(c1y) + Math.Abs(c2x) + Math.Abs(c2y) + hx + hy + rx + ry;
+                double tol = 1e-12 * (Math.Abs(dx) + Math.Abs(dy)) * s;
+                return Math.Abs(cr) > reach + tol;
+            }
+
+            // #2409 B1: arms the footprint filter for the next Query (p and q within ep and eq of the exact centroids per
+            // coordinate, for the plane guard): the grid belongs to one thread's cluster, and Query disarms it
+            public void ArmFootprint(double ep, double eq)
+            {
+                armed = fp != null;
+                armedEp = ep; armedEq = eq;
+            }
+            bool armed;
+            double armedEp, armedEq;
+            // the candidates of the last armed Query that the footprint dropped and that it passed (the box test passed both)
+            public int LastDropped, LastPassed;
+
+            // f(triangle) for each candidate of the segment p-q (grid coordinates, each within error of the exact point); armed
+            // (ArmFootprint): without the candidates whose footprint U ∩ plane(t) misses the query box, unless a centroid may lie
+            // in U's plane (where visit counts a degenerate step without a crossing: the plane guard)
             public void Query<TV>(Vector3d p, Vector3d q, double error, ref TV f) where TV : struct, TriangleBoxTree.IIndexVisitor
             {
+                bool useFp = armed;
+                armed = false;
+                LastDropped = LastPassed = 0;
                 if (tri.Length == 0)
                     return;
                 double pad = error * (1 + 1e-12) + 1e-15 * (Math.Abs(p[i]) + Math.Abs(p[j]) + Math.Abs(q[i]) + Math.Abs(q[j])) + 1e-300;
                 double ax = MathUtil.MinExact(p[i], q[i]) - pad, ay = MathUtil.MinExact(p[j], q[j]) - pad, bx = MathUtil.MaxExact(p[i], q[i]) + pad, by = MathUtil.MaxExact(p[j], q[j]) + pad;
+                useFp = useFp && Math.Abs(ax) < double.MaxValue && Math.Abs(ay) < double.MaxValue && Math.Abs(bx) < double.MaxValue && Math.Abs(by) < double.MaxValue;
                 ++query;
                 for (int cx = cell(ax, x0, cw, nx); cx <= cell(bx, x0, cw, nx); ++cx)
                     for (int cy = cell(ay, y0, ch, ny); cy <= cell(by, y0, ch, ny); ++cy) {
@@ -5414,6 +5543,12 @@ namespace g3
                             if (stamp[k] == query || box[4 * k] > bx || box[4 * k + 2] < ax || box[4 * k + 1] > by || box[4 * k + 3] < ay)
                                 continue;
                             stamp[k] = query;
+                            if (useFp && footprint_misses(k, ax, ay, bx, by)
+                                && plane_side_abs(pl, 4 * k, p, armedEp) != 2 && plane_side_abs(pl, 4 * k, q, armedEq) != 2) {
+                                ++LastDropped;
+                                continue;
+                            }
+                            ++LastPassed;
                             f.Visit(tri[k]);
                         }
                     }
@@ -5662,9 +5797,24 @@ namespace g3
                 Xp = xp, Xq = xq, Ap = ap, Aq = aq, Gp = gp, Gq = gq, Lp = lp, Lq = lq, Frame = frame, Cp = cp, Cq = cq,
                 CacheP = cacheP, CacheQ = cacheQ, MemoPool = memoPool
             };
-            if (grid != null)
+            if (grid != null) {
+                CrossVisit all = default(CrossVisit);
+                if (VerifyCrossingFootprint)
+                    all = v;
+                grid.ArmFootprint(ap, aq);
                 grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref v);
-            else {
+                if (CountFootprint) {
+                    System.Threading.Interlocked.Add(ref footprintDropped, grid.LastDropped);
+                    System.Threading.Interlocked.Add(ref footprintPassed, grid.LastPassed);
+                }
+                if (VerifyCrossingFootprint) {
+                    grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref all);
+                    if (grid.LastDropped != 0)
+                        throw new InvalidOperationException("CrossingFootprint: the verifying query was filtered");
+                    if (all.Degenerate != v.Degenerate || (v.Degenerate == false && all.Crossings != v.Crossings))
+                        throw new InvalidOperationException("CrossingFootprint: a filtered step differs from the step on all candidates");
+                }
+            } else {
                 // (T5, a step between two input triangles: every triangle of M that meets the segment, from M's box tree in
                 // input coordinates; design note 4.1)
                 Vector3d ip, iq;
@@ -6311,11 +6461,18 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal static int plane_side_abs(double[] pa, Vector3d x, double e)
         {
-            double a = pa[0] * x.x, b = pa[1] * x.y, c = pa[2] * x.z, d = pa[3];
+            return plane_side_abs(pa, 0, x, e);
+        }
+
+        // plane_side_abs of the plane pa[o..o+3]
+        [MethodImpl(JitHints.Optimize)]
+        internal static int plane_side_abs(double[] pa, int o, Vector3d x, double e)
+        {
+            double a = pa[o] * x.x, b = pa[o + 1] * x.y, c = pa[o + 2] * x.z, d = pa[o + 3];
             double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(c) + Math.Abs(d);
             if (!(mag < double.MaxValue) || mag < 1e-290)
                 return 2;
-            double bound = 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-15);
+            double bound = 1e-14 * mag + (Math.Abs(pa[o]) + Math.Abs(pa[o + 1]) + Math.Abs(pa[o + 2])) * e * (1 + 1e-15);
             double v = a + b + c - d;
             if (v > bound) return 1;
             if (v < -bound) return -1;
@@ -6864,6 +7021,10 @@ namespace g3
         // #2409 lever 2 (test-only counter): antipodal_front_winding calls that exited the 20-ray retry loop early via antipodal_min_bound
         internal long AntipodalEarlyExits;
         long coplanarTests, tracedExactSides;
+        // #2409 B1: the candidates of carried_crossings' grid that the footprint dropped, and the others it passed (for tests and benchmarks)
+        long footprintDropped, footprintPassed;
+        internal long FootprintDropped { get { return footprintDropped; } set { footprintDropped = value; } }
+        internal long FootprintPassed { get { return footprintPassed; } set { footprintPassed = value; } }
         // L2: the boundary segments of the Antipodal meshes as exact grid points (antipodalSegments as doubles)
         readonly Dictionary<int, ExactPoint3[]> antipodalExact = new Dictionary<int, ExactPoint3[]>();
         // values the Antipodal Method snapped to a half-integer (snap_half)
