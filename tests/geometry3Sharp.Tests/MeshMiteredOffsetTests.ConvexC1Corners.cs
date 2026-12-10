@@ -220,6 +220,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cont.Passed, cont.FailureSummary);
         }
 
+        // Tagged Slow because provenance capture + containment oracle on CubeSphere8_Out takes ~4-5 s (~7.3 s on base).
         [Fact]
         [Trait("Category", "Slow")]
         public void CubeSphere8Outward_ReducesCornerSlabsAndArrangementPieces()
@@ -456,6 +457,26 @@ namespace geometry3Sharp.Tests
                 Assert.False(op.Compute());
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, op.Status);
                 Assert.Null(op.Result);
+            }
+
+            // Mid-run cancellation check on C1 path
+            using (var midCts = new CancellationTokenSource()) {
+                var midOp = new MeshMiteredOffset {
+                    Mesh = MakeCubeSphere(8),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = 0.1,
+                    MiterLimit = 4.0,
+                    Cancellation = midCts.Token
+                };
+                midCts.CancelAfter(5);
+                bool finished = midOp.Compute();
+                if (!finished) {
+                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, midOp.Status);
+                    Assert.Null(midOp.Result);
+                } else {
+                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, midOp.Status);
+                    AssertCleanClosedFinite(midOp.Result, "Mid-cancel race completion");
+                }
             }
 
             // Recover with CancellationToken.None -> bit-identical to first run

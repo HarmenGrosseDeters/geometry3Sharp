@@ -492,13 +492,23 @@ namespace gs
             if (!(vol6 > 1e-12 * d * d * d))
                 return false;
 
-            // 9. All guards passed: append closed convex C1 cell to dst without modifying nonPositivePolyhedron.
+            // 9. All guards passed: check DMesh3 per-vertex short refcount cap before mutating dst, then append cell.
+            var triIncCount = new int[snapWorkCoords.Count];
+            for (int i = 0; i < candTris.Count; ++i) {
+                var t = candTris[i];
+                if (++triIncCount[t.a] >= short.MaxValue
+                    || ++triIncCount[t.b] >= short.MaxValue
+                    || ++triIncCount[t.c] >= short.MaxValue)
+                    return false;
+            }
+
             var dstVids = new int[snapWorkCoords.Count];
             for (int i = 0; i < snapWorkCoords.Count; ++i)
                 dstVids[i] = dst.AppendVertex(snapWorkCoords[i]);
             for (int i = 0; i < candTris.Count; ++i) {
                 var t = candTris[i];
-                dst.AppendTriangle(dstVids[t.a], dstVids[t.b], dstVids[t.c]);
+                int tid = dst.AppendTriangle(dstVids[t.a], dstVids[t.b], dstVids[t.c]);
+                Util.gDevAssert(tid >= 0);
                 if (outTriKinds != null)
                     outTriKinds.Add(t.kind);
             }

@@ -428,5 +428,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, on.ConvexC1FallbackCount);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
         }
+
+        [Fact]
+        public void AsymmetricEndpointClippedHipRoof_FallsBackCleanlyAndPassesOracle()
+        {
+            // Steep side slopes + shallow end hips force W(e) ridge endpoint clipping (wasEndpointClipped == true),
+            // exercising the fail-closed C1 fallback guard and verifying ConvexC1FallbackCount > 0 + clean oracle pass.
+            var hip = new DMesh3();
+            int a = hip.AppendVertex(new Vector3d(-2.0, -0.35, 0.0));
+            int b = hip.AppendVertex(new Vector3d(2.0, -0.35, 0.0));
+            int c = hip.AppendVertex(new Vector3d(2.0, 0.35, 0.0));
+            int d = hip.AppendVertex(new Vector3d(-2.0, 0.35, 0.0));
+            int e = hip.AppendVertex(new Vector3d(-0.5, 0.0, 1.0));
+            int f = hip.AppendVertex(new Vector3d(0.5, 0.0, 1.0));
+            hip.AppendTriangle(a, d, c);
+            hip.AppendTriangle(a, c, b);
+            hip.AppendTriangle(a, b, f);
+            hip.AppendTriangle(a, f, e);
+            hip.AppendTriangle(c, d, e);
+            hip.AppendTriangle(c, e, f);
+            hip.AppendTriangle(d, a, e);
+            hip.AppendTriangle(b, c, f);
+
+            foreach (double ml in new[] { 6.0, 10.0 }) {
+                double dOff = 0.05;
+                var op = new MeshMiteredOffset {
+                    Mesh = new DMesh3(hip),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = dOff,
+                    MiterLimit = ml
+                };
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"ml={ml}: {op.Error}");
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+                Assert.True(op.Result.IsClosed(), $"ml={ml}: not closed");
+                Assert.True(op.ConvexC1FallbackCount > 0, $"ml={ml}: expected endpoint-clipped C1 fallback > 0");
+                Assert.True(op.ConvexC1CornerCount > 0, $"ml={ml}: expected remaining base corners to take C1");
+
+                var cont = MiteredOffsetOracle.CheckSampledContainment(
+                    hip, op.Result, MeshMiteredOffset.OffsetModes.Outward, dOff, ml, isConvexInput: true, volumeSamples: 600);
+                Assert.True(cont.Passed, $"ml={ml}: {cont.FailureSummary}");
+
+                if (ml >= 10.0) {
+                    var cref = MiteredOffsetOracle.CheckConvexReference(hip, op.Result, MeshMiteredOffset.OffsetModes.Outward, dOff);
+                    Assert.True(cref.Passed, $"ml={ml} convexRef: {cref.FailureSummary}");
+                }
+            }
+        }
     }
 }

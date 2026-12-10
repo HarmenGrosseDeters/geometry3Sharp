@@ -568,6 +568,8 @@ namespace gs
             booleanRoundingClean = false;
             refWorkMesh = null;
             refBoundaryEdges = null;
+            ConvexC1CornerCount = 0;
+            ConvexC1FallbackCount = 0;
 
             int nv = workVerts.Length;
             int nt = tris.Count;
@@ -837,6 +839,10 @@ namespace gs
                 if (orient == 0) {
                     // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
                     if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
+                        if (doPos && doNeg) {
+                            vertNegHasReflex[e0.u] = true;
+                            vertNegHasReflex[e0.v] = true;
+                        }
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
                             out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron)) {
