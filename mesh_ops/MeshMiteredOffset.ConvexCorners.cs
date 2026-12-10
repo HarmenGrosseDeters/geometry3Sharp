@@ -475,21 +475,7 @@ namespace gs
                     return false;
             }
 
-            Vector3d mid = Vector3d.Zero;
-            for (int i = 0; i < snapWorkCoords.Count; ++i)
-                mid += snapWorkCoords[i];
-            mid /= snapWorkCoords.Count;
-
-            double vol6 = 0.0;
-            Vector3d p0Ref = snapWorkCoords[0];
-            for (int i = 0; i < candTris.Count; ++i) {
-                var t = candTris[i];
-                Vector3d pa = snapWorkCoords[t.a], pb = snapWorkCoords[t.b], pc = snapWorkCoords[t.c];
-                if (ExactPredicates.Orient3d(pa, pb, pc, mid) >= 0)
-                    return false;
-                vol6 += (pa - p0Ref).Cross(pb - p0Ref).Dot(pc - p0Ref);
-            }
-            if (!(vol6 > 1e-12 * d * d * d))
+            if (!is_valid_c1_cell_geometry(snapWorkCoords, candTris, d))
                 return false;
 
             // 9. All guards passed: check DMesh3 per-vertex short refcount cap before mutating dst, then append cell.
@@ -513,6 +499,29 @@ namespace gs
                     outTriKinds.Add(t.kind);
             }
             return true;
+        }
+
+        // Steps 4-7 already construct a convex snapped cell from exact half-space clipping, unsnapSlab == 0 cap matching,
+        // and canonical fan triangulation; this check is a defence-in-depth guard so a degenerate or inverted C1
+        // cell can never enter the single-mesh Outward path (breaking w(C) >= 0) without setting nonPositivePolyhedron.
+        internal static bool is_valid_c1_cell_geometry(
+            List<Vector3d> snapWorkCoords, List<(int a, int b, int c, byte kind)> candTris, double d)
+        {
+            Vector3d mid = Vector3d.Zero;
+            for (int i = 0; i < snapWorkCoords.Count; ++i)
+                mid += snapWorkCoords[i];
+            mid /= snapWorkCoords.Count;
+
+            double vol6 = 0.0;
+            Vector3d p0Ref = snapWorkCoords[0];
+            for (int i = 0; i < candTris.Count; ++i) {
+                var t = candTris[i];
+                Vector3d pa = snapWorkCoords[t.a], pb = snapWorkCoords[t.b], pc = snapWorkCoords[t.c];
+                if (ExactPredicates.Orient3d(pa, pb, pc, mid) >= 0)
+                    return false;
+                vol6 += (pa - p0Ref).Cross(pb - p0Ref).Dot(pc - p0Ref);
+            }
+            return vol6 > 1e-12 * d * d * d;
         }
 
         static bool record_c1_half_edge(Dictionary<long, int> map, int u, int v)

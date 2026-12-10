@@ -189,7 +189,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(3e-6, 1e-5, 24, 0xC52846E6070E842DUL)]
         [InlineData(3e-5, 3e-6, 24, 0x2746CFF8596EA529UL)]
-        public void BoxWithATinyBox_DefaultRunSucceeds_ResultIsMasters(double e, double relative, int triangles, ulong hash)
+        public void BoxWithATinyBox_DefaultRunSucceeds_MatchesPinnedHashes(double e, double relative, int triangles, ulong hash)
         {
             DMesh3 mesh = BoxWithTinyBox(e);
             var op = Run(mesh, MeshMiteredOffset.OffsetModes.Outward, relative * mesh.CachedBounds.DiagonalLength);

@@ -363,8 +363,8 @@ namespace geometry3Sharp.Tests
         // min-degree removal order, and C1 strictly convex Voronoi corners where unrounded SymDiff <= 8*ulp*area
         // and MiteredOffsetOracle passes).
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "C591BC280E58BD7F")]
-        [InlineData(1030113, "5E824078DF9ACB88")]
+        [InlineData(1030101, "E47436CF4CA7B26A")]
+        [InlineData(1030113, "B69F0992FFFC7F45")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndPinnedHashes(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);

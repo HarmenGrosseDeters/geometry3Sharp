@@ -827,8 +827,18 @@ namespace gs
                 var e1 = inc[1];
                 if (!(e0.u == e1.v && e0.v == e1.u))
                     continue;
-                if (patchId[e0.tri] == patchId[e1.tri])
+                if (patchId[e0.tri] == patchId[e1.tri]) {
+                    int flatOrient = ExactPredicates.Orient3d(
+                        workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
+                    if (flatOrient > 0 && doPos) {
+                        vertPosHasReflex[e0.u] = true;
+                        vertPosHasReflex[e0.v] = true;
+                    } else if (flatOrient < 0 && doNeg) {
+                        vertNegHasReflex[e0.u] = true;
+                        vertNegHasReflex[e0.v] = true;
+                    }
                     continue;
+                }
 
                 if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
                     continue;

@@ -459,26 +459,6 @@ namespace geometry3Sharp.Tests
                 Assert.Null(op.Result);
             }
 
-            // Mid-run cancellation check on C1 path
-            using (var midCts = new CancellationTokenSource()) {
-                var midOp = new MeshMiteredOffset {
-                    Mesh = MakeCubeSphere(8),
-                    Mode = MeshMiteredOffset.OffsetModes.Outward,
-                    Distance = 0.1,
-                    MiterLimit = 4.0,
-                    Cancellation = midCts.Token
-                };
-                midCts.CancelAfter(5);
-                bool finished = midOp.Compute();
-                if (!finished) {
-                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, midOp.Status);
-                    Assert.Null(midOp.Result);
-                } else {
-                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, midOp.Status);
-                    AssertCleanClosedFinite(midOp.Result, "Mid-cancel race completion");
-                }
-            }
-
             // Recover with CancellationToken.None -> bit-identical to first run
             op.Cancellation = CancellationToken.None;
             Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
