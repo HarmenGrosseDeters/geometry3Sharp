@@ -300,7 +300,7 @@ Run 48282105273 of `strata-families.yml` (master d71149d5, label `first`, 4 core
 
 ### 10.6 After the three gaps
 
-- Done in section 10.7: far-from-origin with scale-mismatch and deep chains (5 / 25 / 100). Open: n-ary.
+- Done in section 10.7: far-from-origin with scale-mismatch and deep chains (5 / 25 / 100). n-ary in section 10.8.
 - exact-touch-pinch, which needs a feature first.
 - The covering array, filled from the real pools with these families as fallbacks.
 
@@ -318,3 +318,12 @@ Run 48282105273 of `strata-families.yml` (master d71149d5, label `first`, 4 core
 - **Local check (ours, 2026-12-10):** all 11 points land in their strata and are clean in 12 to 1129 ms of the boolean (the depth-100 chain 1.1 s, the others under 140 ms). The identity error of the mismatch points is 1.2e-8 at ratio 1e6 and 1.2e-11 at 1e9, below the tolerance of 1e-7 but unexplained (#2547).
 - **The volume oracle is blind there:** the error is relative to the volume of the big box (1e9 at ratio 1e3, 1e27 at 1e9), so the 0.25 poke cannot fail a mismatch point; for these points a clean verdict is structural only (closed, manifold, no self-intersections) until #2547 is decided.
 - **Run:** `.github/workflows/strata-families.yml` writes these points with the others (default families). Its `FAMROW` lines list the `final_*` columns of a chain as well (owner approved the one-word workflow change, 2026-12-10).
+
+### 10.8 The n-ary family
+
+| family | target stratum | construction | knob (points) | oracle |
+|---|---|---|---|---|
+| `nary` | operation: n-ary (8 or more operands) | m x m x m unit cubes 0.9 apart (each face plane shared by a layer of cubes, neighbours overlapping by 0.1), united one after the other as an Open Boolean Benchmark request | m = 2, 3, 4, 5: 8, 27, 64, 125 operands (7 to 124 booleans) | the cube of side 0.9 (m - 1) + 1 |
+
+- **What it measures:** all tools get the same request, a chain of unions; the class `strata-proc-nary-<operands>` puts the rows in the n-ary stratum. It does not measure the one-pass boolean of `ExactMeshBoolean` over all operands (`BooleanComparison nary`, README): that needs a method of `compare.py` that runs one pass, a follow-up, because the workflow's method list is owner-set.
+- **Checks:** the class gives the stratum (`check_case`, as for chains); the test counts 8 loads and 7 unions, and the point is clean with the analytic volume.
