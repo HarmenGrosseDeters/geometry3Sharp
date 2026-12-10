@@ -103,7 +103,7 @@ jobs:
               r = json.loads(l)
               keep = {k: r[k] for k in r if k in ("class", "file", "method", "ie_error", "diff_error", "expected_error", "error")
                       or any(k.startswith(op + "_") and k.split("_", 1)[1] in ("status", "clean_reason", "ms", "tris", "removed_components")
-                             for op in ("union", "intersection", "difference"))}
+                             for op in ("union", "intersection", "difference", "final"))}
               print("FAMROW " + json.dumps(keep, separators=(",", ":")))
           EOF
       - uses: actions/upload-artifact@v4
