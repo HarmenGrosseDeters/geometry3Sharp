@@ -137,6 +137,11 @@ class TierAndStatisticsTests(unittest.TestCase):
         self.assertEqual(S.tier(dict(ok, final_manifold_closed=False), "final"), "broken")
         self.assertEqual(S.tier(dict(ok, expected_error=1e-3), "final"), "broken")
         self.assertEqual(S.tier(dict(ok, final_status="timeout"), "final"), "failed")
+        for flag, bad in (("final_wclosed", False), ("final_manifold_closed", False), ("final_selfint", 1), ("final_degenerate", 1),
+                          ("final_zero_area", 1), ("final_unpaired_edges", 1)):
+            self.assertEqual(S.tier(dict(ok, **{flag: bad}), "final"), "broken", flag)
+        # a pinch is correct and clean, as in the binary rows (owner 2026-11-17)
+        self.assertEqual(S.tier(dict(ok, final_pinch_edges=2, final_pinch_vertices=1), "final"), "clean")
 
     def test_the_report_counts_the_chain_rows_in_their_operation_stratum(self):
         row = {"class": "strata-proc-chain-25", "file": "chain_d25", "method": "ours", "final_status": "ok", "final_wclosed": True,
@@ -144,6 +149,11 @@ class TierAndStatisticsTests(unittest.TestCase):
                "final_pinch_vertices": 0, "final_unpaired_edges": 0, "final_ms": 5, "expected_error": 0, "input": {}}
         out = io.StringIO()
         S.report([row], out=out)
+        # (the worst-stratum line needs 3 accepted operations of the reference: three chain rows put the stratum there)
+        rows = [dict(row, file=f"chain_d{i}") for i in range(3)]
+        out3 = io.StringIO()
+        S.report(rows, out=out3)
+        self.assertIn("Worst stratum for ours: ", out3.getvalue())
         self.assertRegex(out.getvalue(), r"\| operation \| deep-chain \| ours \| 1 \| 1 \| 0 \| 0 \| 1 \|")
     def test_tiers(self):
         self.assertEqual(S.tier(row(), "union"), "clean")
