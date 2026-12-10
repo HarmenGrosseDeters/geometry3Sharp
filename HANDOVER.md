@@ -454,3 +454,6 @@ Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `
 - Merged on review OK + green full-ci + clean merge-tree: #2544 (stratified families, 032eba4d), #2527 (e9463452), #2551 (BRIO order #2451, ab842648; I applied the reviewer's two commits to the branch at the coordinator's request), #2549 (UV atlas heap, 4465f6b1), #2553 (chunked dig engine, 290813ff; owner OK for the test csproj and pages.yml gate step), #2541 (week plan 12-15 draft), #2542, #2545, #2536, #2540, #2539.
 - Open: #2537 (waits for corpus comment ~03:30), #2554 (Opus exact review pending), #2550/#2546/#2538/#2555/#2532/#2556/#2552/#2524 (reviews pending or CHANGES), #2521 (output change = owner decision), #2548 (draft).
 - Lesson: a Windows-only red from libm or absolute tolerances on huge sums is common for new pinned-hash tests (#2549, #2551): build inputs with PortableMath, compare relative.
+
+## 2026-12-11 01:00 Berlin - #2554 merged, tie contract decision
+- #2554 (Option C wired into ConstrainedDelaunayMesh2, #2220) merged at 93373864 (exact review PASS, full-ci green). Owner decision (Harmen, "okay, erstmal akzeptieren"): the extended tie contract (cocircular tie diagonals may differ from before) is accepted for now; canonical ties come as a follow-up PR/issue (#2557, waits for Harmen).
