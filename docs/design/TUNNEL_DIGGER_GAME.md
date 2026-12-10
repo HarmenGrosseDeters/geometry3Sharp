@@ -55,20 +55,30 @@ on a published build) run the same scenes, with the parameters `{"Mode":"tunnel"
 
 ## 4a. Chunked dig prototype (step 2 of the plan)
 
-`demos/G3Demos/Demos/DigChunks.cs` (`ChunkedWorld`, engine part, game independent; `DigChunks.Run`, the measurement). The world is a box of 24 by 24 by 8 units split into closed blocks; a dig is one exact difference per chunk whose open bounds overlap the cutter's bounds (a chunk that only touches the cutter is skipped). The run first digs 1 sphere per step (radius 0.5, 10 vertices per cube edge) until the world has 50k triangles (all chunks, seam faces included), then measures 24 digs while it grows to about 73k. Every 4th dig is aligned with a chunk plane: a box with a face exactly in the plane (coplanar case) or a sphere centred in it. Run natively with `DigSpikeNative dig-chunks '{"Chunk":4}'`, in the browser with `e2e/dig-chunks-gate.mjs` (pins the native bits).
+`demos/G3Demos/Demos/DigChunks.cs` (`ChunkedWorld`, engine part, game independent; `DigChunks.Run`, the measurement). The world is a box of 24 by 24 by 8 units split into closed blocks; a dig is one exact difference per chunk whose closed bounds meet the cutter's bounds (a cutter flush with a chunk plane also takes the neighbour, whose face is imprinted so that the seam can be hidden, section 4b). The run first digs 1 sphere per step (radius 0.5, 10 vertices per cube edge) until the world has 50k triangles (all chunks, seam faces included), then measures 24 digs while it grows to about 73k. Every 4th dig is aligned with a chunk plane: a box with a face exactly in the plane (coplanar case) or a sphere centred in it. Run natively with `DigSpikeNative dig-chunks '{"Chunk":4}'`, in the browser with `e2e/dig-chunks-gate.mjs` (pins the native bits).
 
 | Chunk edge (grid) | Native median / p95 / max ms | Browser AOT median / p95 / max ms | Seam digs, AOT median / max |
 |---|---|---|---|
 | 2 (12x12x4) | 24 / 64 / 68 | 40 / 71 / 90 | 45 / 51 |
-| 4 (6x6x2) | 22 / 70 / 77 | 35 / 82 / 143 | 34 / 69 |
+| 4 (6x6x2) | 20 / 65 / 77 | 35 / 76 / 137 | 44 / 75 |
 | 8 (3x3x1) | 33 / 96 / 163 | not run | not run |
 | 24 (one mesh) | 155 / 180 / 187 | 727 / 868 / 892 | 727 / 892 |
 
 - **Gate passed:** median 35 ms (chunk 4, at 50k to 73k world triangles) against the limit of 100 ms; the p95 is 82 ms. Chunking is 7 times faster than one mesh natively and 20 times in the browser.
 - **Bits:** the hash chain and the final hash of the chunk 4 and chunk 2 runs are identical native and in the browser. All Booleans succeed, also for the coplanar and the straddling cutters; every chunk is closed, winding-closed and manifold.
 - **Seams:** the tunnel faces in grid planes inside the world (`seamTris`: 6,072 of 73k at chunk 4, 14,724 at chunk 2) are the internal coplanar faces that rendering must hide; the count grows with the chunk count. Chunk 4 is the default for the game.
+- Chunk-4 numbers are those of the flush-aware overlap rule of section 4b; the hashes pinned in `e2e/dig-chunks-gate.mjs` are `dec87480e5fa663d` / `6efc1b2a4628b203`.
 - **A failed chunk Boolean is an error:** `ChunkedWorld.Dig` leaves the chunk unchanged and reports the failure; a game must treat it as an error (show it, count it, never continue silently), as the demos do, because the neighbouring chunks of that dig have already changed and the world would no longer match the player's cut.
 - Not done here: merging chunks across seams (union) and `Reducer` on far chunks (step 4).
+
+## 4b. Playable core (step 3 of the plan)
+
+A new tab "Tunnel digger" in `demos/G3Demos` (`Pages/DigGame.razor`, `wwwroot/js/dig.js`, `Demos/DigGame.cs`). All geometry runs in C# (`GameWorld`: brushes on a 1/16 grid, `ChunkedWorld.Dig`, hash chain, checks of the touched chunks); `dig.js` only draws (three.js, z up), moves the camera (drag, W A S D, Q / E), picks the point under the pointer by a ray against the drawn chunks, and shows a ghost of the brush. A click sends the pick to C#, which digs and replaces the meshes of the touched chunks; one dig per click, so a dig never queues behind another. The world is 16 by 16 by 8 units in 32 chunks; brushes are a sphere of radius 0.5 or 1 and a 12-gon pipe along the dominant view axis; vertex colours show strata bands of one unit (the first sketch of the layers a mining game needs).
+
+- **Hidden seams:** `ChunkedWorld.VisibleTriangles` hides a triangle in an inner grid plane when its centroid lies in a triangle of the neighbour's face in the same plane. A face the neighbour lost (a flush cutter opened it) stays drawn as the cavity wall. This needs the neighbour of a flush cutter to be imprinted too, so `Overlapping` uses closed bounds: a cutter that only touches a chunk face goes through the Boolean for that chunk.
+- **Checks:** the HUD shows digs and failures, the last dig time and chunks touched, the median dig, triangles (all / drawn), whether every touched chunk is closed and manifold, and the hash chain.
+- **Browser check:** `e2e/dig-game.mjs` replays a scripted 24-dig sequence (Probe case `game`; native: `DigSpikeNative game '{"Digs":24}'`) and requires the same bits as native (`chain=94ee8c614753e39e out=28d1cae91ef01686`), then clicks the canvas, requires that each click digs, no dig fails and the touched chunks stay sound. In AOT a click dig takes about 66 ms (median of 4, mostly the first digs with the large cutters at 12k triangles).
+- **Not done:** lining, navigation mesh and LOD (step 4); sky, collision of the camera with the world, saving.
 
 ## 5. Decision: AOT (owner 2026-12-10)
 
@@ -99,7 +109,7 @@ The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting 
 
 1. This note, the spike, the browser check script (this PR).
 2. (done, section 4a) Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved. `demos/DigSpikeNative` is not built by CI and can break when `Core.cs` or `ComplexShapes.cs` change: this step either folds the native host into the e2e check or adds a build line to the linux job (a workflow change, owner decision).
-3. Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
+3. (done, section 4b) Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
 4. Lining, navigation mesh and LOD.
 5. A guide and a compiled example in `docs/examples/` (the dig sequence without the browser).
 
