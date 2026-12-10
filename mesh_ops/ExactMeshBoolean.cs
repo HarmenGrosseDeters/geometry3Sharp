@@ -1868,7 +1868,7 @@ namespace g3
             ExactPoint3 p = centroid_point(ot, true);
             var center = new Center(p);
             center.Input = arr.ToInputVector(p);
-            var rng = new Random(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
+            var rng = new FarRng(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
             int far;
             return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out far, 0, ti);
         }
@@ -3093,7 +3093,7 @@ namespace g3
             candidates.AddRange(openMeshes);
             candidates.Sort();
             // (a generator per patch: the patches are evaluated in parallel)
-            var rng = new Random(unchecked(Seed + 1000003 * i));
+            var rng = new FarRng(unchecked(Seed + 1000003 * i));
             var sparse = new List<int>();
             foreach (int m in candidates) {
                 int wm;
@@ -5882,7 +5882,7 @@ namespace g3
         /// through an edge or vertex.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        int front_winding(int i, int mesh, TriangleBoxTree tree, Random rng, List<int> stack, Center center)
+        int front_winding(int i, int mesh, TriangleBoxTree tree, FarRng rng, List<int> stack, Center center)
         {
             int farIndex;
             return front_crossings(i, mesh, tree, rng, stack, center, true, null, out farIndex);
@@ -5894,7 +5894,7 @@ namespace g3
         /// winding number 0 (true for a closed mesh; an open mesh's crossings are counted wherever the point is)
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        int front_crossings(int i, int mesh, TriangleBoxTree tree, Random rng, List<int> stack, Center center, bool outsideBoxIsZero,
+        int front_crossings(int i, int mesh, TriangleBoxTree tree, FarRng rng, List<int> stack, Center center, bool outsideBoxIsZero,
             FarPoints far, out int farIndex, int firstAttempt = 0, int sourceTriangle = -1)
         {
             farIndex = -1;
@@ -6160,9 +6160,30 @@ namespace g3
             }
         }
 
+        // the generator of the far points (#2266): SplitMix64, owned by the library, so that the far points, and with them the
+        // winding numbers' evaluation order for open inputs, do not depend on the runtime's System.Random sequence
+        internal sealed class FarRng
+        {
+            ulong state;
+            public FarRng(int seed) { state = unchecked((ulong)(long)seed); }
+            ulong next64()
+            {
+                unchecked {
+                    ulong z = (state += 0x9E3779B97F4A7C15UL);
+                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                    z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                    return z ^ (z >> 31);
+                }
+            }
+            /// <summary> 0 .. n - 1 </summary>
+            internal int Next(int n) { return (int)(next64() % (ulong)n); }
+            /// <summary> lo .. hi - 1 </summary>
+            public int Next(int lo, int hi) { return lo + Next(hi - lo); }
+        }
+
         // a far point for the ray of front_crossings: centre of the mesh's box plus a random direction (one axis at full length
         // 1000, the others in -1000..1000) times 4 times the box's extent, so the segment leaves the box
-        static ExactPoint3 far_point(BigInteger[] min, BigInteger[] max, BigInteger ext, Random rng)
+        internal static ExactPoint3 far_point(BigInteger[] min, BigInteger[] max, BigInteger ext, FarRng rng)
         {
             int axis = rng.Next(3);
             long[] dir = new long[3];
@@ -6205,7 +6226,7 @@ namespace g3
                 for (int k = 0; k < 3; ++k)
                     ext = BigInteger.Max(ext, BigInteger.Max(mmax[k], max[k]) - BigInteger.Min(mmin[k], min[k]) + 1);
             }
-            var rng = new Random(unchecked(Seed + 7919 * (mesh + 1)));
+            var rng = new FarRng(unchecked(Seed + 7919 * (mesh + 1)));
             var f = new FarPoints() { R = new ExactPoint3[count], Grid = new Vector3d[count], Input = new Vector3d[count] };
             for (int j = 0; j < count; ++j) {
                 f.R[j] = far_point(min, max, ext, rng);
@@ -6821,7 +6842,7 @@ namespace g3
         {
             var center = new Center(arr.Exact(arr.Triangles[ti].Corners[0]));
             center.Input = arr.ToInputVector(center.P);
-            var rng = new Random(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
+            var rng = new FarRng(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
             int farIndex;
             return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex) <= 0;
         }

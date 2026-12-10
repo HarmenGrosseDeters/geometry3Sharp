@@ -427,7 +427,7 @@ rest of this table is what the registrations argue):
 
 **The scheduler of `gParallel.ForRange`** (#1502, 2026-11-25): the pinned `ForRange` runs its items caller first (`caller_first_range` and the members of `CallerFirstLoop` / `CallerFirstRange` and the test hook `ChunkForTestsOnThisThread`, 25 pinned entries) instead of `Parallel.For`, which waited for queued worker tasks that had not started (a busy pool, a caller outside the pool). The contract that the site lines rely on is unchanged: every index runs exactly once (disjoint chunks taken by compare-and-swap of one counter, `Take`), on any thread in any order, and the call returns after every item (the caller waits for each participant that joined, `Close`); a failure throws as before. So every `site gParallel.ForRange` line keeps its form and its tests; `GParallelCallerFirstTests` checks the contract (every index once, exceptions, late helpers, nested loops, serial = parallel).
 
-**Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 558 external members (280 of them geometry3Sharp members declared outside the scope: 139 pinned, 140 assumed as obligations of stage 2; 12 only on the `#if NET` side), 80 restricted to registered sites (352 sites, 219 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 65 conditional-compilation blocks in 57 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 101 delegate calls in 34 members and 66 string concatenations in 10 members, registered; 0 file restricted to a named type.
+**Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 557 external members (280 of them geometry3Sharp members declared outside the scope: 139 pinned, 140 assumed as obligations of stage 2; 12 only on the `#if NET` side), 79 restricted to registered sites (346 sites, 219 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 65 conditional-compilation blocks in 57 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 101 delegate calls in 34 members and 66 string concatenations in 10 members, registered; 0 file restricted to a named type.
 
 **Claim.** On every runtime that satisfies T1 to T5, `ExactTriangulation2`, `ExactPlanarSimplify`, `SnapRounding2` and `TriangleBoxTree`
 compute functions of their arguments (and, for the first two, of the values of the callbacks and of the stage 2 members listed
@@ -525,12 +525,11 @@ only the phase dictionaries; reviewed, no flow rule), `DMeshAABBTree3.FastWindin
 
 **Open obligations** (named; each is in a site line or an assumed member, none is claimed as sound):
 
-- **O-RANDOM, `Random` on open meshes.** `far_points` draws the 64 far points of an open mesh from `Random(Seed + 7919 (mesh + 1))`. For closed
-  meshes the winding number is the same for every non-degenerate ray (P4, tests vary `Seed`); for open meshes the Antipodal value near a
-  half-integer can snap with one ray and not with another ("one Seed gives one result"), so the result is a function of the sequence of the BCL
-  `Random`, which R10 does not allow. No test covers a near tie. Registered as an open obligation in three site lines; the fix (an own
-  generator, `mix(ulong)` exists) changes the rays and so the output for open inputs once. Owner decision 2026-11-22: a follow-up PR switches open
-  meshes to an own SplitMix64 generator, after measuring the golden-master and pinned-counter impact; this PR only registers the obligation.
+- **O-RANDOM, `Random` on open meshes (closed, #2266).** The far points of the rays of `front_crossings` and `far_points` come from `FarRng`, a SplitMix64
+  generator owned by the library (seeded with `Seed` and the same offsets as before), not from the BCL `Random`, whose sequence R10 does not allow. For
+  closed meshes the winding number is the same for every non-degenerate ray (P4); for open meshes the Antipodal value near a half-integer can snap with one
+  ray and not with another, so the result was a function of the runtime's sequence. It is now a function of `Seed` alone. The output for open inputs changed
+  once (owner decision 2026-12-10, #2266 option B). The `Random` sites of the Boolean are gone from `DeterministicApis.txt`.
 - **O-ATAN2, the floating-point winding number reaches the exact result of open meshes**: `FastWindingNumber` and `TriSolidAngle` end in
   an atan2; `front_generalized_winding` sums them and thresholds `ceil(w - 0.5)`. Tier 2 behaviour (F4 of the research note); only the
   Antipodal path avoids the sum, not the angle: its boundary-edge angles (`ExactWindingCache`) end in an atan2 too, and its rim's branch
