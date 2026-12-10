@@ -557,6 +557,20 @@ namespace gs
         Stopwatch phase_timer = new Stopwatch();
         // TEMPORARY MEASUREMENT (#2432, never merged): wall ms of sub-steps, flushed into PhaseMilliseconds as "dbg.*"
         readonly Dictionary<string, long> dbgMs = new Dictionary<string, long>();
+        int dbgIsCalls;
+        static long dbg_hash(DMesh3 m)
+        {
+            unchecked {
+                long h = 1469598103934665603L;
+                foreach (int t in m.TriangleIndices()) {
+                    Vector3d a, b, c; m.GetTriVertices(t, ref a, ref b, ref c);
+                    h = (h ^ BitConverter.DoubleToInt64Bits(a.x + 3 * a.y + 7 * a.z)) * 1099511628211L;
+                    h = (h ^ BitConverter.DoubleToInt64Bits(b.x + 3 * b.y + 7 * b.z)) * 1099511628211L;
+                    h = (h ^ BitConverter.DoubleToInt64Bits(c.x + 3 * c.y + 7 * c.z)) * 1099511628211L;
+                }
+                return h & 0x7fffffffffffL;
+            }
+        }
         long dbgT0() { return Stopwatch.GetTimestamp(); }
         void dbgAdd(string k, long t0)
         {
@@ -2278,10 +2292,18 @@ namespace gs
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {
             if (inputSolid == null || inputSolidOf != input) {
+                string n = "is" + (++dbgIsCalls) + "_";
+                long t0 = dbgT0();
                 DMesh3 withoutFlat = WithoutFlatSheets(input);
+                dbgAdd(n + "withoutflat", t0);
+                dbgMs[n + "tris"] = input.TriangleCount; dbgMs[n + "flat_removed"] = withoutFlat != input ? 1 : 0;
+                dbgMs[n + "hash"] = dbg_hash(input);
+                if (inputSolidOf != null) dbgMs[n + "prev_hash"] = dbg_hash(inputSolidOf);
+                long t1 = dbgT0();
                 inputSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
                     : new MeshRepairMetrics.SolidReference(withoutFlat);
+                dbgAdd(n + "solidref", t1);
                 inputSolidOf = input;
             }
             return inputSolid;
