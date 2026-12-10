@@ -25,6 +25,7 @@ namespace G3Demos.Demos
                 switch (demo) {
                     case "dig": return DigSpike.Run(json);
                     case "dig-chunks": return DigChunks.Run(json);
+                    case "game": return DigGameScript.Run(json);
                     case "boolean": r = BooleanDemo.Compute(JsonSerializer.Deserialize<BooleanParams>(json, options)); break;
                     case "repair": r = RepairDemo.Compute(JsonSerializer.Deserialize<RepairParams>(json, options)); break;
                     case "remesh": r = RemeshDemo.Compute(JsonSerializer.Deserialize<RemeshParams>(json, options)); break;

@@ -1,0 +1,102 @@
+@using G3Demos.Demos
+@using g3
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="game" id="dig-game">
+    <aside class="params">
+        <h2>Tunnel digger</h2>
+        <p class="muted">Every dig is one exact Boolean difference on each chunk the brush touches (chunks of 4 units; one chunk's mesh is replaced per dig). Click the ground or a wall to dig, drag to look, <b>W A S D</b> move, <b>Q / E</b> down / up, <b>Shift</b> fast. Positions snap to 1/16, so the result is bit-identical to the native run.</p>
+        <label>Brush
+            <select id="dig-brush" @bind="brush" @bind:after="BrushChanged">
+                <option value="@Brush.SphereSmall">sphere, radius 0.5</option>
+                <option value="@Brush.SphereLarge">sphere, radius 1</option>
+                <option value="@Brush.Pipe">pipe segment (12-gon, along the view axis)</option>
+            </select></label>
+        <button id="dig-reset" @onclick="Reset">New world</button>
+    </aside>
+    <main>
+        <canvas id="dig-view" @ref="canvas"></canvas>
+        <div id="dig-headline" class="headline @(world.Failed == 0 ? "good" : "bad")" data-digs="@world.Digs" data-failed="@world.Failed" data-state="@(ready ? "done" : "busy")">
+            @(ready ? $"{world.Digs} digs, {world.World.TriangleCount:N0} triangles in {world.World.Chunks.Length} chunks, last dig {world.LastMs} ms ({world.LastStatus})" : "Starting ...")
+        </div>
+    </main>
+    <aside class="status" id="dig-status">
+        <section>
+            <h3>World</h3>
+            <table>
+                <tr><td>digs / failed</td><td>@world.Digs / @world.Failed</td></tr>
+                <tr><td>last dig</td><td>@world.LastMs ms, @lastTouched chunks</td></tr>
+                <tr><td>median dig</td><td>@Median() ms</td></tr>
+                <tr><td>triangles (all / drawn)</td><td>@world.World.TriangleCount / @drawn</td></tr>
+                <tr class="@(lastSound ? "good" : "bad")"><td>touched chunks closed, manifold</td><td>@lastSound</td></tr>
+                <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
+            </table>
+        </section>
+    </aside>
+</div>
+
+@code {
+    GameWorld world = Create();
+    Brush brush = Brush.SphereSmall;
+    ElementReference canvas;
+    IJSObjectReference mod;
+    DotNetObjectReference<DigGame> self;
+    bool ready, lastSound = true;
+    int lastTouched, drawn;
+    readonly List<long> times = new List<long>();
+
+    static GameWorld Create() => new GameWorld(16, 16, 8, 4);
+
+    string Median() => times.Count == 0 ? "-" : times.OrderBy(t => t).ElementAt(times.Count / 2).ToString();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
+        await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.SizeZ });
+        await SendAll();
+        await BrushChanged();
+        ready = true;
+        StateHasChanged();
+    }
+
+    async Task SendAll()
+    {
+        drawn = 0;
+        for (int i = 0; i < world.World.Chunks.Length; ++i) await Send(i);
+    }
+
+    async Task Send(int idx)
+    {
+        RenderMesh r = world.Render(idx);
+        drawn = 0;
+        await mod.InvokeVoidAsync("setChunk", idx, r.indices.Length == 0 ? null : r);
+    }
+
+    async Task BrushChanged() => await mod.InvokeVoidAsync("setBrush", brush == Brush.SphereLarge ? 1.0 : 0.5);
+
+    async Task Reset()
+    {
+        world = Create(); times.Clear(); lastTouched = 0; lastSound = true;
+        await SendAll();
+    }
+
+    [JSInvokable]
+    public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
+    {
+        DigOutcome o = world.Dig(brush, new Vector3d(x, y, z), new Vector3d(dx, dy, dz));
+        times.Add(o.Ms);
+        lastTouched = o.Touched.Count; lastSound = o.Ok && o.ChunksSound;
+        foreach (int idx in o.Touched) await Send(idx);
+        drawn = world.VisibleTriangleCount();
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (mod != null) await mod.InvokeVoidAsync("stop"); } catch (Exception) { }
+        self?.Dispose();
+    }
+}

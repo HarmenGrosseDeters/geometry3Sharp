@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
             var box = Shapes.Box(new Vector3d(4.25, 2, 2), new Vector3d(0.25, 0.5, 0.5), 2);
             List<int> touched = w.Dig(box, true, failures);
             Assert.Empty(failures);
-            Assert.Equal(new[] { 1 }, touched);                  // chunk 0 only touches the box
+            Assert.Equal(new[] { 0, 1 }, touched);               // chunk 0 only touches the box, and is imprinted
             Assert.Equal(4 * 4 * 4 - 0.5 * 1 * 1, Shapes.Volume(w.Chunks[1]), 9);
             Assert.Equal(4 * 4 * 4, Shapes.Volume(w.Chunks[0]), 9);
             AssertSound(w);
@@ -93,11 +93,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Overlapping_ExcludesChunksThatOnlyTouch()
+        public void Overlapping_IncludesChunksThatOnlyTouch()
         {
             var w = new ChunkedWorld(8, 8, 4, 4);
-            Assert.Equal(new[] { 0 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(3, 1, 1), new Vector3d(4, 2, 2))));
-            Assert.Equal(new[] { 1 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(4, 1, 1), new Vector3d(5, 2, 2))));
+            Assert.Equal(new[] { 0 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(3, 1, 1), new Vector3d(3.5, 2, 2))));
+            Assert.Equal(new[] { 0, 1 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(3, 1, 1), new Vector3d(4, 2, 2))));     // touches chunk 1 at x = 4
+            Assert.Equal(new[] { 0, 1 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(4, 1, 1), new Vector3d(5, 2, 2))));     // flush with the plane: chunk 0 is imprinted
+            Assert.Equal(new[] { 1 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(4.5, 1, 1), new Vector3d(5, 2, 2))));
             Assert.Equal(new[] { 0, 1, 2, 3 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(3, 3, 1), new Vector3d(5, 5, 2))));
             Assert.Empty(w.Overlapping(new AxisAlignedBox3d(new Vector3d(9, 1, 1), new Vector3d(10, 2, 2))));
         }

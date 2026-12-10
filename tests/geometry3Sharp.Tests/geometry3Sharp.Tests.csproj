@@ -36,10 +36,11 @@
 
   <!-- the chunked dig engine of the tunnel digger game demo (docs/design/TUNNEL_DIGGER_GAME.md), tested natively; these demo files use only System.Text.Json beyond the library -->
   <ItemGroup Condition="'$(UseNuGetG3)' != 'true' And '$(TargetFramework)' == 'net10.0'">
-    <Compile Include="..\..\demos\G3Demos\Demos\DigChunks.cs;..\..\demos\G3Demos\Demos\Core.cs;..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\%(Filename)%(Extension)" />
+    <Compile Include="..\..\demos\G3Demos\Demos\DigChunks.cs;..\..\demos\G3Demos\Demos\DigGame.cs;..\..\demos\G3Demos\Demos\Core.cs;..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true' Or '$(TargetFramework)' != 'net10.0'">
     <Compile Remove="DigChunksTests.cs" />
+    <Compile Remove="DigGameTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->
