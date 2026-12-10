@@ -192,12 +192,19 @@ namespace geometry3Sharp.Tests
         public void TheLedger_OfTheShiftedCylinder_WithBatchIndexAndFallbacks_IsPinned()
         {
             Ledger l = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240));
-            Assert.Equal(26079, l.Exact);
-            Assert.Equal(24613, l.Neighbours);
-            Assert.Equal(41422, l.ScanUnits);
-            Assert.Equal(27657, l.Effort);
+            // (the cylinder is built with Math.Sin and Math.Cos, so the counts differ by a few between platforms, 26075 on Windows
+            // against 26079: pinned to 0.5 %, under what six fallbacks charged with scan units would add (about 1.7 % of the scan units))
+            AssertNear(26079, l.Exact);
+            AssertNear(24613, l.Neighbours);
+            AssertNear(41422, l.ScanUnits);
+            AssertNear(27657, l.Effort);
             Assert.True(l.BatchQueries > 0 && l.IndexQueries > 0);
             AssertTheLaw(l);
+        }
+
+        static void AssertNear(long expected, long actual)
+        {
+            Assert.True(Math.Abs(expected - actual) <= expected / 200, $"{actual}, expected {expected} within 0.5 %");
         }
 
         // the old effort path (the reference of the identity) charges no scan units
