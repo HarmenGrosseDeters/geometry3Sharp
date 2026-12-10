@@ -296,3 +296,8 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 
 ## 2026-12-10 17:40 Berlin (thread session)
 - #2427 re-measurement on master 8e2a738d (certify-thingi runs 48540297616, 48540301702, 48540305778; 4476 models, max_tris 1M, hosted runners): above 20 s: SafeRounding on 107, off 132 (earlier runs 48056982019/-994918/-008562: 79 / 107). Clean 4439 on / 4411 off, as before. Per case, every model over 1 s is on average 1.108x slower in this run than in the old one, in both modes (runner speed, same ratio across unrelated models); 32 (on) / 31 (off) models crossed 20 s upward, 4 / 6 downward; with the times divided by 1.108 the counts are about the old ones. So no regression is shown; hosted-runner variance moves the count near the boundary. Dominating (on, 107): ExactResolve/exact 47, Solidify/solidify 17, ExactResolve/repair 16, Solidify/exact 11, wrap 6, rest 10.
+
+## 2026-12-10 18:25 Berlin (thread session)
+- #2518 (AlphaWrap C3) merged at b2578094 after G5's coverage re-anchor; #2522 (B1/B2 note) merged; #2510 merged; #2516 merged.
+- Metric semantics change (#2523, MeshRobustRepair.PhaseMilliseconds, #2427): new keys pre_input, pre_cap_sheets, pre_parts, pre_reference, pre_nesting_refs, pre_pass_through, pre_core and attempt1_* (the first attempt's phases after a pass-through fallback); no key renamed, but the "repair" values get smaller because the pre-steps moved out. Compare "repair" across versions only with pre_* added back. Reviewed at Sonnet tier, OK; merge when full-ci green.
+- #2521 (seed 1017208): Opus exact review CHANGES (comment 7593602481), G4 has the block.
