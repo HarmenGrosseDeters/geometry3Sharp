@@ -101,7 +101,7 @@ namespace gs
     /// degenerate by the diagonal of the whole input (the union would not be clean), if the union is not clean by NotCleanReason, or if the
     /// predicted work (SolidifyResolution^2 times area / diagonal^2 per cluster) is above a cap (MaxClusterWork: not tried), or if the work counted
     /// after a cluster (its solidify's octree nodes and its result's triangles, deterministic) is above MaxClusterCountedWork, a bound on counted
-    /// work, not on time; the attempt stops at the first such cluster. See
+    /// work, not on time (the wrap of a cluster stops early once its result must be above what is left of the bound); the attempt stops at the first such cluster. See
     /// ClusterCount, Clusters and ClusterStop; an input repaired as a whole is not changed.
     ///
     /// Clean parts (PassThroughCleanParts, on by default): a closed component that is clean on its own and whose box meets no other component's box is passed through
@@ -1286,7 +1286,8 @@ namespace gs
             UnionNotClean,
             /// <summary>
             /// the work of the clusters is above its bound: the predicted work above MaxClusterWork (not tried), or the work counted after a cluster
-            /// above MaxClusterCountedWork (stopped there)
+            /// above MaxClusterCountedWork (stopped there), or the wrap of a cluster stopped because its result would be above it (the points of the
+            /// wrap are capped by what is left of the bound, see MaxClusterCountedWork)
             /// </summary>
             WorkCap,
             /// <summary> cancelled (CancelF) during the clusters </summary>
@@ -1315,13 +1316,35 @@ namespace gs
         /// added, deterministic integer counts in cluster order, summed over the Apply() (also across the fallback of the pass-through);
         /// above this the attempt stops after that cluster (WorkCap; the overshoot is at most that one cluster's repair, the cost of repairing the
         /// part alone). Measured 2.1 to 10.1 microseconds per unit across open boxes, spheres, thin plates and mixes (PR #2007), so about 1.3 to 6 s
-        /// plus that one cluster
+        /// plus that one cluster. The wrap of a cluster does not run to the end above it: it stops at the Steiner points that its result needs to
+        /// be above what is left (about 2 result triangles per point, 10 units each), so the overshoot of a wrap is small and its simplification is
+        /// not run; a raw wrap above the bound that the simplification would have brought under it is stopped too (WrapWorkCap)
         /// </summary>
         internal const long MaxClusterCountedWork = 600000;
         /// <summary> (tests) MaxClusterCountedWork, lowered by a test to reach it with few clusters </summary>
         internal long MaxClusterCountedWorkForTests = MaxClusterCountedWork;
         /// <summary> (tests) the work counted by the last per-cluster repair (see MaxClusterCountedWork; 0 if none was tried) </summary>
         internal long ClusterCountedWork { get; private set; }
+        // The counted work this instance may spend, as a cluster of a per-cluster repair: what is left of the bound when the cluster starts
+        // (long.MaxValue: no bound, an Apply() on its own). The wrap of the cluster stops once its result must be above it (wrap_point_cap)
+        long wrapWorkBudget = long.MaxValue;
+        // the wrap of the last attempt stopped at the Steiner point cap that wrapWorkBudget gives (WrapWorkCap); the instance is no repair
+        bool wrapWorkStopped;
+        /// <summary> (tests) the wrap of the last attempt stopped on the cluster's counted work budget (see MaxClusterCountedWork) </summary>
+        internal bool WrapWorkStopped { get { return wrapWorkStopped; } }
+        /// <summary> ResultReason and WrapReason of a cluster whose wrap stopped because its result would be above the counted work bound </summary>
+        internal const string WrapWorkCap = "wrap stopped: its result is above the counted work bound of the per-cluster repair";
+        // Result triangles of a wrap are about 2 per Steiner point (the points are its vertices: 1.95 to 2.0 measured on spheres, open spheres and
+        // plates at several alphas), counted at 10 each (counted_work). The cap on Steiner points that keeps a wrap within the budget left after
+        // the solidify's nodes; the wrap that needs more is stopped at it (MaxSteinerPoints, status PointLimitReached) instead of run to the end,
+        // simplified and then discarded by the bound. int.MaxValue: no cap
+        int wrap_point_cap()
+        {
+            if (wrapWorkBudget == long.MaxValue)
+                return int.MaxValue;
+            long left = wrapWorkBudget - ClusterCountedWork - (Solidify != null ? Solidify.WindingNodes : 0);
+            return (int)Math.Max(0, Math.Min(int.MaxValue, left / 20));
+        }
 
         // the work this instance counted in its last Apply() (see MaxClusterCountedWork): its solidify's winding octree nodes, per triangle of its
         // result 10 (100 where the result is the exact resolve's or the repair stage's: measured 87 to 150 ms for 110 to 220 result triangles of a
@@ -1388,6 +1411,7 @@ namespace gs
             for (int i = 0; i < clusters.Count; ++i) {
                 int tris = clusters[i].TriangleCount;
                 MeshRobustRepair c = cluster_instance(clusters[i]);
+                c.wrapWorkBudget = MaxClusterCountedWorkForTests - ClusterCountedWork;
                 bool ok = c.apply_reported();
                 ClusterInstanceTestHook?.Invoke(c);
                 reports.Add(new ClusterReport() { Repaired = ok, ResultPath = c.ResultPath, ResultReason = c.ResultReason, SolidifyReason = c.SolidifyReason,
@@ -1396,8 +1420,9 @@ namespace gs
                 // a cluster that is not repaired, a result that reaches another cluster (its input or result: the union would overlap, which no
                 // check of the union sees with CheckSelfIntersections off), or one with triangles degenerate by the scene's diagonal (the union
                 // would not be clean by NotCleanReason): the outcome of the whole stays, at the cost of the clusters so far
-                ClusterStops stop = CancelF() ? ClusterStops.Cancelled : ok == false ? ClusterStops.ClusterNotRepaired : ClusterStops.None;
+                ClusterStops stop = CancelF() ? ClusterStops.Cancelled : c.wrapWorkStopped ? ClusterStops.WorkCap : ok == false ? ClusterStops.ClusterNotRepaired : ClusterStops.None;
                 // the counted work (deterministic integer counts, in cluster order): above the cap, the attempt stops after this cluster
+                // (a cluster whose wrap stopped at the cap counts its input's triangles: its result was not made)
                 ClusterCountedWork += c.counted_work();
                 if (stop == ClusterStops.None && ClusterCountedWork > MaxClusterCountedWorkForTests)
                     stop = ClusterStops.WorkCap;
@@ -1508,6 +1533,7 @@ namespace gs
             AlphaWrap = null;
             WrapReason = "";
             UsedExactResolve = false;
+            wrapWorkStopped = false;
             ExactResolveReason = "";
             scaleOnly = null;
             MaxScaleErosionShare = 0;
@@ -1800,9 +1826,19 @@ namespace gs
                 }
                 AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = WrapRelativeAlpha, RelativeOffset = WrapRelativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
                     MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, MaxThreads = WrapMaxThreads };
+                int pointCap = wrap_point_cap();
+                bool capped = pointCap < AlphaWrap.MaxSteinerPoints;
+                if (capped)
+                    AlphaWrap.MaxSteinerPoints = pointCap;
                 AlphaWrap.Compute();
                 AlphaWrapCoarsening = AlphaWrap.AlphaCoarsening;
                 end_phase("wrap");
+                if (capped && AlphaWrap.Status == MeshAlphaWrap.WrapStatus.PointLimitReached) {
+                    // (the wrap needs more points than the bound allows: its result is above the bound, whatever the simplification does)
+                    wrapWorkStopped = true;
+                    WrapReason = ResultReason = WrapWorkCap;
+                    return false;
+                }
                 // (PointLimitReached: less detail, same guarantees)
                 if ((AlphaWrap.Status == MeshAlphaWrap.WrapStatus.Success || AlphaWrap.Status == MeshAlphaWrap.WrapStatus.PointLimitReached)
                     && AlphaWrap.Result != null && AlphaWrap.Result.TriangleCount > 0) {
