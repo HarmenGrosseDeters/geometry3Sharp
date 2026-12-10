@@ -273,7 +273,7 @@
     "text": "gates.Push(g.NewKey, g.C, g.I, g.Stamp);",
     "after": [
       "if (g.Kind == GateRequeue) {",
-      "write_back_caches(g);"
+      "foreach (RoundGate g in roundKept) {"
     ],
     "reason": "a kept requeue gate (TraverseByEmptyBall: the radius changed with an unchanged cell stamp): a probe of 120 procedural wraps in round mode found none; the branch keeps a queued key from going stale",
     "approved_in": "#959"
