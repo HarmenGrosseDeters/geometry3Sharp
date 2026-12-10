@@ -104,6 +104,42 @@ namespace geometry3Sharp.Tests
             Assert.Empty(w.Overlapping(new AxisAlignedBox3d(new Vector3d(9, 1, 1), new Vector3d(10, 2, 2))));
         }
 
+        [Fact]
+        public void Overlapping_CoversTheZBound()
+        {
+            var w = new ChunkedWorld(8, 8, 8, 4);          // 2 x 2 x 2: index = (k * 2 + j) * 2 + i
+            Assert.Equal(new[] { 0 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 1), new Vector3d(2, 2, 3.5))));
+            Assert.Equal(new[] { 4 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 4.5), new Vector3d(2, 2, 6))));
+            Assert.Equal(new[] { 0, 4 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 3), new Vector3d(2, 2, 5))));
+            Assert.Equal(new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(3, 3, 3), new Vector3d(5, 5, 5))));
+            Assert.Empty(w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 9), new Vector3d(2, 2, 10))));
+            Assert.Empty(w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, -2), new Vector3d(2, 2, -1))));
+        }
+
+        [Fact]
+        public void SeamCutters_LieExactlyOnAGridPlane()
+        {
+            var p = new DigChunksParams();             // 24 x 24 x 8, chunk 4, radius 0.5, seam every 4th step
+            var w = new ChunkedWorld(p.WorldX, p.WorldY, p.WorldZ, p.Chunk);
+            uint rng = 12345;
+            int boxes = 0, spheres = 0;
+            for (int step = 3; step < 80; step += 4) {          // the seam steps: step % SeamEvery == SeamEvery - 1
+                DMesh3 c = DigChunks.MakeCutter(p, w, true, step, ref rng);
+                AxisAlignedBox3d b = c.GetBounds();
+                if ((step / p.SeamEvery) % 2 == 0) {            // flush box: its x-min face is exactly in the plane
+                    ++boxes;
+                    Assert.Equal(0.0, b.Min.x % w.Cx);
+                    Assert.True(b.Min.x > 0 && b.Min.x < p.WorldX);
+                    Assert.Equal(p.Radius, b.Max.x - b.Min.x);
+                } else {                                         // sphere centred in the plane
+                    ++spheres;
+                    double centre = (b.Min.x + b.Max.x) / 2;
+                    Assert.True(Math.Abs(centre - Math.Round(centre / w.Cx) * w.Cx) < 1e-12, $"sphere centre {centre} is not on a plane");
+                }
+            }
+            Assert.True(boxes > 3 && spheres > 3);
+        }
+
         [Theory]
         [InlineData(-3)]
         [InlineData(5)]
