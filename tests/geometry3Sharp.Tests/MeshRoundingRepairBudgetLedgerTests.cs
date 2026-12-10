@@ -188,23 +188,51 @@ namespace geometry3Sharp.Tests
         }
 
         // the ledger with batch queries (240), index queries and two-hub fallbacks to the box tree: the fallback charges no scan units
-        [Fact]
-        public void TheLedger_OfTheShiftedCylinder_WithBatchIndexAndFallbacks_IsPinned()
+        // a capped cylinder (radius 0.5, height 1, fan caps) and its copy shifted along x by two ulps of its largest |x|, built with
+        // PortableMath (the generator of ShiftedCylinder uses Math.Cos, so its counts differ between platforms)
+        static DMesh3[] PortableShiftedCylinder(int n)
         {
-            Ledger l = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240));
-            // (the cylinder is built with Math.Sin and Math.Cos, so the counts differ by a few between platforms, 26075 on Windows
-            // against 26079: pinned to 0.5 %, under what six fallbacks charged with scan units would add (about 1.7 % of the scan units))
-            AssertNear(26079, l.Exact);
-            AssertNear(24613, l.Neighbours);
-            AssertNear(41422, l.ScanUnits);
-            AssertNear(27657, l.Effort);
-            Assert.True(l.BatchQueries > 0 && l.IndexQueries > 0);
-            AssertTheLaw(l);
+            var a = new DMesh3();
+            int bc = a.AppendVertex(new Vector3d(0, 0, 0)), tc = a.AppendVertex(new Vector3d(0, 0, 1));
+            var lo = new int[n];
+            var hi = new int[n];
+            double maxAbs = 0;
+            for (int i = 0; i < n; ++i) {
+                double ang = 2 * Math.PI * i / n;
+                double x = (float)(0.5 * PortableMath.Cos(ang)), y = (float)(0.5 * PortableMath.Sin(ang));
+                maxAbs = Math.Max(maxAbs, Math.Abs(x));
+                lo[i] = a.AppendVertex(new Vector3d(x, y, 0));
+                hi[i] = a.AppendVertex(new Vector3d(x, y, 1));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                a.AppendTriangle(bc, lo[j], lo[i]);
+                a.AppendTriangle(tc, hi[i], hi[j]);
+                a.AppendTriangle(lo[i], lo[j], hi[j]);
+                a.AppendTriangle(lo[i], hi[j], hi[i]);
+            }
+            double up = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(maxAbs) + 1);
+            double step = 2 * (up - maxAbs);
+            var b = new DMesh3(a);
+            foreach (int v in b.VertexIndices()) {
+                Vector3d p = b.GetVertex(v);
+                p.x += step;
+                b.SetVertex(v, p);
+            }
+            return new[] { a, b };
         }
 
-        static void AssertNear(long expected, long actual)
+        // the ledger with batch queries, index queries and fallbacks to the box tree, pinned on a platform-independent input
+        [Fact]
+        public void TheLedger_OfAShiftedCylinder_WithBatchIndexAndFallbacks_IsPinned()
         {
-            Assert.True(Math.Abs(expected - actual) <= expected / 200, $"{actual}, expected {expected} within 0.5 %");
+            Ledger l = Union(PortableShiftedCylinder(240));
+            Assert.Equal(24678, l.Exact);
+            Assert.Equal(23298, l.Neighbours);
+            Assert.Equal(45392, l.ScanUnits);
+            Assert.Equal(26178, l.Effort);
+            Assert.True(l.BatchQueries > 0 && l.IndexQueries > 0);
+            AssertTheLaw(l);
         }
 
         // the old effort path (the reference of the identity) charges no scan units
