@@ -65,8 +65,12 @@ namespace geometry3Sharp.Tests
         {
             var r = Ref.Value;
             o.WriteLine($"points={r.points} nodes={r.nodes} tris={r.tris} counted={r.counted} stop={r.stop}");
+            // pinned from master (f4f1b1f, before the cap; recorded there with the same scene and settings): the wrap of the plate cluster
+            // under the whole bound, and the 50 triangles of its simplified result (checked in BoundAtTheNeededPoints)
+            Assert.Equal((52L, 686L, 100L, 1186L), (r.points, r.nodes, r.tris, r.counted));
             Assert.Equal(MeshRobustRepair.ClusterStops.Overlap, r.stop);
-                        // the ratio the cap is built on: the counted work of the wrap is at most 20 units per point plus the nodes
+            Assert.True(r.points > 40, "points " + r.points);
+            // the ratio the cap is built on: the counted work of the wrap is at most 18 units per point plus the nodes
             Assert.True(r.tris <= 2 * r.points && r.tris > 1.8 * r.points, $"tris {r.tris} points {r.points}");
             Assert.True(r.counted <= r.nodes + 18 * r.points);
             // the cap is conservative: at 18 units per point a wrap whose raw result fits the budget is never stopped
