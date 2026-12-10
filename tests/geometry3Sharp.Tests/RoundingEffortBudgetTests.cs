@@ -24,10 +24,10 @@ namespace geometry3Sharp.Tests
             return r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts;
         }
 
-        // the effort is what the evaluations did: the exact tests made (charged once each) plus a sixteenth of the neighbours
+        // the effort is what the evaluations did: the exact tests made (charged once each) plus a sixteenth of the neighbours and the scan units (#2478 lever B, MeshRoundingRepairBudgetLedgerTests)
         static void AssertTheLaw(MeshRoundingRepair r)
         {
-            Assert.Equal(r.ExactPairTests + r.EnumeratedNeighbours / 16, r.PairTests);
+            Assert.Equal(r.ExactPairTests + r.EnumeratedNeighbours / 16 + r.ScanUnits / MeshRoundingRepair.ScanWeight, r.PairTests);
             Assert.True(r.ExactPairTestsOld + r.ExactPairTestsAdded <= r.ExactPairTests);
             Assert.True(r.Evaluations == 0 || r.EnumeratedNeighbours > 0);
         }
