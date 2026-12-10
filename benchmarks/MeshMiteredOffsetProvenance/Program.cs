@@ -326,7 +326,7 @@ namespace MeshMiteredOffsetProvenance
                     ("CubeSphere16_Out", MakeCubeSphere(16), MeshMiteredOffset.OffsetModes.Outward, 0.10, 4.0),
                 };
                 foreach (var c in cases) {
-                    var row = MiteredOffsetC1Spike.RunExactVoronoiOnCase(c.name, c.mesh, c.mode, c.d, c.ml);
+                    var row = MiteredOffsetC1BenchSpike.RunExactVoronoiOnCase(c.name, c.mesh, c.mode, c.d, c.ml);
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                         "PV {0,-20} | emitted={1,4} saddle={2,3} | saddlePvZero(exactDiff)={3,3} ({4,5:F1}%) farkasCert={5,3} saddlePvZero(dblNorm)={6,3} diffAgreeDisagree={7} | saddlePvNonZero: int={8} bnd={9} posSide={10} oppSideOnly={11} | mixed={12} mixedPvZero={13} mixedPosSide={14}",
                         row.Name, row.EmittedCorners, row.SaddleCorners,
@@ -340,7 +340,7 @@ namespace MeshMiteredOffsetProvenance
                 // Also run on N2114_1030101_Out
                 {
                     DMesh3 m = MiteredOffsetProvenance.BuildSeededSolid(1030101, out double d);
-                    var row = MiteredOffsetC1Spike.RunExactVoronoiOnCase("N2114_1030101_Out", m, MeshMiteredOffset.OffsetModes.Outward, d, 1.5);
+                    var row = MiteredOffsetC1BenchSpike.RunExactVoronoiOnCase("N2114_1030101_Out", m, MeshMiteredOffset.OffsetModes.Outward, d, 1.5);
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                         "PV {0,-20} | emitted={1,4} saddle={2,3} | saddlePvZero(exactDiff)={3,3} farkasCert={4,3} diffAgreeDisagree={5} | mixed={6} mixedPvZero={7} mixedPosSide={8}",
                         row.Name, row.EmittedCorners, row.SaddleCorners,
@@ -368,9 +368,9 @@ namespace MeshMiteredOffsetProvenance
                     mixedCases.RemoveAll(c => !string.Equals(c.name, filterCase, StringComparison.OrdinalIgnoreCase));
 
                 var modes = new[] {
-                    MiteredOffsetC1Spike.CornerPrototypeMode.C1Tier1Only,
-                    MiteredOffsetC1Spike.CornerPrototypeMode.C1MixedOnly,
-                    MiteredOffsetC1Spike.CornerPrototypeMode.C1Tier1AndMixed
+                    MiteredOffsetC1BenchSpike.CornerPrototypeMode.C1Tier1Only,
+                    MiteredOffsetC1BenchSpike.CornerPrototypeMode.C1MixedOnly,
+                    MiteredOffsetC1BenchSpike.CornerPrototypeMode.C1Tier1AndMixed
                 };
 
                 foreach (var c in mixedCases) {
@@ -379,8 +379,8 @@ namespace MeshMiteredOffsetProvenance
                         c.name, c.mesh.TriangleCount, c.d, c.ml, reps));
 
                     // Baseline: run Legacy harness once for work-frame reference + provenance.
-                    var legacyRun = MiteredOffsetC1Spike.RunPrototypePipeline(c.name, c.mesh, c.mode, c.d, c.ml,
-                        MiteredOffsetC1Spike.CornerPrototypeMode.Legacy, collectProvenance: true);
+                    var legacyRun = MiteredOffsetC1BenchSpike.RunPrototypePipeline(c.name, c.mesh, c.mode, c.d, c.ml,
+                        MiteredOffsetC1BenchSpike.CornerPrototypeMode.Legacy, collectProvenance: true);
 
                     // Reference master MeshMiteredOffset (both SimplifyFlatRegions=false and true) for exact parity check.
                     var masterRefOp = new MeshMiteredOffset {
@@ -402,7 +402,7 @@ namespace MeshMiteredOffsetProvenance
                     foreach (var pm in modes) {
                         var masterTimes = new List<double>(reps);
                         var protoTimes = new List<double>(reps);
-                        MiteredOffsetC1Spike.C1PrototypeRunResult protoFirst = null;
+                        MiteredOffsetC1BenchSpike.C1PrototypeRunResult protoFirst = null;
 
                         for (int r = 0; r < reps; ++r) {
                             // Master with SimplifyFlatRegions = false (Stage 1+2 plus post-boolean distance/cleanliness verify)
@@ -419,7 +419,7 @@ namespace MeshMiteredOffsetProvenance
                             swM.Stop();
                             masterTimes.Add(swM.Elapsed.TotalMilliseconds);
 
-                            var pr = MiteredOffsetC1Spike.RunPrototypePipeline(c.name, c.mesh, c.mode, c.d, c.ml,
+                            var pr = MiteredOffsetC1BenchSpike.RunPrototypePipeline(c.name, c.mesh, c.mode, c.d, c.ml,
                                 pm, collectProvenance: r == 0);
                             protoTimes.Add(pr.ElapsedMs);
                             if (r == 0) protoFirst = pr;
@@ -453,8 +453,8 @@ namespace MeshMiteredOffsetProvenance
                             Console.WriteLine("    fallbacks: " + string.Join(", ", parts));
                         }
 
-                        if (pm != MiteredOffsetC1Spike.CornerPrototypeMode.Legacy && protoFirst.BooleanOk && protoFirst.WorkResultMesh != null) {
-                            var sd = MiteredOffsetC1Spike.MeasureSymDiffAndOracle(
+                        if (pm != MiteredOffsetC1BenchSpike.CornerPrototypeMode.Legacy && protoFirst.BooleanOk && protoFirst.WorkResultMesh != null) {
+                            var sd = MiteredOffsetC1BenchSpike.MeasureSymDiffAndOracle(
                                 legacyRun.WorkResultMesh, protoFirst.WorkResultMesh, legacyRun.WorkInputMesh,
                                 legacyRun.DWork, legacyRun.ScaleExp, c.mode, c.ml, isOpenInput: false);
                             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
@@ -470,15 +470,15 @@ namespace MeshMiteredOffsetProvenance
 
             if (runSaddle) {
                 Console.WriteLine("\n=== SPIKE 3: WaveSheet Lost Saddle Miter Fill (Volume, Max Distance, Entirely Above d?) ===");
-                var wsCases = new (string name, DMesh3 mesh, MiteredOffsetC1Spike.CornerPrototypeMode mode)[] {
-                    ("WaveSheet8x8_DS[PvZero]", MakeOpenWaveSheet(8, 8), MiteredOffsetC1Spike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
-                    ("WaveSheet16x16_DS[PvZero]", MakeOpenWaveSheet(16, 16), MiteredOffsetC1Spike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
-                    ("WaveSheet24x24_DS[PvZero]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1Spike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
-                    ("WaveSheet24x24_DS[NoPosPv]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1Spike.CornerPrototypeMode.OmitNoPositiveSidePvSaddleCorners),
-                    ("WaveSheet24x24_DS[AllSaddle]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1Spike.CornerPrototypeMode.OmitAllSaddleCorners),
+                var wsCases = new (string name, DMesh3 mesh, MiteredOffsetC1BenchSpike.CornerPrototypeMode mode)[] {
+                    ("WaveSheet8x8_DS[PvZero]", MakeOpenWaveSheet(8, 8), MiteredOffsetC1BenchSpike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
+                    ("WaveSheet16x16_DS[PvZero]", MakeOpenWaveSheet(16, 16), MiteredOffsetC1BenchSpike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
+                    ("WaveSheet24x24_DS[PvZero]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1BenchSpike.CornerPrototypeMode.OmitPvZeroSaddleCorners),
+                    ("WaveSheet24x24_DS[NoPosPv]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1BenchSpike.CornerPrototypeMode.OmitNoPositiveSidePvSaddleCorners),
+                    ("WaveSheet24x24_DS[AllSaddle]", MakeOpenWaveSheet(24, 24), MiteredOffsetC1BenchSpike.CornerPrototypeMode.OmitAllSaddleCorners),
                 };
                 foreach (var c in wsCases) {
-                    var sm = MiteredOffsetC1Spike.MeasureWaveSheetSaddleFill(c.name, c.mesh, 0.05, 4.0, timingReps: reps, omitMode: c.mode);
+                    var sm = MiteredOffsetC1BenchSpike.MeasureWaveSheetSaddleFill(c.name, c.mesh, 0.05, 4.0, timingReps: reps, omitMode: c.mode);
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                         "SADDLE {0,-28} | omitted={1,3} | pcs: {2}->{3} (-{4:F1}%) | ms: {5:F1}->{6:F1} ({7:F2}x) | oldV={8:G8} newV={9:G8}",
                         sm.CaseName, sm.SaddleCornersOmitted, sm.OldPieces, sm.NewPieces, sm.PieceReductionPct,
@@ -511,10 +511,10 @@ namespace MeshMiteredOffsetProvenance
                 }
                 double[] sliverRatios = { 1e-2, 1e-4, 1e-6, 1e-8 };
                 foreach (double sr in sliverRatios)
-                    driftCases.Add(($"SliverBox_{sr:E0}", MiteredOffsetC1Spike.MakeSliverFaceBox(sr), MeshMiteredOffset.OffsetModes.Outward, 0.05, 4.0));
+                    driftCases.Add(($"SliverBox_{sr:E0}", MiteredOffsetC1BenchSpike.MakeSliverFaceBox(sr), MeshMiteredOffset.OffsetModes.Outward, 0.05, 4.0));
 
                 foreach (var c in driftCases) {
-                    var dr = MiteredOffsetC1Spike.MeasureSliverDrift(c.name, c.mesh, c.mode, c.d, c.ml);
+                    var dr = MiteredOffsetC1BenchSpike.MeasureSliverDrift(c.name, c.mesh, c.mode, c.d, c.ml);
                     PrintDriftRow(dr);
                 }
 
@@ -524,8 +524,8 @@ namespace MeshMiteredOffsetProvenance
                 int rawP1e9 = 0, canonP1e9 = 0, rawWork1e11 = 0, canonWork1e11 = 0;
                 double maxRaw = 0, maxCanon = 0, maxRawWork = 0, maxCanonWork = 0;
                 for (int seed = 1030101; seed < 1030121; ++seed) {
-                    DMesh3 sm = MiteredOffsetC1Spike.BuildSeededSolidWithSlivers(seed, out double sd);
-                    var dr = MiteredOffsetC1Spike.MeasureSliverDrift($"SliverSeed_{seed}", sm, MeshMiteredOffset.OffsetModes.Outward, sd, 1.5);
+                    DMesh3 sm = MiteredOffsetC1BenchSpike.BuildSeededSolidWithSlivers(seed, out double sd);
+                    var dr = MiteredOffsetC1BenchSpike.MeasureSliverDrift($"SliverSeed_{seed}", sm, MeshMiteredOffset.OffsetModes.Outward, sd, 1.5);
                     totCorners += dr.CornersEvaluated;
                     totPairs += dr.FaceEdgePairs;
                     rawCExceed += dr.RawCornersExceedClipEpsNorm;
@@ -552,7 +552,7 @@ namespace MeshMiteredOffsetProvenance
             return 0;
         }
 
-        static void PrintDriftRow(MiteredOffsetC1Spike.SliverDriftRow dr)
+        static void PrintDriftRow(MiteredOffsetC1BenchSpike.SliverDriftRow dr)
         {
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
                 "DRIFT {0,-20} | dW={1:G4} epsN={2:G2} corners={3,4} pairs={4,6} | RAW: maxDot={5:G3} p99={6:G3} maxW={7:G3} >epsN={8}/{9}c ({10:F2}%) >1e-9={11} w>1e-11={12} | CANON: maxDot={13:G3} p99={14:G3} maxW={15:G3} >epsN={16}/{17}c ({18:F2}%) >1e-9={19} w>1e-11={20}",
@@ -631,7 +631,7 @@ namespace MeshMiteredOffsetProvenance
                     mixedCases.RemoveAll(c => !string.Equals(c.name, filterCase, StringComparison.OrdinalIgnoreCase));
 
                 foreach (var c in mixedCases) {
-                    var s = MiteredOffsetC1Spike.RunMixedVsSigmaMinusExperiment(c.name, c.mesh, c.mode, c.d, c.ml, maxVerts, verbose);
+                    var s = MiteredOffsetC1BenchSpike.RunMixedVsSigmaMinusExperiment(c.name, c.mesh, c.mode, c.d, c.ml, maxVerts, verbose);
                     string allPats = "";
                     foreach (var kv in s.AllPatternCounts) allPats += $"{kv.Key}:{kv.Value} ";
                     Console.WriteLine(string.Format(CultureInfo.InvariantCulture,

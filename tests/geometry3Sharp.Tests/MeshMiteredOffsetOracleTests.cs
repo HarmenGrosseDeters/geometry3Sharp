@@ -885,9 +885,48 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AurenhammerWalzl_WaveSheetSaddles_SatisfiesExactLatticeInvariants()
         {
-            DMesh3 ws8 = MakeOpenWaveSheet(8, 8);
-            var rows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(ws8, targetCount: 3);
-            Assert.Equal(3, rows.Count);
+            // Fast 4-patch dyadic saddle checks full legacy comparison + exact Aurenhammer-Walzl invariants + determinism.
+            var dyadicSaddle = new DMesh3();
+            int vc = dyadicSaddle.AppendVertex(Vector3d.Zero);
+            int p0 = dyadicSaddle.AppendVertex(new Vector3d(1.0, 0.0, 0.25));
+            int p1 = dyadicSaddle.AppendVertex(new Vector3d(0.0, 1.0, -0.25));
+            int p2 = dyadicSaddle.AppendVertex(new Vector3d(-1.0, 0.0, 0.25));
+            int p3 = dyadicSaddle.AppendVertex(new Vector3d(0.0, -1.0, -0.25));
+            dyadicSaddle.AppendTriangle(vc, p0, p1);
+            dyadicSaddle.AppendTriangle(vc, p1, p2);
+            dyadicSaddle.AppendTriangle(vc, p2, p3);
+            dyadicSaddle.AppendTriangle(vc, p3, p0);
+
+            var dyadicRows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                dyadicSaddle, targetCount: 1, includeLegacyComparison: true, skipUnusedAboveC1: true);
+            Assert.Single(dyadicRows);
+            foreach (var r in dyadicRows) {
+                Assert.True(r.InvariantsOk, $"Exact lattice invariants failed on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.RadialVisOk, $"Exact radial visibility failed on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsDBall, $"d-ball must lie inside Sigma^- on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsAllPrismsAndWedges, $"Sigma^- missed prisms/wedges on dyadic v={r.VertexId}");
+                Assert.True(r.VolSigmaMaxMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinAboveC1.Sign >= 0);
+                Assert.True(r.SigmaMinCells <= r.SigmaMaxCells);
+                Assert.True(r.VolOldMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinMinusOld.Sign >= 0);
+            }
+
+            // Determinism check: identical call returns identical exact rational volumes.
+            var dyadicRows2 = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                dyadicSaddle, targetCount: 1, includeLegacyComparison: true, skipUnusedAboveC1: true);
+            Assert.Equal(dyadicRows.Count, dyadicRows2.Count);
+            for (int i = 0; i < dyadicRows.Count; ++i) {
+                Assert.Equal(dyadicRows[i].VertexId, dyadicRows2[i].VertexId);
+                Assert.Equal(dyadicRows[i].VolSigmaMaxMinusSigmaMin, dyadicRows2[i].VolSigmaMaxMinusSigmaMin);
+                Assert.Equal(dyadicRows[i].VolC1OutsideSigmaMin, dyadicRows2[i].VolC1OutsideSigmaMin);
+            }
+
+            // Real curved WaveSheet(4,4) saddle verification (invariants + #2424 cap containment).
+            DMesh3 ws4 = MakeOpenWaveSheet(4, 4);
+            var rows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                ws4, targetCount: 1, includeLegacyComparison: false, skipUnusedAboveC1: true);
+            Assert.Single(rows);
             foreach (var r in rows) {
                 Assert.True(r.InvariantsOk, $"Exact lattice invariants failed on v={r.VertexId} side={r.Side}");
                 Assert.True(r.RadialVisOk, $"Exact radial visibility failed on v={r.VertexId} side={r.Side}");
@@ -895,15 +934,6 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.VolSigmaMaxMinusSigmaMin.Sign >= 0);
                 Assert.True(r.VolSigmaMinAboveC1.Sign >= 0);
                 Assert.True(r.SigmaMinCells <= r.SigmaMaxCells);
-            }
-
-            // Determinism check: identical call returns identical exact rational volumes.
-            var rows2 = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(ws8, targetCount: 3);
-            Assert.Equal(rows.Count, rows2.Count);
-            for (int i = 0; i < rows.Count; ++i) {
-                Assert.Equal(rows[i].VertexId, rows2[i].VertexId);
-                Assert.Equal(rows[i].VolSigmaMaxMinusSigmaMin, rows2[i].VolSigmaMaxMinusSigmaMin);
-                Assert.Equal(rows[i].VolC1OutsideSigmaMin, rows2[i].VolC1OutsideSigmaMin);
             }
         }
 

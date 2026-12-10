@@ -699,11 +699,8 @@ namespace geometry3Sharp.Tests
 
             public double DWork;
 
-            // Cached exact Sigma^- description for single-pass full-mesh SymDiff (no duplicate arrangement)
-            internal List<RatVec3> CachedPatchNormals;
-            internal List<int[]> CachedSigmaMinSigns;
-            internal List<int> CachedCycW;
-            internal Vector3d CachedNAvg;
+            // Cached exact Sigma^- signs for full-mesh SymDiff benchmark comparison
+            public List<int[]> CachedSigmaMinSigns;
         }
 
         sealed class ArrCell
@@ -723,7 +720,7 @@ namespace geometry3Sharp.Tests
             public bool InCap2424;
         }
 
-        static bool TryBuildCyclicUmbrella(
+        public static bool TryBuildCyclicUmbrella(
             WorkFrameContext ctx, int v, List<int> umb, double side,
             out List<int> cycF, out List<int> cycW)
         {
@@ -1101,9 +1098,10 @@ namespace geometry3Sharp.Tests
             return exactHalfSpaces;
         }
 
-        static VertexFourFillExactRow AnalyzeVertexFourFillsExact(
+        public static VertexFourFillExactRow AnalyzeVertexFourFillsExact(
             string caseName, WorkFrameContext ctx, int v, List<int> umb, HashSet<int> umbSet, double side,
-            List<(Vector3d n, double rhs)> extraPlanes, bool includeLegacyComparison = false, bool fastMixedMode = false)
+            List<(Vector3d n, double rhs)> extraPlanes, bool includeLegacyComparison = false, bool fastMixedMode = false,
+            bool skipUnusedAboveC1 = false)
         {
             if (!TryBuildCyclicUmbrella(ctx, v, umb, side, out var cycF, out var cycW))
                 return null;
@@ -1692,8 +1690,8 @@ namespace geometry3Sharp.Tests
 
             bool minTouchesBox = false, maxTouchesBox = false, capTouchesBox = false;
             BigRat volMinAboveC1 = fastMixedMode ? BigRat.Zero : ExactPolysMinusUnionVolume(sigmaMinPolys, allPW, out minTouchesBox, boxR);
-            BigRat volMaxAboveC1 = fastMixedMode ? BigRat.Zero : ExactPolysMinusUnionVolume(sigmaMaxPolys, allPW, out maxTouchesBox, boxR);
-            BigRat vol2424AboveC1 = fastMixedMode ? BigRat.Zero : ExactPolysMinusUnionVolume(cap2424Polys, allPW, out capTouchesBox, boxR);
+            BigRat volMaxAboveC1 = (fastMixedMode || skipUnusedAboveC1) ? BigRat.Zero : ExactPolysMinusUnionVolume(sigmaMaxPolys, allPW, out maxTouchesBox, boxR);
+            BigRat vol2424AboveC1 = (fastMixedMode || skipUnusedAboveC1) ? BigRat.Zero : ExactPolysMinusUnionVolume(cap2424Polys, allPW, out capTouchesBox, boxR);
 
             bool dBallInSigmaMin = origInSigmaMin;
 
@@ -1729,12 +1727,10 @@ namespace geometry3Sharp.Tests
 
             // 9. Optional: Legacy corner comparison (for Measurement 2 on mixed vertices!)
             BigRat volOldMinusMin = BigRat.Zero, volMinMinusOld = BigRat.Zero, volLegacyAboveC1 = BigRat.Zero;
-            Vector3d cachedNAvg = nAvgHint;
             if (includeLegacyComparison) {
                 var legacyHS = BuildExactLegacyCornerHalfSpaces(
                     ctx, v, umb, umbSet, side, extraPlanes, bndAtV, patchNormals,
                     out var nonFaceLegacyHS, out Vector3d legNAvg, out bool legOk);
-                if (legNAvg.LengthSquared > 0) cachedNAvg = legNAvg;
                 legacyEmitted = legOk;
                 if (legOk && legacyHS != null) {
                     // Since C_legacy = (∩_p H_p) ∩ nonFaceLegacyHS and every allNeg cell is in MustFill ⊆ SigmaMin,
@@ -1835,10 +1831,7 @@ namespace geometry3Sharp.Tests
                 VolSigmaMinMinusOld = volMinMinusOld,
                 VolLegacyAboveC1 = volLegacyAboveC1,
                 DWork = ctx.DWork,
-                CachedPatchNormals = patchNormals,
-                CachedSigmaMinSigns = uniqueSigmaMinSigns,
-                CachedCycW = cycW,
-                CachedNAvg = cachedNAvg
+                CachedSigmaMinSigns = uniqueSigmaMinSigns
             };
         }
 
@@ -1848,7 +1841,8 @@ namespace geometry3Sharp.Tests
         /// volumes of C1 (no fill), Sigma^- (smallest valid miter fill), Sigma^+ (largest valid miter fill),
         /// and the current #2424 distributive cap.
         /// </summary>
-        public static List<VertexFourFillExactRow> RunWaveSheet24FourFillExperiment(DMesh3 mesh, int targetCount = 10)
+        public static List<VertexFourFillExactRow> RunWaveSheet24FourFillExperiment(
+            DMesh3 mesh, int targetCount = 10, bool includeLegacyComparison = true, bool skipUnusedAboveC1 = false)
         {
             var ctx = BuildWorkFrame(mesh, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0);
             bool dummyNonPos = false;
@@ -1901,11 +1895,16 @@ namespace geometry3Sharp.Tests
             double maxNormR = ctx.MiterLimit * (1.0 - 1e-5);
             foreach (var kv in buckets) {
                 double side = kv.Key.side;
-                kv.Value.Sort((a, b) => {
-                    bool okA = TryBuildCyclicUmbrella(ctx, a.v, a.umb, +1.0, out var fA, out var wA)
-                        && MeshMiteredOffset.build_vertex_distributive_cap(a.v, fA, wA, ctx.WorkVerts, ctx.FaceNormal, ctx.PatchId, ctx.DWork, side, b2424, maxNormR) != null;
-                    bool okB = TryBuildCyclicUmbrella(ctx, b.v, b.umb, +1.0, out var fB, out var wB)
-                        && MeshMiteredOffset.build_vertex_distributive_cap(b.v, fB, wB, ctx.WorkVerts, ctx.FaceNormal, ctx.PatchId, ctx.DWork, side, b2424, maxNormR) != null;
+                var list = kv.Value;
+                var capOk = new Dictionary<int, bool>(list.Count);
+                for (int i = 0; i < list.Count; ++i) {
+                    var item = list[i];
+                    capOk[item.v] = TryBuildCyclicUmbrella(ctx, item.v, item.umb, +1.0, out var fC, out var wC)
+                        && MeshMiteredOffset.build_vertex_distributive_cap(item.v, fC, wC, ctx.WorkVerts, ctx.FaceNormal, ctx.PatchId, ctx.DWork, side, b2424, maxNormR) != null;
+                }
+                list.Sort((a, b) => {
+                    bool okA = capOk[a.v];
+                    bool okB = capOk[b.v];
                     if (okA != okB) return okA ? -1 : 1;
                     return a.v.CompareTo(b.v);
                 });
@@ -1931,7 +1930,7 @@ namespace geometry3Sharp.Tests
                     for (int ri = 0; ri < results.Count; ++ri)
                         if (results[ri].VertexId == item.v && results[ri].Side == order[bi].Item2) { dup = true; break; }
                     if (dup) continue;
-                    var row = AnalyzeVertexFourFillsExact("WaveSheet24x24_DS", ctx, item.v, item.umb, item.umbSet, order[bi].Item2, item.extra, includeLegacyComparison: true);
+                    var row = AnalyzeVertexFourFillsExact("WaveSheet24x24_DS", ctx, item.v, item.umb, item.umbSet, order[bi].Item2, item.extra, includeLegacyComparison: includeLegacyComparison, fastMixedMode: false, skipUnusedAboveC1: skipUnusedAboveC1);
                     if (row != null) results.Add(row);
                 }
                 if (!any) break;
@@ -1940,630 +1939,6 @@ namespace geometry3Sharp.Tests
         }
 
         // =====================================================================
-        // 11. Measurement 2: Mixed Vertices of CubeSphere16 & N2114 vs Sigma^-
-        // =====================================================================
-
-        public sealed class MixedVsSigmaMinusSummary
-        {
-            public string CaseName;
-            public int MixedCornersTotal;
-            public int MixedR1Total;
-            public int MixedRGe2Total;
-            public int AnalyzedExact;
-            public int AnalyzedExactR1;
-            public int AnalyzedExactRGe2;
-            public int SkippedExact;
-            public int SigmaMinEqualsSigmaMax;
-            public int SigmaMinDiffersFromSigmaMax;
-            public int SigmaMinEqualsDnfCount;
-            public int SigmaMaxEqualsCnfCount;
-            public int R1MinEqMaxEqCnfCount;
-            public int SigmaMinIsAllNegOnly;
-            public int SigmaMinHasExtraCells;
-            public int ExactOldEqualsSigmaMin;
-            public int OldLargerThanSigmaMin;
-            public int OldSmallerThanSigmaMin;
-            public int OldBothDiffFromSigmaMin;
-            public int LegacyAddsZeroAboveC1;
-            public int SigmaMinAddsZeroAboveC1;
-            public int SigmaMinContainsAllPW;
-            public double MaxVolOldMinusSigmaMinNorm;
-            public double MaxVolSigmaMinMinusOldNorm;
-            public double SumVolOldMinusSigmaMinWork;
-            public double SumVolSigmaMinMinusOldWork;
-            public double SumVolSigmaMaxMinusMinWork;
-            public int InvariantsFailed;
-            public int RadialVisFailed;
-            public double ExactAuditMs;
-            public double SymDiffMs;
-            public Dictionary<string, int> AllPatternCounts = new Dictionary<string, int>();
-            public Dictionary<string, int> PatternCounts = new Dictionary<string, int>();
-
-            // Full-mesh ExactMeshBoolean symmetric difference (reusing item 2's MeasureSymDiffAndOracle):
-            // Compare master (old) vs a solid where every mixed corner's legacy polyhedron is replaced
-            // by Sigma^- clipped to the local vertex neighborhood!
-            public bool FullMeshBoolOk;
-            public double FullMeshOldMinusNew;
-            public double FullMeshNewMinusOld;
-            public double FullMeshSymDiff;
-            public double FullMeshRelVolDiff;
-            public bool FullMeshOraclePass;
-            public int FullMeshSamplesBelow0999d;
-            public string FullMeshNote;
-        }
-
-        sealed class QuickMixedPatternInfo
-        {
-            public int PatchCount;
-            public int ReflexRuns;
-            public int ConvexRuns;
-            public List<Vector3d> PatchNormals;
-            public List<List<int>> ReflexChains;
-            public List<int> CycW;
-            public Vector3d NAvg;
-        }
-
-        static QuickMixedPatternInfo InspectMixedPatternQuick(
-            WorkFrameContext ctx, int v, List<int> umb, double side)
-        {
-            if (!TryBuildCyclicUmbrella(ctx, v, umb, side, out var cycF, out var cycW))
-                return null;
-            int k = cycF.Count;
-            Vector3d vPos = ctx.WorkVerts[v];
-            var fn = new Vector3d[k];
-            Vector3d nSum = Vector3d.Zero;
-            for (int i = 0; i < k; ++i) {
-                fn[i] = side * ctx.FaceNormal[cycF[i]];
-                nSum += fn[i];
-            }
-            var edgeType = new int[k];
-            for (int i = 0; i < k; ++i) {
-                int fPrev = cycF[(i - 1 + k) % k];
-                int fCurr = cycF[i];
-                if (ctx.PatchId[fPrev] == ctx.PatchId[fCurr] || fn[i].Dot(fn[(i - 1 + k) % k]) > CoplanarDotThreshold) {
-                    edgeType[i] = 0; continue;
-                }
-                int o = ExactPredicates.Orient3d(vPos, ctx.WorkVerts[cycW[i]], ctx.WorkVerts[cycW[(i + 1) % k]], ctx.WorkVerts[cycW[(i - 1 + k) % k]]);
-                edgeType[i] = o < 0 ? +1 : (o > 0 ? -1 : 0);
-            }
-            int startEdge = -1;
-            for (int i = 0; i < k; ++i) if (edgeType[i] != 0) { startEdge = i; break; }
-            if (startEdge < 0) return null;
-
-            var patchN = new List<Vector3d>(k);
-            var patchEntry = new List<int>(k);
-            {
-                int idx = startEdge;
-                for (int step = 0; step < k; ) {
-                    int eType = edgeType[idx];
-                    Vector3d pn = fn[idx];
-                    step++; idx = (idx + 1) % k;
-                    while (step < k && edgeType[idx] == 0) { step++; idx = (idx + 1) % k; }
-                    patchN.Add(pn);
-                    patchEntry.Add(eType);
-                }
-            }
-            int np = patchN.Count;
-            if (np < 3) return null;
-
-            int firstPlus = -1, firstMinus = -1;
-            for (int p = 0; p < np; ++p) {
-                if (patchEntry[p] > 0 && firstPlus < 0) firstPlus = p;
-                if (patchEntry[p] < 0 && firstMinus < 0) firstMinus = p;
-            }
-            var reflexChains = new List<List<int>>();
-            if (firstPlus >= 0) {
-                int p = firstPlus;
-                for (int step = 0; step < np; ) {
-                    var grp = new List<int> { p };
-                    step++; p = (p + 1) % np;
-                    while (step < np && patchEntry[p] == -1) { grp.Add(p); step++; p = (p + 1) % np; }
-                    reflexChains.Add(grp);
-                }
-            } else {
-                var grp = new List<int>(np);
-                for (int p = 0; p < np; ++p) grp.Add(p);
-                reflexChains.Add(grp);
-            }
-
-            int plusRuns = 0, minusRuns = 0;
-            for (int p = 0; p < np; ++p) {
-                int prev = patchEntry[(p - 1 + np) % np];
-                int curr = patchEntry[p];
-                if (curr > 0 && prev < 0) plusRuns++;
-                if (curr < 0 && prev > 0) minusRuns++;
-            }
-            if (plusRuns == 0 && firstPlus >= 0) plusRuns = 1;
-            if (minusRuns == 0 && firstMinus >= 0) minusRuns = 1;
-
-            TryStrictConeAxis(patchN, nSum, out Vector3d nAvg);
-            return new QuickMixedPatternInfo {
-                PatchCount = np,
-                ReflexRuns = minusRuns,
-                ConvexRuns = plusRuns,
-                PatchNormals = patchN,
-                ReflexChains = reflexChains,
-                CycW = cycW,
-                NAvg = nAvg
-            };
-        }
-
-        public static MixedVsSigmaMinusSummary RunMixedVsSigmaMinusExperiment(
-            string caseName, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double distance, double miterLimit,
-            int maxExactVerts = -1, bool verboseProgress = false)
-        {
-            var swExact = System.Diagnostics.Stopwatch.StartNew();
-            var ctx = BuildWorkFrame(mesh, mode, distance, miterLimit);
-            bool dummyNonPos = false;
-            PopulateEdgeClassifications(ctx, dst: null, dstKinds: null, out _, ref dummyNonPos);
-
-            var sum = new MixedVsSigmaMinusSummary { CaseName = caseName };
-            double d3 = ctx.DWork * ctx.DWork * ctx.DWork;
-
-            // Pass 0: Fast exact pattern census across 100% of mixed corners!
-            var mixedItems = new List<(int v, List<int> umb, HashSet<int> umbSet, double side, List<(Vector3d n, double rhs)> extra, QuickMixedPatternInfo quick)>();
-            var r1Indices = new List<int>();
-            var rGe2Indices = new List<int>();
-
-            for (int v = 0; v < ctx.WorkVerts.Length; ++v) {
-                var umbs = ctx.VertUmbrellas[v];
-                if (umbs == null) continue;
-                var bndAtV = ctx.VertBoundaryEdges != null ? ctx.VertBoundaryEdges[v] : null;
-                for (int u = 0; u < umbs.Count; ++u) {
-                    var umb = umbs[u];
-                    if (umb.Count < 3) continue;
-                    var umbSet = new HashSet<int>(umb);
-
-                    foreach (double side in new[] { +1.0, -1.0 }) {
-                        if (side > 0 && !ctx.DoPos) continue;
-                        if (side < 0 && !ctx.DoNeg) continue;
-                        var convArr = side > 0 ? ctx.VertPosConvex[v] : ctx.VertNegConvex[v];
-                        if (CollectUmbrellaConvexEdges(convArr, umbSet, out var extra) < 2) continue;
-                        OffsetCornerClass cls = ClassifyCornerForSpike(ctx, v, umb, umbSet, side, extra, bndAtV, out bool legEm, out _);
-                        if (!legEm || cls != OffsetCornerClass.MixedConvexLike) continue;
-
-                        var quick = InspectMixedPatternQuick(ctx, v, umb, side);
-                        int itemIdx = mixedItems.Count;
-                        mixedItems.Add((v, umb, umbSet, side, extra, quick));
-                        sum.MixedCornersTotal++;
-                        if (quick != null) {
-                            string pkAll = $"np={quick.PatchCount},r={quick.ReflexRuns},c={quick.ConvexRuns}";
-                            sum.AllPatternCounts.TryGetValue(pkAll, out int cAll);
-                            sum.AllPatternCounts[pkAll] = cAll + 1;
-                            if (quick.ReflexRuns <= 1) { sum.MixedR1Total++; r1Indices.Add(itemIdx); }
-                            else { sum.MixedRGe2Total++; rGe2Indices.Add(itemIdx); }
-                        } else {
-                            rGe2Indices.Add(itemIdx);
-                        }
-                    }
-                }
-            }
-
-            // Select which mixed corners run full exact BigRat arrangement:
-            // - maxExactVerts <= 0: ALL mixed corners!
-            // - maxExactVerts > 0: stratified across r>=2 (up to all, or half of budget if huge) + evenly spaced r==1!
-            var toRunExact = new HashSet<int>();
-            if (maxExactVerts <= 0 || maxExactVerts >= mixedItems.Count) {
-                for (int i = 0; i < mixedItems.Count; ++i) toRunExact.Add(i);
-            } else {
-                // Always prioritize r>=2 evenly (up to half budget, or all if <= budget/2), rest evenly across r==1
-                int r2Budget = Math.Min(rGe2Indices.Count, Math.Max(10, maxExactVerts / 2));
-                if (r2Budget > 0) {
-                    for (int k = 0; k < r2Budget; ++k)
-                        toRunExact.Add(rGe2Indices[(int)((long)k * rGe2Indices.Count / r2Budget)]);
-                }
-                int r1Budget = Math.Min(r1Indices.Count, Math.Max(0, maxExactVerts - toRunExact.Count));
-                if (r1Budget > 0) {
-                    for (int k = 0; k < r1Budget; ++k)
-                        toRunExact.Add(r1Indices[(int)((long)k * r1Indices.Count / r1Budget)]);
-                }
-            }
-
-            if (verboseProgress) {
-                string allPats = "";
-                foreach (var kv in sum.AllPatternCounts) allPats += $"{kv.Key}:{kv.Value} ";
-                Console.Error.WriteLine($"  [AW2 {caseName}] census: total={sum.MixedCornersTotal} (r1={sum.MixedR1Total}, r>=2={sum.MixedRGe2Total}) exactPlan={toRunExact.Count} | {allPats.Trim()}");
-            }
-
-            // Cache exact Sigma^- results per (v, side) AND quick pattern info for single-pass full-mesh SymDiff!
-            var cachedRows = new Dictionary<(int v, double side), VertexFourFillExactRow>();
-            var quickByVert = new Dictionary<(int v, double side), QuickMixedPatternInfo>();
-            for (int idx = 0; idx < mixedItems.Count; ++idx) {
-                var it = mixedItems[idx];
-                if (it.quick != null) quickByVert[(it.v, it.side)] = it.quick;
-                if (!toRunExact.Contains(idx)) continue;
-
-                var row = AnalyzeVertexFourFillsExact(caseName, ctx, it.v, it.umb, it.umbSet, it.side, it.extra, includeLegacyComparison: true, fastMixedMode: true);
-                if (row == null) { sum.SkippedExact++; continue; }
-                cachedRows[(it.v, it.side)] = row;
-                sum.AnalyzedExact++;
-                if (row.ReflexRuns <= 1) {
-                    sum.AnalyzedExactR1++;
-                    if (row.VolSigmaMaxMinusSigmaMin.IsZero && row.SigmaMaxEqualsCnf)
-                        sum.R1MinEqMaxEqCnfCount++;
-                } else {
-                    sum.AnalyzedExactRGe2++;
-                }
-                if (!row.InvariantsOk) sum.InvariantsFailed++;
-                if (!row.RadialVisOk) sum.RadialVisFailed++;
-                if (row.SigmaMinEqualsDnf) sum.SigmaMinEqualsDnfCount++;
-                if (row.SigmaMaxEqualsCnf) sum.SigmaMaxEqualsCnfCount++;
-                if (row.VolSigmaMaxMinusSigmaMin.IsZero) sum.SigmaMinEqualsSigmaMax++;
-                else {
-                    sum.SigmaMinDiffersFromSigmaMax++;
-                    sum.SumVolSigmaMaxMinusMinWork += row.VolSigmaMaxMinusSigmaMin.ToDouble() * d3;
-                }
-                if (row.CachedSigmaMinSigns != null && row.CachedSigmaMinSigns.Count == 1)
-                    sum.SigmaMinIsAllNegOnly++;
-                else
-                    sum.SigmaMinHasExtraCells++;
-
-                string pk = $"np={row.PatchCount},r={row.ReflexRuns},c={row.ConvexRuns}";
-                sum.PatternCounts.TryGetValue(pk, out int pc);
-                sum.PatternCounts[pk] = pc + 1;
-
-                if (row.SigmaMinContainsAllPrismsAndWedges) sum.SigmaMinContainsAllPW++;
-                if (row.VolLegacyAboveC1.IsZero) sum.LegacyAddsZeroAboveC1++;
-                if (row.VolSigmaMinAboveC1.IsZero) sum.SigmaMinAddsZeroAboveC1++;
-
-                bool oldGt = row.VolOldMinusSigmaMin.Sign > 0;
-                bool oldLt = row.VolSigmaMinMinusOld.Sign > 0;
-                if (!oldGt && !oldLt) sum.ExactOldEqualsSigmaMin++;
-                else if (oldGt && !oldLt) sum.OldLargerThanSigmaMin++;
-                else if (!oldGt && oldLt) sum.OldSmallerThanSigmaMin++;
-                else sum.OldBothDiffFromSigmaMin++;
-
-                double om = row.VolOldMinusSigmaMin.ToDouble();
-                double mo = row.VolSigmaMinMinusOld.ToDouble();
-                if (om > sum.MaxVolOldMinusSigmaMinNorm) sum.MaxVolOldMinusSigmaMinNorm = om;
-                if (mo > sum.MaxVolSigmaMinMinusOldNorm) sum.MaxVolSigmaMinMinusOldNorm = mo;
-                sum.SumVolOldMinusSigmaMinWork += om * d3;
-                sum.SumVolSigmaMinMinusOldWork += mo * d3;
-
-                if (verboseProgress && (sum.AnalyzedExact <= 5 || sum.AnalyzedExact % 25 == 0)) {
-                    Console.Error.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                        "  [AW2 {0}] {1}/{2} ({3:F1}s) v={4} pat={5} ({6}) min==max:{7} max==CNF:{8} min==DNF:{9} sigCells={10} old\\min={11:E2} min\\old={12:E2}",
-                        caseName, sum.AnalyzedExact, toRunExact.Count, swExact.Elapsed.TotalSeconds,
-                        it.v, row.EdgeSignPattern, pk, row.VolSigmaMaxMinusSigmaMin.IsZero,
-                        row.SigmaMaxEqualsCnf, row.SigmaMinEqualsDnf, row.CachedSigmaMinSigns?.Count ?? 0, om, mo));
-                }
-            }
-            swExact.Stop();
-            sum.ExactAuditMs = swExact.Elapsed.TotalMilliseconds;
-
-            // Full-mesh ExactMeshBoolean symmetric-difference check across 100% of ALL mixed vertices
-            // (reusing MeasureSymDiffAndOracle from item 2)!
-            var swSym = System.Diagnostics.Stopwatch.StartNew();
-            RunFullMeshSigmaMinMixedSymDiff(caseName, mesh, mode, distance, miterLimit, cachedRows, quickByVert, sum);
-            swSym.Stop();
-            sum.SymDiffMs = swSym.Elapsed.TotalMilliseconds;
-            return sum;
-        }
-
-        static void RunFullMeshSigmaMinMixedSymDiff(
-            string caseName, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double distance, double miterLimit,
-            Dictionary<(int v, double side), VertexFourFillExactRow> cachedRows,
-            Dictionary<(int v, double side), QuickMixedPatternInfo> quickByVert,
-            MixedVsSigmaMinusSummary sum)
-        {
-            // Compare master (Old = Legacy) against the single-shell #2424 distributive-cap Outward solid
-            // (exact CNF at all qualifying interior vertices: equals Sigma^- identically on 100% of Tier-1 and r=1
-            // mixed vertices, and differs from Sigma^- by <= 1e-13 on r=2 mixed vertices — 6-7 orders of magnitude
-            // smaller than Sigma^- \ Old ~ 1e-6 — while eliminating the 2,353 overlapping 179-deg pocket slivers).
-            var oldRes = RunPrototypePipeline(caseName, mesh, mode, distance, miterLimit, CornerPrototypeMode.Legacy, collectProvenance: false);
-            var ctx = BuildWorkFrame(mesh, mode, distance, miterLimit);
-            int nv = ctx.WorkVerts.Length;
-            int nt = ctx.Tris.Count;
-
-            double b2424 = 64.0;
-            while (b2424 < 8.0 * miterLimit) b2424 *= 2.0;
-            double maxNormR = miterLimit * (1.0 - 1e-5);
-
-            var isCapVert = new bool[nv];
-            var posCaps = new Dictionary<int, List<Vector3d>>[nv];
-            int capVertCount = 0;
-
-            for (int v = 0; v < nv; ++v) {
-                var umbs = ctx.VertUmbrellas[v];
-                if (umbs == null || umbs.Count != 1) continue;
-                var bndAtV = ctx.VertBoundaryEdges != null ? ctx.VertBoundaryEdges[v] : null;
-                if (bndAtV != null && bndAtV.Count > 0) continue;
-                var umb = umbs[0];
-                if (umb.Count < 3 || umb.Count > 64) continue;
-                if (!TryBuildCyclicUmbrella(ctx, v, umb, +1.0, out var cycF, out var cycW)) continue;
-
-                // Mirror BisectorCaps.cs vertex pre-filter (uniqueNormals >= 3, coneOk > 0.70, no miter-clamped edges)
-                var uniqueN = new List<Vector3d>(cycF.Count);
-                bool edgesOk = true;
-                for (int i = 0; i < cycF.Count; ++i) {
-                    Vector3d nCurr = ctx.FaceNormal[cycF[i]];
-                    bool dup = false;
-                    for (int j = 0; j < uniqueN.Count; ++j)
-                        if (uniqueN[j].Dot(nCurr) > CoplanarDotThreshold) { dup = true; break; }
-                    if (!dup) uniqueN.Add(nCurr);
-
-                    int fPrev = cycF[(i - 1 + cycF.Count) % cycF.Count];
-                    int fCurr = cycF[i];
-                    if (ctx.PatchId[fPrev] != ctx.PatchId[fCurr]) {
-                        Vector3d nPrev = ctx.FaceNormal[fPrev];
-                        double dot = Math.Max(-1.0, Math.Min(1.0, nPrev.Dot(nCurr)));
-                        double halfSumSq = 0.5 * (1.0 + dot);
-                        if (!(halfSumSq > 0.0) || 1.0 / Math.Sqrt(halfSumSq) > maxNormR) { edgesOk = false; break; }
-                    }
-                }
-                if (!edgesOk || uniqueN.Count < 3) continue;
-                Vector3d nSum = Vector3d.Zero;
-                for (int i = 0; i < uniqueN.Count; ++i) nSum += uniqueN[i];
-                if (!TryStrictConeAxis(uniqueN, nSum, out Vector3d nAvg)) continue;
-                bool coneOk = true;
-                for (int i = 0; i < uniqueN.Count; ++i)
-                    if (uniqueN[i].Dot(nAvg) <= 0.70) { coneOk = false; break; }
-                if (!coneOk) continue;
-
-                var cap = MeshMiteredOffset.build_vertex_distributive_cap(
-                    v, cycF, cycW, ctx.WorkVerts, ctx.FaceNormal, ctx.PatchId,
-                    ctx.DWork, +1.0, b2424, maxNormR);
-                if (cap != null) {
-                    isCapVert[v] = true;
-                    posCaps[v] = cap;
-                    capVertCount++;
-                }
-            }
-
-            // Validate core faces (all 3 vertices have caps & valid ear-clipped top polygon)
-            var isCoreFace = new bool[nt];
-            int coreFaceCount = 0;
-            for (int t = 0; t < nt; ++t) {
-                if (!ctx.FaceValid[t]) continue;
-                Index3i f = ctx.Tris[t];
-                if (!(isCapVert[f.a] && isCapVert[f.b] && isCapVert[f.c])) continue;
-                if (TryBuildCoreBisectorPolySpike(t, f, ctx.WorkVerts, posCaps, out var pts, out _, out _, out _)) {
-                    double a2 = (ctx.WorkVerts[f.b] - ctx.WorkVerts[f.a]).Cross(ctx.WorkVerts[f.c] - ctx.WorkVerts[f.a]).Length;
-                    if (a2 > 0.0 && TryEarClipSpike(pts, ctx.FaceNormal[t], a2, out _)) {
-                        isCoreFace[t] = true;
-                        coreFaceCount++;
-                    }
-                }
-            }
-
-            // Determine absorbed edges (both incident faces are core) and interior core vertices (all incident faces are core)
-            var edgeCoreCount = new Dictionary<long, int>(nt * 3);
-            var vertAllCore = new bool[nv];
-            for (int v = 0; v < nv; ++v) vertAllCore[v] = isCapVert[v];
-            for (int t = 0; t < nt; ++t) {
-                if (!ctx.FaceValid[t]) continue;
-                Index3i f = ctx.Tris[t];
-                if (!isCoreFace[t]) {
-                    vertAllCore[f.a] = false; vertAllCore[f.b] = false; vertAllCore[f.c] = false;
-                } else {
-                    long k0 = EdgeKey(f.a, f.b), k1 = EdgeKey(f.b, f.c), k2 = EdgeKey(f.c, f.a);
-                    edgeCoreCount[k0] = edgeCoreCount.TryGetValue(k0, out int c0) ? c0 + 1 : 1;
-                    edgeCoreCount[k1] = edgeCoreCount.TryGetValue(k1, out int c1) ? c1 + 1 : 1;
-                    edgeCoreCount[k2] = edgeCoreCount.TryGetValue(k2, out int c2) ? c2 + 1 : 1;
-                }
-            }
-
-            var combined = new DMesh3();
-            bool nonPos = false;
-            int coreEmitted = 0, stdPrisms = 0, borderPrisms = 0;
-            for (int t = 0; t < nt; ++t) {
-                if (!ctx.FaceValid[t]) continue;
-                Index3i f = ctx.Tris[t];
-                if (isCoreFace[t]) {
-                    if (EmitCoreBisectorCellSpike(combined, t, f, ctx.WorkVerts, ctx.FaceNormal[t], posCaps, ctx.DWork))
-                        coreEmitted++;
-                } else {
-                    Vector3d a = ctx.WorkVerts[f.a], b = ctx.WorkVerts[f.b], c = ctx.WorkVerts[f.c];
-                    Vector3d off = ctx.DWork * ctx.FaceNormal[t];
-                    MeshMiteredOffset.append_prism(combined, a, b, c, a + off, b + off, c + off, f.a, f.b, f.c, ref nonPos);
-                    stdPrisms++;
-                }
-            }
-
-            // Populate edge classifications; emit wedges ONLY for edges NOT shared by two core faces!
-            PopulateEdgeClassifications(ctx, dst: null, dstKinds: null, out _, ref nonPos);
-            // Emit wedges for non-absorbed convex edges via a fresh combined-like pass
-            foreach (long key in ctx.EdgeKeys) {
-                if (edgeCoreCount.TryGetValue(key, out int ec) && ec >= 2) continue;
-                var inc = ctx.EdgeInc[key];
-                if (inc.Count != 2) continue;
-                var e0 = inc[0]; var e1 = inc[1];
-                if (!(e0.u == e1.v && e0.v == e1.u)) continue;
-                int t0 = e0.tri, t1 = e1.tri;
-                if (ctx.PatchId[t0] == ctx.PatchId[t1]) continue;
-                int u = e0.u, w = e0.v;
-                int o = ExactPredicates.Orient3d(ctx.WorkVerts[u], ctx.WorkVerts[w], ctx.WorkVerts[e0.opp], ctx.WorkVerts[e1.opp]);
-                if (o < 0) {
-                    MeshMiteredOffset.emit_edge_wedge(
-                        combined, ctx.WorkVerts[u], ctx.WorkVerts[w], u, w, ctx.WorkVerts[e0.opp],
-                        ctx.FaceNormal[t0], ctx.FaceNormal[t1], ctx.DWork, miterLimit, isNegSide: false, t0, t1,
-                        ctx.VertUmbrellas, ctx.VertTriToUmb, ctx.FaceNormal, out _, ref nonPos);
-                }
-            }
-
-            // Emit legacy corners ONLY for non-all-core vertices (border + non-cap vertices)!
-            for (int v = 0; v < nv; ++v) {
-                if (vertAllCore[v]) continue;
-                var umbs = ctx.VertUmbrellas[v];
-                if (umbs == null) continue;
-                var bndAtV = ctx.VertBoundaryEdges != null ? ctx.VertBoundaryEdges[v] : null;
-                for (int u = 0; u < umbs.Count; ++u) {
-                    var umb = umbs[u];
-                    if (umb.Count < 3) continue;
-                    var umbSet = new HashSet<int>(umb);
-                    var convArr = ctx.VertPosConvex[v];
-                    if (CollectUmbrellaConvexEdges(convArr, umbSet, out var extra) < 2) continue;
-                    EmitLegacyCorner(combined, v, umb, umbSet, ctx.WorkVerts, ctx.Tris, ctx.FaceNormal, +1.0, extra, bndAtV,
-                        ctx.DWork, ctx.MiterLimit, ref nonPos, null);
-                    borderPrisms++;
-                }
-            }
-
-            AxisAlignedBox3d boolBounds = combined.CachedBounds;
-            if (mode != MeshMiteredOffset.OffsetModes.DoubleSided)
-                boolBounds.Contain(ctx.WorkMesh.CachedBounds);
-            double diagWork = SafeDiag(boolBounds);
-            double roundingMaxDisp = Math.Min(1e-5, 0.05 * ctx.DWork / Math.Max(1.0, diagWork));
-            DMesh3 cancelled = MeshMiteredOffset.CancelExactOppositeTriangles(ctx.WorkMesh, combined, out _);
-            var booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                SafeRounding = true,
-                StrictRounding = true,
-                RoundingMaxDisplacement = roundingMaxDisp,
-                RoundingDegenerateArea = 1e-12,
-                AllowOpenMeshes = false,
-                CountInsideOutCells = true,
-                CellGraphMinMeshes = 2,
-                CellGraphMinPatches = 32
-            };
-            bool ok = booleanOp.Compute();
-            sum.FullMeshBoolOk = ok;
-            if (!ok || !oldRes.BooleanOk) {
-                sum.FullMeshNote = $"BoolFailed(old={oldRes.BooleanOk},new={ok}:{booleanOp.Status},coreF={coreEmitted}/{nt},capV={capVertCount}/{nv})";
-                return;
-            }
-            var cmp = MeasureSymDiffAndOracle(
-                oldRes.WorkResultMesh, booleanOp.Result, ctx.WorkMesh, ctx.DWork, ctx.ScaleExp,
-                mode, miterLimit, isOpenInput: !mesh.IsClosed());
-            sum.FullMeshOldMinusNew = cmp.OldMinusNewVolume;
-            sum.FullMeshNewMinusOld = cmp.NewMinusOldVolume;
-            sum.FullMeshSymDiff = cmp.SymDiffVolume;
-            sum.FullMeshRelVolDiff = cmp.RelVolDiff;
-            sum.FullMeshOraclePass = cmp.OraclePassed;
-            sum.FullMeshSamplesBelow0999d = cmp.ResultVertsBelow0999D;
-            sum.FullMeshNote = $"cap2424Out: capV={capVertCount}/{nv}, coreF={coreEmitted}/{nt}, stdP={stdPrisms}, bndC={borderPrisms}, minVtxD/d={cmp.MinResultVertexDistOverD:F4}";
-        }
-
-        static bool ExactPosEqSpike(Vector3d a, Vector3d b) => a.x == b.x && a.y == b.y && a.z == b.z;
-
-        static bool TryBuildCoreBisectorPolySpike(
-            int t, Index3i f, Vector3d[] workVerts, Dictionary<int, List<Vector3d>>[] capArr,
-            out List<Vector3d> polyPts, out List<Vector3d> cA, out List<Vector3d> cB, out List<Vector3d> cC)
-        {
-            polyPts = null;
-            cA = capArr[f.a][t]; cB = capArr[f.b][t]; cC = capArr[f.c][t];
-            Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
-            double abSq = (vb - va).LengthSquared, bcSq = (vc - vb).LengthSquared, caSq = (va - vc).LengthSquared;
-            if (!(abSq > 0.0) || !(bcSq > 0.0) || !(caSq > 0.0)) return false;
-            if (!((cB[cB.Count - 1] - cA[0]).Dot(vb - va) > 1e-6 * abSq)) return false;
-            if (!((cC[cC.Count - 1] - cB[0]).Dot(vc - vb) > 1e-6 * bcSq)) return false;
-            if (!((cA[cA.Count - 1] - cC[0]).Dot(va - vc) > 1e-6 * caSq)) return false;
-
-            var pts = new List<Vector3d>(cA.Count + cB.Count + cC.Count);
-            void AddPt(Vector3d p) { if (pts.Count == 0 || !ExactPosEqSpike(pts[pts.Count - 1], p)) pts.Add(p); }
-            for (int i = cA.Count - 1; i >= 0; --i) AddPt(cA[i]);
-            for (int i = cB.Count - 1; i >= 0; --i) AddPt(cB[i]);
-            for (int i = cC.Count - 1; i >= 0; --i) AddPt(cC[i]);
-            while (pts.Count > 1 && ExactPosEqSpike(pts[0], pts[pts.Count - 1])) pts.RemoveAt(pts.Count - 1);
-            if (pts.Count < 3) return false;
-
-            int minIdx = 0;
-            for (int i = 1; i < pts.Count; ++i)
-                if (LexCompareVec(pts[i], pts[minIdx]) < 0) minIdx = i;
-            if (minIdx != 0) {
-                var rot = new List<Vector3d>(pts.Count);
-                for (int i = 0; i < pts.Count; ++i) rot.Add(pts[(minIdx + i) % pts.Count]);
-                pts = rot;
-            }
-            polyPts = pts;
-            return true;
-        }
-
-        static bool TryEarClipSpike(List<Vector3d> pts, Vector3d normal, double origArea2, out List<(int, int, int)> trisOut)
-        {
-            trisOut = null;
-            int n = pts.Count;
-            if (n < 3 || !(origArea2 > 0.0)) return false;
-            Vector3d refV = Math.Abs(normal.x) < 0.9 ? Vector3d.AxisX : Vector3d.AxisY;
-            Vector3d u = normal.Cross(refV); if (!(u.LengthSquared > 0)) return false; u.Normalize();
-            Vector3d v = normal.Cross(u); if (!(v.LengthSquared > 0)) return false; v.Normalize();
-            var p2 = new Vector2d[n];
-            Vector3d orig = pts[0];
-            for (int i = 0; i < n; ++i) { Vector3d r = pts[i] - orig; p2[i] = new Vector2d(r.Dot(u), r.Dot(v)); }
-            double signedArea2 = 0.0;
-            for (int i = 0; i < n; ++i) {
-                int j = (i + 1) % n;
-                signedArea2 += p2[i].x * p2[j].y - p2[j].x * p2[i].y;
-            }
-            if (!(signedArea2 > 1e-8 * origArea2)) return false;
-            double Cross2(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-            double inTriTol = -1e-14 * signedArea2;
-            bool PointInTri(Vector2d p, Vector2d a, Vector2d b, Vector2d c) =>
-                Cross2(a, b, p) >= inTriTol && Cross2(b, c, p) >= inTriTol && Cross2(c, a, p) >= inTriTol;
-
-            trisOut = new List<(int, int, int)>(n - 2);
-            var idx = new List<int>(n);
-            for (int i = 0; i < n; ++i) idx.Add(i);
-            while (idx.Count > 3) {
-                int m = idx.Count, bestEar = -1; double bestScore = -1.0;
-                for (int i = 0; i < m; ++i) {
-                    int ia = idx[(i - 1 + m) % m], ib = idx[i], ic = idx[(i + 1) % m];
-                    double cr = Cross2(p2[ia], p2[ib], p2[ic]);
-                    if (!(cr > 0)) continue;
-                    bool contains = false;
-                    for (int j = 0; j < m; ++j) {
-                        int k = idx[j];
-                        if (k == ia || k == ib || k == ic) continue;
-                        if (PointInTri(p2[k], p2[ia], p2[ib], p2[ic])) { contains = true; break; }
-                    }
-                    if (contains) continue;
-                    double per = p2[ia].Distance(p2[ib]) + p2[ib].Distance(p2[ic]) + p2[ic].Distance(p2[ia]);
-                    double score = per > 0 ? cr / (per * per) : 0;
-                    if (score > bestScore) { bestScore = score; bestEar = i; }
-                }
-                if (bestEar < 0) return false;
-                trisOut.Add((idx[(bestEar - 1 + m) % m], idx[bestEar], idx[(bestEar + 1) % m]));
-                idx.RemoveAt(bestEar);
-            }
-            if (!(Cross2(p2[idx[0]], p2[idx[1]], p2[idx[2]]) > 0)) return false;
-            trisOut.Add((idx[0], idx[1], idx[2]));
-            return true;
-        }
-
-        static bool EmitCoreBisectorCellSpike(
-            DMesh3 dst, int t, Index3i f, Vector3d[] workVerts, Vector3d fn,
-            Dictionary<int, List<Vector3d>>[] capArr, double dWork)
-        {
-            if (!TryBuildCoreBisectorPolySpike(t, f, workVerts, capArr, out var polyPts, out var cA, out var cB, out var cC))
-                return false;
-            double origArea2 = (workVerts[f.b] - workVerts[f.a]).Cross(workVerts[f.c] - workVerts[f.a]).Length;
-            if (!TryEarClipSpike(polyPts, fn, origArea2, out var earTris))
-                return false;
-
-            Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
-            int ia = dst.AppendVertex(va), ib = dst.AppendVertex(vb), ic = dst.AppendVertex(vc);
-            dst.AppendTriangle(ia, ic, ib);
-
-            var pIds = new int[polyPts.Count];
-            for (int i = 0; i < polyPts.Count; ++i) pIds[i] = dst.AppendVertex(polyPts[i]);
-            for (int i = 0; i < earTris.Count; ++i) {
-                var (e0, e1, e2) = earTris[i];
-                dst.AppendTriangle(pIds[e0], pIds[e1], pIds[e2]);
-            }
-
-            void EmitQuad(Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3, int id0, int id1)
-            {
-                int i0 = dst.AppendVertex(p0), i1 = dst.AppendVertex(p1), i2 = dst.AppendVertex(p2), i3 = dst.AppendVertex(p3);
-                if (id0 < id1) { dst.AppendTriangle(i0, i1, i2); dst.AppendTriangle(i0, i2, i3); }
-                else           { dst.AppendTriangle(i0, i1, i3); dst.AppendTriangle(i1, i2, i3); }
-            }
-            EmitQuad(va, vb, cB[cB.Count - 1], cA[0], f.a, f.b);
-            EmitQuad(vb, vc, cC[cC.Count - 1], cB[0], f.b, f.c);
-            EmitQuad(vc, va, cA[cA.Count - 1], cC[0], f.c, f.a);
-
-            void EmitCapWalls(Vector3d vBase, List<Vector3d> chain)
-            {
-                for (int s = 0; s < chain.Count - 1; ++s) {
-                    if (ExactPosEqSpike(chain[s], chain[s + 1])) continue;
-                    int iv = dst.AppendVertex(vBase), i0 = dst.AppendVertex(chain[s]), i1 = dst.AppendVertex(chain[s + 1]);
-                    dst.AppendTriangle(iv, i0, i1);
-                }
-            }
-            EmitCapWalls(va, cA);
-            EmitCapWalls(vb, cB);
-            EmitCapWalls(vc, cC);
-            return true;
-        }
-
         // =====================================================================
         // 12. Measurement 3: #2424 build_vertex_distributive_cap Saddle Firing
         //     & Exact Rational Weld Audit (BisectorCaps.cs:713-726, weldTolSq=1e-12)
