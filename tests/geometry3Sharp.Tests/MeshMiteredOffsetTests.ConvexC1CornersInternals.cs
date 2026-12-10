@@ -656,9 +656,9 @@ namespace geometry3Sharp.Tests
         public void MicroFlatEdgeProtrusion_WithinPatchPlanarityTol_FallsBackOnFlatProtrusionGuard()
         {
             // Kills M12 (loosening the 1e-6 internal-flat protrusion guard to 1e-2):
-            // two symmetric interior vertices lifted by +4e-15 (within G1 64*ulp(0.5) ~ 7.1e-15) keep the canonical
-            // normal (0,0,1) and pass Stage 2a, while sitting 1e-9 in XY from corners t0/t2 so the internal flat edge
-            // has z-component ~2.83e-6 (> 1e-6, < 1e-2) and triggers the internalFlatDirs protrusion fallback at t0 & t2.
+            // two symmetric interior vertices lifted by +6e-15 (within G1 64*ulp(0.5) ~ 7.1e-15) keep the canonical
+            // normal (0,0,1) and pass Stage 2a, while sitting 2e-9 in XY from corners t0/t2 so the internal flat edge
+            // has z-component ~2.12e-6 (> 1e-6, < 1e-2) and triggers the internalFlatDirs protrusion fallback at t0 & t2.
             var m = new DMesh3();
             int b0 = m.AppendVertex(new Vector3d(-0.5, -0.5, -0.5));
             int b1 = m.AppendVertex(new Vector3d(0.5, -0.5, -0.5));
@@ -898,13 +898,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CornerLift_NearCoplanarNonPlanarPatch_SkipsTopCornersAndMatchesBound()
         {
-            // Kills G1: 4-fan top box with corner t1 = (0.5,-0.5,0.5) raised by eps = +-4e-8 merges all 4 top faces
-            // into one patch while keeping Orient3d == 0 on tc-t1; without G1 top corners emit C1 with shifted
-            // canonical normal (k ~ 127..129 >> 8). G1 skips the non-planar top patch cleanly.
+            // Kills G1 and M3 (loosening C1PatchPlanarityUlps to 1e6 or 1e8 ulp): 4-fan top box with corner
+            // t1 = (0.5,-0.5,0.5) raised by eps merges all 4 top faces into one patch while keeping Orient3d == 0
+            // on tc-t1. Without G1 (or at 1e8 ulp), eps = +-3e-9 gives k ~ 9.6 > 8 and +-4e-8 gives k ~ 127..129 > 8;
+            // +-1e-12 (~9000 ulp) pins the 64*ulp(M) margin and kills loosening to 1e6 ulp.
             const double d = 0.3;
             const double ml = 4.0;
             var failures = new List<string>();
-            foreach (double eps in new[] { 4e-8, -4e-8 }) {
+            foreach (double eps in new[] { 1e-12, -1e-12, 3e-9, -3e-9, 4e-8, -4e-8 }) {
                 DMesh3 box = MakeCornerLiftBox(eps);
                 var legRaw = new MeshMiteredOffset {
                     Mesh = new DMesh3(box),
