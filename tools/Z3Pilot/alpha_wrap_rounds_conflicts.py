@@ -75,8 +75,8 @@ WRAP_ANCHORS = [
      '498b95ddd6a109ae2adc84e795708757a6f3daf684dc40b4dff55523491687a1'),
     ('int window = Math.Max(1, Math.Min(RoundWindow,', 'if (roundGates.Count == 0) {',
      '2b22b25c28292848696dee9a46ed99861b14908c325f01d00e0b51383bf92425'),
-    ('bool anyMarked = false;', 'if (cpuEval > 0) {',
-     'ce9430999cf46956c5564a540c2cf375bf1b32f390371532306d28623f62446f'),
+    ('ulong[] markBits = roundMarkBits;', 'if (cpuEval > 0) {',
+     '536fd2eca3f260441c2ad774f06fc6c1da8a456067e8bf67629cab05a6cdb6a0'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
      '9b7df9d91d11c19f1209a135dc7be494db3e3073ab5ab466d9fa143d9909d707'),
 ]
