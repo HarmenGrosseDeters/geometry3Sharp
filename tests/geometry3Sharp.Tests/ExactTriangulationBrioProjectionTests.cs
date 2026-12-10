@@ -79,6 +79,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Brio_Counters_AreResetByCompute()
+        {
+            // one instance computed twice: the test counters of the second run count that run only (class 7, stale state)
+            var arr = Run(Permuted(400, new[] { 0, 1, 2 }), 64);
+            int faces = arr.BrioFaces;
+            long flips = arr.TriangulationFlips;
+            Assert.True(faces >= 8 && flips > 0);
+            arr.Compute();
+            Assert.Equal(faces, arr.BrioFaces);
+            Assert.Equal(flips, arr.TriangulationFlips);
+        }
+
+        [Fact]
         public void Brio_Gate_IsExclusiveAtBrioMinPoints()
         {
             // a face with exactly BrioMinPoints points keeps the monotone order (the guide: "64 points or fewer are unchanged")

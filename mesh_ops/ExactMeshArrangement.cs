@@ -1560,7 +1560,7 @@ namespace g3
             CulledCount = 0; CullTests = 0; TriangulatedTriangles = 0;
             CandidatePairs = 0; CandidatePairList = null; NeededList = null; NeededExtraList = null;
             Trees = null;
-            TriangulationFlips = 0; TriangulationLinearSearches = 0; CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
+            TriangulationFlips = 0; TriangulationLinearSearches = 0; BrioFaces = 0; CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
             RefreshCounts = null;
             MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
         }
