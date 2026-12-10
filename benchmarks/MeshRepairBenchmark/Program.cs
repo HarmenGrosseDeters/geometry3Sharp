@@ -143,11 +143,11 @@ class Program
                 r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
                 r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
                 r["in_closed"] = mesh.IsClosed();
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength };
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1" };
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
-                r["q_status"] = qr.Status.ToString(); r["q_field_status"] = qr.FieldStatus.ToString();
+                r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
                 r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
