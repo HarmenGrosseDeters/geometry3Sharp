@@ -543,8 +543,8 @@ namespace gs
         /// (cleanness incl. self-intersections), "volume" (VolumeIoU), "exact" (exact resolve incl. its checks;
         /// parts of it in "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume"),
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
-        /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap) and "solidify.finish" (post-processing a solidify that was
-        /// stopped on self-intersections, if the wrap failed). After the stages (#2432): "rest" (from the stages' last phase to their end),
+        /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
+        /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
@@ -1231,7 +1231,12 @@ namespace gs
                 return ok;
             // (#1930) refused or failed as a whole: the clusters one by one
             List<DMesh3> clusters = MeshRobustRepairClusters.Split(input);
-            return clusters == null ? ok : apply_clusters(clusters, input);
+            if (clusters == null)
+                return ok;
+            end_phase("rest");
+            ok = apply_clusters(clusters, input);
+            end_phase("clusters");
+            return ok;
         }
 
         /// <summary>
