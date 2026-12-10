@@ -67,6 +67,7 @@ on a published build) run the same scenes, with the parameters `{"Mode":"tunnel"
 - **Gate passed:** median 35 ms (chunk 4, at 50k to 73k world triangles) against the limit of 100 ms; the p95 is 82 ms. Chunking is 7 times faster than one mesh natively and 20 times in the browser.
 - **Bits:** the hash chain and the final hash of the chunk 4 and chunk 2 runs are identical native and in the browser. All Booleans succeed, also for the coplanar and the straddling cutters; every chunk is closed, winding-closed and manifold.
 - **Seams:** the tunnel faces in grid planes inside the world (`seamTris`: 6,072 of 73k at chunk 4, 14,724 at chunk 2) are the internal coplanar faces that rendering must hide; the count grows with the chunk count. Chunk 4 is the default for the game.
+- **A failed chunk Boolean is an error:** `ChunkedWorld.Dig` leaves the chunk unchanged and reports the failure; a game must treat it as an error (show it, count it, never continue silently), as the demos do, because the neighbouring chunks of that dig have already changed and the world would no longer match the player's cut.
 - Not done here: merging chunks across seams (union) and `Reducer` on far chunks (step 4).
 
 ## 5. Decision: AOT (owner 2026-12-10)
