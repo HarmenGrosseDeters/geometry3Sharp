@@ -274,6 +274,27 @@ Open or unclear items that are in none of the week plan, OPEN_TOPICS, ROADMAP or
 - **Topic 2 (broad phase):** eps bound too small; reuse `TriangleSeparatingAxes.Interval` (8u, 2^-1072). Cross-cluster: shared map T_AB=[n_AB;e_A;e_B] + plain AABB join, no certified inverse. "230M -> <2M" unreachable (radial strips). Dussi 2018 misattributed. Probes: (1) edge-orientation tensor vs per-component PCA (~20 lines, + short fat cylinder + strip cube; kill if within 1.2x); (2) cross-cluster share on two_tilted_cyls / 64k crossing cylinders, then T_AB join; (3) radial strips: node-pair counts with capsule / OBB / angle-wedge key. #2230 step 2: take the smaller PCA option now on Interval.
 - **Topic 3 (mitered offset):** Prop. 1 core (Sigma- via downward closure) sound for r_k>0 = A&W's Sigma-; fails for rim cuts r=0; band containment / clamp uniqueness / >=4 concurrent planes unproven. Merged #2424 cap uses CNF = Sigma+ at saddles and a 1e-6 normalized weld (BisectorCaps.cs:713-716), the pattern #2497 rejected. Prop. 2 unsound (drops split events); Prop. 3 parked. Owner decides saddle contract among no fill (C1) / Sigma- / Sigma+ (#2424). Probes for G4 spike: (1) exact volume ladder C1 vs Sigma- vs Sigma+ vs old on 5-10 WaveSheet24 saddles; (2) old fill == Sigma- at mixed vertices?; (3) count #2424 cap firing at saddles and weld merges of distinct points.
 
+### Brief 5 cross-check (Opus, 2026-12-10 ~23:45 Berlin; #2427 issuecomment-7602617548)
+GX answer #2427 issuecomment-7602472553.
+- **Verdict:** run the census in the narrower form; expect "do not build".
+  - Boolean side already answered: stratified phase 1 + 2 have at most 1 closed rounding stall (hub v16384 box, degenerate-only).
+  - The 7 known Thingi resolve stalls keep 42k-92k degenerate triangles each, which points to giant clusters.
+- **Census definition:**
+  - Step 0, no compute: read the rows.jsonl probes of runs 48607509784..48607535122 for the 30 "doomed" models. If all are degenerate-only at the stop: "do not build".
+  - Step 1, at most 1 day: add `repair:<id>` and `pair:<A>,<B>` input modes to defect-clusters, run via certify_thingi --only-case on the 30 doomed + phase-1 degenerate-only + hub_v16384_box (+ rotated 42327 as reference).
+  - Columns: size, P_3 with spatial closure by maxLength, share, closed at rounding time, headroom min/p10, opposite-sheet share.
+  - Build only if >= 3 real cases are closed, have intersections, |T(P_3)| <= 16384, share <= 0.35 and p10 headroom >= 0.25 maxLength, and <= 70 % of defect triangles sit in giant clusters.
+  - The doomed models already end clean via Solidify: the gain is quality, not clean count.
+- **GX errors:**
+  - DefectClusters only supports fans:/rotated: inputs.
+  - The "37 non-clean #2427" are not rounding failures; the rounding stalls are the 30 doomed models.
+  - Valque/Lazard facts wrong: the grid is fixed, not a ladder; 996816 gave 30M faces, not 240M; 37/520 belongs to the certified algorithm; "42 %" and "g^5/M^4" unverified.
+  - Q6 "proof" holds for snap + resolve only; the post-resolve repair needs a sweep lemma or an exact XOR check.
+  - The volume check needs the rigorous Steiner sum.
+  - Qi & Shapiro 2006 is in Computer-Aided Design, not ASME JCISE.
+  - Liu/Ye/Meng/Chen CAD 2026 not found.
+- **Correction to the Brief 1 cross-check above:** Löffler, van Dijk, Wolff (arXiv 1608.08844) DOES prove APX-hardness (Euclidean max movement, Corollary 2); verified on arXiv.
+
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
 Pilot on the broad phase (#2230), next week AFTER #2230 probe 1 (edge tensor vs PCA). One Sonnet session, max 50 candidates. Evaluator: bit-identical boolean output vs master, Similarity.All + permutation invariance, serial == parallel; score = box-pair work + wall time on the #2230 cases; held-out input set. Winner goes through a normal PR + review. Output-identical => coordinator remit.
 
