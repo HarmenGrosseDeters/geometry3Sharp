@@ -703,8 +703,250 @@ namespace gs
                     continue;
                 result.Add(closed[i]);
             }
-            cache?.Store(mesh, new List<int[]>(result));
+            if (cache != null)
+                cache.Store(mesh, new List<int[]>(result));
             return result;
+        }
+
+        /// <summary>
+        /// Evaluates which untouched negative-volume candidate components <see cref="FindInvertedComponents(DMesh3)"/>
+        /// flags when components in <c>gone</c> are removed from <c>mesh</c>, reusing the precomputed
+        /// component labelling, skipping non-candidate nesting checks and whole-mesh VolumeSign, avoiding
+        /// full-mesh copies, and sharing container BVH/Winding trees across distinct <c>gone</c> subsets.
+        /// Produces the exact same bit-for-bit result list as calling FindInvertedComponents on (mesh \ gone).
+        /// </summary>
+        internal sealed class FlaggedInvertedEvaluator
+        {
+            const int BoxBlock = 16384;
+            readonly DMesh3 mesh;
+            readonly int[] compStart;
+            readonly int[] compTris;
+            readonly int numComps;
+            readonly bool[] isClosed;
+            readonly AxisAlignedBox3d[] compBoxes;
+            readonly Dictionary<int, int> compOfFirstTri;
+            readonly AxisAlignedBox3d meshBounds;
+            readonly List<int> openIndices;
+            readonly int[][] walkedComps;
+            readonly DSubmesh3[] subs;
+            readonly DMeshAABBTree3[] trees;
+            byte[] walkState;
+            List<int> walkStack;
+            OpenBodies openBodies;
+
+            internal FlaggedInvertedEvaluator(DMesh3 mesh, int[] compStart, int[] compTris)
+            {
+                this.mesh = mesh;
+                this.compStart = compStart;
+                this.compTris = compTris;
+                numComps = compStart != null ? Math.Max(0, compStart.Length - 1) : 0;
+                isClosed = new bool[numComps];
+                compBoxes = new AxisAlignedBox3d[numComps];
+                compOfFirstTri = new Dictionary<int, int>(numComps);
+                openIndices = new List<int>();
+                walkedComps = new int[numComps][];
+                subs = new DSubmesh3[numComps];
+                trees = new DMeshAABBTree3[numComps];
+                meshBounds = mesh.GetBounds();
+
+                for (int c = 0; c < numComps; ++c) {
+                    int first = compStart[c], count = compStart[c + 1] - first;
+                    if (count <= 0)
+                        continue;
+                    compOfFirstTri[compTris[first]] = c;
+                    if (count < BoxBlock) {
+                        bool closed = true;
+                        AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                        for (int i = 0; i < count; ++i) {
+                            int t = compTris[first + i];
+                            Index3i te = mesh.GetTriEdges(t);
+                            if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c))
+                                closed = false;
+                            Index3i tv = mesh.GetTriangle(t);
+                            box.Contain(mesh.GetVertex(tv.a));
+                            box.Contain(mesh.GetVertex(tv.b));
+                            box.Contain(mesh.GetVertex(tv.c));
+                        }
+                        isClosed[c] = closed;
+                        compBoxes[c] = box;
+                    } else {
+                        int nb = (count + BoxBlock - 1) / BoxBlock;
+                        var bClosed = new bool[nb];
+                        var bBoxes = new AxisAlignedBox3d[nb];
+                        gParallel.ForRange(nb, (b) => {
+                            int end = Math.Min(count, (b + 1) * BoxBlock);
+                            bool cl = true;
+                            AxisAlignedBox3d bx = AxisAlignedBox3d.Empty;
+                            for (int i = b * BoxBlock; i < end; ++i) {
+                                int t = compTris[first + i];
+                                Index3i te = mesh.GetTriEdges(t);
+                                if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c))
+                                    cl = false;
+                                Index3i tv = mesh.GetTriangle(t);
+                                bx.Contain(mesh.GetVertex(tv.a));
+                                bx.Contain(mesh.GetVertex(tv.b));
+                                bx.Contain(mesh.GetVertex(tv.c));
+                            }
+                            bClosed[b] = cl;
+                            bBoxes[b] = bx;
+                        });
+                        bool closed = true;
+                        AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                        for (int b = 0; b < nb; ++b) {
+                            closed &= bClosed[b];
+                            box.Contain(bBoxes[b]);
+                        }
+                        isClosed[c] = closed;
+                        compBoxes[c] = box;
+                    }
+                    if (isClosed[c] == false)
+                        openIndices.Add(c);
+                }
+            }
+
+            int[] walked(int compIdx)
+            {
+                if (walkedComps[compIdx] != null)
+                    return walkedComps[compIdx];
+                if (walkState == null) {
+                    walkState = new byte[mesh.MaxTriangleID];
+                    walkStack = new List<int>();
+                }
+                var w = new List<int>(compStart[compIdx + 1] - compStart[compIdx]);
+                MeshRoundingRepair.walk_component(mesh, compTris[compStart[compIdx]], walkState, walkStack, w);
+                walkedComps[compIdx] = w.ToArray();
+                return walkedComps[compIdx];
+            }
+
+            internal AxisAlignedBox3d bounds_without(List<int[]> gone)
+            {
+                if (gone == null || gone.Count == 0 || mesh.VertexCount == 0)
+                    return meshBounds;
+                bool touchesBoundary = false;
+                for (int gi = 0; gi < gone.Count && !touchesBoundary; ++gi) {
+                    int[] g = gone[gi];
+                    for (int ti = 0; ti < g.Length && !touchesBoundary; ++ti) {
+                        Index3i tv = mesh.GetTriangle(g[ti]);
+                        for (int k = 0; k < 3; ++k) {
+                            Vector3d p = mesh.GetVertex(tv[k]);
+                            if (!(p.x > meshBounds.Min.x && p.x < meshBounds.Max.x)
+                                || !(p.y > meshBounds.Min.y && p.y < meshBounds.Max.y)
+                                || !(p.z > meshBounds.Min.z && p.z < meshBounds.Max.z)) {
+                                touchesBoundary = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (touchesBoundary == false)
+                    return meshBounds;
+
+                var goneTri = new bool[mesh.MaxTriangleID];
+                foreach (int[] g in gone)
+                    foreach (int t in g)
+                        goneTri[t] = true;
+
+                bool first = true;
+                double minx = 0, maxx = 0, miny = 0, maxy = 0, minz = 0, maxz = 0;
+                foreach (int vi in mesh.VertexIndices()) {
+                    if (mesh.GetVtxTriangleCount(vi) > 0) {
+                        bool anyKept = false;
+                        foreach (int t in mesh.VtxTrianglesItr(vi)) {
+                            if (goneTri[t] == false) {
+                                anyKept = true;
+                                break;
+                            }
+                        }
+                        if (anyKept == false)
+                            continue;
+                    }
+                    Vector3d p = mesh.GetVertex(vi);
+                    if (first) {
+                        minx = maxx = p.x; miny = maxy = p.y; minz = maxz = p.z;
+                        first = false;
+                    } else {
+                        if (p.x < minx) minx = p.x; else if (p.x > maxx) maxx = p.x;
+                        if (p.y < miny) miny = p.y; else if (p.y > maxy) maxy = p.y;
+                        if (p.z < minz) minz = p.z; else if (p.z > maxz) maxz = p.z;
+                    }
+                }
+                return first ? AxisAlignedBox3d.Empty : new AxisAlignedBox3d(minx, miny, minz, maxx, maxy, maxz);
+            }
+
+            OpenBodies get_open_bodies(bool[] isGone)
+            {
+                bool anyOpenGone = false;
+                for (int i = 0; i < openIndices.Count; ++i) {
+                    if (isGone[openIndices[i]]) {
+                        anyOpenGone = true;
+                        break;
+                    }
+                }
+                if (anyOpenGone == false) {
+                    if (openBodies == null) {
+                        var open = new List<int[]>(openIndices.Count);
+                        foreach (int c in openIndices)
+                            open.Add(walked(c));
+                        openBodies = new OpenBodies(mesh, open);
+                    }
+                    return openBodies;
+                }
+                var filtered = new List<int[]>(openIndices.Count);
+                foreach (int c in openIndices)
+                    if (isGone[c] == false)
+                        filtered.Add(walked(c));
+                return new OpenBodies(mesh, filtered);
+            }
+
+            internal List<int[]> Evaluate(List<int[]> candidates, List<int[]> gone)
+            {
+                var result = new List<int[]>();
+                if (candidates == null || candidates.Count == 0)
+                    return result;
+
+                var isGone = new bool[numComps];
+                if (gone != null)
+                    foreach (int[] g in gone)
+                        if (g.Length > 0 && compOfFirstTri.TryGetValue(g[0], out int cg))
+                            isGone[cg] = true;
+
+                Vector3d center = bounds_without(gone).Center;
+                foreach (int[] cand in candidates) {
+                    if (cand.Length == 0 || compOfFirstTri.TryGetValue(cand[0], out int ci) == false || isGone[ci] || isClosed[ci] == false)
+                        continue;
+
+                    AxisAlignedBox3d boxI = compBoxes[ci];
+                    Vector2d va = MeshMeasurements.VolumeArea(mesh, cand, (vid) => mesh.GetVertex(vid) - center);
+                    List<Vector3d> samples = null;
+                    List<int> nestedIn = null;
+
+                    for (int j = 0; j < numComps; ++j) {
+                        if (j == ci || isGone[j] || isClosed[j] == false || compBoxes[j].Contains(boxI) == false)
+                            continue;
+                        if (trees[j] == null) {
+                            var sub = new DSubmesh3(mesh) { WantComponents = MeshComponents.None };
+                            sub.Compute(walked(j));
+                            subs[j] = sub;
+                            trees[j] = new DMeshAABBTree3(sub.SubMesh, true);
+                        }
+                        if (samples == null)
+                            samples = interior_samples(mesh, cand, true,
+                                Math.Min(1e-4 * boxI.DiagonalLength, 0.25 * Math.Abs(va.x) / va.y));
+                        int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
+                        if (2 * votes > samples.Count)
+                            (nestedIn ?? (nestedIn = new List<int>())).Add(j);
+                    }
+
+                    bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;
+                    // All candidates already have inverted[i] == true (volume_sign < 0)
+                    if (cavity || (openIndices.Count > 0 && get_open_bodies(isGone).Encloses(cand, va.x, va.y)))
+                        continue;
+                    if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, cand, subs[j], trees[j])))
+                        continue;
+                    result.Add(cand);
+                }
+                return result;
+            }
         }
 
         /// <summary>
