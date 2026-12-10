@@ -195,6 +195,41 @@ Merged today (selection): #2500 (lever 1A), #2489, #2507 and #2508 (roadmap idea
 - Model tiers and one session per PR: #2502.
 - Coordinator recycling: daily in the morning, via this branch.
 
+## Recovered from the old coordinator's transcript (2026-12-10 evening; sources: its owner messages 2026-12-07 to 2026-12-10)
+
+Items below were not in this file or the briefing. Dates are Berlin. Details live in the cited PRs and issues.
+
+### Owner decisions and rulings
+- 2026-12-07 21:09: the owner explicitly allowed background merge scripts after the permission classifier blocked them. A denied action is never routed through another session.
+- 2026-12-07 21:42: CLAUDE.md "middle way" (#2386, merged): the full local list only for exact and parallel code; other library changes run the shorter check.
+- 2026-12-07 21:51: linux tests split into three jobs (#2388, rebalanced in #2393).
+- 2026-12-07 23:02: the coordinator approves `DeterministicApis.txt` entries itself, on the condition that each entry is justified and its tests kill the step's hand mutants; the reasoning goes into the review.
+- 2026-12-07 23:07: if a later budget stop is provably never less clean (measure M = intersecting pairs + degenerate triangles + false contacts, monotone along accepted steps), that is a second reason for an output-changing speed lever besides speed (fits the owner's "do not hold on to master's result if it is objectively worse" method).
+- 2026-12-07 23:12: CI audit cuts approved (#2397): isolated + time rule off PRs, never-failing steps only when their area changes, new-tests-on-base only with `bugfix`, tier rule folded in, weekly runtime watch, ARM64 determinism on master only, convention tests into `quick`, manual `ci.yml` start posts `full-ci`, coverage job as report. NOT approved: dropping the net48 PR tests. Re-check the net48 PR job around 2026-12-21.
+- 2026-12-08 12:07: stage 2 of the Valque-Lazard comparison on all models (4,476).
+- 2026-12-08 16:09-16:12: #2428 option C not taken (G4 diagnoses first); #2362 option B (compound rescue default only when at most 4 bad tetrahedra remain). A bare "Ja" to a two-part question had been recorded as a decision on both; corrected.
+- 2026-12-08 22:33: overnight quiet mode: the owner relays nothing, the coordinator does not poll; local lanes get exactly one self-contained step.
+- 2026-12-09 14:43: the Claude or Gemini budget must not decide who gets a task; technical fit decides (both budgets were at about 30 % left).
+- 2026-12-09 15:09: for a cross-model brainstorm use a model of a different family than the author (G4 runs on Gemini, so GX on Opus, effort high); the brief must not show GX the reviewer's direction first.
+- 2026-12-09 19:37: System.Numerics.Tensors is not worth adopting (summing order depends on vector width and breaks bit-identity, 3-component data, the boolean SIMD spike measured about 2 %, new dependency on netstandard2.0/net48). Owner did not object.
+- 2026-12-09 21:35: the owner allowed the gradientspace.com domain for research.
+
+### Standing facts about lanes and resources
+- Lane location: G1, G5, G7, G8 run locally on the owner's machine; N1, G2, G3, G4, G6 and GX run on the Gemini cloud VM (share a daily allowance that resets at 09:00 Berlin; about 2 cores, so only 2-core numbers from them are measurements). TAKEOVER_BRIEFING and the project instructions say "all local": that is inaccurate. The owner can run a spike on the local machine (6 cores / 12 threads, 16 GB RAM) when a cloud lane's numbers are extrapolations.
+- At most 2 lanes build or test at once on the owner's machine (one `dotnet test` uses most of it). A lane commits a checkpoint after each finished step so a cut-off costs minutes. Long full-suite runs go to GitHub through `full-ci`; lanes do not start manual full runs; the coordinator starts big measurement runs in the evening or at night.
+- Queued GitHub runs older than 6 hours are ghost runs: they can be neither cancelled (409) nor deleted (403). Ignore them in run counts.
+- A worker declined the nine CI cuts because the approval reached it only as the coordinator's paraphrase. Quote the owner's message (a cited message in the relay) when a worker must act on an owner-only approval.
+
+### Open or unresolved when the old session ended
+- G3B (a second upstream-sweep lane): recommended "no, G3 has about 4 small items left, the limit is review capacity"; the owner did not answer. Treat as dropped unless raised.
+- 2026-12-08 17:32: the owner wanted a Gemini session to plan detailed tasks for all lanes from the whole roadmap, after a docs refresh (#2437, #2438). The coordinator promised a brief "tomorrow morning"; no brief appears in the transcript. Ask the owner whether it is still wanted (week plan priorities of 2026-12-08 22:29 may have replaced it).
+- Hardware advice given 2026-12-07 (more RAM and a second SSD before a CPU swap, check who uses the CPU first): the owner did not decide.
+
+### Lessons
+- Record an owner "ja" only for what the question clearly asked; with a compound question, restate which parts were meant before writing it as a decision (2026-12-08 16:09, #2362).
+- The week plan once lived only in a PR that was later closed (#2207) and was lost at an earlier handover. Keep plans in the repo (`docs/plans/`) and queue tables in this file.
+- Merge scripts check only "no conflict with master", not "tested together with the latest master": in the same area merge the second PR only after a `full-ci` on a base that includes the first (already above).
+
 ## Lessons (retro 2026-12-09)
 
 - Check section 0 of the week plan before every assignment. Count the active building lanes (budget 3-4).
