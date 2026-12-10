@@ -42,6 +42,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_T1B_PROFILE.md](EXACT_BOOLEAN_T1B_PROFILE.md) | Profiling study of parallel SafeRounding edits (closed) |
 | [EXACT_BOOLEAN_T5_CROSS_CARRY.md](EXACT_BOOLEAN_T5_CROSS_CARRY.md) | Carrying open winding numbers across input-triangle edges |
 | [EXACT_BOOLEAN_TAIL_55928.md](EXACT_BOOLEAN_TAIL_55928.md) | Optimization design for extreme tail boolean case 55928 |
+| [EXACT_BOOLEAN_CROSSING_FOOTPRINT.md](EXACT_BOOLEAN_CROSSING_FOOTPRINT.md) | Segment-footprint filter of the crossing grid (B1, #2409): rule, why the output cannot change, tests, hand mutants |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |

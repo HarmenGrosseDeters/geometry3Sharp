@@ -14,6 +14,8 @@
 //     --safe-rounding                        SafeRounding = true (reports rounding_clean and rounding_limit, ie
 //                                            Rounding.EvaluationLimitReached)
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
+//     --no-crossing-footprint                CrossingFootprint = false: carried_crossings visits every candidate of the crossing grid
+//                                            (the B1 filter, #2409, off; the results are the same; for A/B runs, alternate the two)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
 //                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
@@ -37,7 +39,7 @@ static class Profile
     {
         var ops = new List<string> { "union", "intersection", "difference" };
         int repeat = 3;
-        bool exact = false, safe = false, antipodalUnlimited = false, median = false;
+        bool exact = false, safe = false, antipodalUnlimited = false, median = false, noFootprint = false;
         long maxPairTests = -1;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -47,6 +49,7 @@ static class Profile
             else if (args[i] == "--exact") exact = true;
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
+            else if (args[i] == "--no-crossing-footprint") noFootprint = true;
             else if (args[i] == "--median") median = true;
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -118,6 +121,8 @@ static class Profile
                     var boolean = run.Value();
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
+                    if (noFootprint)
+                        boolean.CrossingFootprint = false;
                     if (maxPairTests >= 0)
                         boolean.RoundingMaxPairTests = maxPairTests;
                     if (antipodalUnlimited) {
@@ -157,6 +162,8 @@ static class Profile
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
                             ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
                         ["counts"] = boolean.Counts,
+                        // (#2409 B1: the candidates of the crossing grids passed to carried_crossings, and those the footprint filter dropped)
+                        ["grid_candidates"] = new Dictionary<string, object> { ["visited"] = boolean.TracedGridVisited, ["skipped"] = boolean.TracedGridSkipped },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
                     if (boolean.Rounding != null) {

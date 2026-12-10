@@ -775,6 +775,13 @@ namespace g3
         internal List<int>[] StacksPerPiece;
         /// <summary> tests: evaluate the traced pieces directly as well and count the different thresholds (TracedMismatches) </summary>
         internal bool VerifyTracedOpenWinding = false;
+        /// <summary> #2409 B1: carried_crossings drops the candidates of the crossing grid whose footprint in the triangle's plane the step cannot meet (off: all of them, for A/B tests) </summary>
+        internal bool CrossingFootprint = true;
+        /// <summary> tests: the candidates of the crossing grids passed to the visitor of carried_crossings, and those the footprint filter dropped (the last Compute) </summary>
+        internal long TracedGridVisited, TracedGridSkipped;
+        /// <summary> tests (CrossingFootprint): every step also on all candidates; a step where the two differ throws (a defect of the filter) </summary>
+        internal bool VerifyCrossingFootprint = false;
+
         internal long TracedMismatches;
         /// <summary> tests (VerifyTracedOpenWinding): per differing threshold, the direct value's distance to the nearest half-integer </summary>
         internal List<double> TracedMismatchMargins;
@@ -3708,6 +3715,9 @@ namespace g3
             long traced = 0, direct = 0, carried = 0, mismatches = 0, crossSteps = 0, crossFallbacks = 0, crossCandidates = 0, status1RaySkipped = 0;
             var surfaceCarriedPer = safeEdge != null ? new long[order.Length][] : null;
             var surfaceReplayedPer = safeEdge != null ? new long[order.Length] : null;
+            // (B1, per cluster: the candidates of the crossing grids passed to the visitor, and those the footprint filter dropped)
+            var gridVisitedPer = new long[order.Length];
+            var gridSkippedPer = new long[order.Length];
             var margins = VerifyTracedOpenWinding ? new List<double>() : null;
             var bb = new BoundaryBound[no];
             for (int j = 0; j < no; ++j)
@@ -3815,7 +3825,7 @@ namespace g3
                 var pieceGrad = useSurface ? new double[len] : null;
                 var replayChain = useSurface ? new List<int>(64) : null;
                 var mySurfaceCarried = useSurface ? new long[no] : null;
-                long mySurfaceReplayed = 0;
+                long mySurfaceReplayed = 0, myGridVisited = 0, myGridSkipped = 0;
                 for (int j = 0; j < no; ++j) {
                     if (tr.Has[j] == null)
                         continue;
@@ -3830,11 +3840,14 @@ namespace g3
                     // (the triangles of m that the segments between an input triangle's centroids can cross: those whose
                     // boxes meet the input triangle's, in a grid of those boxes in the triangle's plane)
                     var grids = new Dictionary<int, CrossingGrid>();
+                    var gridList = new List<CrossingGrid>();
                     Func<int, CrossingGrid> grid = (i) => {
                         int src = output[i].Source;
                         CrossingGrid gr;
-                        if (grids.TryGetValue(src, out gr) == false)
+                        if (grids.TryGetValue(src, out gr) == false) {
                             grids[src] = gr = new CrossingGrid(this, arr.Triangles[src], m);
+                            gridList.Add(gr);
+                        }
                         return gr;
                     };
                     // (per far point: the boundary segments that can pierce a triangle of two of an input triangle's centroids
@@ -4142,7 +4155,13 @@ namespace g3
                     }
                     if (useSurface)
                         mySurfaceCarried[j] = mySurfaceCarriedJ;
+                    for (int gi = 0; gi < gridList.Count; ++gi) {
+                        myGridVisited += gridList[gi].Visited;
+                        myGridSkipped += gridList[gi].Skipped;
+                    }
                 }
+                gridVisitedPer[oc] = myGridVisited;
+                gridSkippedPer[oc] = myGridSkipped;
                 if (useSurface) {
                     surfaceCarriedPer[oc] = mySurfaceCarried;
                     surfaceReplayedPer[oc] = mySurfaceReplayed;
@@ -4173,6 +4192,13 @@ namespace g3
                 TracedSurfaceReplayed = sr;
                 TracedSurfaceCarriedPerMesh = perMesh;
             }
+            long gv = 0, gs = 0;
+            for (int oc = 0; oc < order.Length; ++oc) {
+                gv += gridVisitedPer[oc];
+                gs += gridSkippedPer[oc];
+            }
+            TracedGridVisited = gv;
+            TracedGridSkipped = gs;
             TracedMismatches = mismatches;
             TracedMismatchMargins = margins;
             return tr;
@@ -5134,6 +5160,15 @@ namespace g3
             readonly double[] box;      // per candidate: min i, min j, max i, max j
             readonly int[] stamp;
             int query;
+            // B1 (#2409): per candidate its plane (A, B, C, D as InputTriangle.PlaneApprox) and the footprint of the triangle in
+            // t's plane (U meets plane(t) in a segment F; fp: the box of a superset of F, the normal n of its direction, the
+            // interval of n . x over the superset and the magnitude of those products; hasFp: false where no footprint is known)
+            const int FpStride = 9;
+            readonly double[] fp;
+            readonly double[] pl;
+            readonly bool[] hasFp;
+            /// <summary> tests: the candidates the queries of this grid passed to the visitor and those the footprint filter dropped </summary>
+            internal long Visited, Skipped;
 
             public CrossingGrid(ExactMeshBoolean b, ExactMeshArrangement.InputTriangle t, int m)
             {
@@ -5163,6 +5198,15 @@ namespace g3
                 box = boxes.ToArray();
                 stamp = new int[tri.Length];
                 int n = tri.Length;
+                fp = new double[FpStride * n];
+                pl = new double[4 * n];
+                hasFp = new bool[n];
+                for (int k = 0; k < n; ++k) {
+                    var U = arr.Triangles[tri[k]];
+                    double[] pa = U.PlaneApprox;
+                    pl[4 * k] = pa[0]; pl[4 * k + 1] = pa[1]; pl[4 * k + 2] = pa[2]; pl[4 * k + 3] = pa[3];
+                    hasFp[k] = t.Degenerate == false && footprint(arr, t, U, i, j, fp, FpStride * k);
+                }
                 int side = Math.Max(1, (int)Math.Sqrt(n));
                 nx = ny = side;
                 x0 = tb[i]; y0 = tb[j];
@@ -5193,6 +5237,127 @@ namespace g3
                 return r;
             }
 
+            /// <summary>
+            /// B1: a superset of F = U meet plane(t) in the projection that drops t's axis, stored at dst[o ..]: the box (x0, y0, x1, y1;
+            /// inverted where F is empty), the normal n = (nx, ny) of the line through the two most distant pieces' centres, the
+            /// interval [lo, hi] of n . x over the pieces' corners and the largest |nx x| + |ny y| of those (for the rounding of
+            /// the comparison). The pieces are small boxes whose hull contains F: the box of every corner of U whose side of
+            /// plane(t) the approximations do not decide (it may lie on the plane), the box of the crossing point of every edge
+            /// whose ends are certainly on opposite sides (its parameter taken over the interval of the exact distances, the ends
+            /// over their boxes), and of every edge with one end undecided the box of the points from that end to the farthest
+            /// the crossing can be. False (no footprint) where an operand is not finite.
+            /// </summary>
+            static bool footprint(ExactMeshArrangement arr, ExactMeshArrangement.InputTriangle t, ExactMeshArrangement.InputTriangle U, int ci, int cj,
+                double[] dst, int o)
+            {
+                double[] pt = t.PlaneApprox;
+                double abc = Math.Abs(pt[0]) + Math.Abs(pt[1]) + Math.Abs(pt[2]);
+                var cx = new double[3]; var cy = new double[3]; var ce = new double[3]; var dd = new double[3]; var bd = new double[3];
+                var sg = new int[3];
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d a = arr.Approx(U.Corners[k]);
+                    double e = arr.ApproxError(U.Corners[k]) * (1 + 1e-15);
+                    cx[k] = a[ci]; cy[k] = a[cj]; ce[k] = e;
+                    // (the side of plane(t) at the corner: as plane_side_abs, the distance with the bound of its error)
+                    double ax = pt[0] * a.x, ay = pt[1] * a.y, az = pt[2] * a.z, ad = pt[3];
+                    double mag = Math.Abs(ax) + Math.Abs(ay) + Math.Abs(az) + Math.Abs(ad);
+                    double bound = 1e-14 * mag + abc * e * (1 + 1e-15);
+                    double v = ax + ay + az - ad;
+                    if (!(mag < double.MaxValue) || !(bound < double.MaxValue) || !(Math.Abs(cx[k]) < double.MaxValue) || !(Math.Abs(cy[k]) < double.MaxValue) || double.IsNaN(v))
+                        return false;
+                    dd[k] = Math.Abs(v); bd[k] = bound;
+                    sg[k] = mag < 1e-290 ? 0 : v > bound ? 1 : v < -bound ? -1 : 0;
+                }
+                var bx0 = new double[6]; var by0 = new double[6]; var bx1 = new double[6]; var by1 = new double[6];
+                int np = 0;
+                for (int k = 0; k < 3; ++k) {
+                    if (sg[k] != 0)
+                        continue;
+                    double padx = 1e-14 * Math.Abs(cx[k]) + 1e-300, pady = 1e-14 * Math.Abs(cy[k]) + 1e-300;
+                    bx0[np] = cx[k] - ce[k] - padx; bx1[np] = cx[k] + ce[k] + padx; by0[np] = cy[k] - ce[k] - pady; by1[np] = cy[k] + ce[k] + pady;
+                    ++np;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    int l = (k + 1) % 3;
+                    if (sg[k] == 0 && sg[l] == 0)
+                        continue;
+                    if (sg[k] != 0 && sg[l] != 0 && sg[k] == sg[l])
+                        continue;
+                    int u = k, c = l;                  // (the end the crossing is measured from, the other)
+                    double lamLo, lamHi;
+                    if (sg[k] != 0 && sg[l] != 0) {
+                        double kLo = dd[k] - bd[k], kHi = dd[k] + bd[k], lLo = dd[l] - bd[l], lHi = dd[l] + bd[l];
+                        lamLo = kLo / (kLo + lHi) * (1 - 1e-13);
+                        lamHi = kHi / (kHi + lLo) * (1 + 1e-13);
+                    } else {
+                        if (sg[k] != 0) { u = l; c = k; }
+                        double uHi = dd[u] + bd[u], cLo = dd[c] - bd[c];
+                        lamLo = 0;
+                        lamHi = uHi / (uHi + cLo) * (1 + 1e-13);
+                    }
+                    if (!(lamLo >= 0)) lamLo = 0;
+                    if (!(lamHi <= 1)) lamHi = 1;
+                    if (lamLo > lamHi)
+                        return false;
+                    double xlo = double.PositiveInfinity, ylo = double.PositiveInfinity, xhi = double.NegativeInfinity, yhi = double.NegativeInfinity;
+                    for (int w = 0; w < 2; ++w) {
+                        double lam = w == 0 ? lamLo : lamHi, om = 1 - lam;
+                        xlo = MathUtil.MinExact(xlo, om * (cx[u] - ce[u]) + lam * (cx[c] - ce[c]));
+                        xhi = MathUtil.MaxExact(xhi, om * (cx[u] + ce[u]) + lam * (cx[c] + ce[c]));
+                        ylo = MathUtil.MinExact(ylo, om * (cy[u] - ce[u]) + lam * (cy[c] - ce[c]));
+                        yhi = MathUtil.MaxExact(yhi, om * (cy[u] + ce[u]) + lam * (cy[c] + ce[c]));
+                    }
+                    double px = 1e-14 * (Math.Abs(cx[u]) + Math.Abs(cx[c]) + ce[u] + ce[c]) + 1e-300, py = 1e-14 * (Math.Abs(cy[u]) + Math.Abs(cy[c]) + ce[u] + ce[c]) + 1e-300;
+                    bx0[np] = xlo - px; bx1[np] = xhi + px; by0[np] = ylo - py; by1[np] = yhi + py;
+                    ++np;
+                }
+                double x0 = double.PositiveInfinity, y0 = double.PositiveInfinity, x1 = double.NegativeInfinity, y1 = double.NegativeInfinity;
+                for (int k = 0; k < np; ++k) {
+                    x0 = MathUtil.MinExact(x0, bx0[k]); x1 = MathUtil.MaxExact(x1, bx1[k]);
+                    y0 = MathUtil.MinExact(y0, by0[k]); y1 = MathUtil.MaxExact(y1, by1[k]);
+                }
+                double nx = 0, ny = 0, lo = 0, hi = 0, smag = 0;
+                if (np >= 2) {
+                    double best = -1;
+                    int bi = 0, bj = 1;
+                    for (int k = 0; k < np; ++k)
+                        for (int l = k + 1; l < np; ++l) {
+                            double ddx = (bx0[k] + bx1[k]) - (bx0[l] + bx1[l]), ddy = (by0[k] + by1[k]) - (by0[l] + by1[l]);
+                            double dist = ddx * ddx + ddy * ddy;
+                            if (dist > best) { best = dist; bi = k; bj = l; }
+                        }
+                    nx = -((by0[bj] + by1[bj]) - (by0[bi] + by1[bi]));
+                    ny = (bx0[bj] + bx1[bj]) - (bx0[bi] + bx1[bi]);
+                    lo = double.PositiveInfinity; hi = double.NegativeInfinity;
+                    for (int k = 0; k < np; ++k)
+                        for (int w = 0; w < 4; ++w) {
+                            double x = (w & 1) == 0 ? bx0[k] : bx1[k], y = (w & 2) == 0 ? by0[k] : by1[k];
+                            double proj = nx * x + ny * y;
+                            lo = MathUtil.MinExact(lo, proj); hi = MathUtil.MaxExact(hi, proj);
+                            smag = MathUtil.MaxExact(smag, Math.Abs(nx * x) + Math.Abs(ny * y));
+                        }
+                }
+                if (np > 0 && !(Math.Abs(nx) < double.MaxValue && Math.Abs(ny) < double.MaxValue && Math.Abs(lo) < double.MaxValue && Math.Abs(hi) < double.MaxValue && smag < double.MaxValue
+                    && x0 > double.NegativeInfinity && x1 < double.PositiveInfinity && y0 > double.NegativeInfinity && y1 < double.PositiveInfinity))
+                    return false;
+                dst[o] = x0; dst[o + 1] = y0; dst[o + 2] = x1; dst[o + 3] = y1;
+                dst[o + 4] = nx; dst[o + 5] = ny; dst[o + 6] = lo; dst[o + 7] = hi; dst[o + 8] = smag;
+                return true;
+            }
+
+            // B1: the footprint of candidate k lies outside the query box [ax, bx] x [ay, by] (sure; false where unsure)
+            bool footprint_misses(int k, double ax, double ay, double bx, double by)
+            {
+                int o = FpStride * k;
+                if (fp[o] > bx || fp[o + 2] < ax || fp[o + 1] > by || fp[o + 3] < ay)
+                    return true;
+                double nx = fp[o + 4], ny = fp[o + 5];
+                double cx = (ax + bx) * 0.5, cy = (ay + by) * 0.5, hx = (bx - ax) * 0.5, hy = (by - ay) * 0.5;
+                double qc = nx * cx + ny * cy, rad = Math.Abs(nx) * hx + Math.Abs(ny) * hy;
+                double slop = 1e-13 * (fp[o + 8] + Math.Abs(nx) * (Math.Abs(cx) + hx) + Math.Abs(ny) * (Math.Abs(cy) + hy));
+                return qc - rad > fp[o + 7] + slop || qc + rad < fp[o + 6] - slop;
+            }
+
             internal static int cell(double v, double v0, double w, int count)
             {
                 if (double.IsInfinity(w))
@@ -5202,6 +5367,18 @@ namespace g3
             }
 
             // f(triangle) for each candidate of the segment p-q (grid coordinates, each within error of the exact point)
+            /// <summary>
+            /// B1 (#2409): with Footprint set, Query leaves out the candidates that the visitor of carried_crossings cannot find a
+            /// crossing or a degenerate case in, for a segment p-q between two points of t's relative interior (in plane(t)).
+            /// A candidate U is dropped where both ends are certainly off plane(U) (plane_side_abs, within error of the exact
+            /// ends) and (a) on its one side: a = b != 0, the visitor returns before any crossing test; or (b) the segment's
+            /// box does not meet the footprint of U in plane(t): a crossing is where the line p-q meets plane(U), inside U, so
+            /// on U meet plane(t), and a degenerate test needs the same point in the closed U (a side 0 of an end, which this
+            /// drops only where certainly nonzero, is the other source of it)
+            /// </summary>
+            internal bool Footprint;
+
+            [MethodImpl(JitHints.Optimize)]
             public void Query<TV>(Vector3d p, Vector3d q, double error, ref TV f) where TV : struct, TriangleBoxTree.IIndexVisitor
             {
                 if (tri.Length == 0)
@@ -5218,6 +5395,14 @@ namespace g3
                             if (stamp[k] == query || box[4 * k] > bx || box[4 * k + 2] < ax || box[4 * k + 1] > by || box[4 * k + 3] < ay)
                                 continue;
                             stamp[k] = query;
+                            if (Footprint) {
+                                int sp = plane_side_abs(pl, 4 * k, p, error), sq = plane_side_abs(pl, 4 * k, q, error);
+                                if (sp != 2 && sq != 2 && (sp == sq || (hasFp[k] && footprint_misses(k, ax, ay, bx, by)))) {
+                                    ++Skipped;
+                                    continue;
+                                }
+                            }
+                            ++Visited;
                             f.Visit(tri[k]);
                         }
                     }
@@ -5466,9 +5651,22 @@ namespace g3
                 Xp = xp, Xq = xq, Ap = ap, Aq = aq, Gp = gp, Gq = gq, Lp = lp, Lq = lq, Frame = frame, Cp = cp, Cq = cq,
                 CacheP = cacheP, CacheQ = cacheQ, MemoPool = memoPool
             };
-            if (grid != null)
-                grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref v);
-            else {
+            if (grid != null) {
+                double gerr = MathUtil.MaxExact(ap, aq);
+                grid.Footprint = CrossingFootprint;
+                if (VerifyCrossingFootprint && CrossingFootprint) {
+                    // (tests: the same step on every candidate; the result is the filtered one)
+                    CrossVisit all = v;
+                    all.MemoPool = null;
+                    grid.Query(xp, xq, gerr, ref v);
+                    grid.Footprint = false;
+                    grid.Query(xp, xq, gerr, ref all);
+                    grid.Footprint = true;
+                    if (all.Degenerate != v.Degenerate || (all.Degenerate == false && all.Crossings != v.Crossings))
+                        throw new InvalidOperationException("ExactMeshBoolean: the footprint filter changed a step of carried_crossings");
+                } else
+                    grid.Query(xp, xq, gerr, ref v);
+            } else {
                 // (T5, a step between two input triangles: every triangle of M that meets the segment, from M's box tree in
                 // input coordinates; design note 4.1)
                 Vector3d ip, iq;
@@ -6099,6 +6297,21 @@ namespace g3
             if (!(mag < double.MaxValue) || mag < 1e-290)
                 return 2;
             double bound = 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-15);
+            double v = a + b + c - d;
+            if (v > bound) return 1;
+            if (v < -bound) return -1;
+            return 2;
+        }
+
+        /// <summary> plane_side_abs of the plane at pa[o .. o + 3] (the same arithmetic) </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static int plane_side_abs(double[] pa, int o, Vector3d x, double e)
+        {
+            double a = pa[o] * x.x, b = pa[o + 1] * x.y, c = pa[o + 2] * x.z, d = pa[o + 3];
+            double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(c) + Math.Abs(d);
+            if (!(mag < double.MaxValue) || mag < 1e-290)
+                return 2;
+            double bound = 1e-14 * mag + (Math.Abs(pa[o]) + Math.Abs(pa[o + 1]) + Math.Abs(pa[o + 2])) * e * (1 + 1e-15);
             double v = a + b + c - d;
             if (v > bound) return 1;
             if (v < -bound) return -1;
