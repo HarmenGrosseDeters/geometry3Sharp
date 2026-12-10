@@ -437,3 +437,8 @@ Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `
 ## 2026-12-10 22:35 Berlin - decisions and merges
 - Owner OK (Harmen, "okay, so machen wie vorgeschlagen"): determinism ledger (gate file) edit in #2534 (tightens the gate); also the wrap cap for 59323 (stop a cluster wrap past the work cap, about 75 % of that model's time, a few outputs may change). Correction (coordinator, 21:30Z): the #2521 output change on 9 cases was NOT approved by this answer; it is still OPEN (owner decision pending, becomes his call after G4's fixes and the review). #2534 merged at 106b4197 (exact review green, full-ci green).
 - Merged this evening: #2519, #2528, #2531, #2530 (G5 GateQueue, 13 hand mutants), #2533 (tet crease order). #2527 is ready with full-ci set, merge when green. #2525 waits for the benchmark-ab run 48641740506 (footprint, in-process).
+
+## 2026-12-10 23:55 Berlin - owner OKs, merges
+- Owner OK ("ja, natürlich"): the determinism-ledger (gate file) edit of #2551 (ExactTriangulation2 BRIO insertion order, #2451; output change on faces over 64 points already approved). Merge only after the Opus exact review is OK and full-ci is green on the final head.
+- Owner: Open Boolean Benchmark runner use is fine; contributing upstream deferred until the benchmark has shown its use (recorded in docs/sources, #2542 merged). Workflow tweak in strata-families.yml (#2544) approved. Step 3 (n-ary strata) may start now. AOT chosen for the tunnel digger (#2545 merged).
+- Merged since 22:00: #2525 (B1; in-process A/B: 55928 0.65-0.69x, hashes equal), #2530, #2533, #2534, #2536, #2539, #2540, #2542, #2545. Pending: #2527, #2537 (wait for the corpus comment ~03:30), #2544, #2551.
