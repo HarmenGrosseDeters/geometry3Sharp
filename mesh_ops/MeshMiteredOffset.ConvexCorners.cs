@@ -19,6 +19,72 @@ namespace gs
         /// <summary> Number of strictly convex candidate corners that failed the C1 cap-match or geometric guards and fell back to legacy. </summary>
         internal int ConvexC1FallbackCount { get; private set; }
 
+        internal const double C1PatchPlanarityUlps = 64.0;
+
+        /// <summary>
+        /// Marks every vertex incident to a multi-triangle coplanar patch whose vertices deviate from the
+        /// patch's canonical plane by more than <see cref="C1PatchPlanarityUlps"/> * noiseWork.
+        /// Single-triangle patches keep their exact triangle normal and never trigger C1 exclusion here.
+        /// </summary>
+        internal static bool[] compute_c1_non_planar_patch_verts(
+            int nv, Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormal,
+            int[] patchId, int[] patchFaces, double noiseWork)
+        {
+            var nonPlanarVert = new bool[nv];
+            int nt = tris.Count;
+            double tol = C1PatchPlanarityUlps * noiseWork;
+
+            var patchOrder = new List<int>();
+            var patchVerts = new Dictionary<int, HashSet<int>>();
+            var patchAnchor = new Dictionary<int, Vector3d>();
+            var patchNormal = new Dictionary<int, Vector3d>();
+
+            for (int t = 0; t < nt; ++t) {
+                int pid = patchId[t];
+                if (pid < 0 || patchFaces[t] <= 1)
+                    continue;
+                Index3i f = tris[t];
+                if (!patchVerts.TryGetValue(pid, out HashSet<int> vset)) {
+                    vset = new HashSet<int>();
+                    patchVerts[pid] = vset;
+                    patchOrder.Add(pid);
+                    patchNormal[pid] = faceNormal[t];
+                    Vector3d anchor = workVerts[f.a];
+                    if (lex_compare_vec(workVerts[f.b], anchor) < 0) anchor = workVerts[f.b];
+                    if (lex_compare_vec(workVerts[f.c], anchor) < 0) anchor = workVerts[f.c];
+                    patchAnchor[pid] = anchor;
+                } else {
+                    Vector3d anchor = patchAnchor[pid];
+                    if (lex_compare_vec(workVerts[f.a], anchor) < 0) anchor = workVerts[f.a];
+                    if (lex_compare_vec(workVerts[f.b], anchor) < 0) anchor = workVerts[f.b];
+                    if (lex_compare_vec(workVerts[f.c], anchor) < 0) anchor = workVerts[f.c];
+                    patchAnchor[pid] = anchor;
+                }
+                vset.Add(f.a);
+                vset.Add(f.b);
+                vset.Add(f.c);
+            }
+
+            for (int i = 0; i < patchOrder.Count; ++i) {
+                int pid = patchOrder[i];
+                HashSet<int> vset = patchVerts[pid];
+                Vector3d n = patchNormal[pid];
+                Vector3d anchor = patchAnchor[pid];
+                double least = double.MaxValue, most = double.MinValue;
+                foreach (int v in vset) {
+                    double h = n.Dot(workVerts[v] - anchor);
+                    if (h < least) least = h;
+                    if (h > most) most = h;
+                }
+                if (!(most - least <= tol)) {
+                    foreach (int v in vset)
+                        nonPlanarVert[v] = true;
+                }
+            }
+
+            return nonPlanarVert;
+        }
+
         /// <summary>
         /// Emits a zero-overlap Voronoi-cone corner polyhedron C1(v) = P_v cap {n_i . q &lt;= 1} cap bevels cap miter clamp
         /// (edge planes at rhs = 0, no artificial back-stop) at a strictly convex interior manifold vertex v whose

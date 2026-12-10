@@ -934,6 +934,10 @@ namespace gs
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.Wedge);
             }
 
+            bool[] vertOnNonPlanarPatch = (ConvexC1CornersEnabled && bisectorCaps == null)
+                ? compute_c1_non_planar_patch_verts(nv, workVerts, tris, faceNormal, patchId, patchFaces, convexNoiseWork)
+                : null;
+
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
@@ -948,7 +952,8 @@ namespace gs
 
                 var bndAtV = vertBoundaryEdges != null ? vertBoundaryEdges[v] : null;
                 bool c1VertEligible = ConvexC1CornersEnabled && bisectorCaps == null && umbrellas.Count == 1
-                    && !vertHasNonManifoldEdge[v] && (bndAtV == null || bndAtV.Count == 0);
+                    && !vertHasNonManifoldEdge[v] && (bndAtV == null || bndAtV.Count == 0)
+                    && !vertOnNonPlanarPatch[v];
                 for (int u = 0; u < umbrellas.Count; ++u) {
                     var umb = umbrellas[u];
                     if (umb.Count < 3)

@@ -547,62 +547,62 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DentBox_InwardDentInsideCoplanarPatch_SkipsTopCornersAndMatchesLegacy()
         {
-            // F1 regression test: inward dent (eps = 1e-6) keeps all 5 top faces in one coplanar patch,
-            // with 4 slightly reflex edges meeting at the center and 4 top corners; C1 must fire ONLY at the 4 bottom corners.
-            DMesh3 dentBox = MakeDentBox(1e-6);
+            // F1 regression test (kills N1/N2 even with G1 patch-planarity check active):
+            // - At eps = 1e-6, G1 skips the non-planar top patch directly.
+            // - At eps = 2e-15 (< 64 * ulp(0.5) ~ 7.1e-15), G1 allows the top patch, so Stage 2a's intra-patch
+            //   Orient3d check must catch the 4 reflex diagonals and keep C1 only at the 4 bottom corners.
             const double d = 0.3;
             const double ml = 4.0;
+            foreach (double eps in new[] { 1e-6, 2e-15 }) {
+                DMesh3 dentBox = MakeDentBox(eps);
+                var legRaw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(dentBox),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = false
+                };
+                var c1Raw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(dentBox),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, legRaw.Error);
+                Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, c1Raw.Error);
+                Assert.Equal(4, c1Raw.ConvexC1CornerCount);
+                Assert.Equal(0, c1Raw.ConvexC1FallbackCount);
 
-            var legRaw = new MeshMiteredOffset {
-                Mesh = new DMesh3(dentBox),
-                Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = d,
-                MiterLimit = ml,
-                SafeRounding = false,
-                SimplifyFlatRegions = false,
-                ConvexC1CornersEnabled = false
-            };
-            var c1Raw = new MeshMiteredOffset {
-                Mesh = new DMesh3(dentBox),
-                Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = d,
-                MiterLimit = ml,
-                SafeRounding = false,
-                SimplifyFlatRegions = false,
-                ConvexC1CornersEnabled = true
-            };
-            Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, legRaw.Error);
-            Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, c1Raw.Error);
-            Assert.Equal(4, c1Raw.ConvexC1CornerCount);
-            Assert.Equal(0, c1Raw.ConvexC1FallbackCount);
+                var (v1, v2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: $"DentBox_InwardDent eps={eps:E1} unrounded");
+                Assert.Equal(0.0, v1 + v2);
 
-            var (v1, v2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: "DentBox_InwardDent unrounded");
-            double exactSym = v1 + v2;
-            Assert.Equal(0.0, exactSym);
+                var c1Def = new MeshMiteredOffset {
+                    Mesh = new DMesh3(dentBox),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml
+                };
+                Assert.True(c1Def.Compute() && c1Def.Status == MeshMiteredOffset.OffsetStatus.Success, c1Def.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
+                Assert.True(c1Def.Result.IsClosed());
+                Assert.Equal(4, c1Def.ConvexC1CornerCount);
+                Assert.Equal(0, c1Def.ConvexC1FallbackCount);
 
-            var c1Def = new MeshMiteredOffset {
-                Mesh = new DMesh3(dentBox),
-                Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = d,
-                MiterLimit = ml
-            };
-            Assert.True(c1Def.Compute() && c1Def.Status == MeshMiteredOffset.OffsetStatus.Success, c1Def.Error);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
-            Assert.True(c1Def.Result.IsClosed());
-            Assert.Equal(4, c1Def.ConvexC1CornerCount);
-            Assert.Equal(0, c1Def.ConvexC1FallbackCount);
-
-            var cont = MiteredOffsetOracle.CheckSampledContainment(
-                dentBox, c1Def.Result, MeshMiteredOffset.OffsetModes.Outward, d, ml, isConvexInput: false, volumeSamples: 600);
-            Assert.True(cont.Passed, cont.FailureSummary);
+                var cont = MiteredOffsetOracle.CheckSampledContainment(
+                    dentBox, c1Def.Result, MeshMiteredOffset.OffsetModes.Outward, d, ml, isConvexInput: false, volumeSamples: 600);
+                Assert.True(cont.Passed, cont.FailureSummary);
+            }
         }
 
         [Fact]
-        public void DentBox_OutwardBumpInsideCoplanarPatch_FallsBackOnFlatProtrusionGuard()
+        public void DentBox_OutwardBumpInsideCoplanarPatch_SkipsNonPlanarTopViaG1()
         {
-            // Kills M12 (loosening the 1e-6 internal-flat protrusion guard to 1e-2):
-            // outward bump (eps = -1e-6) makes the 4 top corner-to-center edges convex inside the top patch, so
-            // the 4 top corners attempt C1 and must fail closed on the 1e-6 internal-flat protrusion guard.
+            // With G1, eps = -1e-6 exceeds 64 * ulp(0.5), so the top patch is excluded before Stage 3 (0 fallbacks).
             DMesh3 bumpBox = MakeDentBox(-1e-6);
             const double d = 0.3;
             const double ml = 4.0;
@@ -628,7 +628,7 @@ namespace geometry3Sharp.Tests
             Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, legRaw.Error);
             Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, c1Raw.Error);
             Assert.Equal(4, c1Raw.ConvexC1CornerCount);
-            Assert.Equal(4, c1Raw.ConvexC1FallbackCount);
+            Assert.Equal(0, c1Raw.ConvexC1FallbackCount);
 
             var (v1, v2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: "DentBox_OutwardBump unrounded");
             double M = Math.Max(1.0, MaxCoord(legRaw.Result));
@@ -645,11 +645,63 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
             Assert.True(c1Def.Result.IsClosed());
             Assert.Equal(4, c1Def.ConvexC1CornerCount);
-            Assert.Equal(4, c1Def.ConvexC1FallbackCount);
+            Assert.Equal(0, c1Def.ConvexC1FallbackCount);
 
             var cont = MiteredOffsetOracle.CheckSampledContainment(
                 bumpBox, c1Def.Result, MeshMiteredOffset.OffsetModes.Outward, d, ml, isConvexInput: false, volumeSamples: 600);
             Assert.True(cont.Passed, cont.FailureSummary);
+        }
+
+        [Fact]
+        public void MicroFlatEdgeProtrusion_WithinPatchPlanarityTol_FallsBackOnFlatProtrusionGuard()
+        {
+            // Kills M12 (loosening the 1e-6 internal-flat protrusion guard to 1e-2):
+            // two symmetric interior vertices lifted by +4e-15 (within G1 64*ulp(0.5) ~ 7.1e-15) keep the canonical
+            // normal (0,0,1) and pass Stage 2a, while sitting 1e-9 in XY from corners t0/t2 so the internal flat edge
+            // has z-component ~2.83e-6 (> 1e-6, < 1e-2) and triggers the internalFlatDirs protrusion fallback at t0 & t2.
+            var m = new DMesh3();
+            int b0 = m.AppendVertex(new Vector3d(-0.5, -0.5, -0.5));
+            int b1 = m.AppendVertex(new Vector3d(0.5, -0.5, -0.5));
+            int b2 = m.AppendVertex(new Vector3d(0.5, 0.5, -0.5));
+            int b3 = m.AppendVertex(new Vector3d(-0.5, 0.5, -0.5));
+            int t0 = m.AppendVertex(new Vector3d(-0.5, -0.5, 0.5));
+            int t1 = m.AppendVertex(new Vector3d(0.5, -0.5, 0.5));
+            int t2 = m.AppendVertex(new Vector3d(0.5, 0.5, 0.5));
+            int t3 = m.AppendVertex(new Vector3d(-0.5, 0.5, 0.5));
+            int w0 = m.AppendVertex(new Vector3d(-0.5 + 2e-9, -0.5 + 2e-9, 0.5 + 6e-15));
+            int w2 = m.AppendVertex(new Vector3d(0.5 - 2e-9, 0.5 - 2e-9, 0.5 + 6e-15));
+
+            m.AppendTriangle(b0, b2, b1);
+            m.AppendTriangle(b0, b3, b2);
+            m.AppendTriangle(b0, b1, t1);
+            m.AppendTriangle(b0, t1, t0);
+            m.AppendTriangle(b1, b2, t2);
+            m.AppendTriangle(b1, t2, t1);
+            m.AppendTriangle(b2, b3, t3);
+            m.AppendTriangle(b2, t3, t2);
+            m.AppendTriangle(b3, b0, t0);
+            m.AppendTriangle(b3, t0, t3);
+
+            m.AppendTriangle(t0, t1, w0);
+            m.AppendTriangle(t3, t0, w0);
+            m.AppendTriangle(t1, t2, w2);
+            m.AppendTriangle(t2, t3, w2);
+            m.AppendTriangle(t1, w2, w0);
+            m.AppendTriangle(t3, w0, w2);
+
+            const double d = 2e-4;
+            const double ml = 4.0;
+            var op = new MeshMiteredOffset {
+                Mesh = m,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = d,
+                MiterLimit = ml,
+                SafeRounding = false,
+                SimplifyFlatRegions = false
+            };
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal(6, op.ConvexC1CornerCount);
+            Assert.Equal(2, op.ConvexC1FallbackCount);
         }
 
         [Fact]
@@ -792,6 +844,297 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < coords.Count; ++i)
                 tinyCoords.Add(1e-5 * coords[i]);
             Assert.False(MeshMiteredOffset.is_valid_c1_cell_geometry(tinyCoords, validTris, 1.0));
+
+            // N5: 5-vertex closed mesh whose vertex centroid mid = (0,0,0) lies exactly on face (v0, v2, v1) at z = 0
+            // (ExactPredicates.Orient3d == 0), while all other 5 faces have Orient3d < 0 and vol6 = 88 > 1e-12 * d^3.
+            var coplanarMidCoords = new List<Vector3d> {
+                new Vector3d(-2.0, 1.0, 0.0),
+                new Vector3d(2.0, 1.0, 0.0),
+                new Vector3d(0.0, 4.0, 0.0),
+                new Vector3d(0.0, -4.0, 2.0),
+                new Vector3d(0.0, -2.0, -2.0)
+            };
+            var coplanarMidTris = new List<(int a, int b, int c, byte kind)> {
+                (0, 2, 1, 0),
+                (2, 3, 1, 0),
+                (0, 3, 2, 0),
+                (0, 1, 4, 0),
+                (1, 3, 4, 0),
+                (3, 0, 4, 0)
+            };
+            Assert.False(MeshMiteredOffset.is_valid_c1_cell_geometry(coplanarMidCoords, coplanarMidTris, 1.0));
+        }
+
+        static DMesh3 MakeCornerLiftBox(double eps)
+        {
+            var m = new DMesh3();
+            int b0 = m.AppendVertex(new Vector3d(-0.5, -0.5, -0.5));
+            int b1 = m.AppendVertex(new Vector3d(0.5, -0.5, -0.5));
+            int b2 = m.AppendVertex(new Vector3d(0.5, 0.5, -0.5));
+            int b3 = m.AppendVertex(new Vector3d(-0.5, 0.5, -0.5));
+            int t0 = m.AppendVertex(new Vector3d(-0.5, -0.5, 0.5));
+            int t1 = m.AppendVertex(new Vector3d(0.5, -0.5, 0.5 + eps));
+            int t2 = m.AppendVertex(new Vector3d(0.5, 0.5, 0.5));
+            int t3 = m.AppendVertex(new Vector3d(-0.5, 0.5, 0.5));
+            int tc = m.AppendVertex(new Vector3d(0.0, 0.0, 0.5));
+
+            m.AppendTriangle(b0, b2, b1);
+            m.AppendTriangle(b0, b3, b2);
+            m.AppendTriangle(b0, b1, t1);
+            m.AppendTriangle(b0, t1, t0);
+            m.AppendTriangle(b1, b2, t2);
+            m.AppendTriangle(b1, t2, t1);
+            m.AppendTriangle(b2, b3, t3);
+            m.AppendTriangle(b2, t3, t2);
+            m.AppendTriangle(b3, b0, t0);
+            m.AppendTriangle(b3, t0, t3);
+            m.AppendTriangle(tc, t0, t1);
+            m.AppendTriangle(tc, t1, t2);
+            m.AppendTriangle(tc, t2, t3);
+            m.AppendTriangle(tc, t3, t0);
+            return m;
+        }
+
+        [Fact]
+        public void CornerLift_NearCoplanarNonPlanarPatch_SkipsTopCornersAndMatchesBound()
+        {
+            // Kills G1: 4-fan top box with corner t1 = (0.5,-0.5,0.5) raised by eps = +-4e-8 merges all 4 top faces
+            // into one patch while keeping Orient3d == 0 on tc-t1; without G1 top corners emit C1 with shifted
+            // canonical normal (k ~ 127..129 >> 8). G1 skips the non-planar top patch cleanly.
+            const double d = 0.3;
+            const double ml = 4.0;
+            var failures = new List<string>();
+            foreach (double eps in new[] { 4e-8, -4e-8 }) {
+                DMesh3 box = MakeCornerLiftBox(eps);
+                var legRaw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = false
+                };
+                var c1Raw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, legRaw.Error);
+                Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, c1Raw.Error);
+
+                var (v1, v2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: $"CornerLift eps={eps:E1}");
+                double M = Math.Max(1.0, MaxCoord(legRaw.Result));
+                double area = MeshMeasurements.VolumeArea(legRaw.Result, legRaw.Result.TriangleIndices(), legRaw.Result.GetVertex).y;
+                double k = (v1 + v2) / (Ulp(M) * area);
+                if (!(k <= 8.0))
+                    failures.Add($"CornerLift eps={eps:E1}: SymDiff k={k:F2} > 8 (C1={c1Raw.ConvexC1CornerCount})");
+                if (c1Raw.ConvexC1CornerCount != 4 || c1Raw.ConvexC1FallbackCount != 0)
+                    failures.Add($"CornerLift eps={eps:E1}: C1={c1Raw.ConvexC1CornerCount}, Fallback={c1Raw.ConvexC1FallbackCount}");
+
+                var c1Def = new MeshMiteredOffset {
+                    Mesh = new DMesh3(box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml
+                };
+                Assert.True(c1Def.Compute() && c1Def.Status == MeshMiteredOffset.OffsetStatus.Success, c1Def.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
+                Assert.True(c1Def.Result.IsClosed());
+                if (c1Def.ConvexC1CornerCount != 4)
+                    failures.Add($"CornerLift eps={eps:E1}: def C1={c1Def.ConvexC1CornerCount} != 4");
+
+                var cont = MiteredOffsetOracle.CheckSampledContainment(
+                    box, c1Def.Result, MeshMiteredOffset.OffsetModes.Outward, d, ml, isConvexInput: false, volumeSamples: 600);
+                Assert.True(cont.Passed, cont.FailureSummary);
+            }
+            Assert.True(failures.Count == 0, string.Join("; ", failures));
+        }
+
+        static Matrix3d DeterministicRotation(int seed)
+        {
+            var rng = new Random(seed);
+            double u1 = rng.NextDouble();
+            double u2 = 2.0 * Math.PI * rng.NextDouble();
+            double u3 = 2.0 * Math.PI * rng.NextDouble();
+            double sq1 = Math.Sqrt(Math.Max(0.0, 1.0 - u1));
+            double sq2 = Math.Sqrt(u1);
+            var q = new Quaterniond(sq1 * Math.Sin(u2), sq1 * Math.Cos(u2), sq2 * Math.Sin(u3), sq2 * Math.Cos(u3));
+            q.Normalize();
+            return q.ToRotationMatrix();
+        }
+
+        [Fact]
+        public void Float32RotatedSubdividedBox_SkipsBentPatches_WhileDoubleKeepsC1()
+        {
+            // Kills G1 on float32-quantized rotated subdivided boxes (seeds 1 and 3): float32 quantization bends
+            // multi-triangle coplanar patches well past 64*ulp(M), so G1 must skip them to keep k <= 8 while
+            // unquantized double-precision rotated boxes remain planar within 64*ulp(M) and keep legitimate C1 corners
+            // (exact Stage 2a Orient3d still filters corners whose rotated quad diagonal folds inward by 1 ulp).
+            const double d = 0.1;
+            const double ml = 4.0;
+            DMesh3 unitSubdiv = QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(0.5, 0.5, 0.5), 3);
+            var failures = new List<string>();
+
+            foreach (int seed in new[] { 1, 3 }) {
+                Matrix3d rot = DeterministicRotation(seed);
+                var dblBox = new DMesh3(unitSubdiv);
+                var f32Box = new DMesh3(unitSubdiv);
+                foreach (int vid in dblBox.VertexIndices()) {
+                    Vector3d p = rot * dblBox.GetVertex(vid);
+                    dblBox.SetVertex(vid, p);
+                    f32Box.SetVertex(vid, new Vector3d((double)(float)p.x, (double)(float)p.y, (double)(float)p.z));
+                }
+
+                // Double precision: G1 excludes zero patches, keeping C1 corners within k <= 8.
+                var dblLeg = new MeshMiteredOffset {
+                    Mesh = new DMesh3(dblBox),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = false
+                };
+                var dblC1 = new MeshMiteredOffset {
+                    Mesh = new DMesh3(dblBox),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(dblLeg.Compute() && dblLeg.Status == MeshMiteredOffset.OffsetStatus.Success, dblLeg.Error);
+                Assert.True(dblC1.Compute() && dblC1.Status == MeshMiteredOffset.OffsetStatus.Success, dblC1.Error);
+                int expectedDblC1 = seed == 1 ? 7 : 3;
+                Assert.Equal(expectedDblC1, dblC1.ConvexC1CornerCount);
+                Assert.Equal(0, dblC1.ConvexC1FallbackCount);
+
+                var (dv1, dv2) = SymmetricDiffVolumes(dblC1.Result, dblLeg.Result, safeRounding: false, label: $"RotBox dbl seed={seed}");
+                double dM = Math.Max(1.0, MaxCoord(dblLeg.Result));
+                double dArea = MeshMeasurements.VolumeArea(dblLeg.Result, dblLeg.Result.TriangleIndices(), dblLeg.Result.GetVertex).y;
+                double dk = (dv1 + dv2) / (Ulp(dM) * dArea);
+                Assert.True(dk <= 8.0, $"RotBox dbl seed={seed}: SymDiff k={dk:F2} > 8");
+
+                // Float32 quantized: skips bent patches so C1 == 0, k <= 8, and oracle passes cleanly.
+                var f32Leg = new MeshMiteredOffset {
+                    Mesh = new DMesh3(f32Box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = false
+                };
+                var f32C1 = new MeshMiteredOffset {
+                    Mesh = new DMesh3(f32Box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(f32Leg.Compute() && f32Leg.Status == MeshMiteredOffset.OffsetStatus.Success, f32Leg.Error);
+                Assert.True(f32C1.Compute() && f32C1.Status == MeshMiteredOffset.OffsetStatus.Success, f32C1.Error);
+
+                var (fv1, fv2) = SymmetricDiffVolumes(f32C1.Result, f32Leg.Result, safeRounding: false, label: $"RotBox f32 seed={seed}");
+                double fM = Math.Max(1.0, MaxCoord(f32Leg.Result));
+                double fArea = MeshMeasurements.VolumeArea(f32Leg.Result, f32Leg.Result.TriangleIndices(), f32Leg.Result.GetVertex).y;
+                double fk = (fv1 + fv2) / (Ulp(fM) * fArea);
+                if (!(fk <= 8.0))
+                    failures.Add($"RotBox f32 seed={seed}: SymDiff k={fk:F2} > 8 (C1={f32C1.ConvexC1CornerCount})");
+                if (f32C1.ConvexC1CornerCount != 0)
+                    failures.Add($"RotBox f32 seed={seed}: C1={f32C1.ConvexC1CornerCount} != 0");
+
+                var f32Def = new MeshMiteredOffset {
+                    Mesh = new DMesh3(f32Box),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml
+                };
+                Assert.True(f32Def.Compute() && f32Def.Status == MeshMiteredOffset.OffsetStatus.Success, f32Def.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(f32Def.Result, checkSelfIntersections: true));
+                Assert.True(f32Def.Result.IsClosed());
+                var cont = MiteredOffsetOracle.CheckSampledContainment(
+                    f32Box, f32Def.Result, MeshMiteredOffset.OffsetModes.Outward, d, ml, isConvexInput: false, volumeSamples: 600);
+                Assert.True(cont.Passed, cont.FailureSummary);
+            }
+            Assert.True(failures.Count == 0, string.Join("; ", failures));
+        }
+
+        static DMesh3 MakeHollowDentBox(double eps)
+        {
+            DMesh3 m = MakeBox(2.0, 2.0, 2.0);
+            DMesh3 inner = MakeDentBox(eps);
+            var map = new int[inner.MaxVertexID];
+            foreach (int vid in inner.VertexIndices())
+                map[vid] = m.AppendVertex(inner.GetVertex(vid));
+            foreach (int tid in inner.TriangleIndices()) {
+                Index3i t = inner.GetTriangle(tid);
+                m.AppendTriangle(map[t.a], map[t.c], map[t.b]);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void ReversedDentBoxCavity_Inward_SkipsCavityTopCornersAndMatchesLegacy()
+        {
+            // Kills N2b and N3 (doNeg half of Stage 2a intra-patch Orient3d check):
+            // 2x2x2 outer box with a reversed DentBox cavity at Inward d=0.1.
+            // At eps = 2e-15 (< 64*ulp ~ 7.1e-15), G1 allows the cavity top patch, so Stage 2a (< 0)
+            // must flag vertNegHasReflex at all 4 cavity top corners and emit C1 only at the 4 cavity bottom corners.
+            const double d = 0.1;
+            const double ml = 4.0;
+            foreach (double eps in new[] { 1e-6, 2e-15 }) {
+                DMesh3 hollow = MakeHollowDentBox(eps);
+                var legRaw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(hollow),
+                    Mode = MeshMiteredOffset.OffsetModes.Inward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = false
+                };
+                var c1Raw = new MeshMiteredOffset {
+                    Mesh = new DMesh3(hollow),
+                    Mode = MeshMiteredOffset.OffsetModes.Inward,
+                    Distance = d,
+                    MiterLimit = ml,
+                    SafeRounding = false,
+                    SimplifyFlatRegions = false,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, legRaw.Error);
+                Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, c1Raw.Error);
+                Assert.Equal(4, c1Raw.ConvexC1CornerCount);
+                Assert.Equal(0, c1Raw.ConvexC1FallbackCount);
+
+                var (v1, v2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: $"HollowDentBox eps={eps:E1}");
+                Assert.Equal(0.0, v1 + v2);
+
+                var c1Def = new MeshMiteredOffset {
+                    Mesh = new DMesh3(hollow),
+                    Mode = MeshMiteredOffset.OffsetModes.Inward,
+                    Distance = d,
+                    MiterLimit = ml
+                };
+                Assert.True(c1Def.Compute() && c1Def.Status == MeshMiteredOffset.OffsetStatus.Success, c1Def.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
+                Assert.True(c1Def.Result.IsClosed());
+                Assert.Equal(4, c1Def.ConvexC1CornerCount);
+                Assert.Equal(0, c1Def.ConvexC1FallbackCount);
+
+                var cont = MiteredOffsetOracle.CheckSampledContainment(
+                    hollow, c1Def.Result, MeshMiteredOffset.OffsetModes.Inward, d, ml, isConvexInput: false, volumeSamples: 600);
+                Assert.True(cont.Passed, cont.FailureSummary);
+            }
         }
 
         [Fact]
