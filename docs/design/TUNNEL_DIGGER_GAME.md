@@ -28,13 +28,13 @@ uses the Boolean route on purpose: exact, watertight at every step, no voxel sta
 ## 3. Spike
 
 `demos/G3Demos/Demos/DigSpike.cs`: a block of 13 by 4 by 4 units (12 triangles), then `Digs` Boolean differences with one cutter each, timed per dig, with the
-result of every dig fed into the next. Cutters use exact rational circles (`Shapes.Circle`), so native and browser get the same input bits. Two scenes:
+result of every dig fed into the next. The tunnel cutters use exact rational circles (`Shapes.Circle` through `PrismZ`); the blob spheres come from `Shapes.Sphere` (normalized cube; only correctly rounded square roots, no `Math.Sin` or `Math.Cos`). So native and browser get the same input bits. Two scenes:
 
 - **tunnel:** 48 overlapping pipe segments (12-gon, radius 0.5, length 0.5, step 0.25) along a path that wiggles by dyadic steps; the tunnel ends inside the block.
-- **blobs:** 48 spheres (10 sides per edge) at pseudo-random positions in the block; they overlap, so the surface grows with every dig.
+- **blobs:** 48 spheres (`Sides` 10 vertices per cube edge) at pseudo-random positions in the block; they overlap, so the surface grows with every dig.
 
 A native host (`demos/DigSpikeNative`, the same source file against the library's netstandard2.0 build) and `demos/G3Demos/e2e/dig-spike.mjs` (headless Chromium
-on a published build) run the same scenes. Both Blazor builds were published with the .NET 10.0.115 SDK, wasm-tools 10.0.16, on 4 cores.
+on a published build) run the same scenes, with the parameters `{"Mode":"tunnel","Engine":"boolean"}` (defaults: 48 digs, 12 sides) and `{"Mode":"blobs","Engine":"boolean","Sides":10}`. Both Blazor builds were published with the .NET 10.0.115 SDK, wasm-tools 10.0.16, on 4 cores. Each number is a single run without warm-up (the first native dig includes the JIT), so small differences (for example p95 79 against 47 ms) are not conclusive; the trends are.
 
 ## 4. Results
 
@@ -50,10 +50,14 @@ on a published build) run the same scenes. Both Blazor builds were published wit
 - **Bits:** the hash chain over the vertex bits of every intermediate result and the final hash are identical in all three runtimes, for both scenes
   (tunnel `c0a67210f479b818`, blobs `97cc969f1bfeb74c`). All 96 digs succeed; every final mesh is closed, winding-closed and manifold (blobs end with 2 components: a sphere cut off the block).
 - **Latency grows with the whole mesh:** a dig is a Boolean of the entire world against a small cutter, so the cost rises with the world's triangle count
-  (blobs AOT: 11 ms at 12 triangles, about 290 ms at 24k). With the world as one mesh the interactive budget (about 100 to 200 ms per dig) holds up to roughly 2 to 8k triangles in AOT and 1 to 2k interpreted.
+  (blobs AOT: 11 ms at 12 triangles, about 290 ms at 24k). With the world as one mesh the interactive budget (about 100 to 200 ms per dig) holds up to roughly 2 to 8k triangles in AOT and 1 to 2k interpreted (interpolated from one run each).
 - **AOT is needed:** interpreted is 4 to 5 times slower than AOT here, at 12 MB against 48 MB of download.
 
-## 5. Design (if the game is built)
+## 5. Decision: AOT (owner 2026-12-10)
+
+The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting the 48 MB download against 12 MB for the interpreted build. `.github/workflows/pages.yml` already publishes the demos AOT-compiled, so no workflow change is needed. The interpreted build stays a measurement baseline only.
+
+## 6. Design (if the game is built)
 
 - **Chunks:** the world is a grid of closed blocks (for example 4 by 4 by 4 units), each its own mesh, so a dig touches only the chunks its cutter overlaps and costs the
   per-chunk price (the tunnel scene at 1 to 2k triangles: 6 to 48 ms in AOT). Open question for the first game PR: chunk faces. A closed block per chunk keeps every Boolean
@@ -64,7 +68,7 @@ on a published build) run the same scenes. Both Blazor builds were published wit
 - **Navigation mesh:** the floor polygon of the tunnel (cut by a plane at walking height) goes to `ConstrainedDelaunayMesh2`; a walker follows a path on it.
 - **Checks shown:** every dig shows status, ms, triangles, `NotCleanReasons` and the hash chain, as the other demos do.
 
-## 6. Risks
+## 7. Risks
 
 | Risk | Note |
 |---|---|
@@ -74,10 +78,10 @@ on a published build) run the same scenes. Both Blazor builds were published wit
 | Coplanar chunk seams | Cutters aligned with a chunk face are the hardest Boolean case (exact, but slow); the brush set uses dyadic offsets that avoid it, and a test must dig exactly on a seam. |
 | Scope creep | One procedural level, no assets, no sound; the game is a harness. |
 
-## 7. Plan
+## 8. Plan
 
 1. This note, the spike, the browser check script (this PR).
-2. Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved.
+2. Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved. `demos/DigSpikeNative` is not built by CI and can break when `Core.cs` or `ComplexShapes.cs` change: this step either folds the native host into the e2e check or adds a build line to the linux job (a workflow change, owner decision).
 3. Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
 4. Lining, navigation mesh and LOD.
 5. A guide and a compiled example in `docs/examples/` (the dig sequence without the browser).

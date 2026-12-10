@@ -23,6 +23,8 @@ namespace G3Demos.Demos
         public static string Run(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<DigParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new DigParams();
+            if (p.Digs < 4)
+                return "dig: Digs must be at least 4";
             DMesh3 world = Shapes.Box(Vector3d.Zero, new Vector3d(6.5, 2, 2), 2);
             var ms = new List<long>();
             var tris = new List<int>();
