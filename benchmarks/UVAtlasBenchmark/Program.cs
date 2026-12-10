@@ -54,6 +54,11 @@ static class Program
             r["components"] = gen.ComponentCount;
             r["cone_components"] = gen.ConeComponents;
             r["cones"] = gen.ConeCount;
+            // cone attempts (also the discarded ones): the trace is [cones, max |log scale factor|] per solve of the cone placement
+            r["cone_attempts"] = gen.ConeAttempts.ConvertAll(a => new Dictionary<string, object> {
+                ["triangles"] = a.Triangles, ["cones"] = a.Cones, ["accepted"] = a.Accepted, ["injective"] = a.Injective,
+                ["within_limits"] = a.WithinLimits, ["ms"] = a.Milliseconds,
+                ["trace"] = a.Trace == null ? new List<double[]>() : a.Trace.ConvertAll(kv => new[] { (double)kv.Key, kv.Value }) });
             r["charts"] = gen.ChartCount;
             r["charts_over_limit"] = gen.ChartsOverLimit;
             var byMethod = new Dictionary<string, int>();

@@ -58,6 +58,8 @@ namespace g3
         public double[] ScaleFactors;
         /// <summary> largest |u| of the final cone set </summary>
         public double MaxAbsScaleFactor;
+        /// <summary> automatic placement: per solve of the Yamabe equation, the number of cones it was solved with and the largest |u| over the free vertices (diagnostics) </summary>
+        public List<KeyValuePair<int, double>> PlacementTrace = new List<KeyValuePair<int, double>>();
 
         public ConeFlattening(DMesh3 mesh)
         {
@@ -67,7 +69,7 @@ namespace g3
         public ParameterizationResult Compute()
         {
             ConeVertices = new List<int>(); ConeCurvature = new Dictionary<int, double>();
-            ScaleFactors = null; Cut = null; MaxAbsScaleFactor = 0;
+            ScaleFactors = null; Cut = null; MaxAbsScaleFactor = 0; PlacementTrace = new List<KeyValuePair<int, double>>();
             ParamMesh pm = new ParamMesh(Mesh);
             if (!pm.Valid)
                 return Result = pm.Failure();
@@ -158,6 +160,8 @@ namespace g3
                 int best = -1;
                 for (int i = 0; i < N; ++i)
                     if (!fix[i] && (best < 0 || Math.Abs(u[i]) > Math.Abs(u[best]))) best = i;
+                if (best >= 0)
+                    PlacementTrace.Add(new KeyValuePair<int, double>(cones.Count, Math.Abs(u[best])));
                 if (Cones != null || best < 0 || Math.Abs(u[best]) <= MaxScaleFactor || cones.Count >= MaxCones)
                     break;
                 isCone[best] = true; cones.Add(best);
