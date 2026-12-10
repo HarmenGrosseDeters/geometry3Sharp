@@ -3457,14 +3457,19 @@ namespace gs
             for (int k = 0; k < comps.Count; ++k)
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
-            DMeshAABBTree3 tree = null;
+            // (the two conditions are pure functions of the component, so their order does not change the set left out. The cheap one goes
+            // first: a nearest-triangle query per boundary vertex, where the winding number of a solid that is a soup itself is a sum over
+            // all its triangles per query, 0.6 ms at 167,000 triangles; the unwelded soup of a solid has thousands of flat components, each a
+            // face of the solid, which the first condition spares the second. The winding numbers of a position are kept: a soup repeats
+            // every position of the solid at each triangle that has it)
+            DMeshAABBTree3 tree = new DMeshAABBTree3(input, true);
+            var windingAt = new Dictionary<(long, long, long), double>();
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
-                if (crosses_solid(input, tris, solidTree) == false)
-                    continue;
-                tree = tree ?? new DMeshAABBTree3(input, true);
                 if (bounds_other_components(input, tris, c, componentOf, tree))
+                    continue;
+                if (crosses_solid(input, tris, solidTree, windingAt) == false)
                     continue;
                 (leaveOut = leaveOut ?? new List<int>()).AddRange(tris);
             }
@@ -3476,8 +3481,13 @@ namespace gs
             return m;
         }
 
-        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25)
-        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree)
+        // test hook: the winding numbers WithoutFlatSheets evaluated on this thread (one per distinct position of a flat component not spared by
+        // the face-of-a-solid condition)
+        [ThreadStatic] internal static long WindingQueriesOfFlatSheets;
+
+        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25); the
+        // winding numbers are kept in windingAt by position, if given
+        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree, Dictionary<(long, long, long), double> windingAt)
         {
             bool inside = false, outside = false;
             var seen = new HashSet<int>();
@@ -3486,7 +3496,16 @@ namespace gs
                 for (int k = 0; k < 3; ++k) {
                     if (seen.Add(tv[k]) == false)
                         continue;
-                    double w = solidTree.WindingNumber(input.GetVertex(tv[k]));
+                    Vector3d p = input.GetVertex(tv[k]);
+                    // (by the bits of the coordinates: -0 and +0 are two positions here; no cache: each position is queried)
+                    var key = (BitConverter.DoubleToInt64Bits(p.x), BitConverter.DoubleToInt64Bits(p.y), BitConverter.DoubleToInt64Bits(p.z));
+                    double w;
+                    if (windingAt == null || windingAt.TryGetValue(key, out w) == false) {
+                        ++WindingQueriesOfFlatSheets;
+                        w = solidTree.WindingNumber(p);
+                        if (windingAt != null)
+                            windingAt[key] = w;
+                    }
                     inside |= w > 0.75;
                     outside |= w < 0.25;
                     if (inside && outside)
@@ -3634,7 +3653,7 @@ namespace gs
                         return 0;
                     solidTree = new DMeshAABBTree3(solid, true);
                 }
-                if (crosses_solid(mesh, tris, solidTree) == false)
+                if (crosses_solid(mesh, tris, solidTree, null) == false)
                     continue;
                 // (a boundary vertex on another open component: a patch of a solid stored apart (two hemispheres, a tube and its end disks),
                 // which the repair stage's weld and crack repair join; the cap would close it on its own)
