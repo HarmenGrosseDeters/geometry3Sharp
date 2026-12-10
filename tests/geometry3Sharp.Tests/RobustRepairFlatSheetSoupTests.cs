@@ -90,13 +90,28 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
         }
 
+        // n tetrahedra of edge about 0.4 without one face each, placed in the ball of radius 1.2: open components with a real capped volume (not
+        // flat), 3 boundary edges per 3 triangles, so the solid of the rest is a soup itself (WithoutFlatSheets tests the faces first)
+        internal static DMesh3 OpenTetrahedra(int seed, int n)
+        {
+            var rnd = new Random(1000 + seed);
+            var m = new DMesh3();
+            for (int i = 0; i < n; ++i) {
+                Vector3d o = new Vector3d(rnd.NextDouble() * 2.4 - 1.2, rnd.NextDouble() * 2.4 - 1.2, rnd.NextDouble() * 2.4 - 1.2);
+                int a = m.AppendVertex(o), b = m.AppendVertex(o + new Vector3d(0.4, 0.05 * rnd.NextDouble(), 0)),
+                    c = m.AppendVertex(o + new Vector3d(0.1 * rnd.NextDouble(), 0.4, 0)), d = m.AppendVertex(o + new Vector3d(0.1, 0.1, 0.4 + 0.1 * rnd.NextDouble()));
+                m.AppendTriangle(a, c, b); m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d);
+            }
+            return m;
+        }
+
         /// <summary>
-        /// a closed sphere (welded), a flat sheet through it, soup triangles that duplicate its faces (faces of a solid), random soup
+        /// a closed sphere (welded) or, with soupSolid, 150 open tetrahedra, a flat sheet through it, soup triangles that duplicate its faces (faces of a solid), random soup
         /// triangles around and through it, and triangles on a 0.5 grid (positions that share two coordinates), all one-triangle components
         /// </summary>
-        internal static DMesh3 Scene(int seed, out int faces, out int random, out int grid)
+        internal static DMesh3 Scene(int seed, bool soupSolid, out int faces, out int random, out int grid)
         {
-            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 7 }.Generate().MakeDMesh();
+            DMesh3 m = soupSolid ? OpenTetrahedra(seed, 150) : new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 7 }.Generate().MakeDMesh();
             int sphere = m.TriangleCount;
             MeshEditor.Append(m, RobustRepairCrossingSheetsFrameTests.Sheet((u, v) => new Vector3d(0.1, -0.6 + 1.2 * u, -0.6 + 1.2 * v), 3));
             var rnd = new Random(seed);
@@ -129,12 +144,14 @@ namespace geometry3Sharp.Tests
         public void LeftOutSet_EqualsTheReference_EveryFrame(string name)
         {
             Similarity s = Similarity.ByName(name);
-            for (int seed = 1; seed <= 4; ++seed) {
-                DMesh3 m = Invariance.Transformed(Scene(seed, out _, out _, out _), s);
-                HashSet<int> expected = ReferenceLeftOut(m);
-                Assert.True(expected.Count > 0, $"{name} seed {seed}: the scene leaves nothing out");
-                Assert.Equal(expected.OrderBy(t => t), LeftOut(m).OrderBy(t => t));
-            }
+            // (both orders of WithoutFlatSheets: the solid of the rest closed, and a soup)
+            foreach (bool soupSolid in new[] { false, true })
+                for (int seed = 1; seed <= 4; ++seed) {
+                    DMesh3 m = Invariance.Transformed(Scene(seed, soupSolid, out _, out _, out _), s);
+                    HashSet<int> expected = ReferenceLeftOut(m);
+                    Assert.True(expected.Count > 0, $"{name} soup {soupSolid} seed {seed}: the scene leaves nothing out");
+                    Assert.Equal(expected.OrderBy(t => t), LeftOut(m).OrderBy(t => t));
+                }
         }
 
         [Fact]
@@ -142,7 +159,7 @@ namespace geometry3Sharp.Tests
         {
             // the scene is not trivial: of the flat components some are left out (the sheet, soup triangles through the sphere) and some stay
             // (faces of the sphere, triangles clear of it)
-            DMesh3 m = Scene(1, out int faces, out _, out _);
+            DMesh3 m = Scene(1, true, out int faces, out _, out _);
             HashSet<int> left = LeftOut(m);
             var comps = new MeshConnectedComponents(m);
             comps.FindConnectedT();
@@ -155,28 +172,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void FacesOfASolid_AreNotQueriedForTheirWindingNumber()
+        public void FacesOfASoupSolid_AreNotQueriedForTheirWindingNumber()
         {
-            // a soup of nothing but copies of a solid's faces next to the solid: every flat component is a face of it, so none needs a winding
-            // number (before, one per distinct position of each: the cost of 0.6 ms per query on a 167,000-triangle soup solid)
-            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 9 }.Generate().MakeDMesh();
-            int sphere = m.TriangleCount;
-            for (int t = 0; t < sphere; ++t) {
+            // the solid is a soup (open tetrahedra) and next to it copies of all its faces, each a flat component and a face of the solid: none
+            // needs a winding number (before, one per distinct position of each: 0.6 ms per query on a 167,000-triangle soup solid)
+            DMesh3 m = OpenTetrahedra(1, 150);
+            int solid = m.TriangleCount;
+            for (int t = 0; t < solid; ++t) {
                 Index3i tv = m.GetTriangle(t);
                 AddSoupTriangle(m, m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c));
             }
             MeshRobustRepair.WindingQueriesOfFlatSheets = 0;
             DMesh3 r = MeshRobustRepair.WithoutFlatSheets(m);
             Assert.Equal(0, MeshRobustRepair.WindingQueriesOfFlatSheets);
-            Assert.Equal(2 * sphere, r.TriangleCount);
+            Assert.Equal(2 * solid, r.TriangleCount);
         }
 
         [Fact]
         public void EachPositionIsQueriedOnce_ForTheSoupTrianglesThatShareIt()
         {
-            // 7 triangles far from the solid that meet at one point (a third of their boundary vertices on another component: not faces of
+            // 7 triangles far from a soup solid that meet at one point (a third of their boundary vertices on another component: not faces of
             // a solid): a flat component each, a winding number per distinct position, 1 + 14, not 7 * 3
-            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 5 }.Generate().MakeDMesh();
+            DMesh3 m = OpenTetrahedra(1, 150);
             var apex = new Vector3d(3, 0, 0);
             for (int i = 0; i < 7; ++i) {
                 double a = i * 0.8;
@@ -185,6 +202,19 @@ namespace geometry3Sharp.Tests
             MeshRobustRepair.WindingQueriesOfFlatSheets = 0;
             Assert.Equal(m.TriangleCount, MeshRobustRepair.WithoutFlatSheets(m).TriangleCount);
             Assert.Equal(15, MeshRobustRepair.WindingQueriesOfFlatSheets);
+        }
+
+        [Fact]
+        public void ClosedSolid_KeepsTheOldOrder_CrossingFirst()
+        {
+            // a closed solid has a cheap winding number: the faces of it are not spared the query (nor is a tree over the input built for
+            // them; the test of the order is the count: a far triangle is queried at its 3 positions, a face copy of the sphere at 3 too)
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 5 }.Generate().MakeDMesh();
+            Index3i tv = m.GetTriangle(0);
+            AddSoupTriangle(m, m.GetVertex(tv.a), m.GetVertex(tv.b), m.GetVertex(tv.c));
+            MeshRobustRepair.WindingQueriesOfFlatSheets = 0;
+            Assert.Equal(m.TriangleCount, MeshRobustRepair.WithoutFlatSheets(m).TriangleCount);
+            Assert.Equal(3, MeshRobustRepair.WindingQueriesOfFlatSheets);
         }
     }
 }

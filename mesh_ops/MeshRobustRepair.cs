@@ -3457,20 +3457,31 @@ namespace gs
             for (int k = 0; k < comps.Count; ++k)
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
-            // (the two conditions are pure functions of the component, so their order does not change the set left out. The cheap one goes
-            // first: a nearest-triangle query per boundary vertex, where the winding number of a solid that is a soup itself is a sum over
-            // all its triangles per query, 0.6 ms at 167,000 triangles; the unwelded soup of a solid has thousands of flat components, each a
-            // face of the solid, which the first condition spares the second. The winding numbers of a position are kept: a soup repeats
-            // every position of the solid at each triangle that has it)
-            DMeshAABBTree3 tree = new DMeshAABBTree3(input, true);
-            var windingAt = new Dictionary<(long, long, long), double>();
+            // (the two conditions are pure functions of the component, so their order does not change the set left out, and the order is a
+            // question of cost. Where the solid is a soup itself (as many boundary edges as triangles: the winding number of such a mesh is a
+            // sum over all its triangles per query, 0.6 ms at 167,000 triangles), the face-of-a-solid test goes first, a nearest-triangle query
+            // per boundary vertex: the unwelded soup of a solid has thousands of flat components, each a face of the solid, which it spares
+            // the winding numbers; and the winding numbers of a position are kept, a soup repeats every position at each triangle that has
+            // it. Otherwise a winding number is cheap, and the tree over the input is built only for a component that crosses, as before)
+            bool soupSolid = solid.TriangleCount > 64 && solid.BoundaryEdgeIndices().Count() >= solid.TriangleCount;
+            DMeshAABBTree3 tree = null;
+            var windingAt = soupSolid ? new Dictionary<(long, long, long), double>() : null;
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
-                if (bounds_other_components(input, tris, c, componentOf, tree))
-                    continue;
-                if (crosses_solid(input, tris, solidTree, windingAt) == false)
-                    continue;
+                if (soupSolid) {
+                    tree = tree ?? new DMeshAABBTree3(input, true);
+                    if (bounds_other_components(input, tris, c, componentOf, tree))
+                        continue;
+                    if (crosses_solid(input, tris, solidTree, windingAt) == false)
+                        continue;
+                } else {
+                    if (crosses_solid(input, tris, solidTree, null) == false)
+                        continue;
+                    tree = tree ?? new DMeshAABBTree3(input, true);
+                    if (bounds_other_components(input, tris, c, componentOf, tree))
+                        continue;
+                }
                 (leaveOut = leaveOut ?? new List<int>()).AddRange(tris);
             }
             if (leaveOut == null)
