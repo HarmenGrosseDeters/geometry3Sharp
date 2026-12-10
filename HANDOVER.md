@@ -293,6 +293,14 @@ GX answer #2427 issuecomment-7602472553.
   - The volume check needs the rigorous Steiner sum.
   - Qi & Shapiro 2006 is in Computer-Aided Design, not ASME JCISE.
   - Liu/Ye/Meng/Chen CAD 2026 not found.
+- **Census step 0 done (2026-12-10 ~23:35 Berlin, #2427 issuecomment-7602659499):** 4 of the 30 doomed models still have self-intersections at the resolve-rounding stop:
+  - 60458: 2506 intersections, 42.7k degenerate triangles;
+  - 107543: 121 intersections, 184 degenerate;
+  - 1716279: 32 intersections, 92k degenerate;
+  - 44874: 26 intersections, 4.9k degenerate.
+  - All four hit the evaluation limit, and their largest move is 0.79-1.0 of the drift bound.
+  - The other 26 are degenerate-only at that stop (11 with <= 15 degenerate triangles).
+  - The stop rule does not fire. Step 2 can be limited to these 4 models (+ hub/42327 references): 2 failures = "do not build". Step 2 needs the defect-clusters `repair:<id>` mode.
 - **Correction to the Brief 1 cross-check above:** Löffler, van Dijk, Wolff (arXiv 1608.08844) DOES prove APX-hardness (Euclidean max movement, Corollary 2); verified on arXiv.
 
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
