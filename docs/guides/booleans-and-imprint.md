@@ -256,6 +256,8 @@ What this does not cover:
 - **The stages of the pipeline around the boolean**: the input repair and the reduction to a target triangle count were not
   made independent of the order.
 
+A face of an input mesh that is cut at more than 64 points is re-triangulated with its points inserted in a biased randomized order along a Hilbert curve (BRIO, Amenta, Choi, Rote 2003) instead of the sorted order, which made the work grow quadratically on a wall crossed by thousands of nearly collinear points (a rotated box wall cut by a fan cylinder of 128k triangles: the triangulation phase 5.3 s to 0.85 s, edge flips 4.9 million to 0.13 million). The points, the constraint edges and the topology do not change; flat regions whose points lie on a common circle can have other diagonals, and the triangle order of such a face can differ (#2451). Faces with 64 points or fewer are unchanged.
+
 One-time change against earlier versions: the vertex and triangle ids of every result and the corner order of its triangles
 changed; a result that the repair edits is another valid result within the same bound; flat regions whose points lie on a
 common circle can have other diagonals (their flips towards Delaunay are now decided exactly, not by the floating-point filter
