@@ -31,12 +31,12 @@ from check_pilot_obligations import ROOT, check_expr, main, report, source_contr
 
 WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 WRAP_ANCHORS = [
-    ('bool round_marked(int c)', '// body(k) for k in [0, count):',
-     '6592a9d5d3054eb4a199e2d2428e615e3a2c7e06ef31e6fc28d8790a5352b0fb'),
+    ('static bool bit_is_set(ulong[] bits, int c)', '// body(k) for k in [0, count):',
+     '750b634f361fe681950532a8887f5e9b2d353a3edac7ef30ee1b61cd43789ee6'),
     ('for (int k = 0; k < window && gates.Count > 0; ++k)', 'if (roundGates.Count == 0)',
-     'f7da262b4cd49426b985eb201756c93c7f4a87cdf895ab10127760dcb7ba34a7'),
-    ('bool clash = round_marked(g.C) || round_marked(g.N);', "// (the evaluation's wall time,",
-     '787305b7cafdc2a3e569ee51edbc326accdcf4835591da46eb0d43880fa091da'),
+     'a724dbcbc3a4002bca1332d02d8889ae9c442ec4587352a869933a4c179cd8ab'),
+    ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
+     '536fd2eca3f260441c2ad774f06fc6c1da8a456067e8bf67629cab05a6cdb6a0'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
      'dc031b18b52838b20f7608e2a96f6e4023d32534b2b07b49d5c509e7d9dda94e'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
@@ -220,13 +220,13 @@ def _round_model(drop_gc_check=False, drop_gn_check=False, drop_carve_mark=False
             premises.append(z3.Implies(z3.And(k1 == INSERT, cav1(a_cell), adj(a_cell, b_cell)), plan_reads1(b_cell)))
             premises.append(z3.Implies(z3.And(k2 == INSERT, cav2(a_cell), adj(a_cell, b_cell)), plan_reads2(b_cell)))
 
-    # Phase 3 marking after g1 is kept (MeshAlphaWrap.cs:1019-1030).
+    # Phase 3 marking after g1 is kept (MeshAlphaWrap.cs:1233-1244).
     def marked(z):
         m_ins = z3.And(k1 == INSERT, z3.Or(z == c1, z3.And(n1 >= 0, z == n1), plan_reads1(z)))
         m_carve = z3.BoolVal(False) if drop_carve_mark else z3.And(k1 == CARVE, z == c1)
         return z3.Or(m_ins, m_carve)
 
-    # Phase 3 selection: g2 is kept only if not clashing (MeshAlphaWrap.cs:992-996).
+    # Phase 3 selection: g2 is kept only if not clashing (MeshAlphaWrap.cs:1195-1204).
     if not drop_gc_check:
         premises.append(z3.Not(marked(c2)))
     if not drop_gn_check:

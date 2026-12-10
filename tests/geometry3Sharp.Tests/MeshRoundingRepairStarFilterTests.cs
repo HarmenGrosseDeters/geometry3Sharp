@@ -26,9 +26,11 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoStarFilterOnThisThread = filter == false;
             MeshRoundingRepair.CheckOnThisThread = check;
-            // (the star filter alone: the hub batch of O3b step 1 takes most star triangles without asking it, so the pairs it
-            // takes, Skipped, would not count them; MeshRoundingRepairHubBatchTests show the batch gives the same run)
+            // (the star filter alone: the hub batch of O3b step 1 and the hub index of #2478 lever 2 take most star triangles
+            // without asking it, so the pairs it takes, Skipped, would not count them; MeshRoundingRepairHubBatchTests and
+            // MeshRoundingRepairHubIndexTests show they give the same run)
             MeshRoundingRepair.NoHubBatchOnThisThread = true;
+            MeshRoundingRepair.NoHubIndexOnThisThread = true;
             try {
                 var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxPairTests = maxPairTests };
                 Assert.True(op.Compute(), op.Error);
@@ -46,6 +48,7 @@ namespace geometry3Sharp.Tests
                 MeshRoundingRepair.NoStarFilterOnThisThread = false;
                 MeshRoundingRepair.CheckOnThisThread = false;
                 MeshRoundingRepair.NoHubBatchOnThisThread = false;
+                MeshRoundingRepair.NoHubIndexOnThisThread = false;
             }
         }
 
@@ -128,8 +131,9 @@ namespace geometry3Sharp.Tests
         public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier()
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            Run reference = Boolean(m[0], m[1], Ops.Union, filter: false, maxPairTests: 60000);
-            Run filtered = Boolean(m[0], m[1], Ops.Union, filter: true, maxPairTests: 60000);
+            // (#2478 lever 2: was 60000; the reference counts about 72k in all now, its last evaluations starting below 60k)
+            Run reference = Boolean(m[0], m[1], Ops.Union, filter: false, maxPairTests: 40000);
+            Run filtered = Boolean(m[0], m[1], Ops.Union, filter: true, maxPairTests: 40000);
             Assert.True(reference.LimitReached);
             AssertStopsNoEarlier(reference.Evaluations, reference.Remaining, filtered.Evaluations, filtered.Remaining);
         }

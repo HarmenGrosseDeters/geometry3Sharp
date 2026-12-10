@@ -42,6 +42,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_T1B_PROFILE.md](EXACT_BOOLEAN_T1B_PROFILE.md) | Profiling study of parallel SafeRounding edits (closed) |
 | [EXACT_BOOLEAN_T5_CROSS_CARRY.md](EXACT_BOOLEAN_T5_CROSS_CARRY.md) | Carrying open winding numbers across input-triangle edges |
 | [EXACT_BOOLEAN_TAIL_55928.md](EXACT_BOOLEAN_TAIL_55928.md) | Optimization design for extreme tail boolean case 55928 |
+| [EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md) | Own-mesh open classification: footprint filter (B1) versus per-triangle certificate (B2), ranked |
 | [EXACT_BOOLEAN_CROSSING_FOOTPRINT.md](EXACT_BOOLEAN_CROSSING_FOOTPRINT.md) | Segment-footprint filter of the crossing grid (B1, #2409): rule, why the output cannot change, tests, hand mutants |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
@@ -57,6 +58,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md) | `SafeRounding` reference-triangle drift bound (D1) |
 | [ROUNDING_DRIFT_APEX.md](ROUNDING_DRIFT_APEX.md) | Drift charged to the apex of an edit (Z3 pilot lemma) |
 | [ROUNDING_EXACT_PAIRS.md](ROUNDING_EXACT_PAIRS.md) | Skipping pairs already decided by the exact arrangement |
+| [ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md) | The effort charge of `MeshRoundingRepair`: what each term counts, the scan charge, the pinned ledger |
 | [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md) | Practical 3D snap-rounding leads, falsification runs, and recommendation |
 | [BOOLEAN_PROPERTY_TESTS.md](BOOLEAN_PROPERTY_TESTS.md) | Metamorphic and property-based tests (CsCheck) for booleans |
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
@@ -106,6 +108,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
+| [DELAUNAY2_DWYER_MERGE.md](DELAUNAY2_DWYER_MERGE.md) | Option C (#2220 Phase 2) Dwyer (1987) / Guibas & Stolfi (1985) seam merge proof note: Delaunay validity, Euler slot invariant, tie/degeneracy rules, worst-case guard, and determinism |
 | [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
 | [CDT_M2_INTERSECTION_FILTER.md](CDT_M2_INTERSECTION_FILTER.md) | Certified double-word crossing filter of `ConstrainedDelaunayMesh2.Builder.Intersection` (#2220 Lever A): error-bound chain, rounding certificate, bit-identity with `RatioToDouble` |
 | [MESHING2D_CATALOGUE.md](MESHING2D_CATALOGUE.md) | **Test-coupled:** 2D meshing failure catalogue |

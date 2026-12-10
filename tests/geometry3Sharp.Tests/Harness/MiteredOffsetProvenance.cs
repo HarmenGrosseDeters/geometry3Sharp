@@ -70,6 +70,7 @@ namespace geometry3Sharp.Tests
             public int CornerMaxTris;
             public long CornerTotalTris;
             public long CornerOverlapSlabTris;
+            public CornerClassificationReport CornerClasses;
 
             public int BooleanPatches;
             public int SimplifyVerticesRemoved;
@@ -149,6 +150,8 @@ namespace geometry3Sharp.Tests
                         "    {0,-24} attr={1,8} ({2,5:F1}%)  pure={3,8}  pairs={4,8}",
                         KindNames[r.a] + "-" + KindNames[r.b], r.attr, pct, r.pure, r.pairs));
                 }
+                if (CornerClasses != null)
+                    sb.Append(CornerClasses.FormatSummary(TotalPieces));
                 return sb.ToString();
             }
         }
@@ -187,6 +190,8 @@ namespace geometry3Sharp.Tests
                 sw.Stop();
                 postBoolMs = sw.Elapsed.TotalMilliseconds;
                 report = Analyze(snap);
+                report.CornerClasses = MiteredOffsetCornerClassifier.Analyze(
+                    op.Mesh, op.Mode, op.Distance, op.MiterLimit, snap, report);
                 prevHook?.Invoke(snap);
                 sw.Start();
             };

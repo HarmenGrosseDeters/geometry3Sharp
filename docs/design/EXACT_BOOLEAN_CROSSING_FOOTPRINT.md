@@ -8,7 +8,7 @@ Status: implemented (2026-12-10). The output is bit-identical to the unfiltered 
 On Thingi10K 55928 the own-mesh steps of `classification.open` cost 76 % of the trace CPU: 14.26M in-block steps of
 `carried_crossings` find 1.72B candidates in `CrossingGrid` (about 120 per step), and each candidate costs two `local_side`
 calls, although only 0.94 % pass `ae != be` (profile of #2409, comment 7590370026; design note
-`EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md` of #2522). The grid keeps a candidate U if the clipped
+[EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md)). The grid keeps a candidate U if the clipped
 box of U meets the step's box. But a step lies in plane(t), where U can only be crossed on its footprint F = U meet plane(t),
 a segment. In the profile the box test passes 27.2 % and the segment test 2.4 %.
 

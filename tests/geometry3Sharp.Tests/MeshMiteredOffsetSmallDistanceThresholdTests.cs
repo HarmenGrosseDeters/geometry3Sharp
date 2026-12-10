@@ -78,17 +78,25 @@ namespace geometry3Sharp.Tests
         }
 
         // N3: on the fallback path the repair keeps a small closed component that the default repair would remove (its area is below
-        // 1e4 * 1e-12 diag^2 but above 1e4 * c (d/diag)^2 diag^2); it then reaches the final check. A box with a tiny box (edge 3e-5 of the
-        // diagonal) at d = 1e-6: the fallback runs and the final check refuses (degenerate triangles), with the cause; nothing is dropped
-        // silently. With a larger second box (1e-3) the fallback result is clean and has both components.
+        // 1e4 * 1e-12 diag^2 but above 1e4 * c (d/diag)^2 diag^2); it then reaches the final check. A box with a tiny box (edge 3e-7 of the
+        // diagonal) at d = 2e-7: the fallback runs and the final check refuses (degenerate triangles ~2.2e-13 * diag^2 < 1e-12 * diag^2),
+        // with the cause; nothing is dropped silently. At 3e-5 / 1e-6 (C1 removes corner-slab slivers) and 1e-3 / 1e-6 the fallback succeeds.
         [Fact]
         public void Fallback_KeptTinyComponent_ReachesTheFinalCheck()
         {
-            var refused = Run(MeshMiteredOffsetSmallDistanceTests.BoxWithTinyBox(3e-5), 1e-6);
+            var refused = Run(MeshMiteredOffsetSmallDistanceTests.BoxWithTinyBox(3e-7), 2e-7);
             Assert.Equal(1, refused.SmallOffsetFallbackRuns);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, refused.Status);
             Assert.Contains("cleanliness verification: degenerate triangles", refused.Error);
             Assert.Contains("#2145", refused.Error);
+
+            var cleanSmall = Run(MeshMiteredOffsetSmallDistanceTests.BoxWithTinyBox(3e-5), 1e-6);
+            Assert.Equal(1, cleanSmall.SmallOffsetFallbackRuns);
+            Assert.True(cleanSmall.Status == MeshMiteredOffset.OffsetStatus.Success, $"{cleanSmall.Status} {cleanSmall.Error}");
+            Assert.True(cleanSmall.RoundingClean);
+            Assert.Equal(2, MeshConnectedComponents.Separate(cleanSmall.Result).Count());
+            Assert.Equal(24, cleanSmall.Result.TriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cleanSmall.Result, checkSelfIntersections: true));
 
             var kept = Run(MeshMiteredOffsetSmallDistanceTests.BoxWithTinyBox(1e-3), 1e-6);
             Assert.Equal(1, kept.SmallOffsetFallbackRuns);

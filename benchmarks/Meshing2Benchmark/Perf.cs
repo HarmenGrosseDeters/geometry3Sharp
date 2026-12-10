@@ -36,6 +36,34 @@ namespace Meshing2Acceptance
                         else { double cx = (i / 100 % 17) / 17.0, cy = (i / 100 % 13) / 13.0; p[i] = new Vector2d(cx + Next() * 1e-6, cy + Next() * 1e-6); }
                     }
                     break;
+                case "lineGrid": // 8 parallel horizontal lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d(Next() * 1000.0, i % 8);
+                    break;
+                case "twoHLines": // 2 parallel horizontal lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d(Next() * 1000.0, (i & 1) == 0 ? 0.0 : 1.0);
+                    break;
+                case "twoVLines": // 2 parallel vertical lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d((i & 1) == 0 ? 0.0 : 1.0, Next() * 1000.0);
+                    break;
+                case "onCutX": // heavy concentration on x = 0.5 cut line plus uniform background
+                    for (int i = 0; i < n; ++i) p[i] = (i % 3 == 0) ? new Vector2d(0.5, Next()) : new Vector2d(Next(), Next());
+                    break;
+                case "hugeRange": { // log-scale coordinates spanning 2^-500 to 2^200
+                    for (int i = 0; i < n; ++i) {
+                        int exp = -500 + (int)(Next() * 700);
+                        double s2 = Math.Pow(2.0, exp);
+                        p[i] = new Vector2d((1.0 + Next()) * s2, (1.0 + Next()) * s2);
+                    }
+                    break;
+                }
+                case "circleNear": { // points on/near unit circle
+                    for (int i = 0; i < n; ++i) {
+                        double a = 2.0 * Math.PI * i / n;
+                        double r = 1.0 + (Next() - 0.5) * 1e-6;
+                        p[i] = new Vector2d(r * Math.Cos(a), r * Math.Sin(a));
+                    }
+                    break;
+                }
                 default: throw new FormatException("unknown kind " + kind);
             }
             return p;
@@ -179,13 +207,102 @@ namespace Meshing2Acceptance
 #endif
         }
 
+        static int RunOptionCPhases(string[] args, Func<string[], string, string> arg)
+        {
+            var sizes = (arg(args, "--sizes") ?? "1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+            var kinds = (arg(args, "--kinds") ?? "uniform,clustered,grid").Split(',');
+            var threadsList = (arg(args, "--threads") ?? "1,2").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+            int repeats = Math.Max(1, int.Parse(arg(args, "--repeats") ?? "3", CultureInfo.InvariantCulture));
+            Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores");
+            Console.WriteLine("kind,n,threads,leaves,copy_val_ms,partition_ms,leaf_build_ms,flat_assemble_ms,merge_tree_ms,publish_ms,total_ms,allocated_mb,seam_fb,valid");
+
+            foreach (var kind in kinds) {
+                foreach (int n in sizes) {
+                    var pts = Points(kind, n);
+                    int k = DelaunayMesh2.LeafCountFor(n);
+                    foreach (int threads in threadsList) {
+                        var tCopy = new List<double>();
+                        var tPart = new List<double>();
+                        var tLeaf = new List<double>();
+                        var tFlat = new List<double>();
+                        var tMerge = new List<double>();
+                        var tPub = new List<double>();
+                        var tTot = new List<double>();
+                        long allocated = 0;
+                        int seamFb = 0;
+                        string valid = "-";
+
+                        for (int r = 0; r < repeats + 1; ++r) {
+                            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                            long bAlloc = TotalAllocatedBytes();
+                            using (var runner = threads > 1 ? new DelaunayKernel2.ParallelRunner(threads) : null) {
+                                var swAll = Stopwatch.StartNew();
+                                var sw = Stopwatch.StartNew();
+                                var vertices = runner != null
+                                    ? DelaunayMesh2.CopyAndValidateParallel(pts, runner)
+                                    : DelaunayMesh2.CopyAndValidateSerial(pts);
+                                double msCopy = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                int[] perm = DelaunayMesh2.PartitionAlternatingCuts(vertices, k, runner, out var cuts, out var leafLo, out var leafHi);
+                                double msPart = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                var leafResults = DelaunayMesh2.BuildLeaves(vertices, perm, leafLo, leafHi, runner, default);
+                                double msLeaf = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                var assembly = DelaunayMesh2.AssembleFlatLeaves(vertices.Length, perm, cuts, leafResults, runner);
+                                double msFlat = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                var kernel = DelaunayMesh2.MergeTree(vertices, assembly, runner, default, out bool hasArea);
+                                double msMerge = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                var result = DelaunayMesh2.Publish(kernel, vertices, hasArea, null, runner);
+                                double msPub = sw.Elapsed.TotalMilliseconds;
+                                swAll.Stop();
+
+                                if (r == 0) {
+                                    valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";
+                                    seamFb = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                                }
+                                long aAlloc = TotalAllocatedBytes();
+                                if (r == 0) continue;
+                                tCopy.Add(msCopy); tPart.Add(msPart); tLeaf.Add(msLeaf); tFlat.Add(msFlat);
+                                tMerge.Add(msMerge); tPub.Add(msPub);
+                                tTot.Add(swAll.Elapsed.TotalMilliseconds);
+                                allocated = aAlloc - bAlloc;
+                            }
+                        }
+                        double Med(List<double> l) { l.Sort(); return l[l.Count / 2]; }
+                        Console.WriteLine(string.Join(",", kind, n.ToString(CultureInfo.InvariantCulture), threads.ToString(CultureInfo.InvariantCulture),
+                            k.ToString(CultureInfo.InvariantCulture),
+                            Med(tCopy).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tPart).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tLeaf).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tFlat).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tMerge).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tPub).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tTot).ToString("F1", CultureInfo.InvariantCulture),
+                            (allocated / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                            seamFb.ToString(CultureInfo.InvariantCulture), valid));
+                    }
+                }
+            }
+            return 0;
+        }
+
         internal static int Run(string[] args, Func<string[], string, string> arg)
         {
+            if (args.Contains("--dc-phases")) return RunOptionCPhases(args, arg);
             if (args.Contains("--quality")) return RunQuality(args, arg);
             if (args.Contains("--m2")) return RunConstrained(args, arg);
             var sizes = (arg(args, "--sizes") ?? "1000,4096,65536,1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
             var kinds = (arg(args, "--kinds") ?? "uniform,grid,utm,clustered").Split(',');
             int repeats = int.Parse(arg(args, "--repeats") ?? "5", CultureInfo.InvariantCulture);
+            int maxThreads = int.Parse(arg(args, "--threads") ?? "0", CultureInfo.InvariantCulture);
             Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores, " + (Environment.Is64BitProcess ? "x64" : "x86"));
             Console.WriteLine("producer,kind,n,triangles,median_ms,min_ms,allocated_mb,valid");
             foreach (var kind in kinds) {
@@ -199,7 +316,7 @@ namespace Meshing2Acceptance
                         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                         long before = TotalAllocatedBytes();
                         var sw = Stopwatch.StartNew();
-                        var result = new DelaunayMesh2().Compute(pts);
+                        var result = new DelaunayMesh2 { MaxThreads = maxThreads }.Compute(pts);
                         sw.Stop();
                         triangles = result.Mesh.TriangleCount;
                         if (r == 0) valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";

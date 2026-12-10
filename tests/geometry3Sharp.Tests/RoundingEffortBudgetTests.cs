@@ -24,10 +24,10 @@ namespace geometry3Sharp.Tests
             return r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts;
         }
 
-        // the effort is what the evaluations did: the exact tests made (charged once each) plus a sixteenth of the neighbours
+        // the effort is what the evaluations did: the exact tests made (charged once each) plus a sixteenth of the neighbours and the scan units (#2478 lever B, MeshRoundingRepairBudgetLedgerTests)
         static void AssertTheLaw(MeshRoundingRepair r)
         {
-            Assert.Equal(r.ExactPairTests + r.EnumeratedNeighbours / 16, r.PairTests);
+            Assert.Equal(r.ExactPairTests + r.EnumeratedNeighbours / 16 + r.ScanUnits / MeshRoundingRepair.ScanWeight, r.PairTests);
             Assert.True(r.ExactPairTestsOld + r.ExactPairTestsAdded <= r.ExactPairTests);
             Assert.True(r.Evaluations == 0 || r.EnumeratedNeighbours > 0);
         }
@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
         public void ShiftedCylinderUnion_ALargerBudgetStopsNoEarlier_AndIsNoLessClean()
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            long[] budgets = { 10000, 20000, 30000, 5000000 };
+            long[] budgets = { 7000, 14000, 21000, 5000000 };   // (#2478 lever 2: was 10000, 20000, 30000; the run counts about 28k now, 38k before)
             var runs = new List<ExactMeshBoolean>();
             foreach (long b in budgets)
                 runs.Add(Union(m, b));
@@ -81,10 +81,10 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(frame);
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            ExactMeshBoolean op = Union(new[] { Invariance.Transformed(m[0], s), Invariance.Transformed(m[1], s) }, 30000);
+            ExactMeshBoolean op = Union(new[] { Invariance.Transformed(m[0], s), Invariance.Transformed(m[1], s) }, 21000);   // (#2478 lever 2: was 30000)
             AssertTheLaw(op.Rounding);
             if (s.IsExact) {
-                ExactMeshBoolean op0 = Union(m, 30000);
+                ExactMeshBoolean op0 = Union(m, 21000);
                 Assert.True(op0.Rounding.StoppedByPairTests);
                 Assert.Equal(op0.Rounding.Evaluations, op.Rounding.Evaluations);
                 Assert.Equal(op0.Rounding.PairTests, op.Rounding.PairTests);
@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
         public void ShiftedCylinderUnion_ComputeTwice_SameStop()
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            var op = new ExactMeshBoolean(m[0], m[1], Ops.Union) { RoundingMaxPairTests = 30000 };
+            var op = new ExactMeshBoolean(m[0], m[1], Ops.Union) { RoundingMaxPairTests = 21000 };   // (#2478 lever 2: was 30000)
             Assert.True(op.Compute(), op.Error);
             string first = MeshRoundingRepairPartnerListsTests.Hash(op.Result);
             long tests = op.Rounding.PairTests, made = op.Rounding.ExactPairTests, enumerated = op.Rounding.EnumeratedNeighbours;

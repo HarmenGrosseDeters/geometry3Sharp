@@ -3224,7 +3224,8 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(cylRaw.Compute(), cylRaw.Error);
             AssertClean(cylRaw.Result, "cyl32 raw");
-            Assert.True(cylRaw.Result.TriangleCount > 1500, $"expected bloated pre-#2080 cyl32, got {cylRaw.Result.TriangleCount}");
+            // C1 convex corners lowered pre-simplify raw cyl32 from 2236 to 896 tris (> 6x above <= 148 simplified).
+            Assert.True(cylRaw.Result.TriangleCount > 500, $"expected bloated pre-simplify cyl32, got {cylRaw.Result.TriangleCount}");
 
             var cylClean = new MeshMiteredOffset {
                 Mesh = cyl32,

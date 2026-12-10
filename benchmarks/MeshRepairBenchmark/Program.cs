@@ -170,11 +170,14 @@ class Program
             // analysis = no repair: MeshWallThickness, MeshDeviation and PrimitiveFit3 on the input (see above)
             string repairMode = Environment.GetEnvironmentVariable("BENCH_REPAIR") ?? "default";
             r["repair_mode"] = repairMode;
-            // BENCH_LOCALIZED_REPLAY=1: opt-in localized replay in WindingContouring.PostProcess and MeshRobustRepair.SimplifyWithin (#2429, #2226)
-            bool localizedReplay = Environment.GetEnvironmentVariable("BENCH_LOCALIZED_REPLAY") == "1";
-            WindingContouring.UseLocalizedReplay = localizedReplay;
-            MeshRobustRepair.UseLocalizedReplay = localizedReplay;
-            if (localizedReplay) r["localized_replay"] = true;
+            // BENCH_LOCALIZED_REPLAY=0|1: override localized replay default (true) in WindingContouring.PostProcess and MeshRobustRepair.SimplifyWithin (#2429, #2226, #2452)
+            string localizedReplayEnv = Environment.GetEnvironmentVariable("BENCH_LOCALIZED_REPLAY");
+            if (localizedReplayEnv == "0" || localizedReplayEnv == "1") {
+                bool localizedReplay = localizedReplayEnv == "1";
+                WindingContouring.UseLocalizedReplay = localizedReplay;
+                MeshRobustRepair.UseLocalizedReplay = localizedReplay;
+                r["localized_replay"] = localizedReplay;
+            }
             // optional 4th arg: absolute tolerances, the 1.0.324 defaults (RepairTolerance 1e-6, MinEdgeLengthTol 1e-4)
             // times this factor (e.g. 0.001 when the data is in meters); "rel" or missing: the library default,
             // tolerances relative to the size of the mesh
