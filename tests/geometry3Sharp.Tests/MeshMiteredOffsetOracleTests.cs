@@ -620,5 +620,339 @@ namespace geometry3Sharp.Tests
             Assert.Equal(provPar.TotalPieces, provReuse.TotalPieces);
             Assert.Equal(provPar.FormatSummary("a"), provReuse.FormatSummary("a"));
         }
+
+        [Fact]
+        public void CornerClassification_ExactSnapshotMatchAndExactPieceConservation()
+        {
+            // 1. Box_Out: 100% Tier 1 (8/8 corners, 0 mismatches, exact piece conservation).
+            var boxOp = new MeshMiteredOffset {
+                Mesh = MakeBox(1.2, 0.9, 1.5),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 4.0
+            };
+            var boxProv = MiteredOffsetProvenance.ComputeWithProvenance(boxOp, out bool boxOk);
+            Assert.True(boxOk && boxProv.Captured && boxProv.CornerClasses != null);
+            var boxCls = boxProv.CornerClasses;
+            Assert.True(boxCls.ExactSnapshotMatch);
+            Assert.Equal(0, boxCls.PerCornerTriCountMismatches);
+            Assert.Equal(8, boxCls.CornerCountByClass[(int)OffsetCornerClass.Tier1]);
+            AssertCornerClassConservation(boxProv, "Box_Out");
+
+            // 2. Cyl(16) Outward at tight MiterLimit = 1.1: VertexBevel truncates W(e) end-caps -> Tier1Blocked.
+            DMesh3 cyl = new CappedCylinderGenerator {
+                BaseRadius = 1.0f,
+                TopRadius = 1.0f,
+                Height = 2.0f,
+                Slices = 16
+            }.Generate().MakeDMesh();
+            var cylOp = new MeshMiteredOffset {
+                Mesh = cyl,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.1
+            };
+            var cylProv = MiteredOffsetProvenance.ComputeWithProvenance(cylOp, out bool cylOk);
+            Assert.True(cylOk && cylProv.Captured && cylProv.CornerClasses != null);
+            Assert.True(cylProv.CornerClasses.ExactSnapshotMatch);
+            Assert.Equal(0, cylProv.CornerClasses.PerCornerTriCountMismatches);
+            Assert.True(cylProv.CornerClasses.CornerCountByClass[(int)OffsetCornerClass.Tier1Blocked] > 0,
+                "Cyl(16) Outward at ML=1.1 must classify bevel-truncated convex rim corners as Tier1Blocked");
+            Assert.True(cylProv.CornerClasses.Tier1BlockedByBevelCut > 0);
+            AssertCornerClassConservation(cylProv, "Cyl16_Out_ML1.1");
+
+            // 3. WaveSheet4x4_DS: exercises mixed/saddle/rim classes and saddle s_e feasibility stats.
+            var waveOp = new MeshMiteredOffset {
+                Mesh = MakeOpenWaveSheet(4, 4),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.05,
+                MiterLimit = 4.0
+            };
+            var waveProv = MiteredOffsetProvenance.ComputeWithProvenance(waveOp, out bool waveOk);
+            Assert.True(waveOk && waveProv.Captured && waveProv.CornerClasses != null);
+            var wCls = waveProv.CornerClasses;
+            Assert.True(wCls.ExactSnapshotMatch);
+            Assert.Equal(0, wCls.PerCornerTriCountMismatches);
+            Assert.True(wCls.CornerCountByClass[(int)OffsetCornerClass.Saddle] > 0);
+            Assert.True(wCls.CornerCountByClass[(int)OffsetCornerClass.Rim] > 0);
+            Assert.True(wCls.SaddleConvexEdgesTotal > 0);
+            Assert.Equal(wCls.SaddleConvexEdgesTotal, wCls.SaddleConvexEdgesFeasible);
+            AssertCornerClassConservation(waveProv, "WaveSheet4x4_DS");
+        }
+
+        static void AssertCornerClassConservation(MiteredOffsetProvenance.ProvenanceReport prov, string label)
+        {
+            var cls = prov.CornerClasses;
+            Assert.NotNull(cls);
+            int sumCorners = 0;
+            long sumSlab = 0;
+            long sumAll = 0;
+            for (int c = 0; c < CornerClassificationReport.ClassCount; ++c) {
+                sumCorners += cls.CornerCountByClass[c];
+                sumSlab += cls.CornerSlabPiecesByClass[c];
+                sumAll += cls.AllCornerPiecesByClass[c];
+            }
+            Assert.Equal(prov.CornerPolyCount, sumCorners);
+            Assert.Equal(cls.TotalCornerSlabPieces, sumSlab);
+            Assert.Equal(cls.TotalAllCornerPieces, sumAll);
+
+            const int kOuter = (int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOuter;
+            const int kSlab = (int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOverlapSlab;
+            long expectedSlab = prov.UnsplitPiecesByKind[kSlab];
+            for (int k = 0; k < MiteredOffsetProvenance.KindCount; ++k)
+                expectedSlab += prov.PairAttributedPieces(k, kSlab);
+            Assert.Equal(expectedSlab, sumSlab);
+
+            long expectedAll = prov.UnsplitPiecesByKind[kOuter] + prov.UnsplitPiecesByKind[kSlab];
+            for (int a = 0; a < MiteredOffsetProvenance.KindCount; ++a) {
+                for (int b = a; b < MiteredOffsetProvenance.KindCount; ++b) {
+                    if (a == kOuter || b == kOuter || a == kSlab || b == kSlab)
+                        expectedAll += prov.AttributedPiecesByPair[a, b];
+                }
+            }
+            Assert.Equal(expectedAll, sumAll);
+            Assert.Contains("cornerClasses", prov.FormatSummary(label));
+        }
+
+        [Fact]
+        public void ExactVoronoiCone_ExactBigIntegerClassification_CertifiesSaddlesAndBoxCorners()
+        {
+            // 1. Smooth hyperbolic saddle z = 0.2*(x^2 - y^2) at (0,0,0): (+/-1, 0, +0.2) and (0, +/-1, -0.2).
+            //    P_v = {q : u_i . q <= 0} must be exactly {0} with a verified Farkas dual certificate.
+            var saddleVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, 0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, -0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, -0.2))
+            };
+            var saddleRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                saddleVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.Equal(3, saddleRes.Rank);
+            Assert.True(saddleRes.IsZeroOnly);
+            Assert.True(saddleRes.FarkasCertified);
+            Assert.False(saddleRes.HasStrictInterior);
+            Assert.False(saddleRes.HasPositiveSideRay);
+
+            // 2. Centrally-symmetric 3-antiparallel-pair saddle (size-6 minimal positive basis).
+            var symSaddle = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, -0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, -0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, 0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 1, 0.3)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, -0.3))
+            };
+            var symRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                symSaddle, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(symRes.IsZeroOnly);
+            Assert.True(symRes.FarkasCertified);
+
+            // 3. Convex box corner: incident edges along (-1,0,0), (0,-1,0), (0,0,-1); outward normal (+1,+1,+1).
+            //    P_v = {q_x >= 0, q_y >= 0, q_z >= 0} has strict interior and positive-side rays.
+            var boxVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisY),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisZ)
+            };
+            var boxRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                boxVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 1, 1)));
+            Assert.Equal(3, boxRes.Rank);
+            Assert.False(boxRes.IsZeroOnly);
+            Assert.True(boxRes.HasStrictInterior);
+            Assert.True(boxRes.HasPositiveSideRay);
+            Assert.Equal(3, boxRes.ExtremeRayCount);
+
+            // 4. Planar flat vertex: edges all in z=0 plane -> rank 2, subspace ray along +/-z.
+            var flatVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisY),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisY)
+            };
+            var flatRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                flatVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.Equal(2, flatRes.Rank);
+            Assert.False(flatRes.IsZeroOnly);
+            Assert.False(flatRes.HasStrictInterior);
+            Assert.True(flatRes.HasSubspaceRay);
+            Assert.True(flatRes.HasPositiveSideRay);
+
+            // 5. Farkas Case B (size-5 minimal positive basis: 3 coplanar + 2 straddling).
+            var caseB = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0.25, 0.25, 1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-0.25, 0.25, -1))
+            };
+            var resB = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                caseB, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(resB.IsZeroOnly);
+            Assert.True(resB.FarkasCertified);
+
+            // 6. Farkas Case C (size-5: 1 antiparallel pair along z + 3 vectors projecting to a 2D simplex).
+            var caseC = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, 1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, -1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.25)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 1, 0.5)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, -0.5))
+            };
+            var resC = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                caseC, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(resC.IsZeroOnly);
+            Assert.True(resC.FarkasCertified);
+
+            // 7. Boundary-only non-zero cone (rank 3, 1D ray along +z, no strict interior) and opposite-side-only cone.
+            var bndOnly = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, -1))
+            };
+            var resBndPos = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                bndOnly, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.False(resBndPos.IsZeroOnly);
+            Assert.False(resBndPos.HasStrictInterior);
+            Assert.True(resBndPos.HasPositiveSideRay);
+            var resBndOpp = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                bndOnly, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisZ));
+            Assert.False(resBndOpp.IsZeroOnly);
+            Assert.False(resBndOpp.HasPositiveSideRay);
+
+            // 8. Rank-2 cone with strict interior & in-plane sideNormal, and rank-1 antiparallel plane cone.
+            var rank2Wedge = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisY)
+            };
+            var resR2InPlane = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                rank2Wedge, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, 0)));
+            Assert.Equal(2, resR2InPlane.Rank);
+            Assert.True(resR2InPlane.HasStrictInterior);
+            Assert.True(resR2InPlane.HasPositiveSideRay);
+
+            var rank1Line = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX)
+            };
+            var resR1 = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                rank1Line, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX));
+            Assert.Equal(1, resR1.Rank);
+            Assert.False(resR1.HasStrictInterior);
+            Assert.False(resR1.HasPositiveSideRay);
+
+            Assert.Throws<ArgumentException>(() => MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(double.NaN, 0, 0)));
+        }
+
+        [Fact]
+        public void ExactRationalPoly_ArithmeticAndExactVolume_MatchesAnalyticalValues()
+        {
+            var rHalf = MiteredOffsetC1Spike.BigRat.FromDouble(0.5);
+            var rQuarter = MiteredOffsetC1Spike.BigRat.FromDouble(0.25);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(3, 4), rHalf + rQuarter);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 4), rHalf - rQuarter);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 8), rHalf * rQuarter);
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(2), rHalf / rQuarter);
+            Assert.Equal(0.75, (rHalf + rQuarter).ToDouble(), 15);
+            Assert.Throws<DivideByZeroException>(() => rHalf / MiteredOffsetC1Spike.BigRat.Zero);
+            Assert.Throws<ArgumentException>(() => MiteredOffsetC1Spike.BigRat.FromDouble(double.NaN));
+
+            // [-1, 1]^3 has exact volume 8.
+            var box = MiteredOffsetC1Spike.ExactRatPoly.CreateBox(MiteredOffsetC1Spike.BigRat.One);
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(8), box.ExactVolume());
+
+            // Clipping [-1, 1]^3 by x + y + z <= 0 cuts exact volume in half -> 4.
+            var diagN = new MiteredOffsetC1Spike.RatVec3(
+                MiteredOffsetC1Spike.BigRat.One,
+                MiteredOffsetC1Spike.BigRat.One,
+                MiteredOffsetC1Spike.BigRat.One);
+            Assert.Equal(0, box.ClassifySide(diagN, MiteredOffsetC1Spike.BigRat.Zero));
+            Assert.True(box.Clip(diagN, MiteredOffsetC1Spike.BigRat.Zero, 10));
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(4), box.ExactVolume());
+            Assert.Equal(-1, box.ClassifySide(diagN, MiteredOffsetC1Spike.BigRat.Zero));
+            Assert.True(box.HasFaceWithTag(10));
+
+            // Standard 3-simplex { x >= 0, y >= 0, z >= 0, x + y + z <= 1 } has exact volume 1/6.
+            var simp = MiteredOffsetC1Spike.ExactRatPoly.CreateBox(MiteredOffsetC1Spike.BigRat.One);
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.MinusOne, MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.Zero), MiteredOffsetC1Spike.BigRat.Zero, 1));
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.MinusOne, MiteredOffsetC1Spike.BigRat.Zero), MiteredOffsetC1Spike.BigRat.Zero, 2));
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.MinusOne), MiteredOffsetC1Spike.BigRat.Zero, 3));
+            Assert.True(simp.Clip(diagN, MiteredOffsetC1Spike.BigRat.One, 4));
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 6), simp.ExactVolume());
+        }
+
+        [Fact]
+        public void AurenhammerWalzl_WaveSheetSaddles_SatisfiesExactLatticeInvariants()
+        {
+            // Fast 4-patch dyadic saddle checks full legacy comparison + exact Aurenhammer-Walzl invariants + determinism.
+            var dyadicSaddle = new DMesh3();
+            int vc = dyadicSaddle.AppendVertex(Vector3d.Zero);
+            int p0 = dyadicSaddle.AppendVertex(new Vector3d(1.0, 0.0, 0.25));
+            int p1 = dyadicSaddle.AppendVertex(new Vector3d(0.0, 1.0, -0.25));
+            int p2 = dyadicSaddle.AppendVertex(new Vector3d(-1.0, 0.0, 0.25));
+            int p3 = dyadicSaddle.AppendVertex(new Vector3d(0.0, -1.0, -0.25));
+            dyadicSaddle.AppendTriangle(vc, p0, p1);
+            dyadicSaddle.AppendTriangle(vc, p1, p2);
+            dyadicSaddle.AppendTriangle(vc, p2, p3);
+            dyadicSaddle.AppendTriangle(vc, p3, p0);
+
+            var dyadicRows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                dyadicSaddle, targetCount: 1, includeLegacyComparison: true, skipUnusedAboveC1: true);
+            Assert.Single(dyadicRows);
+            foreach (var r in dyadicRows) {
+                Assert.True(r.InvariantsOk, $"Exact lattice invariants failed on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.RadialVisOk, $"Exact radial visibility failed on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsDBall, $"d-ball must lie inside Sigma^- on dyadic v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsAllPrismsAndWedges, $"Sigma^- missed prisms/wedges on dyadic v={r.VertexId}");
+                Assert.True(r.VolSigmaMaxMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinAboveC1.Sign >= 0);
+                Assert.True(r.SigmaMinCells <= r.SigmaMaxCells);
+                Assert.True(r.VolOldMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinMinusOld.Sign >= 0);
+            }
+
+            // Determinism check: identical call returns identical exact rational volumes.
+            var dyadicRows2 = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                dyadicSaddle, targetCount: 1, includeLegacyComparison: true, skipUnusedAboveC1: true);
+            Assert.Equal(dyadicRows.Count, dyadicRows2.Count);
+            for (int i = 0; i < dyadicRows.Count; ++i) {
+                Assert.Equal(dyadicRows[i].VertexId, dyadicRows2[i].VertexId);
+                Assert.Equal(dyadicRows[i].VolSigmaMaxMinusSigmaMin, dyadicRows2[i].VolSigmaMaxMinusSigmaMin);
+                Assert.Equal(dyadicRows[i].VolC1OutsideSigmaMin, dyadicRows2[i].VolC1OutsideSigmaMin);
+            }
+
+            // Real curved WaveSheet(4,4) saddle verification (invariants + #2424 cap containment).
+            DMesh3 ws4 = MakeOpenWaveSheet(4, 4);
+            var rows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(
+                ws4, targetCount: 1, includeLegacyComparison: false, skipUnusedAboveC1: true);
+            Assert.Single(rows);
+            foreach (var r in rows) {
+                Assert.True(r.InvariantsOk, $"Exact lattice invariants failed on v={r.VertexId} side={r.Side}");
+                Assert.True(r.RadialVisOk, $"Exact radial visibility failed on v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsDBall, $"d-ball must lie inside Sigma^- on v={r.VertexId} side={r.Side}");
+                Assert.True(r.VolSigmaMaxMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinAboveC1.Sign >= 0);
+                Assert.True(r.SigmaMinCells <= r.SigmaMaxCells);
+            }
+        }
+
+        [Fact]
+        public void BisectorCap2424_ExactWeldAudit_MatchesProductionAndBoundsDistinctMerges()
+        {
+            DMesh3 ws8 = MakeOpenWaveSheet(8, 8);
+            var audit = MiteredOffsetC1Spike.RunBisectorCapAuditOnCase(
+                "WaveSheet8x8_DS", ws8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0);
+            Assert.False(audit.IsClosed);
+            Assert.False(audit.Mesh2424Engaged);
+            Assert.Equal(0, audit.ExactDegenerateCuts);
+            Assert.Equal(62, audit.DirectSaddleCalls);
+            Assert.Equal(18, audit.DirectSaddleSucceeded);
+            Assert.True(audit.PhaseAWeldCalls > 0);
+            Assert.True(audit.PhaseATotalMerges > 0);
+            Assert.True(audit.PhaseADistinctMerges > 0);
+            Assert.True(audit.PhaseAMaxDistinctDist < 1e-12,
+                $"Expected all distinct-point welds to be sub-1e-12 ULP splits, got {audit.PhaseAMaxDistinctDist:E3}");
+        }
     }
 }

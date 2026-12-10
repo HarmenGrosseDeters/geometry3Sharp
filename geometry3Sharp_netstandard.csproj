@@ -119,6 +119,8 @@
     <InternalsVisibleTo Include="PartitionCoupledEscalationBenchmark" />
     <!-- Exact-kernel cost table benchmark (#2153 item 7) -->
     <InternalsVisibleTo Include="ExactKernelCostTable" />
+    <!-- MiteredOffset provenance and spike benchmarks (#2497) -->
+    <InternalsVisibleTo Include="MeshMiteredOffsetProvenance" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;

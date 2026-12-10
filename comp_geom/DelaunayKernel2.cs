@@ -104,6 +104,19 @@ namespace g3
             cavity = new int[64];
         }
 
+        internal DelaunayKernel2(Vector2d[] pts, int[] input, int[] vertex, int[] representative,
+            int[] v, int[] h, int triangleSlots)
+        {
+            Pts = pts; Input = input; N = pts.Length; Infinite = N;
+            Vertex = vertex;
+            Representative = representative;
+            V = v;
+            H = h;
+            TriangleSlots = triangleSlots;
+            mark = new int[Math.Max(4, triangleSlots)];
+            startAt = new int[N + 1];
+        }
+
         internal bool IsGhost(int t) => V[3 * t] == Infinite || V[3 * t + 1] == Infinite || V[3 * t + 2] == Infinite;
 
         int Orient(int a, int b, int c) => ExactPredicates.Orient2d(Pts[a], Pts[b], Pts[c]);

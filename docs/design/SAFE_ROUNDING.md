@@ -507,6 +507,9 @@ a vertex of valence 3 instead of the weld.
   Per evaluation the new count can in principle exceed the old one (by up to about 1/16 on the old-loop path: the tests
   made plus a sixteenth of the neighbours); on the measured sets it stays below it (PairTests / old count 0.11-0.60 on the
   public path, at most 0.958 without the partner lists), so there a repair that reached the budget stops later or not at all.
+  - *Lever 2 (#2478, owner 2026-12-09).* The neighbours counted are those not removed by the edit and not taken by the star
+    filter; the old side of an evaluation counts none. The persistent hub index lists these and few more, so the count is at most
+    the former one at every evaluation; the near path (fallback) counts the taken ones too, which bounds its time.
   - *Consequence.* A filter that makes fewer exact tests (O2, O3a, O3c, and any later one) lowers the count, so on an input
     that reaches the budget it can move the stop, only to a later evaluation or none. The filters are test-only switches
     (`[ThreadStatic]`); the public path is one deterministic function of the input.
