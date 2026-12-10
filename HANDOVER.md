@@ -230,6 +230,25 @@ Items below were not in this file or the briefing. Dates are Berlin. Details liv
 - The week plan once lived only in a PR that was later closed (#2207) and was lost at an earlier handover. Keep plans in the repo (`docs/plans/`) and queue tables in this file.
 - Merge scripts check only "no conflict with master", not "tested together with the latest master": in the same area merge the second PR only after a `full-ci` on a base that includes the first (already above).
 
+## Task list recovered from the old coordinator's transcript (2026-12-10 evening)
+
+Open or unclear items that are in none of the week plan, OPEN_TOPICS, ROADMAP or this file. Source = date and the old coordinator's or owner's words. "Owner" means the owner decides first. Everything not listed here was found already recorded or done.
+
+| # | Task | Status | Source | Suggested owner |
+|---|---|---|---|---|
+| 1 | Re-check the net48 PR job (kept on PRs at the CI audit; drop its changed-area tests only if it caught nothing) | open, due about 2026-12-21 | 12-07 23:13: "I'll look at it again in two weeks (about 21 Dec)" | coordinator; owner decides (CI legs) |
+| 2 | Weekly coverage run: the audit found the job red on all 11 scheduled runs; #2397 made it a report. Check that it now runs and does not fail; replace the old routine trig_01HhVVDBcUwiwGziiCRDpVk5 (still bound to the old session) | open | 12-07 23:11 "6b ... repair, or turn into a non-failing report"; HANDOVER 2026-12-10 06:52 | coordinator; owner applies the routine card |
+| 3 | Fresh comparison with Manifold and CGAL: the old coordinator started run 48163829861 on 2026-12-08 21:19 (master 1713c660) and promised the table next to the 2026-11-18/19 numbers. The result never reached the owner, and the 2026-12-10 entry says the #2414 workflow was not identified | unclear | 12-08 21:19: "I'll bring you the comparison ... when it's done" | coordinator (read run 48163829861 first, then report) |
+| 4 | Brief for a cross-model brainstorm on the repair time, written from the stage profile of what stays above 20 s, plus the next repair levers. The #2427 re-measurement is in (2026-12-10 17:40) | open | 12-09 21:07: "after the re-measurement ... I write the brief" | coordinator, GX on a different family than the author |
+| 5 | Short cross-model brainstorm on whether the serial CDT targets (0.5 s and 1 s at 1M points) are reachable without changing the output at all, before anyone starts a new serial route; option C is the parallel lever only | open, after option C is wired in | 12-09 18:15: "after that, a short cross-model brainstorm on whether the serial targets ... can be reached" | coordinator / GX |
+| 6 | Gemini planning session: detailed next tasks for all lanes from the whole roadmap. The brief was written (12-08 17:33) but no start is recorded | unclear | 12-08 17:32 owner: "eine Gemini Session beauftragen für alle Lanes detaillierte weitere Aufgaben ..."; reply "ja, so machen" | owner (still wanted? the week plan of 12-08 22:29 may have replaced it) |
+| 7 | FastWindingNumber depth study, no code; owner decision only if it would change output | unclear | 12-07 23:23 "Not now: needs its own study"; 12-08 05:51 relay to G8 | G8 after #2409 work |
+| 8 | `StackFilterAndSideMemo_SameResult_LessWork` took 5.27 s on a review machine (limit 5 s): check its time in the CI trx before filing anything | open | 12-09 06:13: "I'll check its time there before filing anything" | coordinator (trx of a full CI run) |
+| 9 | #2359 step 2 (stop the exact path early when rounding stalls): left out, the default stays off; the measurement stays in #2359 | parked | 12-07 21:37: "step 2 ... not now" | owner, only on request |
+| 10 | The 479 `Slow`-tagged rows under 1 s: not worth removing now (`isolated` runs on master only since #2397) | parked | 12-08 05:45: "Not now" | G7, with #1928 |
+| 11 | G3B (second upstream-sweep lane for R31 and R40) | dropped, no owner answer | 12-08 17:43: "Tell me and I'll write the G3B brief" | owner |
+| 12 | Owner's hardware question (RAM, second SSD, CPU swap) | undecided | 12-07 22:01 and 22:03 | owner |
+
 ## Lessons (retro 2026-12-09)
 
 - Check section 0 of the week plan before every assignment. Count the active building lanes (budget 3-4).
