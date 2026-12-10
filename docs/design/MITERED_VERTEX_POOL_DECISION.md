@@ -42,6 +42,8 @@ Both defects sit at a mixed or saddle input vertex (`1017179`: `v=156`, 3 convex
 
 - Neither crude rule is usable as it stands. The grid snap at 1e-16 fails 34 of 503 `MeshMiteredOffset` tests (baseline 503 of 503, 56 s): pinned hashes and counters change, and about a dozen real failures appear (vertex distance below `0.9*d`, `FoldedPolytope_Outward`, small-`d`). A plane-fit projection (cluster near-equal triangle planes, project vertices onto one canonical plane each) closes both seeds at clustering tolerances 1e-9 to 1e-7, but fails 369 tests and runs 8 min; it ignores singleton planes and clipped faces.
 
+- Third spike, as a post-pass, not an emitter change: plane-fit only around the vertices that use the clipped corner, and only for vertices whose triangles all sit in clustered planes, moves of at most 1e-10 of the diagonal. Both seeds close (clustering 1e-9 to 1e-7), but 251 of 503 tests fail (`RoundingNotClean`, distance below `0.9*d`, `Similarity.All` mismatches). A post-pass moves one copy of a vertex and breaks the bit-exact wall cancellation that `CancelExactOppositeTriangles` relies on. The rule has to be applied while emitting, with the twin faces reading the same vertices.
+
 - Reading: the cause is coplanar outer faces with different vertex sets. A vertex pool removes it only where the pool also fixes the triangulation of those faces (one vertex set and triangulation per shifted plane). A pool of points alone does not. Rounding an exactly evaluated vertex to `double` (option 2) does not restore exact coplanarity either.
 
 ## 4. Options
@@ -74,7 +76,7 @@ Long-term ranking: 1 and 2 remove the cause, 3 removes it only on the covered co
 
 Option 1, but as a rule about faces, not only points: for each shifted offset plane, the wedge and corner outer faces get one canonical vertex set and one triangulation (shared walls by vertex id, as §8.4 already says for caps and walls), delivered as Step 2 of §8.8.9. A pool of points alone is shown not to close the seeds. Long-term reasons: it removes the cause for the whole R2 class and merges the builders. Option 2 is not preferred: exact evaluation does not give exact coplanarity after rounding. Option 4 is a short-term argument and loosens a bound; option 3 has no evidence that it reaches these vertices.
 
-Next spike (scratch, no PR, about one day): re-emit the outer faces of one input face plane from one vertex set and one triangulation at the two failing vertices only, and run both seeds plus the 503 `MeshMiteredOffset` tests. If both seeds close with no other change, build option 1 on that rule. If they do not, the diagnosis is incomplete.
+Next step (an emitter change, so not a scratch hook): emit the outer faces of one input face plane from one vertex set and one triangulation inside `emit_edge_wedge` and `emit_vertex_corner_clipped` at mixed vertices only, then run both seeds plus the 503 `MeshMiteredOffset` tests. If both seeds close with no other change, build option 1 on that rule. If they do not, the diagnosis is incomplete.
 
 The nightly stays red on `1017179` and `1017371` until then (no gate or allow-list change, as decided on 2026-12-10).
 
