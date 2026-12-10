@@ -3354,53 +3354,65 @@ namespace gs
         }
 
         /// <summary> max-heap of gates (facet i of inside cell c, with the cell's stamp), by facet radius </summary>
-        class GateQueue
+        internal sealed class GateQueue
         {
-            double[] key = new double[256];
-            int[] cell = new int[256], facet = new int[256], stamp = new int[256];
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            internal struct GateEntry
+            {
+                public double Key;
+                public uint CellFacet;
+                public int Stamp;
+                public GateEntry(double key, uint cellFacet, int stamp) { Key = key; CellFacet = cellFacet; Stamp = stamp; }
+            }
+
+            GateEntry[] heap = new GateEntry[256];
             int count = 0;
             public int Count { get { return count; } }
             public void Clear() { count = 0; }
 
             public void Push(double k, int c, int f, int s)
             {
-                if (count == key.Length) {
-                    int n = 2 * count;
-                    Array.Resize(ref key, n); Array.Resize(ref cell, n); Array.Resize(ref facet, n); Array.Resize(ref stamp, n);
+                if ((uint)c >= (1u << 30)) throw new ArgumentOutOfRangeException(nameof(c));
+                if ((uint)f >= 4u) throw new ArgumentOutOfRangeException(nameof(f));
+                GateEntry[] h = heap;
+                if (count == h.Length) {
+                    Array.Resize(ref heap, 2 * count);
+                    h = heap;
                 }
                 int i = count++;
                 while (i > 0) {
-                    int p = (i - 1) / 2;
-                    if (key[p] >= k) break;
-                    move(p, i);
+                    int p = (i - 1) >> 1;
+                    if (h[p].Key >= k) break;
+                    h[i] = h[p];
                     i = p;
                 }
-                key[i] = k; cell[i] = c; facet[i] = f; stamp[i] = s;
+                h[i] = new GateEntry(k, ((uint)c << 2) | (uint)f, s);
             }
 
             public void Pop(out double k0, out int c, out int f, out int s)
             {
-                k0 = key[0]; c = cell[0]; f = facet[0]; s = stamp[0];
-                count--;
-                if (count == 0) return;
-                double k = key[count];
-                int lc = cell[count], lf = facet[count], ls = stamp[count];
+                GateEntry[] h = heap;
+                GateEntry top = h[0];
+                k0 = top.Key;
+                uint cf = top.CellFacet;
+                c = (int)(cf >> 2);
+                f = (int)(cf & 3u);
+                s = top.Stamp;
+                int n = --count;
+                if (n == 0) return;
+                GateEntry last = h[n];
+                double k = last.Key;
                 int i = 0;
                 while (true) {
-                    int l = 2 * i + 1;
-                    if (l >= count) break;
+                    int l = (i << 1) + 1;
+                    if (l >= n) break;
                     int r = l + 1;
-                    int m = (r < count && key[r] > key[l]) ? r : l;
-                    if (key[m] <= k) break;
-                    move(m, i);
+                    int m = (r < n && h[r].Key > h[l].Key) ? r : l;
+                    if (h[m].Key <= k) break;
+                    h[i] = h[m];
                     i = m;
                 }
-                key[i] = k; cell[i] = lc; facet[i] = lf; stamp[i] = ls;
-            }
-
-            void move(int from, int to)
-            {
-                key[to] = key[from]; cell[to] = cell[from]; facet[to] = facet[from]; stamp[to] = stamp[from];
+                h[i] = last;
             }
         }
     }
