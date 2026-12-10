@@ -563,7 +563,7 @@ namespace gs
             unchecked {
                 long h = 1469598103934665603L;
                 foreach (int t in m.TriangleIndices()) {
-                    Vector3d a, b, c; m.GetTriVertices(t, ref a, ref b, ref c);
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; m.GetTriVertices(t, ref a, ref b, ref c);
                     h = (h ^ BitConverter.DoubleToInt64Bits(a.x + 3 * a.y + 7 * a.z)) * 1099511628211L;
                     h = (h ^ BitConverter.DoubleToInt64Bits(b.x + 3 * b.y + 7 * b.z)) * 1099511628211L;
                     h = (h ^ BitConverter.DoubleToInt64Bits(c.x + 3 * c.y + 7 * c.z)) * 1099511628211L;
