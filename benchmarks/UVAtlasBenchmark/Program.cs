@@ -54,11 +54,7 @@ static class Program
             r["components"] = gen.ComponentCount;
             r["cone_components"] = gen.ConeComponents;
             r["cones"] = gen.ConeCount;
-            // cone attempts (also the discarded ones): the trace is [cones, max |log scale factor|] per solve of the cone placement
-            r["cone_attempts"] = gen.ConeAttempts.ConvertAll(a => new Dictionary<string, object> {
-                ["triangles"] = a.Triangles, ["cones"] = a.Cones, ["accepted"] = a.Accepted, ["injective"] = a.Injective,
-                ["within_limits"] = a.WithinLimits, ["ms"] = a.Milliseconds,
-                ["trace"] = a.Trace == null ? new List<double[]>() : a.Trace.ConvertAll(kv => new[] { (double)kv.Key, kv.Value }) });
+            AddConeAttempts(r, gen);
             r["charts"] = gen.ChartCount;
             r["charts_over_limit"] = gen.ChartsOverLimit;
             var byMethod = new Dictionary<string, int>();
@@ -142,6 +138,15 @@ static class Program
     /// atlas mesh out.obj: UVAtlasGenerator (Method = Auto, defaults) on the mesh, the atlas as OBJ in the layout of
     /// UvEvaluation (face i = input triangle i), one JSON line with the status and the time of Compute.
     /// </summary>
+    // cone attempts (also the discarded ones): the trace is [cones, max |log scale factor|] per solve of the cone placement
+    static void AddConeAttempts(Dictionary<string, object> r, UVAtlasGenerator gen)
+    {
+        r["cone_attempts"] = gen.ConeAttempts.ConvertAll(a => new Dictionary<string, object> {
+            ["triangles"] = a.Triangles, ["cones"] = a.Cones, ["accepted"] = a.Accepted, ["injective"] = a.Injective,
+            ["within_limits"] = a.WithinLimits, ["ms"] = a.Milliseconds,
+            ["trace"] = a.Trace == null ? new List<double[]>() : a.Trace.ConvertAll(kv => new[] { (double)kv.Key, kv.Value }) });
+    }
+
     static int Atlas(string[] args)
     {
         var r = new Dictionary<string, object>();
@@ -160,6 +165,7 @@ static class Program
             r["status"] = gen.Status.ToString();
             if (gen.Status != UVAtlasStatus.Success)
                 r["error"] = gen.Error;
+            AddConeAttempts(r, gen);
             if (gen.AtlasMesh != null && gen.UV != null && gen.AtlasToInputTriangle != null) {
                 UvEvaluation.WriteAtlas(args[2], UvEvaluation.FromUVAtlas(mesh, gen));
                 r["written"] = gen.AtlasToInputTriangle.Length;
