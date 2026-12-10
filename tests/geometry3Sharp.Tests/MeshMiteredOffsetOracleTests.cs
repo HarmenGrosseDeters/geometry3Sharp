@@ -624,12 +624,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CornerClassification_ExactSnapshotMatchAndExactPieceConservation()
         {
-            // 1. Box_Out: 100% Tier 1 (8/8 corners, 0 mismatches, exact piece conservation).
+            // MiteredOffsetCornerClassifier replays legacy emit_vertex_corner_clipped triangles 1-to-1 against snap.CornerTriCounts.
+            // 1. Box_Out (legacy baseline): 100% Tier 1 (8/8 corners, 0 mismatches, exact piece conservation).
             var boxOp = new MeshMiteredOffset {
                 Mesh = MakeBox(1.2, 0.9, 1.5),
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.1,
-                MiterLimit = 4.0
+                MiterLimit = 4.0,
+                ConvexC1CornersEnabled = false
             };
             var boxProv = MiteredOffsetProvenance.ComputeWithProvenance(boxOp, out bool boxOk);
             Assert.True(boxOk && boxProv.Captured && boxProv.CornerClasses != null);
@@ -650,7 +652,8 @@ namespace geometry3Sharp.Tests
                 Mesh = cyl,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.1,
-                MiterLimit = 1.1
+                MiterLimit = 1.1,
+                ConvexC1CornersEnabled = false
             };
             var cylProv = MiteredOffsetProvenance.ComputeWithProvenance(cylOp, out bool cylOk);
             Assert.True(cylOk && cylProv.Captured && cylProv.CornerClasses != null);
@@ -661,12 +664,13 @@ namespace geometry3Sharp.Tests
             Assert.True(cylProv.CornerClasses.Tier1BlockedByBevelCut > 0);
             AssertCornerClassConservation(cylProv, "Cyl16_Out_ML1.1");
 
-            // 3. WaveSheet4x4_DS: exercises mixed/saddle/rim classes and saddle s_e feasibility stats.
+            // 3. WaveSheet4x4_DS (legacy baseline): exercises mixed/saddle/rim classes and saddle s_e feasibility stats.
             var waveOp = new MeshMiteredOffset {
                 Mesh = MakeOpenWaveSheet(4, 4),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = 0.05,
-                MiterLimit = 4.0
+                MiterLimit = 4.0,
+                ConvexC1CornersEnabled = false
             };
             var waveProv = MiteredOffsetProvenance.ComputeWithProvenance(waveOp, out bool waveOk);
             Assert.True(waveOk && waveProv.Captured && waveProv.CornerClasses != null);
@@ -678,6 +682,19 @@ namespace geometry3Sharp.Tests
             Assert.True(wCls.SaddleConvexEdgesTotal > 0);
             Assert.Equal(wCls.SaddleConvexEdgesTotal, wCls.SaddleConvexEdgesFeasible);
             AssertCornerClassConservation(waveProv, "WaveSheet4x4_DS");
+
+            // 4. Default C1 Box_Out: eliminates all Tier-1 corner overlap slabs while conserving all pieces across the 8 Tier-1 corners.
+            var boxC1Op = new MeshMiteredOffset {
+                Mesh = MakeBox(1.2, 0.9, 1.5),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 4.0
+            };
+            var boxC1Prov = MiteredOffsetProvenance.ComputeWithProvenance(boxC1Op, out bool boxC1Ok);
+            Assert.True(boxC1Ok && boxC1Prov.Captured && boxC1Prov.CornerClasses != null);
+            Assert.Equal(0, boxC1Prov.CornerOverlapSlabTris);
+            Assert.Equal(8, boxC1Prov.CornerClasses.CornerCountByClass[(int)OffsetCornerClass.Tier1]);
+            AssertCornerClassConservation(boxC1Prov, "Box_Out_C1");
         }
 
         static void AssertCornerClassConservation(MiteredOffsetProvenance.ProvenanceReport prov, string label)
