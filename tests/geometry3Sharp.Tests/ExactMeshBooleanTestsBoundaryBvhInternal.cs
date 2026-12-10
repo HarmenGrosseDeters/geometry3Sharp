@@ -59,8 +59,9 @@ namespace geometry3Sharp.Tests
             // Case 1: 120-segment hollow planar ring
             // Case 2: 64 exponentially spaced segments along X (forces spatial depth cap -> exact halving fallback)
             // Case 3: 40 coincident-centroid starburst segments (bestSpan == 0 -> exact halving fallback)
-            for (int mode = 0; mode < 3; ++mode) {
-                int ns = mode == 0 ? 120 : (mode == 1 ? 64 : 40);
+            // Case 4: 40 small segments near x=0 + 24 exponentially spaced segments (left-spine depth 28 -> sp=29)
+            for (int mode = 0; mode < 4; ++mode) {
+                int ns = mode == 0 ? 120 : (mode == 1 || mode == 3 ? 64 : 40);
                 var segs = new Vector3d[2 * ns];
                 if (mode == 0) {
                     for (int i = 0; i < ns; ++i) {
@@ -69,14 +70,14 @@ namespace geometry3Sharp.Tests
                         segs[2 * i + 1] = new Vector3d(Math.Round(1e6 * Math.Cos(a1)), Math.Round(1e6 * Math.Sin(a1)), 0);
                     }
                 } else if (mode == 1) {
-                    // Exponentially spaced powers of 2 along X: spatial midpoint splits peel 1 segment per level
-                    // until BoundaryBvhMaxSpatialDepth (24), after which exact halving bounds the total depth.
+                    // Exponentially spaced powers of 2 along X: spatial midpoint splits peel small groups per level
+                    // until BoundaryBvhMaxSpatialDepth (24), after which exact halving reaches depth 28.
                     for (int i = 0; i < ns; ++i) {
                         double x = Math.Pow(2, i);
                         segs[2 * i] = new Vector3d(x, 0, 0);
                         segs[2 * i + 1] = new Vector3d(x + 1, 1, 0);
                     }
-                } else {
+                } else if (mode == 2) {
                     // Starburst: all segment midpoints are (0, 0, 0), different orientations & lengths
                     for (int i = 0; i < ns; ++i) {
                         double r = 100.0 + i * 50.0;
@@ -84,6 +85,20 @@ namespace geometry3Sharp.Tests
                         Vector3d d = new Vector3d(Math.Round(r * Math.Cos(ang)), Math.Round(r * Math.Sin(ang)), i);
                         segs[2 * i] = -d;
                         segs[2 * i + 1] = d;
+                    }
+                } else {
+                    // 40 clustered segments in [0, 1] + 24 exponential segments x = 4^1..4^24: peels 1 per spatial
+                    // level to L^24 (40 segs), then halves 40 -> 20 -> 10 -> 5 -> (2, 3), putting the deepest leaf on L^28.
+                    for (int i = 0; i < 40; ++i) {
+                        double x = i * (1.0 / 64.0);
+                        segs[2 * i] = new Vector3d(x, 0, 0);
+                        segs[2 * i + 1] = new Vector3d(x, 1, 0);
+                    }
+                    for (int j = 0; j < 24; ++j) {
+                        double x = Math.Pow(4, j + 1);
+                        int idx = 40 + j;
+                        segs[2 * idx] = new Vector3d(x, 0, 0);
+                        segs[2 * idx + 1] = new Vector3d(x, 1, 0);
                     }
                 }
 
@@ -100,12 +115,28 @@ namespace geometry3Sharp.Tests
                 }
 
                 // Verify depth stays strictly below stack capacity 64 (and <= 53);
-                // for 64 powers of 2, spatial splits peel 1 segment for 24 levels (leaving 40) and exact halving
-                // takes 4 more levels (40 -> 20 -> 10 -> 5 -> 3 <= 4), giving exact depth 28 (kills off-by-one on cap).
+                // both mode 1 and mode 3 reach exact depth 28 (killing off-by-one on cap and stack size < 29).
                 int depth = MeasureDepth(bb, 0);
                 Assert.True(depth <= 53, $"mode={mode}: depth {depth} exceeds bound 53");
-                if (mode == 1)
+                if (mode == 1 || mode == 3) {
                     Assert.Equal(28, depth);
+                    if (mode == 1) {
+                        // Walk mode 1 to both its left-spine leaf (x=1, depth 27) and its deepest leaf (x=4096, depth 28),
+                        // plus a pruned finite bound descending upper spatial levels.
+                        double gSmall = ExactMeshBoolean.gradient_bound(new[] { 1.0, 0.0, 0.0, 2.0, 1.0, 0.0 }, 0, bb);
+                        Assert.True(double.IsPositiveInfinity(gSmall), $"expected +inf at x=1 leaf, got {gSmall}");
+                        double gDeepest = ExactMeshBoolean.gradient_bound(new[] { 4096.0, 0.0, 0.0, 4097.0, 1.0, 0.0 }, 0, bb);
+                        Assert.True(double.IsPositiveInfinity(gDeepest), $"expected +inf at depth-28 leaf, got {gDeepest}");
+                        double gMid = ExactMeshBoolean.gradient_bound(new[] { 1.0, 1e17, 0.0, 2.0, 1e17 + 1.0, 0.0 }, 0, bb);
+                        Assert.True(gMid > 0 && !double.IsInfinity(gMid) && !double.IsNaN(gMid), $"expected finite positive bound, got {gMid}");
+                    } else {
+                        // Left spine L^28 reaches depth 28 with 28 right siblings pushed -> sp peaks at 29 (kills stack < 29).
+                        double gLeftSpine = ExactMeshBoolean.gradient_bound(new[] { 0.0, 0.0, 0.0, 0.0, 1.0, 0.0 }, 0, bb);
+                        Assert.True(double.IsPositiveInfinity(gLeftSpine), $"expected +inf at L^28 leaf, got {gLeftSpine}");
+                        double gFarSmall = ExactMeshBoolean.gradient_bound(new[] { 0.0, 1e13, 0.0, 0.0, 1e13 + 1.0, 0.0 }, 0, bb);
+                        Assert.True(gFarSmall > 0 && !double.IsInfinity(gFarSmall) && !double.IsNaN(gFarSmall), $"expected finite positive bound, got {gFarSmall}");
+                    }
+                }
 
                 // Verify every node's box containment, count, diag, and length rounding bound
                 int totalLeafSegs = 0;
