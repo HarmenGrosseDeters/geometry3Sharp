@@ -106,21 +106,199 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hash, AlphaWrapManifoldStepTests.Hash(w.Result));
         }
 
-        // the round marks are an int counter that restarts at 1 after int.MaxValue (the arrays are cleared): a wrap in the first
-        // round gives the wrap of the unwrapped counter, bit for bit
+        // the round bitsets are cleared by dirty word lists after every round and in the finally block on cancellation or
+        // mid-round abort, so reusing an instance afterwards gives the exact result of a fresh wrap
         [Fact]
-        public void Rounds_MarkCounterWrapAround_ChangesNothing()
+        public void Rounds_BitsetsClearedBetweenRounds_AndAfterCancel()
         {
-            var plain = new MeshAlphaWrap(Input()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 2 };
-            Assert.True(plain.Compute(), plain.Error);
-            var wrapped = new MeshAlphaWrap(Input()) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 2 };
-            var field = typeof(MeshAlphaWrap).GetField("roundMarkValue", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            Assert.NotNull(field);
-            field.SetValue(wrapped, int.MaxValue - 1);
-            Assert.True(wrapped.Compute(), wrapped.Error);
-            Assert.True(plain.Counts["rounds"] > 1);
-            Assert.True((int)field.GetValue(wrapped) < int.MaxValue / 2, "the counter restarted");
-            Assert.Equal(Fingerprint(plain), Fingerprint(wrapped));
+            DMesh3 input = Input();
+            var fresh = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 4 };
+            Assert.True(fresh.Compute(), fresh.Error);
+            string expected = Fingerprint(fresh);
+
+            int cancelChecks = 0;
+            var cancelled = new MeshAlphaWrap(input) {
+                RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 4,
+                CancelF = () => ++cancelChecks > 3
+            };
+            Assert.False(cancelled.Compute());
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, cancelled.Status);
+
+            var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            Action<MeshAlphaWrap> assertCleared = w => {
+                foreach (string listName in new[] { "dirtyMarkWords", "dirtyOutsideWords", "dirtyInnerWords" }) {
+                    var dirty = (List<int>)typeof(MeshAlphaWrap).GetField(listName, bf).GetValue(w);
+                    Assert.Empty(dirty);
+                }
+                foreach (string bitsName in new[] { "roundMarkBits", "roundOutsideBits", "roundInnerBits" }) {
+                    var bits = (ulong[])typeof(MeshAlphaWrap).GetField(bitsName, bf).GetValue(w);
+                    Assert.All(bits, word => Assert.Equal(0UL, word));
+                }
+            };
+            assertCleared(cancelled);
+
+            // Force a mid-round exception during Phase 3 selection at a point where dirtyMarkWords is non-empty,
+            // proving the try/finally bitset cleanup runs before instance reuse.
+            var dirtyMarkField = typeof(MeshAlphaWrap).GetField("dirtyMarkWords", bf);
+            bool abortedMidRound = false;
+            cancelled.CancelF = null;
+            cancelled.RejectInsertF = _ => {
+                if (((List<int>)dirtyMarkField.GetValue(cancelled)).Count > 0) {
+                    abortedMidRound = true;
+                    throw new InvalidOperationException("mid-round abort");
+                }
+                return false;
+            };
+            Assert.Throws<InvalidOperationException>(() => cancelled.Compute());
+            Assert.True(abortedMidRound);
+            assertCleared(cancelled);
+
+            cancelled.RejectInsertF = null;
+            Assert.True(cancelled.Compute(), cancelled.Error);
+            Assert.Equal(expected, Fingerprint(cancelled));
+        }
+
+        static void AssertVecBitsEqual(Vector3d expected, Vector3d actual)
+        {
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(actual.x));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(actual.y));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(actual.z));
+        }
+
+        // direct parallel publication of circumcenter / touch caches leaves zero negative (in-progress) stamps,
+        // matches the serial reference and recomputed touch state bit for bit across all thread counts,
+        // and skips packed touch caching safely once CellStamp exceeds int.MaxValue >> 1
+        [Fact]
+        public void Rounds_ParallelCachePublication_NoStaleOrNegativeStamps_BitIdentical()
+        {
+            DMesh3 input = Input();
+            var serial = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = 1 };
+            Assert.True(serial.Compute(), serial.Error);
+            string expected = Fingerprint(serial);
+
+            var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var centerStampField = typeof(MeshAlphaWrap).GetField("centerStamp", bf);
+            var centerCacheField = typeof(MeshAlphaWrap).GetField("centerCache", bf);
+            var touchStampField = typeof(MeshAlphaWrap).GetField("touchStamp", bf);
+            var touchesInputMi = typeof(MeshAlphaWrap).GetMethod("touches_input", bf);
+            var cellTouchesMi = typeof(MeshAlphaWrap).GetMethod("cell_touches_input", bf);
+            Assert.NotNull(touchesInputMi);
+            Assert.NotNull(cellTouchesMi);
+
+            MeshAlphaWrap lastWrap = null;
+            foreach (int threads in new[] { 2, 4, 8 }) {
+                var w = new MeshAlphaWrap(input) { RelativeAlpha = RelAlpha, RelativeOffset = RelOffset, MaxThreads = threads };
+                Assert.True(w.Compute(), w.Error);
+                Assert.Equal(expected, Fingerprint(w));
+
+                int[] cStamp = (int[])centerStampField.GetValue(w);
+                Vector3d[] cCache = (Vector3d[])centerCacheField.GetValue(w);
+                int[] tStamp = (int[])touchStampField.GetValue(w);
+                int checkedTouch = 0;
+                for (int c = 0; c < w.Triangulation.MaxCellID; ++c) {
+                    Assert.True(cStamp[c] >= 0, $"cell {c} left with negative claim stamp {cStamp[c]}");
+                    if (w.Triangulation.IsCell(c) && cStamp[c] == w.Triangulation.CellStamp(c))
+                        AssertVecBitsEqual(w.Triangulation.Circumcenter(c), cCache[c]);
+                    Assert.True(tStamp[c] >= 0, $"cell {c} left with negative touchStamp {tStamp[c]}");
+                    if (w.Triangulation.IsCell(c) && (tStamp[c] >> 1) == w.Triangulation.CellStamp(c) && checkedTouch < 50) {
+                        bool expectedTouch = (bool)touchesInputMi.Invoke(w, new object[] { c, null });
+                        Assert.Equal(expectedTouch, (tStamp[c] & 1) != 0);
+                        checkedTouch++;
+                    }
+                }
+                Assert.True(checkedTouch > 0, "expected cached touchStamp entries to verify");
+                lastWrap = w;
+            }
+
+            // High-stamp guard: when CellStamp > int.MaxValue >> 1, cell_touches_input must not overflow-pack into touchStamp.
+            int sampleCell = lastWrap.Triangulation.CellIndices().First();
+            int[] dtStamps = (int[])typeof(Delaunay3).GetField("stamp", bf).GetValue(lastWrap.Triangulation);
+            int[] wrapTouchStamp = (int[])touchStampField.GetValue(lastWrap);
+            int savedDtStamp = dtStamps[sampleCell];
+            try {
+                dtStamps[sampleCell] = (int.MaxValue >> 1) + 1;
+                wrapTouchStamp[sampleCell] = 0;
+                bool expectedTouch = (bool)touchesInputMi.Invoke(lastWrap, new object[] { sampleCell, null });
+                bool actualTouch = (bool)cellTouchesMi.Invoke(lastWrap, new object[] { sampleCell, null });
+                Assert.Equal(expectedTouch, actualTouch);
+                Assert.Equal(0, wrapTouchStamp[sampleCell]);
+            } finally {
+                dtStamps[sampleCell] = savedDtStamp;
+            }
+        }
+
+        // single-pass facet_empty_ball(c, i, out from, out to) matches dual_edge + EmptyBallRadius bit for bit
+        // across ordinary facets, rescaled extreme-scale facets, and degenerate (NaN) facets
+        [Fact]
+        public void Rounds_FacetEmptyBall_SinglePassDualEdge_MatchesReference()
+        {
+            var bf = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var dualEdgeMi = typeof(MeshAlphaWrap).GetMethod("dual_edge", bf);
+            System.Reflection.MethodInfo singlePassMi = null;
+            foreach (System.Reflection.MethodInfo m in typeof(MeshAlphaWrap).GetMethods(bf)) {
+                if (m.Name == "facet_empty_ball" && m.GetParameters().Length == 4) {
+                    singlePassMi = m;
+                    break;
+                }
+            }
+            Assert.NotNull(dualEdgeMi);
+            Assert.NotNull(singlePassMi);
+
+            Action<DMesh3, double, int> checkMesh = (src, scale, maxFacets) => {
+                DMesh3 scaled = new DMesh3(src);
+                if (scale != 1.0) {
+                    foreach (int vid in scaled.VertexIndices())
+                        scaled.SetVertex(vid, scaled.GetVertex(vid) * scale);
+                }
+                var w = new MeshAlphaWrap(scaled) { RelativeAlpha = 20, RelativeOffset = 200 };
+                Assert.True(w.Compute(), w.Error);
+                Delaunay3 dt = w.Triangulation;
+                int checkedFacets = 0;
+                foreach (int c in dt.CellIndices()) {
+                    for (int i = 0; i < 4; ++i) {
+                        object[] deArgs = { c, i, Vector3d.Zero, Vector3d.Zero };
+                        dualEdgeMi.Invoke(w, deArgs);
+                        var refFrom = (Vector3d)deArgs[2];
+                        var refTo = (Vector3d)deArgs[3];
+                        Index3i f = dt.FacetVertices(c, i);
+                        double refR = MeshAlphaWrap.EmptyBallRadius(dt.GetVertex(f.a), dt.GetVertex(f.b), dt.GetVertex(f.c), refFrom, refTo);
+
+                        object[] spArgs = { c, i, Vector3d.Zero, Vector3d.Zero };
+                        double gotR = (double)singlePassMi.Invoke(w, spArgs);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(refR), BitConverter.DoubleToInt64Bits(gotR));
+                        AssertVecBitsEqual(refFrom, (Vector3d)spArgs[2]);
+                        AssertVecBitsEqual(refTo, (Vector3d)spArgs[3]);
+                        checkedFacets++;
+                        if (checkedFacets >= maxFacets) break;
+                    }
+                    if (checkedFacets >= maxFacets) break;
+                }
+                Assert.True(checkedFacets > 0);
+            };
+
+            DMesh3 soup = AlphaWrapTests.RandomSoup(17);
+            checkMesh(soup, 1.0, 200);
+            checkMesh(soup, ExactPoint3.ScaleB(1.0, -120), 60);
+            checkMesh(soup, ExactPoint3.ScaleB(1.0, 120), 60);
+
+            // Collinear/degenerate facet (FacetCircumcenter returns false -> NaN) matches dual_edge + EmptyBallRadius bit for bit
+            var wDeg = new MeshAlphaWrap(soup) { RelativeAlpha = 20, RelativeOffset = 200 };
+            Assert.True(wDeg.Compute(), wDeg.Error);
+            int degCell = wDeg.Triangulation.CellIndices().First();
+            Index3i degFacet = wDeg.Triangulation.FacetVertices(degCell, 0);
+            var dtVerts = (List<Vector3d>)typeof(Delaunay3).GetField("vertices", bf).GetValue(wDeg.Triangulation);
+            dtVerts[degFacet.c] = 0.5 * (dtVerts[degFacet.a] + dtVerts[degFacet.b]);
+            object[] degDeArgs = { degCell, 0, Vector3d.Zero, Vector3d.Zero };
+            dualEdgeMi.Invoke(wDeg, degDeArgs);
+            double refDegR = MeshAlphaWrap.EmptyBallRadius(dtVerts[degFacet.a], dtVerts[degFacet.b], dtVerts[degFacet.c],
+                (Vector3d)degDeArgs[2], (Vector3d)degDeArgs[3]);
+            Assert.True(double.IsNaN(refDegR));
+            object[] degSpArgs = { degCell, 0, Vector3d.Zero, Vector3d.Zero };
+            double gotDegR = (double)singlePassMi.Invoke(wDeg, degSpArgs);
+            Assert.True(double.IsNaN(gotDegR));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(refDegR), BitConverter.DoubleToInt64Bits(gotDegR));
+            AssertVecBitsEqual((Vector3d)degDeArgs[2], (Vector3d)degSpArgs[2]);
+            AssertVecBitsEqual((Vector3d)degDeArgs[3], (Vector3d)degSpArgs[3]);
         }
 
         // Compute twice on one instance: the same result

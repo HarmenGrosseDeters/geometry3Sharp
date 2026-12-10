@@ -69,14 +69,14 @@ WRAP_SOURCE = 'mesh_ops/MeshAlphaWrap.cs'
 DT_SOURCE = 'comp_geom/Delaunay3.cs'
 
 WRAP_ANCHORS = [
-    ('bool round_marked(int c)', 'void round_for(',
-     '6592a9d5d3054eb4a199e2d2428e615e3a2c7e06ef31e6fc28d8790a5352b0fb'),
-    ('if (++roundMarkValue == int.MaxValue)', 'int window = Math.Max(1, Math.Min(RoundWindow,',
-     '1d5486946c96fd68d2686fd3d77a10ad3b30a82529707346618eb9820aa62d18'),
+    ('static bool bit_is_set(ulong[] bits, int c)', 'void round_for(',
+     '750b634f361fe681950532a8887f5e9b2d353a3edac7ef30ee1b61cd43789ee6'),
+    ('int words = (dt.MaxCellID + 63) >> 6;', 'int window = Math.Max(1, Math.Min(RoundWindow,',
+     '498b95ddd6a109ae2adc84e795708757a6f3daf684dc40b4dff55523491687a1'),
     ('int window = Math.Max(1, Math.Min(RoundWindow,', 'if (roundGates.Count == 0) {',
-     '83c670208d5b99fa42adc86134c8e3a3817c99f5f41c3e6439aa9dbabc8b4f64'),
-    ('for (int k = 0; k < roundGates.Count; ++k) {', 'if (cpuEval > 0) {',
-     'd463d5d104437e37a2160c8bc99e0f1f91b9910c27146057c33890c2ac558a49'),
+     '2b22b25c28292848696dee9a46ed99861b14908c325f01d00e0b51383bf92425'),
+    ('bool anyMarked = false;', 'if (cpuEval > 0) {',
+     'ce9430999cf46956c5564a540c2cf375bf1b32f390371532306d28623f62446f'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
      '9b7df9d91d11c19f1209a135dc7be494db3e3073ab5ab466d9fa143d9909d707'),
 ]
@@ -94,7 +94,7 @@ DT_ANCHORS = [
      '29cf6bd012efcd513c594d6a3970643f869fc9ba09871b5b3814a207c7f843ad'),
 ]
 
-# Selection-relevant gate classes (matching MeshAlphaWrap.cs:867,992-1030)
+# Selection-relevant gate classes (matching MeshAlphaWrap.cs:1195-1255)
 KIND_NOOP = 0             # Drop / Requeue / GateRejected: R = {C, N}, W = empty
 KIND_INSERT = 1           # GateInsert (succeeded):        R = W = {C, N} U Cav U Outer(Cav)
 KIND_CARVE = 2            # GateCarve:                     R = {C, N}, W = {C}
