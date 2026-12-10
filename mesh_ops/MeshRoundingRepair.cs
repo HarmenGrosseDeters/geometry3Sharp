@@ -3735,9 +3735,10 @@ namespace g3
         sealed class StarIndex
         {
             public int Hub;
-            // class k holds the ranges with width in (W0 * 2^(k-1), W0 * 2^k] (class 0: up to W0 = 8 times the median width): few
-            // of a class lie within its width of a range, whatever the distribution of the widths (#2478: a star with a tight cluster
-            // of wedges and a long tail of wider ones)
+            // class k holds the ranges with width in (W0 * 2^(k-1), W0 * 2^k] (class 0: up to W0 = the narrowest width): the wedges of
+            // a class are within a factor of two in width, so few of them lie within their width of a range, whatever the distribution
+            // of the widths (#2478: a star with a tight cluster of wedges and a long tail of wider ones, the cluster above or below
+            // the median)
             public readonly List<WidthClass> Classes = new List<WidthClass>();
             public double Width;
             // the wide ones (rangeOk false, or wider than the last class): listed with every query
@@ -3892,7 +3893,8 @@ namespace g3
             HubIndexRestBuilds++;
         }
 
-        // the star of si.Hub in width classes (W0 = 8 times the median width; wider by factors of two), each sorted by the start of
+        // the star of si.Hub in width classes (W0 = the narrowest width, so that no class holds a cluster of wedges much narrower than its
+        // bound; wider by factors of two, at most 62 of them), each sorted by the start of
         // the ranges; those with no range (wide) or wider than the last class apart
         void sort_star(StarIndex si)
         {
@@ -3912,7 +3914,7 @@ namespace g3
                     widths.Add(rangeHi[x] - rangeLo[x]);
             }
             widths.Sort();
-            si.Width = widths.Count > 0 ? 8 * widths[widths.Count / 2] : 0;
+            si.Width = widths.Count > 0 ? widths[0] : 0;
             si.Classes.Clear();
             si.Wide.Clear();
             var cls = new int[ids.Count];

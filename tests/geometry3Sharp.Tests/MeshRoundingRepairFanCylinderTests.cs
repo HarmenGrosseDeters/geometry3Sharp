@@ -18,7 +18,10 @@ namespace geometry3Sharp.Tests
 
         // cluster > 0: that share of the rim vertices sits in an arc of 0.02 rad, the rest is spread evenly (a circle refined along one
         // arc, a common CAD cap): the median wedge is then tiny, and most of the others are wide against it
-        internal static DMesh3[] FanCylZ(int n, double cluster)
+        internal static DMesh3[] FanCylZ(int n, double cluster) => FanCylZ(n, cluster, 0.02);
+
+        // arc: the arc of the cluster in rad
+        internal static DMesh3[] FanCylZ(int n, double cluster, double arc)
         {
             var a = new DMesh3();
             double h = 0.8f;
@@ -27,7 +30,7 @@ namespace geometry3Sharp.Tests
             var hi = new int[n];
             for (int i = 0; i < n; ++i) {
                 int nc = (int)(cluster * n);
-                double ang = cluster <= 0 ? 2 * Math.PI * i / n : i < nc ? 0.02 * i / nc : 0.02 + (2 * Math.PI - 0.02) * (i - nc) / (n - nc);
+                double ang = cluster <= 0 ? 2 * Math.PI * i / n : i < nc ? arc * i / nc : arc + (2 * Math.PI - arc) * (i - nc) / (n - nc);
                 double x = (float)(0.3 * PortableMath.Cos(ang)), y = (float)(0.3 * PortableMath.Sin(ang));
                 lo[i] = a.AppendVertex(new Vector3d(x, y, 0));
                 hi[i] = a.AppendVertex(new Vector3d(x, y, h));
@@ -89,6 +92,26 @@ namespace geometry3Sharp.Tests
             }
             // (4 times the size: about 4 times the visits; the scan of the wide ones is 16 times)
             Assert.True(visits[1] < 8 * visits[0], $"{visits[0]} visits at n = 500, {visits[1]} at n = 2000");
+        }
+
+        // the cluster below the median (45 % of the rim in 0.01 rad): the median wedge is one of the evenly spread ones, and the classes
+        // must still start at the narrowest wedges, or every query near the cluster scans all of it (class 0 up to 8 median widths held the
+        // whole cluster: 3.4 times the visits for twice the size, 33.6 s against master's 22.2 s at n = 30000)
+        [Fact]
+        public void AFanWithTheClusterBelowTheMedian_VisitsOnlyTheWedgesNearTheQuery()
+        {
+            long[] visits = new long[2];
+            int k = 0;
+            foreach (int n in new[] { 1500, 3000 }) {
+                DMesh3[] m = FanCylZ(n, 0.45, 0.01);
+                var b = new ExactMeshBoolean(m[0], m[1], ExactMeshBoolean.Operations.Union);
+                Assert.True(b.Compute(), b.Error);
+                Assert.False(b.Rounding.EvaluationLimitReached);
+                Assert.Equal(0, b.Rounding.HubIndexFallbacks);
+                visits[k++] = b.Rounding.StarVisits;
+            }
+            // (twice the size: about twice the visits; a scan of the cluster per query is four times)
+            Assert.True(visits[1] < 3 * visits[0], $"{visits[0]} visits at n = 1500, {visits[1]} at n = 3000");
         }
 
         // the identity claim against master (class 15 of REVIEW_CHECKLIST), not against this change's own switch-off path: the result hash,

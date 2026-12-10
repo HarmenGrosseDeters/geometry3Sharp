@@ -250,7 +250,7 @@ namespace geometry3Sharp.Tests
             for (int k = 10; k <= 12; ++k)
                 Assert.True(list.Contains(m.FindTriangle(h, rim[k], rim[k + 1])), $"wedge {k} ({m.FindTriangle(h, rim[k], rim[k + 1])}) not in [{string.Join(",", list)}]");
             Assert.DoesNotContain(m.FindTriangle(h, rim[50], rim[51]), list);
-            // (the window holds 8 median wedge widths beyond t: a dozen of the 96)
+            // (the window holds one wedge width beyond t: a few of the 96)
             Assert.True(list.Count <= 16, $"{list.Count} listed");
         }
 
@@ -281,12 +281,13 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3();
             int[] rim;
             int h = Fan(m, 0, 0, 96, out rim);
-            // (a wedge from azimuth 40 to 88 of the 96: about pi wide, in a class of its own)
-            int up = m.AppendVertex(0.5 * m.GetVertex(rim[88]) + new Vector3d(0, 0, 0.01)), side = m.AppendVertex(0.5 * m.GetVertex(rim[40]) + new Vector3d(0, 0, 0.01));
+            // (a wedge from azimuth 40 to 80 of the 96: 2.6 rad wide, in a class of its own; the added triangle lies inside its range and
+            // shares no corner with it: only the window of its class can list it)
+            int up = m.AppendVertex(0.5 * m.GetVertex(rim[80]) + new Vector3d(0, 0, 0.01)), side = m.AppendVertex(0.5 * m.GetVertex(rim[40]) + new Vector3d(0, 0, 0.01));
             int wide = m.AppendTriangle(h, side, up);
             Assert.True(wide >= 0);
             MeshRoundingRepair r = Applied(m);
-            var near = new Index3i(h, rim[50], rim[53]);
+            var near = new Index3i(h, rim[76], rim[79]);
             var list = new List<int>();
             Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(near, Tri(m, near), list));
             Assert.Contains(wide, list);
