@@ -39,8 +39,10 @@ static class RoundingThingi
         }
         bool on = args[1] == "on";
         bool localizedReplay = extra == "localized-replay";
-        WindingContouring.UseLocalizedReplay = localizedReplay;
-        MeshRobustRepair.UseLocalizedReplay = localizedReplay;
+        if (localizedReplay) {
+            WindingContouring.UseLocalizedReplay = true;
+            MeshRobustRepair.UseLocalizedReplay = true;
+        }
         DMesh3 mesh = Program.Load(args[0]);
         if (mesh == null) {
             var err = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1], ["verdict"] = "error", ["message"] = "load failed" };
