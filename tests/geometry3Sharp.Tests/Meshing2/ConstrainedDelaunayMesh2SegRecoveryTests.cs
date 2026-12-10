@@ -252,17 +252,34 @@ namespace geometry3Sharp.Tests
             Assert.True(r1.Mesh.Subsegments.Count >= 22);
             // The two near-tolerance vertices (1e-13, 3) and (-1e-13, -3) lie within AutoTolerance of vertical chord
             // ring[4]=(0,10) -> ring[12]=(0,-10) and must be captured onto a subsegment by WithinPieceTolerance.
+            // Platform-independent structure pins (the 16-gon ring uses Math.Cos/Sin so raw crossing coords vary by a few ULPs across libm/OS):
+            // 99 input points (16 ring + 80 interior + origin + 2 near-tolerance points), V = 154, T = 2*V - 2 - 16 = 290, S = 147.
+            Assert.Equal(99, input.Points.Count);
+            Assert.Equal(154, r1.Mesh.Vertices.Count);
+            Assert.Equal(290, r1.Mesh.Triangles.Count);
+            Assert.Equal(147, r1.Mesh.Subsegments.Count);
+            Assert.Equal(input.Points.Count, r1.Mesh.InputToVertex.Count);
+            for (int i = 0; i < input.Points.Count; ++i)
+                Assert.Equal(i, r1.Mesh.InputToVertex[i]);
+
+            int originV = r1.Mesh.InputToVertex[input.Points.Count - 3];
             int nearV1 = r1.Mesh.InputToVertex[input.Points.Count - 2];
             int nearV2 = r1.Mesh.InputToVertex[input.Points.Count - 1];
+            var byMarker = new int[8];
+            var originMarkers = new HashSet<int>();
             bool found1 = false, found2 = false;
             foreach (var s in r1.Mesh.Subsegments) {
-                if (s.A == nearV1 || s.B == nearV1) found1 = true;
-                if (s.A == nearV2 || s.B == nearV2) found2 = true;
+                Assert.InRange(s.Marker, 1, 7);
+                byMarker[s.Marker]++;
+                if (s.A == originV || s.B == originV) originMarkers.Add(s.Marker);
+                if (s.A == nearV1 || s.B == nearV1) { found1 = true; Assert.Equal(4, s.Marker); }
+                if (s.A == nearV2 || s.B == nearV2) { found2 = true; Assert.Equal(4, s.Marker); }
             }
             Assert.True(found1 && found2, "Near-tolerance vertices must split the vertical chord");
-            const ulong MasterHash = 17658366907098692100UL;
-            Assert.Equal(MasterHash, MemoryCompactionHash.Of(r1));
-            Assert.Equal(MasterHash, MemoryCompactionHash.Of(r2));
+            Assert.Equal(new[] { 0, 16, 11, 11, 11, 6, 9, 83 }, byMarker);
+            Assert.True(originMarkers.SetEquals(new[] { 2, 3, 4 }), "Origin vertex must lie on crossing chords 2, 3, and 4");
+
+            Assert.Equal(MemoryCompactionHash.Of(r1), MemoryCompactionHash.Of(r2));
         }
 
         [Fact]
