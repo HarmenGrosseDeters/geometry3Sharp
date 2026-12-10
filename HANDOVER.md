@@ -305,6 +305,12 @@ GX answer #2427 issuecomment-7602472553.
   - The real clusters are NOT opposite-sheet: vertex-disjoint near-parallel share mostly 0-0.36, against 0.67-0.85 on the 42327 references. They are small tangles (largest 25 / 162 defect triangles in 107543 / 44874).
   - Defect-triangle headroom p10 is about 1.0: the rounding never edited them before the 5M pair-test budget.
   - Recommendation: don't start the week yet. First a budget probe: the 3 models at RoundingMaxPairTests 4x / 16x. Kill patch snapping if >= 2 of 3 become rounding-clean with the rounding under 20 s.
+- **Budget probe done (2026-12-11 ~00:10 Berlin, #2427 issuecomment-7603495010, run 48667074624):** at RoundingMaxPairTests 4x / 16x, 0 of 3 models become rounding-clean.
+  - 60458: still budget-limited (32 intersections / 2,286 degenerate at 16x, 62 s).
+  - 107543 and 44874 stall on their own at 4x: 20 intersections / 14 degenerate in clusters of <= 7 triangles, and 0 / 42 degenerate-only.
+  - Opposite-sheet share is 0 everywhere.
+  - Options for the owner: A park patch snapping (recommended; 2-3 of 4,524 models, quality only); B raise the default budget (owner decision, 0/3 clean gain, more time); C 2-3 day small-patch spike (V&L-style, target 107543).
+  - Probe branch claude/project-thread-89lj1d / draft #2543 stays as is (not for merge).
 - **Correction to the Brief 1 cross-check above:** Löffler, van Dijk, Wolff (arXiv 1608.08844) DOES prove APX-hardness (Euclidean max movement, Corollary 2); verified on arXiv.
 
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
