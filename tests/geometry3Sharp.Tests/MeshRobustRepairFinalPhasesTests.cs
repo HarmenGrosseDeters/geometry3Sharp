@@ -34,10 +34,13 @@ namespace geometry3Sharp.Tests
         }
 
         // the top-level phases: the "exact." ones are parts of "exact", the solidify's own ("solidify." but check and finish) of "solidify"
-        static long TopLevelSum(Dictionary<string, long> phases)
+        // (the phases of a first attempt that a fallback kept, "attempt1_" + name, count by their name without the prefix, #2427)
+        internal static long TopLevelSum(Dictionary<string, long> phases)
         {
-            return phases.Where(kv => kv.Key.StartsWith("exact.") == false
-                && (kv.Key.StartsWith("solidify.") == false || kv.Key == "solidify.check" || kv.Key == "solidify.finish")).Sum(kv => kv.Value);
+            return phases.Where(kv => {
+                string k = kv.Key.StartsWith("attempt1_") ? kv.Key.Substring("attempt1_".Length) : kv.Key;
+                return k.StartsWith("exact.") == false && (k.StartsWith("solidify.") == false || k == "solidify.check" || k == "solidify.finish");
+            }).Sum(kv => kv.Value);
         }
 
         [Fact]
