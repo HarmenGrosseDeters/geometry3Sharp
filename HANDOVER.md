@@ -393,3 +393,8 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 | #2291 | none | backlog |
 
 **Parked / waiting assessment:** see the thread report. Look at now: #2442 (cheap, a real defect), #2266 (only an owner decision is missing), #2454 (small reproducer). Nothing to do: #2062, #2208, #2244 (documented gaps, owner-decided), the rounding gate and CDT route A (parked by the owner, no new data).
+
+## 2026-12-10 21:25 Berlin - #2142 closed; #2266 status; benchmark-ab
+- #2142 closed on the owner's decision (parallel cluster repair not needed; #2425 numbers: full repair 1.4-3.0 s).
+- #2266 brief is partly outdated: .NET 11 PR 1 (#2333, library-owned BigInteger->double) and PR 2 (#2351, .NET 11 CI leg) were merged 2026-12-07; what remains of the brief is options A-E (O-RANDOM fix B, rounding stage C, ids D, libm E).
+- benchmark-ab: #2528 merged, first dispatch (run 48634084374) failed on argparse `--common "--safe-rounding"`; fix PR #2531; then re-dispatch for #2525 (head 593c7722, switch footprint, ids 55928 1087141 42327).
