@@ -160,6 +160,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
+| [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [TPMS_LATTICE.md](TPMS_LATTICE.md) | TPMS lattice generation (`TpmsLattice`) |
 | [TPMS_GRADED_CELL.md](TPMS_GRADED_CELL.md) | Spatially graded TPMS cell sizing |
 

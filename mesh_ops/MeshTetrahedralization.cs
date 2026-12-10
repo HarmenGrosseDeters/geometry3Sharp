@@ -77,6 +77,8 @@ namespace gs
         /// Counts["crease_recovery_failed"] = 1 (Status is not changed). Counts: crease_recovered, crease_flips, crease_steiner, crease_missing_triangles /
         /// _edges (before the recovery). An input without creases above the angle gives the S1-R output. Targets says whether a crease below about 20 degrees
         /// kept every tet above the minimum dihedral angle (it cannot: tets at a crease are bounded by its angle).
+        /// With the option the run uses a copy of Mesh in a canonical numbering (vertices by coordinates, triangles by ids), so the result depends only on the
+        /// geometry of Mesh, not on its vertex and triangle ids (the wrap and the recovery are chaotic in that order, #2442); Mesh itself is not changed.
         /// </summary>
         public double CreaseAngleDegrees = 0;
         /// <summary> (tests) the Steiner points the crease recovery may insert; negative = the default budget </summary>
@@ -519,6 +521,20 @@ namespace gs
         /// second was kept); the target is checked on the output as ever, so a miss is reported in Targets, never silent.
         /// </summary>
         public bool Compute()
+        {
+            // with CreaseAngleDegrees the wrap, the feature pass and the recovery run on a copy of the input in a canonical numbering: they are
+            // chaotic in the vertex and triangle id order (the recovery fails for some orders of the same geometry, #2442), so the result then
+            // depends only on the geometry. Without the option the input is used as it is (the output as before bit for bit).
+            if (CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0) {
+                DMesh3 given = Mesh;
+                Mesh = MeshCanonicalOrder.Copy(given);
+                try { return ComputeCore(); }
+                finally { Mesh = given; }
+            }
+            return ComputeCore();
+        }
+
+        bool ComputeCore()
         {
             Error = null;
             // (non-finite coordinates are the wrap's InvalidInput, as before: the detection runs on a finite input only)

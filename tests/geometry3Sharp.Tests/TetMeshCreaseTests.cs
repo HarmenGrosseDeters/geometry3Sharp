@@ -82,6 +82,8 @@ namespace geometry3Sharp.Tests
 
         // the reference runs are deterministic and read only: computed once
         static readonly Lazy<MeshTetrahedralization> RoundedRef = new Lazy<MeshTetrahedralization>(() => { var tm = Make(LShape(), 0); Run(tm); return tm; });
+        // the crease option runs on the input in canonical order (#2442), so its fallback equals the default run on that copy
+        static readonly Lazy<MeshTetrahedralization> RoundedCanonRef = new Lazy<MeshTetrahedralization>(() => { var tm = Make(MeshCanonicalOrder.Copy(LShape()), 0); Run(tm); return tm; });
         static readonly Lazy<MeshTetrahedralization> FeaturedRef = new Lazy<MeshTetrahedralization>(() => { var tm = Make(LShape()); Run(tm); return tm; });
 
         // the concave edge of the L (x = y = 0.5, z in 0..0.4): the mean distance of 9 points on it to the boundary, in offsets
@@ -118,7 +120,7 @@ namespace geometry3Sharp.Tests
         {
             // the L-shape's creases turn by 90 degrees: with 100 none is a crease, and the pass changes nothing
             var tm = Make(LShape(), 100); Run(tm);
-            var def = RoundedRef.Value;
+            var def = RoundedCanonRef.Value;
             Assert.Equal(def.Result.Tets, tm.Result.Tets);
             Assert.Equal(def.Result.Vertices, tm.Result.Vertices);
             Assert.DoesNotContain(tm.Counts.Keys, k => k.StartsWith("crease"));
@@ -128,7 +130,7 @@ namespace geometry3Sharp.Tests
         public void InputWithoutCreases_GivesTheDefaultResult()
         {
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 8 }.Generate().MakeDMesh();
-            var a = new MeshTetrahedralization(sphere) { RelativeAlpha = 20 }; Run(a);
+            var a = new MeshTetrahedralization(MeshCanonicalOrder.Copy(sphere)) { RelativeAlpha = 20 }; Run(a);   // the crease run uses the canonical copy (#2442)
             var b = new MeshTetrahedralization(sphere) { RelativeAlpha = 20, CreaseAngleDegrees = 30 }; Run(b);
             Assert.Equal(a.Result.Tets, b.Result.Tets);
             Assert.Equal(a.Result.Vertices, b.Result.Vertices);
@@ -218,11 +220,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RecoveryBudgetTooSmall_FallsBackToTheRoundedWrap()
         {
-            var tm = Make(LShape()); tm.CreaseSteinerLimit = 0;
+            // the slot needs Steiner points (the L-shape, in canonical order, needs none), so a budget of 0 stops the recovery
+            var tm = Make(SlotShared.Value); tm.CreaseSteinerLimit = 0;
             Run(tm);
             Assert.Equal(1, tm.Counts["crease_recovery_failed"]);
             Assert.False(tm.Counts.ContainsKey("crease_recovered"));
-            var def = RoundedRef.Value;
+            var def = new MeshTetrahedralization(MeshCanonicalOrder.Copy(SlotShared.Value)) { RelativeAlpha = 40 }; Run(def);
             Assert.Equal(def.Result.Tets, tm.Result.Tets);
             Assert.Equal(def.Result.Vertices, tm.Result.Vertices);
             TetMeshingStage2Tests.Invariants(tm);
@@ -340,6 +343,88 @@ namespace geometry3Sharp.Tests
             var big = new DMesh3(LShape(), true);
             foreach (int v in big.VertexIndices()) big.SetVertex(v, big.GetVertex(v) * 1.1);
             Assert.Null(TetFeatureSurface.Recover(new DMesh3(s, true), floor, 1000, null, big));
+        }
+
+        static string TetDifference(TetMesh3 a, TetMesh3 b)
+        {
+            if (a.Vertices.Count != b.Vertices.Count || a.Tets.Count != b.Tets.Count) return "sizes " + a.Vertices.Count + "/" + a.Tets.Count + " against " + b.Vertices.Count + "/" + b.Tets.Count;
+            for (int i = 0; i < a.Vertices.Count; ++i) if (a.Vertices[i] != b.Vertices[i]) return "vertex " + i;
+            for (int i = 0; i < a.Tets.Count; ++i) if (a.Tets[i] != b.Tets[i]) return "tet " + i;
+            return "";
+        }
+
+        // #2442: the slot union in the boolean's own numbering and in random vertex / triangle orders (seeds 5, 22, 25 failed the recovery with
+        // "split edge floor" before the input was put in a canonical order); the result is the same bit for bit, whichever the order.
+        // Slow: one wrap, feature pass, recovery and tetrahedralization per order (4 orders)
+        [Trait("Category", "Slow")]
+        [Fact]
+        public void Crease_ResultDoesNotDependOnInputIdOrder()
+        {
+            DMesh3 raw = BuildSlotUnion(minDegreeOrder: false);
+            var reference = Make(raw); Run(reference);
+            Assert.Equal(1, reference.Counts["crease_recovered"]);
+            foreach (int seed in new[] { 5, 22, 25 }) {
+                var tm = Make(Invariance.Permuted(raw, seed)); Run(tm);
+                Assert.Equal(1, tm.Counts["crease_recovered"]);
+                Assert.Equal("", TetDifference(reference.Result, tm.Result));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(tm.Result.ToSurfaceMesh()));
+            }
+        }
+
+        [Fact]
+        public void Crease_ComputeTwice_KeepsTheInputAndTheResult()
+        {
+            DMesh3 input = LShape();
+            DMesh3 before = new DMesh3(input, true);
+            var tm = Make(input); Run(tm);
+            Assert.Same(input, tm.Mesh);
+            Assert.Equal("", Invariance.Difference(before, input));
+            TetMesh3 first = tm.Result;
+            Run(tm);
+            Assert.Equal("", TetDifference(first, tm.Result));
+        }
+
+        [Fact]
+        public void CanonicalOrder_IsTheSameForEveryIdOrder_AndForPowerOfTwoScales()
+        {
+            DMesh3 raw = LShape();
+            DMesh3 canon = MeshCanonicalOrder.Copy(raw);
+            for (int seed = 0; seed < 5; ++seed) {
+                DMesh3 c = MeshCanonicalOrder.Copy(Invariance.Permuted(raw, seed));
+                for (int v = 0; v < canon.VertexCount; ++v) Assert.Equal(canon.GetVertex(v), c.GetVertex(v));
+                Assert.Equal(canon.TriangleCount, c.TriangleCount);
+                for (int t = 0; t < canon.TriangleCount; ++t) Assert.Equal(canon.GetTriangle(t), c.GetTriangle(t));
+            }
+            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                DMesh3 scaled = MeshCanonicalOrder.Copy(Invariance.Transformed(raw, s));
+                DMesh3 expected = Invariance.Transformed(canon, s);
+                for (int v = 0; v < canon.VertexCount; ++v) Assert.Equal(expected.GetVertex(v), scaled.GetVertex(v));
+                for (int t = 0; t < canon.TriangleCount; ++t) Assert.Equal(expected.GetTriangle(t), scaled.GetTriangle(t));
+            }
+        }
+
+        [Fact]
+        public void CanonicalOrder_NegativeZeroIsZero_AndCoincidentVerticesKeepTheirIdOrder()
+        {
+            // -0.0 and +0.0 are one coordinate: the same mesh with one sign flipped gives the same numbering
+            DMesh3 a = Box(0, 0, 0, 1, 1, 1), b = new DMesh3(a, true);
+            foreach (int v in b.VertexIndices()) { Vector3d p = b.GetVertex(v); if (p.x == 0) b.SetVertex(v, new Vector3d(-0.0, p.y, p.z)); }
+            DMesh3 ca = MeshCanonicalOrder.Copy(a), cb = MeshCanonicalOrder.Copy(b);
+            for (int t = 0; t < ca.TriangleCount; ++t) Assert.Equal(ca.GetTriangle(t), cb.GetTriangle(t));
+            // 200 coincident vertices: the old id decides, so triangle j (v_j, a_j, b_j) comes j-th (a_j sits at y = j)
+            var m = new DMesh3();
+            const int n = 200;
+            for (int j = 0; j < n; ++j) {
+                int v = m.AppendVertex(new Vector3d(0, 0, 1)), p = m.AppendVertex(new Vector3d(1, j, 0)), q = m.AppendVertex(new Vector3d(2, j, 0));
+                m.AppendTriangle(v, p, q);
+            }
+            DMesh3 c = MeshCanonicalOrder.Copy(m);
+            Assert.Equal(n, c.TriangleCount);
+            for (int k = 0; k < n; ++k) {
+                Index3i tri = c.GetTriangle(k);
+                Assert.Equal(k, tri.a);
+                Assert.Equal((double)k, c.GetVertex(tri.b).y);
+            }
         }
 
         [Fact]
