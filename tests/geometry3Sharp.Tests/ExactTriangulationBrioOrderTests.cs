@@ -95,7 +95,9 @@ namespace geometry3Sharp.Tests
             var vb = new HashSet<string>(brio.Output.SelectMany(t => new[] { P(brio, t.A), P(brio, t.B), P(brio, t.C) }));
             Assert.True(vm.SetEquals(vb));
             Assert.Equal(mono.ConstraintEdges.Count, brio.ConstraintEdges.Count);
-            Assert.Equal(TotalArea(mono), TotalArea(brio), 6);
+            // (grid units, areas up to 1e36: the sums differ in the order of the terms only)
+            double am = TotalArea(mono), ab = TotalArea(brio);
+            Assert.True(Math.Abs(am - ab) <= 1e-12 * Math.Max(am, ab), "area " + am + " vs " + ab);
         }
 
         [Fact]

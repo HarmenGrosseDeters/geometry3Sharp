@@ -1774,7 +1774,7 @@ namespace g3
         // the points of a touched input triangle that its triangulation inserts: the canonical ids of its points without
         // its corners, in the order of ComparePoints (deterministic: point ids are not, they are assigned in parallel)
         [MethodImpl(JitHints.Optimize)]
-        internal int[] touched_points(InputTriangle t)
+        int[] touched_points(InputTriangle t)
         {
             HashSet<int> set = canonical_touched_points(t, false);
             for (int k = 0; k < 3; ++k)
