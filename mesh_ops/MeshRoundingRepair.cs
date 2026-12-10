@@ -3708,6 +3708,8 @@ namespace g3
         }
         // for tests: the hub queries the index answered, those it left to near, the sorts of a star and the builds of the rest index
         internal long HubIndexQueries, HubIndexFallbacks, HubIndexSorts, HubIndexRestBuilds;
+        // for tests: the triangles of a star the index visited (listed or not): the work of the star's listing, not charged
+        internal long StarVisits;
         // for tests (CheckOnThisThread): the box neighbours of the new side's queries answered by the index or the batch, not
         // removed, that the star filter takes, listed or not: the effort with the filter is the one without it less these
         internal long StarTakenNeighbours;
@@ -3717,27 +3719,67 @@ namespace g3
         HubIndexReason lastHubIndexReason;
         bool hubIndexBuilt;
 
-        sealed class StarIndex
+        // the triangles of a star whose azimuth range is at most W wide, sorted by the start of the range (Lo, Ids: from the sort; CLo,
+        // CId: those changed since, placed by their current range): a window [lo - W, hi] over the starts holds every one whose
+        // range can overlap [lo, hi]
+        sealed class WidthClass
         {
-            public int Hub;
+            public double W;
             public double[] Lo = new double[0];
             public int[] Ids = new int[0];
             public int Count;
-            public double Width;
-            public readonly List<int> Wide = new List<int>();
-            // the triangles changed since the sort: Raw (to be placed), then by their current range in CLo / CId (sorted by
-            // the start, then the id) or in CWide; COf: the start each placed one has there (NaN: in CWide)
-            public readonly HashSet<int> ChangedSet = new HashSet<int>();
-            public readonly List<int> Raw = new List<int>();
             public readonly List<double> CLo = new List<double>();
             public readonly List<int> CId = new List<int>();
+        }
+
+        sealed class StarIndex
+        {
+            public int Hub;
+            // class k holds the ranges with width in (W0 * 2^(k-1), W0 * 2^k] (class 0: up to W0 = 8 times the median width): few
+            // of a class lie within its width of a range, whatever the distribution of the widths (#2478: a star with a tight cluster
+            // of wedges and a long tail of wider ones)
+            public readonly List<WidthClass> Classes = new List<WidthClass>();
+            public double Width;
+            // the wide ones (rangeOk false, or wider than the last class): listed with every query
+            public readonly List<int> Wide = new List<int>();
+            // the triangles changed since the sort: Raw (to be placed), then by their current range in its class or in CWide;
+            // COf: where each placed one is (Cls -1: in CWide)
+            public readonly HashSet<int> ChangedSet = new HashSet<int>();
+            public readonly List<int> Raw = new List<int>();
             public readonly HashSet<int> CWide = new HashSet<int>();
-            public readonly Dictionary<int, double> COf = new Dictionary<int, double>();
+            public readonly Dictionary<int, Place> COf = new Dictionary<int, Place>();
             public AxisAlignedBox3d Box;
             public int Degree;
             // sorted (at the first query at the hub, when its axis is fixed, as the star filter fixes it); grown: Box grew since the
             // tree of the stars' boxes was built
             public bool Sorted, Grown;
+        }
+
+        struct Place
+        {
+            public int Cls;
+            public double Lo;
+        }
+
+        // the class of a range of width w in si (created as needed), or -1: wide (not finite, or beyond the last class)
+        static int width_class(StarIndex si, double w)
+        {
+            if (double.IsNaN(w) || double.IsInfinity(w))
+                return -1;
+            double wk = si.Width;
+            int k = 0;
+            if (!(w <= wk)) {
+                if (!(wk > 0))
+                    return -1;
+                while (!(w <= wk)) {
+                    wk *= 2;
+                    if (++k > 62)
+                        return -1;
+                }
+            }
+            while (si.Classes.Count <= k)
+                si.Classes.Add(new WidthClass { W = si.Classes.Count == 0 ? si.Width : si.Classes[si.Classes.Count - 1].W * 2 });
+            return k;
         }
 
         // (as near's structures: a tree built once, a tree of the triangles changed since, and the few changed since that, scanned)
@@ -3850,7 +3892,8 @@ namespace g3
             HubIndexRestBuilds++;
         }
 
-        // the star of si.Hub sorted by the start of the ranges (the wide ones, and those wider than 8 times the median width, apart)
+        // the star of si.Hub in width classes (W0 = 8 times the median width; wider by factors of two), each sorted by the start of
+        // the ranges; those with no range (wide) or wider than the last class apart
         void sort_star(StarIndex si)
         {
             int h = si.Hub;
@@ -3870,24 +3913,33 @@ namespace g3
             }
             widths.Sort();
             si.Width = widths.Count > 0 ? 8 * widths[widths.Count / 2] : 0;
-            if (si.Lo.Length < ids.Count) {
-                si.Lo = new double[ids.Count];
-                si.Ids = new int[ids.Count];
-            }
-            si.Count = 0;
+            si.Classes.Clear();
             si.Wide.Clear();
-            foreach (int x in ids) {
-                if (rangeOk[x] == false || !(rangeHi[x] - rangeLo[x] <= si.Width))
+            var cls = new int[ids.Count];
+            for (int n = 0; n < ids.Count; ++n) {
+                int x = ids[n];
+                cls[n] = rangeOk[x] == false ? -1 : width_class(si, rangeHi[x] - rangeLo[x]);
+                if (cls[n] >= 0)
+                    ++si.Classes[cls[n]].Count;
+                else
                     si.Wide.Add(x);
-                else {
-                    si.Lo[si.Count] = rangeLo[x];
-                    si.Ids[si.Count++] = x;
-                }
             }
-            Array.Sort(si.Lo, si.Ids, 0, si.Count);
+            foreach (WidthClass c in si.Classes) {
+                c.Lo = new double[c.Count];
+                c.Ids = new int[c.Count];
+                c.Count = 0;
+            }
+            for (int n = 0; n < ids.Count; ++n)
+                if (cls[n] >= 0) {
+                    WidthClass c = si.Classes[cls[n]];
+                    c.Lo[c.Count] = rangeLo[ids[n]];
+                    c.Ids[c.Count++] = ids[n];
+                }
+            foreach (WidthClass c in si.Classes)
+                Array.Sort(c.Lo, c.Ids, 0, c.Count);
             si.ChangedSet.Clear();
             si.Raw.Clear();
-            si.CLo.Clear(); si.CId.Clear(); si.CWide.Clear(); si.COf.Clear();
+            si.CWide.Clear(); si.COf.Clear();
             si.Sorted = true;
             HubIndexSorts++;
         }
@@ -3989,20 +4041,22 @@ namespace g3
             place_changed(si);
             foreach (int x in si.CWide)
                 star_add(x, h, q, list);
-            for (int k = -1; k <= 1; ++k) {
-                double shift = k * 2 * Math.PI;
-                double from = lo - shift - si.Width - slack, to = hi - shift + slack;
-                int a = lower_bound(si.CLo, from);
-                for (int j = a; j < si.CLo.Count && si.CLo[j] <= to; ++j)
-                    star_add(si.CId[j], h, q, list);
-            }
-            for (int k = -1; k <= 1; ++k) {
-                double shift = k * 2 * Math.PI;
-                double from = lo - shift - si.Width - slack, to = hi - shift + slack;
-                int a = lower_bound(si.Lo, si.Count, from);
-                for (int j = a; j < si.Count && si.Lo[j] <= to; ++j)
-                    star_add(si.Ids[j], h, q, list);
-            }
+            // (per class, the starts within its width of t's range, at the three shifts)
+            foreach (WidthClass c in si.Classes)
+                for (int k = -1; k <= 1; ++k) {
+                    double shift = k * 2 * Math.PI;
+                    double from = lo - shift - c.W - slack, to = hi - shift + slack;
+                    if (c.CLo.Count > 0) {
+                        int a = lower_bound(c.CLo, from);
+                        for (int j = a; j < c.CLo.Count && c.CLo[j] <= to; ++j)
+                            star_add(c.CId[j], h, q, list);
+                    }
+                    if (c.Count > 0) {
+                        int a = lower_bound(c.Lo, c.Count, from);
+                        for (int j = a; j < c.Count && c.Lo[j] <= to; ++j)
+                            star_add(c.Ids[j], h, q, list);
+                    }
+                }
             // (sharing a second corner with t: star_apart decides nothing for them)
             for (int c = 0; c < 3; ++c) {
                 int w = t[c];
@@ -4020,16 +4074,17 @@ namespace g3
         {
             int h = si.Hub;
             foreach (int x in si.Raw) {
-                double old;
+                Place old;
                 if (si.COf.TryGetValue(x, out old)) {
-                    if (double.IsNaN(old))
+                    if (old.Cls < 0)
                         si.CWide.Remove(x);
                     else {
-                        int j = lower_bound(si.CLo, old);
-                        while (si.CId[j] != x)
+                        WidthClass oc = si.Classes[old.Cls];
+                        int j = lower_bound(oc.CLo, old.Lo);
+                        while (oc.CId[j] != x)
                             ++j;
-                        si.CLo.RemoveAt(j);
-                        si.CId.RemoveAt(j);
+                        oc.CLo.RemoveAt(j);
+                        oc.CId.RemoveAt(j);
                     }
                     si.COf.Remove(x);
                 }
@@ -4038,17 +4093,19 @@ namespace g3
                 Index3i u = Mesh.GetTriangle(x);
                 if (u.a != h && u.b != h && u.c != h)
                     continue;
-                if (current_range(x, u, h) == false || !(rangeHi[x] - rangeLo[x] <= si.Width)) {
+                int k = current_range(x, u, h) == false ? -1 : width_class(si, rangeHi[x] - rangeLo[x]);
+                if (k < 0) {
                     si.CWide.Add(x);
-                    si.COf[x] = double.NaN;
+                    si.COf[x] = new Place { Cls = -1 };
                 } else {
+                    WidthClass c = si.Classes[k];
                     double v = rangeLo[x];
-                    int j = lower_bound(si.CLo, v);
-                    while (j < si.CLo.Count && si.CLo[j] == v && si.CId[j] < x)
+                    int j = lower_bound(c.CLo, v);
+                    while (j < c.CLo.Count && c.CLo[j] == v && c.CId[j] < x)
                         ++j;
-                    si.CLo.Insert(j, v);
-                    si.CId.Insert(j, x);
-                    si.COf[x] = v;
+                    c.CLo.Insert(j, v);
+                    c.CId.Insert(j, x);
+                    si.COf[x] = new Place { Cls = k, Lo = v };
                 }
             }
             si.Raw.Clear();
@@ -4097,26 +4154,28 @@ namespace g3
 
         // for tests: the query of the added triangle t (corners T) against the current mesh, with the vertex moved (or -1) at
         // movedTo: whether the index answers it, and with what (list) or why not; the hubs of the last Apply
-        internal HubIndexReason HubIndexQueryForTests(Index3i t, Triangle3d T, List<int> list, int moved = -1, Vector3d movedTo = default(Vector3d))
+        internal HubIndexReason HubIndexQueryForTests(Index3i t, Triangle3d T, List<int> list, int moved = -1, Vector3d movedTo = default(Vector3d),
+            int moved2 = -1, Vector3d movedTo2 = default(Vector3d))
         {
             if (dirty == null || tree == null)
                 rebuild_tree();
             int saveV = movedV, saveV2 = movedV2;
-            Vector3d savePos = movedPos;
-            movedV = moved; movedPos = movedTo; movedV2 = -1;
+            Vector3d savePos = movedPos, savePos2 = movedPos2;
+            movedV = moved; movedPos = movedTo; movedV2 = moved2; movedPos2 = movedTo2;
             try {
                 lastHubIndexReason = HubIndexReason.NoStar;
                 if (hub_index_neighbours(t, ref T, list) == false && lastHubIndexReason == HubIndexReason.Answered)
                     lastHubIndexReason = HubIndexReason.NoStar;
                 return lastHubIndexReason;
             } finally {
-                movedV = saveV; movedPos = savePos; movedV2 = saveV2;
+                movedV = saveV; movedPos = savePos; movedV2 = saveV2; movedPos2 = savePos2;
             }
         }
 
         // x into list if it is a current triangle at h with a box overlapping q, once per query
         void star_add(int x, int h, AxisAlignedBox3d q, List<int> list)
         {
+            StarVisits++;
             if (x < 0 || x >= indexStamp.Length || indexStamp[x] == indexStampGen || Mesh.IsTriangle(x) == false)
                 return;
             Index3i u = Mesh.GetTriangle(x);
@@ -4381,6 +4440,33 @@ namespace g3
         void check_batch(Index3i t, ref Triangle3d T, int count, List<int> list, HashSet<int> removedSet)
         {
             check_listed(t, ref T, count, list, removedSet);
+        }
+
+        // for tests (CheckOnThisThread): the queries whose charge was checked against near's neighbours
+        internal long ChargeChecks;
+
+        // (CheckOnThisThread) the effort the query of the added triangle t (the i-th) was charged is exactly the number of near's
+        // neighbours of t that are not removed, not tested by the pass of the old partners and not taken by star_apart (#2478)
+        void check_charge(int i, Index3i t, ref Triangle3d T, long charged, HashSet<int> removedSet)
+        {
+            var plain = new List<int>();
+            near(box(t), plain);
+            int saveHub = tHub;
+            tHub = -1;
+            long expected = 0;
+            foreach (int x in plain) {
+                if (removedSet.Contains(x))
+                    continue;
+                if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
+                    continue;
+                if (useStarFilter && star_apart(t, ref T, x, Mesh.GetTriangle(x)))
+                    continue;
+                ++expected;
+            }
+            tHub = saveHub;
+            if (charged != expected)
+                throw new InvalidOperationException($"MeshRoundingRepair: the query of added triangle {i} was charged {charged} neighbours, near's neighbours it keeps are {expected}");
+            ChargeChecks++;
         }
 
         // (CheckOnThisThread) list holds near's neighbours of t except those removed or taken by star_apart, and only those; and
@@ -4703,14 +4789,16 @@ namespace g3
                 // filters decide each neighbour alone, so the tests made are the same set, and the sort is over the few that
                 // are tested, not the whole star)
                 toTest.Clear();
+                long chargedBefore = enumeratedNeighbours;
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
-                    if (legacyEffort == false)
-                        enumeratedNeighbours++;
-                    // (tested by the pass of the old partners: counted there, once)
+                    // (tested by the pass of the old partners: counted there, once, as an exact test; not as a neighbour, so that the
+                    // charge does not depend on whether the listing holds it)
                     if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
                         continue;
+                    if (legacyEffort == false)
+                        enumeratedNeighbours++;
                     Index3i u = Mesh.GetTriangle(x);
                     // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
                     // answer of the test below, degenerate or not; with CheckOnThisThread the test confirms it)
@@ -4744,6 +4832,8 @@ namespace g3
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
+                if (check && legacyEffort == false && nearListed == false)
+                    check_charge(i, t, ref tris[i], enumeratedNeighbours - chargedBefore, removedSet);
                 if (ordered) {
                     toTest.Sort();
                     foreach (int x in toTest) {

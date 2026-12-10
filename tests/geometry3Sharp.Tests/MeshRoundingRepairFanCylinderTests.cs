@@ -14,7 +14,11 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRoundingRepairFanCylinderTests
     {
-        internal static DMesh3[] FanCylZ(int n)
+        internal static DMesh3[] FanCylZ(int n) => FanCylZ(n, 0);
+
+        // cluster > 0: that share of the rim vertices sits in an arc of 0.02 rad, the rest is spread evenly (a circle refined along one
+        // arc, a common CAD cap): the median wedge is then tiny, and most of the others are wide against it
+        internal static DMesh3[] FanCylZ(int n, double cluster)
         {
             var a = new DMesh3();
             double h = 0.8f;
@@ -22,7 +26,8 @@ namespace geometry3Sharp.Tests
             var lo = new int[n];
             var hi = new int[n];
             for (int i = 0; i < n; ++i) {
-                double ang = 2 * Math.PI * i / n;
+                int nc = (int)(cluster * n);
+                double ang = cluster <= 0 ? 2 * Math.PI * i / n : i < nc ? 0.02 * i / nc : 0.02 + (2 * Math.PI - 0.02) * (i - nc) / (n - nc);
                 double x = (float)(0.3 * PortableMath.Cos(ang)), y = (float)(0.3 * PortableMath.Sin(ang));
                 lo[i] = a.AppendVertex(new Vector3d(x, y, 0));
                 hi[i] = a.AppendVertex(new Vector3d(x, y, h));
@@ -59,6 +64,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
         }
 
+        // a fan whose rim is clustered: 60 % of its vertices in 0.02 rad, so that most wedges are wide against the median. The
+        // listing of a star's neighbours is output-sensitive (width classes): the triangles visited grow with n, not with n^2 (the
+        // listing scanned every wedge wider than 8 median widths at each query: 51 s at n = 20000, master 11.7 s). The run at n = 2000
+        // is master's run (hash, evaluations, exact tests of master at 7a64699)
+        [Fact]
+        public void AClusteredFan_VisitsOnlyTheWedgesNearTheQuery_AndIsMastersRun()
+        {
+            long[] visits = new long[2];
+            int k = 0;
+            foreach (int n in new[] { 500, 2000 }) {
+                DMesh3[] m = FanCylZ(n, 0.6);
+                var b = new ExactMeshBoolean(m[0], m[1], ExactMeshBoolean.Operations.Union);
+                Assert.True(b.Compute(), b.Error);
+                Assert.False(b.Rounding.EvaluationLimitReached);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Result));
+                Assert.Equal(0, b.Rounding.HubIndexFallbacks);
+                visits[k++] = b.Rounding.StarVisits;
+                if (n == 2000) {
+                    Assert.Equal("4624742B694F78868C88A02CA2E6D7E2", MeshRoundingRepairPartnerListsTests.Hash(b.Result));
+                    Assert.Equal(4000L, b.Rounding.Evaluations);
+                    Assert.Equal(107902L, b.Rounding.ExactPairTests);
+                }
+            }
+            // (4 times the size: about 4 times the visits; the scan of the wide ones is 16 times)
+            Assert.True(visits[1] < 8 * visits[0], $"{visits[0]} visits at n = 500, {visits[1]} at n = 2000");
+        }
+
         // the identity claim against master (class 15 of REVIEW_CHECKLIST), not against this change's own switch-off path: the result hash,
         // the evaluations and the exact tests were recorded on master (7a64699, with the early exit of #2500 on and off) for these inputs, none of which reaches the budget
         [Theory]
@@ -67,6 +99,7 @@ namespace geometry3Sharp.Tests
         [InlineData(300, "Difference", "E3B0C44298FC1C149AFBF4C8996FB924", 300L, 183094L, true)]
         [InlineData(700, "Union", "DA21B3B203462D4F2175D5FAAC8DE127", 1400L, 33195L, false)]
         [InlineData(700, "Union", "DA21B3B203462D4F2175D5FAAC8DE127", 1400L, 33195L, true)]
+        [InlineData(1000, "Union", "79FACB4786C9E629E996480D0802E48D", 2000L, 47241L, false)]
         [InlineData(700, "Intersection", "B1CBB6FE86F6B6571E25172589190BB7", 0L, 0L, false)]
         public void WhereTheBudgetIsNotReached_TheRunIsMastersRun(int n, string op, string hash, long evaluations, long exactTests, bool noEarlyExit)
         {
