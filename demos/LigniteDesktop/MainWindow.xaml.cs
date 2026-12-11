@@ -234,6 +234,40 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
+
+            var sectors = new List<OverlaySector>();
+            if (_auto.IsActive) {
+                var autoCol = new Vector3(0.15f, 0.80f, 0.95f);
+                foreach (var ex in _auto.Excavators) {
+                    if (ex.Stations.Count == 0) continue;
+                    var st = ex.Stations[Math.Clamp(ex.StationIndex, 0, ex.Stations.Count - 1)];
+                    var o = ex.Options;
+                    float standZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
+                    float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
+                    float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
+                    float floor = standZ - deep, window = MathF.Max(2f, high + deep);
+                    sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi,
+                        (float)MiningPlan.InnerRadius(o), (float)MiningPlan.OuterRadius(o),
+                        floor, window, MathF.Tan(o.BatterDeg * MathF.PI / 180f), autoCol));
+                }
+            } else if (_plan.Count > 0) {
+                var o = ReadOptions();
+                var planCol = new Vector3(0.15f, 0.85f, 0.95f);
+                float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
+                float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
+                float window = MathF.Max(2f, high + deep);
+                float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
+                float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
+                foreach (var pass in _plan) {
+                    int step = Math.Max(1, pass.Stations.Count / 24);
+                    for (int i = 0; i < pass.Stations.Count; i += step) {
+                        var st = pass.Stations[i];
+                        float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, planCol));
+                    }
+                }
+            }
+            Viewport.SetTransparentVolumes(sectors);
         }
 
         void AddLine(List<OverlayRod> rods, IList<Vector2> pts, float w, Vector3 col, float lift)

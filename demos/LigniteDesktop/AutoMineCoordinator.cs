@@ -15,6 +15,7 @@ namespace LigniteDesktop
         public List<Vector2> BenchLine { get; }
         public List<Station> Stations { get; }
         public int StationIndex { get; private set; }
+        public MiningOptions Options => _opts;
 
         public Vector2 Pos { get; private set; }
         public double Z { get; private set; }

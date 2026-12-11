@@ -28,6 +28,18 @@ namespace LigniteDesktop
         public OverlayBox(Vector3 center, Vector3 size, Vector3 color) { Center = center; Size = size; Color = color; }
     }
 
+    public readonly struct OverlaySector
+    {
+        public readonly Vector2 Pivot;
+        public readonly float Axis, Lo, Hi, RIn, ROut, FloorZ, MaxWindow, TanBatter;
+        public readonly Vector3 Color;
+        public OverlaySector(Vector2 pivot, float axis, float lo, float hi, float rIn, float rOut, float floorZ, float maxWindow, float tanBatter, Vector3 color)
+        {
+            Pivot = pivot; Axis = axis; Lo = lo; Hi = hi; RIn = rIn; ROut = rOut;
+            FloorZ = floorZ; MaxWindow = maxWindow; TanBatter = tanBatter; Color = color;
+        }
+    }
+
     public struct SwingSeg
     {
         public float SlewFrom, SlewTo, PitchFrom, PitchTo, Seconds;
@@ -210,7 +222,8 @@ float4 PSMain(PSIn i) : SV_TARGET
 {
     float3 n = normalize(i.Normal);
     float ndl = saturate(dot(n, normalize(SunDir.xyz)));
-    return float4(i.Color * (0.42 + 0.68 * ndl), 1.0);
+    float alpha = SunDir.w > 0.01 ? SunDir.w : 1.0;
+    return float4(i.Color * (0.42 + 0.68 * ndl), alpha);
 }
 ";
 
@@ -235,7 +248,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11PixelShader _terrainPS, _meshPS;
         ID3D11InputLayout _terrainLayout, _meshLayout;
         ID3D11Buffer _terrainCB, _meshCB;
-        ID3D11RasterizerState _rsTerrain, _rsMesh;
+        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
+        ID3D11BlendState _blendAlpha;
+        ID3D11DepthStencilState _dssNoWrite;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -243,8 +258,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11Texture2D _heightArray;
         ID3D11ShaderResourceView _heightSRV;
 
-        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB;
-        int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx;
+        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
+        int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         ExcavatorSpec _builtSpec = ExcavatorSpec.Bagger288;
 
         int _width = 800, _height = 600;
@@ -497,6 +512,49 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ovIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
+        public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors)
+        {
+            _volVB?.Dispose(); _volIB?.Dispose(); _volVB = null; _volIB = null; _volIdx = 0;
+            if (_device == null || sectors == null || sectors.Count == 0) return;
+            var v = new List<VertexPNColor>(); var idx = new List<uint>();
+            foreach (var s in sectors) AddSectorFrustum(v, idx, s);
+            if (idx.Count == 0) return;
+            _volIdx = idx.Count;
+            _volVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _volIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        static void AddSectorFrustum(List<VertexPNColor> v, List<uint> idx, OverlaySector s)
+        {
+            const int segs = 16;
+            float rMax = s.ROut + (s.TanBatter > 0.05f ? MathF.Min(s.MaxWindow / s.TanBatter, 80f) : 0f);
+            float zBot = s.FloorZ, zTop = s.FloorZ + s.MaxWindow;
+            uint baseV = (uint)v.Count;
+
+            for (int k = 0; k <= segs; ++k) {
+                float a = s.Axis - s.Lo + (s.Lo + s.Hi) * ((float)k / segs);
+                float ca = MathF.Cos(a), sa = MathF.Sin(a);
+                Vector3 nOut = new Vector3(ca, sa, 0.25f);
+                nOut = Vector3.Normalize(nOut);
+                v.Add(new VertexPNColor { Pos = new Vector3(s.Pivot.X + ca * s.RIn, s.Pivot.Y + sa * s.RIn, zBot), Normal = -nOut, Color = s.Color });
+                v.Add(new VertexPNColor { Pos = new Vector3(s.Pivot.X + ca * s.RIn, s.Pivot.Y + sa * s.RIn, zTop), Normal = Vector3.UnitZ, Color = s.Color });
+                v.Add(new VertexPNColor { Pos = new Vector3(s.Pivot.X + ca * s.ROut, s.Pivot.Y + sa * s.ROut, zBot), Normal = -Vector3.UnitZ, Color = s.Color });
+                v.Add(new VertexPNColor { Pos = new Vector3(s.Pivot.X + ca * rMax, s.Pivot.Y + sa * rMax, zTop), Normal = nOut, Color = s.Color });
+            }
+
+            void Quad(uint a, uint b, uint c, uint d) { idx.Add(a); idx.Add(b); idx.Add(c); idx.Add(a); idx.Add(c); idx.Add(d); }
+            for (int k = 0; k < segs; ++k) {
+                uint i0 = baseV + (uint)(k * 4), i1 = baseV + (uint)((k + 1) * 4);
+                Quad(i0 + 1, i0 + 3, i1 + 3, i1 + 1); // top
+                Quad(i0 + 2, i0 + 0, i1 + 0, i1 + 2); // bottom
+                Quad(i0 + 3, i0 + 2, i1 + 2, i1 + 3); // outer batter wall
+                Quad(i0 + 0, i0 + 1, i1 + 1, i1 + 0); // inner arc wall
+            }
+            Quad(baseV + 0, baseV + 2, baseV + 3, baseV + 1);
+            uint last = baseV + (uint)(segs * 4);
+            Quad(last + 2, last + 0, last + 1, last + 3);
+        }
+
         // ------------------------------------------------------------------ picking / camera
 
         bool TryPick(int x, int y, out Vector3 hit)
@@ -561,6 +619,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             _meshCB = _device.CreateBuffer((uint)Marshal.SizeOf<MeshCB>(), BindFlags.ConstantBuffer);
             _rsTerrain = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsMesh = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true });
+            _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
+            _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
+            _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
 
             BuildClipmapMeshes();
             RebuildExcavatorMeshes();
@@ -914,16 +975,25 @@ float4 PSMain(PSIn i) : SV_TARGET
                 * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
             DrawMesh(_wheelVB, _wheelIB, _wheelIdx, wheelWorld, vp, sunDir);
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, sunDir);
+            if (_volVB != null && _volIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, sunDir, 0.28f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
 
             _swapChain.Present(1, PresentFlags.None);
         }
 
-        void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Vector3 sunDir)
+        void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Vector3 sunDir, float alpha = 0f)
         {
             var cb = new MeshCB {
                 WorldViewProj = Matrix4x4.Transpose(world * vp),
                 World = Matrix4x4.Transpose(world),
-                SunDir = new Vector4(sunDir, 0)
+                SunDir = new Vector4(sunDir, alpha)
             };
             _ctx.UpdateSubresource(cb, _meshCB);
             _ctx.IASetVertexBuffer(0, vb, (uint)Marshal.SizeOf<VertexPNColor>());
@@ -957,10 +1027,11 @@ float4 PSMain(PSIn i) : SV_TARGET
             _heightSRV?.Dispose(); _heightArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
-            _ovVB?.Dispose(); _ovIB?.Dispose();
+            _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();
-            _rsTerrain?.Dispose(); _rsMesh?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();
