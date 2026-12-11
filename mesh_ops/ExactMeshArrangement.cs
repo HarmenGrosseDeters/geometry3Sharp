@@ -276,6 +276,15 @@ namespace g3
         /// each edge of its output triangulation lies on (EdgeLinesOf): the walk of the coplanar stacks reads them. Off by default
         /// </summary>
         internal bool RecordEdgeLines;
+        /// <summary>
+        /// (#2409 B2, step 1) keep, for every input triangle, the partner triangles (indices, ascending, distinct) whose intersection with it
+        /// each edge of its output triangulation lies on (EdgePartnersOf), for the own-mesh certificate; unlike the edge lines also the triangle
+        /// planes of transversal partners, and the edge planes of coplanar ones (the union). Off by default
+        /// </summary>
+        internal bool RecordEdgePartners;
+        Dictionary<long, int[]>[] edgePartners;
+        internal Dictionary<long, int[]> EdgePartnersOf(int ti) { return edgePartners != null ? edgePartners[ti] : null; }
+        internal void ReleaseEdgePartners() { edgePartners = null; }
         internal int EdgeLinesMinCoplanar = 16;
         Dictionary<long, int[]>[] edgeLines;
         /// <summary>
@@ -1656,6 +1665,7 @@ namespace g3
             var pieces = new List<OutputTriangle>[Triangles.Count];
             var constraints = new List<long>[Triangles.Count];
             edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
+            edgePartners = RecordEdgePartners ? new Dictionary<long, int[]>[Triangles.Count] : null;
             // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
             gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                 if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
@@ -4467,7 +4477,7 @@ namespace g3
             var unique = new List<Segment>();
             HashSet<long> seen = scratch.Seen;
             // (#1630: the lines of the segments that are dropped as duplicates, for the edge planes of the output edges)
-            Dictionary<long, List<int>> aliases = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
+            Dictionary<long, List<int>> aliases = ((RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) || RecordEdgePartners) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             foreach (Segment s in t.Segments) {
                 if (s.P == s.Q) { t.Points.Add(s.P); continue; }
                 long key = EdgeKey(s.P, s.Q);
@@ -4609,6 +4619,8 @@ namespace g3
             t.Aliases = null;       // (read once, here: released with the triangulation)
             Dictionary<long, List<int>> edgePlanes = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             List<long> edgeKeys = edgePlanes != null ? new List<long>() : null;
+            Dictionary<long, List<int>> partnerLines = RecordEdgePartners ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
+            List<long> partnerKeys = partnerLines != null ? new List<long>() : null;
             for (int si = 0; si < t.Segments.Count; ++si) {
                 Segment s = t.Segments[si];
                 int sp = Canonical(s.P), sq = Canonical(s.Q);
@@ -4630,17 +4642,21 @@ namespace g3
                     int w = on[0]; on[0] = on[1]; on[1] = w;
                 }
                 List<int> extra = null;
-                if (edgePlanes != null && aliasLines != null)
+                if ((edgePlanes != null || partnerLines != null) && aliasLines != null)
                     aliasLines.TryGetValue(EdgeKey(sp, sq), out extra);
                 for (int k = 0; k + 1 < on.Count; ++k) {
                     tri.InsertConstraint(on[k], on[k + 1]);
                     constraints.Add(EdgeKey(on[k], on[k + 1]));
                     if (edgePlanes != null)
                         add_edge_planes(edgePlanes, edgeKeys, EdgeKey(on[k], on[k + 1]), s.Line, extra);
+                    if (partnerLines != null)
+                        add_edge_planes(partnerLines, partnerKeys, EdgeKey(on[k], on[k + 1]), s.Line, extra);
                 }
             }
             if (edgePlanes != null && edgeKeys.Count > 0)
                 edgeLines[ti] = edge_planes_to_triangles(edgePlanes, edgeKeys);
+            if (partnerLines != null && partnerKeys.Count > 0)
+                edgePartners[ti] = partners_to_triangles(partnerLines, partnerKeys);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
             tri.EnsureDelaunay();
             System.Threading.Interlocked.Add(ref TriangulationFlips, tri.Flips);
@@ -4689,6 +4705,34 @@ namespace g3
                 lines[key] = sorted;
             }
             return lines;
+        }
+
+        // (#2409 B2) the per edge lists of the triangles that a segment's line key names: a triangle plane (line & 3 == 0, triangle line >> 2) or an edge plane
+        // of a coplanar triangle ((line - 1) >> 2), as sorted distinct arrays (the union of both kinds), keys in first-seen order
+        static Dictionary<long, int[]> partners_to_triangles(Dictionary<long, List<int>> map, List<long> keys)
+        {
+            var result = new Dictionary<long, int[]>(keys.Count, EdgeKeyComparer.Instance);
+            var triangles = new List<int>();
+            foreach (long key in keys) {
+                triangles.Clear();
+                foreach (int line in map[key]) {
+                    int u = (line & 3) == 0 ? line >> 2 : (line - 1) >> 2;
+                    int at = triangles.Count;
+                    bool present = false;
+                    for (int k = 0; k < triangles.Count; ++k)
+                        if (triangles[k] == u) { present = true; break; }
+                    if (present)
+                        continue;
+                    triangles.Add(u);
+                    while (at > 0 && triangles[at - 1] > u) { triangles[at] = triangles[at - 1]; --at; }
+                    triangles[at] = u;
+                }
+                var sorted = new int[triangles.Count];
+                for (int k = 0; k < sorted.Length; ++k)
+                    sorted[k] = triangles[k];
+                result[key] = sorted;
+            }
+            return result;
         }
 
         // (#1630) the edge planes (4 * triangle + 1 + k: the triangle that the edge belongs to is (line - 1) / 4) of a segment and of the duplicates

@@ -45,6 +45,7 @@ static class Profile
         ["safe-rounding"] = (b, on) => { if (b != null) b.SafeRounding = on; },
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
+        ["edge-partners"] = (b, on) => { if (b != null) b.RecordEdgePartners = on; },
     };
 
     public static int Run(string[] args)
@@ -53,7 +54,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
-        bool footprintCounts = false;
+        bool footprintCounts = false, edgePartners = false;
         string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -65,6 +66,7 @@ static class Profile
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
             else if (args[i] == "--footprint-counts") footprintCounts = true;
+            else if (args[i] == "--edge-partners") edgePartners = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -149,6 +151,7 @@ static class Profile
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
                     boolean.CountFootprint = footprintCounts;
+                    boolean.RecordEdgePartners = edgePartners;
                     if (ab != null)
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
@@ -193,6 +196,7 @@ static class Profile
                         ["counts"] = boolean.Counts,
                         ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
+                        ["peak_ws_mb"] = Math.Round(Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0, 1),
                     };
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;

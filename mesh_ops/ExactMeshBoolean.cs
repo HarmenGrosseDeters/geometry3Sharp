@@ -739,6 +739,8 @@ namespace g3
         /// box test alone, for A/B tests; also off with DisableFilters)
         /// </summary>
         internal bool CrossingFootprint = true;
+        /// <summary> #2409 B2 step 1 (internal, default off): the arrangement keeps, per constraint edge of every input triangle, the partner triangles it lies on (EdgePartnersOf); nothing reads them yet </summary>
+        internal bool RecordEdgePartners;
         /// <summary> #2409 B1: count the candidates the footprint dropped and passed (FootprintDropped, FootprintPassed; for tests and benchmarks, off: no shared counter in the hot path) </summary>
         internal bool CountFootprint;
         /// <summary> #2409 B1 (tests): every step of carried_crossings also runs on all box candidates of the grid, and throws where the filtered step's crossings or degenerate flag differ </summary>
@@ -1039,7 +1041,7 @@ namespace g3
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgePartners = RecordEdgePartners, RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 
