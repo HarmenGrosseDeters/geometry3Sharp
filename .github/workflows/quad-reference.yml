@@ -1,0 +1,180 @@
+name: Quad reference comparison (Instant Meshes, QuadriFlow)
+
+# QuadRemesher against reference quad remeshers on the 850 closed Thingi10K models of benchmarks/MeshRepairBenchmark/cases/quad_thingi_list850.txt
+# (issue #2535; plan in the thread of the 2026-12-11 review). Manual only (workflow_dispatch), GitHub-hosted runners only. The reference tools run as
+# black boxes, built on the runner from their public repositories (Instant Meshes BSD-3, QuadriFlow MIT; no source is read, ported or committed, the
+# binaries are not distributed), with the same input, the target of area / edge^2 quads, and the same judge (BENCH_REPAIR=quadeval). QuadWild (GPL) is not
+# part of this run. The models are fetched from huggingface at run time; no mesh is committed. Rows go to the data branch runs/quad-reference.
+# Driver: benchmarks/MeshRepairBenchmark/quad_reference.py.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, benchmark and scripts'
+        default: 'master'
+      shards:
+        description: 'Number of shards (1 to 32)'
+        default: '12'
+      mesh_range:
+        description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
+        default: '0:20'
+      tools:
+        description: 'Comma separated: ours, instant, quadriflow'
+        default: 'ours,instant,quadriflow'
+      edge:
+        description: 'Target edge relative to the bounding box diagonal'
+        default: '0.04'
+      timeout_s:
+        description: 'Timeout per mesh and tool in seconds'
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quad-reference
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          SHARDS: ${{ inputs.shards }}
+          TOOLS: ${{ inputs.tools }}
+          RANGE: ${{ inputs.mesh_range }}
+          EDGE: ${{ inputs.edge }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
+          [[ "$TOOLS" =~ ^(ours|instant|quadriflow)(,(ours|instant|quadriflow))*$ ]] || { echo "tools: ours, instant, quadriflow"; exit 1; }
+          [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
+          [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
+          [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] || { echo "timeout_s must be a number"; exit 1; }
+          echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
+          grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Build Instant Meshes (BSD-3, black box)
+        if: ${{ contains(inputs.tools, 'instant') }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake xorg-dev libgl1-mesa-dev
+          git clone -q --recursive https://github.com/wjakob/instant-meshes "$RUNNER_TEMP/im"
+          git -C "$RUNNER_TEMP/im" rev-parse HEAD | sed 's/^/instant-meshes /' >> lib_sha.txt
+          cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/im/build" -j "$(nproc)"
+          echo "INSTANT_MESHES=$RUNNER_TEMP/im/build/Instant Meshes" >> "$GITHUB_ENV"
+      - name: Build QuadriFlow (MIT, black box)
+        if: ${{ contains(inputs.tools, 'quadriflow') }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q cmake libeigen3-dev libboost-dev libomp-dev
+          git clone -q --recursive https://github.com/hjwdzh/QuadriFlow "$RUNNER_TEMP/qf"
+          git -C "$RUNNER_TEMP/qf" rev-parse HEAD | sed 's/^/quadriflow /' >> lib_sha.txt
+          cmake -S "$RUNNER_TEMP/qf" -B "$RUNNER_TEMP/qf/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/qf/build" -j "$(nproc)"
+          echo "QUADRIFLOW=$RUNNER_TEMP/qf/build/quadriflow" >> "$GITHUB_ENV"
+      - name: Select and fetch the shard's meshes
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          RANGE: ${{ inputs.mesh_range }}
+        run: |
+          cd benchmarks/MeshRepairBenchmark
+          python3 alpha_defaults.py select cases/quad_thingi_list850.txt "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
+          wc -l < "$RUNNER_TEMP/ids.txt"
+          python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt"
+      - name: Run the tools
+        env:
+          TOOLS: ${{ inputs.tools }}
+          EDGE: ${{ inputs.edge }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          [ -s "$RUNNER_TEMP/ids.txt" ] || { echo "empty shard"; exit 0; }
+          python3 benchmarks/MeshRepairBenchmark/quad_reference.py run "$RUNNER_TEMP/ids.txt" "$GITHUB_WORKSPACE/out" \
+            --tools "$TOOLS" --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min "$((310 - 3 * TIMEOUT_S / 60))"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            out/
+            lib_sha.txt
+
+  publish:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the data branch runs/quad-reference
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false   # the push step gets the token itself
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: shard-*
+      - name: Merge and report
+        run: |
+          B=benchmarks/MeshRepairBenchmark
+          ls -d art/shard-*/out > /dev/null   # no shard artifact: fail
+          python3 $B/quad_reference.py merge merged art/shard-*/out
+          cp art/shard-0/lib_sha.txt merged/lib_sha.txt 2>/dev/null || true
+          python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
+          cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged
+          path: merged/
+      - name: Raw rows and summary to runs/quad-reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          cp -r merged "$RUNNER_TEMP/merged"
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" runs/quad-reference > /dev/null; then
+            git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-reference:refs/remotes/data/quad-reference
+            git checkout -q -B runs/quad-reference refs/remotes/data/quad-reference
+          else
+            git checkout -q --orphan runs/quad-reference
+            git rm -rqf .
+          fi
+          mkdir -p "run-$GITHUB_RUN_ID"
+          cp -r "$RUNNER_TEMP"/merged/. "run-$GITHUB_RUN_ID"/
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "quad-reference: run $GITHUB_RUN_ID (raw rows and summary)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-reference
