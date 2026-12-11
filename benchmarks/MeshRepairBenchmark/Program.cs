@@ -130,11 +130,57 @@ class Program
             r["load_ms"] = sw.ElapsedMilliseconds;
             var swStats = Stopwatch.StartNew();
             bool volumeProbeOnly = Environment.GetEnvironmentVariable("BENCH_VOLUME_PROBE_ONLY") == "1";
-            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad")
+            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad" || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quadprep" || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quadeval")
                 r["before_tris"] = mesh.TriangleCount;
             else
                 Stats(mesh, r, "before");
             r["stats_before_ms"] = swStats.ElapsedMilliseconds;
+            if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quadprep" || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quadeval") {
+                // quadprep: write the input as an OBJ (BENCH_QUAD_OBJ) for an external quad remesher and report its area and diagonal;
+                // quadeval: read the polygon OBJ the external tool wrote (BENCH_QUAD_OBJ) and report the row of the quad mode (q_status Success = closed,
+                // manifold, the input's Euler characteristic). Reference comparison (quad-reference.yml); the tools run as black boxes on runners.
+                bool prep = Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quadprep";
+                string objPath = Environment.GetEnvironmentVariable("BENCH_QUAD_OBJ");
+                var ci = System.Globalization.CultureInfo.InvariantCulture;
+                r["repair_mode"] = prep ? "quadprep" : "quadeval";
+                r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
+                r["in_euler"] = mesh.VertexCount - mesh.EdgeCount + mesh.TriangleCount; r["in_closed"] = mesh.IsClosed();
+                double area = 0; foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
+                r["in_area"] = area; r["in_diag"] = mesh.GetBounds().DiagonalLength;
+                if (prep) {
+                    using (var w = new System.IO.StreamWriter(objPath)) {
+                        var vmap = new System.Collections.Generic.Dictionary<int, int>(); int n = 0;
+                        foreach (int v in mesh.VertexIndices()) { vmap[v] = ++n; Vector3d p = mesh.GetVertex(v); w.WriteLine("v " + p.x.ToString("R", ci) + " " + p.y.ToString("R", ci) + " " + p.z.ToString("R", ci)); }
+                        foreach (int t in mesh.TriangleIndices()) { Index3i tr = mesh.GetTriangle(t); w.WriteLine("f " + vmap[tr.a] + " " + vmap[tr.b] + " " + vmap[tr.c]); }
+                    }
+                } else {
+                    var res = new DPolyMesh(); bool readOk = System.IO.File.Exists(objPath);
+                    if (readOk) {
+                        foreach (string line in System.IO.File.ReadLines(objPath)) {
+                            if (line.StartsWith("v ")) { string[] q = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); res.AppendVertex(double.Parse(q[1], ci), double.Parse(q[2], ci), double.Parse(q[3], ci)); }
+                            else if (line.StartsWith("f ")) {
+                                string[] q = line.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries); var f = new System.Collections.Generic.List<int>();
+                                for (int k = 1; k < q.Length; ++k) f.Add(int.Parse(q[k].Split('/')[0]) - 1);
+                                if (f.Count >= 3) res.AppendFace(f, 0);
+                            }
+                        }
+                    }
+                    bool good = false;
+                    if (res.FaceCount > 0) {
+                        var pm = PolyMeshMetrics.Compute(res);
+                        r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
+                        r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices; r["manifold"] = pm.IsManifold;
+                        double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
+                        Array.Sort(cd); Array.Sort(asp);
+                        r["corner_p50"] = PolyMeshMetrics.Percentile(cd, 0.5); r["corner_p95"] = PolyMeshMetrics.Percentile(cd, 0.95); r["aspect_p95"] = PolyMeshMetrics.Percentile(asp, 0.95);
+                        good = pm.BoundaryVertices == 0 && pm.IsManifold && pm.EulerCharacteristic == (int)r["in_euler"];
+                    }
+                    r["q_status"] = good ? "Success" : (readOk ? "Fail" : "NoOutput");
+                }
+                r["status"] = "ok";
+                Emit(r);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad") {
                 // quad: QuadRemesher (#2535) at a target edge of BENCH_QUAD_EDGE (default 0.04) times the bounding box diagonal, default options; BENCH_QUAD_PURE=1: PureQuads,
                 // BENCH_QUAD_CREASE=1: PreserveCreases, BENCH_QUAD_PREREMESH=1: the input remeshed first as the retry does (forced, not only after a refusal),
