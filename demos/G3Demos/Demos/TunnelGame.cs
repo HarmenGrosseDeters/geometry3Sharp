@@ -185,7 +185,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public int Advance = 12; public bool Verify = true; public bool Digs = true; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             var w = new TunnelWorld();
