@@ -183,7 +183,7 @@ namespace G3Demos.Demos
                 rock += o.Rock;
             }
             Geology geo = g.Geo;
-            return $"geo bodies={geo.Items.Count} rings={bore.Advanced} bad={bad} removed={bore.Removed:G12} rock={rock:G12} ore={geo.OreMined:G12} water={geo.WaterReleased:G12} breaches={geo.Breaches} retries={geo.Retries} oreLeft={geo.OreRemaining:G12} chain={g.Chain:x16} out={g.WorldHash()} geoHash={geo.Hash()}" + (firstBad.Length > 0 ? " firstBad=" + firstBad : "");
+            return $"geo bodies={geo.Items.Count} rings={bore.Advanced} bad={bad} removed={bore.Removed:G12} rock={rock:G12} ore={geo.OreMined:G12} water={geo.WaterReleased:G12} breaches={geo.Breaches} retries={geo.Retries} oreLeft={geo.OreRemaining:G12} oreInitial={geo.OreInitial:G12} chain={g.Chain:x16} out={g.WorldHash()} geoHash={geo.Hash()}" + (firstBad.Length > 0 ? " firstBad=" + firstBad : "");
         }
     }
 }
