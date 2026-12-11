@@ -67,6 +67,8 @@
     <!-- profiling of the exact booleans (benchmarks/BooleanComparison profile) -->
     <InternalsVisibleTo Include="BooleanComparison" />
     <InternalsVisibleTo Include="MeshRepairBenchmark" />
+    <!-- ExactMeshGeodesicDistance on the real-data models (benchmarks/RealDataModulesThingi; owner OK 2026-12-11) -->
+    <InternalsVisibleTo Include="RealDataModulesThingi" />
     <InternalsVisibleTo Include="TetMeshBenchmark" />
     <InternalsVisibleTo Include="ReducerBenchmark" />
     <!-- the crossover of gParallel.ForRange (benchmarks/ParallelTinyLoops) -->

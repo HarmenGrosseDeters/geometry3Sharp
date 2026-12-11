@@ -1,0 +1,640 @@
+// Real-data checks of the modules that were tested on procedural shapes only: geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices.
+// One process = one case (clean closed Thingi10K model x module); one JSON row on stdout (ids, sizes, verdict, ratios, defect classes; never a
+// coordinate or a mesh). The driver is thingi_modules.py (README.md).
+//
+//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms> [budget_s]
+//
+// Every module has oracles that need no external tool. A violated oracle is a defect class: it is put into the row's "defects" (class -> worst value) and
+// the summary counts it per module; a clean row has none. The verdict is "ok" (no defect), "defects", "refused" (the library says no and says so: a status, not a
+// defect, but counted; a case that also has a defect is "defects"), "exception", "load-failed", "skipped" (the input does not fit the module's premise, eg an inverted solid).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using g3;
+using gs;
+
+static class Program
+{
+    static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    static Dictionary<string, object> row;
+    static Dictionary<string, double> defects = new Dictionary<string, double>();
+    static double budgetS = 60;
+    static string refused = null;
+    static bool skipped = false;
+
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = ci;
+        CultureInfo.CurrentCulture = ci;
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms> [budget_s]"); return 1; }
+        string id = Path.GetFileNameWithoutExtension(args[0]);
+        string module = args[1];
+        if (args.Length > 2) budgetS = double.Parse(args[2], ci);
+        row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
+        DMesh3 mesh = Load(args[0]);
+        if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
+        mesh = Compact(mesh);
+        double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+        row["tris_in"] = mesh.TriangleCount; row["verts_in"] = mesh.VertexCount; row["diag"] = diag;
+        var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
+        row["parts_in"] = cc.Components.Count;
+        ulong seed = SeedOf(id, module);
+        try {
+            switch (module) {
+                case "geodesic": Geodesic(mesh, diag, seed); break;
+                case "arap": Deform(mesh, diag, seed, true); break;
+                case "biharmonic": Deform(mesh, diag, seed, false); break;
+                case "holefill": HoleFill(mesh, diag, seed); break;
+                case "tpms": Tpms(mesh, diag, seed); break;
+                default: Console.Error.WriteLine("unknown module"); return 1;
+            }
+            Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit("exception");
+        }
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- geodesic
+    // Oracles (the mesh is a closed real model, the sources are seeded vertices):
+    //  - the distance of every vertex is at least the straight line distance and at most the Dijkstra distance along the mesh edges (the heat method gets the documented
+    //    band of 2 % + half a mean edge length, the polyhedral window propagation a rounding band)
+    //  - zero at the source, finite exactly on the source's component, non negative
+    //  - symmetry: the distance s -> t equals the distance t -> s (polyhedral)
+    //  - the heat method against the polyhedral distance (its documented accuracy), determinism of both (a second run gives the same bits)
+    static void Geodesic(DMesh3 mesh, double diag, ulong seed)
+    {
+        int n = mesh.MaxVertexID;
+        var rng = new Rng(seed);
+        int s = rng.Below(n), t = rng.Below(n);
+        while (t == s && n > 1) t = rng.Below(n);
+        double meanEdge = MeanEdge(mesh);
+        row["mean_edge_over_diag"] = meanEdge / diag;
+        double[] dij = Dijkstra(mesh, s);
+        Vector3d ps = mesh.GetVertex(s);
+
+        // polyhedral (windows)
+        var sw = Stopwatch.StartNew();
+        var poly = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
+        PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
+        row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
+        double[] dp = null;
+        if (st == PolyhedralGeodesicStatus.Ok) {
+            dp = poly.Distance;
+            Bounds("poly", mesh, s, dp, dij, ps, 1e-6, 0, diag);
+            // symmetry
+            var poly2 = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
+            if (poly2.Compute(new[] { t }) == PolyhedralGeodesicStatus.Ok) {
+                double a = dp[t], b = poly2.Distance[s];
+                double rel = Math.Abs(a - b) / Math.Max(1e-300, Math.Max(a, b));
+                row["poly_symmetry_rel"] = rel;
+                if (rel > 1e-3) Defect("poly_asymmetric", rel);
+            }
+            var poly3 = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
+            if (poly3.Compute(new[] { s }) == PolyhedralGeodesicStatus.Ok && !SameBits(dp, poly3.Distance)) Defect("poly_not_deterministic", 1);
+        } else if (st == PolyhedralGeodesicStatus.Cancelled || st == PolyhedralGeodesicStatus.WindowLimit) row["poly_budget"] = true;
+        else if (st != PolyhedralGeodesicStatus.PartiallyReached) Defect("poly_status_" + st, 1);
+        else row["poly_unreached"] = poly.UnreachedVertices;
+
+        // certified enclosure (ExactMeshGeodesicDistance, internal): small models only (its windows are exact and many)
+        if (mesh.TriangleCount <= 20000) {
+            sw.Restart();
+            var ex = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+            var er = ex.Compute(new[] { s });
+            row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
+            if (er == ExactMeshGeodesicDistance.Result.Ok) {
+                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
+                for (int v = 0; v < n; ++v) {
+                    if (!mesh.IsVertex(v)) continue;
+                    double lo = ex.Lower[v], hi = ex.Upper[v];
+                    if (double.IsNaN(lo) || double.IsNaN(hi)) { if (!double.IsInfinity(dij[v])) ++bad; continue; }
+                    if (double.IsInfinity(dij[v])) { ++bad; continue; }
+                    ++cnt;
+                    double e = (mesh.GetVertex(v) - ps).Length;
+                    double tol = 1e-9 * diag;
+                    if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
+                    if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
+                    if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
+                }
+                row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
+                row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                if (bad > 0) Defect("exact_reach_mismatch", bad);
+                if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
+                if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
+                var ex2 = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+                if (ex2.Compute(new[] { t }) == ExactMeshGeodesicDistance.Result.Ok) {
+                    // symmetry: the enclosures of s -> t and t -> s both hold the one distance
+                    double l1 = ex.Lower[t], u1 = ex.Upper[t], l2 = ex2.Lower[s], u2 = ex2.Upper[s];
+                    if (!double.IsNaN(l1) && !double.IsNaN(l2) && (l1 > u2 + 1e-9 * diag || l2 > u1 + 1e-9 * diag)) Defect("exact_symmetry_enclosures_disjoint", Math.Max(l1 - u2, l2 - u1) / diag);
+                }
+            } else if (er != ExactMeshGeodesicDistance.Result.WindowLimit) { row["exact_refused"] = er.ToString(); if (er != ExactMeshGeodesicDistance.Result.NonManifoldInput && er != ExactMeshGeodesicDistance.Result.DegenerateTriangles && er != ExactMeshGeodesicDistance.Result.PositionTooWide) Defect("exact_status_" + er, 1); }
+        }
+
+        // heat method
+        sw.Restart();
+        var heat = new MeshGeodesicDistance(mesh);
+        bool hok = heat.Compute(new[] { s });
+        row["heat_ms"] = sw.ElapsedMilliseconds; row["heat_ok"] = hok;
+        if (!hok) { Defect("heat_failed", 1); }
+        else {
+            double[] dh = heat.Distance;
+            Bounds("heat", mesh, s, dh, dij, ps, 0.02, 0.5 * meanEdge, diag);
+            var heat2 = new MeshGeodesicDistance(mesh);
+            if (heat2.Compute(new[] { s }) && !SameBits(dh, heat2.Distance)) Defect("heat_not_deterministic", 1);
+            if (dp != null) {
+                var errs = new List<double>(); int outside = 0, cmp = 0;
+                for (int v = 0; v < n; ++v) {
+                    if (!mesh.IsVertex(v) || v == s || double.IsNaN(dh[v]) || double.IsNaN(dp[v])) continue;
+                    if (dp[v] < 3 * meanEdge) continue;
+                    ++cmp;
+                    errs.Add(Math.Abs(dh[v] - dp[v]) / dp[v]);
+                    if (Math.Abs(dh[v] - dp[v]) > 0.02 * dp[v] + 0.5 * meanEdge) ++outside;
+                }
+                row["heat_vs_poly_compared"] = cmp;
+                if (cmp > 0) {
+                    row["heat_vs_poly_rel_p50"] = Pct(errs, 0.5); row["heat_vs_poly_rel_p99"] = Pct(errs, 0.99); row["heat_vs_poly_rel_max"] = errs.Max();
+                    row["heat_vs_poly_outside_band"] = outside / (double)cmp;
+                    if (outside / (double)cmp > 0.01) Defect("heat_outside_documented_band", outside / (double)cmp);
+                }
+            }
+        }
+    }
+
+    static void Bounds(string tag, DMesh3 mesh, int s, double[] d, double[] dij, Vector3d ps, double relBand, double absBand, double diag)
+    {
+        int bad = 0, nan = 0, total = 0, lowViol = 0, upViol = 0, reachMismatch = 0;
+        double worstLow = 0, worstUp = 0;
+        for (int v = 0; v < mesh.MaxVertexID; ++v) {
+            if (!mesh.IsVertex(v)) continue;
+            ++total;
+            bool reachable = !double.IsInfinity(dij[v]);
+            double x = d[v];
+            if (double.IsNaN(x) || double.IsInfinity(x)) { ++nan; if (reachable) ++reachMismatch; continue; }
+            if (!reachable) { ++reachMismatch; continue; }
+            if (x < 0 || (v == s && x != 0)) ++bad;
+            double e = (mesh.GetVertex(v) - ps).Length;
+            double lo = e * (1 - relBand) - absBand;
+            if (x < lo - 1e-12 * diag) { ++lowViol; worstLow = Math.Max(worstLow, (lo - x) / diag); }
+            double hi = dij[v] * (1 + relBand) + absBand;
+            if (x > hi + 1e-12 * diag) { ++upViol; worstUp = Math.Max(worstUp, (x - hi) / diag); }
+        }
+        row[tag + "_below_euclid_count"] = lowViol; row[tag + "_below_euclid_worst"] = worstLow;
+        row[tag + "_above_dijkstra_count"] = upViol; row[tag + "_above_dijkstra_worst"] = worstUp;
+        row[tag + "_reach_mismatch"] = reachMismatch;
+        if (bad > 0) Defect(tag + "_negative_or_source_nonzero", bad);
+        if (reachMismatch > 0) Defect(tag + "_reach_mismatch", reachMismatch);
+        if (lowViol > 0) Defect(tag + "_below_euclid", worstLow);
+        if (upViol > 0) Defect(tag + "_above_dijkstra", worstUp);
+    }
+
+    static double[] Dijkstra(DMesh3 mesh, int s)
+    {
+        var d = new double[mesh.MaxVertexID];
+        for (int i = 0; i < d.Length; ++i) d[i] = double.PositiveInfinity;
+        d[s] = 0;
+        var pq = new PriorityQueue<int, double>();
+        pq.Enqueue(s, 0);
+        while (pq.TryDequeue(out int v, out double dv)) {
+            if (dv > d[v]) continue;
+            Vector3d pv = mesh.GetVertex(v);
+            foreach (int w in mesh.VtxVerticesItr(v)) {
+                double nd = dv + (mesh.GetVertex(w) - pv).Length;
+                if (nd < d[w]) { d[w] = nd; pq.Enqueue(w, nd); }
+            }
+        }
+        return d;
+    }
+
+    // ---------------------------------------------------------------- arap / biharmonic
+    // Handles: per connected part 6 vertices by farthest point sampling from a seeded vertex (a part without a handle is refused by the library by design).
+    //  rigid motion case (arap): all handles follow one rigid motion; the result must be the rigid motion of the whole input (energy 0, max error over the diagonal)
+    //  translation case (both): all handles follow one translation; the result must be the translated input (the Laplacian of a constant displacement is zero)
+    //  bend case: half of the handles of every part stay, the others move by a seeded vector of 10 % of the diagonal: Success, handles exact, finite, flipped
+    //             triangles and degenerate triangles counted (a report), determinism (second run same bits), arap: energy of the converged result at most the energy
+    //             after one iteration, and the result does not depend on whether the factorization is prepared first (Prepare + Solve equals Compute)
+    static void Deform(DMesh3 mesh, double diag, ulong seed, bool arap)
+    {
+        var rng = new Rng(seed);
+        var handleSets = PickHandles(mesh, rng, 6);
+        row["handle_parts"] = handleSets.Count;
+        var all = handleSets.SelectMany(x => x).ToList();
+        row["handles"] = all.Count;
+        Vector3d c = mesh.GetBounds().Center;
+
+        // rigid
+        if (arap) {
+            Matrix3d R = new Quaterniond(rng.Unit(), 20 + 40 * rng.Uniform()).ToRotationMatrix();
+            Vector3d tr = rng.Unit() * (0.3 * diag);
+            var h = new Dictionary<int, Vector3d>();
+            foreach (int v in all) h[v] = R * (mesh.GetVertex(v) - c) + c + tr;
+            var info = Run(mesh, h, true, null);
+            if (info.status == "MaxIterations") row["arap_rigid_max_iterations"] = true;
+            Check(row, "arap_rigid", info.status, info.mesh, mesh, v => R * (mesh.GetVertex(v) - c) + c + tr, diag, "rigid_not_reproduced", 1e-3);
+            row["arap_rigid_energy"] = info.energy;
+            if (info.status == "Success" && info.energy > 1e-9) Defect("rigid_energy_not_zero", info.energy);
+        }
+        // translation
+        {
+            Vector3d tr = rng.Unit() * (0.2 * diag);
+            var h = new Dictionary<int, Vector3d>();
+            foreach (int v in all) h[v] = mesh.GetVertex(v) + tr;
+            var info = Run(mesh, h, arap, null);
+            Check(row, "translation", info.status, info.mesh, mesh, v => mesh.GetVertex(v) + tr, diag, "translation_not_reproduced", 1e-6);
+        }
+        // bend
+        {
+            var h = new Dictionary<int, Vector3d>();
+            Vector3d disp = rng.Unit() * (0.1 * diag);
+            double maxH = 0;
+            foreach (var set in handleSets)
+                for (int i = 0; i < set.Count; ++i) {
+                    Vector3d p = mesh.GetVertex(set[i]);
+                    if (i < set.Count / 2) h[set[i]] = p; else { h[set[i]] = p + disp; maxH = disp.Length; }
+                }
+            var info = Run(mesh, h, arap, null);
+            row["bend_status"] = info.status;
+            if (info.status != "Success") {
+                if (info.status == "MaxIterations") row["bend_max_iterations"] = true;
+                else if (info.status == "UnanchoredComponent" || info.status == "InvalidInput" || info.status == "ResourceLimit") { refused = info.status; row["bend_refused"] = info.status; }
+                else Defect("bend_status_" + info.status, 1);
+            }
+            if (info.mesh != null) {
+                DMesh3 r = info.mesh;
+                int bad = 0, flips = 0, degenerate = 0; double maxHandleErr = 0, maxMove = 0;
+                for (int v = 0; v < mesh.MaxVertexID; ++v) {
+                    if (!mesh.IsVertex(v)) continue;
+                    Vector3d q = r.GetVertex(v);
+                    if (double.IsNaN(q.x + q.y + q.z) || double.IsInfinity(q.x + q.y + q.z)) { ++bad; continue; }
+                    maxMove = Math.Max(maxMove, (q - mesh.GetVertex(v)).Length);
+                    if (h.TryGetValue(v, out Vector3d want)) maxHandleErr = Math.Max(maxHandleErr, (q - want).Length);
+                }
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Vector3d n0 = mesh.GetTriNormal(tid), n1 = r.GetTriNormal(tid);
+                    double a0 = mesh.GetTriArea(tid), a1 = r.GetTriArea(tid);
+                    if (a1 <= 1e-12 * a0 || a1 <= 0) { ++degenerate; continue; }
+                    if (n0.Dot(n1) < 0) ++flips;
+                }
+                row["bend_nonfinite"] = bad; row["bend_handle_err_over_diag"] = maxHandleErr / diag; row["bend_flipped_share"] = flips / (double)mesh.TriangleCount;
+                row["bend_degenerate_share"] = degenerate / (double)mesh.TriangleCount; row["bend_max_move_over_handle"] = maxH > 0 ? maxMove / maxH : double.NaN;
+                row["bend_energy"] = info.energy; row["bend_iterations"] = info.iterations;
+                if (bad > 0) Defect("nonfinite_vertices", bad);
+                if (maxHandleErr > 1e-12 * diag) Defect("handles_not_exact", maxHandleErr / diag);
+                if (degenerate > 0) Defect("degenerate_triangles", degenerate / (double)mesh.TriangleCount);
+                // flips are a property of a large deformation, not a defect by themselves: a high share is a defect class of its own, the share is in the row
+                if (flips / (double)mesh.TriangleCount > 0.01) Defect("flipped_triangles_over_1_percent", flips / (double)mesh.TriangleCount);
+                // determinism: second run
+                var info2 = Run(mesh, h, arap, null);
+                if (info2.mesh != null && !SamePositions(r, info2.mesh)) Defect("not_deterministic", 1);
+                if (arap) {
+                    // the energy of the converged result against one iteration: more iterations never raise it
+                    var one = Run(mesh, h, true, 1);
+                    if (one.mesh != null && !double.IsNaN(one.energy) && !double.IsNaN(info.energy)) {
+                        row["bend_energy_one_iteration"] = one.energy;
+                        if (info.energy > one.energy * (1 + 1e-9) + 1e-15) Defect("energy_rises_with_iterations", info.energy / Math.Max(1e-300, one.energy));
+                    }
+                    // Prepare + Solve against Compute
+                    var d = new ArapMeshDeformer(mesh);
+                    var prep = d.Prepare(h.Keys);
+                    if (prep.Status == ArapMeshDeformer.Status.Success) {
+                        var s2 = d.Solve(prep, h);
+                        if (s2.Mesh != null && !SamePositions(r, s2.Mesh)) Defect("prepare_solve_differs_from_compute", 1);
+                    }
+                }
+            }
+        }
+    }
+
+    static (string status, DMesh3 mesh, double energy, int iterations) Run(DMesh3 mesh, Dictionary<int, Vector3d> h, bool arap, int? maxIter)
+    {
+        var sw = Stopwatch.StartNew();
+        if (arap) {
+            var d = new ArapMeshDeformer(mesh);
+            if (maxIter.HasValue) d.Options.MaxIterations = maxIter.Value;
+            var r = d.Compute(h);
+            row["ms_arap_" + (maxIter.HasValue ? "one" : "full")] = sw.ElapsedMilliseconds;
+            return (r.Status.ToString(), r.Mesh, r.Energy, r.Iterations);
+        } else {
+            var d = new BiharmonicMeshDeformer(mesh);
+            var r = d.Compute(h);
+            row["ms_biharmonic"] = sw.ElapsedMilliseconds;
+            return (r.Status.ToString(), r.Mesh, double.NaN, r.Iterations);
+        }
+    }
+
+    static void Check(Dictionary<string, object> row, string tag, string status, DMesh3 res, DMesh3 mesh, Func<int, Vector3d> want, double diag, string defect, double tol)
+    {
+        row[tag + "_status"] = status;
+        if (status != "Success" && status != "MaxIterations") {
+            if (status == "InvalidInput" || status == "UnanchoredComponent" || status == "ResourceLimit") { refused = status; row[tag + "_refused"] = status; } else Defect(tag + "_status_" + status, 1);
+            return;
+        }
+        if (res == null) { Defect(tag + "_no_mesh", 1); return; }
+        double err = 0;
+        for (int v = 0; v < mesh.MaxVertexID; ++v) if (mesh.IsVertex(v)) err = Math.Max(err, (res.GetVertex(v) - want(v)).Length);
+        row[tag + "_err_over_diag"] = err / diag;
+        if (err / diag > tol) Defect(defect, err / diag);
+    }
+
+    // per connected part (by vertices): k vertices by farthest point sampling (Euclid), from a seeded start
+    static List<List<int>> PickHandles(DMesh3 mesh, Rng rng, int k)
+    {
+        var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
+        var sets = new List<List<int>>();
+        foreach (var comp in cc.Components) {
+            var vs = new HashSet<int>();
+            foreach (int t in comp.Indices) { Index3i tri = mesh.GetTriangle(t); vs.Add(tri.a); vs.Add(tri.b); vs.Add(tri.c); }
+            var list = vs.OrderBy(x => x).ToList();
+            if (list.Count < k) k = Math.Max(3, Math.Min(k, list.Count));
+            var pick = new List<int> { list[rng.Below(list.Count)] };
+            var dmin = list.Select(v => (mesh.GetVertex(v) - mesh.GetVertex(pick[0])).LengthSquared).ToArray();
+            while (pick.Count < Math.Min(k, list.Count)) {
+                int bi = 0; for (int i = 1; i < list.Count; ++i) if (dmin[i] > dmin[bi]) bi = i;
+                pick.Add(list[bi]);
+                for (int i = 0; i < list.Count; ++i) dmin[i] = Math.Min(dmin[i], (mesh.GetVertex(list[i]) - mesh.GetVertex(list[bi])).LengthSquared);
+            }
+            sets.Add(pick);
+            if (sets.Count >= 100) break;   // (a model of hundreds of parts: the first 100 largest... the order is the library's; the rest stays free and is refused)
+        }
+        return sets;
+    }
+
+    // ---------------------------------------------------------------- hole filling
+    // A hole is punched procedurally: the triangles reached first by a breadth first search over the triangle adjacency from a seeded triangle (N of them, N in {20, 200, 2000}
+    // but at most a tenth of the mesh); only holes with exactly one boundary loop and a still closed-manifold rest are used (else another seed). Each filler fills the loop on a copy:
+    // Apply true, the mesh closed and clean (MeshRobustRepair.NotCleanReason), the patch near the removed original: the distance of random patch points to the original
+    // surface and of random points of the removed triangles to the filled mesh, both over the hole diameter (hole_diam = diagonal of the removed triangles' box).
+    static void HoleFill(DMesh3 mesh, double diag, ulong seed)
+    {
+        var rng = new Rng(seed);
+        var orig = new DMeshAABBTree3(mesh, true);
+        int[] sizes = { 20, 200, 2000 };
+        int holesDone = 0;
+        foreach (int target in sizes) {
+            if (target * 10 > mesh.TriangleCount) continue;
+            DMesh3 punched = null; List<int> removed = null; EdgeLoop loop = null;
+            for (int attempt = 0; attempt < 30 && punched == null; ++attempt) {
+                int t0 = rng.Below(mesh.MaxTriangleID);
+                if (!mesh.IsTriangle(t0)) continue;
+                var set = new List<int> { t0 }; var inSet = new HashSet<int> { t0 };
+                for (int qi = 0; qi < set.Count && set.Count < target; ++qi)
+                    foreach (int nb in mesh.TriTrianglesItr(set[qi])) {
+                        if (set.Count >= target) break;
+                        if (inSet.Add(nb)) set.Add(nb);
+                    }
+                if (set.Count < target) continue;
+                var m = new DMesh3(mesh);
+                foreach (int t in set) m.RemoveTriangle(t, true, false);
+                var loops = new MeshBoundaryLoops(m);
+                if (loops.Loops.Count != 1 || loops.SawOpenSpans || loops.Spans.Count > 0) continue;
+                if (MeshRobustRepair.NotCleanReason(m, false) == "" ) continue;   // (a hole must show up as exactly "not closed"; a closed result means nothing was removed)
+                punched = m; removed = set; loop = loops.Loops[0];
+            }
+            string key = "h" + target;
+            if (punched == null) { row[key + "_no_hole"] = true; continue; }
+            ++holesDone;
+            var box = AxisAlignedBox3d.Empty;
+            foreach (int t in removed) box.Contain(mesh.GetTriBounds(t));
+            double holeDiam = box.DiagonalLength;
+            row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
+            double removedArea = removed.Sum(t => mesh.GetTriArea(t));
+            double meanLoopEdge = MeanLoopEdge(punched, loop);
+            foreach (string filler in new[] { "minimal", "smoothed", "liepa", "biharmonic", "auto" }) {
+                string k = key + "_" + filler;
+                var m = new DMesh3(punched);
+                var loops = new MeshBoundaryLoops(m);
+                EdgeLoop lp = loops.Loops[0];
+                int[] fillTris = null; bool ok; var sw = Stopwatch.StartNew();
+                try {
+                    switch (filler) {
+                        case "minimal": { var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
+                        default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                    }
+                } catch (Exception e) { Defect(filler + "_exception", 1); row[k + "_error"] = Head(e.GetType().Name + ": " + e.Message); continue; }
+                row[k + "_ms"] = sw.ElapsedMilliseconds;
+                row[k + "_ok"] = ok;
+                if (!ok) { row[k + "_declined"] = true; continue; }   // (a filler may decline a hole: counted, not a defect; an accepted fill must be right)
+                fillTris = NewTriangles(punched, m);   // (not the filler's own list: AutoHoleFill never sets it; a triangle is new when no triangle of the punched mesh has its vertices)
+                if (fillTris.Length == 0) { Defect(filler + "_ok_without_triangles", 1); continue; }
+                if (!m.IsClosed()) { Defect(filler + "_not_closed", 1); continue; }
+                string nc = MeshRobustRepair.NotCleanReason(m, true);
+                if (nc != "") { Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc); continue; }
+                double fillArea = fillTris.Sum(t => m.GetTriArea(t));
+                row[k + "_area_ratio"] = fillArea / removedArea;
+                // patch -> original, original removed part -> filled mesh
+                double a = 0, b = 0;
+                var filled = new DMeshAABBTree3(m, true);
+                for (int i = 0; i < 400; ++i) {
+                    int ft = fillTris[rng.Below(fillTris.Length)];
+                    Vector3d p = RandomPoint(m, ft, rng);
+                    int nt = orig.FindNearestTriangle(p, out double d2); a = Math.Max(a, Math.Sqrt(d2));
+                    int rt = removed[rng.Below(removed.Count)];
+                    Vector3d q = RandomPoint(mesh, rt, rng);
+                    filled.FindNearestTriangle(q, out double e2); b = Math.Max(b, Math.Sqrt(e2));
+                }
+                row[k + "_patch_to_orig"] = a / holeDiam; row[k + "_orig_to_patch"] = b / holeDiam;
+                // a patch must stay near the surface it replaces: over the hole diameter (the documented use is holes of small and medium size)
+                if (Math.Max(a, b) / holeDiam > 0.5) Defect(filler + "_far_from_original", Math.Max(a, b) / holeDiam);
+                if (fillArea / removedArea > 4) Defect(filler + "_area_blowup", fillArea / removedArea);
+            }
+        }
+        row["holes_done"] = holesDone;
+        if (holesDone == 0) { refused = "no punchable hole"; }
+    }
+
+    static int[] NewTriangles(DMesh3 before, DMesh3 after)
+    {
+        var old = new HashSet<(int, int, int)>();
+        foreach (int t in before.TriangleIndices()) old.Add(Key(before.GetTriangle(t)));
+        return after.TriangleIndices().Where(t => !old.Contains(Key(after.GetTriangle(t)))).ToArray();
+    }
+
+    static (int, int, int) Key(Index3i t)
+    {
+        int a = t.a, b = t.b, c = t.c, x;
+        if (a > b) { x = a; a = b; b = x; }
+        if (b > c) { x = b; b = c; c = x; }
+        if (a > b) { x = a; a = b; b = x; }
+        return (a, b, c);
+    }
+
+    static double MeanLoopEdge(DMesh3 m, EdgeLoop lp)
+    {
+        double s = 0; int n = lp.VertexCount;
+        for (int i = 0; i < n; ++i) s += (m.GetVertex(lp.Vertices[i]) - m.GetVertex(lp.Vertices[(i + 1) % n])).Length;
+        return s / n;
+    }
+
+    static Vector3d RandomPoint(DMesh3 m, int tid, Rng rng)
+    {
+        double u = rng.Uniform(), v = rng.Uniform();
+        if (u + v > 1) { u = 1 - u; v = 1 - v; }
+        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+        m.GetTriVertices(tid, ref a, ref b, ref c);
+        return a + u * (b - a) + v * (c - a);
+    }
+
+    // ---------------------------------------------------------------- tpms
+    // The model is the DomainMesh of a lattice: a closed manifold solid with positive volume. Two lattices (gyroid sheet at 30 %, Schwarz D skeletal at 40 %) on the cell size
+    // diag / 6 (12 cubes per cell). Oracles: Status Ok (or NotResolved: refused with the message, counted separately; any other status is a defect), the mesh passes
+    // NotCleanReason (closed, manifold, oriented, no self intersections), the solid lies inside the domain (sampled vertices: outside the domain by at most a quarter cube, the linear interpolation of the marching cubes edges),
+    // volume of the lattice over the volume of the domain equals RealizedVolumeFraction, a second Compute on the same instance and a fresh instance give the same bits.
+    // The realized fraction against the target is reported (in the domain it depends on the cell count: ratio and domain size in cells are in the row).
+    static void Tpms(DMesh3 mesh, double diag, ulong seed)
+    {
+        double vol = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
+        row["domain_volume_over_diag3"] = vol / (diag * diag * diag);
+        if (!(vol > 0)) { refused = "domain volume not positive"; skipped = true; return; }
+        if (MeshRobustRepair.NotCleanReason(mesh, false) != "") { refused = "domain not clean"; skipped = true; return; }
+        var configs = new[] { (TpmsType.Gyroid, TpmsStyle.Sheet, 0.30, "gyroid_sheet"), (TpmsType.SchwarzD, TpmsStyle.SkeletalLow, 0.40, "schwarzd_skeletal") };
+        var tree = new DMeshAABBTree3(mesh, true);
+        foreach (var (type, style, frac, name) in configs) {
+            double cell = diag / 6;
+            Func<TpmsLattice> make = () => new TpmsLattice { Type = type, Style = style, CellSize = cell, Divisions = 12, VolumeFraction = frac, DomainMesh = mesh, VerifySelfIntersections = true, CancelF = Deadline(budgetS) };
+            var sw = Stopwatch.StartNew();
+            var t = make();
+            t.Compute();
+            row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_status"] = t.Status.ToString();
+            row[name + "_realized"] = t.RealizedVolumeFraction; row[name + "_target"] = frac; row[name + "_wall"] = t.MeanWallThickness; row[name + "_cubes"] = t.CellsEvaluated;
+            if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
+            if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
+            if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
+            DMesh3 res = t.Mesh;
+            row[name + "_tris"] = res.TriangleCount;
+            string nc = res.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(res, true);
+            if (nc != "") { Defect(name + "_ok_but_not_clean", 1); row[name + "_not_clean"] = Head(nc); continue; }
+            double lv = MeshMeasurements.VolumeArea(res, res.TriangleIndices(), res.GetVertex).x;
+            row[name + "_fraction_in_domain"] = lv / vol;
+            if (Math.Abs(lv / vol - t.RealizedVolumeFraction) > 1e-6 * Math.Max(1, lv / vol)) Defect(name + "_realized_fraction_differs_from_mesh_volume", Math.Abs(lv / vol - t.RealizedVolumeFraction));
+            if (t.RealizedVolumeFraction > 0) row[name + "_realized_over_target"] = t.RealizedVolumeFraction / frac;
+            // inside the domain
+            var rng = new Rng(seed ^ 0x5851F42D4C957F2DUL);
+            double cube = cell / 12, worst = 0; int outside = 0, checkedN = 0;
+            for (int i = 0; i < 3000; ++i) {
+                int v = rng.Below(res.MaxVertexID);
+                if (!res.IsVertex(v)) continue;
+                Vector3d p = res.GetVertex(v); ++checkedN;
+                if (tree.IsInside(p)) continue;
+                tree.FindNearestTriangle(p, out double d2);
+                double dist = Math.Sqrt(d2) / cube;
+                if (dist > 0.25) { ++outside; worst = Math.Max(worst, dist); }
+            }
+            row[name + "_outside_domain_vertices"] = outside; row[name + "_outside_worst_cubes"] = worst;
+            if (outside > 0) Defect(name + "_outside_domain", worst);
+            // reuse and determinism
+            t.Compute();
+            if (t.Status != TpmsStatus.Ok || !SamePositions(res, t.Mesh) || res.TriangleCount != t.Mesh.TriangleCount) Defect(name + "_reuse_differs", 1);
+            var t2 = make(); t2.Compute();
+            if (t2.Status != TpmsStatus.Ok || !SamePositions(res, t2.Mesh) || res.TriangleCount != t2.Mesh.TriangleCount) Defect(name + "_not_deterministic", 1);
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+    static void Defect(string name, double value)
+    {
+        if (!defects.TryGetValue(name, out double old) || value > old) defects[name] = value;
+    }
+
+    static double MeanEdge(DMesh3 m)
+    {
+        double s = 0; int n = 0;
+        foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); s += (m.GetVertex(ev.a) - m.GetVertex(ev.b)).Length; ++n; }
+        return n > 0 ? s / n : 0;
+    }
+
+    static bool SameBits(double[] a, double[] b)
+    {
+        if (a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; ++i) if (BitConverter.DoubleToInt64Bits(a[i]) != BitConverter.DoubleToInt64Bits(b[i])) return false;
+        return true;
+    }
+
+    static bool SamePositions(DMesh3 a, DMesh3 b)
+    {
+        if (a.MaxVertexID != b.MaxVertexID) return false;
+        for (int v = 0; v < a.MaxVertexID; ++v) {
+            if (a.IsVertex(v) != b.IsVertex(v)) return false;
+            if (!a.IsVertex(v)) continue;
+            Vector3d p = a.GetVertex(v), q = b.GetVertex(v);
+            if (BitConverter.DoubleToInt64Bits(p.x) != BitConverter.DoubleToInt64Bits(q.x) || BitConverter.DoubleToInt64Bits(p.y) != BitConverter.DoubleToInt64Bits(q.y)
+                || BitConverter.DoubleToInt64Bits(p.z) != BitConverter.DoubleToInt64Bits(q.z)) return false;
+        }
+        return true;
+    }
+
+    static double Pct(List<double> a, double q)
+    {
+        if (a.Count == 0) return double.NaN;
+        a.Sort();
+        return a[Math.Min(a.Count - 1, (int)(q * a.Count))];
+    }
+
+    static Func<bool> Deadline(double seconds)
+    {
+        var sw = Stopwatch.StartNew();
+        return () => sw.Elapsed.TotalSeconds > seconds;
+    }
+
+    static DMesh3 Compact(DMesh3 m) { return m.IsCompact ? m : new DMesh3(m, true); }
+
+    static ulong SeedOf(string id, string module)
+    {
+        ulong h = 1469598103934665603UL;
+        foreach (char c in id + "/" + module) { h ^= c; h *= 1099511628211UL; }
+        return h;
+    }
+
+    sealed class Rng
+    {
+        ulong s;
+        public Rng(ulong seed) { s = seed; }
+        public ulong Next() { ulong z = (s += 0x9E3779B97F4A7C15UL); z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL; return z ^ (z >> 31); }
+        public int Below(int n) { return (int)(Next() % (ulong)Math.Max(1, n)); }
+        public double Uniform() { return (Next() >> 11) * (1.0 / 9007199254740992.0); }
+        public Vector3d Unit()
+        {
+            while (true) {
+                var v = new Vector3d(2 * Uniform() - 1, 2 * Uniform() - 1, 2 * Uniform() - 1);
+                double l = v.LengthSquared;
+                if (l > 1e-4 && l <= 1) return v / Math.Sqrt(l);
+            }
+        }
+    }
+
+    static string Head(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        int nl = s.IndexOfAny(new[] { '\r', '\n' });
+        if (nl >= 0) s = s.Substring(0, nl);
+        return s.Length > 160 ? s.Substring(0, 160) : s;
+    }
+
+    static void Emit(string verdict)
+    {
+        row["verdict"] = verdict;
+        if (refused != null) row["refused"] = Head(refused);
+        row["defects"] = defects.ToDictionary(kv => kv.Key, kv => (object)(double.IsNaN(kv.Value) || double.IsInfinity(kv.Value) ? (object)kv.Value.ToString(ci) : kv.Value));
+        var o = new Dictionary<string, object>();
+        foreach (var kv in row)   // (NaN and infinities as strings: JSON has no literal for them)
+            o[kv.Key] = kv.Value is double d && (double.IsNaN(d) || double.IsInfinity(d)) ? (object)d.ToString(ci) : kv.Value;
+        Console.WriteLine(JsonSerializer.Serialize(o));
+        Console.Out.Flush();
+    }
+
+    static DMesh3 Load(string file)
+    {
+        var builder = new DMesh3Builder();
+        IOReadResult rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
+        if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+        DMesh3 a = builder.Meshes[0];
+        for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
+        return a;
+    }
+}

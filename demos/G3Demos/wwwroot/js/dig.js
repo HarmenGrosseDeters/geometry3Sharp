@@ -516,6 +516,30 @@ export function showConveyor(pts) {
     conveyor = g;
 }
 
+// the marked path: the planned route as a yellow line and the marked points as red spheres, drawn over the ground (not pickable); flat [x, y, z, ...] lists, empty to remove
+let pathGroup = null;
+export function setPath(route, marks) {
+    if (!scene) return;
+    if (pathGroup) { scene.remove(pathGroup); pathGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); pathGroup = null; }
+    if ((!route || route.length === 0) && (!marks || marks.length === 0)) return;
+    pathGroup = new THREE.Group();
+    if (route && route.length >= 6) {
+        const pts = [];
+        for (let i = 0; i < route.length; i += 3) pts.push(new THREE.Vector3(route[i], route[i + 1], route[i + 2] + 0.08));
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffe000, depthTest: false }));
+        line.renderOrder = 20;
+        pathGroup.add(line);
+    }
+    for (let i = 0; marks && i < marks.length; i += 3) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8), new THREE.MeshBasicMaterial({ color: i === 0 ? 0x2fbf5b : 0xe5251b, depthTest: false }));
+        m.position.set(marks[i], marks[i + 1], marks[i + 2] + 0.1);
+        m.renderOrder = 21;
+        pathGroup.add(m);
+    }
+    scene.add(pathGroup);
+}
+export function pathInfo() { return pathGroup ? pathGroup.children.length : 0; }
+
 export function setExcavatorVisible(v) { if (excavator) excavator.visible = v; }
 
 // labels next to a section: [{ x, y, z, text, color: '#rrggbb' }]; an empty list removes them

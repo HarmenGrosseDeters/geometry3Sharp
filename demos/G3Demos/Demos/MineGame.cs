@@ -781,6 +781,116 @@ namespace G3Demos.Demos
         }
     }
 
+    /// <summary> A planned route over the mine's surface and the cuts that dig it away: one target and heading per pass of the machine </summary>
+    public sealed class MinePathPlan
+    {
+        public bool Found;
+        public string Status = "";
+        public List<Vector3d> Route = new List<Vector3d>();          // the A* route over the walkable surface, resampled (for drawing)
+        public List<Vector3d> Targets = new List<Vector3d>();        // the centre of each pass
+        public List<Vector3d> Directions = new List<Vector3d>();     // its heading (horizontal)
+        public double Length;
+    }
+
+    /// <summary>
+    /// Path mode of the lignite demo: the player marks waypoints on the ground; the route between them is planned with the nav mesh's A* (<see cref="NavMesh.FindPath"/>, the planner the
+    /// tunnel demo's minecart uses) over the walkable surface of the mine (the up-facing faces of the drawn surface within 30 degrees: benches, berms and floors; the walls are not
+    /// walkable, so a route never climbs a wall and two benches are not connected), smoothed and resampled to one pass of the machine (<see cref="CutParams"/>: a pass is
+    /// <c>Outer - Inner</c> deep along the route), and the machine digs the route away pass by pass with the cutter of its own size (exact Booleans, as for a click).
+    /// </summary>
+    public static class MinePath
+    {
+        /// <summary> the walkable surface of the mine as a nav mesh: up-facing faces within the slope limit; coal faces under the remaining overburden are not surface </summary>
+        public static NavMesh BuildNav(MineWorld w, double slopeCos = NavMesh.Cos30)
+        {
+            var walk = new List<(Vector3d, Vector3d, Vector3d)>();
+            MineLayer ob = w.Layers[0], coal = w.Layers[1];
+            // the overburden's bottom faces (normal down, in the plane z = 0 of its frame) say where it still covers the seam
+            var cover = new List<(Vector3d a, Vector3d b, Vector3d c)>();
+            foreach (DMesh3 m in ob.World.Chunks)
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                    if (Math.Abs(a.z) < 1e-9 && Math.Abs(b.z) < 1e-9 && Math.Abs(c.z) < 1e-9) cover.Add((a, b, c));
+                }
+            void Collect(MineLayer l, bool isCoal)
+            {
+                double z0 = l.Z0;
+                for (int idx = 0; idx < l.World.Chunks.Length; ++idx) {
+                    DMesh3 m = l.World.Chunks[idx];
+                    foreach (int tid in l.World.VisibleTriangles(idx)) {
+                        Index3i t = m.GetTriangle(tid);
+                        Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                        Vector3d n = (b - a).Cross(c - a);
+                        double len = Math.Sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                        if (len < 1e-12 || n.z <= 0 || n.z / len < slopeCos) continue;
+                        if (isCoal) {
+                            Vector3d cen = (a + b + c) / 3;
+                            bool covered = false;
+                            foreach (var f in cover) if (InTriangleXY(cen, f.a, f.b, f.c)) { covered = true; break; }
+                            if (covered) continue;
+                        }
+                        walk.Add((new Vector3d(a.x, a.y, a.z + z0), new Vector3d(b.x, b.y, b.z + z0), new Vector3d(c.x, c.y, c.z + z0)));
+                    }
+                }
+            }
+            Collect(ob, false);
+            Collect(coal, true);
+            return NavMesh.FromTriangles(walk, slopeCos, 0, 1e-6);
+        }
+
+        static bool InTriangleXY(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
+        {
+            double d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+            double d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+            double d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+            bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            return !(neg && pos);
+        }
+
+        /// <summary> the route through the waypoints (A* between each two), smoothed, and the passes along it, one every <paramref name="spacing"/> units of route </summary>
+        public static MinePathPlan Plan(NavMesh nav, IList<Vector3d> waypoints, double spacing)
+        {
+            var r = new MinePathPlan();
+            if (waypoints.Count < 2) { r.Status = "mark at least two points"; return r; }
+            if (nav.Floor.Count == 0) { r.Status = "no walkable surface"; return r; }
+            var route = new List<Vector3d>();
+            for (int i = 0; i + 1 < waypoints.Count; ++i) {
+                NavPath leg = nav.FindPath(waypoints[i], waypoints[i + 1], 0);
+                if (!leg.Found) { r.Status = $"point {i + 1} to point {i + 2}: {leg.Status} (a machine does not climb a wall)"; return r; }
+                // the route starts and ends at the marked points themselves (on the height of the nearest surface face), not at the centroids of the faces they fall on
+                var legPts = new List<Vector3d>(leg.Points);
+                Vector3d OnSurface(Vector3d wp) => new Vector3d(wp.x, wp.y, NavMesh.Centroid(nav.Floor[nav.Nearest(wp)]).z);
+                if (i == 0) legPts.Insert(0, OnSurface(waypoints[0]));
+                legPts.Add(OnSurface(waypoints[i + 1]));
+                foreach (Vector3d q in legPts) if (route.Count == 0 || TunnelSpline.Len(q - route[route.Count - 1]) > 1e-9) route.Add(q);
+            }
+            if (route.Count < 2) { r.Status = "the points are on the same spot"; return r; }
+            // the centroid zigzag of A* is smoothed (ends fixed), then resampled by arc length
+            for (int pass = 0; pass < 3 && route.Count > 2; ++pass) {
+                var sm = new List<Vector3d>(route);
+                for (int i = 1; i + 1 < route.Count; ++i) sm[i] = (route[i - 1] + route[i] * 2 + route[i + 1]) / 4;
+                route = sm;
+            }
+            List<Vector3d> pts = TunnelSpline.Resample(route, spacing);
+            pts.Add(route[route.Count - 1]);
+            if (pts.Count > 1 && TunnelSpline.Len(pts[pts.Count - 1] - pts[pts.Count - 2]) < spacing * 0.5) pts.RemoveAt(pts.Count - 2);
+            r.Route = route;
+            for (int i = 0; i < pts.Count; ++i) {
+                Vector3d a = pts[Math.Max(0, i - 1)], b = pts[Math.Min(pts.Count - 1, i + 1)];
+                Vector3d d = new Vector3d(b.x - a.x, b.y - a.y, 0);
+                if (d.x * d.x + d.y * d.y < 1e-12) d = r.Directions.Count > 0 ? r.Directions[r.Directions.Count - 1] : new Vector3d(1, 0, 0);
+                r.Targets.Add(pts[i]); r.Directions.Add(d);
+            }
+            for (int i = 1; i < route.Count; ++i) r.Length += TunnelSpline.Len(route[i] - route[i - 1]);
+            r.Found = true; r.Status = "ok";
+            return r;
+        }
+
+        /// <summary> the spacing of the passes along a route for a cut: a little less than its depth, so that consecutive passes overlap and no ridge is left </summary>
+        public static double Spacing(CutParams p) => Math.Max(0.25, 0.8 * (p.Outer - p.Inner));
+    }
+
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
     public static class MineScript
     {
