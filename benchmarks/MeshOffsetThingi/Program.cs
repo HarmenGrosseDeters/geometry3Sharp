@@ -2,7 +2,8 @@
 // of the bounding box diagonal); the case prints exactly one JSON row. The row holds ids, sizes, verdicts, counts and times, never a coordinate
 // or a mesh. The driver is thingi_sdf_offset.py (README.md), which reuses the planning, fetching and running of ../MeshMiteredOffsetThingi.
 //
-//   MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S]
+//   MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--band-tol F]
+//   --band-tol F  (a test hook) BandTolerance = F * |Distance| instead of half a cell: F small makes a case band-uncertified, for the diag_* fields
 //
 // verdict:
 //   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle), SelfIntersectionFree and BandCertified
@@ -12,7 +13,7 @@
 //   refused       any other status (Failed, GridTooLarge, NotResolved, Cancelled, InvalidParameters)
 //   error         an exception
 //   load-failed   the file did not load
-// For a band-uncertified defect the row also holds diag_* fields (the sampled true band error and a deeper band split; BandDiagnostics, #2623).
+// For a band-uncertified defect the row also holds diag_* fields (the sampled true band error and the feature kinds of its worst points; BandDiagnostics, #2623).
 // For a refused-input case a second column is run: the input repaired by MeshRobustRepair, then MeshOffset again (fields rep_*).
 // For an ok case the MeshMiteredOffset result of the same case is computed afterwards (a budget in seconds, fields ref_*) and the
 // symmetric Hausdorff distance between both results is reported as a fraction of the offset distance (hd_over_d, certified upper bound). The two
@@ -150,11 +151,10 @@ static class Program
         return op;
     }
 
-    // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
     // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
     // up to 300000 sampled points of the result (a triangle's centroid and two other barycentric points; exact nearest distance, sign from the parity test),
-    // its largest value, the share above the tolerance (half a cell), the kind of input feature nearest to the worst points (coordinate-free), and the same
-    // MeshOffset with a deeper band split (MaxBandSplitDepth 12): does the certificate then pass?
+    // its largest value, the share above the tolerance (half a cell), and the kind of input feature nearest to the worst points (coordinate-free). (A recompute with a deeper
+    // MaxBandSplitDepth was dropped: it took several times the offset itself and changed nothing, #2623.)
     static void BandDiagnostics(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
     {
         double dd = Math.Abs(signedDistance), tol = (op.BandTolerance > 0 ? op.BandTolerance : 0.5 * op.UsedCellSize) / dd;
@@ -193,15 +193,6 @@ static class Program
             kinds.Add($"{errs[i].err:F3} {kind} {(tree.IsInside(q) ? "inside" : "outside")}");
         }
         row["diag_worst"] = kinds;
-        try {
-            var sw = Stopwatch.StartNew();
-            var deep = new MeshOffset(new DMesh3(input), signedDistance) { MaxBandSplitDepth = 12, BandTolerance = op.BandTolerance };
-            deep.Compute();
-            row["diag_deep_ms"] = sw.ElapsedMilliseconds;
-            row["diag_deep_certified"] = deep.BandCertified;
-            row["diag_deep_dev_over_d"] = deep.BandDeviation / dd;
-            row["diag_deep_uncertified_tris"] = deep.UncertifiedTriangles;
-        } catch (Exception e) { row["diag_deep_error"] = Head(e.GetType().Name + ": " + e.Message); }
     }
 
     // "convex 90" / "concave 90" / "flat" / "open": the dihedral angle of an input edge, as seen from outside the solid
@@ -216,6 +207,7 @@ static class Program
         return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
     }
 
+    // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
     static int CountDegenerate(DMesh3 m)
     {
         double diag = m.CachedBounds.DiagonalLength;

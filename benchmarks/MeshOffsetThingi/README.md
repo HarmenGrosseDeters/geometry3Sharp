@@ -21,6 +21,8 @@ case the `MeshMiteredOffset` result of the same case (`ref_*`, budget 60 s) with
 (`hd_over_d`). The two surfaces differ by design at convex corners (round against mitered), so that figure is a comparison, not an error. With
 `summary ... --mitered <rows of a MeshMiteredOffsetThingi run>` the summary also cross-tabulates the verdicts against that run's (cases that time out there, wrong or refused).
 
+For a `defect` with `band-uncertified` the row also holds `diag_*` fields (#2623): the sampled true band error over the distance at up to 300000 result points (largest, p99.9, share above the tolerance), and the kind of input feature nearest to the worst points. `--band-tol F` (a test hook of the tool, not passed by the driver) sets `BandTolerance` to `F * |Distance|` so that a case becomes band-uncertified for testing these fields.
+
 ```
 dotnet build benchmarks/MeshOffsetThingi/MeshOffsetThingi.csproj -c Release
 S=benchmarks/MeshOffsetThingi/thingi_sdf_offset.py
