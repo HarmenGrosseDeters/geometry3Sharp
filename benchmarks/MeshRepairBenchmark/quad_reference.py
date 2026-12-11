@@ -10,14 +10,20 @@
   quad_reference.py report OUT [LIST]        markdown table by tool, size class and genus (to stdout)
 No mesh is committed; the models are fetched by fetch_data.py --ids.
 """
-import json, os, statistics, subprocess, sys, tempfile, time
+import json, os, resource, statistics, subprocess, sys, tempfile, time
+
+MEM_LIMIT = 6 << 30   # bytes per tool process: a huge input must fail one row, not take the runner down (shard 0 of run 48773770566 died on a 939k triangle model)
+
+
+def limit_memory():
+    resource.setrlimit(resource.RLIMIT_AS, (MEM_LIMIT, MEM_LIMIT))
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "run.sh")
 
 
 def bench(mesh, env_extra, timeout):
-    env = dict(os.environ, TIMEOUT=str(timeout), **env_extra)
+    env = dict(os.environ, TIMEOUT=str(timeout), DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"), **env_extra)   # managed heap hard limit: OutOfMemoryException instead of a killed runner
     out = subprocess.run([RUN, mesh], env=env, capture_output=True, text=True).stdout
     lines = [x for x in out.splitlines() if x.strip()]
     try:
@@ -71,7 +77,7 @@ def cmd_run(args):
                 row["target_faces"] = faces
                 t0 = time.monotonic()
                 try:
-                    p = subprocess.run(tool_cmd(tool, src, dst, faces, h), capture_output=True, text=True, timeout=timeout)
+                    p = subprocess.run(tool_cmd(tool, src, dst, faces, h), capture_output=True, text=True, timeout=timeout, preexec_fn=limit_memory)
                     row["tool_rc"] = p.returncode
                 except subprocess.TimeoutExpired:
                     row["tool_rc"] = "timeout"
