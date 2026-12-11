@@ -100,6 +100,40 @@ static class Program
         else if (st != PolyhedralGeodesicStatus.PartiallyReached) Defect("poly_status_" + st, 1);
         else row["poly_unreached"] = poly.UnreachedVertices;
 
+        // certified enclosure (ExactMeshGeodesicDistance, internal): small models only (its windows are exact and many)
+        if (mesh.TriangleCount <= 20000) {
+            sw.Restart();
+            var ex = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+            var er = ex.Compute(new[] { s });
+            row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
+            if (er == ExactMeshGeodesicDistance.Result.Ok) {
+                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
+                for (int v = 0; v < n; ++v) {
+                    if (!mesh.IsVertex(v)) continue;
+                    double lo = ex.Lower[v], hi = ex.Upper[v];
+                    if (double.IsNaN(lo) || double.IsNaN(hi)) { if (!double.IsInfinity(dij[v])) ++bad; continue; }
+                    if (double.IsInfinity(dij[v])) { ++bad; continue; }
+                    ++cnt;
+                    double e = (mesh.GetVertex(v) - ps).Length;
+                    double tol = 1e-9 * diag;
+                    if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
+                    if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
+                    if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
+                }
+                row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
+                row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                if (bad > 0) Defect("exact_reach_mismatch", bad);
+                if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
+                if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
+                var ex2 = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+                if (ex2.Compute(new[] { t }) == ExactMeshGeodesicDistance.Result.Ok) {
+                    // symmetry: the enclosures of s -> t and t -> s both hold the one distance
+                    double l1 = ex.Lower[t], u1 = ex.Upper[t], l2 = ex2.Lower[s], u2 = ex2.Upper[s];
+                    if (!double.IsNaN(l1) && !double.IsNaN(l2) && (l1 > u2 + 1e-9 * diag || l2 > u1 + 1e-9 * diag)) Defect("exact_symmetry_enclosures_disjoint", Math.Max(l1 - u2, l2 - u1) / diag);
+                }
+            } else if (er != ExactMeshGeodesicDistance.Result.WindowLimit) { row["exact_refused"] = er.ToString(); if (er != ExactMeshGeodesicDistance.Result.NonManifoldInput && er != ExactMeshGeodesicDistance.Result.DegenerateTriangles && er != ExactMeshGeodesicDistance.Result.PositionTooWide) Defect("exact_status_" + er, 1); }
+        }
+
         // heat method
         sw.Restart();
         var heat = new MeshGeodesicDistance(mesh);
