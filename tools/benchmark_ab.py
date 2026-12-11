@@ -107,6 +107,10 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     if p.returncode != 0:
         sys.stderr.write("profile failed with exit code %d\n" % p.returncode)
         raise SystemExit(2)
+    for line in p.stdout.splitlines():   # MEASUREMENT (phases and counts of #2409 after B1): numbers only
+        if line.startswith("{") and '"phases_ms"' in line:
+            r = json.loads(line)
+            print("ROW", r.get("op"), r.get("side"), r.get("ms"), json.dumps(r.get("phases_ms")), json.dumps(r.get("counts")), json.dumps(r.get("footprint")), flush=True)
     return p.stdout, time.time() - t0
 
 
