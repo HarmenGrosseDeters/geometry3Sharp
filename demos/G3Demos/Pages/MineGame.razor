@@ -10,6 +10,7 @@
         <label>Click does
             <select id="mine-mode" @bind="mode">
                 <option value="cut">cut (bucket wheel)</option>
+                <option value="path">mark a path (then Execute)</option>
                 <option value="dump">dump (spreader heap)</option>
             </select></label>
         <label>Excavator
@@ -24,6 +25,13 @@
         <label>Overhang (shear): @cp.Shear.ToString("F2")
             <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
         <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
+        <h3>Path</h3>
+        <p class="muted">Mode "mark a path": click points on the ground. The route between them is planned with the nav mesh's A* over the walkable surface (benches, berms and floors; a machine does not climb a wall, so the points must be on one level) and shown in yellow. <b>Execute</b> sends the excavator along it: it drives from pass to pass and digs the route away with its own cutter (@(((cp.Outer - cp.Inner) * world.Metres).ToString("F0")) m deep per pass, @((cp.Height * world.Metres).ToString("F1")) m high), every pass an exact Boolean.</p>
+        <button id="mine-path-execute" disabled="@(!ready || busy || sectionOn || route == null || !route.Found)" @onclick="ExecutePath">Execute</button>
+        <button id="mine-path-stop" disabled="@(!pathRunning)" @onclick="StopPath">Stop</button>
+        <button id="mine-path-undo" disabled="@(busy || marks.Count == 0)" @onclick="UndoMark">Undo point</button>
+        <button id="mine-path-clear" disabled="@(busy || marks.Count == 0)" @onclick="ClearPath">Clear</button>
+        <p id="mine-path-info" class="muted">@pathInfo</p>
         <h3>Section</h3>
         <label class="check"><input type="checkbox" id="mine-section" @bind="sectionOn" @bind:after="SectionChanged" /> section view (exact cut through the whole mine)</label>
         @if (sectionOn) {
@@ -145,6 +153,12 @@
     uint seed = 42;
     double lakeLevel;
     MineWorld.LakeResult lake;
+    // path mode
+    readonly List<Vector3d> marks = new List<Vector3d>();
+    NavMesh nav;
+    MinePathPlan route;
+    bool pathRunning, pathCancel;
+    string pathInfo = "no points marked";
     string planOutline = "l-shape";
     int planBenches = 3;
     double Ratio => world.CoalRemoved > 0 ? world.OverburdenRemoved / world.CoalRemoved : 0;
@@ -267,7 +281,7 @@
         await mod.InvokeVoidAsync("setLabels", new object[0]);
         await mod.InvokeVoidAsync("showConveyor", new double[0]);
         lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
-        world = w; lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        world = w; nav = null; await ClearPath(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         await SendAll();
         await mod.InvokeVoidAsync("setCamera", -8.0, -12.0, 26.0, 0.9, -0.5);
         message = $"{title}: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * world.Metres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * world.Metres * world.Metres):N0} m2";
@@ -320,17 +334,75 @@
         await mod.InvokeVoidAsync("setLabels", new object[0]);
         await mod.InvokeVoidAsync("showConveyor", new double[0]);
         lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
-        world = StartMine(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        world = StartMine(); nav = null; await ClearPath(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
+    }
+
+    async Task ReplanPath()
+    {
+        route = null;
+        if (marks.Count < 2) { pathInfo = marks.Count == 0 ? "no points marked" : "1 point marked: mark the next one"; await DrawPath(); return; }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        nav ??= MinePath.BuildNav(world);
+        route = MinePath.Plan(nav, marks, MinePath.Spacing(cp));
+        pathInfo = route.Found ? $"{marks.Count} points, route {(route.Length * world.Metres):F0} m, {route.Targets.Count} passes ({sw.ElapsedMilliseconds} ms to plan, {nav.Floor.Count} surface faces)" : "no route: " + route.Status;
+        message = pathInfo;
+        await DrawPath();
+    }
+
+    async Task DrawPath()
+    {
+        static double[] Flat(IEnumerable<Vector3d> pts) => pts.SelectMany(p => new[] { p.x, p.y, p.z }).ToArray();
+        await mod.InvokeVoidAsync("setPath", route != null && route.Found ? Flat(route.Route) : new double[0], Flat(marks));
+    }
+
+    async Task UndoMark() { if (marks.Count > 0) marks.RemoveAt(marks.Count - 1); await ReplanPath(); }
+
+    async Task ClearPath() { marks.Clear(); route = null; pathInfo = "no points marked"; if (mod != null) await DrawPath(); }
+
+    void StopPath() { pathCancel = true; }
+
+    // the machine follows the route: for each pass it drives to its stand (one pivot radius behind the pass centre), then the pass is cut; stops at a failure or on Stop
+    async Task ExecutePath()
+    {
+        if (busy || route == null || !route.Found) return;
+        busy = true; pathRunning = true; pathCancel = false;
+        MinePathPlan plan = route;
+        double ob = 0, coal = 0; int done = 0;
+        string end = "done";
+        try {
+            for (int i = 0; i < plan.Targets.Count; ++i) {
+                if (pathCancel) { end = "stopped"; break; }
+                var st = MineWorld.PlanStand(plan.Targets[i], plan.Directions[i], cp);
+                await mod.InvokeVoidAsync("driveExcavator", st.pivot.x, st.pivot.y, st.z, st.heading / 64.0, world.Metres, SpecArgs);
+                MineOutcome o = world.Cut(plan.Targets[i], plan.Directions[i], cp, verify);
+                lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
+                foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
+                ob += o.Removed["overburden"]; coal += o.Removed["coal"]; ++done;
+                message = $"path: pass {done} of {plan.Targets.Count}, {M3(ob)} m3 overburden, {M3(coal)} m3 coal";
+                StateHasChanged();
+                await Task.Delay(1);
+                if (!o.Ok || !o.Sound) { end = "failed: " + o.Status; break; }
+            }
+        } finally { busy = false; pathRunning = false; }
+        nav = null; route = null; marks.Clear(); pathInfo = "no points marked";
+        await DrawPath();
+        if (lakeLevel > 0) await LakeChanged();
+        message = $"path {end}: {done} of {plan.Targets.Count} passes, overburden {M3(ob)} m3, coal {M3(coal)} m3";
+        StateHasChanged();
     }
 
     [JSInvokable]
     public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
     {
         if (sectionOn) { message = "Section view is on: switch it off to cut or dump."; StateHasChanged(); return; }
+        if (busy) { message = "A path is being dug: press Stop first."; StateHasChanged(); return; }
         // the dig layer of dig.js hands over the point half a ghost radius inside the surface
-        if (mode == "cut") {
+        if (mode == "path") {
+            marks.Add(new Vector3d(x, y, z));
+            await ReplanPath();
+        } else if (mode == "cut") {
             // the machine faces its work and drives there first (it does not jump), then the cut is made from where it stands
             var view = new Vector3d(dx, dy, dz);
             var target = new Vector3d(x, y, z);
@@ -339,6 +411,7 @@
             MineOutcome o = world.Cut(target, world.FaceDirection(target, view), cp, verify);
             lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
             foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
+            nav = null; route = null; marks.Clear(); await mod.InvokeVoidAsync("setPath", new double[0], new double[0]);
             message = $"cut: {o.Status}; overburden {M3(o.Removed["overburden"])} m3, coal {M3(o.Removed["coal"])} m3 in {o.Ms} ms";
         } else {
             var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);
