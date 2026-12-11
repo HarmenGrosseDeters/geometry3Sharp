@@ -95,6 +95,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ConeFlattening_NeverStops_WhenTheConesAreGiven()
+        {
+            DMesh3 mesh = SpikyBall();
+            // twelve given cones and a bound every factor exceeds: only the automatic placement may stop
+            var given = new ConeFlattening(mesh) { Cones = Enumerable.Range(0, 12).Where(v => mesh.IsVertex(v)).Take(12).ToArray(), EarlyStopCones = 12, EarlyStopFactor = 0 };
+            Assert.Equal(12, given.Cones.Count);
+            given.Compute();
+            Assert.False(given.EarlyStopped);
+            Assert.NotEqual("cone placement stopped early", (given.Result.Error ?? "").Split(':')[0]);
+        }
+
+        [Fact]
         public void Atlas_Auto_GivesTheSameAtlas_WithAndWithoutTheEarlyStop_WhenTheConeAttemptIsDiscarded()
         {
             DMesh3 mesh = SpikyBall();

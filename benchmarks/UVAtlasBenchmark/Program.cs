@@ -134,10 +134,6 @@ static class Program
         return 0;
     }
 
-    /// <summary>
-    /// atlas mesh out.obj: UVAtlasGenerator (Method = Auto, defaults) on the mesh, the atlas as OBJ in the layout of
-    /// UvEvaluation (face i = input triangle i), one JSON line with the status and the time of Compute.
-    /// </summary>
     // cone attempts (also the discarded ones): the trace is [cones, max |log scale factor|] per solve of the cone placement
     static void AddConeAttempts(Dictionary<string, object> r, UVAtlasGenerator gen)
     {
@@ -147,6 +143,10 @@ static class Program
             ["trace"] = a.Trace == null ? new List<double[]>() : a.Trace.ConvertAll(kv => new[] { (double)kv.Key, kv.Value }) });
     }
 
+    /// <summary>
+    /// atlas mesh out.obj: UVAtlasGenerator (Method = Auto, defaults) on the mesh, the atlas as OBJ in the layout of
+    /// UvEvaluation (face i = input triangle i), one JSON line with the status and the time of Compute.
+    /// </summary>
     static int Atlas(string[] args)
     {
         var r = new Dictionary<string, object>();
