@@ -83,9 +83,11 @@ namespace G3Demos.Demos
         /// of the neighbouring chunk's face in the same plane (both are the solid-solid interface). A face the neighbour no longer has (a cutter flush with the plane
         /// opened the neighbour) stays visible: it is the wall of the cavity.
         /// </summary>
-        public List<int> VisibleTriangles(int idx)
+        public List<int> VisibleTriangles(int idx) => VisibleTriangles(idx, Chunks[idx]);
+
+        /// <summary> the same for a mesh derived from chunk <paramref name="idx"/> (for example the part of it behind a section plane); the neighbours are the world's chunks </summary>
+        public List<int> VisibleTriangles(int idx, DMesh3 m)
         {
-            DMesh3 m = Chunks[idx];
             int[] cell = { idx % Nx, idx / Nx % Ny, idx / (Nx * Ny) };
             int[] n = { Nx, Ny, Nz };
             double[] c = { Cx, Cy, Cz };

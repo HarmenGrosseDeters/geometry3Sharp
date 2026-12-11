@@ -72,6 +72,15 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
+await page.check('#mine-section');
+await page.waitForSelector('#mine-section-table', { timeout: 180000 });
+const rows = await page.$$eval('#mine-section-table tr', trs => trs.map(t => [...t.children].map(c => c.textContent.trim())));
+const num = t => Number(t.replace(/[^0-9]/g, ''));
+const bands = rows.slice(0, 6).map(r => num(r[1])), total = num(rows[6][1].split('(')[0]);
+console.log('section rows: ' + JSON.stringify(rows));
+if (!(total > 0) || Math.abs(bands.reduce((a, b) => a + b, 0) - total) > 6) problems.push(`strata areas ${bands} do not add up to ${total}`);
+await page.waitForTimeout(800);
 if (shot) await page.screenshot({ path: shot });
 await browser.close();
 server.close();

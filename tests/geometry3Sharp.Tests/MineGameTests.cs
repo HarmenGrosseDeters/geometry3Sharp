@@ -239,5 +239,114 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2f, maxCoalZ);
             Assert.Equal(2f, minObZ);
         }
+
+        // ---- sections ----
+
+        [Fact]
+        public void ClippedArea_ClipsATriangleToAZRange()
+        {
+            Assert.Equal(1.5, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 0, 1), 12);
+            Assert.Equal(0.5, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 1, 2), 12);
+            Assert.Equal(2.0, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, -1, 3), 12);
+            Assert.Equal(0.0, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 3, 4), 12);
+        }
+
+        [Theory]
+        [InlineData(0, 10.0)]     // inside a chunk
+        [InlineData(0, 12.0)]     // exactly on a chunk plane
+        [InlineData(1, 6.5)]
+        [InlineData(1, 8.0)]
+        public void Section_OfAnUntouchedWorld_HasTheFullStrataArea(int axis, double p)
+        {
+            var w = new MineWorld();                                          // 24 x 24 units, strata over 10 units of height
+            string before = w.Hash();
+            MineWorld.SectionResult r = w.Section(axis, p);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(before, w.Hash());                                   // the world is not changed
+            Assert.Equal(24.0 * 10, r.Area, 9);
+            for (int k = 0; k < MineWorld.Strata.Length; ++k)
+                Assert.Equal(24.0 * (MineWorld.Strata[k].z1 - MineWorld.Strata[k].z0), r.BandArea[k], 9);
+            Assert.NotEmpty(r.Chunks.Where(c => c.mesh != null));
+        }
+
+        [Fact]
+        public void Section_DropsTheChunksBehindThePlane_AndKeepsTheOthers()
+        {
+            var w = new MineWorld();
+            MineWorld.SectionResult r = w.Section(0, 12);                    // cells 0, 1, 2 along x lie behind the plane
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                int cell = chunk % w.Layers[layer].World.Nx;
+                if (cell < 3) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            MineWorld.SectionResult r2 = w.Section(0, 10);                   // the plane crosses cell 2
+            Assert.All(r2.Chunks.Where(c => c.chunk % 6 == 2), c => Assert.NotNull(c.mesh));
+            Assert.All(r2.Chunks.Where(c => c.chunk % 6 < 2), c => Assert.Null(c.mesh));
+        }
+
+        [Fact]
+        public void Section_OnAChunkPlane_DrawsTheCapOfTheChunkBesideIt()
+        {
+            var w = new MineWorld();
+            MineWorld.SectionResult r = w.Section(0, 12);                    // cell 3 starts exactly at x = 12
+            var (layer, chunk, mesh) = r.Chunks.First(c => c.layer == 0 && c.chunk == 3);
+            // cap (2) + the outer face at y = 0 (2) + the outer bottom face (2); the faces towards chunks that are kept stay hidden
+            Assert.Equal(6, mesh.indices.Length / 3);
+            float minX = Enumerable.Range(0, mesh.positions.Length / 3).Min(i => mesh.positions[3 * i]);
+            Assert.Equal(12f, minX);
+        }
+
+        [Fact]
+        public void Dump_WhoseUnionFails_IsCountedAsFailed_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(w.Dump(new Vector3d(4, 4, 10), 2, 1, 1.5).ok);
+            w.Spoil.RemoveTriangle(0);                                       // the spoil is no longer a closed solid: the union refuses it
+            double pending = w.Pending;
+            int tris = w.Spoil.TriangleCount;
+            var d = w.Dump(new Vector3d(5, 4, 10), 2, 1, 1.5);
+            Assert.False(d.ok);
+            Assert.Equal(1, w.Failed);
+            Assert.Equal(1, w.Dumps);
+            Assert.Equal(pending, w.Pending);
+            Assert.Equal(tris, w.Spoil.TriangleCount);
+        }
+
+        static double PitWidthBand(double z0, double z1)
+        {
+            // the pit's width in y through its centre at height z: 2 * (h0 + 0.5 (z - floor)) on each bench (h0 12, 9, 6, 3, floors 8, 6, 4, 2)
+            double area = 0;
+            foreach (var (h0, floor) in new[] { (12.0, 8.0), (9.0, 6.0), (6.0, 4.0), (3.0, 2.0) }) {
+                double a = Math.Max(z0, floor), b = Math.Min(z1, floor + 2);
+                if (b <= a) continue;
+                double wa = 2 * (h0 + 0.5 * (a - floor)), wb = 2 * (h0 + 0.5 * (b - floor));
+                area += (wa + wb) / 2 * (b - a);
+            }
+            return area;
+        }
+
+        [Fact]
+        public void Section_ThroughThePit_HasTheStrataAreaOfTheBenches()
+        {
+            MineWorld w = MineWorld.CreatePit();                             // 32 x 32, benches centred on x = y = 16
+            MineWorld.SectionResult r = w.Section(0, 16);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(32.0 * 10 - PitWidthBand(0, 10), r.Area, 7);
+            for (int k = 0; k < MineWorld.Strata.Length; ++k) {
+                var (name, z0, z1, _) = MineWorld.Strata[k];
+                Assert.True(Math.Abs(r.BandArea[k] - (32.0 * (z1 - z0) - PitWidthBand(z0, z1))) < 1e-7, $"{name}: {r.BandArea[k]}");
+            }
+            Assert.Equal(64.0, r.BandArea[5], 9);                            // the seam is untouched
+        }
+
+        [Fact]
+        public void Section_ClipsTheSpoil()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(w.Dump(new Vector3d(10, 10, 10), 3, 1, 2).ok);
+            Assert.NotNull(w.Section(0, 10).Spoil);                           // the heap spans x = 7 .. 13: part of it is left
+            Assert.Null(w.Section(0, 14).Spoil);                              // all of it is behind the plane
+        }
     }
 }

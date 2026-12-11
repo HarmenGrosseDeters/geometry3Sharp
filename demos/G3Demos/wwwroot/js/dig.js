@@ -254,3 +254,35 @@ export function showExcavator(x, y, z, turns) {
     excavator.rotation.z = turns * Math.PI * 2;
     excavator.visible = true;
 }
+
+export function setExcavatorVisible(v) { if (excavator) excavator.visible = v; }
+
+// labels next to a section: [{ x, y, z, text, color: '#rrggbb' }]; an empty list removes them
+let labelGroup = null;
+export function setLabels(labels) {
+    if (!scene) return;
+    if (labelGroup) { scene.remove(labelGroup); labelGroup.children.forEach(o => { o.material.map.dispose(); o.material.dispose(); }); labelGroup = null; }
+    if (!labels || labels.length === 0) return;
+    labelGroup = new THREE.Group();
+    for (const l of labels) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 96;
+        const g = c.getContext('2d');
+        g.font = 'bold 38px sans-serif';
+        g.fillStyle = 'rgba(255,255,255,0.88)';
+        g.fillRect(0, 0, 512, 96);
+        g.fillStyle = l.color;
+        g.fillRect(0, 0, 18, 96);
+        g.fillStyle = '#1e293b';
+        g.textBaseline = 'middle';
+        g.fillText(l.text, 30, 48);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+        sp.scale.set(7, 1.3, 1);
+        sp.position.set(l.x, l.y, l.z);
+        sp.renderOrder = 10;
+        labelGroup.add(sp);
+    }
+    scene.add(labelGroup);
+}
