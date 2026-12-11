@@ -621,11 +621,11 @@ namespace g3
                 try {
                     var failure = InsertConstraints();
                     if (failure != null) return failure;
-                    // a last linear pass: every unconstrained edge locally Delaunay, so the result is a constrained Delaunay triangulation
-                    var bad = k.NonDelaunayEdges();
+                    // a last linear pass: every unconstrained edge locally Delaunay, and unconstrained cocircular tie cells canonicalized (#2557)
+                    var bad = k.VerifyAndCanonicalizeConstrainedTies();
                     if (bad.Count > 0) {
                         k.RestoreDelaunay(bad);
-                        if (k.NonDelaunayEdges().Count > 0) return Fail(Triangulation2FailureKind.InvalidTopology, null, "the constrained Delaunay property could not be restored");
+                        if (k.VerifyAndCanonicalizeConstrainedTies().Count > 0) return Fail(Triangulation2FailureKind.InvalidTopology, null, "the constrained Delaunay property could not be restored");
                     }
                 } catch (InvalidOperationException e) {
                     return Fail(Triangulation2FailureKind.InvalidTopology, null, e.Message);

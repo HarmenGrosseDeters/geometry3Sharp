@@ -649,15 +649,16 @@ namespace geometry3Sharp.Tests
             Assert.Contains(seventh.RefinedCompact.SavedSources, s => s.VB < 0 && s.Locked && s.BX == 8.0 && s.BY == 8.0);
             Assert.All(seventh.Base.Vertices, v => { Assert.NotEqual(long.MinValue, BitConverter.DoubleToInt64Bits(v.x)); Assert.NotEqual(long.MinValue, BitConverter.DoubleToInt64Bits(v.y)); });
 
-            // All 7 hashes pinned bit-for-bit against origin/master (7289bbdf) across geometry, topology,
-            // subsegments, markers, heights, provenance metadata, SavedSources, and TryLocate queries.
+            // All 7 hashes pinned bit-for-bit across geometry, topology, subsegments, markers, heights, provenance metadata,
+            // SavedSources, and TryLocate queries (hRich, hSnap, hRefine, seventh.Hash re-pinned for #2557 canonical cocircular tie diagonals:
+            // hRich was 0xBE7AE4DFC11BBD6AUL, hSnap was 0x8B4C1CB54B7ADA9AUL, hRefine was 0x0281FA073BFD8070UL, seventh.Hash was 0xE8CA8F002E558523UL).
             Assert.Equal(0x1EE046288D14710EUL, hCoast);
             Assert.Equal(0xE1B2594D8781843EUL, hParcels);
             Assert.Equal(0x6CA33D29EE192A16UL, hCrossings);
-            Assert.Equal(0xBE7AE4DFC11BBD6AUL, hRich);
-            Assert.Equal(0x8B4C1CB54B7ADA9AUL, hSnap);
-            Assert.Equal(0x0281FA073BFD8070UL, hRefine);
-            Assert.Equal(0xE8CA8F002E558523UL, seventh.Hash);
+            Assert.Equal(0xB1CAFA7D0B500775UL, hRich);
+            Assert.Equal(0x3AFE53F975CA249EUL, hSnap);
+            Assert.Equal(0x4FCD9A8BD3070F2BUL, hRefine);
+            Assert.Equal(0xB8C5C65645E39F0EUL, seventh.Hash);
         }
 
         [Fact]

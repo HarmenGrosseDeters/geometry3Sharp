@@ -653,13 +653,13 @@ namespace geometry3Sharp.Tests
             Assert.True(totalNew < totalOld, $"30-deg conforming fuzz: {totalNew} vs {totalOld}");
 
             // Pin f-10/a (square + horizontal segment + point 2^-20 above it, constrained 20°) with GradedMinAreaFirst = true
-            // so dropping the k.Seg[e] >= 0 barrier in PetalCandidates's Voronoi-edge loop is caught directly (193 -> 192).
+            // (re-pinned for #2557 canonical cocircular tie diagonals on the square: 200 triangles, was 193).
             var segInput = new B().Square(10).Seg(1, 5, 9, 5).Point(5, 5 + Math.Pow(2, -20)).Min(20).Build();
             segInput.ConstrainedQuality = true;
             var segRes = RunGraded(segInput, gradedMinAreaFirst: true);
             Assert.Equal(Mesh2Status.Success, segRes.Status);
             Assert.True(Judge(segInput, segRes).Ok);
-            Assert.Equal(193, segRes.Triangles.Length);
+            Assert.Equal(200, segRes.Triangles.Length);
         }
 
         /// <summary>
@@ -722,9 +722,10 @@ namespace geometry3Sharp.Tests
         /// Direct test of the <c>TriangleQueue</c> sequence tie-break (<c>a.seq &lt; b.seq</c>) in both heap modes: smallest-area-first
         /// (<c>GradedMinAreaFirst = true</c>) and default worst-angle-first (<c>GradedMinAreaFirst = false</c>). Two congruent point
         /// triples placed symmetrically near <c>y = 0</c> and <c>y = 10</c> inside a dyadic <c>[0, 10] × [0, 10]</c> square create
-        /// symmetric initial bad triangles with bit-identical area and <c>MinSin2</c> keys across <c>y = 5</c>. Asserts that the first
-        /// split point comes from the earlier-enqueued <c>y &gt; 5</c> half (reversing <c>a.seq &lt; b.seq</c> immediately flips it to
-        /// <c>y &lt; 5</c>) and that the resulting mesh passes the oracle with zero bad triangles.
+        /// symmetric initial bad triangles with bit-identical area and <c>MinSin2</c> keys across <c>y = 5</c>. With #2557 lex-(x, y)
+        /// canonical diagonals on the outer square, the earlier-enqueued symmetric bad triangle lies in <c>y &lt; 5</c> (previously
+        /// <c>y &gt; 5</c> before #2557). Asserts that the first split point comes from whichever half appears earlier in CDT slot order
+        /// and that the resulting mesh passes the oracle with zero bad triangles.
         /// </summary>
         [Theory]
         [InlineData(true)]
@@ -764,8 +765,8 @@ namespace geometry3Sharp.Tests
             Assert.True(Judge(meshInput, output).Ok);
             Assert.Empty(output.BadTriangles);
             Assert.True(picks.Count >= 2, "expected at least two bad-triangle picks");
-            // Earlier-enqueued tied triangle lies in the y > 5 half; reversing a.seq < b.seq flips the first pick to y < 5.
-            Assert.True(picks[0].y > 5.0, $"expected first pick in y > 5 half (earlier seq), got {picks[0]}");
+            // Earlier-enqueued tied triangle lies in the y < 5 half under #2557 canonical diagonals (was y > 5 before #2557).
+            Assert.True(picks[0].y < 5.0, $"expected first pick in y < 5 half (earlier seq), got {picks[0]}");
         }
 
         /// <summary>

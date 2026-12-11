@@ -302,7 +302,7 @@ namespace g3
         /// are the half-edges a -> d and d -> b, the former outer edges of the second triangle (opposite c).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        void Flip(int e, out int n1, out int n2)
+        internal void Flip(int e, out int n1, out int n2)
         {
             var V = this.V; var H = this.H; var Seg = this.Seg; var leaving = this.leaving;
             Debug.Assert(e >= 0);
@@ -882,6 +882,11 @@ namespace g3
             }
         }
 
+        /// <summary> for tests: whether the last constrained tie pass took the small-tie path (below SmallTieCap) </summary>
+        internal bool LastConstrainedCanonicalizeUsedSmallTiePath;
+        /// <summary> for tests: number of unconstrained cocircular interior edges resolved in the last constrained pass </summary>
+        internal int LastConstrainedTieEdgeCount;
+
         /// <summary> every unconstrained real edge that is not locally Delaunay, as a key </summary>
         internal List<long> NonDelaunayEdges()
         {
@@ -893,6 +898,179 @@ namespace g3
                 if (ExactPredicates.InCircle(Point(a0), Point(b0), Point(c), Point(d)) > 0) result.Add(Key(a0, b0));
             }
             return result;
+        }
+
+        /// <summary>
+        /// Fused verification and tie-canonicalization pass for the constrained phase (#2557): finds all non-Delaunay
+        /// unconstrained real edges; when none exist, canonicalizes every connected unconstrained cocircular cell to
+        /// the fan from its lexicographically smallest vertex in (x, y) (equivalent to paraboloid symbolic perturbation).
+        /// Costs zero extra InCircle evaluations and zero extra tie allocations when no cocircular ties exist.
+        /// </summary>
+        internal List<long> VerifyAndCanonicalizeConstrainedTies()
+        {
+            LastConstrainedCanonicalizeUsedSmallTiePath = false;
+            LastConstrainedTieEdgeCount = 0;
+            var result = new List<long>();
+            int slots = TriangleSlots;
+            int smallCap = Math.Min(SmallTieCap, int.MaxValue / 2);
+            int[] parent = null;
+            int[] tieEdges = null;
+            int ties = 0;
+            for (int e = 0; e < 3 * slots; ++e) {
+                int f = H[e];
+                int t = e / 3;
+                int t2 = f / 3;
+                if (f < e || Seg[e] >= 0 || IsGhost(t) || IsGhost(t2)) continue;
+                int a0 = V[e], b0 = V[Next(e)], c = V[Next(Next(e))], d = V[Next(Next(f))];
+                int s = ExactPredicates.InCircle(Point(a0), Point(b0), Point(c), Point(d));
+                if (s > 0) {
+                    result.Add(Key(a0, b0));
+                } else if (s == 0 && result.Count == 0) {
+                    if (parent == null) {
+                        if (ties < smallCap) {
+                            if (tieEdges == null) tieEdges = new int[32];
+                            else if (2 * ties == tieEdges.Length) Array.Resize(ref tieEdges, Math.Min(2 * smallCap, 2 * tieEdges.Length));
+                            tieEdges[2 * ties] = t;
+                            tieEdges[2 * ties + 1] = t2;
+                        } else {
+                            parent = new int[slots];
+                            for (int j = 0; j < slots; ++j) parent[j] = j;
+                            for (int j = 0; j < ties; ++j) Union(parent, tieEdges[2 * j], tieEdges[2 * j + 1]);
+                            tieEdges = null;
+                            Union(parent, t, t2);
+                        }
+                    } else {
+                        Union(parent, t, t2);
+                    }
+                    ++ties;
+                }
+            }
+            if (result.Count == 0 && ties > 0) {
+                LastConstrainedTieEdgeCount = ties;
+                if (parent == null) {
+                    LastConstrainedCanonicalizeUsedSmallTiePath = true;
+                    CanonicalizeSmallTiesConstrained(tieEdges, ties);
+                } else {
+                    CanonicalizeDenseTiesConstrained(parent);
+                }
+            }
+            return result;
+        }
+
+        void CanonicalizeDenseTiesConstrained(int[] parent)
+        {
+            int slots = TriangleSlots;
+            var V = this.V;
+            int inf = Infinite;
+            var count = new int[slots + 2];
+            int realCount = 0;
+            for (int t = 0, i = 0; t < slots; ++t, i += 3) {
+                if (V[i] == inf || V[i + 1] == inf || V[i + 2] == inf) { parent[t] = -1; continue; }
+                int r = Find(parent, t);
+                parent[t] = r;
+                count[r + 2]++;
+                ++realCount;
+            }
+            for (int t = 0; t <= slots; ++t) count[t + 1] += count[t];
+            var members = new int[realCount];
+            for (int t = 0; t < slots; ++t) {
+                int r = parent[t];
+                if (r >= 0) members[count[r + 1]++] = t;
+            }
+            for (int root = 0; root < slots; ++root) {
+                int from = count[root], to = count[root + 1];
+                if (to - from < 2) continue;
+                FanConstrained(parent, root, members, from, to, false);
+            }
+        }
+
+        void CanonicalizeSmallTiesConstrained(int[] tieEdges, int ties)
+        {
+            EnsureMark();
+            if (stamp >= int.MaxValue - 1) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
+            int st = ++stamp;
+            var markArr = mark;
+            var localTri = new int[Math.Min(TriangleSlots, 2 * ties)];
+            int m = 0;
+            for (int k = 0; k < ties; ++k) {
+                int a = tieEdges[2 * k], b = tieEdges[2 * k + 1];
+                if (markArr[a] != st) { markArr[a] = st; localTri[m++] = a; }
+                if (markArr[b] != st) { markArr[b] = st; localTri[m++] = b; }
+            }
+            Array.Sort(localTri, 0, m);
+            for (int i = 0; i < m; ++i) markArr[localTri[i]] = ~i;
+            try {
+                var parent = new int[m];
+                for (int i = 0; i < m; ++i) parent[i] = i;
+                for (int k = 0; k < ties; ++k)
+                    Union(parent, ~markArr[tieEdges[2 * k]], ~markArr[tieEdges[2 * k + 1]]);
+                var count = new int[m + 2];
+                for (int i = 0; i < m; ++i) {
+                    int r = Find(parent, i);
+                    parent[i] = r;
+                    count[r + 2]++;
+                }
+                for (int i = 0; i <= m; ++i) count[i + 1] += count[i];
+                var members = new int[m];
+                for (int i = 0; i < m; ++i)
+                    members[count[parent[i] + 1]++] = localTri[i];
+                for (int root = 0; root < m; ++root) {
+                    int from = count[root], to = count[root + 1];
+                    if (to - from < 2) continue;
+                    FanConstrained(parent, root, members, from, to, true);
+                }
+            } finally {
+                for (int i = 0; i < m; ++i) markArr[localTri[i]] = 0;
+            }
+        }
+
+        void FanConstrained(int[] parent, int root, int[] members, int from, int to, bool small)
+        {
+            // Constraint crossings create vertices >= N + 1, so startAt must cover VertexCount, not just N + 1.
+            EnsureStartAt(VertexCount);
+            var V = this.V; var H = this.H; var Seg = this.Seg;
+            var markArr = mark;
+            var sAt = startAt; var tV = tmpV; var tOut = tmpOut;
+            int start = -1, nb = 0;
+            for (int m = from; m < to; ++m) {
+                int b0 = 3 * members[m];
+                for (int k = 0; k < 3; ++k) {
+                    int e = b0 + k, f = H[e];
+                    int t2 = f / 3;
+                    // VerifyAndCanonicalizeConstrainedTies unions only across Seg[e] < 0, and every constrained chord splits D(O_C).
+                    if (small ? (markArr[t2] < 0 && parent[~markArr[t2]] == root) : (parent[t2] == root)) continue;
+                    int u = V[e];
+                    if (nb == tV.Length) { EnsureTemp(2 * nb); tV = tmpV; tOut = tmpOut; }
+                    sAt[u] = nb;
+                    tV[nb] = V[k == 2 ? b0 : e + 1];
+                    tOut[nb] = f;
+                    // Coordinate lex order (x, y) is invariant under BRIO, Option C partition, and crossing numbering.
+                    if (start < 0 || Less(u, start)) start = u;
+                    ++nb;
+                }
+            }
+            int cells = to - from;
+            if (nb != cells + 2) throw new InvalidOperationException("DelaunayKernel2: a cocircular cell is not a disk");
+            int prevSlot = -1;
+            int startIdx = sAt[start];
+            int w1 = tV[startIdx];
+            int firstOutside = tOut[startIdx];
+            int cur = w1;
+            for (int i = 0; i < cells; ++i) {
+                int s = members[from + i];
+                int curIdx = sAt[cur];
+                int nxt = tV[curIdx];
+                int sb = 3 * s;
+                V[sb] = start; V[sb + 1] = cur; V[sb + 2] = nxt;
+                int o1 = tOut[curIdx];
+                Join(sb + 1, o1, Seg[o1]);
+                if (i == 0) { Join(sb, firstOutside, Seg[firstOutside]); }
+                else { Join(sb, 3 * prevSlot + 2, -1); }
+                if (i == cells - 1) { int o2 = tOut[sAt[nxt]]; Join(sb + 2, o2, Seg[o2]); }
+                Touch(s);
+                prevSlot = s;
+                cur = nxt;
+            }
         }
 
         static long Key(int a, int b) => ((long)a << 32) | (uint)b;
