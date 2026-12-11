@@ -32,6 +32,9 @@
             <label>Position: @sectionPos.ToString("F1") (of @((sectionAxis == 0 ? world.SizeX : world.SizeY).ToString("F0")))
                 <input id="mine-section-pos" type="range" min="1" max="@((sectionAxis == 0 ? world.SizeX : world.SizeY) - 1)" step="0.5" @bind="sectionPos" @bind:event="onchange" @bind:after="SectionChanged" /></label>
         }
+        <h3>Spreader</h3>
+        <button id="mine-spreader" disabled="@(!ready || busy || sectionOn)" @onclick="RunSpreader">Spreader: dump the haul</button>
+        <p class="muted">The conveyor carries the haul to the dump field; the spreader puts one heap after the other (exact union into the spoil) until the haul is used up. Heaps used: @world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows).</p>
         <button id="mine-reset" @onclick="Reset">New mine</button>
     </aside>
     <main>
@@ -43,6 +46,11 @@
     <aside class="status" id="dig-status">
         <section>
             <h3>Mass balance (1 unit = 10 m)</h3>
+            <div id="mine-bars" class="bars">
+                <div class="bar"><span>overburden removed</span><div class="track"><div class="fill dumped" style="width:@Pct(world.DumpedBank, world.OverburdenRemoved)%"></div><div class="fill hauled" style="width:@Pct(world.Pending, world.OverburdenRemoved)%"></div></div><small>dumped @M3(world.DumpedBank) | on the belt @M3(world.Pending) m3</small></div>
+                <div class="bar"><span>stripping ratio (target 6.2 : 1)</span><div class="track"><div class="fill ratio" style="width:@Pct(Ratio, 12)%"></div></div><small>@(world.CoalRemoved > 0 ? Ratio.ToString("F2") + " : 1" : "no coal yet")</small></div>
+                <div class="bar"><span>dump field</span><div class="track"><div class="fill field" style="width:@Pct(world.HeapsPlaced, MineWorld.DumpColumns * MineWorld.DumpRows)%"></div></div><small>@world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows) heaps</small></div>
+            </div>
             <table>
                 <tr><td>cuts / dumps / failed</td><td>@world.Cuts / @world.Dumps / @world.Failed</td></tr>
                 <tr><td>overburden removed</td><td>@M3(world.OverburdenRemoved) m3, @T(world.OverburdenRemoved, 0) t</td></tr>
@@ -88,6 +96,9 @@
     IJSObjectReference mod;
     DotNetObjectReference<MineGame> self;
 
+    bool busy;
+    double Ratio => world.CoalRemoved > 0 ? world.OverburdenRemoved / world.CoalRemoved : 0;
+    static string Pct(double a, double b) => (b > 0 ? Math.Min(100, 100 * a / b) : 0).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
     static string M3(double u3) => (u3 * MineWorld.M3PerUnit3).ToString("N0");
     string T(double u3, int layer) => (u3 * MineWorld.M3PerUnit3 * world.Layers[layer].Density).ToString("N0");
     double SpoilVolume => world.Spoil == null ? 0 : Shapes.Volume(world.Spoil);
@@ -156,10 +167,42 @@
         message = sec.Ok ? $"section at {(axis == 0 ? "x" : "y")} = {sectionPos:F1}: cap area {(sec.Area * 100):N0} m2 in {sec.Ms} ms" : "section failed: " + sec.Status;
     }
 
+    // the conveyor: from the pit crest over the field to the dump field, then the boom of the spreader to the next heap
+    async Task ShowConveyor()
+    {
+        int next = Math.Min(world.HeapsPlaced, MineWorld.DumpColumns * MineWorld.DumpRows - 1);
+        Vector3d h = MineWorld.HeapPosition(next);
+        double zb = 13.0;
+        await mod.InvokeVoidAsync("showConveyor", new[] { world.SizeX / 2, world.SizeY / 2, zb, MineWorld.DumpX0 - 4, world.SizeY / 2, zb, MineWorld.DumpX0 - 4, h.y, zb, h.x, h.y, zb - 0.8 });
+    }
+
+    async Task RunSpreader()
+    {
+        if (busy) return;
+        busy = true;
+        await ShowConveyor();
+        int placed = 0; string stopped = "";
+        while (true) {
+            var r = world.SpreaderRun(1);
+            if (r.Placed == 0) { stopped = r.Stopped; break; }
+            ++placed;
+            await SendSpoil();
+            await ShowConveyor();
+            message = $"spreader: {placed} heaps ...";
+            StateHasChanged();
+            await Task.Delay(1);
+        }
+        busy = false;
+        await mod.InvokeVoidAsync("setCamera", MineWorld.DumpX0 - 18.0, 16.0, 24.0, 0.0, -0.55);
+        message = $"spreader: {placed} heaps placed, stopped: {stopped}";
+        StateHasChanged();
+    }
+
     async Task Reset()
     {
         sectionOn = false; sec = null;
         await mod.InvokeVoidAsync("setLabels", new object[0]);
+        await mod.InvokeVoidAsync("showConveyor", new double[0]);
         world = MineWorld.CreatePit(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();

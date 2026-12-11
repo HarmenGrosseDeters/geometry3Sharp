@@ -72,6 +72,20 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
+const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+await page.click('#mine-spreader');
+try { await page.waitForFunction(() => /spreader: \d+ heaps placed/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 300000 }); }
+catch { problems.push('the spreader run did not finish'); }
+const dumpsAfter = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+console.log((await page.textContent('#dig-headline')).trim());
+if (!(dumpsAfter > dumpsBefore)) problems.push(`the spreader placed no heap (${dumpsBefore} -> ${dumpsAfter})`);
+if (!/not enough hauled material|requested heaps|dump field is full/.test(await page.textContent('#dig-headline'))) problems.push('the spreader gave no stop reason');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures after the spreader');
+if (!(await page.$('#mine-bars .bar'))) problems.push('no mass balance bars');
+const st2 = (await page.textContent('#dig-status')).replace(/\s+/g, ' ');
+if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(st2)) problems.push('a residual above 1e-9 after the spreader');
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-spreader.png') });
 // section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
 await page.check('#mine-section');
 await page.waitForSelector('#mine-section-table', { timeout: 180000 });

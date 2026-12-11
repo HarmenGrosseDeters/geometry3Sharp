@@ -359,6 +359,46 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Section_OfANonSquareWorld_StepsTheChunksAlongYByTheYGrid()
+        {
+            var w = new MineWorld(24, 16, 2, 8, 4);                          // 6 x 4 chunks: a wrong row/column mix-up shows
+            Assert.NotEqual(w.Layers[0].World.Nx, w.Layers[0].World.Ny);
+            MineWorld.SectionResult r = w.Section(1, 8);                     // rows 0 and 1 lie behind the plane, the plane is the start of row 2
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(24.0 * 10, r.Area, 9);
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 2) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            MineWorld.SectionResult r2 = w.Section(1, 6);                    // inside row 1
+            foreach (var (layer, chunk, mesh) in r2.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 1) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            Assert.Equal(24.0 * 10, r2.Area, 9);
+        }
+
+        [Fact]
+        public void Section_OfACutWorld_KeepsTheHiddenFaceSetOfTheChunksBeyondThePlane()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(14, 12, 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            Assert.True(w.Layers[0].World.SeamTriangles() > 0);
+            MineWorld.SectionResult r = w.Section(0, 8);                     // chunks of cell 2 and beyond (x >= 8) are not crossed
+            int compared = 0;
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                if (chunk % cw.Nx < 3) continue;                     // cell 2 starts on the plane: its face there is the cap, drawn on purpose
+                RenderMesh plain = w.Render(layer, chunk);
+                Assert.Equal(plain?.indices.Length ?? 0, mesh?.indices.Length ?? 0);   // the same faces stay hidden as in the plain view
+                ++compared;
+            }
+            Assert.True(compared > 10);
+        }
+
+        [Fact]
         public void Section_OnAChunkPlane_DrawsTheCapOfTheChunkBesideIt()
         {
             var w = new MineWorld();
