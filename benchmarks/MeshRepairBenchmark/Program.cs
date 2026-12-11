@@ -211,7 +211,7 @@ class Program
                     double wf = double.Parse(wallEnv, System.Globalization.CultureInfo.InvariantCulture);
                     double wmin = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_WALLMIN") ?? "0.25", System.Globalization.CultureInfo.InvariantCulture);
                     var wsw = Stopwatch.StartNew();
-                    try { qr.SizeFunction = RemeshSizing.FromWallThickness(mesh, wf, wmin * qr.TargetEdgeLength); } catch (Exception ex) { r["wall_error"] = ex.GetType().Name; }
+                    try { var wallF = RemeshSizing.FromWallThickness(mesh, wf, wmin * qr.TargetEdgeLength); double tgt = qr.TargetEdgeLength; qr.SizeFunction = wallF == null ? null : (Func<Vector3d, double>)(pt => { double w = wallF(pt); return double.IsNaN(w) ? tgt : Math.Min(tgt, w); }); }  catch (Exception ex) { r["wall_error"] = ex.GetType().Name; }
                     r["wall_frac"] = wf; r["t_wall_ms"] = wsw.ElapsedMilliseconds;
                 }
                 var qsw = Stopwatch.StartNew();
