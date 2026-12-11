@@ -234,6 +234,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Flips(mesh));
         }
 
+        [Theory]
+        [InlineData(false, 999.54)]
+        [InlineData(true, 1025.54)]
+        public void SmallCavity_SurvivesTheExactResolve_OfAnInputWithACrossingBar(bool secondBody, double signedVolume)
+        {
+            // (found by the corpus A/B: the repair stage turns every component outward, the cavity of the input became an outward shell inside the body, which the nonzero
+            // rule merges, and the exact resolve filled it. The orientation evidence is the input's: a small void of 0.1 % of the volume is below the volume check's bound)
+            DMesh3 m = Box(new Vector3d(0, 0, 0), 5.0);
+            DMesh3 v = Box(new Vector3d(1, 0, 0), 0.5);
+            v.ReverseOrientation(false);
+            MeshEditor.Append(m, v);
+            MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh());
+            if (secondBody)
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(-4, 3, 0), new Vector3d(2, 2.5, 2)), NoSharedVertices = false }.Generate().MakeDMesh());
+            MeshRobustRepair r = Repair(m, out bool ok);
+            Assert.True(ok, r.ResultReason);
+            Assert.True(r.UsedExactResolve);
+            var cc = new MeshConnectedComponents(r.Mesh);
+            cc.FindConnectedT();
+            Assert.Equal(2, cc.Count);
+            Assert.Equal(signedVolume, MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x, 2);
+        }
+
         [Fact]
         public void JustBelowHalf_Merges_JustAbove_IsRefused()
         {

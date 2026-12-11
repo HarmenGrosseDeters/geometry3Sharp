@@ -214,10 +214,12 @@ namespace geometry3Sharp.Tests
             AssertCleanFinite(cached.repair.Mesh);
             Assert.Equal(MasterHash_HollowIndented, cached.hash);
             AssertBitIdentical(uncached, cached);
-            Assert.True(cached.repair.ExactResolveRoundsUsed >= 2,
-                $"Expected 2 exact-resolve rounds on 215386 stand-in, got {cached.repair.ExactResolveRoundsUsed}");
-            Assert.True(cached.repair.ApplyCacheOrientedCopyHits >= 2,
-                $"Expected OrientedCopy cache hits across attempt 1 & oriented_by_reference, got {cached.repair.ApplyCacheOrientedCopyHits}");
+            // (#2609: the repair result is oriented by the input before the first resolve, so the master's second attempt, oriented by the input, is not needed
+            // any more: the same bits in one round)
+            Assert.True(cached.repair.ExactResolveRoundsUsed >= 1,
+                $"Expected an exact-resolve round on 215386 stand-in, got {cached.repair.ExactResolveRoundsUsed}");
+            Assert.True(cached.repair.ApplyCacheOrientedCopyHits >= 1,
+                $"Expected an OrientedCopy cache hit (the repair result's orientation by the input and the resolve), got {cached.repair.ApplyCacheOrientedCopyHits}");
             Assert.True(cached.repair.ApplyCacheInvertedHits >= 1,
                 $"Expected FindInvertedComponents cache hit, got {cached.repair.ApplyCacheInvertedHits}");
         }

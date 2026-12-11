@@ -1630,6 +1630,15 @@ namespace gs
             end_phase("repair");
             if (CancelF())
                 return false;
+            // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
+            // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
+            // follow the input's solid is oriented by it (only for an input with nested shells, and only if a component is reversed by it)
+            if (MinVolumeIoU > 0 && result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && MeshPostRepairCleanup.MayHaveNestedShells(reference)) {
+                DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
+                if (reversedByInput > 0)
+                    result = byInput;
+                end_phase("repair_orient");
+            }
             FallbackReason = not_clean_reason(result, CheckSelfIntersections);
             end_phase("check");
             DMesh3 solidifyFrom = result;
