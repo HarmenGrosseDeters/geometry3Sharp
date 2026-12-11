@@ -12,8 +12,13 @@ namespace geometry3Sharp.Tests
     /// SharedPositionsTouch false/true, NoSeparatingAxesOnThisThread, multi-hub / Kind 4 fallback, budget-capped
     /// near()-invariance, OutlierBoxPartition composition, serial == parallel == reverse-serial, and reuse.
     /// </summary>
-    public class MeshRoundingRepairTestsHubStar
+    public class MeshRoundingRepairTestsHubStar : IDisposable
     {
+        // (these tests drive the full pair search of the boolean path's rounding: the local first search, which takes such small
+        // meshes now, is off, so that they keep covering the hub, partition and axes paths; RoundingLocalFirstSearchTests covers the local one)
+        public MeshRoundingRepairTestsHubStar() { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = false; }
+
         static string Print(DMesh3 m) => RoundingDirtyTreeTests.Print(m);
 
         static DMesh3 MakeRotatedHubCylinderWithIntersections(int slices)
