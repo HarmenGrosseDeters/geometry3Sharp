@@ -43,3 +43,49 @@ declared 55928 a size exception, so neither has to reach 20 s).
   `Similarity.All()`, serial equals parallel.
 - Benchmark: `BooleanComparison profile` on the knot stand-in (`knot --shift`) locally; 55928 and 1087141 on a runner, alternating
   A/B in one process.
+
+## 5. After B1: the measured bound and the B2 design (2026-12-11)
+
+### 5.1 Measurement (upper bound, runner, B1 on)
+
+Probe (timers in `trace_open_winding`, never merged) on Thingi10K 55928 union, `--safe-rounding`, GitHub runner, 4 cores, two runs within 2 %: wall
+196 s, `classification.open` 94.6 s (B1 alone: open 266.8 s to 128.4 s and wall 396 s to 257 s in the in-process A/B of the same session, hashes equal).
+CPU time of the in-block steps: `carried_crossings` in steps whose carry then succeeds 91.1 s (17.9M steps) plus 31.9 s in replays (7.4M), `carry_bound`
+of those 6.8 s; steps whose carry fails 59.7 s (2.9M), which B2 does not touch. So B2 can remove at most about 130 CPU-s: 17 % of wall at 4 busy
+cores, 27 % at the 2.4 average cores of G8's profile. With the 79 % of pieces for which `G * diam(t)` is below the margin (G8, M2) the realistic bound is
+13-21 % of wall (25-40 s of 196 s). Above the 10 % line set for B2, so it is built.
+
+### 5.2 Idea
+
+Today a step between two pieces p, q of one input triangle t that is not a safe surface edge runs `carried_crossings`: the exact count of M's triangles that
+the segment c_p c_q crosses, then `carry_bound` for the margin. The count is the integer jump of w_M between the two pieces. Lever 1 already skips both across
+the safe edges (an edge on no constraint curve). B2 removes the geometry across the remaining edges where the jump is known combinatorially:
+
+- A non-safe edge e of t lies on the constraint curve of some partner triangles. Their meshes are known from the arrangement; the jump of w_M across e is the sum of
+  signs of the M-partners of e (0 where no partner belongs to M, +-1 by the side of U's normal against the crossing direction, summed over stacked partners).
+- The threshold of piece q is thr(ref) plus the signed jumps along a BFS tree of t's pieces from a reference piece r, valid while the margin of r covers
+  `G(box t) * diam(t)` (the same Biot-Savart bound as `carry_bound`, taken once per triangle, not once per step). No step runs `carried_crossings`.
+
+### 5.3 Proof obligations (for the exact review)
+
+- Continuity: with G finite on the box of t, w_M is smooth on the box away from M's surface; inside t the only jumps are on M's intersection curves with t, which are
+  edges of t's pieces. Pieces of one input triangle are connected across their edges, so the BFS tree reaches all of them.
+- Jump rule: the sign of the jump over an M-partner U of an edge follows from the exact side tests the arrangement already has; a coplanar U, a contact at a vertex or
+  an edge of t, and stacks (several M triangles on one edge) fall back to the current step. The rule must be proven for the front limit (the displaced point).
+- Path independence: a non-tree edge must give the same jump; a mismatch is a bug, in verify mode a failure, in release the whole triangle falls back.
+- Margin: the certificate uses `rem(r) > G * diam(t) * (1 + 1e-12)`; diam is rounded up as in `midpoint_to_centroid_bound`; the 2e-6 slack of master stays.
+- Output: bit-identical to master wherever master's own evaluation is decided; where it is undecided (band up to 2e-6) the same accepted exception as levers 1 and 4,
+  checked by verify mode with 0 mismatches above it.
+- Determinism: each input triangle is traced serially in a fixed order inside its cluster; no new parallel path, no floating-point reduction across threads.
+
+### 5.4 Open point before code
+
+The arrangement keeps `ConstraintEdges` as a set of keys, not which input triangles produced an edge. The jump rule needs, per constraint edge of t, the M-partners
+with their side; the first task of the build is to record that where the pieces of t are created (a per-edge list of partner ids), measure its memory on 55928
+(15.1M pieces), and keep it out of the path when no open mesh uses the Antipodal path. If that costs more than the time it saves, B2 stops there.
+
+### 5.5 Hand mutants planned (each needs a killing input)
+
+Jump sign flipped; M-partner test removed (all partners counted); stacked partners counted once; coplanar fallback removed; contact fallback removed; margin
+without the `G * diam(t)` term; diam factor 1; non-tree check removed; reference piece reused across triangles; verify mode compares thresholds only above 2e-6.
+Inputs: a tilted open box with a partner through each case (coplanar, edge contact, vertex contact, stack of two M layers), the knot stand-in, `Similarity.All()`.
