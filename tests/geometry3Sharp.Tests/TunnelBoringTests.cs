@@ -163,6 +163,48 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void FailedRing_IsCounted_AndBuildsNoLining()
+        {
+            TunnelBore b = Make(Straight(3));
+            var open = new DMesh3();                                         // one triangle: not a solid, the Boolean refuses it
+            open.AppendTriangle(open.AppendVertex(new Vector3d(1, 3, 1)), open.AppendVertex(new Vector3d(2, 3, 1)), open.AppendVertex(new Vector3d(1, 3, 2)));
+            b.CutterSource = k => open;
+            RingOutcome o = b.Advance();
+            Assert.False(o.Ok);
+            Assert.Equal(1, b.Failed);
+            Assert.Equal(0, b.Advanced);
+            Assert.Empty(b.Linings);
+            Assert.Equal(0, b.Removed);
+            b.CutterSource = null;                                           // the same ring can be tried again
+            Assert.True(b.Advance().Ok);
+            Assert.Equal(1, b.Failed);
+            Assert.Equal(1, b.Advanced);
+        }
+
+        [Fact]
+        public void LastSection_IsPerpendicularToTheLastSegment_OnABend()
+        {
+            TunnelBore b = Make(new[] { new Vector3d(-1, 2, 2), new Vector3d(2, 3, 2.5), new Vector3d(6, 5, 3) }, 0.25, 0.0625);
+            Assert.True(b.Valid, b.Reason);
+            TunnelFrames f = b.Frames;
+            int n = f.Count - 1;
+            Vector3d last = TunnelSpline.Unit(f.P[n] - f.P[n - 1]);
+            Assert.Equal(1, TunnelSpline.Dot(f.T[n], last), 12);
+            Assert.Equal(1, TunnelSpline.Dot(f.T[0], TunnelSpline.Unit(f.P[1] - f.P[0])), 12);
+            DMesh3 c = b.CutterOfRing(b.Rings - 1);                          // the end cap of the last ring lies in the plane through the last point, normal = the last tangent
+            int onPlane = c.VertexIndices().Count(v => Math.Abs(TunnelSpline.Dot(c.GetVertex(v) - f.P[n], f.T[n])) < 1e-12);
+            Assert.True(onPlane >= 13, "the 12 section vertices and the cap centre");
+        }
+
+        [Fact]
+        public void Script_RefusesNonsenseParameters()
+        {
+            Assert.StartsWith("tbm invalid parameters", TunnelBoreScript.Run("{\"Rings\":0}"));
+            Assert.StartsWith("tbm invalid parameters", TunnelBoreScript.Run("{\"Sides\":2}"));
+            Assert.StartsWith("tbm invalid parameters", TunnelBoreScript.Run("{\"Chunk\":0}"));
+        }
+
+        [Fact]
         public void Advance_PastTheEnd_IsRefused()
         {
             TunnelBore b = Make(Straight(1));

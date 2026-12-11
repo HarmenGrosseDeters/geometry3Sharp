@@ -166,7 +166,7 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// The tunnel boring machine (docs/design/TUNNEL_DIGGER_GAME.md section 4d): a cutter profile swept along a Catmull-Rom spline. The path is resampled
+    /// The tunnel boring machine (docs/design/TUNNEL_DIGGER_GAME.md section 4e): a cutter profile swept along a Catmull-Rom spline. The path is resampled
     /// at <c>RingLength / SubSegments</c> arc length; a ring is <c>SubSegments</c> segments, so there is a ring every <c>RingLength</c> (1 unit = 1 m). Each advance digs
     /// one ring's swept solid (one exact Boolean per touched chunk) and builds the segment lining of that ring as the shell between the cutter profile and its
     /// inward offset (the lining stays flush with the wall). Adjacent rings share their section vertices bit for bit, so the cutter of ring k+1 starts exactly
@@ -184,6 +184,8 @@ namespace G3Demos.Demos
         public int Failed;
         public double Removed, LiningVolume;
         public readonly List<DMesh3> Linings = new List<DMesh3>();
+        /// <summary> the solid dug by a ring (a test can replace it, eg by a mesh the Boolean refuses, to exercise the failure path) </summary>
+        public Func<int, DMesh3> CutterSource;
         public string Reason { get; private set; } = "";
 
         public bool Valid => Reason.Length == 0;
@@ -255,7 +257,7 @@ namespace G3Demos.Demos
             var o = new RingOutcome { Ring = Advanced };
             if (!Valid) { o.Status = Reason; return o; }
             if (Advanced >= Rings) { o.Status = "the path is finished"; return o; }
-            DMesh3 cutter = CutterOfRing(Advanced);
+            DMesh3 cutter = (CutterSource ?? CutterOfRing)(Advanced);
             o.CutterVolume = Shapes.Volume(cutter);
             var sw = Stopwatch.StartNew();
             List<int> touched = Game.World.Overlapping(cutter.GetBounds());
@@ -312,6 +314,7 @@ namespace G3Demos.Demos
         public static string Run(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
+            if (p.Rings < 1 || p.Sides < 3 || !(p.Chunk > 0) || !(p.Radius > 0) || p.Lining < 0) return "tbm invalid parameters: Rings >= 1, Sides >= 3, Chunk > 0, Radius > 0, Lining >= 0";
             var g = new GameWorld(16, 16, 8, p.Chunk);
             var bore = new TunnelBore(g, DefaultPath, TunnelProfile.Regular(p.Sides, p.Radius), p.Lining);
             if (!bore.Valid) return "tbm invalid: " + bore.Reason;

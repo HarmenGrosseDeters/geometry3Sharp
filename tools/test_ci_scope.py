@@ -873,7 +873,7 @@ class Scope(unittest.TestCase):
         for p in ("benchmarks/QuadtreeBenchmark/Q.cs", "benchmarks/Meshing2Benchmark/Oracle/O.cs",
                   "benchmarks/Meshing2Benchmark/golden/m3.json", "tools/analyzers/G3ExactCodeAnalyzers/A.cs",
                   "tools/PredicateCompiler/Compiler.cs", "tools/g3cli/TrianglePolyFormat.cs",
-                  "demos/G3Demos/Demos/Core.cs", "demos/G3Demos/Demos/DigChunks.cs", "demos/G3Demos/Demos/DigGame.cs", "demos/G3Demos/Demos/MineGame.cs", "demos/G3Demos/Demos/ComplexShapes.cs"):
+                  "demos/G3Demos/Demos/Core.cs", "demos/G3Demos/Demos/DigChunks.cs", "demos/G3Demos/Demos/DigGame.cs", "demos/G3Demos/Demos/MineGame.cs", "demos/G3Demos/Demos/TunnelBoring.cs", "demos/G3Demos/Demos/ComplexShapes.cs"):
             self.assertTrue(c.scope([p])["library"], p)
 
     def test_one_library_file_among_tools_runs_everything(self):
