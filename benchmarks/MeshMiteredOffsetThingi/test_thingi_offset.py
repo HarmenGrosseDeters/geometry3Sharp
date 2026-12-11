@@ -51,5 +51,14 @@ class Summary(unittest.TestCase):
         self.assertIn("oracle-fail / Success / # violations at #d", s)                           # numbers are masked: classes group
         self.assertEqual(s.count("| 1 | 100 |"), 0)                                              # an ok case is not listed
 
+class Log(unittest.TestCase):
+    def test_rows_are_read_from_a_job_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "job.log")
+            r = {"case": "1-Outward-0.02", "id": "1", "mode": "Outward", "fraction": 0.02, "tris": 5, "verdict": "ok"}
+            with open(p, "w") as f:
+                f.write("2026-12-11T08:00:00.000Z 1-Outward-0.02 ok Success 1.0s\n2026-12-11T08:00:00.001Z row| " + json.dumps(r) + "\n##[error]Process completed with exit code 143.\n")
+            self.assertEqual(t.load_rows([p]), [r])
+
 if __name__ == "__main__":
     unittest.main()
