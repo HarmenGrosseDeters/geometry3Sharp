@@ -99,7 +99,7 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 | Area | Idea |
 |---|---|
 | Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed) next to a procedural random-mine generator; recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life). |
-| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined; stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
+| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
 | Both | Export of the current state as a watertight STL (repair plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
 
 ## 4e. Boring machine (roadmap item 1)
@@ -110,6 +110,15 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 - **Advance:** one ring is one closed swept solid (a fan cap at each end) and one exact Boolean per touched chunk. Neighbouring rings share their section vertices bit for bit, so a ring starts exactly on the face the previous one ended with (the flush case of 4b). The removed volume is the volume change of the touched chunks and equals the solid's volume in a test (1e-9).
 - **Lining:** the shell between the cutter profile and its mitered inward offset (each edge moves by the thickness 0.125, a test measures it), built directly as a closed mesh per ring; the lining stays flush with the wall. Rings alternate in colour. The page shows the rings, the excavated and the lining volume.
 - **Check:** `e2e/dig-game.mjs` pins the scripted run (`DigSpikeNative tbm '{"Rings":8}'`: `chain=9fdf5710bf365c61 out=dc2ebde7852970cb liningHash=57272e094186f061`) and clicks the advance buttons. Not done: a thrust animation, lining joints and bolts.
+
+## 4f. Ore veins and water pockets (roadmap item 2)
+
+`Demos/TunnelGeology.cs` (`Geology`, `Inclusion`, `GeologyScript`, Probe case `geo`): a seeded set of closed bodies inside the rock, flat sheared ellipsoids (ore veins) and spheres (water pockets), built from the exact-circle sphere with dyadic scale and shear and positions on the 1/16 grid, so the same seed gives the same bits natively and in the browser. A seed is a number; a boring run uses the path to place every second body near it.
+
+- **Exact volume mined:** a dig cuts every body whose bounds meet the cutter with two exact Booleans. The volume of the Intersection is the ore or water taken; the Difference replaces the body. The two volumes add up to the body's volume before, checked to 1e-9 units^3 on every cut; a violation is a failed dig, not a silent one. Per dig, rock = removed volume of the chunks minus ore minus water (the bodies are part of the solid); the page shows the ledger, which balances to zero.
+- **Water:** the first cut of a pocket breaches it (counted once); the volume cut is released into the tunnel. No flooding simulation.
+- **Library finding:** in the seed 3 run, `Difference(body, cutter)` returned a closed, manifold mesh whose volume was 9.6e-9 off while Intersection, Union and `Difference(cutter, body)` agreed to 1e-15 (reported to the coordinator for an issue). The cut then takes the remainder as `Difference(body, Intersection)`, which passes the identity; `retries` counts it, and a test witnesses it (update the pin when the library is fixed).
+- **Page:** a seed field, a checkbox that shows the bodies through the rock (gold ore, blue water; otherwise they show where a cut exposes them), and the ledger. Check: `e2e/dig-game.mjs` pins `DigSpikeNative geo '{"Seed":7,"Rings":8}'` (`geoHash=47f8a0b18e31db90`) and the page ledger.
 
 ## 5. Decision: AOT (owner 2026-12-10)
 
