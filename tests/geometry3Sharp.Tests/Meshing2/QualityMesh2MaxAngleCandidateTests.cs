@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         /// </summary>
         [Theory]
         [InlineData("f-40", 33.0, 95.0, 165)]
-        [InlineData("f-23", 30.0, 95.0, 316)]
+        [InlineData("f-23", 30.0, 95.0, 308)] // re-pinned for #2557 (was 316)
         public void MaxAngle95_PreviouslyAtTheLimit_Finishes(string name, double degrees, double maxAngle, int triangles)
         {
             var input = name == "f-40" ? F40(degrees) : F23(degrees);

@@ -462,7 +462,7 @@ namespace geometry3Sharp.Tests
         [InlineData("column", true)]
         [InlineData("near_merge", true)]
         [InlineData("holes_regions", true)]
-        [InlineData("cocircular_grid", false)]
+        [InlineData("cocircular_grid", true)] // canonicalized across all N (#2557)
         public void GeometryAndInvariants_MatchSerialOracle_At16384(string kind, bool expectSameTriangleSet)
         {
             ConstrainedMesh2Input input = kind switch {
@@ -700,7 +700,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, ConstrainedDelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
             Assert.Equal(Triangulation2Status.Success, dc4.Status);
             Assert.Equal(MemoryCompactionHash.Of(dc1), MemoryCompactionHash.Of(dc4));
-            AssertGeometryAndInvariantsMatch(ser, dc4, coast, expectSameTriangleSet: false);
+            AssertGeometryAndInvariantsMatch(ser, dc4, coast, expectSameTriangleSet: true);
             if (mode == "decimal") {
                 foreach (var v in dc4.Mesh.Vertices) {
                     Assert.Equal(Math.Round(v.x, 2), v.x);

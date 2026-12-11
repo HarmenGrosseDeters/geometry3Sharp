@@ -67,10 +67,10 @@ namespace geometry3Sharp.Tests
             { "cover-filler", 0x05D3DB569952C346UL },
             { "parcels12", 0x2929D0F6A40681A2UL },
             { "parcels30", 0x60B3A0308ABED752UL },
-            { "cover-lockOnly", 0xF61F7B453E06FF3BUL },
-            { "cover-pow2-m1", 0xBF70DE8C02C5CA65UL },
-            { "cover-pow2-0", 0x1460F726AEEDA0A5UL },
-            { "cover-pow2-p1", 0x47066FBEA1BCD59DUL },
+            { "cover-lockOnly", 0xCD829C690BFC5437UL },
+            { "cover-pow2-m1", 0xA7DCD934DC51D4A2UL },
+            { "cover-pow2-0", 0x6CE40B9A3CE10D82UL },
+            { "cover-pow2-p1", 0xC1BE3AC7EEDE1594UL },
             { "cover-nested40", 0xC04916E536FE17F3UL },
             { "crossings300", 0xC26659BE029293B7UL },
             { "crossings600lock", 0x821BC31C6F8CF3D6UL }
@@ -374,9 +374,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(border, b.GridBorderYForTests(row));   // (the grid did not move with the sources)
             Assert.NotEqual(b.GridRowOfForTests(border - 0.4 * FilterCases.Tol), b.GridRowOfForTests(border + 1.0 * FilterCases.Tol));
             AssertNearListsEqualAScan(b, "straddle");
-            // output as master's (the hash of the same input on master c6abb1b4 + #2280, border 1.3880441875771343) and as the scans'
+            // output with canonical cocircular tie diagonals (#2557; previously 0x3C643E63C5FF1B27UL on master c6abb1b4 + #2280, border 1.3880441875771343) and as the scans'
             var res = Builder(input).Run();
-            if (border == 1.3880441875771343) Assert.Equal(0x3C643E63C5FF1B27UL, FilterCases.Hash(res));
+            if (border == 1.3880441875771343) Assert.Equal(0xD5420EF13BEFD06BUL, FilterCases.Hash(res));
             var off = Builder(input);
             off.NoCoverCertificate = true;
             Assert.Equal(FilterCases.Hash(res), FilterCases.Hash(off.Run()));

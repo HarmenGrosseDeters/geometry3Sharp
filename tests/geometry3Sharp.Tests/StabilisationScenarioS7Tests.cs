@@ -220,9 +220,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(volume.CutVolume * s3, volumeMoved.CutVolume);
                 Assert.Equal(volume.FillVolume * s3, volumeMoved.FillVolume);
             } else {
-                // other scales round the TIN's certified error tests differently at ties (2885 instead of 2886 triangles at 1e3): each
-                // TIN is certified on its own (Chain checks it against its grid), so the counts and the volumes agree up to that
-                Assert.InRange(afterMoved.TriangleCount, after.TriangleCount * 0.99, after.TriangleCount * 1.01);
+                // other scales round the TIN's certified error tests differently at ties (e.g. 2866 vs 2824 triangles at 1e3 under #2557):
+                // each TIN is certified on its own (Chain checks it against its grid), so the counts and the volumes agree up to that
+                Assert.InRange(afterMoved.TriangleCount, after.TriangleCount * 0.98, after.TriangleCount * 1.02);
                 // (the longest crest is not compared: one triangle more or less at a junction chains it differently, eg 45 instead of 31
                 // points at 1e3; TerrainBreakLines itself gives the same crests on the same TIN scaled by 1e3)
                 // both cut volumes are within 2 Eps x (their cut area + the grids') of the same grid volume

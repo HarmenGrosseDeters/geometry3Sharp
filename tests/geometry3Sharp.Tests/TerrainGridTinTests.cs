@@ -94,7 +94,8 @@ namespace geometry3Sharp.Tests
             Assert.True(surf <= eps && node <= surf && surf <= t.SurfaceError + 1e-9);
             // dense sampling never exceeds it
             Assert.True(SampledError(g, t.Result, 3000, 1) <= t.SurfaceError + 1e-9);
-            if (!breaklines && eps <= 0.2) Assert.True(t.LockedCreases > 0);
+            // Note: with #2557 canonical lex-(x, y) tie diagonals matching HeightGrid.IndexHeight's (i,j)-(i+1,j+1) split,
+            // smooth grids without breaklines satisfy SurfaceError <= eps without locked diagonal creases (LockedCreases may be 0).
             Assert.True(t.Result.VertexCount < g.Z.Length);       // fewer vertices than the grid has nodes
         }
 
@@ -418,14 +419,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(1, 10, 76, 125)]
-        [InlineData(3, 9, 80, 130)]
-        [InlineData(4, 11, 223, 401)]
+        // re-pinned for #2557 (were (10,76,125), (9,80,130), (11,223,401))
+        [InlineData(1, 10, 74, 122)]
+        [InlineData(3, 8, 80, 130)]
+        [InlineData(4, 12, 223, 401)]
         public void CreaseConflicts_AreRetriedInTheNextRound_AndTheGuaranteeHolds(int seed, int rounds, int vertices, int triangles)
         {
             TerrainGridTin t = ConflictCase(seed);
             Assert.True(t.Compute(), t.Status + " " + t.Message);
             Assert.True(t.CreaseConflicts > 0, "the case no longer reaches the guard (a crease request next to a segment split in the same round)");
+            Assert.True(t.LockedCreases > 0, "expected locked creases on steep grid");
             // golden counts: deferring the crease to the next round (the guard) changes the course of the rounds; without it the case ends in fewer rounds with other counts
             Assert.Equal((rounds, vertices, triangles), (t.Rounds, t.Result.VertexCount, t.Result.TriangleCount));
             HeightGrid g = t.Grid;

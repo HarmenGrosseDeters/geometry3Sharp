@@ -285,14 +285,17 @@ namespace geometry3Sharp.Tests
             input.ConstrainedQuality = true;
             var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = 1.0 / 1024, CoarseningRounds = 30 });
             AssertOracleClean(input, res);
-            Assert.Equal(1342, res.Mesh.Triangles.Count);
+            // updated for #2557 canonical ties on the square (was 1342)
+            Assert.Equal(1348, res.Mesh.Triangles.Count);
 
             var tieInput = new B().Square(1).Area(1.0 / 128).Min(25).Build();
             tieInput.ConstrainedQuality = true;
             var tieRes = Run(tieInput, new QualityMesh2 { MinAngle = 25, MaxArea = 1.0 / 128, CoarseningRounds = 30 });
             AssertOracleClean(tieInput, tieRes);
+            // updated for #2557 canonical ties on the square (1348 triangles at area 1/1024, 20 deg, was 1342;
+            // 170 triangles and digest 0x19D35E0513E983D7UL at area 1/128, 25 deg, was 0x80053cc7d7410e70UL)
             Assert.Equal(170, tieRes.Mesh.Triangles.Count);
-            Assert.Equal(0x80053cc7d7410e70UL, MeshHash(tieRes.Mesh));
+            Assert.Equal(0x19D35E0513E983D7UL, MeshHash(tieRes.Mesh));
         }
 
         /// <summary> holes, regions with areas, a locked segment, the snap grid and MaxAngle: every bound kept, oracle valid </summary>
@@ -436,7 +439,8 @@ namespace geometry3Sharp.Tests
             output.BadTriangles = res.Mesh.BadTriangles.ToArray();
             var report = Oracle.Check(input, output, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            Assert.Equal(5085, res.Mesh.Triangles.Count);
+            // updated for #2557 canonical ties on the square (was 5085)
+            Assert.Equal(5108, res.Mesh.Triangles.Count);
 
             var confMesher = AreaMesher(1); confMesher.Conforming = true;
             var confRes = confMesher.Compute(AreaSquare(1));
@@ -448,7 +452,8 @@ namespace geometry3Sharp.Tests
             confOut.BadTriangles = confRes.Mesh.BadTriangles.ToArray();
             var confReport = Oracle.Check(confIn, confOut, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(confReport.Ok, confReport.ToString());
-            Assert.Equal(4965, confRes.Mesh.Triangles.Count);
+            // updated for #2557 (was 4965)
+            Assert.Equal(4971, confRes.Mesh.Triangles.Count);
         }
 
         /// <summary>
@@ -502,8 +507,9 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Ok, report.ToString());
             // (measured 2026-12-01: 24 938 against 75 663; trying every vertex in each first removal sweep would be 33 081)
             Assert.True(5 * localTries < 2 * fullTries, "tried " + localTries + " vertices, the default " + fullTries);
-            Assert.Equal(5127, res.Mesh.Triangles.Count);
-            Assert.Equal(5085, full.Mesh.Triangles.Count);
+            // updated for #2557 canonical ties on the square (was 5127 and 5085)
+            Assert.Equal(5144, res.Mesh.Triangles.Count);
+            Assert.Equal(5108, full.Mesh.Triangles.Count);
         }
 
         [Fact]

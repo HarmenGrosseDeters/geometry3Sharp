@@ -76,18 +76,18 @@ namespace geometry3Sharp.Tests
             ["holeIn1to1"] = Slices(Sl(Disc(24, 4, 0), Disc(12, 1, 0)), Sl(Disc(24, 4.2, 1), Disc(12, 1.1, 1))),
         };
 
-        // digests taken on master before holes in branching groups
+        // digests re-pinned for #2557 ("merge", "branch3", "branchCut", "washer", "zigzag", "cut1to2", "cut1to3", "contained1to2", "dissimilar")
         internal static Dictionary<string, string> Golden() => new Dictionary<string, string> {
-                ["merge"] = "c10640d5f4d9cbb1",
-                ["branch3"] = "342952bf9b7f9dba",
-                ["branchCut"] = "36b87a1a77ff484d",
+                ["merge"] = "0f6997063bc64fb1",
+                ["branch3"] = "333df1a3d28e7188",
+                ["branchCut"] = "d5e45e18781c3b79",
                 ["torus"] = "afcbf5b9deb16d59",
-                ["washer"] = "a25ab2571b32289d",
-                ["zigzag"] = "e18667c94a72b6e2",
-                ["cut1to2"] = "90f363e2946bd80b",
-                ["cut1to3"] = "67587b0ce8071407",
-                ["contained1to2"] = "a041e717a3027efd",
-                ["dissimilar"] = "3b69340fefa85301",
+                ["washer"] = "37bb20b0413c21e7",
+                ["zigzag"] = "647c78c9716e939e",
+                ["cut1to2"] = "c39f11c339dfe851",
+                ["cut1to3"] = "03c44c2516c8df3b",
+                ["contained1to2"] = "98f1de9dab433091",
+                ["dissimilar"] = "26cb4e3574c47c59",
                 ["holeIn1to1"] = "8782888705827f5b",
             };
 

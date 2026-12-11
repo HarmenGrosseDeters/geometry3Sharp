@@ -130,6 +130,12 @@ namespace g3
                 startAt = new int[N + 1];
         }
 
+        void EnsureStartAt(int minCount)
+        {
+            if (startAt == null || startAt.Length < minCount)
+                startAt = new int[minCount];
+        }
+
         internal bool IsGhost(int t) => V[3 * t] == Infinite || V[3 * t + 1] == Infinite || V[3 * t + 2] == Infinite;
 
         int Orient(int a, int b, int c) => ExactPredicates.Orient2d(Pts[a], Pts[b], Pts[c]);
