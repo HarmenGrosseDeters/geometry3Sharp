@@ -31,6 +31,9 @@ on:
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900)'
         default: '300'
+      only_shards:
+        description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
+        default: ''
 
 permissions:
   contents: read
@@ -59,6 +62,7 @@ jobs:
           FRACTIONS: ${{ inputs.fractions }}
           MODES: ${{ inputs.modes }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          ONLY_SHARDS: ${{ inputs.only_shards }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -71,8 +75,15 @@ jobs:
               sys.exit("fractions must be comma separated numbers in (0, 0.5]")
           if e["MODES"] not in ("Outward", "Inward", "Outward,Inward", "Inward,Outward"):
               sys.exit("modes must be Outward, Inward or Outward,Inward")
+          shards = list(range(int(e["SHARDS"])))
+          if e["ONLY_SHARDS"]:
+              if not re.fullmatch(r"[0-9]{1,2}(,[0-9]{1,2})*", e["ONLY_SHARDS"]):
+                  sys.exit("only_shards must be comma separated shard indices")
+              shards = sorted({int(x) for x in e["ONLY_SHARDS"].split(",")})
+              if shards[-1] >= int(e["SHARDS"]):
+                  sys.exit("only_shards: every index must be below shards")
           with open(e["GITHUB_OUTPUT"], "a") as f:
-              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+              f.write("shards=" + json.dumps(shards) + "\n")
           PY
 
   measure:
