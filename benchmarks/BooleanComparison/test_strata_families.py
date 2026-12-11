@@ -41,18 +41,21 @@ class FamilyTests(unittest.TestCase):
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def test_the_smallest_points_land_in_their_target_strata(self):
-        self.assertEqual(sorted(self.cases), ["cluster_k8_s2e-6", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box"])
+        self.assertEqual(sorted(self.cases), ["chain_d5", "cluster_k8_s2e-6", "coord_far_o1e8", "coord_mismatch_r1e3", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box"])
         out = io.StringIO()
         self.assertEqual(F.check(self.root, out), 0, out.getvalue())
-        self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty"})
+        self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty", "strata-proc-coord", "strata-proc-chain-5"})
         self.assertEqual(self.cases["hub_v512_box"]["target"], {"combinatorial": "high-valence-hub", "scale": "asymmetric"})
 
     def test_the_knob_moves_the_feature_of_the_stratum(self):
-        f = {n: F.features(c["case"]) for n, c in self.cases.items()}
+        f = {n: F.features(c["case"]) for n, c in self.cases.items() if "case" in c}
         self.assertGreaterEqual(f["cluster_k8_s2e-6"]["max_cluster_cell_overlap"], 16)
         self.assertEqual(f["hub_v512_box"]["max_valence_overlap"], 512)
         self.assertEqual(f["dirty_open_h3_far"]["boundary_vertices_overlap"], 0)
         self.assertEqual(f["dirty_open_h3_crossed"]["boundary_vertices_overlap"], 3)
+        self.assertGreater(f["coord_far_o1e8"]["center_over_diag"], 1e7)            # offset 1e8 / 1.5
+        self.assertLess(f["coord_mismatch_r1e3"]["center_over_diag"], 1)           # the mismatch point is at the origin
+        self.assertAlmostEqual(f["coord_mismatch_r1e3"]["diag_ratio"], 1e3, delta=1)
 
     def run_case(self, name, methods):
         import compare
@@ -70,6 +73,22 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual([S.tier(h, op) for op in S.OPS], ["clean"] * 3)
         self.assertLess(max(h["ie_error"], h["diff_error"]), 1e-9)
 
+    def test_the_coord_points_are_clean_with_the_analytic_volumes(self):
+        import strata as S
+        for name in ("coord_far_o1e8", "coord_mismatch_r1e3"):
+            r = self.run_case(name, ["ours"])["ours"]
+            self.assertEqual([S.tier(r, op) for op in S.OPS], ["clean"] * 3, name)
+            self.assertLess(r["expected_error"], 1e-9, name)
+
+    def test_the_chain_point_runs_every_boolean_and_matches_the_analytic_volume(self):
+        r = self.run_case("chain_d5", ["ours"])["ours"]
+        self.assertEqual(r["final_status"], "ok")
+        self.assertLess(r["expected_error"], 1e-9)
+        request = json.load(open(os.path.join(self.cases["chain_d5"]["sequence"], "request.json")))
+        ops = request["runs"][0]["operations"]
+        self.assertEqual(sum(o["op"].startswith("boolean-") for o in ops), 5)         # the depth is the number of booleans
+        self.assertEqual(sorted({o["op"] for o in ops}), ["boolean-difference", "boolean-union", "load-mesh"])
+
     def test_ours_closed_refuses_an_open_input_and_ours_computes_it(self):
         import compare
         d = self.cases["dirty_open_h3_crossed"]["case"]
@@ -86,6 +105,24 @@ class FamilyTests(unittest.TestCase):
         c["case"] = d
         self.assertFalse(F.check_case(c)[0])
         # the hole far where crossed is meant
+        # the far point moved to the origin (no longer far), the mismatch box scaled to the same size as its partner, and a chain filed
+        # under the wrong depth
+        c = dict(self.cases["coord_far_o1e8"])
+        d = tempfile.mkdtemp(prefix="strata_mutant_", dir=self.root)
+        for n in ("A.off", "B.off"):
+            v, t = read_off(os.path.join(c["case"], n))
+            write_off(os.path.join(d, n), [(x - 1e8, y - 1e8, z - 1e8) for x, y, z in v], t)
+        c["case"] = d
+        self.assertFalse(F.check_case(c)[0])
+        c = dict(self.cases["coord_mismatch_r1e3"])
+        d = tempfile.mkdtemp(prefix="strata_mutant_", dir=self.root)
+        shutil.copy(os.path.join(c["case"], "B.off"), d)
+        v, t = read_off(os.path.join(c["case"], "A.off"))
+        write_off(os.path.join(d, "A.off"), [(x / 100, y / 100, z / 100) for x, y, z in v], t)    # the ratio falls to 10
+        c["case"] = d
+        self.assertFalse(F.check_case(c)[0])
+        self.assertTrue(F.check_case(self.cases["chain_d5"])[0])
+        self.assertFalse(F.check_case(dict(self.cases["chain_d5"], **{"class": "strata-proc-chain-25"}))[0])
         far = dict(self.cases["dirty_open_h3_far"], target=self.cases["dirty_open_h3_crossed"]["target"])
         self.assertFalse(F.check_case(far)[0])
 

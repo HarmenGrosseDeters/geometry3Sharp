@@ -29,7 +29,7 @@ await page.route('https://cdn.jsdelivr.net/npm/three@0.170.0/**', async route =>
 await page.goto(`http://localhost:${server.address().port}/`);
 await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done', null, { timeout: 120000 });
 for (const c of cases) {
-    const line = await page.evaluate(j => DotNet.invokeMethod('G3Demos', 'RunCase', 'dig', j), c);
+    const line = await page.evaluate(j => DotNet.invokeMethod('G3Demos', 'RunCase', j.startsWith('chunks:') ? 'dig-chunks' : 'dig', j.replace(/^chunks:/, '')), c);
     console.log(line);
 }
 await browser.close();

@@ -47,7 +47,7 @@ namespace Meshing2Acceptance
   corpus [--dir <d>] [--angles 0,20,25,30] [--filter water] [--seconds 120] [--judge-limit 60000] [--mode constrained] [--snapped-area]
                                     public inputs fetched by corpus/fetch.py, meshed and judged; statistics only
                                     run the covered catalogue rows one at a time: verdict, time; a row past the limit is reported and skipped
-  perf --m2 [--sizes ...] [--kinds coastline,parcels,crossings] [--repeats 3]
+  perf --m2 [--sizes ...] [--kinds coastline,parcels,terrain,column,crossings] [--threads 0|1|2|4] [--ab] [--repeats 5]
                                     the same for the constrained mesher
   angles [--cases f-11/a,...|all] [--angles case,20,30,33] [--repeats 3] [--no-oracle] [--mode constrained]
                                     quality statistics per case and minimum angle: counts, angles, histogram, time, verdict, against

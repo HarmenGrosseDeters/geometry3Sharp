@@ -232,7 +232,7 @@ Outcomes in the calibrated strata:
 
 ## 10. Phase 2: the gap families
 
-Status: built (#2485) and run once (section 10.5). The three gaps of section 4 come first. They are procedural families, each with a
+Status: the three gap families built (#2485) and run once (section 10.5); the coordinate and chain families added (section 10.7, not yet run on a runner). The three gaps of section 4 come first. They are procedural families, each with a
 scaling knob. Each family has a target stratum, and the pair features must put each point of it there; a point that lands elsewhere is a failed
 generator, not a data point.
 
@@ -300,6 +300,21 @@ Run 48282105273 of `strata-families.yml` (master d71149d5, label `first`, 4 core
 
 ### 10.6 After the three gaps
 
-- The other empty strata: far-from-origin with scale-mismatch (UTM offsets, existing `synth` cases), deep chains (5 / 25 / 100) and n-ary.
+- Done in section 10.7: far-from-origin with scale-mismatch and deep chains (5 / 25 / 100). Open: n-ary.
 - exact-touch-pinch, which needs a feature first.
 - The covering array, filled from the real pools with these families as fallbacks.
+
+### 10.7 The coordinate and chain families
+
+| family | target stratum | construction | knob (points) | oracle |
+|---|---|---|---|---|
+| `coord` far | coordinates: far-from-origin (centre / diagonal > 1e3), contact generic-transverse | two boxes of side 1 (8 x 8 cells per face), the second shifted by (0.5, 0.25, 0.125), both moved by `offset` along all axes | offset = 1e4, 1e8, 1e12 (3 points); every vertex is exact (the ulp of 1e12 is 1.2e-4) | the volumes of the two boxes |
+| `coord` mismatch | coordinates: scale-mismatch (diagonal ratio >= 1e3), scale asymmetric | a box of side `ratio` (8 x 8 cells per face) at the origin, a box of side 1 poking 0.25 through its face x = ratio / 2 | ratio = 1e3, 1e6, 1e9 (3 points) | the volumes of the two boxes |
+| `coord` farmismatch | coordinates: far-from-origin (the first rule of `strata.py` hides the mismatch) | the mismatch pair moved by `offset`, with offset > 1e3 x ratio | (5.6e6, 1e3), (1e10, 1e6) | as mismatch |
+| `chain` | operation: short-chain (depth 5), deep-chain (25, 100) | a row of boxes 0.9 apart (the y and z faces exactly coplanar, the x faces overlapping by 0.1), united one after the other, then a cube void subtracted at the centre of each of the first boxes; an Open Boolean Benchmark request | depth = 5, 25, 100 booleans (3 points) | the volume of the row minus the voids, at the last result |
+
+- **Checks:** as in section 10.3. The pair features put each `coord` point in its target stratum (`strata_families.py check`); a chain has no pair, so its stratum is the class (`strata-proc-chain-<depth>`: `CHAIN_CLASSES` in `strata.py`). Mutants of the tests: the far point moved back to the origin, the mismatch box shrunk to ratio 10, a chain under the wrong depth class, a generator that drops a void, and one that does not move the far pair.
+- **Reporting:** a sequence row has no `union_*` columns, so `strata.py` reads its last result as the operation `final`: clean when closed, manifold, free of self-intersections, degenerate and zero-area triangles and unpaired edges, with the analytic volume; a pinch stays clean, as in the binary rows (`expected_error` <= 1e-7).
+- **Local check (ours, 2026-12-10):** all 11 points land in their strata and are clean in 12 to 1129 ms of the boolean (the depth-100 chain 1.1 s, the others under 140 ms). The identity error of the mismatch points is 1.2e-8 at ratio 1e6 and 1.2e-11 at 1e9, below the tolerance of 1e-7 but unexplained (#2547).
+- **The volume oracle is blind there:** the error is relative to the volume of the big box (1e9 at ratio 1e3, 1e27 at 1e9), so the 0.25 poke cannot fail a mismatch point; for these points a clean verdict is structural only (closed, manifold, no self-intersections) until #2547 is decided.
+- **Run:** `.github/workflows/strata-families.yml` writes these points with the others (default families). Its `FAMROW` lines list the `final_*` columns of a chain as well (owner approved the one-word workflow change, 2026-12-10).

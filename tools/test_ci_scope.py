@@ -721,11 +721,11 @@ class Quick(unittest.TestCase):
         self.assertFalse(r["broad"])
 
     def test_a_demo_file_runs_no_library_tests(self):
-        # demos/G3Demos/Demos/Core.cs declares eg `public static class Shapes` and `class MeshCheck`; before demos/ was a tool
+        # a demo file such as demos/G3Demos/Demos/RepairDemo.cs declares eg `public static class Shapes`; before demos/ was a tool
         # directory its types were matched against the tests (about 13 unrelated classes for a demos-only change)
-        self.write("demos/G3Demos/Demos/Core.cs", "namespace G3Demos.Demos {\n public static class Shapes { }\n}\n")
+        self.write("demos/G3Demos/Demos/RepairDemo.cs", "namespace G3Demos.Demos {\n public static class Shapes { }\n}\n")
         self.write(c.TEST_DIR + "ShapesTests.cs", self.case("ShapesTests", "Shapes.X();"))
-        r = self.quick("demos/G3Demos/Demos/Core.cs")
+        r = self.quick("demos/G3Demos/Demos/RepairDemo.cs")
         self.assertNotIn("ShapesTests", r["classes"])
         self.assertFalse(r["broad"])
 
@@ -864,14 +864,16 @@ class Scope(unittest.TestCase):
     def test_demos_are_not_library(self):
         # the browser demos (demos/G3Demos) only reference the library: a change there runs no library suite, and the quick
         # stage does not map its file names (eg Demos/Core.cs) to test classes
-        for p in ("demos/G3Demos/Demos/Core.cs", "demos/G3Demos/Pages/DemoPage.razor", "demos/G3Demos/wwwroot/index.html",
+        # (Core.cs, ComplexShapes.cs and DigChunks.cs are the exception: the test project compiles them, so they are SHARED)
+        for p in ("demos/G3Demos/Demos/RepairDemo.cs", "demos/G3Demos/Pages/DemoPage.razor", "demos/G3Demos/wwwroot/index.html",
                   "demos/G3Demos/G3Demos.csproj", "demos/G3Demos/e2e/cases.json"):
             self.assertFalse(c.scope([p])["library"], p)
 
     def test_shared_files_count_as_library(self):
         for p in ("benchmarks/QuadtreeBenchmark/Q.cs", "benchmarks/Meshing2Benchmark/Oracle/O.cs",
                   "benchmarks/Meshing2Benchmark/golden/m3.json", "tools/analyzers/G3ExactCodeAnalyzers/A.cs",
-                  "tools/PredicateCompiler/Compiler.cs", "tools/g3cli/TrianglePolyFormat.cs"):
+                  "tools/PredicateCompiler/Compiler.cs", "tools/g3cli/TrianglePolyFormat.cs",
+                  "demos/G3Demos/Demos/Core.cs", "demos/G3Demos/Demos/DigChunks.cs", "demos/G3Demos/Demos/ComplexShapes.cs"):
             self.assertTrue(c.scope([p])["library"], p)
 
     def test_one_library_file_among_tools_runs_everything(self):
