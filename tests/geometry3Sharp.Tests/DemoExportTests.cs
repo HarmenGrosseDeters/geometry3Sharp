@@ -52,6 +52,36 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Check_RefusesAClosedMeshOfZeroVolume()
+        {
+            var flat = new DMesh3();                                                    // one triangle and its reverse: closed, winding-closed, manifold, but flat
+            flat.AppendVertex(new Vector3d(0, 0, 0)); flat.AppendVertex(new Vector3d(1, 0, 0)); flat.AppendVertex(new Vector3d(0, 1, 0));
+            flat.AppendTriangle(0, 1, 2); flat.AppendTriangle(0, 2, 1);
+            Assert.True(flat.IsClosed());
+            DemoExport.Report r = DemoExport.Check(flat);
+            Assert.False(r.Ok);
+            Assert.Equal("volume not positive", r.Status);
+            Assert.Equal(0.0, r.Volume, 12);
+            Assert.Null(DemoExport.ToBinaryStl(flat, out _, out string err));
+            Assert.Contains("volume not positive", err);
+        }
+
+        [Fact]
+        public void Check_RefusesAMeshThatIsClosedByIdsButNotWindingClosed()
+        {
+            var cube = Shapes.Box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 2);
+            var flipped = new DMesh3(cube);
+            Assert.Equal(MeshResult.Ok, flipped.ReverseTriOrientation(0));              // every edge still has two triangles, but one pair runs the same way
+            Assert.True(flipped.IsClosed());
+            Assert.False(ExactMeshBoolean.IsWindingClosed(flipped));
+            DemoExport.Report r = DemoExport.Check(flipped);
+            Assert.False(r.Ok);
+            Assert.Equal("not closed", r.Status);
+            Assert.Null(DemoExport.ToBinaryStl(flipped, out _, out string err));
+            Assert.Contains("not closed", err);
+        }
+
+        [Fact]
         public void Check_FlagsEveryWayAMeshIsNotASolid()
         {
             DMesh3 cube = Shapes.Box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 2);
