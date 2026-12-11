@@ -206,7 +206,7 @@ namespace LigniteDesktop
             Nodes.Add(CoalBunker);
 
             CoalSegment = new ConveyorSegment("Kohleband -> Kraftwerk", Bandverteiler, CoalBunker,
-                new List<Vector2> { bvPos, bunkerPos }, isShiftable: false, isCoalBranch: true);
+                TerrainPlanner.PlanConveyorRoute(store, bvPos, bunkerPos, 15f), isShiftable: false, isCoalBranch: true);
             Segments.Add(CoalSegment);
 
             for (int i = 0; i < excavators.Count; ++i) {
@@ -215,7 +215,7 @@ namespace LigniteDesktop
                 var feed = new ConveyorNode(id, ConveyorNodeKind.ExcavatorFeed, feedPos, Elev(feedPos));
                 Nodes.Add(feed);
                 var faceSeg = new ConveyorSegment($"Strossenband ({id})", feed, Bandverteiler,
-                    new List<Vector2> { feedPos, new Vector2(feedPos.X, bvPos.Y), bvPos }, isShiftable: true);
+                    TerrainPlanner.PlanConveyorRoute(store, feedPos, bvPos, 15f), isShiftable: true);
                 Segments.Add(faceSeg);
                 FaceSegmentsById[id] = faceSeg;
                 if (i == 0) { ExcavatorFeed = feed; FaceSegment = faceSeg; }
@@ -233,7 +233,7 @@ namespace LigniteDesktop
                 SpreaderNodesById[sid] = spNode;
 
                 var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", Bandverteiler, bsw,
-                    new List<Vector2> { bvPos, dumpStart }, isShiftable: false);
+                    TerrainPlanner.PlanConveyorRoute(store, bvPos, dumpStart, 15f), isShiftable: false);
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
                     new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);

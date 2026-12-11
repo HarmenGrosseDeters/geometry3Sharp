@@ -34,6 +34,83 @@ namespace LigniteDesktop
             return null;
         }
 
+        /// <summary>
+        /// Plans a terrain-following conveyor belt route (Bermen &amp; Bandrampen) on a 24 m grid,
+        /// respecting typical bulk belt inclination limits (14-18 deg) so conveyors do not hang across deep pit faces.
+        /// </summary>
+        public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 15f)
+        {
+            if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
+                return new List<Vector2> { from, to };
+
+            foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
+                var path = SearchCoarse(s, from, to, Math.Tan(deg * Math.PI / 180.0), 24f);
+                if (path != null) {
+                    path.Insert(0, from);
+                    path.Add(to);
+                    path = Chaikin(path, 2);
+                    return Resample(path, 25f);
+                }
+            }
+            return new List<Vector2> { from, to };
+        }
+
+        static List<Vector2> SearchCoarse(DgmTileStore s, Vector2 a, Vector2 b, double tanMax, float cell)
+        {
+            float margin = 2500f;
+            float minX = Math.Max(0f, Math.Min(a.X, b.X) - margin), maxX = Math.Min((float)s.WidthMetres - 1, Math.Max(a.X, b.X) + margin);
+            float minY = Math.Max(0f, Math.Min(a.Y, b.Y) - margin), maxY = Math.Min((float)s.HeightMetres - 1, Math.Max(a.Y, b.Y) + margin);
+            int nx = (int)((maxX - minX) / cell) + 1, ny = (int)((maxY - minY) / cell) + 1;
+            var h = new float[nx * ny];
+            System.Threading.Tasks.Parallel.For(0, ny, j => {
+                for (int i = 0; i < nx; ++i) h[j * nx + i] = s.SampleHeight(minX + i * cell, minY + j * cell);
+            });
+            int Idx(int i, int j) => j * nx + i;
+            int si = Math.Clamp((int)Math.Round((a.X - minX) / cell), 0, nx - 1), sj = Math.Clamp((int)Math.Round((a.Y - minY) / cell), 0, ny - 1);
+            int gi = Math.Clamp((int)Math.Round((b.X - minX) / cell), 0, nx - 1), gj = Math.Clamp((int)Math.Round((b.Y - minY) / cell), 0, ny - 1);
+            int start = Idx(si, sj), goal = Idx(gi, gj);
+
+            var g = new float[nx * ny];
+            Array.Fill(g, float.MaxValue);
+            var parent = new int[nx * ny];
+            Array.Fill(parent, -1);
+            var closed = new bool[nx * ny];
+            var open = new PriorityQueue<int, float>();
+            g[start] = 0;
+            open.Enqueue(start, 0);
+            int[] di = { 1, -1, 0, 0, 1, 1, -1, -1 }, dj = { 0, 0, 1, -1, 1, -1, 1, -1 };
+            while (open.Count > 0) {
+                int cur = open.Dequeue();
+                if (closed[cur]) continue;
+                closed[cur] = true;
+                if (cur == goal) {
+                    var res = new List<Vector2>();
+                    for (int n = cur; n >= 0; n = parent[n]) res.Add(new Vector2(minX + (n % nx) * cell, minY + (n / nx) * cell));
+                    res.Reverse();
+                    return res;
+                }
+                int ci = cur % nx, cj = cur / nx;
+                for (int k = 0; k < 8; ++k) {
+                    int ni = ci + di[k], nj = cj + dj[k];
+                    if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
+                    int n = Idx(ni, nj);
+                    if (closed[n]) continue;
+                    float dist = cell * (k < 4 ? 1f : 1.4142f);
+                    double slope = Math.Abs(h[n] - h[cur]) / dist;
+                    if (slope > tanMax) continue;
+                    double penalty = 1.0 + 3.5 * Math.Pow(slope / tanMax, 2);
+                    float ng = g[cur] + (float)(dist * penalty);
+                    if (ng < g[n]) {
+                        g[n] = ng;
+                        parent[n] = cur;
+                        float rem = MathF.Sqrt((ni - gi) * (ni - gi) + (nj - gj) * (nj - gj)) * cell;
+                        open.Enqueue(n, ng + rem * 1.15f);
+                    }
+                }
+            }
+            return null;
+        }
+
         static List<Vector2> Search(DgmTileStore s, Vector2 a, Vector2 b, double tanMax, float margin)
         {
             const float cell = 8f;

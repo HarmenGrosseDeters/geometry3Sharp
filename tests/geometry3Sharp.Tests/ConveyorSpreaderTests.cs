@@ -142,5 +142,21 @@ namespace geometry3Sharp.Tests
             Assert.True(store.ExcavatedM3 > initialExcavated, "Expected auto-excavators to carve material.");
             Assert.True(net.TotalEnqueuedBankM3 > 0.0, "Expected auto-excavators to feed the conveyor network.");
         }
+
+        [Fact]
+        public void TerrainPlanner_PlanConveyorRoute_AvoidsSteepPitDrop()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 100.0);
+            // Carve a steep pit right between start (200,500) and goal (800,500)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, -50.0, 150.0, 2.0, out _);
+
+            var route = TerrainPlanner.PlanConveyorRoute(store, new Vector2(200f, 500f), new Vector2(800f, 500f), 15f);
+            Assert.True(route.Count > 2, "Expected conveyor route to detour around the steep pit.");
+            // Verify the route does not drop into the pit bottom
+            foreach (var p in route) {
+                float z = store.SampleHeight(p.X, p.Y);
+                Assert.True(z > 50f, $"Conveyor route dropped into pit at ({p.X},{p.Y}): z={z}");
+            }
+        }
     }
 }
