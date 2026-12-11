@@ -510,3 +510,6 @@ Harmen ("Okay, dann machen wir flip", 11:54Z): flip KeepLocalAfterGrow to defaul
 
 ## 2026-12-11 14:05 UTC (Claude thread)
 Harmen 13:58Z ("1. ja zu dem Vorschlag 2.yes. 3. ja"): B2 design OK'd, memory cap X = 10 %. #2583 (B2 design, docs only, Opus delta cross-check PASS at 73df0f40) merged. Also merged #2538 (R1 cull), #2600, #2601, #2604, #2605 (repair-fidelity ids input, approved workflow family). #2603 (KeepLocalAfterGrow default true) awaiting green on 282fa638 after docs fix.
+
+## 2026-12-11 14:30 UTC (Claude thread)
+MeshFix (GPL) allowed as build-and-run black box on GitHub-hosted runners: pinned commit, no source read/copied/vendored, output rows only (Harmen "3. ja" 13:58Z to the coordinator post that listed the memory cap and MeshFix as black box; coordinator relayed). #2610 merges on green after the author fixes (validate meshfix/probe, README contradiction, docs/sources entry). #2608 (demo culture fix) labeled, waits green.
