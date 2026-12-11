@@ -20,6 +20,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(cs), 4476)
         self.assertTrue(all(c["tris"] <= 1000000 for c in cs))
 
+    def test_ids_select_exactly_those_models_in_order(self):
+        cs = self.cases(ids=["45561", "37989"], shards=1)
+        self.assertEqual([c["id"] for c in cs], ["45561", "37989"])
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+            self.cases(ids=["1"])
+
     def test_shards_partition(self):
         whole = {c["case"] for c in self.cases()}
         parts = [{c["case"] for c in self.cases(shard=i, shards=7)} for i in range(7)]

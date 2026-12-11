@@ -26,6 +26,9 @@ on:
       rounding:
         description: 'MeshRobustRepair.SafeRounding (the default of the library is on)'
         default: 'on'
+      ids:
+        description: 'Only these models (comma list of ids of selfint_models.csv, in this order; empty: the sample of count and max_tris)'
+        default: ''
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900; the repair and the measures)'
         default: '300'
@@ -58,6 +61,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           MAX_TRIS: ${{ inputs.max_tris }}
           ROUNDING: ${{ inputs.rounding }}
+          IDS: ${{ inputs.ids }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           BUDGET_S: ${{ inputs.budget_s }}
         run: |
@@ -68,6 +72,8 @@ jobs:
               if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
           if e["ROUNDING"] not in ("on", "off"):
               sys.exit("rounding must be on or off")
           with open(e["GITHUB_OUTPUT"], "a") as f:
@@ -102,9 +108,10 @@ jobs:
           COUNT: ${{ inputs.count }}
           MAX_TRIS: ${{ inputs.max_tris }}
           ROUNDING: ${{ inputs.rounding }}
+          IDS: ${{ inputs.ids }}
         run: |
           S=benchmarks/RepairFidelityThingi/thingi_fidelity.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --mode "$ROUNDING" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --mode "$ROUNDING" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases (every row is printed to the log)
         env:

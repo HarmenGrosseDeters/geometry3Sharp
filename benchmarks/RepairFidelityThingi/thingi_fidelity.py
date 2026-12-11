@@ -2,7 +2,7 @@
 # fetched at run time into a directory outside it; the rows hold ids, sizes, verdicts and ratios only, and every row is also printed to the job log
 # as "row| <json>" (the artifact blob host is blocked for the coordinator; `summary` reads saved logs as well as rows files).
 #
-#   python3 thingi_fidelity.py plan <cases.jsonl> [--count N] [--max-tris T] [--mode on|off] [--shard I --shards K]
+#   python3 thingi_fidelity.py plan <cases.jsonl> [--count N] [--max-tris T] [--mode on|off] [--shard I --shards K] [--ids a,b,c]
 #           the models of benchmarks/BooleanComparison/thingi-pairs/selfint_models.csv (the metadata's 4524 self-intersecting; 4476 up to 1M triangles)
 #           with at most T triangles (default 1000000) in a SplitMix64 order (seed 20261211; a prefix does not depend on N; N=0: all), shard I of K (round robin)
 #   python3 thingi_fidelity.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
@@ -27,9 +27,14 @@ def seeded(ids, seed):
         pool[i], pool[j] = pool[j], pool[i]
     return pool
 
-def plan(out, count, max_tris, mode, shard, shards):
+def plan(out, count, max_tris, mode, shard, shards, ids=None):
     tris = {k: n for k, n, _ in tp.read_selfint()}
     pool = seeded([k for k in tris if tris[k] <= max_tris], SEED)
+    if ids:      # (a list of models: all of them, in the order given, whatever count and max_tris say)
+        unknown = [k for k in ids if k not in tris]
+        if unknown:
+            sys.exit(f"ids not in selfint_models.csv: {unknown}")
+        pool = list(ids)
     if count > 0:
         pool = pool[:count]
     cases = [{"case": f"{k}-{mode}", "id": k, "mode": mode, "tris": tris[k]} for k in pool[shard::shards]]
@@ -180,6 +185,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--count", type=int, default=0); p.add_argument("--max-tris", type=int, default=MAX_TRIS)
     p.add_argument("--mode", default="on", choices=("on", "off")); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
     p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60)
@@ -189,7 +195,7 @@ def main():
     if a.cmd == "plan":
         if not 0 <= a.shard < a.shards:
             sys.exit("shard must be in [0, shards)")
-        plan(a.out, a.count, a.max_tris, a.mode, a.shard, a.shards)
+        plan(a.out, a.count, a.max_tris, a.mode, a.shard, a.shards, [x for x in a.ids.split(',') if x])
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool)
     else: sys.exit(summary(a.paths))
