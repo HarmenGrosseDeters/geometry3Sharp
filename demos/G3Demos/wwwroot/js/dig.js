@@ -123,6 +123,24 @@ export function setChunk(idx, mesh) {
     chunks.set(idx, m);
 }
 
+// segment lining rings of the boring machine (not pickable: a click goes to the wall behind them)
+const rings = new Map();
+export function setRing(idx, mesh) {
+    const old = rings.get(idx);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); rings.delete(idx); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide }));
+    scene.add(m);
+    rings.set(idx, m);
+}
+export function clearRings() { for (const m of rings.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } rings.clear(); }
+export function ringCount() { return rings.size; }
+
 // the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
 let waterMesh = null;
 export function setWater(mesh) {
