@@ -35,24 +35,64 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Plans a terrain-following conveyor belt route (Bermen &amp; Bandrampen) on a 24 m grid,
-        /// respecting typical bulk belt inclination limits (14-18 deg) so conveyors do not hang across deep pit faces.
+        /// Plans a chain of dead-straight conveyor belt flights (each flight runs straight from drive to transfer station,
+        /// with transfer chutes at direction changes, max 14-18 deg ramp slope, preferring flat benches/Sohlen).
         /// </summary>
-        public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 15f)
+        public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 16f)
         {
             if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
                 return new List<Vector2> { from, to };
 
             foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
-                var path = SearchCoarse(s, from, to, Math.Tan(deg * Math.PI / 180.0), 40f);
+                double tanMax = Math.Tan(deg * Math.PI / 180.0);
+                var path = SearchCoarse(s, from, to, tanMax, 40f);
                 if (path != null) {
                     path.Insert(0, from);
                     path.Add(to);
-                    path = Chaikin(path, 3);
-                    return Resample(path, 35f);
+                    return SimplifyToStraightFlights(s, path, tanMax, 45f);
                 }
             }
             return new List<Vector2> { from, to };
+        }
+
+        static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)
+        {
+            if (pts.Count <= 2) return pts;
+            var res = new List<Vector2> { pts[0] };
+            int i = 0;
+            while (i < pts.Count - 1) {
+                int far = pts.Count - 1;
+                while (far > i + 1) {
+                    if (FlightValid(s, pts, i, far, tanMax, tolM)) break;
+                    far--;
+                }
+                res.Add(pts[far]);
+                i = far;
+            }
+            return res;
+        }
+
+        static bool FlightValid(DgmTileStore s, List<Vector2> pts, int aIdx, int bIdx, double tanMax, float tolM)
+        {
+            Vector2 a = pts[aIdx], b = pts[bIdx];
+            float len = Vector2.Distance(a, b);
+            if (len < 1f) return true;
+            Vector2 dir = (b - a) / len;
+            for (int k = aIdx + 1; k < bIdx; ++k) {
+                Vector2 v = pts[k] - a;
+                float perp = MathF.Abs(v.X * dir.Y - v.Y * dir.X);
+                if (perp > tolM) return false;
+            }
+            int steps = Math.Max(2, (int)(len / 35f));
+            float prevZ = s.SampleHeight(a.X, a.Y);
+            float stepLen = len / steps;
+            for (int k = 1; k <= steps; ++k) {
+                Vector2 p = Vector2.Lerp(a, b, (float)k / steps);
+                float z = s.SampleHeight(p.X, p.Y);
+                if (Math.Abs(z - prevZ) / stepLen > tanMax * 1.15) return false;
+                prevZ = z;
+            }
+            return true;
         }
 
         static List<Vector2> SearchCoarse(DgmTileStore s, Vector2 a, Vector2 b, double tanMax, float cell)

@@ -238,9 +238,10 @@ namespace LigniteDesktop
                 Vector2 midDump = 0.5f * (seg.Points[0] + seg.Points[seg.Points.Count - 1]);
                 bool dumpRight = Vector2.Dot(rightSide, pitFloor - midDump) >= 0;
 
+                bool recultivationSpreader = spreaderCount > 1 && j == spreaderCount - 1;
                 var agent = new SpreaderAgent {
-                    Mode = DumpMode.Tiefschuettung,
-                    TargetLiftM = -3.0,
+                    Mode = recultivationSpreader ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
+                    TargetLiftM = recultivationSpreader ? 4.0 : -3.0,
                     DumpToRight = dumpRight
                 };
                 agent.ResetToConveyor(store, seg);

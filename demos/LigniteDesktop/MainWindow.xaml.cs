@@ -479,6 +479,12 @@ namespace LigniteDesktop
                 }
             }
 
+            // Transfer stations (Uebergabestationen / Schurren) at every angle change between straight belt flights
+            foreach (var ts in _conveyor.TransferStations) {
+                boxes.Add(new OverlayBox(P3(ts, 5f), new Vector3(11f, 11f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3(ts, 11f), new Vector3(7f, 7f, 4f), new Vector3(0.92f, 0.56f, 0.14f)));
+            }
+
             // Bandverteiler (transfer & distribution tower)
             if (_conveyor.Bandverteiler != null) {
                 var bv = _conveyor.Bandverteiler.Position;

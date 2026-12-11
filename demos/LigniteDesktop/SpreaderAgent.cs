@@ -21,7 +21,14 @@ namespace LigniteDesktop
         public const double BoomLengthM = 100.0;
         public const double BridgeLengthM = 45.0;
         public const double CrestSetbackM = 28.0;
-        public const double ReposeAngleDeg = 35.0;
+        public const double ReposeAngleDeg = 24.0;   // geotechnical Kippe slope (18-28 deg, shallower than natural cut faces)
+        public int LastMaterialClass { get; private set; } = 1;
+
+        public static double ReposeAngleForClass(int materialClass) => materialClass switch {
+            0 => 20.0,   // Loess / topsoil recultivation cap
+            2 => 19.0,   // Clay / silt (flat slope for stability)
+            _ => 26.0    // Sand / gravel Stuetzkoerper
+        };
 
         public DumpMode Mode { get; set; } = DumpMode.Tiefschuettung;
         public double TargetLiftM { get; set; } = -12.0;
@@ -93,6 +100,7 @@ namespace LigniteDesktop
         public void ReceiveOverburden(int materialClass, double bankVolumeM3)
         {
             if (materialClass == 3 || bankVolumeM3 <= 0) return;
+            LastMaterialClass = materialClass;
             PendingBankM3 += bankVolumeM3;
         }
 
@@ -142,7 +150,7 @@ namespace LigniteDesktop
                     tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
                 }
 
-                double tanRepose = Math.Tan(ReposeAngleDeg * Math.PI / 180.0);
+                double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose);
                 DumpedBankM3 += dumpBank;
                 DumpedLooseM3 += looseVol;

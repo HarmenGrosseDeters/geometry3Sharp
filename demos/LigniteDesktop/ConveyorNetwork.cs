@@ -114,6 +114,7 @@ namespace LigniteDesktop
         public Dictionary<string, ConveyorSegment> BridgeBySpreaderId { get; } = new Dictionary<string, ConveyorSegment>();
         public Dictionary<string, ConveyorNode> BswBySpreaderId { get; } = new Dictionary<string, ConveyorNode>();
         public Dictionary<string, ConveyorNode> SpreaderNodesById { get; } = new Dictionary<string, ConveyorNode>();
+        public List<Vector2> TransferStations { get; } = new List<Vector2>();
 
         public double TotalEnqueuedBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
@@ -183,6 +184,7 @@ namespace LigniteDesktop
             BridgeBySpreaderId.Clear();
             BswBySpreaderId.Clear();
             SpreaderNodesById.Clear();
+            TransferStations.Clear();
 
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
@@ -249,6 +251,14 @@ namespace LigniteDesktop
                     SpreaderNode = spNode;
                     DumpBenchSegment = dumpSeg;
                     BswBridgeSegment = bridgeSeg;
+                }
+            }
+
+            foreach (var seg in Segments) {
+                for (int k = 1; k + 1 < seg.Points.Count; ++k) {
+                    Vector2 pt = seg.Points[k];
+                    if (!TransferStations.Any(t => Vector2.DistanceSquared(t, pt) < 400f))
+                        TransferStations.Add(pt);
                 }
             }
         }
@@ -359,6 +369,17 @@ namespace LigniteDesktop
                         ConveyorSegment next = null;
                         if (pkt.MaterialClass == 3) {
                             next = CoalSegment;
+                        } else if (BswBySpreaderId.Count > 1) {
+                            // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe (index 0),
+                            // sand/gravel (1,4) -> Stuetzkoerper (index 1 % N), loess/topsoil (0) -> recultivation (last)
+                            var keys = BswBySpreaderId.Keys.ToList();
+                            string chosenSid = pkt.MaterialClass switch {
+                                2 => keys[0],
+                                0 => keys[keys.Count - 1],
+                                _ => keys[Math.Min(1, keys.Count - 1)]
+                            };
+                            if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
+                                next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
                         } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
                             next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
                         }
