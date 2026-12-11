@@ -66,6 +66,7 @@ static class Program
             MeshOffset op = RunOffset(mesh, outward ? d : -d, row, "");
             string v = (string)row["verdict_raw"];
             row.Remove("verdict_raw");
+            if (Array.IndexOf(args, "--mc-probe") >= 0 && !outward) MultiCrossingProbe(mesh, op.UsedCellSize > 0 ? op.UsedCellSize : d, d, row);   // (a test hook: the probe on any Inward case)
             if (v == "refused-input") {
                 // second column: repair, then offset
                 try {
@@ -121,6 +122,7 @@ static class Program
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
             if (op.SuggestedCellSize > 0) row[p + "suggested_cell_over_used"] = op.SuggestedCellSize / op.UsedCellSize;
+            if (p == "" && st == MeshOffset.Status.NotResolved && signedDistance < 0) MultiCrossingProbe(input, op.UsedCellSize, -signedDistance, row);
         } else {
             DMesh3 res = op.Result;
             double dd = Math.Abs(signedDistance);
@@ -193,6 +195,62 @@ static class Program
             kinds.Add($"{errs[i].err:F3} {kind} {(tree.IsInside(q) ? "inside" : "outside")}");
         }
         row["diag_worst"] = kinds;
+    }
+
+    // A thin-part probe for NotResolved Inward cases (design question: would a contourer that keeps several crossings per grid edge, as Subgrid Marching
+    // Tetrahedra does, see the part?). On a regular grid of cell h spanning the bounds, f = sd + d (sd < 0 inside) is the inset surface. An edge can hold two
+    // crossings only if both end nodes have |f| <= h (f is 1-Lipschitz). For such edges f is sampled at 17 points: "hidden" edges have end nodes of equal sign
+    // and at least two sign changes inside (invisible to marching/dual contouring on that grid), "multi" edges have at least two sign changes in all.
+    // Counts only, per cell size h (the used cell and a quarter of it); coordinate-free.
+    static void MultiCrossingProbe(DMesh3 input, double usedCell, double d, Dictionary<string, object> row)
+    {
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        AxisAlignedBox3d bb = input.CachedBounds;
+        var sw = Stopwatch.StartNew();
+        foreach (double div in new[] { 1.0, 4.0 }) {
+            double h = usedCell / div;
+            string k = div == 1.0 ? "mc1_" : "mc4_";
+            int nx = (int)Math.Ceiling(bb.Width / h) + 1, ny = (int)Math.Ceiling(bb.Height / h) + 1, nz = (int)Math.Ceiling(bb.Depth / h) + 1;
+            long nodes = (long)nx * ny * nz;
+            row[k + "nodes"] = nodes;
+            if (nodes > 6000000 || sw.Elapsed.TotalSeconds > 150) { row[k + "skipped"] = true; continue; }
+            Func<double, double, double, double> f = (x, y, z) => {
+                var q = new Vector3d(x, y, z);
+                tree.FindNearestTriangle(q, out double dsq);
+                return (tree.IsInside(q) ? -Math.Sqrt(dsq) : Math.Sqrt(dsq)) + d;
+            };
+            var fv = new float[nx * ny * nz];
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) for (int l = 0; l < nz; ++l)
+                fv[(i * ny + j) * nz + l] = (float)f(bb.Min.x + i * h, bb.Min.y + j * h, bb.Min.z + l * h);
+            long cand = 0, multi = 0, hidden = 0, nodeNeg = 0, signEdges = 0;
+            foreach (float v in fv) if (v < 0) ++nodeNeg;
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) for (int l = 0; l < nz; ++l) {
+                float a = fv[(i * ny + j) * nz + l];
+                for (int axis = 0; axis < 3; ++axis) {
+                    int i2 = i + (axis == 0 ? 1 : 0), j2 = j + (axis == 1 ? 1 : 0), l2 = l + (axis == 2 ? 1 : 0);
+                    if (i2 >= nx || j2 >= ny || l2 >= nz) continue;
+                    float b = fv[(i2 * ny + j2) * nz + l2];
+                    if ((a < 0) != (b < 0)) ++signEdges;
+                    if (Math.Abs(a) > h || Math.Abs(b) > h) continue;
+                    ++cand;
+                    int changes = 0; bool prevNeg = a < 0;
+                    for (int s = 1; s <= 16; ++s) {
+                        double t = s / 16.0;
+                        double fx = s == 16 ? b : f(bb.Min.x + (i + t * (i2 - i)) * h, bb.Min.y + (j + t * (j2 - j)) * h, bb.Min.z + (l + t * (l2 - l)) * h);
+                        bool neg = fx < 0;
+                        if (neg != prevNeg) ++changes;
+                        prevNeg = neg;
+                    }
+                    if (changes >= 2) { ++multi; if ((a < 0) == (b < 0)) ++hidden; }
+                }
+            }
+            row[k + "nodes_inside_inset"] = nodeNeg;     // nodes with f < 0, ie farther than d inside the part
+            row[k + "sign_edges"] = signEdges;
+            row[k + "candidate_edges"] = cand;
+            row[k + "multi_edges"] = multi;
+            row[k + "hidden_edges"] = hidden;
+        }
+        row["mc_ms"] = sw.ElapsedMilliseconds;
     }
 
     // "convex 90" / "concave 90" / "flat" / "open": the dihedral angle of an input edge, as seen from outside the solid
