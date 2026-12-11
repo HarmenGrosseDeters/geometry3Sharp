@@ -123,6 +123,21 @@ export function setChunk(idx, mesh) {
     chunks.set(idx, m);
 }
 
+// the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
+let waterMesh = null;
+export function setWater(mesh) {
+    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh.material.dispose(); waterMesh = null; }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2a6cb0, transparent: true, opacity: 0.72, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+    waterMesh = new THREE.Mesh(g, mat);
+    waterMesh.receiveShadow = true;
+    scene.add(waterMesh);
+}
+
 export function setBrush(radius) { brushRadius = radius; }
 export function clear() { for (const m of chunks.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } chunks.clear(); }
 
