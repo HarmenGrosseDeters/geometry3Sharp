@@ -22,12 +22,14 @@ namespace G3Demos.Demos
         public double RubbleVolume;                             // volume of the rubble meshes (equals Volume)
         public List<DMesh3> Rubble = new List<DMesh3>();
         public int Digs;
+        public List<int> Touched = new List<int>();             // the chunks that changed
+        public List<int> GeoChanged = new List<int>();
     }
 
     /// <summary>
     /// Stability of a dug world (docs/design/TUNNEL_DIGGER_GAME.md section 4d, roadmap item 3). The thickness check measures the vertical roof thickness above every
     /// ceiling face of the drawn surface (a face that looks down, normal z below -0.5): the distance up to the next face of the surface. The hidden seam faces between
-    /// chunks are left out, so a roof that spans chunks is measured as one. A roof thinner than the limit is flagged; connected flagged faces (cells of 1 unit, 8-connected)
+    /// chunks are left out, so a roof that spans chunks is measured as one. A roof thinner than the limit is flagged; flagged faces whose plan bounding boxes touch
     /// form an <see cref="Overhang"/>. The collapse is one exact Boolean difference: the block above the footprint is cut from the world like a dig (one Boolean per
     /// touched chunk) and the rubble is the Intersection of the chunk before with the block, so the volume that fell is known exactly and equals what the world lost.
     /// The thickness uses only + - * / (no trigonometry), so flags and blocks are the same bits natively and in the browser.
@@ -75,52 +77,50 @@ namespace G3Demos.Demos
         public static List<Overhang> Find(ChunkedWorld w, double minThickness)
         {
             List<Tri> surf = Surface(w);
+            double span = Math.Max(w.Nx * w.Cx, Math.Max(w.Ny * w.Cy, w.Nz * w.Cz));       // the tolerances follow the world's size
+            double minArea = 4e-7 * span * span, eps = 1e-9 * span / 16;
             var flagged = new List<(Tri t, double thick, double top)>();
             foreach (Tri t in surf) {
-                if (t.Nz >= 0) continue;                                              // a ceiling looks down: its projected orientation is clockwise
+                if (t.Nz >= 0 || (t.A.z == 0 && t.B.z == 0 && t.C.z == 0)) continue;    // the world's bottom face looks down too, but it is not a roof
+                                                             // a ceiling looks down: its projected orientation is clockwise
                 double area = Area(t.A, t.B, t.C);
-                if (area < 1e-4 || -t.Nz / area < 0.5) continue;                     // slivers (the Booleans leave some at chunk planes) have no usable orientation; a wall is steeper than 60 degrees from the horizontal
+                if (area < minArea || -t.Nz / area < 0.5) continue;                     // slivers (the Booleans leave some at chunk planes) have no usable orientation; a wall is steeper than 60 degrees from the horizontal
                 double cx = (t.A.x + t.B.x + t.C.x) / 3, cy = (t.A.y + t.B.y + t.C.y) / 3, cz = (t.A.z + t.B.z + t.C.z) / 3;
                 double best = double.MaxValue;
                 foreach (Tri o in surf) {
                     if (o.Nz == 0) continue;
                     double z = ZAt(o, cx, cy);
-                    if (double.IsNaN(z) || z <= cz + 1e-9) continue;
+                    if (double.IsNaN(z) || z <= cz + eps) continue;
                     if (z - cz < best) best = z - cz;
                 }
                 if (best != double.MaxValue && best < minThickness) flagged.Add((t, best, cz + best));
             }
-            // group by 1-unit cells, 8-connected
-            var cells = new Dictionary<(int, int), List<int>>();
-            for (int i = 0; i < flagged.Count; ++i) {
-                Vector3d a = flagged[i].t.A, b = flagged[i].t.B, c = flagged[i].t.C;
-                var key = ((int)Math.Floor((a.x + b.x + c.x) / 3), (int)Math.Floor((a.y + b.y + c.y) / 3));
-                if (!cells.TryGetValue(key, out var l)) cells[key] = l = new List<int>();
-                l.Add(i);
+            // group: flagged faces whose bounding boxes touch in plan are one roof (union-find)
+            int n = flagged.Count;
+            var parent = Enumerable.Range(0, n).ToArray();
+            int Find(int i) { while (parent[i] != i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
+            var box = new (double x0, double y0, double x1, double y1)[n];
+            for (int i = 0; i < n; ++i) {
+                Tri t = flagged[i].t;
+                box[i] = (Math.Min(t.A.x, Math.Min(t.B.x, t.C.x)) - eps, Math.Min(t.A.y, Math.Min(t.B.y, t.C.y)) - eps, Math.Max(t.A.x, Math.Max(t.B.x, t.C.x)) + eps, Math.Max(t.A.y, Math.Max(t.B.y, t.C.y)) + eps);
             }
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j)
+                    if (box[i].x0 <= box[j].x1 && box[j].x0 <= box[i].x1 && box[i].y0 <= box[j].y1 && box[j].y0 <= box[i].y1) parent[Find(i)] = Find(j);
+            var groups = new SortedDictionary<int, List<int>>();
+            for (int i = 0; i < n; ++i) { int r = Find(i); if (!groups.TryGetValue(r, out var l)) groups[r] = l = new List<int>(); l.Add(i); }
             var result = new List<Overhang>();
-            var seen = new HashSet<(int, int)>();
-            foreach (var start in cells.Keys.OrderBy(k => k.Item1).ThenBy(k => k.Item2)) {
-                if (!seen.Add(start)) continue;
-                var stack = new Stack<(int, int)>(); stack.Push(start);
+            foreach (List<int> g in groups.Values.OrderBy(l => l[0])) {
                 var o = new Overhang();
                 double xmin = double.MaxValue, ymin = double.MaxValue, zmin = double.MaxValue, xmax = double.MinValue, ymax = double.MinValue, ztop = double.MinValue;
-                while (stack.Count > 0) {
-                    var k = stack.Pop();
-                    foreach (int i in cells[k]) {
-                        var f = flagged[i];
-                        o.Triangles.Add((f.t.A, f.t.B, f.t.C));
-                        o.MinThickness = Math.Min(o.MinThickness, f.thick);
-                        foreach (Vector3d v in new[] { f.t.A, f.t.B, f.t.C }) {
-                            xmin = Math.Min(xmin, v.x); xmax = Math.Max(xmax, v.x); ymin = Math.Min(ymin, v.y); ymax = Math.Max(ymax, v.y); zmin = Math.Min(zmin, v.z);
-                        }
-                        ztop = Math.Max(ztop, f.top);
+                foreach (int i in g) {
+                    var f = flagged[i];
+                    o.Triangles.Add((f.t.A, f.t.B, f.t.C));
+                    o.MinThickness = Math.Min(o.MinThickness, f.thick);
+                    foreach (Vector3d v in new[] { f.t.A, f.t.B, f.t.C }) {
+                        xmin = Math.Min(xmin, v.x); xmax = Math.Max(xmax, v.x); ymin = Math.Min(ymin, v.y); ymax = Math.Max(ymax, v.y); zmin = Math.Min(zmin, v.z);
                     }
-                    for (int dx = -1; dx <= 1; ++dx)
-                        for (int dy = -1; dy <= 1; ++dy) {
-                            var n = (k.Item1 + dx, k.Item2 + dy);
-                            if (cells.ContainsKey(n) && seen.Add(n)) stack.Push(n);
-                        }
+                    ztop = Math.Max(ztop, f.top);
                 }
                 double F(double v) => Math.Floor(v * 16) / 16;
                 double C(double v) => Math.Ceiling(v * 16) / 16;
@@ -152,6 +152,7 @@ namespace G3Demos.Demos
             DigOutcome d = g.DigCutter(block);
             o.Digs = 1;
             o.Status = d.Status;
+            o.Touched = d.Touched; o.GeoChanged = d.GeoChanged;
             if (!d.Ok || !d.ChunksSound) return o;
             foreach (int idx in d.Touched) {
                 var ib = new ExactMeshBoolean(before[idx], block, ExactMeshBoolean.Operations.Intersection);

@@ -91,16 +91,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void StackedCavities_FallInSequence()
+        public void StackedRoofs_AreOneOverhang_AndFallTogether()
         {
             GameWorld g = World();
             Cavity(g, 2, 6, 2, 6, 3, 3.5);                                  // roof 0.5
             Cavity(g, 2, 6, 2, 6, 1, 2);                                    // roof 1.0 below the first cavity's floor
-            Assert.Equal(2, Stability.Find(g.World, 1.5).Count);
+            Assert.Single(Stability.Find(g.World, 1.5));                    // both roofs share a footprint: one block, from the lower ceiling to the surface
             List<CollapseOutcome> all = Stability.CollapseAll(g, 1.5);
-            Assert.All(all, c => Assert.True(c.Ok, c.Status));
+            Assert.Single(all);
+            Assert.True(all[0].Ok, all[0].Status);
+            Assert.Equal(16 * 1.5, all[0].Volume, 9);                       // the rock of [2,3] and [3.5,4] over the footprint
             Assert.Empty(Stability.Find(g.World, 1.5));
-            Assert.Equal(g.World.Chunks.Sum(Shapes.Volume), 8 * 8 * 4 - 16 * 0.5 - 16 * 1 - all.Sum(c => c.Volume), 9);
+            Assert.Equal(8 * 8 * 4 - 16 * 0.5 - 16 * 1 - 16 * 1.5, g.World.Chunks.Sum(Shapes.Volume), 9);
         }
 
         [Fact]
