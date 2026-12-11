@@ -31,6 +31,7 @@ namespace G3Demos.Demos
                     case "stab": return StabilityScript.Run(json);
                     case "nav": return NavScript.Run(json);
                     case "challenge": return ChallengeScript.Run(json);
+                    case "tunnelshare": return ShareScript.Run(json);
                     case "mine": return MineScript.Run(json);
                     case "seedpit": return MineScript.RunSeed(json);
                     case "mineexport": return MineScript.RunExport(json);
