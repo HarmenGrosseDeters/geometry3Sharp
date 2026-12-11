@@ -71,6 +71,7 @@ SHARED = (
     "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
     "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
     "demos/G3Demos/Demos/TunnelBoring.cs",                     # TunnelBoringTests
+    "demos/G3Demos/Demos/TunnelGeology.cs",                    # TunnelGeologyTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
     "demos/G3Demos/Demos/ComplexShapes.cs",
     "tools/analyzers/",
