@@ -19,9 +19,9 @@
             </select></label>
         <p id="mine-excavator-info" class="muted">@spec.Length.ToString("F0") x @spec.Width.ToString("F0") x @spec.Height.ToString("F0") m, wheel @spec.Wheel.ToString("F1") m, reach @spec.Reach.ToString("F0") m (the sweep is @((cp.Inner * world.Metres).ToString("F0")) to @((cp.Outer * world.Metres).ToString("F0")) m from the pivot, one pass @(((cp.Outer - cp.Inner) * world.Metres).ToString("F0")) m deep), bench up to @spec.MaxBench.ToString("F0") m, berm at least @spec.MinBerm.ToString("F0") m. @spec.Source.</p>
         <label>Sweep (half angle, 1/64 turns): @cp.HalfWidth
-            <input type="range" min="2" max="10" step="1" @bind="cp.HalfWidth" @bind:event="onchange" /></label>
+            <input type="range" min="2" max="10" step="1" @bind="cp.HalfWidth" @bind:event="onchange" @bind:after="ReplanPath" /></label>
         <label>Cut height: @((cp.Height * world.Metres).ToString("F1")) m
-            <input type="range" min="0.5" max="@MaxHeight" step="0.25" @bind="cp.Height" @bind:event="onchange" /></label>
+            <input type="range" min="0.5" max="@MaxHeight" step="0.25" @bind="cp.Height" @bind:event="onchange" @bind:after="ReplanPath" /></label>
         <label>Overhang (shear): @cp.Shear.ToString("F2")
             <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
         <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
@@ -130,6 +130,7 @@
         spec = ExcavatorSpec.Presets.First(x => x.Name == specName);
         CutParams c = spec.ToCutParams(world.Metres, Math.Min(cp.Height, MaxHeight) * world.Metres, cp.HalfWidth);
         c.Shear = cp.Shear; cp = c;
+        await ReplanPath();                                                  // the passes follow the machine's cutter
         message = $"{spec.Name}: reach {spec.Reach:F0} m, cut {(cp.Outer - cp.Inner) * world.Metres:F0} m deep and {cp.Height * world.Metres:F1} m high";
         await ShowMachine();
     }
@@ -385,8 +386,13 @@
                 await Task.Delay(1);
                 if (!o.Ok || !o.Sound) { end = "failed: " + o.Status; break; }
             }
-        } finally { busy = false; pathRunning = false; }
-        nav = null; route = null; marks.Clear(); pathInfo = "no points marked";
+        } catch (Exception e) {
+            end = "failed: " + e.Message;
+        } finally {
+            // whatever happened, the surface has changed: the nav mesh, the route and the marks are stale
+            busy = false; pathRunning = false;
+            nav = null; route = null; marks.Clear(); pathInfo = "no points marked";
+        }
         await DrawPath();
         if (lakeLevel > 0) await LakeChanged();
         message = $"path {end}: {done} of {plan.Targets.Count} passes, overburden {M3(ob)} m3, coal {M3(coal)} m3";
@@ -415,7 +421,7 @@
             message = $"cut: {o.Status}; overburden {M3(o.Removed["overburden"])} m3, coal {M3(o.Removed["coal"])} m3 in {o.Ms} ms";
         } else {
             var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);
-            if (d.ok) await SendSpoil();
+            if (d.ok) { await SendSpoil(); nav = null; await ReplanPath(); }          // the heap changes the surface: the route is planned again
             message = d.ok ? $"dump: heap of {d.looseVolume * world.M3Per:N0} m3 loose" : "dump refused: " + d.status;
         }
         if (lakeLevel > 0 && mode == "cut") await LakeChanged();                   // the water follows the new void
