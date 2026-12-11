@@ -742,5 +742,59 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void SmallTiePath_CleansMarks_IsIdempotent_AndHandlesStampWraparound()
+        {
+            // 5x5 grid (16 tie edges, 32 grid triangles) plus jittered exterior points (non-tie triangles whose
+            // Build() marks stay in mark[] unless Array.Clear runs on stamp wraparound).
+            var ptsList = new List<Vector2d>();
+            for (int j = 0; j < 5; ++j)
+                for (int i = 0; i < 5; ++i)
+                    ptsList.Add(new Vector2d(i, j));
+            for (int i = 0; i < 12; ++i)
+                ptsList.Add(new Vector2d(-2.3 - i * 0.71, 0.13 * i * i - 1.5));
+            var arr = ptsList.ToArray();
+
+            static void AssertKernelsSlotIdentical(DelaunayKernel2 expected, DelaunayKernel2 actual)
+            {
+                Assert.Equal(expected.TriangleSlots, actual.TriangleSlots);
+                int n3 = 3 * expected.TriangleSlots;
+                for (int i = 0; i < n3; ++i) {
+                    Assert.Equal(expected.V[i], actual.V[i]);
+                    Assert.Equal(expected.H[i], actual.H[i]);
+                    Assert.Equal(expected.Seg[i], actual.Seg[i]);
+                }
+            }
+
+            var baseline = BuildKernelForPoints(arr, DelaunayKernel2.DefaultSmallTieCap);
+            Assert.Empty(baseline.VerifyAndCanonicalizeConstrainedTies());
+            Assert.True(baseline.LastConstrainedCanonicalizeUsedSmallTiePath);
+            int baseTies = baseline.LastConstrainedTieEdgeCount;
+            Assert.Equal(16, baseTies);
+            Assert.False(baseline.HasMarkAboveStampForTests(), "VerifyAndCanonicalizeConstrainedTies left negative or out-of-range marks");
+
+            // Repeat call on the same kernel must stay idempotent and leave mark[] clean.
+            var kRepeat = BuildKernelForPoints(arr, DelaunayKernel2.DefaultSmallTieCap);
+            Assert.Empty(kRepeat.VerifyAndCanonicalizeConstrainedTies());
+            Assert.Empty(kRepeat.VerifyAndCanonicalizeConstrainedTies());
+            Assert.True(kRepeat.LastConstrainedCanonicalizeUsedSmallTiePath);
+            Assert.Equal(baseTies, kRepeat.LastConstrainedTieEdgeCount);
+            Assert.False(kRepeat.HasMarkAboveStampForTests(), "second VerifyAndCanonicalizeConstrainedTies left stray marks");
+            AssertKernelsSlotIdentical(baseline, kRepeat);
+
+            // Force stamp wraparound right at CanonicalizeSmallTiesConstrained entry (int.MaxValue - 1 and int.MaxValue).
+            foreach (int canonStamp in new[] { int.MaxValue - 1, int.MaxValue }) {
+                var kWrap = BuildKernelForPoints(arr, DelaunayKernel2.DefaultSmallTieCap);
+                kWrap.StampForTests = canonStamp;
+                Assert.Empty(kWrap.VerifyAndCanonicalizeConstrainedTies());
+                Assert.True(kWrap.LastConstrainedCanonicalizeUsedSmallTiePath);
+                Assert.Equal(baseTies, kWrap.LastConstrainedTieEdgeCount);
+                Assert.Equal(1, kWrap.StampForTests);
+                Assert.False(kWrap.HasMarkAboveStampForTests(),
+                    $"CanonicalizeSmallTiesConstrained left stray or negative marks on stamp wraparound (canonStamp={canonStamp})");
+                AssertKernelsSlotIdentical(baseline, kWrap);
+            }
+        }
     }
 }

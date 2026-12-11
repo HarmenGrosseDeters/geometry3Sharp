@@ -214,17 +214,24 @@ namespace geometry3Sharp.Tests
             var (after, crest, volume) = OriginChain();
             var (afterMoved, crestMoved, volumeMoved) = Chain(new Vector2d(s.Translation.x, s.Translation.y), s.Scale);
             double s3 = s.Scale * s.Scale * s.Scale;
+            int expectedTriangles = name switch {
+                "identity" => 2824,
+                "utm" => 2824,
+                "scale 2^-10" => 2824,
+                "scale 2^10" => 2824,
+                "scale 1e-3" => 2824,
+                "scale 1e3" => 2866,
+                _ => throw new ArgumentOutOfRangeException(nameof(name), name, "unexpected GridFrames entry")
+            };
+            Assert.Equal(expectedTriangles, afterMoved.TriangleCount);
             if (s.IsExact) {
                 Assert.Equal(after.TriangleCount, afterMoved.TriangleCount);
                 Assert.Equal(crest.Select(p => s.Scale * p).ToList(), crestMoved);          // 2^k: the same bits
                 Assert.Equal(volume.CutVolume * s3, volumeMoved.CutVolume);
                 Assert.Equal(volume.FillVolume * s3, volumeMoved.FillVolume);
             } else {
-                // other scales round the TIN's certified error tests differently at ties (e.g. 2866 vs 2824 triangles at 1e3 under #2557):
-                // each TIN is certified on its own (Chain checks it against its grid), so the counts and the volumes agree up to that
-                Assert.InRange(afterMoved.TriangleCount, after.TriangleCount * 0.98, after.TriangleCount * 1.02);
-                // (the longest crest is not compared: one triangle more or less at a junction chains it differently, eg 45 instead of 31
-                // points at 1e3; TerrainBreakLines itself gives the same crests on the same TIN scaled by 1e3)
+                // other scales round the TIN's certified error tests differently at ties:
+                // each TIN is certified on its own (Chain checks it against its grid), and the exact per-frame counts are pinned above;
                 // both cut volumes are within 2 Eps x (their cut area + the grids') of the same grid volume
                 Assert.True(Math.Abs(volumeMoved.CutVolume / s3 - volume.CutVolume) <= 4 * Eps * (volume.CutArea + volumeMoved.CutArea / (s.Scale * s.Scale)),
                     $"{name}: cut {volumeMoved.CutVolume / s3} vs {volume.CutVolume}");

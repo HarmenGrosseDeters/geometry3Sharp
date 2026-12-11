@@ -100,6 +100,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void NonChainLockedCrease_IsLockedAndCounted_WhenBreaklineEndpointDrawsEdgeAcrossCell()
+        {
+            // Sharp fold along cell (0,0)'s (0,0)-(1,1) diagonal (z(0,1)=10, z=0 elsewhere).
+            // A short non-crossing breakline strictly inside cell (1,0) puts an endpoint (1.15, 0.5) inside cell (0,0)'s
+            // open circumdisk (distance 0.65 < sqrt(0.5)), drawing a Delaunay edge across cell (0,0) with all 4 corners selected.
+            // Because the breakline never crosses any grid crease, xs.Count == 0 and a non-chain crease must be locked.
+            var g = new HeightGrid(new double[16], 4, 4, 0, 0, 1);
+            g[0, 1] = 10.0;
+            var line = new TerrainBreakline(new[] { new Vector2d(1.15, 0.5), new Vector2d(1.35, 0.5) });
+            TerrainGridTin t = Run(g, 0.1, line);
+            Assert.InRange(t.SurfaceError, 0.0, 0.1);
+            AssertHeightField(t.Result);
+            TerrainGridTin.ErrorOfTin(g, t.Result, out double node, out double surf);
+            Assert.True(surf <= 0.1 && node <= surf);
+            Assert.True(t.LockedCreases > 0, $"expected non-chain locked crease on crossed fold cell, got LockedCreases={t.LockedCreases}");
+        }
+
+        [Fact]
         public void ErrorOfTin_FindsWhatTheNodeErrorMisses()
         {
             // the node-based TIN of TerrainGreedyTIN has the node error 0.1 and a surface error above it (cliff along grid lines)
