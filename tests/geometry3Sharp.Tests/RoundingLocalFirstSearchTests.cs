@@ -72,6 +72,8 @@ namespace geometry3Sharp.Tests
             // (an intersection is a small result: its non-exact triangles are more than a sixteenth of it, so the full search runs)
             if (op != ExactMeshBoolean.Operations.Intersection)
                 Assert.True(on.local, "the boolean's rounding takes the local first search");
+            else
+                Assert.False(on.local, "the intersection's non-exact triangles are above a sixteenth: the full search runs");
             Assert.False(off.local);
             Assert.Equal(off.hash, on.hash);
             Assert.Equal(off.pairs, on.pairs);
@@ -111,6 +113,50 @@ namespace geometry3Sharp.Tests
             Assert.True(pairCounts[0] > 4, "the defects make pairs: " + pairCounts[0]);
             Assert.All(pairCounts, c => Assert.Equal(pairCounts[0], c));
             Assert.All(hashes, h => Assert.Equal(hashes[0], h));
+        }
+
+        [Fact]
+        public void ExactlyDegenerateTriangles_MovedAndExact_AreSkippedLikeInTheFullSearch()
+        {
+            // a moved triangle and an exact triangle that are exactly degenerate (three collinear dyadic points), both within the
+            // boxes of the moved spikes: the full search skips them (no pair), so the local search must too (CheckOnThisThread compares)
+            DMesh3 baseMesh = CurvedSolids.Sphere(1.0, Vector3d.Zero, 10);
+            int v1 = baseMesh.VertexIndices().OrderBy(v => baseMesh.GetVertex(v).Distance(new Vector3d(1, 0, 0))).First();
+            int v2 = baseMesh.VertexIndices().OrderBy(v => baseMesh.GetVertex(v).Distance(new Vector3d(0, 1, 0))).First();
+            baseMesh.SetVertex(v1, new Vector3d(-1.5, 0, 0));
+            baseMesh.SetVertex(v2, new Vector3d(0.03, -1.3, 0.04));
+            // (a) the moved degenerate triangle: v1 with two neighbours on the x axis
+            int tm = baseMesh.VtxTrianglesItr(v1).First();
+            Index3i tmv = baseMesh.GetTriangle(tm);
+            int[] others = new[] { tmv.a, tmv.b, tmv.c }.Where(v => v != v1).ToArray();
+            baseMesh.SetVertex(others[0], new Vector3d(-1.0, 0, 0));
+            baseMesh.SetVertex(others[1], new Vector3d(-0.5, 0, 0));
+            // (b) an exact degenerate triangle of its own inside the solid (three collinear dyadic points, all exact; it meets no exact
+            // triangle), within the boxes of the spikes
+            int e0 = baseMesh.AppendVertex(new Vector3d(-0.25, 0.0625, 0)), e1 = baseMesh.AppendVertex(new Vector3d(-0.125, 0.0625, 0)), e2 = baseMesh.AppendVertex(new Vector3d(0, 0.0625, 0));
+            baseMesh.AppendTriangle(e0, e1, e2);
+            var moved = new HashSet<int>(new[] { v1, v2, others[0], others[1] });
+            var counts = new List<int>();
+            var hashes = new List<string>();
+            foreach (bool noLocal in new[] { true, false }) {
+                bool prev = MeshRoundingRepair.NoLocalFirstSearchOnThisThread, prevCheck = MeshRoundingRepair.CheckOnThisThread;
+                MeshRoundingRepair.NoLocalFirstSearchOnThisThread = noLocal;
+                MeshRoundingRepair.CheckOnThisThread = true;
+                try {
+                    DMesh3 m = new DMesh3(baseMesh);
+                    var r = new MeshRoundingRepair(m) { MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = v => moved.Contains(v) == false };
+                    r.Apply();
+                    Assert.Equal(noLocal == false, r.UsedLocalNonExactScan);
+                    counts.Add(r.InitialIntersections);
+                    hashes.Add(Hash(m));
+                } finally {
+                    MeshRoundingRepair.NoLocalFirstSearchOnThisThread = prev;
+                    MeshRoundingRepair.CheckOnThisThread = prevCheck;
+                }
+            }
+            Assert.True(counts[0] > 0);
+            Assert.Equal(counts[0], counts[1]);
+            Assert.Equal(hashes[0], hashes[1]);
         }
 
         [Fact]
