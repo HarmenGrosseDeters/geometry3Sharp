@@ -82,8 +82,8 @@ namespace G3Demos.Demos
             if (o.Ok) {
                 ++Segments;
                 BoreExcavated += o.Removed;
-                // the ring that has fallen 1 m behind the face is lined (rings are 0.5 m long)
-                while (Rings.Count * SegStep + 1.5 <= Progress && Rings.Count * SegStep < SizeX) Rings.Add(Ring(Rings.Count * SegStep, Rings.Count * SegStep + SegStep));
+                // the ring that has fallen 1 m behind the face is lined (rings are 0.5 m long); at the far portal the last metre is lined too
+                while ((Rings.Count * SegStep + 1.5 <= Progress || BrokenThrough) && Rings.Count * SegStep < SizeX) Rings.Add(Ring(Rings.Count * SegStep, Rings.Count * SegStep + SegStep));
             }
             return o;
         }
@@ -117,7 +117,8 @@ namespace G3Demos.Demos
 
         public TunnelOutcome DigSphere(Vector3d p, bool verify) => Dig(SphereCutter(p), verify);
 
-        TunnelOutcome Dig(DMesh3 cutter, bool verify)
+        /// <summary> a dig with any cutter (the sphere and the bore go through here); a failed Boolean is counted and reported, the chunk stays unchanged </summary>
+        public TunnelOutcome Dig(DMesh3 cutter, bool verify)
         {
             var o = new TunnelOutcome();
             List<int> overlap = World.Overlapping(cutter.GetBounds());

@@ -72,12 +72,68 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheBreakthroughIsAtTheFarFace()
+        public void BoringToTheFarFaceBreaksThroughAndLinesTheLastMetre()
         {
             var w = new TunnelWorld();
             Assert.False(w.BrokenThrough);
+            int guard = 0;
+            while (!w.BrokenThrough && guard++ < 70) Assert.True(w.Advance(false).Ok);
+            Assert.True(w.BrokenThrough);
+            Assert.Equal(64, w.Segments);
+            Assert.Equal(TunnelWorld.SizeX, w.Progress);
+            Assert.Equal(64, w.Rings.Count);                   // the rings cover the whole 32 m, also the last metre
+            Assert.Equal(32.0, w.Rings[63].GetBounds().Max.x, 12);
+            Assert.Equal(w.BoreArea * 32.0, w.BoreExcavated, 6);
+            // open at both portals: the bore leaves the world at x = 0 and x = 32
+            Assert.True(w.World.Chunks.Sum(c => Shapes.Volume(c)) < w.InitialVolume - w.BoreArea * 31.9);
+            AssertAllSound(w);
+        }
+
+        [Fact]
+        public void TheBreakthroughThresholdIsTheFarFace()
+        {
+            var w = new TunnelWorld();
             w.Segments = 63; Assert.False(w.BrokenThrough);
             w.Segments = 64; Assert.True(w.BrokenThrough);
+        }
+
+        [Fact]
+        public void TheReportingLayerReportsWhatHappened()
+        {
+            var w = new TunnelWorld();
+            // the soundness check decides the status of a dig
+            w.SoundCheck = _ => false;
+            TunnelOutcome bad = w.Advance(false);
+            Assert.False(bad.Sound);
+            Assert.Contains("not closed", bad.Status);
+            w.SoundCheck = GameWorld.IsSound;
+            // a cutter the Boolean refuses (one triangle, not a solid) is counted and reported, the world is unchanged
+            var open = new DMesh3(); open.AppendVertex(new Vector3d(1, 8, 7)); open.AppendVertex(new Vector3d(2, 8, 7)); open.AppendVertex(new Vector3d(1, 9, 7)); open.AppendTriangle(0, 1, 2);
+            string hash = Shapes.Hash(w.World.Chunks);
+            TunnelOutcome f = w.Dig(open, false);
+            Assert.False(f.Ok);
+            Assert.Equal(1, w.Failed);
+            Assert.NotEqual("ok", f.Status);
+            Assert.Equal(hash, Shapes.Hash(w.World.Chunks));
+            // the hash chain folds in the vertex bits of the touched chunks, in order
+            var w2 = new TunnelWorld();
+            Assert.Equal(14695981039346656037UL, w2.Chain);
+            TunnelOutcome o = w2.Advance(false);
+            ulong chain = 14695981039346656037UL;
+            foreach (int idx in o.Touched)
+                foreach (int vid in w2.World.Chunks[idx].VertexIndices()) {
+                    Vector3d v = w2.World.Chunks[idx].GetVertex(vid);
+                    for (int a = 0; a < 3; ++a) { chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); chain *= 1099511628211UL; }
+                }
+            Assert.Equal(chain, w2.Chain);
+        }
+
+        [Fact]
+        public void SphereCentresSnapToTheGrid()
+        {
+            AxisAlignedBox3d b = TunnelWorld.SphereCutter(new Vector3d(2.03, 9.49, 7.01)).GetBounds();
+            Vector3d c = (b.Min + b.Max) * 0.5;
+            Assert.Equal(2.0, c.x, 3); Assert.Equal(9.5, c.y, 3); Assert.Equal(7.0, c.z, 3);
         }
 
         [Fact]
