@@ -122,7 +122,7 @@
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Auto-Betrieb (Mehrere Bagger &amp; Absetzer)" IsExpanded="True">
+                <Expander Header="Auto- &amp; Halbautomatik-Betrieb (Mehrere Bagger &amp; Absetzer)" IsExpanded="True">
                     <StackPanel>
                         <TextBlock Text="{Binding Value, ElementName=AutoExcCountSlider, StringFormat='Anzahl Bagger: {0:F0}'}" />
                         <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" />
@@ -130,18 +130,23 @@
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" />
                         <WrapPanel>
                             <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
-                            <Button x:Name="AutoStopBtn" Content="Auto-Stopp" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
+                            <Button x:Name="SemiAutoStartBtn" Content="Halbautomatisch (Umringe)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
+                            <Button x:Name="AutoStopBtn" Content="Stopp" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
+                            <Button Content="Umringe löschen" Click="ClearZones_Click" />
                         </WrapPanel>
+                        <TextBlock x:Name="ZoneInfoText" Text="Umringe: Abbau 0 Pkt · Kippe 0 Pkt (im Bedienmodus setzen)." FontSize="10.5" Foreground="#94A3B8" />
                         <TextBlock x:Name="AutoStatusText" Text="Auto-Betrieb bereit (nach Gelände-Laden)." FontSize="10.5" Foreground="#38BDF8" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Bedienmodus (Linksklick im Gelände)" IsExpanded="False">
+                <Expander Header="Bedienmodus (Linksklick im Gelände)" IsExpanded="True">
                     <StackPanel>
                         <RadioButton x:Name="ModeDrive" Content="Fahren – Bagger zum Punkt fahren (ohne Schnitt)" IsChecked="True" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeSingle" Content="Einzelschnitt – ein Block an diesem Punkt" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModePath" Content="Pfad markieren – Böschungslinie setzen, dann Ausführen" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeDump" Content="Kippstrosse setzen – Punkte für Absetzer-Bandlinie" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeExcZone" Content="Abbau-Umring setzen – Eckpunkte für Abbaugebiet" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeDumpZone" Content="Kipp-Umring setzen – Eckpunkte für Kippgebiet" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
 

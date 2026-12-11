@@ -12,13 +12,15 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
         Mode _mode = Mode.Drive;
         readonly List<Vector2> _marks = new List<Vector2>();
         readonly List<Vector2> _dumpMarks = new List<Vector2>();
+        readonly List<Vector2> _excZone = new List<Vector2>();
+        readonly List<Vector2> _dumpZone = new List<Vector2>();
         List<MiningPass> _plan = new List<MiningPass>();
         List<Vector2> _driveRoute;
         readonly ConveyorNetwork _conveyor = new ConveyorNetwork();
@@ -169,6 +171,16 @@ namespace LigniteDesktop
                     RebuildDumpConveyor();
                     RefreshOverlay();
                     break;
+                case Mode.ExcZone:
+                    _excZone.Add(p);
+                    UpdateZoneInfo();
+                    RefreshOverlay();
+                    break;
+                case Mode.DumpZone:
+                    _dumpZone.Add(p);
+                    UpdateZoneInfo();
+                    RefreshOverlay();
+                    break;
             }
         }
 
@@ -252,6 +264,8 @@ namespace LigniteDesktop
                 for (int i = 0; i < piv.Count; i += every)
                     boxes.Add(new OverlayBox(P3(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
             }
+            AppendZoneOutline(rods, boxes, _excZone, new Vector3(0.15f, 0.85f, 0.95f));
+            AppendZoneOutline(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f));
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
@@ -468,11 +482,18 @@ namespace LigniteDesktop
         void Mode_Changed(object sender, RoutedEventArgs e)
         {
             if (!_init) return;
-            _mode = ModeSingle.IsChecked == true ? Mode.Single : ModePath.IsChecked == true ? Mode.Path : ModeDump.IsChecked == true ? Mode.Dump : Mode.Drive;
+            _mode = ModeSingle.IsChecked == true ? Mode.Single
+                : ModePath.IsChecked == true ? Mode.Path
+                : ModeDump.IsChecked == true ? Mode.Dump
+                : ModeExcZone.IsChecked == true ? Mode.ExcZone
+                : ModeDumpZone.IsChecked == true ? Mode.DumpZone
+                : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
                 Mode.Single => "Einzelschnitt: Klick auf die Böschung – der Bagger stellt sich parallel auf, schwenkt und schneidet einen Block.",
                 Mode.Dump => "Kippstrosse setzen: Punkte entlang der Kippenseite setzen (ab 2 Punkten entsteht das Kippstrossenband).",
+                Mode.ExcZone => "Abbau-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Abbaugebiet im Gelände anklicken.",
+                Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -661,6 +682,49 @@ namespace LigniteDesktop
             UpdateAutoStatus();
             UpdateTelemetry();
             Say(msg);
+        }
+
+        void SemiAutoStart_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Bitte zuerst das Gelände laden."); return; }
+            if (_excZone.Count < 3 && _dumpZone.Count < 3) {
+                Say("Für den Halbautomatik-Modus mindestens 3 Eckpunkte für Abbau- oder Kipp-Umring setzen.");
+                return;
+            }
+            if (_running) Stop_Click(sender, e);
+            int nExc = (int)AutoExcCountSlider.Value;
+            int nSp = (int)AutoSpreaderCountSlider.Value;
+            string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), _excZone, _dumpZone);
+            RefreshOverlay();
+            UpdateAutoStatus();
+            UpdateTelemetry();
+            Say(msg);
+        }
+
+        void ClearZones_Click(object sender, RoutedEventArgs e)
+        {
+            _excZone.Clear();
+            _dumpZone.Clear();
+            UpdateZoneInfo();
+            RefreshOverlay();
+        }
+
+        void UpdateZoneInfo()
+        {
+            if (ZoneInfoText != null)
+                ZoneInfoText.Text = $"Umringe: Abbau {_excZone.Count} Pkt · Kippe {_dumpZone.Count} Pkt (mind. 3 je Umring).";
+        }
+
+        void AppendZoneOutline(List<OverlayRod> rods, List<OverlayBox> boxes, IReadOnlyList<Vector2> poly, Vector3 col)
+        {
+            if (poly == null || poly.Count == 0) return;
+            for (int i = 0; i < poly.Count; ++i) {
+                boxes.Add(new OverlayBox(P3(poly[i], 14f), new Vector3(8, 8, 28), col));
+                if (poly.Count >= 2 && (i + 1 < poly.Count || poly.Count >= 3)) {
+                    var next = poly[(i + 1) % poly.Count];
+                    AddLine(rods, new[] { poly[i], next }, 3.2f, col, 4f);
+                }
+            }
         }
 
         void AutoStop_Click(object sender, RoutedEventArgs e)
