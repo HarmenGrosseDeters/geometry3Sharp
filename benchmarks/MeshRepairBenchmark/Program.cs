@@ -143,7 +143,20 @@ class Program
                 r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
                 r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
                 r["in_closed"] = mesh.IsClosed();
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1" };
+                DMesh3 qin = mesh;
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_PREREMESH") == "1") {
+                    // the input the library's quad gates always get: isotropic Remesher passes at half the target edge, projected onto the source
+                    var rsw = Stopwatch.StartNew();
+                    qin = new DMesh3(mesh);
+                    double h = 0.5 * rel * mesh.GetBounds().DiagonalLength;
+                    var rem = new Remesher(qin) { SmoothSpeedT = 0.5, PreventNormalFlips = true };
+                    rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+                    rem.SetTargetEdgeLength(h);
+                    for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
+                    qin = new DMesh3(qin, true);
+                    r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
+                }
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1" };
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
