@@ -180,19 +180,20 @@
     {
         if (busy) return;
         busy = true;
-        await ShowConveyor();
         int placed = 0; string stopped = "";
-        while (true) {
-            var r = world.SpreaderRun(1);
-            if (r.Placed == 0) { stopped = r.Stopped; break; }
-            ++placed;
-            await SendSpoil();
+        try {
             await ShowConveyor();
-            message = $"spreader: {placed} heaps ...";
-            StateHasChanged();
-            await Task.Delay(1);
-        }
-        busy = false;
+            while (true) {
+                var r = world.SpreaderRun(1);
+                if (r.Placed == 0) { stopped = r.Stopped; break; }
+                ++placed;
+                await SendSpoil();
+                await ShowConveyor();
+                message = $"spreader: {placed} heaps ...";
+                StateHasChanged();
+                await Task.Delay(1);
+            }
+        } finally { busy = false; }
         await mod.InvokeVoidAsync("setCamera", MineWorld.DumpX0 - 18.0, 16.0, 24.0, 0.0, -0.55);
         message = $"spreader: {placed} heaps placed, stopped: {stopped}";
         StateHasChanged();

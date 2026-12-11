@@ -197,6 +197,9 @@ namespace geometry3Sharp.Tests
             AxisAlignedBox3d bb = w.Spoil.GetBounds();
             Assert.True(bb.Min.x >= p0.x - 2 - 1e-9 && bb.Max.x <= p1.x + 2 + 1e-9);   // two heaps of base radius 2 at the first two positions
             Assert.Equal(p0.z, bb.Min.z);
+            Vector3d first2 = MineWorld.HeapPosition(MineWorld.DumpColumns), last = MineWorld.HeapPosition(MineWorld.DumpColumns * MineWorld.DumpRows - 1);
+            Assert.Equal(new Vector3d(MineWorld.DumpX0, MineWorld.DumpY0 + MineWorld.DumpPitch, 10), first2);                       // the second row starts after DumpColumns heaps
+            Assert.Equal(new Vector3d(MineWorld.DumpX0 + MineWorld.DumpPitch * (MineWorld.DumpColumns - 1), MineWorld.DumpY0 + MineWorld.DumpPitch * (MineWorld.DumpRows - 1), 10), last);
         }
 
         [Fact]
