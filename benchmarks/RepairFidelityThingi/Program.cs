@@ -16,8 +16,6 @@
 //   max_res_in, max_in_res, chamfer = the sampled (lower bound) maxima and the mean over both directions
 //   inconsistent_edges_in / ref_oriented = the input has edges whose two triangles disagree in orientation; its reference for the volume and winding measures is then its
 //                 consistently oriented copy (the repair's own reading), not the raw input, whose winding number is not a solid
-//   inconsistent_edges_in, ref_oriented: the input has edges whose two triangles disagree in orientation; the reference of the volume and winding measures is then its
-//                 consistently oriented copy (the repair's own reading), not the raw input, whose winding number is not a solid
 //   open_edges_in/out, parts_in, inside_out_parts_in = what kind of input it is; far_area_share_1e3/1e2 = share of the result's area (by triangle centroid) farther than
 //                 1e-3 / 1e-2 of the diagonal from the input's surface (hole caps and invented geometry show here)
 //   wn_matrix = 16 counts [input bin * 4 + result bin] of the winding numbers at 20000 points (bins: < -0.5, |w| < 0.5, one layer, >= 1.5)
