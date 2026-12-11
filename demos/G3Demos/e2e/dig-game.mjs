@@ -21,6 +21,8 @@ const geo = { line: 'rock=10.5572137107 ore=0.863693037659 water=1.14769194519 b
 const stab = { line: 'fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6e03fbec8c710e18 out=20161458088770f8' };
 // floor and minecart: `DigSpikeNative nav '{"Rings":8}'`
 const nav = { line: 'floorTris=101 area=5.61105979603 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=dc2ebde7852970cb' };
+// challenge: `DigSpikeNative challenge '{"Seed":3}'` (seed 3, chambers 5 m apart, a straight bore of 5 rings)
+const challenge = { line: 'rings=5/5 bad=0 connected=True excavated=2.89766951692', tail: 'breaches=0 score=2.89766951692 par=2.76378361548 efficiency=0.953795 rating=gold out=99ccba6f6d1a0256 geoHash=f889186586b7ce81' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
@@ -67,6 +69,10 @@ if (!/bad=0 flagged=1 minThick=\S+ collapses=1 notOk=0/.test(stabScript)) proble
 const navScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'nav', '{"Rings":8}'));
 console.log(navScript);
 if (!navScript.includes(nav.line)) problems.push('navigation run differs from the native run');
+
+const chScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'challenge', '{"Seed":3}'));
+console.log(chScript);
+if (!chScript.includes(challenge.line) || !chScript.includes(challenge.tail)) problems.push('challenge run differs from the native run');
 
 await page.click('#tab-dig-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
@@ -124,6 +130,20 @@ await page.waitForFunction(() => Number(document.querySelector('#stab-status')?.
 await page.click('#stab-collapse');
 await page.waitForFunction(() => Number(document.querySelector('#stab-status')?.dataset.collapses) > 0, null, { timeout: 120000 });
 if (await page.getAttribute('#stab-status', 'data-flagged') !== '0') problems.push('roofs left flagged after the collapse');
+
+// challenge: seed 3, a straight bore of 5 rings connects the chambers; the score is the exact excavated volume of the native run
+await page.fill('#dig-seed', '3'); await page.press('#dig-seed', 'Tab');
+await page.click('#ch-start');
+await page.waitForFunction(() => document.querySelector('#ch-status')?.dataset.active === 'yes', null, { timeout: 120000 });
+if (await page.getAttribute('#ch-status', 'data-connected') !== 'no') problems.push('challenge connected before digging');
+await page.click('#tbm-advance');
+await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.rings === '1', null, { timeout: 60000 });
+await page.click('#tbm-bore');
+await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.rings === '5', null, { timeout: 120000 });
+await page.click('#ch-check');
+await page.waitForFunction(() => document.querySelector('#ch-status')?.dataset.connected === 'yes', null, { timeout: 120000 });
+if (await page.getAttribute('#ch-status', 'data-excavated') !== '2.89766951692') problems.push('challenge excavated volume differs from the native run: ' + await page.getAttribute('#ch-status', 'data-excavated'));
+console.log((await page.textContent('#ch-status')).replace(/\s+/g, ' ').trim());
 
 if (shot) await page.screenshot({ path: shot });
 await browser.close();
