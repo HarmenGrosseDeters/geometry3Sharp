@@ -91,7 +91,7 @@ def cmd_merge(args):
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     for d in args[1:]:
         raw = os.path.join(d, "raw")
-        for f in sorted(os.listdir(raw)) if os.path.isdir(raw) else []:
+        for f in sorted(x for x in os.listdir(raw) if x.endswith('.jsonl')) if os.path.isdir(raw) else []:
             with open(os.path.join(raw, f)) as r, open(os.path.join(out, "raw", f), "a") as w:
                 w.write(r.read())
 
@@ -99,7 +99,7 @@ def cmd_merge(args):
 def load(out):
     rows = {}
     raw = os.path.join(out, "raw")
-    for f in sorted(os.listdir(raw)):
+    for f in sorted(x for x in os.listdir(raw) if x.endswith('.jsonl')):
         for line in open(os.path.join(raw, f)):
             r = json.loads(line)
             rows.setdefault(f[:-6], []).append(r)

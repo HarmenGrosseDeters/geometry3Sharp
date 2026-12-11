@@ -55,7 +55,7 @@ jobs:
           [[ "$TOOLS" =~ ^(ours|instant|quadriflow)(,(ours|instant|quadriflow))*$ ]] || { echo "tools: ours, instant, quadriflow"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
           [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
-          [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] || { echo "timeout_s must be a number"; exit 1; }
+          [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
 
   measure:
@@ -85,7 +85,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q cmake xorg-dev libgl1-mesa-dev
-          git clone -q --recursive https://github.com/wjakob/instant-meshes "$RUNNER_TEMP/im"
+          git clone -q https://github.com/wjakob/instant-meshes "$RUNNER_TEMP/im"
+          git -C "$RUNNER_TEMP/im" checkout -q 7b3160864a2e1025af498c84cfed91cbfb613698   # pinned
+          git -C "$RUNNER_TEMP/im" submodule update -q --init --recursive
           git -C "$RUNNER_TEMP/im" rev-parse HEAD | sed 's/^/instant-meshes /' >> lib_sha.txt
           cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/im/build" -j "$(nproc)"
@@ -95,7 +97,9 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q cmake libeigen3-dev libboost-dev libomp-dev
-          git clone -q --recursive https://github.com/hjwdzh/QuadriFlow "$RUNNER_TEMP/qf"
+          git clone -q https://github.com/hjwdzh/QuadriFlow "$RUNNER_TEMP/qf"
+          git -C "$RUNNER_TEMP/qf" checkout -q 810b7a0967c35b0dc85b4464e3835e26a756c967   # pinned
+          git -C "$RUNNER_TEMP/qf" submodule update -q --init --recursive
           git -C "$RUNNER_TEMP/qf" rev-parse HEAD | sed 's/^/quadriflow /' >> lib_sha.txt
           cmake -S "$RUNNER_TEMP/qf" -B "$RUNNER_TEMP/qf/build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/qf/build" -j "$(nproc)"
