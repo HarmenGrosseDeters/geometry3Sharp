@@ -483,3 +483,6 @@ State: #2560 has a conflict with master in geometry3Sharp.Tests.csproj (mergeabl
 
 ## 2026-12-11 04:45 UTC (owner decision)
 Harmen 04:42Z ("ja"): canonical CDT ties for every N (#2557) go ahead, including re-pinning the 44 hashes and golden rows below 16,384 points (an output change of already-clean cases, owner-approved explicitly). G1 builds it. The PR needs an Opus exact review (hand mutants, oracle, 2^k frames bit-identical) before merge; merge per rule afterwards.
+
+## 2026-12-11 04:50 UTC (owner decision: vertex pool)
+Harmen 04:46Z ("okay, so machen"): option 1 of docs/design/MITERED_VERTEX_POOL_DECISION.md (#2524): the per-plane face rule (one canonical vertex set and triangulation per shifted offset plane; wedge and corner outer faces read it), prototyped first on seeds 1017179 and 1017371 (prism cap and wedge profile, then corner; run both seeds plus the 503 MeshMiteredOffset tests after each step); stop and re-diagnose if the prototype closes neither seed. Output change at mixed/saddle vertices accepted, the 10 Cancel2Chain pins re-pinned, 2^k frames stay bit-identical (hard gate), no API change. Built after #2521 (merged). A new thread builds it; exact review applies where exact code is touched. Open with Harmen: #2538's MaxPieces status change.
