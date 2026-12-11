@@ -867,15 +867,27 @@ namespace gs
         [ThreadStatic]
         internal static bool DefaultKeepLocalAboveMaxFraction;
         /// <summary>
-        /// (opt-in, #2429) When true, if the initial local refinement fits within MaxLocalFraction and a grow
+        /// (#2429, #2546) When true (default, owner OK 2026-12-11), if the initial local refinement fits within MaxLocalFraction and a grow
         /// round pushes it above MaxLocalFraction, keep the local result (and any subsequent non-manifold
         /// rounds) instead of discarding it and rebuilding globally. A subsequent new refinement level above
-        /// MaxLocalFraction still falls back globally to avoid an 8x fine rebuild. Default false (unchanged).
+        /// MaxLocalFraction still falls back globally to avoid an 8x fine rebuild. Set false on an instance or via
+        /// <see cref="DefaultKeepLocalAfterGrow"/> (tests/benchmarks only) to restore the global fallback.
         /// </summary>
         internal bool KeepLocalAfterGrow = DefaultKeepLocalAfterGrow;
-        /// <summary> (opt-in, #2429) Thread-local default for KeepLocalAfterGrow (benchmarks/tests). </summary>
+
         [ThreadStatic]
-        internal static bool DefaultKeepLocalAfterGrow;
+        static bool disableKeepLocalAfterGrow;
+
+        /// <summary>
+        /// (#2429, #2546) Thread-local default for KeepLocalAfterGrow (default true; tests and benchmarks only).
+        /// Set false on the current thread to restore the global-fallback path on grow-round overflow; this opt-out
+        /// is per thread and is not passed on to worker threads (no worker thread reads it — WindingContouring reads the
+        /// instance field initialized on the calling thread).
+        /// </summary>
+        internal static bool DefaultKeepLocalAfterGrow {
+            get { return !disableKeepLocalAfterGrow; }
+            set { disableKeepLocalAfterGrow = !value; }
+        }
         /// <summary> (opt-in prototype, #2429) Thread-local default for StepOneLevelAtATime (benchmarks/tests). </summary>
         [ThreadStatic]
         internal static bool DefaultStepOneLevelAtATime;
