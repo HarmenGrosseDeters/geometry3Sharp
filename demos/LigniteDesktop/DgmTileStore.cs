@@ -23,11 +23,25 @@ namespace LigniteDesktop
 
         // material classes of the statistics and their layers (metres below the reference surface; a model assumption for the Rhenish overburden, same table as the shader)
         public static readonly string[] ClassNames = { "Oberboden / Löss", "Kies und Sand", "Ton und Schluff", "Kohle", "Kippe / über Referenz" };
+        public const double DipSlopeX = -0.015;  // ~1.5 deg NW regional dip (Lower Rhine Basin)
+        public const double DipSlopeY = 0.020;
+
         public static readonly double[] ClassDensity = { 1.8, 1.9, 2.0, 1.3, 1.8 };   // t per m3 in the bank
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 15, 0), (15, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
-            (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 1e9, 3)
+            (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 445, 3), (445, 1e9, 1)
         };
+
+        /// <summary>
+        /// Approximated 3D geological horizon reference surface at (x, y):
+        /// models the NW regional dip of the Lower Rhine Basin and an Erftsprung-style fault throw.
+        /// </summary>
+        public double LocalHorizonZRef(double x, double y)
+        {
+            double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
+            double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
+            return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
+        }
 
         public int TilesX { get; private set; }
 
@@ -138,10 +152,10 @@ namespace LigniteDesktop
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
-        void AddToClasses(double zTop, double zBottom)
+        void AddToClasses(double x, double y, double zTop, double zBottom)
         {
-            double zref = ZRef;
-            double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the reference surface, dTop <= dBot
+            double zref = LocalHorizonZRef(x, y);
+            double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the tilted 3D reference horizon, dTop <= dBot
             if (dTop < 0) {
                 double above = Math.Min(0, dBot) - dTop;        // part above the reference: dump, hill, forest
                 RemovedByClass[4] += above;
@@ -190,7 +204,7 @@ namespace LigniteDesktop
                     nh = Math.Max(nh, ZMin + 1.0);
                     if (nh >= cur) continue;
                     removedM3 += cur - nh;
-                    AddToClasses(cur, nh);
+                    AddToClasses(x + 0.5, y + 0.5, cur, nh);
                     tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
                     touched.Add(tileIdx);
                 }

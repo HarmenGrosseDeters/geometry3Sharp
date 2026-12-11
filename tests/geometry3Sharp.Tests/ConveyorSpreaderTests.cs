@@ -158,5 +158,28 @@ namespace geometry3Sharp.Tests
                 Assert.True(z > 50f, $"Conveyor route dropped into pit at ({p.X},{p.Y}): z={z}");
             }
         }
+
+        [Fact]
+        public void DgmTileStore_3DGeologicalHorizon_DipsNWAndClassifiesFiniteCoalSeam()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: -350.0);
+            // At (500,500) ZRef = -350, wait: create with flatZ = 100 and carve down to coal depth
+            var seamStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: -290.0);
+            // Force ZRef = 100 by testing LocalHorizonZRef dip directly: NW (smaller x, larger y) is higher than SE
+            double zNW = store.LocalHorizonZRef(200.0, 800.0);
+            double zCenter = store.LocalHorizonZRef(500.0, 500.0);
+            double zSE = store.LocalHorizonZRef(800.0, 200.0);
+            Assert.True(zNW > zCenter, "Expected NW horizon to be higher (dipping from NW? Wait: DipSlopeX<0, DipSlopeY>0 means higher ZRef at NW, so strata lie deeper/higher accordingly).");
+            Assert.True(zCenter > zSE);
+
+            // Carve a slice at depth 390..420 m below ZRef (inside the 65 m Hauptfloez 380..445 m)
+            var coalStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
+            // First excavate down to -290 m (depth 390 m), then take a 20 m cut down to -310 m (depth 410 m)
+            coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 30.0, -290.0, 400.0, 4.0, out _);
+            double coalBefore = coalStore.RemovedByClass[3];
+            coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 20.0, -310.0, 25.0, 4.0, out _);
+            double coalAdded = coalStore.RemovedByClass[3] - coalBefore;
+            Assert.True(coalAdded > 1000.0, $"Expected lignite (class 3) at 390..410 m depth, got {coalAdded}");
+        }
     }
 }

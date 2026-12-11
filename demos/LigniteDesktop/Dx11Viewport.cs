@@ -49,8 +49,9 @@ namespace LigniteDesktop
             public Matrix4x4 ViewProj;
             public Vector4 CamPos;      // xyz = camPos, w = zMin
             public Vector4 RingOrigin;  // xy = snapped origin, z = stepMetres, w = zMax
-            public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = span
+            public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = zRef
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
+            public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -64,6 +65,7 @@ cbuffer TerrainCB : register(b0)
     float4 RingOrigin;
     float4 TileMeta;
     float4 SunDir;
+    float4 GeoDip;
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
@@ -126,8 +128,10 @@ PSIn VSMain(VSIn input)
 
 float3 PitColor(float3 wp, float3 n, bool fresh)
 {
-    // material layers counted in metres below the reference surface (model assumption for the Rhenish overburden: loess, gravel and sand, clays, lignite seam below about 300 m)
-    float depth = TileMeta.w - wp.z;
+    // 3D tilted geological horizon (NW regional dip + Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
+    float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
+    float zRefLocal = TileMeta.w + GeoDip.x * (wp.x - GeoDip.z) + GeoDip.y * (wp.y - GeoDip.w) - 25.0 * faultT;
+    float depth = zRefLocal - wp.z;
     float3 c;
     if (depth < 25.0 && n.z >= 0.92)
         c = lerp(float3(0.34, 0.40, 0.21), float3(0.27, 0.34, 0.17), saturate(depth * 0.04));      // fields, grass and woods on the original level and the dumps
@@ -149,7 +153,8 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     else if (depth < 330.0) c = float3(0.86, 0.78, 0.56);
     else if (depth < 350.0) c = float3(0.55, 0.56, 0.58);
     else if (depth < 380.0) c = float3(0.45, 0.34, 0.24);
-    else c = float3(0.075, 0.07, 0.065);
+    else if (depth < 445.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez lignite seam (~65 m thick)
+    else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
     if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
@@ -871,7 +876,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                         CamPos = new Vector4(camPos, (float)_store.ZMin),
                         RingOrigin = new Vector4(snapX, snapY, step, (float)_store.ZMax),
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
-                        SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f)
+                        SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
+                        GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5))
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
