@@ -1,0 +1,130 @@
+name: Boolean trace (phase breakdown and sampling profile)
+
+# Phase breakdown and sampling profile of ExactMeshBoolean on a stride sample of the thingi-pairs lists (pairs.csv 1k-100k
+# triangles, pairs_size.csv 100k-1M), for the constant-factor analysis against Manifold and CGAL (thread "Profile boolean gap").
+# Per pair and operation: the `profile` row (phase times, allocation, GC, counts) and one dotnet-trace sampling profile
+# (dotnet-sampled-thread-time, Speedscope), reduced to CPU categories and the top frames. Manual only (workflow_dispatch). The
+# Thingi10K models are fetched at run time on the GitHub-hosted runner and never committed, uploaded or pushed: only ids,
+# times, shares and function names appear in the job log, the job summary and the artifact (rows and category lines; the
+# traces themselves stay on the runner). Measurement only: the library is not changed. No data branch is written.
+on:
+  workflow_dispatch:
+    inputs:
+      library_ref:
+        description: 'Library and benchmark tool ref to measure (a branch, a tag or a SHA)'
+        default: 'master'
+      normal_n:
+        description: 'Pairs of pairs.csv (1000 pairs), taken at a fixed stride (0: none)'
+        default: '24'
+      size_n:
+        description: 'Pairs of pairs_size.csv (100 pairs), taken at a fixed stride (0: none)'
+        default: '12'
+      ops:
+        description: 'Operations, comma separated'
+        default: 'union,difference'
+      repeat:
+        description: 'Timed runs per pair and operation inside one process (the trace covers all of them; the first run is cold)'
+        default: '3'
+      timeout_s:
+        description: 'Timeout of one profile process in seconds'
+        default: '900'
+
+permissions:
+  contents: read
+
+jobs:
+  trace:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        cls: [normal, size]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.library_ref }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark tool and install dotnet-trace
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o tool
+          dotnet tool install -g dotnet-trace --version 10.0.750501   # pinned (the version of docs/perf/BOOLEAN_THREAD_SCALING.md)
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          git -C lib rev-parse HEAD; nproc
+      - name: Stride sample of the pair list, fetch its models, write the cases
+        env:
+          CLS: ${{ matrix.cls }}
+          N_NORMAL: ${{ inputs.normal_n }}
+          N_SIZE: ${{ inputs.size_n }}
+        run: |
+          set -euo pipefail
+          S=scripts/benchmarks/BooleanComparison
+          if [ "$CLS" = size ]; then L=$S/thingi-pairs/pairs_size.csv; N=$N_SIZE; else L=$S/thingi-pairs/pairs.csv; N=$N_NORMAL; fi
+          [[ "$N" =~ ^[0-9]+$ ]] || { echo "count: digits only"; exit 1; }
+          [ "$N" -gt 0 ] || { echo "class off"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0; }
+          python3 - "$L" "$N" > pairs_sub.csv <<'PY'
+          import sys
+          lines = [l for l in open(sys.argv[1]) if not l.startswith("#")]
+          head, rows = lines[0], lines[1:]
+          n = int(sys.argv[2]); step = max(len(rows) // n, 1)
+          print(head, end=""); [print(r, end="") for r in rows[::step][:n]]
+          PY
+          python3 $S/data/thingi_pairs_runs.py fetch data pairs_sub.csv
+          python3 $S/data/thingi_pairs.py manifest pairs_sub.csv data cases.jsonl
+          mkdir -p cases
+          python3 - <<'PY'
+          import json, subprocess
+          for l in open("cases.jsonl"):
+              c = json.loads(l); a, b, *q = c["thingi_pair"]
+              subprocess.run(["dotnet", "tool/BooleanComparison.dll", "thingi-pair", a, b, "cases/" + c["name"]] + q, check=True, stdout=subprocess.DEVNULL)
+          PY
+          ls cases | wc -l
+      - name: Phase rows and sampling profiles
+        if: ${{ env.SKIP != '1' }}
+        env:
+          CLS: ${{ matrix.cls }}
+          OPS: ${{ inputs.ops }}
+          REPEAT: ${{ inputs.repeat }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          set -uo pipefail
+          [[ "$REPEAT" =~ ^[0-9]+$ && "$TIMEOUT_S" =~ ^[0-9]+$ && "$OPS" =~ ^[a-z,]+$ ]] || { echo "bad input"; exit 1; }
+          [ "$TIMEOUT_S" -ge 30 ] || { echo "timeout_s: at least 30 (0 would mean no timeout)"; exit 1; }
+          E=scripts/benchmarks/ExtremeBooleans; mkdir -p traces; : > rows.jsonl; : > cats.jsonl
+          for d in cases/*/; do
+            n=$(basename "$d")
+            for op in ${OPS//,/ }; do
+              # untraced run: the phase row
+              timeout "$TIMEOUT_S" dotnet tool/BooleanComparison.dll profile --repeat "$REPEAT" --median --safe-rounding --ops "$op" "$d" 2>/dev/null \
+                | grep '^{' | tail -n 1 | python3 -c 'import json,sys; import re; r=json.loads(sys.stdin.read()); r["error"]=re.sub(r"/\S+","<path>",str(r["error"])) if "error" in r else None; r["pair"]=sys.argv[1]; r["class"]=sys.argv[2]; r["case"]=sys.argv[1]; print(json.dumps(r))' "$n" "$CLS" >> rows.jsonl || echo "no row $n $op"
+              # traced run of the same
+              t="traces/$n-$op"
+              timeout "$TIMEOUT_S" dotnet-trace collect --profile dotnet-sampled-thread-time --format Speedscope -o "$t.nettrace" -- \
+                dotnet tool/BooleanComparison.dll profile --repeat "$REPEAT" --safe-rounding --ops "$op" "$d" > "$t.out" 2>&1 || echo "trace failed $n $op"
+              if [ -f "$t.speedscope.json" ]; then
+                python3 $E/speedscope_categories.py "$t.speedscope.json" | python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); r["pair"]=sys.argv[1]+sys.argv[2]; r["class"]=sys.argv[3]; print(json.dumps(r))' "$n" "-$op" "$CLS" >> cats.jsonl
+                { echo "=== $CLS $n $op"; python3 $E/speedscope_top.py "$t.speedscope.json" 30; } >> top.txt
+              fi
+              rm -f "$t.nettrace"
+            done
+          done
+          python3 scripts/benchmarks/BooleanComparison/data/boolean_trace_summary.py rows.jsonl cats.jsonl | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: boolean-trace-${{ matrix.cls }}
+          path: |
+            rows.jsonl
+            cats.jsonl
+            top.txt
+            summary.md
+          if-no-files-found: ignore
