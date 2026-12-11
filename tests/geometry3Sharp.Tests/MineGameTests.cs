@@ -505,6 +505,83 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Cuts_WithNonDyadicCutters_LeaveEveryChunkPlaneVertexExactlyOnItsPlane()
+        {
+            // the seam hiding (ChunkedWorld.VisibleTriangles) compares plane coordinates exactly: a vertex that the Booleans leave a few ulps off a chunk plane would draw
+            // interface faces between solid chunks. The exact Boolean rounds an implicit point on an axis-parallel plane to that plane's coordinate, so none is off:
+            // checked on bucket-wheel cuts with arbitrary headings (exact rational circle points, not dyadic), shears and a pit
+            MineWorld w = MineWorld.CreatePit();
+            var cp = new CutParams { Shear = 0.5 };
+            w.Cut(new Vector3d(16, 5.496615921399451, 7.842385563425473), new Vector3d(0, 0.6155828413644737, -0.7880721828726357), cp, false);
+            w.Cut(new Vector3d(14.8, 8.43, 5.85), new Vector3d(-0.06357319694897268, 0.6586481177292746, -0.7497606989175752), cp, false);
+            w.Cut(new Vector3d(12.3, 12.7, 7.2), new Vector3d(0.9, 0.3, 0), new CutParams { Shear = 0.25 }, false);
+            int onPlane = 0;
+            foreach (MineLayer l in w.Layers) {
+                ChunkedWorld cw = l.World;
+                foreach (DMesh3 m in cw.Chunks) foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    var v = new[] { m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c) };
+                    for (int axis = 0; axis < 3; ++axis) {
+                        double step = axis == 0 ? cw.Cx : axis == 1 ? cw.Cy : cw.Cz;
+                        double c = Math.Round(v[0][axis] / step) * step;
+                        double d = Math.Max(Math.Abs(v[0][axis] - c), Math.Max(Math.Abs(v[1][axis] - c), Math.Abs(v[2][axis] - c)));
+                        Assert.True(d == 0 || d >= 1e-5, $"a triangle {d:E2} off a chunk plane");        // a face lies on its plane or is nowhere near one
+                        if (d == 0) ++onPlane;
+                    }
+                }
+            }
+            Assert.True(onPlane > 1000, "the check looked at faces on chunk planes");
+        }
+
+        [Fact]
+        public void SeedPit_OfSeed42_IsPinnedToTheBitsOfTheBrowserCheck()
+        {
+            // the same line as `DigSpikeNative seedpit '{"Seed":42}'` and the browser (e2e/mine-game.mjs): the seed mixing, the warm-up and every
+            // later step of the generator, the planner and the exact cuts change this hash
+            Assert.Equal("seedpit seed=42 corners=10 benches=2 failed=0 out=4ef3882260463026", MineScript.RunSeed("{\"Seed\":42}"));
+            Assert.NotEqual(MineScript.RunSeed("{\"Seed\":42}"), MineScript.RunSeed("{\"Seed\":43}"));
+        }
+
+        [Fact]
+        public void BenchPlan_FromSeed_AlwaysBuilds_IsDeterministic_AndVaries()
+        {
+            var shapes = new HashSet<string>(); var corners = new HashSet<int>(); var bench = new HashSet<int>();
+            double rMin = 99, rMax = 0;
+            for (uint seed = 1; seed <= 60; ++seed) {
+                BenchPlan a = BenchPlan.FromSeed(seed), b = BenchPlan.FromSeed(seed);
+                Assert.True(a.Build(), $"seed {seed}: {a.Error}");
+                Assert.InRange(a.Benches, 2, 3);
+                Assert.InRange(a.Outline.Count, 7, 10);
+                Assert.Equal(a.Outline, b.Outline);                                 // the same seed, the same plan
+                Assert.Equal(a.Benches, b.Benches);
+                foreach (Vector2d v in a.Outline) { Assert.Equal(v.x, Math.Round(v.x * 16) / 16); Assert.InRange(v.x, 2, 30); Assert.InRange(v.y, 2, 30); }
+                corners.Add(a.Outline.Count); bench.Add(a.Benches);
+                foreach (Vector2d v in a.Outline) { double r = Math.Sqrt((v.x - 16) * (v.x - 16) + (v.y - 16) * (v.y - 16)); rMin = Math.Min(rMin, r); rMax = Math.Max(rMax, r); }
+                shapes.Add(string.Join(";", a.Outline.Select(v => $"{v.x},{v.y}")) + "|" + a.Benches);
+            }
+            Assert.True(shapes.Count >= 55, "the seeds give different pits");
+            Assert.Equal(new[] { 7, 8, 9, 10 }, corners.OrderBy(x => x).ToArray());
+            Assert.Equal(new[] { 2, 3 }, bench.OrderBy(x => x).ToArray());
+            Assert.InRange(rMin, 9.9, 10.5);                                       // the radii use their whole range 10 .. 13
+            Assert.InRange(rMax, 12.5, 13.1);
+        }
+
+        [Theory]
+        [InlineData(1u)]
+        [InlineData(7u)]
+        [InlineData(42u)]
+        public void PlannedPit_OfASeed_IsSound_AndTheSameSeedGivesTheSameBits(uint seed)
+        {
+            MineWorld a = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed), out string err), b = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed), out _);
+            Assert.True(a != null, err);
+            Assert.Equal(a.Hash(), b.Hash());
+            Assert.Equal(0, a.Failed);
+            foreach (MineLayer l in a.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.True(a.Layers.Sum(l => l.InitialVolume) < new MineWorld(32, 32, 2, 8, 4).Layers.Sum(l => l.InitialVolume) - 50, "the pit removed ground");
+            Assert.NotEqual(a.Hash(), MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed + 1), out _).Hash());
+        }
+
+        [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {
             DMesh3 f = MineWorld.Frustum(1, 2, 3, 2, 1, 1.5, 12);
