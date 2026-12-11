@@ -308,7 +308,9 @@ namespace G3Demos.Demos
         public static Vector3d[] DefaultPath => new[] {
             new Vector3d(-0.5, 8, 4.5), new Vector3d(2, 8, 4.5), new Vector3d(6, 10, 4), new Vector3d(10, 10, 3.5), new Vector3d(14, 7, 4), new Vector3d(17, 7, 4.5) };
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             if (p.Rings < 1 || p.Sides < 3 || !(p.Chunk > 0) || !(p.Radius > 0) || p.Lining < 0) return "tbm invalid parameters: Rings >= 1, Sides >= 3, Chunk > 0, Radius > 0, Lining >= 0";

@@ -170,7 +170,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public int Digs = 24; public double Chunk = 4; public double SizeX = 16, SizeY = 16, SizeZ = 8; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             var g = new GameWorld(p.SizeX, p.SizeY, p.SizeZ, p.Chunk);

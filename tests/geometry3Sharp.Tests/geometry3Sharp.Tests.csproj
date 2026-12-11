@@ -62,6 +62,7 @@
     <Compile Remove="TunnelNavTests.cs" />
     <Compile Remove="TunnelChallengeTests.cs" />
     <Compile Remove="TunnelShareTests.cs" />
+    <Compile Remove="DemoCultureTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->

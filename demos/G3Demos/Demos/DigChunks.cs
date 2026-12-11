@@ -169,7 +169,9 @@ namespace G3Demos.Demos
     {
         static double Next01(ref uint rng) { rng = rng * 1664525u + 1013904223u; return ((rng >> 8) % 4096) / 4096.0; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<DigChunksParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new DigChunksParams();
             if (p.Digs < 4)

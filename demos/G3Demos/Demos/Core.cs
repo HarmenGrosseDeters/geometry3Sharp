@@ -347,6 +347,20 @@ namespace G3Demos.Demos
         public static string F(double x) => x.ToString("G10", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// The scripts that the browser check and the native host pin print numbers into one line; the text must not depend on the machine's language (a de-DE machine prints 1,5 for 1.5 and
+    /// would not match the pinned line). Every script runs under the invariant culture and puts the caller's culture back afterwards.
+    /// </summary>
+    public static class CultureScope
+    {
+        public static T Invariant<T>(Func<T> body)
+        {
+            CultureInfo prev = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try { return body(); } finally { CultureInfo.CurrentCulture = prev; }
+        }
+    }
+
     public static class Shapes
     {
         public static DMesh3 Box(Vector3d center, Vector3d halfExtents, int edgeVertices)

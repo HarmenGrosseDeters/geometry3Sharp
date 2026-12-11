@@ -210,7 +210,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public int Rings = 8; public double Slope = NavMesh.Cos30; public double Clearance = 1.0; public double Step = 0.5; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             if (p.Rings < 1 || !(p.Step > 0)) return "nav invalid parameters: Rings >= 1, Step > 0";

@@ -318,7 +318,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public double Limit = 1.0; public double Depth = 0.5; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             var g = new GameWorld(16, 16, 8, 4);

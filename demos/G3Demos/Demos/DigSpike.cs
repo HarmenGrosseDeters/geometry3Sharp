@@ -20,7 +20,9 @@ namespace G3Demos.Demos
     /// </summary>
     public static class DigSpike
     {
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<DigParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new DigParams();
             if (p.Digs < 4)

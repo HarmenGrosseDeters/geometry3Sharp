@@ -149,7 +149,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public uint Seed = 3; public double Length = 5; public int Stop = -1; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             if (!(p.Length >= 3 && p.Length <= 13)) return "challenge invalid parameters: 3 <= Length <= 13";

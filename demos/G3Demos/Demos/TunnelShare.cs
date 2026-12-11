@@ -69,7 +69,9 @@ namespace G3Demos.Demos
     {
         public sealed class Params { public uint Seed = 7; public int Digs = 6; public bool Export = true; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             if (p.Digs < 0 || p.Digs > DigReplay.MaxDigs) return "tunnelshare invalid parameters: 0 <= Digs <= " + DigReplay.MaxDigs;

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -240,7 +241,7 @@ namespace G3Demos.Demos
             }
             double loose = Shapes.Volume(next) - (Spoil == null ? 0 : Shapes.Volume(Spoil));
             double bank = loose / Swell;
-            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3Per:N0} m3 bank, haul has {Pending * M3Per:N0} m3", loose);
+            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {(bank * M3Per).ToString("N0", CultureInfo.InvariantCulture)} m3 bank, haul has {(Pending * M3Per).ToString("N0", CultureInfo.InvariantCulture)} m3", loose);
             Spoil = next;
             Pending -= bank; DumpedBank += bank; ++Dumps;
             return (true, "ok", loose);
@@ -731,7 +732,9 @@ namespace G3Demos.Demos
         public sealed class SeedParams { public uint Seed = 42; }
 
         /// <summary> the export of the pit of a seed after a cut and two spreader heaps: triangles, soundness, volume and the hash of the joined solid; for the native host and the browser check </summary>
-        public static string RunExport(string json)
+        public static string RunExport(string json) => CultureScope.Invariant(() => RunExportCore(json));
+
+        static string RunExportCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<SeedParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new SeedParams();
             MineWorld w = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(p.Seed), out string err);
@@ -747,7 +750,9 @@ namespace G3Demos.Demos
         }
 
         /// <summary> the pit of a seed (BenchPlan.FromSeed): for the native host and the browser check, one hash line </summary>
-        public static string RunSeed(string json)
+        public static string RunSeed(string json) => CultureScope.Invariant(() => RunSeedCore(json));
+
+        static string RunSeedCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<SeedParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new SeedParams();
             BenchPlan plan = BenchPlan.FromSeed(p.Seed);
@@ -758,7 +763,9 @@ namespace G3Demos.Demos
 
         public sealed class Params { public int Cuts = 8; public bool Verify = true; }
 
-        public static string Run(string json)
+        public static string Run(string json) => CultureScope.Invariant(() => RunCore(json));
+
+        static string RunCore(string json)
         {
             var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
             var w = new MineWorld();
