@@ -5,6 +5,8 @@ name: Quad reference comparison (Instant Meshes, QuadriFlow)
 # black boxes, built on the runner from their public repositories (Instant Meshes BSD-3, QuadriFlow MIT; no source is read, ported or committed, the
 # binaries are not distributed), with the same input, the target of area / edge^2 quads, and the same judge (BENCH_REPAIR=quadeval). QuadWild (GPL) is not
 # part of this run. The models are fetched from huggingface at run time; no mesh is committed. Rows go to the data branch runs/quad-reference.
+# Targets are not equal across tools: the pinned Instant Meshes writes about 4.05 times the quads it is asked for, so the driver passes it a quarter of
+# the target; the report's faces / target column shows the density each tool actually reached. Compare quality at that density, not at equal input.
 # Driver: benchmarks/MeshRepairBenchmark/quad_reference.py.
 on:
   workflow_dispatch:
