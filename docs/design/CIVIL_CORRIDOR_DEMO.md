@@ -1,6 +1,6 @@
 # Civil engineering demo: road corridor and tunnel
 
-Status: step 1 (earthworks corridor) built 2026-12-11; steps 2 and 3 planned. Idea: [ROADMAP.md](../ROADMAP.md) (showcase examples, owner 2026-12-09) and the parked terrain showcase in [terrain-slope-blocks-berms-geotiff-showcase.md](../plans/terrain-slope-blocks-berms-geotiff-showcase.md). Sibling demos: [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md).
+Status: step 1 (earthworks corridor) and step 2 (interactive tunnel) built 2026-12-11; step 3 planned. Idea: [ROADMAP.md](../ROADMAP.md) (showcase examples, owner 2026-12-09) and the parked terrain showcase in [terrain-slope-blocks-berms-geotiff-showcase.md](../plans/terrain-slope-blocks-berms-geotiff-showcase.md). Sibling demos: [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md).
 
 ## 1. Idea and purpose
 
@@ -29,10 +29,16 @@ Prior art: corridor design in Civil 3D, OpenRoads and 12d builds assemblies (a c
 
 Finding: the composite terrain is not closed along the platform (a hole with steps at the ends), so the platform is not welded into it; its volume comes from its own height field instead.
 
+## 3a. Step 2 as built (`TunnelGame.cs`, tab "Road tunnel"; owner 2026-12-11: interactive, like the digger)
+
+- A 32 by 16 by 12 m chunked world (chunks of 4 m, the dig engine of the digger) shaped into a ridge by two exact flank cuts (triangular prisms, 45 degrees, crown 4 m wide).
+- A boring machine advances along the road axis by exact 12-gon pipe cutters (radius 1.5 m, 1 m long, 0.5 m step, so the segments overlap; one segment ends exactly in the chunk plane x = 4: the coplanar case). Click digs a cross passage (sphere, radius 1 m).
+- The excavated volume of a dig is the change of the touched chunk meshes; with verification it is checked against the Intersection of the cutter with the same chunks before the dig. An undisturbed bore removes exactly `area * length` (tested).
+- The lining is a closed 12-gon tube ring per 0.5 m, 1 m behind the face, from radius 1.375 to 1.5 m (drawn, not a Boolean). `MeshMiteredOffset` is not used: a ring is exact by construction.
+- Not done: portal slopes cut by `TerrainSlopeDesign`, the road surface inside, a browser check script (`e2e/`) pinning the native hash chain. The case `tunnel` of `Probe` and `DigSpikeNative` is ready for it.
+
 ## 4. Plan
 
 1. (done) Earthworks corridor: this note, the tab, tests.
-2. Tunnel: a ridge solid (the terrain extruded down), the bore as a swept prism along a grade, portals cut by the same slope design, the lining by `MeshMiteredOffset`, excavated volume exact; dig engine for an interactive "drive the tunnel" mode.
+2. (done, 3a) Tunnel on the dig engine: ridge, bore, lining, cross passages, exact volumes. Open: portal slopes, road surface, e2e pin.
 3. Long profile and cross sections at stations; haul distance (mass haul diagram) from the platform legs; a guide and a compiled example in `docs/examples/`.
-
-Owner questions (morning): whether step 2 should be interactive (as the digger) or a parameter tab like step 1.
