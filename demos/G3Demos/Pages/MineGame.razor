@@ -43,6 +43,10 @@
             <input id="mine-plan-benches" type="range" min="1" max="4" step="1" @bind="planBenches" @bind:event="onchange" /></label>
         <button id="mine-plan" disabled="@(!ready || busy)" @onclick="PlanPit">Plan and cut the pit</button>
         <p class="muted">Each bench floor is the previous outline moved inwards by a berm of 2 plus the batter's foot; its walls are one plane per edge at the same slope (mitered offset), cut as an exact solid into every layer.</p>
+        <label>Random mine, seed
+            <input id="mine-seed" type="number" min="1" max="999999" @bind="seed" @bind:event="onchange" /></label>
+        <button id="mine-random" disabled="@(!ready || busy)" @onclick="LoadSeed">Random mine from the seed</button>
+        <p class="muted">The seed is the whole mine: the same number gives the same pit on every device (replay and share it).</p>
         <button id="mine-hambach" disabled="@(!ready || busy)" @onclick="LoadHambach">Hambach-inspired scenario</button>
         <p class="muted">A kidney-shaped pit with five large benches (30 m high) over a seam, 1 unit = 20 m; figures read off the public NRW terrain model (DGM 1 m, dl-de/zero-2-0) and public pit data, simplified and alienated.</p>
         <h3>Recultivation lake</h3>
@@ -117,6 +121,7 @@
     DotNetObjectReference<MineGame> self;
 
     bool busy;
+    uint seed = 42;
     double lakeLevel;
     MineWorld.LakeResult lake;
     string planOutline = "l-shape";
@@ -226,6 +231,8 @@
     }
 
     Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline) }, MineWorld.UnitMetres, "planned pit");
+
+    Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), MineWorld.UnitMetres, $"seed {seed} pit");
 
     Task LoadHambach() => ApplyPlan(HambachScenario.Plan(), HambachScenario.UnitMetres, "Hambach-inspired pit");
 
