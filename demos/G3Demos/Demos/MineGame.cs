@@ -276,6 +276,34 @@ namespace G3Demos.Demos
 
         public RenderMesh RenderSpoil() => Spoil == null ? null : RenderMesh.OfVertexColored(Spoil, v => (0.78f, 0.70f, 0.52f));
 
+        // ---- the conveyor and the spreader: heaps in rows on the dump field beside the pit ----
+        public const double DumpX0 = 38, DumpY0 = 6, DumpPitch = 5;      // the first heap of the dump field, and the spacing (the heaps do not touch)
+        public const int DumpColumns = 6, DumpRows = 5;
+        public int HeapsPlaced;                                           // heaps of the spreader (not those dumped by hand)
+
+        public static Vector3d HeapPosition(int i) => new Vector3d(DumpX0 + DumpPitch * (i % DumpColumns), DumpY0 + DumpPitch * (i / DumpColumns), 10);
+
+        public sealed class SpreaderResult { public int Placed; public string Stopped = ""; public double Loose; public long Ms; }
+
+        /// <summary>
+        /// The spreader at the end of the conveyor puts the haul on the dump field, heap by heap (frustum, base radius 2, top radius 1, height 1.5), each one an exact union
+        /// into the spoil, until the haul no longer covers the next heap (it is refused, nothing changes) or the field is full
+        /// </summary>
+        public SpreaderResult SpreaderRun(int maxHeaps)
+        {
+            var r = new SpreaderResult();
+            var sw = Stopwatch.StartNew();
+            while (r.Placed < maxHeaps) {
+                if (HeapsPlaced >= DumpColumns * DumpRows) { r.Stopped = "the dump field is full"; break; }
+                var d = Dump(HeapPosition(HeapsPlaced), 2, 1, 1.5);
+                if (!d.ok) { r.Stopped = d.status; break; }
+                ++HeapsPlaced; ++r.Placed; r.Loose += d.looseVolume;
+            }
+            if (r.Stopped.Length == 0) r.Stopped = "requested heaps placed";
+            r.Ms = sw.ElapsedMilliseconds;
+            return r;
+        }
+
         /// <summary> the strata of the overburden and the seam (z range in units); the page draws the same bands in its shader </summary>
         public static readonly (string name, double z0, double z1, (float r, float g, float b) color)[] Strata = {
             ("top soil", 9.7, 10, (0.30f, 0.34f, 0.18f)),

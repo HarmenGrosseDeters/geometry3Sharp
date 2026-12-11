@@ -50,3 +50,13 @@ canvas#view { flex: 1; width: 100%; min-height: 300px; display: block; }
 .game { flex: 1; display: grid; grid-template-columns: 270px 1fr 380px; min-height: 0; }
 canvas#dig-view { flex: 1; width: 100%; min-height: 0; display: block; touch-action: none; cursor: crosshair; }
 @media (max-width: 900px) { .game { grid-template-columns: 1fr; } canvas#dig-view { height: 55vh; } }
+
+.bars .bar { margin-bottom: 0.5rem; }
+.bars .bar span { display: block; font-size: 0.8rem; }
+.bars .track { display: flex; height: 0.6rem; background: var(--line); border-radius: 3px; overflow: hidden; }
+.bars .fill { height: 100%; }
+.bars .fill.dumped { background: #c9a227; }
+.bars .fill.hauled { background: #7a6a3a; }
+.bars .fill.ratio { background: #3f7fbf; }
+.bars .fill.field { background: #8a8f98; }
+.bars small { color: var(--muted, #888); }

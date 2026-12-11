@@ -155,6 +155,84 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
         }
 
+        static MineWorld WorldWithHaul(int cuts)
+        {
+            var w = new MineWorld();
+            for (int i = 0; i < cuts; ++i) w.Cut(new Vector3d(8 + 4 * (i % 4), 8 + 5 * (i / 4), 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            return w;
+        }
+
+        [Fact]
+        public void Spreader_PlacesDisjointHeaps_UntilTheHaulIsUsed_AndTheBalanceCloses()
+        {
+            MineWorld w = WorldWithHaul(6);
+            double haul = w.Pending;
+            var r = w.SpreaderRun(1000);
+            Assert.True(r.Placed >= 2, "the haul feeds several heaps");
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Equal(r.Placed, w.HeapsPlaced);
+            Assert.Equal(r.Placed, w.Dumps);
+            Assert.Equal(Shapes.Volume(w.Spoil), r.Loose, 9);                         // the heaps do not touch: the loose volumes add up
+            double heapBank = Shapes.Volume(MineWorld.Frustum(0, 0, 10, 2, 1, 1.5, 12)) / MineWorld.Swell;
+            Assert.True(w.Pending < heapBank + 1e-9, "less than one more heap is left");
+            Assert.Equal(haul - r.Placed * heapBank, w.Pending, 9);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+            Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_StopsAtTheRequestedCount_AndContinuesAtTheNextPosition()
+        {
+            MineWorld w = WorldWithHaul(6);
+            var a = w.SpreaderRun(1);
+            Assert.Equal(1, a.Placed);
+            Assert.Equal("requested heaps placed", a.Stopped);
+            var b = w.SpreaderRun(1);
+            Assert.Equal(1, b.Placed);
+            Assert.Equal(2, w.HeapsPlaced);
+            Vector3d p0 = MineWorld.HeapPosition(0), p1 = MineWorld.HeapPosition(1);
+            Assert.Equal(MineWorld.DumpPitch, p1.x - p0.x);
+            Assert.Equal(p0.y, p1.y);
+            AxisAlignedBox3d bb = w.Spoil.GetBounds();
+            Assert.True(bb.Min.x >= p0.x - 2 - 1e-9 && bb.Max.x <= p1.x + 2 + 1e-9);   // two heaps of base radius 2 at the first two positions
+            Assert.Equal(p0.z, bb.Min.z);
+            Vector3d first2 = MineWorld.HeapPosition(MineWorld.DumpColumns), last = MineWorld.HeapPosition(MineWorld.DumpColumns * MineWorld.DumpRows - 1);
+            Assert.Equal(new Vector3d(MineWorld.DumpX0, MineWorld.DumpY0 + MineWorld.DumpPitch, 10), first2);                       // the second row starts after DumpColumns heaps
+            Assert.Equal(new Vector3d(MineWorld.DumpX0 + MineWorld.DumpPitch * (MineWorld.DumpColumns - 1), MineWorld.DumpY0 + MineWorld.DumpPitch * (MineWorld.DumpRows - 1), 10), last);
+        }
+
+        [Fact]
+        public void Spreader_WithoutHaul_PlacesNothing_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            var r = w.SpreaderRun(5);
+            Assert.Equal(0, r.Placed);
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Null(w.Spoil);
+            Assert.Equal(0, w.HeapsPlaced);
+        }
+
+        [Fact]
+        public void Spreader_StopsWhenTheDumpFieldIsFull()
+        {
+            var w = new MineWorld();
+            w.Pending = 1e6;
+            var r = w.SpreaderRun(1000);
+            Assert.Equal(MineWorld.DumpColumns * MineWorld.DumpRows, r.Placed);
+            Assert.Equal("the dump field is full", r.Stopped);
+            Assert.Equal(0, w.SpreaderRun(1).Placed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_IsDeterministic()
+        {
+            MineWorld a = WorldWithHaul(6), b = WorldWithHaul(6);
+            a.SpreaderRun(1000); b.SpreaderRun(1000);
+            Assert.Equal(a.Hash(), b.Hash());
+        }
+
         [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {
@@ -281,6 +359,46 @@ namespace geometry3Sharp.Tests
             MineWorld.SectionResult r2 = w.Section(0, 10);                   // the plane crosses cell 2
             Assert.All(r2.Chunks.Where(c => c.chunk % 6 == 2), c => Assert.NotNull(c.mesh));
             Assert.All(r2.Chunks.Where(c => c.chunk % 6 < 2), c => Assert.Null(c.mesh));
+        }
+
+        [Fact]
+        public void Section_OfANonSquareWorld_StepsTheChunksAlongYByTheYGrid()
+        {
+            var w = new MineWorld(24, 16, 2, 8, 4);                          // 6 x 4 chunks: a wrong row/column mix-up shows
+            Assert.NotEqual(w.Layers[0].World.Nx, w.Layers[0].World.Ny);
+            MineWorld.SectionResult r = w.Section(1, 8);                     // rows 0 and 1 lie behind the plane, the plane is the start of row 2
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(24.0 * 10, r.Area, 9);
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 2) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            MineWorld.SectionResult r2 = w.Section(1, 6);                    // inside row 1
+            foreach (var (layer, chunk, mesh) in r2.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 1) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            Assert.Equal(24.0 * 10, r2.Area, 9);
+        }
+
+        [Fact]
+        public void Section_OfACutWorld_KeepsTheHiddenFaceSetOfTheChunksBeyondThePlane()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(14, 12, 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            Assert.True(w.Layers[0].World.SeamTriangles() > 0);
+            MineWorld.SectionResult r = w.Section(0, 8);                     // chunks of cell 2 and beyond (x >= 8) are not crossed
+            int compared = 0;
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                if (chunk % cw.Nx < 3) continue;                     // cell 2 starts on the plane: its face there is the cap, drawn on purpose
+                RenderMesh plain = w.Render(layer, chunk);
+                Assert.Equal(plain?.indices.Length ?? 0, mesh?.indices.Length ?? 0);   // the same faces stay hidden as in the plain view
+                ++compared;
+            }
+            Assert.True(compared > 10);
         }
 
         [Fact]
