@@ -276,6 +276,123 @@ namespace G3Demos.Demos
 
         public RenderMesh RenderSpoil() => Spoil == null ? null : RenderMesh.OfVertexColored(Spoil, v => (0.78f, 0.70f, 0.52f));
 
+        /// <summary> the strata of the overburden and the seam (z range in units); the page draws the same bands in its shader </summary>
+        public static readonly (string name, double z0, double z1, (float r, float g, float b) color)[] Strata = {
+            ("top soil", 9.7, 10, (0.30f, 0.34f, 0.18f)),
+            ("loess", 8, 9.7, (0.74f, 0.63f, 0.40f)),
+            ("sand", 6, 8, (0.86f, 0.80f, 0.58f)),
+            ("grey clay", 4, 6, (0.50f, 0.55f, 0.60f)),
+            ("brown clay", 2, 4, (0.42f, 0.32f, 0.24f)),
+            ("lignite", 0, 2, (0.07f, 0.065f, 0.06f)),
+        };
+
+        public sealed class SectionResult
+        {
+            public List<(int layer, int chunk, RenderMesh mesh)> Chunks = new List<(int, int, RenderMesh)>();   // mesh null: nothing of the chunk is left
+            public RenderMesh Spoil;
+            public double[] BandArea = new double[Strata.Length];     // cap area per stratum, units^2
+            public double Area;                                       // cap area in the plane, units^2
+            public long Ms;
+            public bool Ok = true;
+            public string Status = "ok";
+        }
+
+        /// <summary>
+        /// A section through the whole mine: everything with coordinate &lt; <paramref name="p"/> along <paramref name="axis"/> (0 = x, 1 = y) is cut away by an exact Boolean
+        /// difference with a half-space box on the chunks the plane crosses, the chunks wholly behind it are dropped. The world is not changed. The cap faces lie exactly in the
+        /// plane; their area per stratum comes from clipping each cap triangle to the stratum's z range.
+        /// </summary>
+        public SectionResult Section(int axis, double p)
+        {
+            var r = new SectionResult();
+            var sw = Stopwatch.StartNew();
+            double lim = Math.Max(SizeX, SizeY) + 4;
+            for (int li = 0; li < Layers.Count; ++li) {
+                MineLayer l = Layers[li];
+                ChunkedWorld w = l.World;
+                double step = axis == 0 ? w.Cx : w.Cy;
+                for (int idx = 0; idx < w.Chunks.Length; ++idx) {
+                    int cell = axis == 0 ? idx % w.Nx : idx / w.Nx % w.Ny;
+                    double lo = cell * step, hi = lo + step;
+                    DMesh3 m = w.Chunks[idx];
+                    if (hi <= p || m.TriangleCount == 0) { r.Chunks.Add((li, idx, null)); continue; }          // wholly behind the plane
+                    if (lo < p) {                                                                               // crossed by the plane
+                        Vector3d min = axis == 0 ? new Vector3d(-1, -1, -1) : new Vector3d(-1, -1, -1);
+                        Vector3d max = axis == 0 ? new Vector3d(p, lim, 40) : new Vector3d(lim, p, 40);
+                        DMesh3 half = Shapes.Box((min + max) / 2, (max - min) / 2, 2);
+                        var eb = new ExactMeshBoolean(m, half, ExactMeshBoolean.Operations.Difference);
+                        if (!eb.Compute()) { r.Ok = false; r.Status = $"{l.Name} chunk {idx}: {eb.Status} {eb.Error}"; r.Chunks.Add((li, idx, null)); continue; }
+                        m = eb.Result;
+                        if (m.TriangleCount == 0) { r.Chunks.Add((li, idx, null)); continue; }
+                    }
+                    r.Chunks.Add((li, idx, RenderSection(l, idx, m, axis, p, r)));
+                }
+            }
+            if (Spoil != null) {
+                Vector3d min = new Vector3d(-1, -1, -1), max = axis == 0 ? new Vector3d(p, lim, 40) : new Vector3d(lim, p, 40);
+                var eb = new ExactMeshBoolean(Spoil, Shapes.Box((min + max) / 2, (max - min) / 2, 2), ExactMeshBoolean.Operations.Difference);
+                if (eb.Compute()) r.Spoil = eb.Result.TriangleCount == 0 ? null : RenderMesh.OfVertexColored(eb.Result, v => (0.78f, 0.70f, 0.52f));
+                else { r.Ok = false; r.Status = "spoil: " + eb.Status + " " + eb.Error; }
+            }
+            r.Ms = sw.ElapsedMilliseconds;
+            return r;
+        }
+
+        RenderMesh RenderSection(MineLayer l, int idx, DMesh3 m, int axis, double p, SectionResult r)
+        {
+            var visible = new HashSet<int>(l.World.VisibleTriangles(idx, m));
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                if (a[axis] != p || b[axis] != p || c[axis] != p) continue;
+                visible.Add(tid);                                                  // a cap face (also a face on a chunk plane that has lost its neighbour)
+                // the cap faces away from the removed side: its normal points to -axis
+                Vector3d n = (b - a).Cross(c - a);
+                if (n[axis] >= 0) continue;
+                r.Area += Math.Abs(n[axis]) / 2;
+                int i = axis == 0 ? 1 : 0;                                         // the in-plane horizontal coordinate
+                for (int k = 0; k < Strata.Length; ++k)
+                    r.BandArea[k] += ClippedArea(a[i], a[2] + l.Z0, b[i], b[2] + l.Z0, c[i], c[2] + l.Z0, Strata[k].z0, Strata[k].z1);
+            }
+            var map = new Dictionary<int, int>();
+            var pos = new List<float>(); var col = new List<float>(); var ind = new List<int>();
+            int Vtx(int vid)
+            {
+                if (map.TryGetValue(vid, out int k)) return k;
+                Vector3d v = m.GetVertex(vid);
+                k = map.Count; map[vid] = k;
+                pos.Add((float)v.x); pos.Add((float)v.y); pos.Add((float)(v.z + l.Z0));
+                var (cr, cg, cb) = l.Color(v.z + l.Z0);
+                col.Add(cr); col.Add(cg); col.Add(cb);
+                return k;
+            }
+            foreach (int tid in visible.OrderBy(x => x)) { Index3i t = m.GetTriangle(tid); ind.Add(Vtx(t.a)); ind.Add(Vtx(t.b)); ind.Add(Vtx(t.c)); }
+            return new RenderMesh { positions = pos.ToArray(), indices = ind.ToArray(), colors = col.ToArray() };
+        }
+
+        /// <summary> area of the part of a triangle (u, z) with z0 &lt;= z &lt;= z1 </summary>
+        public static double ClippedArea(double u0, double z0, double u1, double z1, double u2, double z2, double lo, double hi)
+        {
+            var poly = new List<(double u, double z)> { (u0, z0), (u1, z1), (u2, z2) };
+            poly = ClipZ(poly, lo, true);
+            poly = ClipZ(poly, hi, false);
+            double a = 0;
+            for (int i = 0; i < poly.Count; ++i) { var p = poly[i]; var q = poly[(i + 1) % poly.Count]; a += p.u * q.z - q.u * p.z; }
+            return Math.Abs(a) / 2;
+        }
+
+        static List<(double u, double z)> ClipZ(List<(double u, double z)> poly, double limit, bool keepAbove)
+        {
+            var o = new List<(double u, double z)>();
+            for (int i = 0; i < poly.Count; ++i) {
+                var p = poly[i]; var q = poly[(i + 1) % poly.Count];
+                bool pin = keepAbove ? p.z >= limit : p.z <= limit, qin = keepAbove ? q.z >= limit : q.z <= limit;
+                if (pin) o.Add(p);
+                if (pin != qin) { double t = (limit - p.z) / (q.z - p.z); o.Add((p.u + t * (q.u - p.u), limit)); }
+            }
+            return o;
+        }
+
         public string Hash() => Shapes.Hash(Layers.SelectMany(l => l.World.Chunks).Concat(Spoil == null ? new DMesh3[0] : new[] { Spoil }).ToArray());
     }
 

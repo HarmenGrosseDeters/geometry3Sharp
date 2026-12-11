@@ -21,6 +21,17 @@
         <label>Overhang (shear): @cp.Shear.ToString("F2")
             <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
         <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
+        <h3>Section</h3>
+        <label class="check"><input type="checkbox" id="mine-section" @bind="sectionOn" @bind:after="SectionChanged" /> section view (exact cut through the whole mine)</label>
+        @if (sectionOn) {
+            <label>Plane normal
+                <select id="mine-section-axis" @bind="sectionAxis" @bind:after="SectionChanged">
+                    <option value="@(0)">x (look along +x)</option>
+                    <option value="@(1)">y (look along +y)</option>
+                </select></label>
+            <label>Position: @sectionPos.ToString("F1") (of @((sectionAxis == 0 ? world.SizeX : world.SizeY).ToString("F0")))
+                <input id="mine-section-pos" type="range" min="1" max="@((sectionAxis == 0 ? world.SizeX : world.SizeY) - 1)" step="0.5" @bind="sectionPos" @bind:event="onchange" @bind:after="SectionChanged" /></label>
+        }
         <button id="mine-reset" @onclick="Reset">New mine</button>
     </aside>
     <main>
@@ -46,6 +57,18 @@
                 <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
             </table>
         </section>
+        @if (sectionOn && sec != null) {
+            <section id="mine-section-table">
+                <h3>Section area per stratum (m2, 1 unit = 10 m)</h3>
+                <table>
+                    @for (int k = 0; k < MineWorld.Strata.Length; ++k) {
+                        var st = MineWorld.Strata[k];
+                        <tr><td>@st.name (z @((st.z0 * MineWorld.UnitMetres).ToString("F0")) to @((st.z1 * MineWorld.UnitMetres).ToString("F0")) m)</td><td>@((sec.BandArea[k] * MineWorld.UnitMetres * MineWorld.UnitMetres).ToString("N0"))</td></tr>
+                    }
+                    <tr class="@(sec.Ok ? "good" : "bad")"><td>total cap area in the plane</td><td>@((sec.Area * MineWorld.UnitMetres * MineWorld.UnitMetres).ToString("N0")) (@sec.Ms ms)</td></tr>
+                </table>
+            </section>
+        }
     </aside>
 </div>
 
@@ -57,6 +80,10 @@
     double lastVerify = -1;
     long lastMs, lastVerifyMs;
     int lastTouched;
+    bool sectionOn;
+    int sectionAxis = 0;
+    double sectionPos = 16;
+    MineWorld.SectionResult sec;
     ElementReference canvas;
     IJSObjectReference mod;
     DotNetObjectReference<MineGame> self;
@@ -98,8 +125,41 @@
 
     async Task SendSpoil() => await mod.InvokeVoidAsync("setChunk", 9000, world.RenderSpoil());
 
+    async Task SectionChanged()
+    {
+        if (!sectionOn) {
+            sec = null;
+            await mod.InvokeVoidAsync("setLabels", new object[0]);
+            await SendAll();
+            message = "Section view off.";
+            return;
+        }
+        int axis = sectionAxis;
+        double extent = axis == 0 ? world.SizeX : world.SizeY;
+        sectionPos = Math.Max(1, Math.Min(extent - 1, Math.Round(sectionPos * 2) / 2));
+        sec = world.Section(axis, sectionPos);
+        foreach (var (l, c, mesh) in sec.Chunks) await mod.InvokeVoidAsync("setChunk", l * 1000 + c, mesh != null && mesh.indices.Length > 0 ? mesh : null);
+        await mod.InvokeVoidAsync("setChunk", 9000, sec.Spoil);
+        await mod.InvokeVoidAsync("setExcavatorVisible", false);
+        var labels = new List<object>();
+        double side = axis == 0 ? -4.5 : world.SizeX + 4.5;                 // to the right of the cap, as seen from the camera below
+        for (int k = 0; k < MineWorld.Strata.Length; ++k) {
+            var st = MineWorld.Strata[k];
+            double a = sec.BandArea[k] * MineWorld.UnitMetres * MineWorld.UnitMetres;
+            var col = st.color; string hex = $"#{(int)(col.r * 255):x2}{(int)(col.g * 255):x2}{(int)(col.b * 255):x2}";
+            double zMid = k == 0 ? (st.z0 + st.z1) / 2 + 0.6 : (st.z0 + st.z1) / 2;       // the top soil is thin: lift its label
+            labels.Add(new { x = axis == 0 ? sectionPos : side, y = axis == 0 ? side : sectionPos, z = zMid, text = $"{st.name}  {a:N0} m2", color = hex });
+        }
+        await mod.InvokeVoidAsync("setLabels", labels);
+        if (axis == 0) await mod.InvokeVoidAsync("setCamera", sectionPos - 36.0, world.SizeY / 2, 6.0, 0.0, 0.0);
+        else await mod.InvokeVoidAsync("setCamera", world.SizeX / 2, sectionPos - 36.0, 6.0, Math.PI / 2, 0.0);
+        message = sec.Ok ? $"section at {(axis == 0 ? "x" : "y")} = {sectionPos:F1}: cap area {(sec.Area * 100):N0} m2 in {sec.Ms} ms" : "section failed: " + sec.Status;
+    }
+
     async Task Reset()
     {
+        sectionOn = false; sec = null;
+        await mod.InvokeVoidAsync("setLabels", new object[0]);
         world = MineWorld.CreatePit(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
@@ -108,6 +168,7 @@
     [JSInvokable]
     public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
     {
+        if (sectionOn) { message = "Section view is on: switch it off to cut or dump."; StateHasChanged(); return; }
         // the dig layer of dig.js hands over the point half a ghost radius inside the surface
         if (mode == "cut") {
             MineOutcome o = world.Cut(new Vector3d(x, y, z), new Vector3d(dx, dy, dz), cp, verify);
