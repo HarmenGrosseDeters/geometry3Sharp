@@ -496,3 +496,6 @@ Harmen 04:48Z ("auch da ja"): the #2538 MaxPieces status change is approved. Cul
 ## 2026-12-11 05:40 UTC (night sweep)
 Merged (merged=true verified, full-ci green on the reviewed head, merge-tree clean): #2564 (9fde25d), #2560 (2b40e04, Harmen's csproj/ci_scope OK), #2566 (2fc98b6), #2565 (971644e), #2567 (68a0ada; review PASS reached me from a review thread, coordinator told). Gate-file edits of the demo PRs are only same-shape Compile Include/Remove lines and ci_scope entries (blanket OK of 04:47Z).
 Open: #2568 (c87f867, review PASS from a review thread, full-ci running, label set by me), #2572 (1e38abd, stacked on #2568's branch, review PASS, merge after #2568 and retarget), #2537 (waits for the corpus comment), #2538 (G8 owns it; fixes pending).
+
+## 2026-12-11 07:05 UTC (night sweep, Claude thread)
+Merged with exact-head full-ci green and clean merge-tree: #2568 (bc3acda9), #2573 (33cfa51d; delta = doc wording), #2572 (1e38abd0), #2569 (a7051ac3), #2576 (d941f64d), #2580 (STLWriter WASM hang fix). Open at this time: #2577 (quad-reference.yml, matrix running), #2570 (74a49154, matrix running), #2574 (needs master merge), #2575/#2581 (stacked, merge after #2574; demo freeze order), #2537 (waits for corpus comment), #2538 (G8 fixes + Opus exact review), #2584 (Opus exact review). "P1/P2" definition still unresolved.
