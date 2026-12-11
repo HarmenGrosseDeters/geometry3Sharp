@@ -143,7 +143,7 @@ class Program
                 r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
                 r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
                 r["in_closed"] = mesh.IsClosed();
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1" };
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1" };
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
