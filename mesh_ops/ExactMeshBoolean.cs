@@ -1311,6 +1311,7 @@ namespace g3
             Counts["l2_cross_steps"] = tracedCrossSteps;
             Counts["l2_cross_fallbacks"] = tracedCrossFallbacks;
             Counts["l2_cross_candidates"] = tracedCrossCandidates;
+            B2Probe.Report(Counts);
             Counts["l2_clusters"] = tracedClusters;
             // (L2: the pieces whose exact centroid was computed, where a filter failed or for the piece's own ray)
             Counts["l2_exact_centroids"] = tracedExactCentroids;
@@ -3952,6 +3953,7 @@ namespace g3
                 var pieceGrad = useSurface ? new double[len] : null;
                 var replayChain = useSurface ? new List<int>(64) : null;
                 var mySurfaceCarried = useSurface ? new long[no] : null;
+                long[] ub = new long[12];   // MEASUREMENT: [0..3] cc ticks ok/no non-replay/replay, [4..7] counts, [8] carry_bound ticks ok
                 long mySurfaceReplayed = 0;
                 for (int j = 0; j < no; ++j) {
                     if (tr.Has[j] == null)
@@ -4129,8 +4131,10 @@ namespace g3
                                     Center cpq = cross && frameOf(sq) != frameOf(sp) ? new Center(this, output[sq], frameOf(sp), center(sq)) : center(sq);
                                     PieceSideCache mp = pieceMemo != null ? pieceMemo[loc[sp]] : null;
                                     PieceSideCache mq = pieceMemo != null ? pieceMemo[loc[sq]] : null;
+                                    long ubT0 = B2Probe.Now();
                                     bool stepped = f >= 0 && carried_crossings(sp, sq, m, f, center(sp), cpq, cross ? null : grid(sp), candidates(sp, sq, f), frameOf(sp),
                                         cross == false || samePlane(output[sp].Source, output[sq].Source), interiorSide, ref mp, ref mq, memoPool, out delta, out crossed, ref crossCandidates);
+                                    long ubCc = B2Probe.Now() - ubT0;
                                     if (pieceMemo != null) {
                                         pieceMemo[loc[sp]] = mp;
                                         pieceMemo[loc[sq]] = mq;
@@ -4152,8 +4156,11 @@ namespace g3
                                         // the threshold carried from sp where the bound of the change along the segment keeps it
                                         // within sp's margin: w(sq) = w(sp) - crossed + (a continuous change at most the bound)
                                         if (rem[loc[sp]] > 0) {
+                                            long ubC0 = B2Probe.Now();
                                             double step = carry_bound(sp, sq, center(sp), cpq, boxes, hasBox, loc, bb[j], clusterBound());
+                                            long ubCb = B2Probe.Now() - ubC0;
                                             if (rem[loc[sp]] - step > 0) {
+                                                ub[isReplay ? 2 : 0] += ubCc; ub[isReplay ? 6 : 4]++; ub[8] += ubCb;
                                                 rem[loc[sq]] = rem[loc[sp]] - step;
                                                 thr[loc[sq]] = thr[loc[sp]] - crossed;
                                                 if (isReplay == false && wanted) {
@@ -4165,6 +4172,7 @@ namespace g3
                                                 continue;
                                             }
                                         }
+                                        ub[isReplay ? 3 : 1] += ubCc; ub[isReplay ? 7 : 5]++;
                                         rem[loc[sq]] = -1;
                                         bool wantedStep = isReplay ? (representative[sq] && decided_per_patch(po, sq, j) == false) : wanted;
                                         if (wantedStep == false)
@@ -4280,6 +4288,7 @@ namespace g3
                     if (useSurface)
                         mySurfaceCarried[j] = mySurfaceCarriedJ;
                 }
+                B2Probe.Flush(ub);
                 if (useSurface) {
                     surfaceCarriedPer[oc] = mySurfaceCarried;
                     surfaceReplayedPer[oc] = mySurfaceReplayed;
