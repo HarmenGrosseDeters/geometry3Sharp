@@ -106,6 +106,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SeamFaceWithAVertexOffThePlane_IsNotARoof()
+        {
+            // a Boolean leaves vertices a few 1e-7 off a chunk plane; the exact seam test of the world then shows the interface face although it separates two solid chunks
+            var w = new ChunkedWorld(8, 8, 8, 4);
+            DMesh3 upper = w.Chunks[w.Index(0, 0, 1)];
+            int tid = upper.TriangleIndices().First(t => { Index3i i = upper.GetTriangle(t); return upper.GetVertex(i.a).z == 4 && upper.GetVertex(i.b).z == 4 && upper.GetVertex(i.c).z == 4; });
+            Assert.Equal(MeshResult.Ok, upper.PokeTriangle(tid, new Vector3d(1.0 / 3, 1.0 / 3, 1.0 / 3), out DMesh3.PokeTriangleInfo info));
+            Vector3d p = upper.GetVertex(info.new_vid);
+            upper.SetVertex(info.new_vid, new Vector3d(p.x, p.y, 4 + 3e-7));
+            Assert.True(w.VisibleTriangles(w.Index(0, 0, 1)).Count > 8, "the exact test shows the poked interface face (else this test checks nothing)");
+            Assert.Empty(Stability.Find(w, 5.0));
+        }
+
+        [Fact]
         public void Find_IsRepeatable_AndScalesWithPowersOfTwo()
         {
             GameWorld g = World();

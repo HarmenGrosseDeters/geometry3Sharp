@@ -101,7 +101,7 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 | Area | Idea |
 |---|---|
 | Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope; section 4c, done); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed; section 4c, done) next to a procedural random-mine generator; recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life). |
-| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
+| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk; section 4g, done); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
 | Both | Export of the current state as a watertight STL (repair plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
 
 ## 4e. Boring machine (roadmap item 1)
@@ -121,6 +121,15 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 - **Water:** the first cut of a pocket breaches it (counted once); the volume cut is released into the tunnel. No flooding simulation.
 - **Library finding:** in the seed 3 run, `Difference(body, cutter)` returned a closed, manifold mesh whose volume was 9.6e-9 off while Intersection, Union and `Difference(cutter, body)` agreed to 1e-15 (reported to the coordinator for an issue). The cut then takes the remainder as `Difference(body, Intersection)`, which passes the identity; `retries` counts it, and a test witnesses it (update the pin when the library is fixed).
 - **Page:** a seed field, a checkbox that shows the bodies through the rock (gold ore, blue water; otherwise they show where a cut exposes them), and the ledger. Check: `e2e/dig-game.mjs` pins `DigSpikeNative geo '{"Seed":7,"Rings":8}'` (`geoHash=47f8a0b18e31db90`) and the page ledger.
+
+## 4g. Stability: thin roofs collapse (roadmap item 3)
+
+`Demos/TunnelStability.cs` (`Stability.Find`, `Collapse`, `CollapseAll`, `StabilityScript`, Probe case `stab`) and a panel in the Tunnel digger tab (roof limit, check, collapse, auto-collapse after every dig).
+
+- **Thickness check:** for every ceiling face of the drawn surface (it looks down, steeper than 60 degrees from the wall) the vertical distance up to the next face of the surface is the roof thickness; it uses only `+ - * /`, so flags are the same bits in the browser. The surface is the visible triangles of all chunks, so a roof that spans chunks is one roof. A Boolean leaves vertices a few 1e-7 off a chunk plane, so the exact seam test of `VisibleTriangles` can miss an interface face; such faces (within tolerance of an inner plane, covered by the neighbour's face) are dropped, and so are slivers and the world's bottom face.
+- **Roofs:** flagged faces whose plan bounding boxes touch form one overhang; its block is the footprint (outward to 1/16) from just below its lowest ceiling point up to the roof's upper surface. Stacked roofs over one footprint fall together.
+- **Collapse:** the block is cut like a dig (one exact Boolean per touched chunk, ore and water cut too); the rubble is the Intersection of the chunk before with the block, and its volume equals what the world lost (1e-9). `CollapseAll` re-checks after each fall (at most 6). Rubble is not drawn, and there is no rock fall animation.
+- **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative stab '{"Depth":0.5}'` (a tunnel whose crown is 0.5 below the surface) and drives the panel on a fresh world with 5 rings (limit 2 flags nothing, limit 4 flags and collapses the roof).
 
 ## 5. Decision: AOT (owner 2026-12-10)
 
