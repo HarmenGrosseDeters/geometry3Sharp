@@ -98,6 +98,13 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(sum(o["op"] == "boolean-union" for o in ops), 7)
         self.assertEqual(len(ops), 15)
 
+    def test_a_sequence_case_runs_with_the_default_method_list_of_the_workflow(self):
+        # (ours_closed has no sequence form; before, the whole case died on a ValueError and no row of a chain reached the report)
+        rows = self.run_case("chain_d5", ["ours", "ours_closed"])
+        self.assertEqual(sorted(rows), ["ours"])
+        self.assertEqual(rows["ours"]["final_status"], "ok")
+        self.assertNotIn("error", rows["ours"])
+
     def test_ours_closed_refuses_an_open_input_and_ours_computes_it(self):
         import compare
         d = self.cases["dirty_open_h3_crossed"]["case"]
