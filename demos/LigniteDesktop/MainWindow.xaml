@@ -3,37 +3,122 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:LigniteDesktop"
         Title="geometry3Sharp — Tagebau Hambach 1 m (DirectX 11)"
-        Width="1560" Height="960" WindowStartupLocation="CenterScreen"
+        Width="1600" Height="980" WindowStartupLocation="CenterScreen" Background="#0B1120"
         PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="340" />
+            <ColumnDefinition Width="368" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="0,0,1,0">
-            <StackPanel Margin="10">
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="#0F172A" BorderBrush="#1E293B" BorderThickness="0,0,1,0">
+            <StackPanel Margin="12">
                 <StackPanel.Resources>
-                    <Style TargetType="TextBlock"><Setter Property="Margin" Value="0,2,0,2" /><Setter Property="TextWrapping" Value="Wrap" /></Style>
-                    <Style TargetType="ComboBox"><Setter Property="Margin" Value="0,0,0,6" /></Style>
-                    <Style TargetType="Button"><Setter Property="Margin" Value="0,0,6,6" /><Setter Property="Padding" Value="8,4" /></Style>
-                    <Style TargetType="Slider"><Setter Property="Margin" Value="0,0,0,4" /></Style>
-                    <Style TargetType="CheckBox"><Setter Property="Margin" Value="0,2,0,2" /></Style>
-                    <Style TargetType="RadioButton"><Setter Property="Margin" Value="0,2,0,2" /></Style>
-                    <Style TargetType="Expander"><Setter Property="Margin" Value="0,0,0,6" /></Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Margin" Value="0,2,0,2" />
+                        <Setter Property="TextWrapping" Value="Wrap" />
+                        <Setter Property="Foreground" Value="#CBD5E1" />
+                        <Setter Property="FontSize" Value="11.5" />
+                    </Style>
+                    <Style TargetType="ComboBox">
+                        <Setter Property="Margin" Value="0,2,0,8" />
+                        <Setter Property="Padding" Value="6,4" />
+                        <Setter Property="Background" Value="#1E293B" />
+                        <Setter Property="Foreground" Value="#0F172A" />
+                        <Setter Property="BorderBrush" Value="#334155" />
+                    </Style>
+                    <Style TargetType="Button">
+                        <Setter Property="Margin" Value="0,0,6,6" />
+                        <Setter Property="Padding" Value="10,5" />
+                        <Setter Property="Background" Value="#1E293B" />
+                        <Setter Property="Foreground" Value="#F1F5F9" />
+                        <Setter Property="BorderBrush" Value="#334155" />
+                        <Setter Property="BorderThickness" Value="1" />
+                        <Setter Property="FontWeight" Value="SemiBold" />
+                        <Setter Property="Cursor" Value="Hand" />
+                    </Style>
+                    <Style x:Key="PrimaryBtn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Setter Property="Background" Value="#D97706" />
+                        <Setter Property="BorderBrush" Value="#F59E0B" />
+                        <Setter Property="Foreground" Value="#0F172A" />
+                    </Style>
+                    <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Setter Property="Background" Value="#7F1D1D" />
+                        <Setter Property="BorderBrush" Value="#DC2626" />
+                        <Setter Property="Foreground" Value="#FEE2E2" />
+                    </Style>
+                    <Style TargetType="Slider">
+                        <Setter Property="Margin" Value="0,0,0,6" />
+                    </Style>
+                    <Style TargetType="CheckBox">
+                        <Setter Property="Margin" Value="0,3,0,3" />
+                        <Setter Property="Foreground" Value="#E2E8F0" />
+                    </Style>
+                    <Style TargetType="RadioButton">
+                        <Setter Property="Margin" Value="0,3,0,3" />
+                        <Setter Property="Foreground" Value="#E2E8F0" />
+                    </Style>
+                    <Style TargetType="Expander">
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="Padding" Value="8,6" />
+                        <Setter Property="Background" Value="#162032" />
+                        <Setter Property="BorderBrush" Value="#26354D" />
+                        <Setter Property="BorderThickness" Value="1" />
+                        <Setter Property="Foreground" Value="#F8FAFC" />
+                    </Style>
                 </StackPanel.Resources>
 
-                <TextBlock Text="Tagebau Hambach — 1 m DGM1" FontSize="16" FontWeight="Bold" Foreground="#0F172A" />
+                <!-- Header -->
+                <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="TAGEBAU HAMBACH · 1 m DGM1" FontSize="15" FontWeight="Bold" Foreground="#F8FAFC" />
+                        <TextBlock Text="DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz" FontSize="10.5" Foreground="#38BDF8" />
+                    </StackPanel>
+                </Border>
 
-                <Expander Header="Gelände (NRW OpenGeodata, 1 m)" IsExpanded="True">
+                <!-- Live KPI Dashboard -->
+                <UniformGrid Columns="2" Margin="0,0,0,10">
+                    <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,4,4">
+                        <StackPanel>
+                            <TextBlock Text="ABGETRAGEN (BANK)" FontSize="9.5" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiExcavated" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="4,0,0,4">
+                        <StackPanel>
+                            <TextBlock Text="KOHLE -> KRAFTWERK" FontSize="9.5" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiCoal" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#FBBF24" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,4,0">
+                        <StackPanel>
+                            <TextBlock Text="KIPPE (LOSE)" FontSize="9.5" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiSpoil" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#34D399" />
+                        </StackPanel>
+                    </Border>
+                    <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="4,0,0,0">
+                        <StackPanel>
+                            <TextBlock Text="BANDDURCHSATZ" FontSize="9.5" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiBelt" Text="0 m³/h" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" />
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Expander Header="Gelände &amp; Lagerstätten-Ansicht" IsExpanded="True">
                     <StackPanel>
                         <ComboBox x:Name="RegionCombo" SelectedIndex="1">
                             <ComboBoxItem Content="6 x 6 km (36 Kacheln)" Tag="6" />
                             <ComboBoxItem Content="10 x 10 km (100 Kacheln)" Tag="10" />
                             <ComboBoxItem Content="20 x 20 km (400 Kacheln)" Tag="20" />
                         </ComboBox>
-                        <Button x:Name="LoadNrwBtn" Content="Tagebau Hambach laden" Click="LoadNrw_Click" />
-                        <TextBlock x:Name="StatusText" Text="Bereit. Zuerst das Gelände laden." FontSize="11" Foreground="#334155" />
+                        <Button x:Name="LoadNrwBtn" Content="Tagebau Hambach laden" Style="{StaticResource PrimaryBtn}" Click="LoadNrw_Click" />
+                        <TextBlock Text="Darstellung (Shader)" FontWeight="SemiBold" Margin="0,4,0,2" />
+                        <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
+                            <ComboBoxItem Content="Geologische Schichten (Realität)" />
+                            <ComboBoxItem Content="Lagerstätte: Flöz-Tiefe &amp; Erftsprung" />
+                            <ComboBoxItem Content="Höhenlinien (20 m) + Schichten" />
+                        </ComboBox>
+                        <TextBlock x:Name="StatusText" Text="Bereit. Zuerst das Gelände laden." FontSize="11" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
 
@@ -44,19 +129,19 @@
                         <TextBlock Text="{Binding Value, ElementName=AutoSpreaderCountSlider, StringFormat='Anzahl Absetzer: {0:F0}'}" />
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" />
                         <WrapPanel>
-                            <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Click="AutoStart_Click" />
-                            <Button x:Name="AutoStopBtn" Content="Auto-Stopp" Click="AutoStop_Click" />
+                            <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
+                            <Button x:Name="AutoStopBtn" Content="Auto-Stopp" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
                         </WrapPanel>
-                        <TextBlock x:Name="AutoStatusText" Text="Auto-Betrieb bereit (nach Gelände-Laden)." FontSize="10.5" Foreground="#475569" />
+                        <TextBlock x:Name="AutoStatusText" Text="Auto-Betrieb bereit (nach Gelände-Laden)." FontSize="10.5" Foreground="#38BDF8" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Bedienmodus (Linksklick im Gelände)" IsExpanded="True">
+                <Expander Header="Bedienmodus (Linksklick im Gelände)" IsExpanded="False">
                     <StackPanel>
-                        <RadioButton x:Name="ModeDrive" Content="Fahren – Bagger zum Punkt fahren (ohne Schnitt, folgt dem Gelände)" IsChecked="True" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeDrive" Content="Fahren – Bagger zum Punkt fahren (ohne Schnitt)" IsChecked="True" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeSingle" Content="Einzelschnitt – ein Block an diesem Punkt" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModePath" Content="Pfad markieren – Böschungslinie setzen, dann Ausführen" Checked="Mode_Changed" />
-                        <RadioButton x:Name="ModeDump" Content="Kippstrosse setzen – Punkte für Absetzer-Bandlinie setzen" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeDump" Content="Kippstrosse setzen – Punkte für Absetzer-Bandlinie" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
 
@@ -70,7 +155,7 @@
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Abbauverfahren" IsExpanded="True">
+                <Expander Header="Abbauverfahren" IsExpanded="False">
                     <StackPanel>
                         <TextBlock Text="Verfahren" FontWeight="SemiBold" />
                         <ComboBox x:Name="MethodCombo" SelectedIndex="0" SelectionChanged="Param_Changed">
@@ -79,7 +164,7 @@
                             <ComboBoxItem Content="Strossenschnitt im Fahren (Rad fest 90°)" />
                             <ComboBoxItem Content="Frontalschnitt / Kreissichel (in die Böschung)" />
                         </ComboBox>
-                        <TextBlock x:Name="MethodInfo" FontSize="10.5" Foreground="#64748B" />
+                        <TextBlock x:Name="MethodInfo" FontSize="10.5" Foreground="#94A3B8" />
 
                         <TextBlock Text="Schnittart (Höhe zur Standebene)" FontWeight="SemiBold" Margin="0,6,0,2" />
                         <ComboBox x:Name="KindCombo" SelectedIndex="0" SelectionChanged="Param_Changed">
@@ -115,12 +200,12 @@
                         <TextBlock Text="{Binding Value, ElementName=TerraceSlider, StringFormat='Terrassen je Schwenk (0 = automatisch): {0:F0}'}" />
                         <Slider x:Name="TerraceSlider" Minimum="0" Maximum="4" Value="0" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="Param_Changed" />
                         <CheckBox x:Name="BothCheck" Content="in beide Schwenkrichtungen schneiden" IsChecked="True" Click="Param_Changed" />
-                        <CheckBox x:Name="DumpCheck" Content="Abraum hinter dem Bagger verkippen (sichtbarer Haufen)" IsChecked="True" />
-                        <CheckBox x:Name="PendelCheck" Content="Scheiben pendeln (Rückweg schneidet die nächste Scheibe)" IsChecked="True" Click="Param_Changed" />
+                        <CheckBox x:Name="DumpCheck" Content="Abraum hinter dem Bagger verkippen (Fallback)" IsChecked="True" />
+                        <CheckBox x:Name="PendelCheck" Content="Scheiben pendeln" IsChecked="True" Click="Param_Changed" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Bandanlage &amp; Absetzer" IsExpanded="True">
+                <Expander Header="Bandanlage &amp; Absetzer" IsExpanded="False">
                     <StackPanel>
                         <CheckBox x:Name="ConveyorEnabledCheck" Content="Bandtransport (7,5 m/s) &amp; Absetzer aktiv" IsChecked="True" Click="ConveyorParam_Changed" />
                         <TextBlock Text="Verkippungsart (Absetzer)" FontWeight="SemiBold" Margin="0,4,0,2" />
@@ -138,23 +223,23 @@
                             <Button Content="Bandrücken (+30 m)" Click="ShiftConveyor_Click" />
                             <Button Content="Kippstrosse löschen" Click="ClearDump_Click" />
                         </WrapPanel>
-                        <TextBlock x:Name="ConveyorStatusText" Text="Bandnetz wird beim Laden initialisiert." FontSize="10.5" Foreground="#475569" />
+                        <TextBlock x:Name="ConveyorStatusText" Text="Bandnetz wird beim Laden initialisiert." FontSize="10.5" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Pfad / Ausführen" IsExpanded="True">
+                <Expander Header="Pfad / Ausführen" IsExpanded="False">
                     <StackPanel>
                         <WrapPanel>
-                            <Button x:Name="ExecuteBtn" Content="Ausführen" Click="Execute_Click" />
-                            <Button x:Name="StopBtn" Content="Stopp" Click="Stop_Click" />
+                            <Button x:Name="ExecuteBtn" Content="Ausführen" Style="{StaticResource PrimaryBtn}" Click="Execute_Click" />
+                            <Button x:Name="StopBtn" Content="Stopp" Style="{StaticResource DangerBtn}" Click="Stop_Click" />
                             <Button Content="Letzter Punkt weg" Click="Undo_Click" />
                             <Button Content="Pfad löschen" Click="Clear_Click" />
                         </WrapPanel>
-                        <TextBlock x:Name="PathInfo" Text="Modus „Pfad markieren“: Punkte entlang der Böschung setzen." FontSize="11" Foreground="#334155" />
+                        <TextBlock x:Name="PathInfo" Text="Modus „Pfad markieren“: Punkte entlang der Böschung setzen." FontSize="11" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Fahrwerk &amp; Zeit" IsExpanded="True">
+                <Expander Header="Fahrwerk &amp; Zeit" IsExpanded="False">
                     <StackPanel>
                         <TextBlock Text="{Binding Value, ElementName=SlopeSlider, StringFormat='max. befahrbare Steigung: {0:F0}° (1:10 ≈ 6°)'}" />
                         <Slider x:Name="SlopeSlider" Minimum="2" Maximum="12" Value="6" />
@@ -177,13 +262,17 @@
                             <Button Content="Draufsicht" Click="CamTop_Click" />
                         </WrapPanel>
                         <CheckBox x:Name="FollowCheck" Content="Bagger folgen" Click="Follow_Changed" />
-                        <TextBlock Text="Linke Maustaste ziehen: drehen · Rechte/mittlere ziehen: verschieben · Rad: Zoom · WASD/QE: bewegen · F: Bagger" FontSize="10.5" Foreground="#64748B" />
+                        <TextBlock Text="Linke Maustaste: drehen · Rechte/mittlere: verschieben · Rad: Zoom · WASD/QE: bewegen · F: Bagger" FontSize="10.5" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
 
-                <Separator Margin="0,4" />
-                <Expander Header="Material-Statistik (abgetragen)" IsExpanded="True"><TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#0F172A" TextWrapping="NoWrap" /></Expander>
-                <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="11.5" FontFamily="Consolas" Foreground="#0F172A" />
+                <Expander Header="Material-Statistik &amp; Telemetrie" IsExpanded="True">
+                    <StackPanel>
+                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="NoWrap" />
+                        <Separator Background="#26354D" Margin="0,6" />
+                        <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="11" FontFamily="Consolas" Foreground="#94A3B8" />
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
 
@@ -192,4 +281,3 @@
         </Grid>
     </Grid>
 </Window>
-

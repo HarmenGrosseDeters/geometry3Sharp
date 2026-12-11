@@ -80,6 +80,13 @@ namespace LigniteDesktop
             MaterialText.Text = BuildMaterialText();
             string tilt = $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°";
             TelemetryText.Text = $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³";
+            if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
+            if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
+            if (KpiSpoil != null) {
+                double dumpedLoose = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0);
+                KpiSpoil.Text = $"{dumpedLoose:N0} m³";
+            }
+            if (KpiBelt != null) KpiBelt.Text = $"{_conveyor.CurrentThroughputM3PerHour:N0} m³/h";
         }
 
         MiningOptions ReadOptions() => new MiningOptions {
@@ -703,6 +710,10 @@ namespace LigniteDesktop
         void CamBagger_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("excavator");
         void CamTop_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("top");
         void Follow_Changed(object sender, RoutedEventArgs e) => Viewport.FollowExcavator = FollowCheck.IsChecked == true;
+        void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 2);
+        }
 
         void Excavator_Changed(object sender, SelectionChangedEventArgs e)
         {

@@ -64,6 +64,7 @@ namespace LigniteDesktop
             public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = zRef
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
+            public Vector4 ViewMeta;    // x = viewMode (0=strata, 1=deposit/seam-depth, 2=contours)
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -78,6 +79,7 @@ cbuffer TerrainCB : register(b0)
     float4 TileMeta;
     float4 SunDir;
     float4 GeoDip;
+    float4 ViewMeta;
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
@@ -171,6 +173,32 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+    if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
+        // Lagerstaette / Coal-seam overburden thickness mode
+        float ob = 380.0 - depth;
+        float iso = abs(frac(ob / 25.0) - 0.5);
+        float lineMask = smoothstep(0.03, 0.08, iso);
+        if (depth >= 380.0 && depth < 405.0 || depth >= 409.0 && depth < 445.0)
+            c = float3(0.08, 0.08, 0.10) + float3(0.25, 0.18, 0.02) * (1.0 - lineMask); // exposed Hauptfloez
+        else if (depth >= 405.0 && depth < 409.0)
+            c = float3(0.25, 0.75, 0.85);                                              // Zwischenmittel parting
+        else if (depth >= 445.0)
+            c = float3(0.42, 0.36, 0.30);                                              // Liegendes below seam
+        else {
+            float t = saturate(ob / 380.0);
+            float3 shallow = float3(0.95, 0.65, 0.12);
+            float3 mid = float3(0.22, 0.62, 0.68);
+            float3 deep = float3(0.18, 0.26, 0.48);
+            c = t < 0.4 ? lerp(shallow, mid, t / 0.4) : lerp(mid, deep, (t - 0.4) / 0.6);
+            c *= 0.65 + 0.35 * lineMask;
+        }
+        if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
+    } else if (ViewMeta.x >= 1.5) {
+        // Crisp 20 m elevation / bedding contours
+        float cz = abs(frac(wp.z / 20.0) - 0.5);
+        float cMask = smoothstep(0.025, 0.06, cz);
+        c *= 0.55 + 0.45 * cMask;
+    }
     if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
     return c * lines * (0.94 + 0.12 * grain);
 }
@@ -234,6 +262,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
         public double SimSeconds;
+        public int ViewMode;
         public event Action<float> OnFrameTick;
 
         IntPtr _hwnd;
@@ -941,7 +970,8 @@ float4 PSMain(PSIn i) : SV_TARGET
                         RingOrigin = new Vector4(snapX, snapY, step, (float)_store.ZMax),
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                         SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
-                        GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5))
+                        GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
+                        ViewMeta = new Vector4(ViewMode, 0, 0, 0)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
