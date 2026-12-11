@@ -279,7 +279,9 @@ if (!op.Compute())
     Console.WriteLine($"{op.Status}: {op.Error} (predicted pieces: {op.Counts["predicted_pieces"]})");
 ```
 
-`MaxPieces` aborts early with `Status = BudgetExceeded` once exact intersection counts exceed the limit. Pieces of open-input regions culled early before triangulation (`#2409` R1) are excluded from `MaxPieces`, `Counts["predicted_pieces"]`, and `Counts["piece_lower_bound"]` (so a run whose unculled count would exceed `MaxPieces` succeeds when the post-cull count fits, and `Counts["pieces"]`, `Counts["predicted_pieces"]`, and `Patches` reflect the post-cull arrangement). Opt-in `EnableEarlyPieceBudgetCheck` (default `false`) allows earlier refusal with `Counts["piece_lower_bound"]` before crossing preparation, both with `RegionClipping` on (default; excluding flat-edge ghost segments of embedded regions) and off. Cancelled runs return `Status = Cancelled` and the instance can be reused.
+`MaxPieces` aborts early with `Status = BudgetExceeded` once exact intersection counts exceed the limit. Pieces of open-input regions culled early before triangulation (`#2409` R1) are excluded from `MaxPieces`, `Counts["predicted_pieces"]`, and `Counts["piece_lower_bound"]`, so a run whose unculled count would exceed `MaxPieces` succeeds when the post-cull count fits, and `Counts["pieces"]`, `Counts["predicted_pieces"]`, and `Patches` reflect the post-cull arrangement.
+
+Opt-in `EnableEarlyPieceBudgetCheck` (default `false`) allows earlier refusal with `Counts["piece_lower_bound"]` before crossing preparation, both with `RegionClipping` on (default; excluding flat-edge ghost segments of embedded regions) and off. Cancelled runs return `Status = Cancelled` and the instance can be reused.
 
 ### Volume Gradient (`BooleanVolumeGradient`)
 
