@@ -75,6 +75,16 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// STL export: the mine as one watertight solid; the file is 84 + 50 * triangles bytes
+const [download] = await Promise.all([page.waitForEvent('download', { timeout: 180000 }), page.click('#mine-export')]);
+const stlPath = await download.path();
+const { statSync, readFileSync } = await import('node:fs');
+const stlBytes = readFileSync(stlPath);
+const stlTris = stlBytes.readUInt32LE(80);
+console.log(`stl: ${download.suggestedFilename()} ${stlBytes.length} bytes, ${stlTris} triangles`);
+if (stlBytes.length !== 84 + 50 * stlTris || stlTris < 12) problems.push('the exported STL has the wrong size');
+await page.waitForSelector('#mine-export-info', { timeout: 30000 });
+if (!/closed and manifold/.test(await page.textContent('#mine-export-info'))) problems.push('the export did not report a sound solid');
 // a pit from a seed
 await page.fill('#mine-seed', '7');
 await page.dispatchEvent('#mine-seed', 'change');

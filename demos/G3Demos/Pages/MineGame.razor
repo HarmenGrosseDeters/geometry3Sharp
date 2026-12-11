@@ -56,6 +56,10 @@
         @if (lake != null) {
             <p id="mine-lake-info" class="muted">@lake.Volume.ToString("F3") units3 = @((lake.Volume * world.M3Per).ToString("N0")) m3 of water, surface @((lake.SurfaceArea * world.Metres * world.Metres).ToString("N0")) m2 (@lake.Ms ms)</p>
         }
+        <h3>Export</h3>
+        <label class="check"><input type="checkbox" id="mine-export-spoil" @bind="exportSpoil" /> include the spoil heaps</label>
+        <button id="mine-export" disabled="@(!ready || busy)" @onclick="ExportStl">Export the mine as STL</button>
+        @if (exportInfo != "") { <p id="mine-export-info" class="muted">@exportInfo</p> }
         <h3>Spreader</h3>
         <button id="mine-spreader" disabled="@(!ready || busy || sectionOn)" @onclick="RunSpreader">Spreader: dump the haul</button>
         <p class="muted">The conveyor carries the haul to the dump field; the spreader puts one heap after the other (exact union into the spoil) until the haul is used up. Heaps used: @world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows).</p>
@@ -121,6 +125,8 @@
     DotNetObjectReference<MineGame> self;
 
     bool busy;
+    bool exportSpoil = true;
+    string exportInfo = "";
     uint seed = 42;
     double lakeLevel;
     MineWorld.LakeResult lake;
@@ -248,6 +254,26 @@
         await SendAll();
         await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
         message = $"{title}: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * world.Metres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * world.Metres * world.Metres):N0} m2";
+    }
+
+    // the whole mine as one watertight solid (exact unions of the chunks and layers), checked, then written as a binary STL
+    async Task ExportStl()
+    {
+        if (busy) return;
+        busy = true;
+        exportInfo = "joining the chunks ...";
+        StateHasChanged();
+        await Task.Delay(1);
+        try {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 solid = world.ExportSolid(exportSpoil, out string err);
+            byte[] bytes = solid == null ? null : DemoExport.ToBinaryStl(solid, out var rep, out err);
+            if (bytes == null) { exportInfo = "export failed: " + err; message = exportInfo; return; }
+            await mod.InvokeVoidAsync("downloadBytes", "lignite-mine.stl", "model/stl", bytes);
+            var r = DemoExport.Check(solid);
+            exportInfo = $"lignite-mine.stl: {r.Triangles:N0} triangles, closed and manifold, volume {r.Volume * world.M3Per:N0} m3, {bytes.Length / 1024:N0} KiB, {sw.ElapsedMilliseconds} ms";
+            message = "exported " + exportInfo;
+        } finally { busy = false; }
     }
 
     async Task LakeChanged()

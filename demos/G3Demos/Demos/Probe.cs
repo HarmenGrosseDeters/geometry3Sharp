@@ -31,6 +31,7 @@ namespace G3Demos.Demos
                     case "stab": return StabilityScript.Run(json);
                     case "mine": return MineScript.Run(json);
                     case "seedpit": return MineScript.RunSeed(json);
+                    case "mineexport": return MineScript.RunExport(json);
                     case "tunnel": return TunnelScript.Run(json);
                     case "boolean": r = BooleanDemo.Compute(JsonSerializer.Deserialize<BooleanParams>(json, options)); break;
                     case "repair": r = RepairDemo.Compute(JsonSerializer.Deserialize<RepairParams>(json, options)); break;
