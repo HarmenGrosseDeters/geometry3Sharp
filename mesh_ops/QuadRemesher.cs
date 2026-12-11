@@ -203,7 +203,7 @@ namespace gs
         /// at a finer target, first 0.85 and then 0.7 times TargetEdgeLength (each run with its own fallbacks, no further level), and the first run that
         /// closes (closed as polygons and triangles, the input's Euler characteristic, covering MinOpenCoverage of its area) is the result, so the
         /// result then has about 1.4 to 2.1 times as many faces as TargetEdgeLength asks for; <see cref="FinerScale"/> tells which. A result that closes
-        /// without it is unchanged bit for bit. On 850 closed Thingi10K models at 0.04 of the diagonal 453 close without it and 566 with it
+        /// without it is unchanged bit for bit. On 850 closed Thingi10K models at 0.04 of the diagonal 453 close without it and 567 with it
         /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryFinerScales = false;

@@ -31,3 +31,7 @@ Quality columns are medians over the successful models of each tool. The time of
 - Paper ideas that could explain the gap (not measured here): QuadriFlow solves the integer offsets as a network flow with a repair step that guarantees a closed quad mesh from the field it gets (Huang et al., 2018); QuadRemesher has the same flow in `PureQuads`, which is opt-in and closed 3.8 % at 0.04 on this corpus (92 % `BudgetExceeded`), so the default path lacks the repair that closes the genus 0 cases. The candidate lever is a cheaper closing step on the default path.
 
 Reproduce: dispatch `quad-reference.yml` (inputs `shards`, `mesh_range`, `tools`, `edge`); `mesh_range 0:20` is a smoke run.
+
+## `RetryFinerScales` (opt-in, run 48832404464)
+
+The same 850 models and target 0.04 with `RetryFinerScales` on: 567 closed (66.7 %), against 453 (53.3 %) without it. All 453 old successes are bit-identical (faces, quads, vertices, irregular vertices, Euler characteristic, corner and aspect percentiles), none is lost, and all 114 gained results are closed, manifold and of the input's Euler characteristic: 52 at the factor 0.85 and 62 at 0.7 of the target edge. The gained results have about 1.4 to 2.1 times the faces of the target; the models they replace took a median of 8.0 s (maximum 43 s) because up to three runs are made. Of the 71 genus 0 models that QuadriFlow closes and the default run does not, 26 close this way.
