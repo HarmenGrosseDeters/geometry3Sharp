@@ -57,7 +57,7 @@ jobs:
       - name: Build the benchmark tool and install dotnet-trace
         run: |
           dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o tool
-          dotnet tool install -g dotnet-trace
+          dotnet tool install -g dotnet-trace --version 10.0.750501   # pinned (the version of docs/perf/BOOLEAN_THREAD_SCALING.md)
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
           git -C lib rev-parse HEAD; nproc
       - name: Stride sample of the pair list, fetch its models, write the cases
@@ -98,13 +98,14 @@ jobs:
         run: |
           set -uo pipefail
           [[ "$REPEAT" =~ ^[0-9]+$ && "$TIMEOUT_S" =~ ^[0-9]+$ && "$OPS" =~ ^[a-z,]+$ ]] || { echo "bad input"; exit 1; }
+          [ "$TIMEOUT_S" -ge 30 ] || { echo "timeout_s: at least 30 (0 would mean no timeout)"; exit 1; }
           E=scripts/benchmarks/ExtremeBooleans; mkdir -p traces; : > rows.jsonl; : > cats.jsonl
           for d in cases/*/; do
             n=$(basename "$d")
             for op in ${OPS//,/ }; do
               # untraced run: the phase row
               timeout "$TIMEOUT_S" dotnet tool/BooleanComparison.dll profile --repeat "$REPEAT" --median --safe-rounding --ops "$op" "$d" 2>/dev/null \
-                | grep '^{' | tail -n 1 | python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); r["pair"]=sys.argv[1]; r["class"]=sys.argv[2]; r["case"]=sys.argv[1]; print(json.dumps(r))' "$n" "$CLS" >> rows.jsonl || echo "no row $n $op"
+                | grep '^{' | tail -n 1 | python3 -c 'import json,sys; import re; r=json.loads(sys.stdin.read()); r["error"]=re.sub(r"/\S+","<path>",str(r["error"])) if "error" in r else None; r["pair"]=sys.argv[1]; r["class"]=sys.argv[2]; r["case"]=sys.argv[1]; print(json.dumps(r))' "$n" "$CLS" >> rows.jsonl || echo "no row $n $op"
               # traced run of the same
               t="traces/$n-$op"
               timeout "$TIMEOUT_S" dotnet-trace collect --profile dotnet-sampled-thread-time --format Speedscope -o "$t.nettrace" -- \
