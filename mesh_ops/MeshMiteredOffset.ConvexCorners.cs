@@ -99,6 +99,19 @@ namespace gs
             List<ConvexEdgeInfo> convEdgesAtV, List<(Vector3d n, double rhs)> extraPlanes,
             double d, double miterLimit, List<byte> outTriKinds, PatchPlanes pp = null)
         {
+            return try_emit_c1_convex_corner(dst, v, umbrella, umbSet, workVerts, tris, faceNormals, patchId,
+                edgeInc, side, convEdgesAtV, extraPlanes, d, miterLimit, outTriKinds, pp, null, out _);
+        }
+
+        internal static bool try_emit_c1_convex_corner(
+            DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
+            Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId,
+            Dictionary<long, List<HalfEdgeInc>> edgeInc, double side,
+            List<ConvexEdgeInfo> convEdgesAtV, List<(Vector3d n, double rhs)> extraPlanes,
+            double d, double miterLimit, List<byte> outTriKinds, PatchPlanes pp,
+            CertifiedOctree dropOctree, out bool droppedByOctree)
+        {
+            droppedByOctree = false;
             if (convEdgesAtV == null || convEdgesAtV.Count < 3)
                 return false;
 
@@ -567,6 +580,11 @@ namespace gs
                     || ++triIncCount[t.b] >= short.MaxValue
                     || ++triIncCount[t.c] >= short.MaxValue)
                     return false;
+            }
+
+            if (dropOctree != null && try_drop_c1_corner_by_octree(dropOctree, snapWorkCoords, cleanedLoops)) {
+                droppedByOctree = true;
+                return true;
             }
 
             var dstVids = new int[snapWorkCoords.Count];

@@ -188,7 +188,8 @@ namespace gs
             Prism = 1,
             Wedge = 2,
             CornerOuter = 3,
-            CornerOverlapSlab = 4
+            CornerOverlapSlab = 4,
+            OctreeFiller = 5
         }
 
         /// <summary> (tests/tools) read-only diagnostic snapshot of primitive kinds and exact arrangement right after booleanOp.Compute(). </summary>
@@ -201,6 +202,7 @@ namespace gs
             public int PrismPolyCount;
             public int WedgePolyCount;
             public int CornerPolyCount;
+            public int FillerPolyCount;
             public int CombinedPreCancelTris;
             public int CancelledPairs;
             public List<int> CornerTriCounts;
@@ -374,6 +376,15 @@ namespace gs
             BisectorNonPositiveCells = 0;
             ConvexC1CornerCount = 0;
             ConvexC1FallbackCount = 0;
+            OctreeDroppedPrisms = 0;
+            OctreeDroppedWedges = 0;
+            OctreeDroppedCorners = 0;
+            OctreeFillerBoxes = 0;
+            OctreeProvedInwardEmpty = false;
+            OctreeNodesVisited = 0;
+            OctreeEmptyProbes = 0;
+            OctreeHitNodeCap = false;
+            OctreeHitEmptyProbeCap = false;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -600,7 +611,8 @@ namespace gs
         }
 
         bool compute_in_work_frame(Vector3d[] workVerts, List<Index3i> tris, double dWork, bool resolvedSelfOverlap,
-            out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges)
+            out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges,
+            bool allowOctreeDrop = true)
         {
             res = null;
             booleanRoundingClean = false;
@@ -608,6 +620,15 @@ namespace gs
             refBoundaryEdges = null;
             ConvexC1CornerCount = 0;
             ConvexC1FallbackCount = 0;
+            OctreeDroppedPrisms = 0;
+            OctreeDroppedWedges = 0;
+            OctreeDroppedCorners = 0;
+            OctreeFillerBoxes = 0;
+            OctreeProvedInwardEmpty = false;
+            OctreeNodesVisited = 0;
+            OctreeEmptyProbes = 0;
+            OctreeHitNodeCap = false;
+            OctreeHitEmptyProbeCap = false;
 
             int nv = workVerts.Length;
             int nt = tris.Count;
@@ -814,13 +835,60 @@ namespace gs
                 BisectorCapVertexCount = bisectorCaps != null ? bisectorCaps.InteriorCoreVertCount : 0;
             }
 
+            CertifiedOctree certifiedOctree = null;
+            if (allowOctreeDrop && OctreeCertifiedDropEnabled && bisectorCaps == null && !hasOpenOrOddEdge
+                && (Mode == OffsetModes.Outward || Mode == OffsetModes.Inward)) {
+                certifiedOctree = build_certified_octree(workMesh, dWork, isOutward: Mode == OffsetModes.Outward);
+                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (Mode == OffsetModes.Inward && certifiedOctree != null && certifiedOctree.ProvedInwardEmpty) {
+                    // Verify workMesh is a valid 0/1-winding solid (never bypass InsideOut or self-overlap resolution).
+                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                        SafeRounding = false,
+                        AllowOpenMeshes = false,
+                        CountInsideOutCells = true,
+                        RetainClassification = true,
+                        SkipMeshOutput = true,
+                        MaxPieces = MaxPieces,
+                        CellGraphMinMeshes = CellGraphMinMeshes,
+                        CellGraphMinPatches = CellGraphMinPatches,
+                        Cancellation = Cancellation
+                    };
+                    bool preOk = pre.Compute();
+                    if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                        fail(OffsetStatus.Cancelled, "cancelled during inward empty pre-check");
+                        return false;
+                    }
+                    bool workInsideOut = (pre.InsideOutCellsOfInput != null && pre.InsideOutCellsOfInput[0] > 0) || pre.InsideOutUndecided > 0;
+                    bool workOutside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
+                    if (preOk && workInsideOut) {
+                        fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
+                        return false;
+                    }
+                    if (preOk && workOutside01) {
+                        double diagIn = safe_diag(workMesh.CachedBounds);
+                        double rMax = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagIn));
+                        return resolve_self_overlapping_work_mesh(workMesh, dWork, rMax, resolvedSelfOverlap,
+                            out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
+                    }
+                    if (preOk) {
+                        OctreeProvedInwardEmpty = true;
+                        PolyhedraCount = 0;
+                        res = null;
+                        booleanRoundingClean = true;
+                        refWorkMesh = workMesh;
+                        refBoundaryEdges = null;
+                        return true;
+                    }
+                }
+            }
+
             var combined = new DMesh3();
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
             bool trackProv = ArrangementProvenanceHook != null;
             List<byte> combinedKinds = trackProv ? new List<byte>(nt * 12) : null;
             List<int> cornerTriCounts = trackProv ? new List<int>(nv) : null;
-            int prismPolyCount = 0, wedgePolyCount = 0, cornerPolyCount = 0;
+            int prismPolyCount = 0, wedgePolyCount = 0, cornerPolyCount = 0, fillerPolyCount = 0;
 
             // 1. Per-triangle offset prisms (or shared-wall bisector-cap cells for core faces)
             //    with canonical per-edge diagonals so shared walls cancel bit-for-bit.
@@ -857,18 +925,28 @@ namespace gs
                     aB = pplanes.Shift(a, n, pq, -1, dWork); bB = pplanes.Shift(b, n, pq, -1, dWork); cB = pplanes.Shift(c, n, pq, -1, dWork);
                 }
                 if (doPos) {
-                    if (!append_prism(combined, a, b, c, aT, bT, cT, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
-                        fail(OffsetStatus.Failed, "failed to emit outward offset prism for a valid face");
-                        return false;
+                    if (certifiedOctree != null && ExactPredicates.Orient3d(a, b, c, aT) > 0
+                        && try_drop_prism_by_octree(certifiedOctree, a, b, c, aT, bT, cT, faceNormal[t])) {
+                        OctreeDroppedPrisms++;
+                    } else {
+                        if (!append_prism(combined, a, b, c, aT, bT, cT, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit outward offset prism for a valid face");
+                            return false;
+                        }
+                        polyCount++;
                     }
-                    polyCount++;
                 }
                 if (doNeg) {
-                    if (!append_prism(combined, aB, bB, cB, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
-                        fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
-                        return false;
+                    if (certifiedOctree != null && ExactPredicates.Orient3d(aB, bB, cB, a) > 0
+                        && try_drop_prism_by_octree(certifiedOctree, aB, bB, cB, a, b, c, faceNormal[t])) {
+                        OctreeDroppedPrisms++;
+                    } else {
+                        if (!append_prism(combined, aB, bB, cB, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
+                            return false;
+                        }
+                        polyCount++;
                     }
-                    polyCount++;
                 }
             }
             if (trackProv) {
@@ -943,18 +1021,24 @@ namespace gs
 
                     if (orient < 0) {
                         if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
+                        bool droppedWedge = false;
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, pplanes, endsC = new WedgeEnds(), book: wedgeBook)) {
-                            polyCount++;
+                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, pplanes, endsC = new WedgeEnds(), book: wedgeBook,
+                            dropOctree: certifiedOctree, droppedByOctree: out droppedWedge)) {
+                            if (droppedWedge) OctreeDroppedWedges++;
+                            else polyCount++;
                             record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped, endsC);
                         }
                     } else {
                         if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
+                        bool droppedWedge = false;
                         if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, pplanes, endsC = new WedgeEnds(), book: wedgeBook)) {
-                            polyCount++;
+                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, pplanes, endsC = new WedgeEnds(), book: wedgeBook,
+                            dropOctree: certifiedOctree, droppedByOctree: out droppedWedge)) {
+                            if (droppedWedge) OctreeDroppedWedges++;
+                            else polyCount++;
                             record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped, endsC);
                         }
                     }
@@ -1035,37 +1119,59 @@ namespace gs
                     var umbSet = new HashSet<int>(umb);
                     if (doPos && collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out var posExtraPlanes) >= 2) {
                         int preTri = combined.MaxTriangleID;
+                        bool droppedCorner = false;
                         bool c1Ok = c1VertEligible && !vertPosHasReflex[v]
                             && try_emit_c1_convex_corner(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
-                                edgeInc, +1.0, vertPosConvexEdges[v], posExtraPlanes, dWork, MiterLimit, combinedKinds, pplanes);
+                                edgeInc, +1.0, vertPosConvexEdges[v], posExtraPlanes, dWork, MiterLimit, combinedKinds, pplanes,
+                                certifiedOctree, out droppedCorner);
                         if (c1Ok) {
-                            ConvexC1CornerCount++;
-                            polyCount++;
-                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            if (droppedCorner) {
+                                OctreeDroppedCorners++;
+                            } else {
+                                ConvexC1CornerCount++;
+                                polyCount++;
+                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
-                            posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes)) {
-                            if (c1VertEligible && !vertPosHasReflex[v])
-                                ConvexC1FallbackCount++;
-                            polyCount++;
-                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
+                            certifiedOctree, out droppedCorner)) {
+                            if (droppedCorner) {
+                                OctreeDroppedCorners++;
+                            } else {
+                                if (c1VertEligible && !vertPosHasReflex[v])
+                                    ConvexC1FallbackCount++;
+                                polyCount++;
+                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            }
                         } else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
                     if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
                         int preTri = combined.MaxTriangleID;
+                        bool droppedCorner = false;
                         bool c1Ok = c1VertEligible && !vertNegHasReflex[v]
                             && try_emit_c1_convex_corner(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
-                                edgeInc, -1.0, vertNegConvexEdges[v], negExtraPlanes, dWork, MiterLimit, combinedKinds, pplanes);
+                                edgeInc, -1.0, vertNegConvexEdges[v], negExtraPlanes, dWork, MiterLimit, combinedKinds, pplanes,
+                                certifiedOctree, out droppedCorner);
                         if (c1Ok) {
-                            ConvexC1CornerCount++;
-                            polyCount++;
-                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            if (droppedCorner) {
+                                OctreeDroppedCorners++;
+                            } else {
+                                ConvexC1CornerCount++;
+                                polyCount++;
+                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
-                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes)) {
-                            if (c1VertEligible && !vertNegHasReflex[v])
-                                ConvexC1FallbackCount++;
-                            polyCount++;
-                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
+                            certifiedOctree, out droppedCorner)) {
+                            if (droppedCorner) {
+                                OctreeDroppedCorners++;
+                            } else {
+                                if (c1VertEligible && !vertNegHasReflex[v])
+                                    ConvexC1FallbackCount++;
+                                polyCount++;
+                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                            }
                         } else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
@@ -1074,6 +1180,20 @@ namespace gs
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
+            }
+            if (certifiedOctree != null && (OctreeDroppedPrisms > 0 || OctreeDroppedWedges > 0 || OctreeDroppedCorners > 0)) {
+                if (thinRimCornerLost) {
+                    // Never emit 0.992*d cuboid fillers over a missing thin-blade rim corner (#2062), which could
+                    // mask ThinBladeRefusal or expose a grid cuboid stub: fall back cleanly to the un-dropped path.
+                    return compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap,
+                        out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges, allowOctreeDrop: false);
+                }
+                int fillerBoxes = emit_used_octree_cuboids(combined, certifiedOctree);
+                OctreeFillerBoxes = fillerBoxes;
+                fillerPolyCount = fillerBoxes;
+                polyCount += fillerBoxes;
+                if (trackProv)
+                    fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.OctreeFiller);
             }
 
             PolyhedraCount = polyCount;
@@ -1257,6 +1377,7 @@ namespace gs
                     PrismPolyCount = prismPolyCount,
                     WedgePolyCount = wedgePolyCount,
                     CornerPolyCount = cornerPolyCount,
+                    FillerPolyCount = fillerPolyCount,
                     CombinedPreCancelTris = combined.TriangleCount,
                     CancelledPairs = cancelledPairs,
                     CornerTriCounts = cornerTriCounts
@@ -3105,9 +3226,23 @@ namespace gs
             out (Vector3d n, double rhs)? bevelPlane, out Vector3d[] wedgeProfile, out bool wasEndpointClipped,
             ref bool nonPositivePolyhedron, int[] patchId = null, PatchPlanes planes = null, WedgeEnds ends = null, WedgeClipBook book = null)
         {
+            return emit_edge_wedge(dst, pa, pb, idA, idB, pc0, n1, n2, d, miterLimit, isNegSide,
+                refTriA, refTriB, vertUmbrellas, vertTriToUmb, faceNormals,
+                out bevelPlane, out wedgeProfile, out wasEndpointClipped,
+                ref nonPositivePolyhedron, patchId, planes, ends, book, null, out _);
+        }
+
+        internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
+            Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
+            List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
+            out (Vector3d n, double rhs)? bevelPlane, out Vector3d[] wedgeProfile, out bool wasEndpointClipped,
+            ref bool nonPositivePolyhedron, int[] patchId, PatchPlanes planes, WedgeEnds ends, WedgeClipBook book,
+            CertifiedOctree dropOctree, out bool droppedByOctree)
+        {
             bevelPlane = null;
             wedgeProfile = null;
             wasEndpointClipped = false;
+            droppedByOctree = false;
 
             // Cross-section polygon in cyclic order around (pb - pa): [0, d*n1, miter/bevel..., d*n2].
             var profile = new List<Vector3d>(5) { Vector3d.Zero, d * n1 };
@@ -3257,7 +3392,8 @@ namespace gs
                 }
                 if (clippedAll) {
                     wasEndpointClipped = true;
-                    return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d);
+                    return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d,
+                        outTriKinds: null, dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
                 }
                 if (ReferenceEquals(clipPlanes, ownPlanes))
                     return false;
@@ -3266,6 +3402,11 @@ namespace gs
             }
 
             wedgeProfile = profile.ToArray();
+
+            if (dropOctree != null && try_drop_wedge_prism_by_octree(dropOctree, ptsA, ptsB)) {
+                droppedByOctree = true;
+                return true;
+            }
 
             int firstTri = dst.MaxTriangleID;
             var va = new int[k];
@@ -3537,8 +3678,10 @@ namespace gs
         static bool emit_vertex_corner_clipped(DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
-            double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds = null, PatchPlanes pp = null)
+            double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
+            CertifiedOctree dropOctree, out bool droppedByOctree)
         {
+            droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
             var normals = new List<Vector3d>(umbrella.Count);
             var normalPatches = new List<int>(umbrella.Count);
@@ -3790,7 +3933,8 @@ namespace gs
                 }
             }
 
-            return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, outTriKinds: outTriKinds);
+            return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
+                dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
         }
 
         static void add_unique_dir(List<Vector3d> dirs, Vector3d u)
@@ -4176,6 +4320,13 @@ namespace gs
 
             public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, ref bool nonPositivePolyhedron, double minVol6 = 1e-12, List<byte> outTriKinds = null)
             {
+                return EmitScaled(dst, origin, scale, ref nonPositivePolyhedron, minVol6, outTriKinds, null, out _);
+            }
+
+            public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, ref bool nonPositivePolyhedron, double minVol6, List<byte> outTriKinds,
+                CertifiedOctree dropOctree, out bool droppedByOctree)
+            {
+                droppedByOctree = false;
                 if (Faces.Count < 4)
                     return false;
 
@@ -4204,6 +4355,11 @@ namespace gs
                 }
                 if (!(vol6 > minVol6))
                     return false;
+
+                if (dropOctree != null && try_drop_convex_poly_by_octree(dropOctree, this, origin, scale)) {
+                    droppedByOctree = true;
+                    return true;
+                }
 
                 int firstTri = dst.MaxTriangleID;
                 var vmap = new int[Verts.Count];
