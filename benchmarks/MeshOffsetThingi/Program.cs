@@ -122,7 +122,7 @@ static class Program
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
             if (op.SuggestedCellSize > 0) row[p + "suggested_cell_over_used"] = op.SuggestedCellSize / op.UsedCellSize;
-            if (p == "" && st == MeshOffset.Status.NotResolved && signedDistance < 0) MultiCrossingProbe(input, op.UsedCellSize, -signedDistance, row);
+            if (p == "" && st == MeshOffset.Status.NotResolved && signedDistance < 0) { MultiCrossingProbe(input, op.UsedCellSize, -signedDistance, row); RetryAtSuggested(input, signedDistance, op.SuggestedCellSize, row); }
         } else {
             DMesh3 res = op.Result;
             double dd = Math.Abs(signedDistance);
@@ -251,6 +251,26 @@ static class Program
             row[k + "hidden_edges"] = hidden;
         }
         row["mc_ms"] = sw.ElapsedMilliseconds;
+    }
+
+    // #2625: the NotResolved case again at the suggested cell with the node limits raised (to the hard cap of 2^28 nodes): Empty, a result (thin part found) or still
+    // NotResolved / GridTooLarge. Fields rt_*; the result's size and the band verdict only, no geometry.
+    static void RetryAtSuggested(DMesh3 input, double signedDistance, double cell, Dictionary<string, object> row)
+    {
+        if (!(cell > 0)) return;
+        var sw = Stopwatch.StartNew();
+        try {
+            var op = new MeshOffset(new DMesh3(input), signedDistance) { CellSize = cell, MaxGridNodes = 250000000, MaxRefinementNodes = 250000000 };
+            op.Compute();
+            row["rt_ms"] = sw.ElapsedMilliseconds;
+            row["rt_status"] = op.ResultStatus.ToString();
+            row["rt_cell"] = op.UsedCellSize;
+            if (op.Result != null) {
+                row["rt_tris"] = op.Result.TriangleCount;
+                row["rt_closed"] = op.Result.IsClosed();
+                row["rt_band_certified"] = op.BandCertified;
+            }
+        } catch (Exception e) { row["rt_status"] = "error"; row["rt_error"] = Head(e.GetType().Name + ": " + e.Message); }
     }
 
     // "convex 90" / "concave 90" / "flat" / "open": the dihedral angle of an input edge, as seen from outside the solid
