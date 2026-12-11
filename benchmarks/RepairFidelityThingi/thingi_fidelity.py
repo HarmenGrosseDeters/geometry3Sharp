@@ -87,14 +87,14 @@ def load_rows(paths):
                         pass
     return rows
 
-def run(cases, d, out, timeout, budget, tool):
+def run(cases, d, out, timeout, budget, tool, probe=False):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     for c in load_cases(cases):
         if c["case"] in done:
             continue
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)], capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
@@ -158,6 +158,8 @@ def summary(paths):
     print(f"## Repair fidelity on Thingi10K self-intersecting models ({len(rs)} cases)\n")
     c = Counter(r["verdict"] for r in rs)
     print("verdicts: " + ", ".join(f"{k} {n}" for k, n in sorted(c.items(), key=lambda t: -t[1])) + "\n")
+    probes = [r for r in rs if r["verdict"] == "probe"]
+    rs = [r for r in rs if r["verdict"] != "probe"]
     ms = [r for r in rs if r["verdict"] in ("clean", "not clean") and r.get("fm_ok") is not None]
     for r in ms:
         r.update(wn_derived(r) or {})
@@ -220,7 +222,7 @@ def main():
     p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
-    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60)
+    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--probe", action="store_true")
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "RepairFidelityThingi.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
@@ -229,7 +231,7 @@ def main():
             sys.exit("shard must be in [0, shards)")
         plan(a.out, a.count, a.max_tris, a.mode, a.shard, a.shards, [x for x in a.ids.split(',') if x])
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.probe)
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":

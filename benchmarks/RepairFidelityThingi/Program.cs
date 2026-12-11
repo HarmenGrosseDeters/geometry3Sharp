@@ -2,7 +2,8 @@
 // One process = one case (mesh); one JSON row on stdout (ids, sizes, verdicts, ratios; never a coordinate or a mesh). The driver is
 // thingi_fidelity.py (README.md).
 //
-//   RepairFidelityThingi <mesh> [on|off] [budget_s]
+//   RepairFidelityThingi <mesh> [on|off] [budget_s] [probe]
+//   probe: no repair, the orientation steps of the repair stage on the input (components' signed volumes after OrientComponents, after SolveGlobalOrientation, inverted components)
 //
 // The measures, all relative to the input's bounding box diagonal (distances) or to the reference solid (volumes). The reference solid is the winding
 // number solid of the input with inside-out parts oriented as MeshFidelityMetrics reads it:
@@ -36,8 +37,8 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 1 || args.Length > 3 || (args.Length > 1 && args[1] != "on" && args[1] != "off")) {
-            Console.Error.WriteLine("usage: RepairFidelityThingi <mesh> [on|off] [budget_s]");
+        if (args.Length < 1 || args.Length > 4 || (args.Length > 1 && args[1] != "on" && args[1] != "off") || (args.Length > 3 && args[3] != "probe")) {
+            Console.Error.WriteLine("usage: RepairFidelityThingi <mesh> [on|off] [budget_s] [probe]");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
@@ -49,6 +50,25 @@ static class Program
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         row["tris_in"] = mesh.TriangleCount;
         row["diag"] = diag;
+        bool probe = args.Length > 3 && args[3] == "probe";
+        if (probe) {
+            // the orientation steps of the repair stage on the input, step by step (signed volumes of the components, no geometry): what makes a closed
+            // single-part input of mixed winding end up with other triangle orientations
+            row["inconsistent_edges_in"] = MeshRepairMetrics.InconsistentlyOrientedEdges(mesh);
+            row["part_vols_in"] = PartVolumes(mesh);
+            var m2 = new DMesh3(mesh);
+            var orient = new MeshRepairOrientation(m2);
+            orient.OrientComponents();
+            row["part_vols_after_orient_components"] = PartVolumes(m2);
+            row["inconsistent_edges_after_orient_components"] = MeshRepairMetrics.InconsistentlyOrientedEdges(m2);
+            orient.SolveGlobalOrientation();
+            row["part_vols_after_global"] = PartVolumes(m2);
+            var inv = MeshPostRepairCleanup.FindInvertedComponents(m2);
+            row["inverted_components_after_global"] = inv.Count;
+            row["inverted_sizes"] = inv.ConvertAll(c => c.Length);
+            Emit(row, "probe");
+            return 0;
+        }
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -80,6 +100,12 @@ static class Program
             foreach (var comp in comps.Components)
                 if (MeshMeasurements.VolumeArea(mesh, comp.Indices, mesh.GetVertex).x < 0) ++negParts;
             row["parts_in"] = comps.Count;
+            var compsOut = new MeshConnectedComponents(result); compsOut.FindConnectedT();
+            var partVols = new List<double>();
+            foreach (var comp in compsOut.Components) partVols.Add(MeshMeasurements.VolumeArea(result, comp.Indices, result.GetVertex).x);
+            row["parts_out"] = compsOut.Count;
+            row["inside_out_parts_out"] = partVols.FindAll(v => v < 0).Count;
+            if (partVols.Count <= 8) row["part_vols_out"] = partVols;
             row["inside_out_parts_in"] = negParts;
             var tree = new DMeshAABBTree3(mesh, true);
             foreach (double fr in new[] { 1e-3, 1e-2 }) {
@@ -145,6 +171,14 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    static List<double> PartVolumes(DMesh3 m)
+    {
+        var c = new MeshConnectedComponents(m); c.FindConnectedT();
+        var l = new List<double>();
+        foreach (var comp in c.Components) { if (l.Count >= 8) break; l.Add(MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x); }
+        return l;
     }
 
     static int WBin(double w) => w < -0.5 ? 0 : w < 0.5 ? 1 : w < 1.5 ? 2 : 3;
