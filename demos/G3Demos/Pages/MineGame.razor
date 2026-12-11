@@ -43,6 +43,10 @@
             <input id="mine-plan-benches" type="range" min="1" max="4" step="1" @bind="planBenches" @bind:event="onchange" /></label>
         <button id="mine-plan" disabled="@(!ready || busy)" @onclick="PlanPit">Plan and cut the pit</button>
         <p class="muted">Each bench floor is the previous outline moved inwards by a berm of 2 plus the batter's foot; its walls are one plane per edge at the same slope (mitered offset), cut as an exact solid into every layer.</p>
+        <label>Random mine, seed
+            <input id="mine-seed" type="number" min="1" max="999999" @bind="seed" @bind:event="onchange" /></label>
+        <button id="mine-random" disabled="@(!ready || busy)" @onclick="LoadSeed">Random mine from the seed</button>
+        <p class="muted">The seed is the whole mine: the same number gives the same pit on every device (replay and share it).</p>
         <button id="mine-hambach" disabled="@(!ready || busy)" @onclick="LoadHambach">Hambach-inspired scenario</button>
         <p class="muted">A kidney-shaped pit with five large benches (30 m high) over a seam, 1 unit = 20 m; figures read off the public NRW terrain model (DGM 1 m, dl-de/zero-2-0) and public pit data, simplified and alienated.</p>
         <h3>Recultivation lake</h3>
@@ -52,6 +56,10 @@
         @if (lake != null) {
             <p id="mine-lake-info" class="muted">@lake.Volume.ToString("F3") units3 = @((lake.Volume * world.M3Per).ToString("N0")) m3 of water, surface @((lake.SurfaceArea * world.Metres * world.Metres).ToString("N0")) m2 (@lake.Ms ms)</p>
         }
+        <h3>Export</h3>
+        <label class="check"><input type="checkbox" id="mine-export-spoil" @bind="exportSpoil" /> include the spoil heaps</label>
+        <button id="mine-export" disabled="@(!ready || busy)" @onclick="ExportStl">Export the mine as STL</button>
+        @if (exportInfo != "") { <p id="mine-export-info" class="muted">@exportInfo</p> }
         <h3>Spreader</h3>
         <button id="mine-spreader" disabled="@(!ready || busy || sectionOn)" @onclick="RunSpreader">Spreader: dump the haul</button>
         <p class="muted">The conveyor carries the haul to the dump field; the spreader puts one heap after the other (exact union into the spoil) until the haul is used up. Heaps used: @world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows).</p>
@@ -117,6 +125,9 @@
     DotNetObjectReference<MineGame> self;
 
     bool busy;
+    bool exportSpoil = true;
+    string exportInfo = "";
+    uint seed = 42;
     double lakeLevel;
     MineWorld.LakeResult lake;
     string planOutline = "l-shape";
@@ -227,6 +238,8 @@
 
     Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline) }, MineWorld.UnitMetres, "planned pit");
 
+    Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), MineWorld.UnitMetres, $"seed {seed} pit");
+
     Task LoadHambach() => ApplyPlan(HambachScenario.Plan(), HambachScenario.UnitMetres, "Hambach-inspired pit");
 
     async Task ApplyPlan(BenchPlan plan, double unitMetres, string title)
@@ -241,6 +254,26 @@
         await SendAll();
         await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
         message = $"{title}: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * world.Metres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * world.Metres * world.Metres):N0} m2";
+    }
+
+    // the whole mine as one watertight solid (exact unions of the chunks and layers), checked, then written as a binary STL
+    async Task ExportStl()
+    {
+        if (busy) return;
+        busy = true;
+        exportInfo = "joining the chunks ...";
+        StateHasChanged();
+        await Task.Delay(1);
+        try {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 solid = world.ExportSolid(exportSpoil, out string err);
+            byte[] bytes = solid == null ? null : DemoExport.ToBinaryStl(solid, out var rep, out err);
+            if (bytes == null) { exportInfo = "export failed: " + err; message = exportInfo; return; }
+            await mod.InvokeVoidAsync("downloadBytes", "lignite-mine.stl", "model/stl", bytes);
+            var r = DemoExport.Check(solid);
+            exportInfo = $"lignite-mine.stl: {r.Triangles:N0} triangles, closed and manifold, volume {r.Volume * world.M3Per:N0} m3, {bytes.Length / 1024:N0} KiB, {sw.ElapsedMilliseconds} ms";
+            message = "exported " + exportInfo;
+        } finally { busy = false; }
     }
 
     async Task LakeChanged()

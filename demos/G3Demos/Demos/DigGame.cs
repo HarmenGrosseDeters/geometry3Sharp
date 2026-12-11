@@ -18,6 +18,9 @@ namespace G3Demos.Demos
         public List<int> Touched = new List<int>();
         public int Triangles;
         public bool ChunksSound = true;
+        public double Removed, Ore, Water, Rock;                // volumes of this dig: chunks' change, ore and water (Geology), the rest is rock
+        public List<int> GeoChanged = new List<int>();
+        public List<int> NewlyBreached = new List<int>();
     }
 
     /// <summary>
@@ -35,6 +38,11 @@ namespace G3Demos.Demos
         public readonly List<string> Log = new List<string>();
         /// <summary> the soundness check of a touched chunk (replaceable for tests) </summary>
         public Func<DMesh3, bool> SoundCheck = IsSound;
+        /// <summary> optional ore veins and water pockets (TunnelGeology.cs); every dig cuts them and fills the ledger of the outcome </summary>
+        public Geology Geo;
+        /// <summary> optional log of every successful cutter (the challenge mode needs them for the exact connectivity check) </summary>
+        public List<DMesh3> CutterLog;
+        public double RockMined;                                 // ledger of the digs so far (with a geology the rock is what is neither ore nor water)
 
         public static bool IsSound(DMesh3 m)
         {
@@ -75,8 +83,15 @@ namespace G3Demos.Demos
 
         public DigOutcome Dig(Brush brush, Vector3d p, Vector3d dir)
         {
-            DMesh3 cutter = MakeCutter(brush, p, dir);
+            return DigCutter(MakeCutter(brush, p, dir));
+        }
+
+        /// <summary> digs any closed cutter (a brush, a boring machine ring) with the same checks and hash chain </summary>
+        public DigOutcome DigCutter(DMesh3 cutter)
+        {
             var failures = new List<string>();
+            double before = 0;
+            foreach (int idx in World.Overlapping(cutter.GetBounds())) before += Shapes.Volume(World.Chunks[idx]);
             var sw = Stopwatch.StartNew();
             List<int> touched = World.Dig(cutter, true, failures);
             var o = new DigOutcome { Ms = sw.ElapsedMilliseconds, Touched = touched, Ok = failures.Count == 0 };
@@ -90,6 +105,17 @@ namespace G3Demos.Demos
                     for (int a = 0; a < 3; ++a) { Chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); Chain *= 1099511628211UL; }
                 }
             }
+            double after = 0;
+            foreach (int idx in touched) after += Shapes.Volume(World.Chunks[idx]);
+            o.Removed = before - after;
+            if (Geo != null && o.Ok) {
+                GeologyOutcome go = Geo.Apply(cutter);
+                o.Ore = go.Ore; o.Water = go.Water; o.GeoChanged = go.Changed; o.NewlyBreached = go.NewlyBreached;
+                if (!go.Ok) { o.Ok = false; ++Failed; o.Status = go.Status; }
+            }
+            if (CutterLog != null && o.Ok) CutterLog.Add(cutter);
+            o.Rock = o.Removed - o.Ore - o.Water;
+            RockMined += o.Rock;
             o.Triangles = World.TriangleCount;
             if (o.Ok) o.Status = touched.Count == 0 ? "no chunk touched" : o.ChunksSound ? "ok" : "chunk not closed or not manifold";
             LastStatus = o.Status; LastMs = o.Ms;

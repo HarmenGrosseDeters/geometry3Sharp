@@ -98,6 +98,13 @@ namespace geometry3Sharp.Tests
         [InlineData(0.9, 0.9, 0.2, 7, 0.2, 2.0)]    // 0.08 d
         [InlineData(0.9, 0.2, 0.9, 12, 0.2, 2.0)]   // RoundingNotClean
         [InlineData(0.9, 0.9, 0.2, 12, 0.2, 4.0)]   // RoundingNotClean
+        // (the two crease halves list their faces in opposite orders: the caps are the same points in the reverse order)
+        [InlineData(0.9, 0.9, 0.2, 2, 0.2, 2.0)]    // 0.05 d
+        [InlineData(0.9, 0.9, 0.2, 5, 0.2, 4.0)]    // 0 d
+        [InlineData(0.9, 0.9, 0.2, 11, 0.2, 2.0)]   // 0.73 d
+        [InlineData(0.9, 0.2, 0.9, 5, 0.2, 4.0)]    // 0.39 d
+        [InlineData(0.9, 0.2, 0.9, 6, 0.2, 2.0)]    // RoundingNotClean
+        [InlineData(0.9, 0.9, 0.2, 4, 0.2, 2.0)]    // RoundingNotClean
         public void ChamferedCrease_Outward_Succeeds(double tA, double tB, double tC, int seed, double d, double miterLimit)
         {
             DMesh3 mesh = ChamferedBoxWithCreaseVertex(seed, tA, tB, tC);
@@ -153,10 +160,18 @@ namespace geometry3Sharp.Tests
 
         static readonly Vector3d[] Profile = { Vector3d.Zero, new Vector3d(0, 0.1, 0), new Vector3d(0.1, 0.1, 0), new Vector3d(0.1, 0, 0) };
 
-        static MeshMiteredOffset.WedgeClipPlan Wedge(int idA, int idB, Vector3d pa, Vector3d pb, params (Vector3d n, Vector3d origin, double offset, int patch)[] own)
+        static Vector3d[] Cap(Vector3d at, bool reversed = false)
         {
-            return new MeshMiteredOffset.WedgeClipPlan { IdA = idA, IdB = idB, Pa = pa, Pb = pb, Profile = Profile, Eps = 1e-12, Own = own.Length == 0 ? null : own.ToList() };
+            var cap = Profile.Select(p => at + p).ToArray();
+            return reversed ? new[] { cap[0], cap[3], cap[2], cap[1] } : cap;
         }
+
+        static MeshMiteredOffset.WedgeClipPlan Wedge(int idA, int idB, Vector3d pa, Vector3d pb, bool reversed, params (Vector3d n, Vector3d origin, double offset, int patch)[] own)
+        {
+            return new MeshMiteredOffset.WedgeClipPlan { IdA = idA, IdB = idB, PtsA = Cap(pa, reversed), PtsB = Cap(pb, reversed), Eps = 1e-12, Own = own.Length == 0 ? null : own.ToList() };
+        }
+
+        static MeshMiteredOffset.WedgeClipPlan Wedge(int idA, int idB, Vector3d pa, Vector3d pb, params (Vector3d n, Vector3d origin, double offset, int patch)[] own) => Wedge(idA, idB, pa, pb, false, own);
 
         // (the cap polygon at a vertex at the origin spans y from 0 to 0.1: this plane cuts it at y = 0.05, the other one lies above it)
         static readonly (Vector3d n, Vector3d origin, double offset, int patch) SplittingPlane = (Vector3d.AxisY, Vector3d.Zero, 0.05, 1);
@@ -174,7 +189,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Book_APlaneThatSplitsASharedCapClipsTheOtherWedgeToo()
         {
-            // wedge 1 ends at vertex 5 (at the origin) with a plane that splits the cap there; wedge 2 starts at vertex 5 with the same profile
+            // wedge 1 ends at vertex 5 (at the origin) with a plane that splits the cap there; wedge 2 starts at vertex 5 with the same cap
             var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, SplittingPlane);
             var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
             var book = Book((4, 5, w1), (5, 6, w2));
@@ -184,6 +199,20 @@ namespace geometry3Sharp.Tests
             var merged = book.Merge((false, 5, 6), null);
             Assert.Single(merged);
             Assert.Equal(SplittingPlane, merged[0]);
+        }
+
+        [Fact]
+        public void Book_TheCapsOfTwoCreaseHalvesThatListTheirFacesInOppositeOrdersAreTheSameCap()
+        {
+            var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, SplittingPlane);
+            var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0), reversed: true);
+            Book((4, 5, w1), (5, 6, w2));
+            Assert.Single(w2.Extra);
+            // (and the other way round, a plane of the reversed wedge reaches the first one)
+            var w3 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero);
+            var w4 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0), true, SplittingPlane);
+            Book((4, 5, w3), (5, 6, w4));
+            Assert.Single(w3.Extra);
         }
 
         [Fact]
@@ -200,11 +229,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Book_WedgesWithAnotherCrossSectionDoNotShareACap()
+        public void Book_APlaneWithTheWholeCapOutsideOrOnlyTouchingItIsNotShared()
+        {
+            // (a plane that has the whole cap outside would remove the other wedge's cap, one that only touches it leaves the polygon as it is, and a cap point within eps of the plane is on it: none splits the cap)
+            foreach (var plane in new[] { (Vector3d.AxisY, Vector3d.Zero, -0.5, 4), (Vector3d.AxisY, Vector3d.Zero, 0.1, 5), (Vector3d.AxisY, Vector3d.Zero, 0.0, 6), (Vector3d.AxisY, Vector3d.Zero, 0.1 - 5e-13, 7), (Vector3d.AxisY, Vector3d.Zero, 5e-13, 8) })
+            {
+                var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, plane);
+                var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
+                Book((4, 5, w1), (5, 6, w2));
+                Assert.True(w2.Extra == null, "plane at " + plane.Item3);
+            }
+        }
+
+        [Fact]
+        public void Book_WedgesWithAnotherCapDoNotShareIt()
         {
             var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, SplittingPlane);
             var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
-            w2.Profile = new[] { Vector3d.Zero, new Vector3d(0, 0.1, 0), new Vector3d(0.1, 0.1, 1e-9), new Vector3d(0.1, 0, 0) };
+            w2.PtsA = new[] { Vector3d.Zero, new Vector3d(0, 0.1, 0), new Vector3d(0.1, 0.1, 1e-9), new Vector3d(0.1, 0, 0) };
             Book((4, 5, w1), (5, 6, w2));
             Assert.Null(w2.Extra);
         }
@@ -239,40 +281,52 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Book_APlaneWithTheWholeCapOutsideOrOnlyTouchingItIsNotShared()
+        public void Book_PlanesOfOneGeometricPlaneWithDifferentOriginsAreOrderedByTheirOrigin()
         {
-            // (a plane that has the whole cap outside would remove the other wedge's cap, one that only touches it leaves the polygon as it is: neither splits the cap)
-            foreach (var plane in new[] { (Vector3d.AxisY, Vector3d.Zero, -0.5, 4), (Vector3d.AxisY, Vector3d.Zero, 0.1, 5), (Vector3d.AxisY, Vector3d.Zero, 0.0, 6) })
-            {
-                var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, plane);
-                var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
-                Book((4, 5, w1), (5, 6, w2));
-                Assert.True(w2.Extra == null, "plane at " + plane.Item3);
-            }
+            // the same plane y = 0.05 twice, as (origin 0, offset 0.05) and (origin y = 0.04, offset 0.01): the order must not depend on the offsets alone
+            var p1 = (Vector3d.AxisY, Vector3d.Zero, 0.05, 1);
+            var p2 = (Vector3d.AxisY, new Vector3d(0, 0.04, 0), 0.01, 1);
+            var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, p2, p1);
+            var w2 = Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
+            var book = Book((4, 5, w1), (5, 6, w2));
+            var merged = book.Merge((false, 5, 6), null);
+            Assert.Equal(2, merged.Count);
+            Assert.Equal(Vector3d.Zero, merged[0].origin);
         }
 
         [Fact]
-        public void EmitEdgeWedge_AnInheritedPlaneThatWouldRemoveTheWedgeIsLeftOut()
+        public void EmitEdgeWedge_APlanningPassEmitsNothing_AnInheritedPlaneThatWouldRemoveAWedgeWithoutPlanesGivesTheUnclippedWedgeOfBefore()
         {
-            // a wedge along x with the faces y and z; the plane x <= -5 would clip all of it away: as a plane of its own that refuses the wedge (as before), as an inherited plane it is dropped
-            // and the wedge is emitted with its own planes (none)
+            // a wedge along x with the faces y and z, no own planes; the inherited plane x <= -5 would clip all of it away: the wedge must then be what it was before the book, the
+            // unclipped wedge (caps fanned from the apex, side walls on the canonical diagonals, the profile reported, not marked as clipped)
             var plane = (new Vector3d(1, 0, 0), Vector3d.Zero, -5.0, 1);
-            var plan = new MeshMiteredOffset.WedgeClipPlan { Profile = Profile, Eps = 1e-12, Extra = new List<(Vector3d n, Vector3d origin, double offset, int patch)> { plane }, Shared = true };
+            var plan = new MeshMiteredOffset.WedgeClipPlan { Eps = 1e-12, Extra = new List<(Vector3d n, Vector3d origin, double offset, int patch)> { plane }, Shared = true };
             var book = new MeshMiteredOffset.WedgeClipBook();
             book.Add((false, 0, 1), plan);
-            var dst = new DMesh3();
-            bool nonPositive = false;
-            // (the first pass only plans the wedge: nothing is emitted, the wedge is booked, and the caller counts it as not emitted)
+            var umb = new List<List<int>>[2];
+            var map = new Dictionary<long, int>();
+            var normals = new Vector3d[2];
+
+            // (first pass: nothing is emitted, the wedge is booked, and the caller counts it as not emitted)
             var planning = new MeshMiteredOffset.WedgeClipBook { Collecting = true };
-            Assert.False(MeshMiteredOffset.emit_edge_wedge(dst, Vector3d.Zero, new Vector3d(1, 0, 0), 0, 1, new Vector3d(0, -1, 0), Vector3d.AxisY, Vector3d.AxisZ, 0.1, 3.0, false, 0, 1,
-                new List<List<int>>[2], new Dictionary<long, int>(), new Vector3d[2], out _, ref nonPositive, null, planning));
-            Assert.Equal(0, dst.TriangleCount);
+            var none = new DMesh3();
+            bool np = false;
+            Assert.False(MeshMiteredOffset.emit_edge_wedge(none, Vector3d.Zero, new Vector3d(1, 0, 0), 0, 1, new Vector3d(0, -1, 0), Vector3d.AxisY, Vector3d.AxisZ, 0.1, 3.0, false, 0, 1,
+                umb, map, normals, out _, out _, out _, ref np, null, null, null, planning));
+            Assert.Equal(0, none.TriangleCount);
             Assert.Equal(1, planning.Count);
-            bool ok = MeshMiteredOffset.emit_edge_wedge(dst, Vector3d.Zero, new Vector3d(1, 0, 0), 0, 1, new Vector3d(0, -1, 0), Vector3d.AxisY, Vector3d.AxisZ, 0.1, 3.0, false, 0, 1,
-                new List<List<int>>[2], new Dictionary<long, int>(), new Vector3d[2], out _, ref nonPositive, null, book);
-            Assert.True(ok);
-            Assert.True(dst.TriangleCount >= 8);
-            Assert.True(Invariance.Volume(dst) > 0);
+
+            var before = new DMesh3();
+            Assert.True(MeshMiteredOffset.emit_edge_wedge(before, Vector3d.Zero, new Vector3d(1, 0, 0), 0, 1, new Vector3d(0, -1, 0), Vector3d.AxisY, Vector3d.AxisZ, 0.1, 3.0, false, 0, 1,
+                umb, map, normals, out _, out Vector3d[] profileBefore, out bool clippedBefore, ref np));
+            var after = new DMesh3();
+            Assert.True(MeshMiteredOffset.emit_edge_wedge(after, Vector3d.Zero, new Vector3d(1, 0, 0), 0, 1, new Vector3d(0, -1, 0), Vector3d.AxisY, Vector3d.AxisZ, 0.1, 3.0, false, 0, 1,
+                umb, map, normals, out _, out Vector3d[] profileAfter, out bool clippedAfter, ref np, null, null, null, book));
+            Assert.False(clippedBefore);
+            Assert.False(clippedAfter);
+            Assert.NotNull(profileAfter);
+            Assert.Equal(profileBefore, profileAfter);
+            Assert.Equal("", Invariance.Difference(before, after));
         }
     }
 }

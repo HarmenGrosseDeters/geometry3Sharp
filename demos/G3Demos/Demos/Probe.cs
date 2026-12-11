@@ -26,7 +26,14 @@ namespace G3Demos.Demos
                     case "dig": return DigSpike.Run(json);
                     case "dig-chunks": return DigChunks.Run(json);
                     case "game": return DigGameScript.Run(json);
+                    case "tbm": return TunnelBoreScript.Run(json);
+                    case "geo": return GeologyScript.Run(json);
+                    case "stab": return StabilityScript.Run(json);
+                    case "nav": return NavScript.Run(json);
+                    case "challenge": return ChallengeScript.Run(json);
                     case "mine": return MineScript.Run(json);
+                    case "seedpit": return MineScript.RunSeed(json);
+                    case "mineexport": return MineScript.RunExport(json);
                     case "tunnel": return TunnelScript.Run(json);
                     case "boolean": r = BooleanDemo.Compute(JsonSerializer.Deserialize<BooleanParams>(json, options)); break;
                     case "repair": r = RepairDemo.Compute(JsonSerializer.Deserialize<RepairParams>(json, options)); break;

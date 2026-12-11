@@ -327,6 +327,21 @@ namespace G3Demos.Demos
             return r;
         }
 
+        /// <summary> The whole mine as one solid for export: both layers in absolute coordinates (the seam below the overburden shares the plane z = Z0 with it) and, optionally, the spoil, joined by exact unions </summary>
+        public DMesh3 ExportSolid(bool includeSpoil, out string error)
+        {
+            var parts = new List<DMesh3>();
+            foreach (MineLayer l in Layers) {
+                DMesh3 layer = DemoExport.UnionAll(l.World.Chunks, out error);
+                if (layer == null) return null;
+                double z0 = l.Z0;
+                if (z0 != 0) Shapes.Transform(layer, v => new Vector3d(v.x, v.y, v.z + z0));
+                parts.Add(layer);
+            }
+            if (includeSpoil && Spoil != null) parts.Add(Spoil);
+            return DemoExport.UnionAll(parts, out error);
+        }
+
         // ---- recultivation: a lake in the pit ----
         public sealed class LakeResult
         {
@@ -631,6 +646,26 @@ namespace G3Demos.Demos
             }
         }
 
+        /// <summary>
+        /// A procedural pit from a seed (the same seed gives the same plan on every platform: an integer generator, the exact rational circle, coordinates snapped to 1/16): a
+        /// star-shaped outline of 7 to 10 corners around the middle of the field with radii of 10 to 13 units, and 2 to 3 benches. Star-shaped polygons are simple, and the radii
+        /// keep every bench (inset 3 per step) and the leaning walls inside the 32 by 32 field. The seed is all that is needed to replay and share the mine.
+        /// </summary>
+        public static BenchPlan FromSeed(uint seed)
+        {
+            uint rng = seed * 2654435761u + 12345u;
+            uint Next() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+            for (int i = 0; i < 4; ++i) Next();
+            int n = 7 + (int)(Next() % 4);
+            var plan = new BenchPlan { Benches = 2 + (int)(Next() % 2) };
+            for (int i = 0; i < n; ++i) {
+                double r = 10 + (Next() % 49) / 16.0;                           // 10 .. 13.0
+                Vector2d c = Shapes.Circle((double)i / n) * r;
+                plan.Outline.Add(new Vector2d(Math.Round((16 + c.x) * 16) / 16, Math.Round((16 + c.y) * 16) / 16));
+            }
+            return plan;
+        }
+
         public double FloorZ(int k) => FloorTop - k * BenchHeight;
 
         /// <summary> the cutter of bench k: a closed solid from its floor up to <see cref="Top"/>, walls leaning outwards at the batter </summary>
@@ -693,6 +728,34 @@ namespace G3Demos.Demos
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
     public static class MineScript
     {
+        public sealed class SeedParams { public uint Seed = 42; }
+
+        /// <summary> the export of the pit of a seed after a cut and two spreader heaps: triangles, soundness, volume and the hash of the joined solid; for the native host and the browser check </summary>
+        public static string RunExport(string json)
+        {
+            var p = System.Text.Json.JsonSerializer.Deserialize<SeedParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new SeedParams();
+            MineWorld w = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(p.Seed), out string err);
+            if (w == null) return $"mineexport seed={p.Seed} FAILED {err}";
+            w.Cut(new Vector3d(14, 16, 6), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            w.SpreaderRun(2);
+            var sw = Stopwatch.StartNew();
+            DMesh3 solid = w.ExportSolid(true, out err);
+            if (solid == null) return $"mineexport seed={p.Seed} FAILED {err}";
+            DemoExport.Report r = DemoExport.Check(solid);
+            byte[] stl = DemoExport.ToBinaryStl(solid, out _, out err);
+            return $"mineexport seed={p.Seed} ok={r.Ok} tris={r.Triangles} volume={r.Volume:F6} out={Shapes.Hash(new[] { solid })} stlBytes={(stl == null ? err : stl.Length.ToString())} ms={sw.ElapsedMilliseconds}";
+        }
+
+        /// <summary> the pit of a seed (BenchPlan.FromSeed): for the native host and the browser check, one hash line </summary>
+        public static string RunSeed(string json)
+        {
+            var p = System.Text.Json.JsonSerializer.Deserialize<SeedParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new SeedParams();
+            BenchPlan plan = BenchPlan.FromSeed(p.Seed);
+            MineWorld w = MineWorld.CreatePlannedPit(plan, out string err);
+            if (w == null) return $"seedpit seed={p.Seed} FAILED {err}";
+            return $"seedpit seed={p.Seed} corners={plan.Outline.Count} benches={plan.Benches} failed={w.Failed} out={w.Hash()}";
+        }
+
         public sealed class Params { public int Cuts = 8; public bool Verify = true; }
 
         public static string Run(string json)

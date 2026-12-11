@@ -789,6 +789,19 @@ namespace g3
         }
 
 
+        static bool NoConcurrentThreads {
+            get {
+                if (Environment.ProcessorCount <= 1)
+                    return true;
+                try {
+                    return System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Create("BROWSER"));
+                } catch (Exception) {
+                    return false;
+                }
+            }
+        }
+
+
         volatile bool producer_done = false;
         volatile Exception thread_exception = null;
         AutoResetEvent consumer_done_event;
@@ -797,6 +810,17 @@ namespace g3
 
         public void Run( IEnumerable<V> sourceIn )
         {
+            // threads cannot run concurrently here (one processor, or a browser's single-threaded WebAssembly,
+            // where the thread start fails or the wait below never ends): run in the caller, same results and exception wrapping
+            if (NoConcurrentThreads) {
+                try {
+                    Run_NoThreads(sourceIn);
+                } catch (Exception e) {
+                    throw new Exception("ParallelStream: " + e.Message, e);
+                }
+                return;
+            }
+
             source = sourceIn;
             producer_done = false;
             thread_exception = null;

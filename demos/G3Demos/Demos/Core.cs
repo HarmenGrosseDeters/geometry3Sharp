@@ -426,4 +426,85 @@ namespace G3Demos.Demos
 
         public static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
     }
+
+    /// <summary>
+    /// Export helpers shared by the demos (the lignite mine, the tunnel digger): join closed parts (chunks, layers) into one solid by a balanced tree of exact unions,
+    /// check that the result is a watertight manifold solid, and write it as a binary STL (the layout of the library's STLWriter, which cannot run in the browser). The tree keeps every union between meshes of similar
+    /// size (124 chunks of a mine layer join in under half a second natively); parts that fail to join make the whole export fail with the reason, never a silent hole.
+    /// </summary>
+    public static class DemoExport
+    {
+        public sealed class Report
+        {
+            public bool Ok;
+            public string Status = "ok";
+            public int Triangles;
+            public double Volume;
+            public bool Closed, Manifold, Finite;
+            public long Ms;
+        }
+
+        /// <summary> the exact union of the non-empty parts; null with an error when a union fails. The parts are not changed. </summary>
+        public static DMesh3 UnionAll(IEnumerable<DMesh3> parts, out string error)
+        {
+            error = "";
+            var level = parts.Where(m => m != null && m.TriangleCount > 0).ToList();
+            if (level.Count == 0) { error = "nothing to export"; return null; }
+            while (level.Count > 1) {
+                var next = new List<DMesh3>((level.Count + 1) / 2);
+                for (int i = 0; i < level.Count; i += 2) {
+                    if (i + 1 == level.Count) { next.Add(level[i]); break; }
+                    var u = new ExactMeshBoolean(level[i], level[i + 1], ExactMeshBoolean.Operations.Union);
+                    if (!u.Compute()) { error = $"union failed: {u.Status} {u.Error}"; return null; }
+                    next.Add(u.Result);
+                }
+                level = next;
+            }
+            return level[0] == null ? null : (level[0].TriangleCount > 0 ? new DMesh3(level[0]) : null);
+        }
+
+        /// <summary> closed, winding-closed, manifold, finite and of positive volume: the conditions of a printable solid </summary>
+        public static Report Check(DMesh3 m)
+        {
+            var r = new Report();
+            if (m == null || m.TriangleCount == 0) { r.Ok = false; r.Status = "empty mesh"; return r; }
+            MeshCheck chk = MeshCheck.Of(m, false);
+            r.Closed = chk.Closed && chk.WindingClosed; r.Manifold = chk.Manifold; r.Finite = chk.Finite;
+            r.Triangles = m.TriangleCount; r.Volume = Shapes.Volume(m);
+            r.Ok = r.Closed && r.Manifold && r.Finite && r.Volume > 0;
+            if (!r.Ok) r.Status = !r.Finite ? "not finite" : !r.Closed ? "not closed" : !r.Manifold ? "not manifold" : "volume not positive";
+            return r;
+        }
+
+        /// <summary> binary STL of the mesh (the bytes of the library's STLWriter, a test compares them); null with an error when the mesh is not a sound solid </summary>
+        public static byte[] ToBinaryStl(DMesh3 m, out Report report, out string error)
+        {
+            var sw = Stopwatch.StartNew();
+            report = Check(m);
+            error = "";
+            if (!report.Ok) { error = "not a sound solid: " + report.Status; return null; }
+            // written here, in the layout of the library's STLWriter (80 byte header, count, per triangle normal, 3 vertices as floats, 2 byte attribute): STLWriter
+            // streams through a producer and a consumer thread and waits for them, which never finishes on the single thread of the browser (WebAssembly)
+            var ms = new System.IO.MemoryStream(84 + 50 * m.TriangleCount);
+            using (var bw = new System.IO.BinaryWriter(ms, System.Text.Encoding.ASCII, true)) {
+                byte[] header = new byte[80];
+                byte[] text = System.Text.Encoding.ASCII.GetBytes("g3sharp_stl ");
+                Array.Copy(text, header, text.Length);
+                bw.Write(header);
+                bw.Write(m.TriangleCount);
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                    Vector3d n = MathUtil.Normal(a, b, c);
+                    bw.Write((float)n.x); bw.Write((float)n.y); bw.Write((float)n.z);
+                    bw.Write((float)a.x); bw.Write((float)a.y); bw.Write((float)a.z);
+                    bw.Write((float)b.x); bw.Write((float)b.y); bw.Write((float)b.z);
+                    bw.Write((float)c.x); bw.Write((float)c.y); bw.Write((float)c.z);
+                    bw.Write((short)0);
+                }
+            }
+            report.Ms = sw.ElapsedMilliseconds;
+            return ms.ToArray();
+        }
+    }
 }
