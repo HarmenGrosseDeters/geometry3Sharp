@@ -41,10 +41,10 @@ class FamilyTests(unittest.TestCase):
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def test_the_smallest_points_land_in_their_target_strata(self):
-        self.assertEqual(sorted(self.cases), ["chain_d5", "cluster_k8_s2e-6", "coord_far_o1e8", "coord_mismatch_r1e3", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box"])
+        self.assertEqual(sorted(self.cases), ["chain_d5", "cluster_k8_s2e-6", "coord_far_o1e8", "coord_mismatch_r1e3", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box", "nary_k8"])
         out = io.StringIO()
         self.assertEqual(F.check(self.root, out), 0, out.getvalue())
-        self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty", "strata-proc-coord", "strata-proc-chain-5"})
+        self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty", "strata-proc-coord", "strata-proc-chain-5", "strata-proc-nary-8"})
         self.assertEqual(self.cases["hub_v512_box"]["target"], {"combinatorial": "high-valence-hub", "scale": "asymmetric"})
 
     def test_the_knob_moves_the_feature_of_the_stratum(self):
@@ -89,6 +89,22 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(sum(o["op"].startswith("boolean-") for o in ops), 5)         # the depth is the number of booleans
         self.assertEqual(sorted({o["op"] for o in ops}), ["boolean-difference", "boolean-union", "load-mesh"])
 
+    def test_the_nary_point_unites_eight_operands_into_the_analytic_cube(self):
+        r = self.run_case("nary_k8", ["ours"])["ours"]
+        self.assertEqual(r["final_status"], "ok")
+        self.assertLess(r["expected_error"], 1e-9)
+        ops = json.load(open(os.path.join(self.cases["nary_k8"]["sequence"], "request.json")))["runs"][0]["operations"]
+        self.assertEqual(sum(o["op"] == "load-mesh" for o in ops), 8)
+        self.assertEqual(sum(o["op"] == "boolean-union" for o in ops), 7)
+        self.assertEqual(len(ops), 15)
+
+    def test_a_sequence_case_runs_with_the_default_method_list_of_the_workflow(self):
+        # (ours_closed has no sequence form; before, the whole case died on a ValueError and no row of a chain reached the report)
+        rows = self.run_case("chain_d5", ["ours", "ours_closed"])
+        self.assertEqual(sorted(rows), ["ours"])
+        self.assertEqual(rows["ours"]["final_status"], "ok")
+        self.assertNotIn("error", rows["ours"])
+
     def test_ours_closed_refuses_an_open_input_and_ours_computes_it(self):
         import compare
         d = self.cases["dirty_open_h3_crossed"]["case"]
@@ -122,6 +138,8 @@ class FamilyTests(unittest.TestCase):
         c["case"] = d
         self.assertFalse(F.check_case(c)[0])
         self.assertTrue(F.check_case(self.cases["chain_d5"])[0])
+        self.assertTrue(F.check_case(self.cases["nary_k8"])[0])
+        self.assertFalse(F.check_case(dict(self.cases["nary_k8"], **{"class": "strata-proc-chain-5"}))[0])      # filed as a chain
         self.assertFalse(F.check_case(dict(self.cases["chain_d5"], **{"class": "strata-proc-chain-25"}))[0])
         far = dict(self.cases["dirty_open_h3_far"], target=self.cases["dirty_open_h3_crossed"]["target"])
         self.assertFalse(F.check_case(far)[0])

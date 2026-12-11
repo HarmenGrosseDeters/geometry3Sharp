@@ -1,0 +1,102 @@
+// Browser check of the lignite mine tab (docs/design/TUNNEL_DIGGER_GAME.md, mining follow-up) on a published build:
+//  1. the scripted mining sequence (Probe case "mine") equals the native host bit for bit (pinned chain and out below, from
+//     `dotnet run --project demos/DigSpikeNative -c Release -- mine '{"Cuts":8}'`),
+//  2. real pointer clicks on the canvas cut and dump: no failure, the touched chunks stay closed and manifold, the exact volume check of every cut
+//     and the overburden mass balance stay below 1e-9 units^3, and a dump is refused while the haul is empty.
+//
+//   node demos/G3Demos/e2e/mine-game.mjs <publish>/wwwroot <three package dir> [screenshot.png]
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const [root, threeDir, shot] = process.argv.slice(2);
+const expected = { chain: '8e30cd085f0641a8', out: 'e2022ee4316ac626' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+const server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    try {
+        const file = join(root, path.endsWith('/') ? path + 'index.html' : path);
+        res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' });
+        res.end(await readFile(file));
+    } catch { res.writeHead(404); res.end(); }
+}).listen(0);
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+const problems = [];
+page.on('console', m => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+page.on('pageerror', e => problems.push('pageerror: ' + e.message));
+await page.route('https://cdn.jsdelivr.net/npm/three@0.170.0/**', async route => {
+    const rel = new URL(route.request().url()).pathname.replace('/npm/three@0.170.0/', '');
+    route.fulfill({ body: await readFile(join(threeDir, rel)), contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
+});
+await page.goto(`http://localhost:${server.address().port}/`);
+await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done', null, { timeout: 180000 });
+
+const script = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'mine', '{"Cuts":8}'));
+console.log(script);
+if (!script.includes(`chain=${expected.chain} out=${expected.out}`)) problems.push('scripted sequence differs from the native run');
+if (!/failed=0 unsound=0/.test(script)) problems.push('scripted sequence: failed or unsound cuts');
+const res = Number((script.match(/balanceResidual=(\S+)/) || [])[1]), ver = Number((script.match(/verifyResidual=(\S+)/) || [])[1]);
+if (!(Math.abs(res) < 1e-9) || !(ver < 1e-9)) problems.push(`residuals ${res} ${ver}`);
+
+await page.click('#tab-mine-game');
+await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(16, -4, 20, Math.PI / 2, -0.85); });
+async function click(fx, fy, label, expectChange = true) {
+    const p = await page.evaluate(async ([a, b]) => { const m = await import('./js/dig.js'); return { pt: m.pickInfo(a, b), s: m.screenPoint(a, b) }; }, [fx, fy]);
+    if (!p.pt) { problems.push(`no surface under the pointer (${label})`); return; }
+    const before = Number(await page.getAttribute('#dig-headline', 'data-digs'));
+    await page.mouse.click(p.s[0], p.s[1]);
+    if (!expectChange) return;
+    try { await page.waitForFunction(n => Number(document.querySelector('#dig-headline').dataset.digs) > n, before, { timeout: 120000 }); }
+    catch { problems.push(`${label} did not change the mine`); }
+}
+await page.selectOption('#mine-mode', 'dump');
+await click(0.5, 0.5, 'dump with an empty haul', false);
+try { await page.waitForFunction(() => /refused/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 30000 }); }
+catch { problems.push('a dump with an empty haul was not refused'); }
+await page.selectOption('#mine-mode', 'cut');
+await page.fill('#mine-shear', '0.5');
+await page.dispatchEvent('#mine-shear', 'change');
+for (const [fx, fy] of [[0.5, 0.55], [0.45, 0.5], [0.55, 0.6]]) await click(fx, fy, `cut at ${fx},${fy}`);
+await page.selectOption('#mine-mode', 'dump');
+await click(0.3, 0.7, 'dump');
+console.log((await page.textContent('#dig-headline')).trim());
+const status = await page.textContent('#dig-status');
+console.log(status.replace(/\s+/g, ' ').trim());
+const cuts = Number(await page.getAttribute('#dig-headline', 'data-cuts')), failed = Number(await page.getAttribute('#dig-headline', 'data-failed'));
+if (cuts < 3) problems.push(`only ${cuts} cuts`);
+if (failed !== 0) problems.push(`${failed} failures`);
+if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
+if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
+const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+await page.click('#mine-spreader');
+try { await page.waitForFunction(() => /spreader: \d+ heaps placed/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 300000 }); }
+catch { problems.push('the spreader run did not finish'); }
+const dumpsAfter = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+console.log((await page.textContent('#dig-headline')).trim());
+if (!(dumpsAfter > dumpsBefore)) problems.push(`the spreader placed no heap (${dumpsBefore} -> ${dumpsAfter})`);
+if (!/not enough hauled material|requested heaps|dump field is full/.test(await page.textContent('#dig-headline'))) problems.push('the spreader gave no stop reason');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures after the spreader');
+if (!(await page.$('#mine-bars .bar'))) problems.push('no mass balance bars');
+const st2 = (await page.textContent('#dig-status')).replace(/\s+/g, ' ');
+if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(st2)) problems.push('a residual above 1e-9 after the spreader');
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-spreader.png') });
+// section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
+await page.check('#mine-section');
+await page.waitForSelector('#mine-section-table', { timeout: 180000 });
+const rows = await page.$$eval('#mine-section-table tr', trs => trs.map(t => [...t.children].map(c => c.textContent.trim())));
+const num = t => Number(t.replace(/[^0-9]/g, ''));
+const bands = rows.slice(0, 6).map(r => num(r[1])), total = num(rows[6][1].split('(')[0]);
+console.log('section rows: ' + JSON.stringify(rows));
+if (!(total > 0) || Math.abs(bands.reduce((a, b) => a + b, 0) - total) > 6) problems.push(`strata areas ${bands} do not add up to ${total}`);
+await page.waitForTimeout(800);
+if (shot) await page.screenshot({ path: shot });
+await browser.close();
+server.close();
+if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }
+console.log('OK');

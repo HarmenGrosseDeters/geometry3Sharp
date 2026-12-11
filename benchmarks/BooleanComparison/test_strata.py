@@ -124,6 +124,8 @@ class AxisTests(unittest.TestCase):
         for depth, want in ((5, "short-chain"), (25, "deep-chain"), (100, "deep-chain")):
             r = {"class": f"strata-proc-chain-{depth}", "file": f"chain_d{depth}", "method": "ours", "input": {}}
             self.assertEqual(S.strata(r)["operation"], want, depth)
+        r = {"class": "strata-proc-nary-27", "file": "nary_k27", "method": "ours", "input": {}}
+        self.assertEqual(S.strata(r)["operation"], "n-ary")
         self.assertEqual(S.strata({"class": "strata-proc-hub", "file": "x", "method": "ours", "input": {}})["operation"], "binary")
 
 class TierAndStatisticsTests(unittest.TestCase):

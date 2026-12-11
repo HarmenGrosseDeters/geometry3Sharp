@@ -9,7 +9,7 @@ using g3;
 // strata the real pools lack, each with a scaling knob. Every point is deterministic (the knob alone fixes the mesh) and carries its target
 // strata; the pair features must put it there (test_strata_families.py), else the generator has failed.
 //
-//   synth-strata <root> [--smallest] [--families cluster,hub,dirty,coord,chain]   one case directory per point (A.off, B.off, info.json with the
+//   synth-strata <root> [--smallest] [--families cluster,hub,dirty,coord,chain,nary]   one case directory per point (A.off, B.off, info.json with the
 //                                                                     target strata and, where known, the analytic volumes) and
 //                                                                     <root>/cases.jsonl, the compare.py manifest
 static class StrataFamilies
@@ -280,6 +280,49 @@ static class StrataFamilies
             ["target"] = new Dictionary<string, string> { ["operation"] = depth >= 20 ? "deep-chain" : "short-chain" } });
     }
 
+    // ---------------------------------------------------------------- nary: the union of many operands
+
+    // m x m x m unit cubes, 0.9 apart (every face plane is shared by a layer of cubes: exactly coplanar, and neighbours overlap by 0.1), as
+    // m^3 operands united one after the other (m^3 - 1 booleans, an Open Boolean Benchmark request: the other tools can only chain, ours
+    // too through this protocol); the union is the cube of side 0.9 (m - 1) + 1
+    static string Nary(string root, int m)
+    {
+        int k = m * m * m;
+        string name = $"nary_k{k}", dir = Path.GetFullPath(Path.Combine(root, name));
+        Directory.CreateDirectory(dir);
+        var ops = new List<Dictionary<string, object>>();
+        var loads = new List<int>();
+        for (int i = 0; i < m; ++i) for (int j = 0; j < m; ++j) for (int l = 0; l < m; ++l) {
+            string file = $"cube_{i}_{j}_{l}.off";
+            Program.WriteOFF(Box(0.9 * i, 0.9 * j, 0.9 * l, 0.9 * i + 1, 0.9 * j + 1, 0.9 * l + 1), Path.Combine(dir, file));
+            ops.Add(new Dictionary<string, object> { ["op"] = "load-mesh", ["path"] = file, ["name"] = file });
+            loads.Add(ops.Count - 1);
+        }
+        int current = loads[0];
+        foreach (int c in loads.Skip(1)) {
+            ops.Add(new Dictionary<string, object> { ["op"] = "boolean-union", ["args"] = new[] { current, c } });
+            current = ops.Count - 1;
+        }
+        ops[current]["name"] = "result";
+        double side = 0.9 * (m - 1) + 1, volume = side * side * side;
+        var request = new Dictionary<string, object> {
+            ["kind"] = "boolean-benchmark", ["version"] = 1, ["id"] = name, ["system_snapshot"] = new Dictionary<string, object>(),
+            ["runs"] = new[] { new Dictionary<string, object> {
+                ["case_id"] = name, ["out_format"] = "obj",
+                ["bounding_box"] = new Dictionary<string, object> { ["min"] = new[] { 0.0, 0, 0 }, ["max"] = new[] { side, side, side } },
+                ["operations"] = ops } } };
+        File.WriteAllText(Path.Combine(dir, "request.json"), JsonSerializer.Serialize(request));
+        var info = new Dictionary<string, object> {
+            ["file"] = name, ["tris"] = 12 * k, ["closed"] = true, ["wclosed"] = true, ["selfint"] = 0,
+            ["vA"] = volume, ["vB"] = 0.0, ["booleans"] = k - 1, ["family"] = "nary", ["knob"] = new Dictionary<string, object> { ["operands"] = k },
+            ["ops"] = new[] { "final" }, ["expected"] = new Dictionary<string, double> { ["final"] = volume } };
+        File.WriteAllText(Path.Combine(dir, "info.json"), JsonSerializer.Serialize(info));
+        // (n-ary from 8 operands, strata.py: the class carries the operand count)
+        return JsonSerializer.Serialize(new Dictionary<string, object> {
+            ["class"] = "strata-proc-nary-" + k, ["name"] = name, ["sequence"] = dir,
+            ["target"] = new Dictionary<string, string> { ["operation"] = "n-ary" } });
+    }
+
     // ---------------------------------------------------------------- the points
 
     internal static IEnumerable<Point> Points(bool smallest, ISet<string> families)
@@ -316,13 +359,14 @@ static class StrataFamilies
     }
 
     internal static readonly int[] ChainDepths = { 5, 25, 100 };
+    internal static readonly int[] NaryGrids = { 2, 3, 4, 5 };      // 8, 27, 64, 125 operands
 
     public static int Write(string[] args)
     {
         string root = Path.GetFullPath(args[0]);
         bool smallest = args.Contains("--smallest");
         int fi = Array.IndexOf(args, "--families");
-        var families = new HashSet<string>(fi >= 0 ? args[fi + 1].Split(',') : new[] { "cluster", "hub", "dirty", "coord", "chain" });
+        var families = new HashSet<string>(fi >= 0 ? args[fi + 1].Split(',') : new[] { "cluster", "hub", "dirty", "coord", "chain", "nary" });
         Directory.CreateDirectory(root);
         var lines = new List<string>();
         foreach (Point p in Points(smallest, families).Concat(families.Contains("coord") ? CoordPoints(smallest) : Enumerable.Empty<Point>())) {
@@ -336,6 +380,9 @@ static class StrataFamilies
         if (families.Contains("chain"))
             foreach (int d in smallest ? new[] { 5 } : ChainDepths)
                 lines.Add(Chain(root, d));
+        if (families.Contains("nary"))
+            foreach (int m in smallest ? new[] { 2 } : NaryGrids)
+                lines.Add(Nary(root, m));
         File.WriteAllLines(Path.Combine(root, "cases.jsonl"), lines);
         return 0;
     }

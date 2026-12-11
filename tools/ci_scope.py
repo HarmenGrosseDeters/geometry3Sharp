@@ -68,6 +68,8 @@ SHARED = (
     "benchmarks/BooleanComparison/Pinches.cs",                 # BooleanComparisonPinchesTests
     "benchmarks/BooleanComparison/InsideOutDiagnostics.cs",    # BooleanComparisonInsideOutDiagnosticsTests
     "demos/G3Demos/Demos/DigChunks.cs",                         # DigChunksTests (the chunked dig engine of the tunnel digger demo)
+    "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
+    "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
     "demos/G3Demos/Demos/ComplexShapes.cs",
     "demos/G3Demos/Demos/CorridorDemo.cs",                      # CorridorDemoTests (the road corridor demo)

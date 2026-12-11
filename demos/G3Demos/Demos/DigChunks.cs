@@ -49,13 +49,13 @@ namespace G3Demos.Demos
 
         public int TriangleCount { get { int n = 0; foreach (DMesh3 c in Chunks) n += c.TriangleCount; return n; } }
 
-        /// <summary> The chunks whose open bounds overlap those of the cutter (a cutter that only touches a chunk changes nothing) </summary>
+        /// <summary> The chunks whose closed bounds meet those of the cutter. A cutter that only touches a chunk's face (a flush box) is included: the exact Boolean imprints the cutter's footprint into that face, so the face's triangles conform to the opening in the neighbour and <see cref="VisibleTriangles"/> can tell the shared interface from the wall </summary>
         public List<int> Overlapping(AxisAlignedBox3d cb)
         {
             var list = new List<int>();
-            int i0 = Math.Max(0, (int)Math.Floor(cb.Min.x / Cx)), i1 = Math.Min(Nx - 1, (int)Math.Ceiling(cb.Max.x / Cx) - 1);
-            int j0 = Math.Max(0, (int)Math.Floor(cb.Min.y / Cy)), j1 = Math.Min(Ny - 1, (int)Math.Ceiling(cb.Max.y / Cy) - 1);
-            int k0 = Math.Max(0, (int)Math.Floor(cb.Min.z / Cz)), k1 = Math.Min(Nz - 1, (int)Math.Ceiling(cb.Max.z / Cz) - 1);
+            int i0 = Math.Max(0, (int)Math.Ceiling(cb.Min.x / Cx) - 1), i1 = Math.Min(Nx - 1, (int)Math.Floor(cb.Max.x / Cx));
+            int j0 = Math.Max(0, (int)Math.Ceiling(cb.Min.y / Cy) - 1), j1 = Math.Min(Ny - 1, (int)Math.Floor(cb.Max.y / Cy));
+            int k0 = Math.Max(0, (int)Math.Ceiling(cb.Min.z / Cz) - 1), k1 = Math.Min(Nz - 1, (int)Math.Floor(cb.Max.z / Cz));
             for (int k = k0; k <= k1; ++k)
                 for (int j = j0; j <= j1; ++j)
                     for (int i = i0; i <= i1; ++i)
@@ -76,6 +76,71 @@ namespace G3Demos.Demos
                 else failures.Add($"chunk {idx}: {eb.Status} {eb.Error}");
             }
             return touched;
+        }
+
+        /// <summary>
+        /// The triangles of a chunk to draw: those not hidden between two chunks. A triangle in an inner grid plane is hidden when its centroid lies in a triangle
+        /// of the neighbouring chunk's face in the same plane (both are the solid-solid interface). A face the neighbour no longer has (a cutter flush with the plane
+        /// opened the neighbour) stays visible: it is the wall of the cavity.
+        /// </summary>
+        public List<int> VisibleTriangles(int idx) => VisibleTriangles(idx, Chunks[idx]);
+
+        /// <summary> the same for a mesh derived from chunk <paramref name="idx"/> (for example the part of it behind a section plane); the neighbours are the world's chunks </summary>
+        public List<int> VisibleTriangles(int idx, DMesh3 m)
+        {
+            int[] cell = { idx % Nx, idx / Nx % Ny, idx / (Nx * Ny) };
+            int[] n = { Nx, Ny, Nz };
+            double[] c = { Cx, Cy, Cz };
+            var visible = new List<int>();
+            var neighbourFaces = new Dictionary<(int axis, int q), List<(Vector3d a, Vector3d b, Vector3d c)>>();
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), cc = m.GetVertex(t.c);
+                int axis = SeamAxis(a, b, cc, c, n, out int q);
+                if (axis < 0) { visible.Add(tid); continue; }
+                int nbCell = q == cell[axis] + 1 ? cell[axis] + 1 : q == cell[axis] ? cell[axis] - 1 : -1;
+                if (nbCell < 0 || nbCell >= n[axis]) { visible.Add(tid); continue; }   // a face of the neighbour's plane that is not a shared plane of this chunk
+                if (!neighbourFaces.TryGetValue((axis, q), out var faces)) {
+                    int[] nc = (int[])cell.Clone(); nc[axis] = nbCell;
+                    DMesh3 nm = Chunks[Index(nc[0], nc[1], nc[2])];
+                    faces = new List<(Vector3d, Vector3d, Vector3d)>();
+                    foreach (int ntid in nm.TriangleIndices()) {
+                        Index3i nt = nm.GetTriangle(ntid);
+                        Vector3d na = nm.GetVertex(nt.a), nb = nm.GetVertex(nt.b), nc2 = nm.GetVertex(nt.c);
+                        if (SeamAxis(na, nb, nc2, c, n, out int nq) == axis && nq == q) faces.Add((na, nb, nc2));
+                    }
+                    neighbourFaces[(axis, q)] = faces;
+                }
+                Vector3d cen = (a + b + cc) / 3;
+                bool covered = false;
+                foreach (var f in faces)
+                    if (InTriangle2D(cen, f.a, f.b, f.c, axis)) { covered = true; break; }
+                if (!covered) visible.Add(tid);
+            }
+            return visible;
+        }
+
+        static int SeamAxis(Vector3d a, Vector3d b, Vector3d c, double[] step, int[] count, out int q)
+        {
+            q = 0;
+            for (int axis = 0; axis < 3; ++axis) {
+                double va = a[axis];
+                if (b[axis] != va || c[axis] != va) continue;
+                double r = va / step[axis];
+                if (r == Math.Floor(r) && r > 0 && r < count[axis]) { q = (int)r; return axis; }
+            }
+            return -1;
+        }
+
+        static bool InTriangle2D(Vector3d p, Vector3d a, Vector3d b, Vector3d c, int dropAxis)
+        {
+            int i = dropAxis == 0 ? 1 : 0, j = dropAxis == 2 ? 1 : 2;
+            double px = p[i], py = p[j];
+            double d1 = (px - b[i]) * (a[j] - b[j]) - (a[i] - b[i]) * (py - b[j]);
+            double d2 = (px - c[i]) * (b[j] - c[j]) - (b[i] - c[i]) * (py - c[j]);
+            double d3 = (px - a[i]) * (c[j] - a[j]) - (c[i] - a[i]) * (py - a[j]);
+            bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            return !(neg && pos);
         }
 
         /// <summary> triangles that lie in a grid plane inside the world (visible faces of the neighbouring chunk's cut that need hiding); the outer faces are not counted </summary>

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const [root, threeDir] = process.argv.slice(2);
-const expected = { chain: 'be1a10ce693c40c8', out: 'b48bcedd623ef6ad' };
+const expected = { chain: 'dec87480e5fa663d', out: '6efc1b2a4628b203' };
 const here = dirname(fileURLToPath(import.meta.url));
 const line = execFileSync('node', [join(here, 'dig-spike.mjs'), root, threeDir, 'chunks:{"Chunk":4}'], { encoding: 'utf8' }).trim().split('\n').pop();
 console.log(line.replace(/ \| ms\/dig=.*/, ''));
