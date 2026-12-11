@@ -725,7 +725,7 @@ namespace gs
                     if (inc.Count != 2 || !(e0.u == inc[1].v && e0.v == inc[1].u)) { mixedVert[e0.u] = true; mixedVert[e0.v] = true; continue; }
                     var e1 = inc[1];
                     if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) continue;
-                    int orient = ExactPredicates.Orient3d(workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
+                    int orient = manifold_edge_orient(workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp], faceNormal[e0.tri], faceNormal[e1.tri]);
                     // (an exactly coplanar edge between two planes, a razor fold, marks nothing: it is neither convex nor reflex, and the patches it joins are shifted only through their other vertices)
                     if (orient < 0) { hasConvex[e0.u] = true; hasConvex[e0.v] = true; }
                     else if (orient > 0) { hasReflex[e0.u] = true; hasReflex[e0.v] = true; }
