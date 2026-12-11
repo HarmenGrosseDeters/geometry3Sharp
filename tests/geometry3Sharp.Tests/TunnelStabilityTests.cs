@@ -120,6 +120,40 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RoofFlushWithAChunkPlane_IsFlagged()
+        {
+            // the roof of a cavity whose top lies exactly in the chunk plane z = 4 is the untouched bottom face of the chunk above: two big triangles whose centroids lie in the
+            // lower chunk's face around the hole (the centroid rule of ChunkedWorld.VisibleTriangles hides them)
+            var g = new GameWorld(8, 8, 8, 4);
+            Cavity(g, 2, 5, 2, 5, 2, 4);
+            List<Overhang> roofs = Stability.Find(g.World, 4.5);
+            Assert.Single(roofs);
+            Assert.Equal(4.0, roofs[0].MinThickness, 12);
+            Assert.Empty(Stability.Find(g.World, 4.0));
+            double before = g.World.Chunks.Sum(Shapes.Volume);
+            CollapseOutcome c = Stability.Collapse(g, roofs[0]);
+            Assert.True(c.Ok, c.Status);
+            Assert.Equal(9 * 4, c.Volume, 9);                                // 3 x 3 over the footprint, 4 high
+            Assert.Equal(before - 36, g.World.Chunks.Sum(Shapes.Volume), 9);
+        }
+
+        [Fact]
+        public void FaceOffThePlaneByMoreThanTheTolerance_IsRealSurface()
+        {
+            var w = new ChunkedWorld(8, 8, 8, 4);
+            DMesh3 upper = w.Chunks[w.Index(0, 0, 1)];
+            int tid = upper.TriangleIndices().First(t => { Index3i i = upper.GetTriangle(t); return upper.GetVertex(i.a).z == 4 && upper.GetVertex(i.b).z == 4 && upper.GetVertex(i.c).z == 4; });
+            Assert.Equal(MeshResult.Ok, upper.PokeTriangle(tid, new Vector3d(1.0 / 3, 1.0 / 3, 1.0 / 3), out DMesh3.PokeTriangleInfo info));
+            Vector3d p = upper.GetVertex(info.new_vid);
+            double tol = Stability.PlaneTolerance(w);
+            Assert.InRange(tol, 4e-7, 2e-6);                                 // above the offsets seen (3.8e-7), far below 1e-5
+            upper.SetVertex(info.new_vid, new Vector3d(p.x, p.y, 4 + 1e-4));  // a real, if small, step in the chunk's bottom face
+            Assert.NotEmpty(Stability.Find(w, 5.0));
+            upper.SetVertex(info.new_vid, new Vector3d(p.x, p.y, 4 + tol / 2));
+            Assert.Empty(Stability.Find(w, 5.0));
+        }
+
+        [Fact]
         public void Find_IsRepeatable_AndScalesWithPowersOfTwo()
         {
             GameWorld g = World();

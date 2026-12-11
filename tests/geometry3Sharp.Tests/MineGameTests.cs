@@ -441,6 +441,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8.0, Need(r20.status) / Need(r10.status), 2);           // the same heap, reported in m3 of the larger unit
         }
 
+        // a pit of one bench with a 16 by 16 floor at height z0 and walls leaning out by 0.5 per unit of height: the void below level h is the integral of (16 + (z - z0))^2
+        static MineWorld OneBenchPit(double floorZ) =>
+            MineWorld.CreatePlannedPit(new BenchPlan { Benches = 1, FloorTop = floorZ, Outline = new List<Vector2d> { new Vector2d(8, 8), new Vector2d(24, 8), new Vector2d(24, 24), new Vector2d(8, 24) } }, out _);
+        static double PitVoid(double floorZ, double h) { double u = Math.Max(0, h - floorZ); return (Math.Pow(16 + u, 3) - 16 * 16 * 16) / 3; }
+
+        [Theory]
+        [InlineData(4.0, 3.0)]        // below the floor: no water
+        [InlineData(4.0, 4.0)]
+        [InlineData(4.0, 5.5)]
+        [InlineData(4.0, 6.0)]        // exactly on a chunk plane of the overburden
+        [InlineData(4.0, 6.0625)]
+        [InlineData(4.0, 7.25)]
+        [InlineData(4.0, 10.0)]       // up to the rim of the world
+        [InlineData(1.0, 1.5)]        // a floor in the coal seam: both layers hold water
+        [InlineData(1.0, 2.0)]        // the layer boundary
+        [InlineData(1.0, 3.25)]
+        [InlineData(1.0, 10.0)]
+        public void Lake_HoldsTheExactVoidBelowTheLevel_AndItsSurfaceIsTheSectionOfThePit(double floorZ, double h)
+        {
+            MineWorld w = OneBenchPit(floorZ);
+            Assert.NotNull(w);
+            MineWorld.LakeResult r = w.Lake(h);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(PitVoid(floorZ, h), r.Volume, 8);
+            double side = 16 + Math.Max(0, h - floorZ);
+            Assert.Equal(h > floorZ ? side * side : 0.0, r.SurfaceArea, 8);
+            if (h > floorZ) {
+                Assert.NotNull(r.Surface);
+                double area = 0;
+                for (int t = 0; t < r.Surface.indices.Length; t += 3) {
+                    var p = new Vector3d[3];
+                    for (int c = 0; c < 3; ++c) { int v = r.Surface.indices[t + c]; p[c] = new Vector3d(r.Surface.positions[3 * v], r.Surface.positions[3 * v + 1], r.Surface.positions[3 * v + 2]); Assert.Equal((float)h, (float)p[c].z); }
+                    area += (p[1] - p[0]).Cross(p[2] - p[0]).z / 2;
+                }
+                Assert.Equal(side * side, area, 3);                              // float positions: the sum of the drawn triangles
+            } else Assert.Null(r.Surface);
+        }
+
+        [Fact]
+        public void Lake_OfAnUntouchedWorld_IsEmpty_AndTheLevelForAVolumeIsMonotone()
+        {
+            Assert.Equal(0.0, new MineWorld().Lake(7).Volume, 12);
+            MineWorld w = OneBenchPit(4);
+            double v1 = w.Lake(5, false).Volume, v2 = w.Lake(6.5, false).Volume, v3 = w.Lake(9, false).Volume;
+            Assert.True(v1 < v2 && v2 < v3);
+            double target = PitVoid(4, 5.5), res = 1.0 / 256;
+            double level = w.LevelForVolume(target, res);
+            Assert.InRange(level, 5.5 - res, 5.5 + res);
+            Assert.True(w.Lake(level, false).Volume >= target);
+            Assert.True(w.Lake(level - res, false).Volume < target);
+            Assert.Equal(w.TopZ, w.LevelForVolume(1e9));                          // more water than the pit holds: to the rim
+        }
+
+        [Fact]
+        public void Lake_AfterACut_HoldsTheCutsVoidAndTheMassBalanceStillCloses()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 6), new Vector3d(1, 0, 0), new CutParams(), false);
+            double removedBelow = w.Lake(10, false).Volume;                        // the void below the top = everything the cut removed
+            Assert.Equal(w.OverburdenRemoved + w.CoalRemoved, removedBelow, 8);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
         [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {
