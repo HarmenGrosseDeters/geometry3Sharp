@@ -337,7 +337,7 @@ namespace g3 {
         {
             int reverted = 0;
             ensure_deviation_reference();
-            var dirty = new SortedSet<int>();
+            var dirty = new IdBitSet(mesh.MaxTriangleID);
             foreach (int vid in mesh.VertexIndices())
                 if (vModifiedV[vid])
                     foreach (int tid in mesh.VtxTrianglesItr(vid))
@@ -345,8 +345,7 @@ namespace g3 {
             Vector3d pos(int v) { return vModifiedV[v] ? vBufferV[v] : mesh.GetVertex(v); }
             bool first = true;
             while (dirty.Count > 0) {
-                int[] tris = new int[dirty.Count];
-                dirty.CopyTo(tris);
+                int[] tris = dirty.ToArray();
                 bool[] fails = new bool[tris.Length];
                 Action<int> test = (k) => {
                     Index3i t = mesh.GetTriangle(tris[k]);
@@ -359,7 +358,7 @@ namespace g3 {
                 else
                     for (int k = 0; k < tris.Length; ++k) test(k);
                 first = false;
-                var revert = new SortedSet<int>();
+                var revert = new IdBitSet(mesh.MaxVertexID);
                 for (int k = 0; k < tris.Length; ++k) {
                     if (!fails[k]) continue;
                     Index3i t = mesh.GetTriangle(tris[k]);
@@ -1844,11 +1843,11 @@ namespace g3 {
             if (oldPos.Count == 0)
                 return;
             triangleGrid = null;
-            var dirty = new SortedSet<int>();
+            var dirty = new IdBitSet(mesh.MaxTriangleID);
             foreach (int vid in oldPos.Keys)
                 foreach (int tid in mesh.VtxTrianglesItr(vid))
                     dirty.Add(tid);
-            var revert = new SortedSet<int>();
+            var revert = new IdBitSet(mesh.MaxVertexID);
             bool is_moved(int vid) { return vModifiedV[vid]; }
             void revert_moved_of(int tid) {
                 Index3i t = mesh.GetTriangle(tid);
@@ -1949,11 +1948,10 @@ namespace g3 {
 
         // the first round of apply_moves_without_intersections: the moved vertices of both triangles of every
         // intersecting pair of a triangle in dirty with any other one, where one of the two has a moved vertex
-        void first_round_reverts(SortedSet<int> dirty, SortedSet<int> revert, bool bParallel)
+        void first_round_reverts(IdBitSet dirty, IdBitSet revert, bool bParallel)
         {
             var tree = new DMeshAABBTree3(mesh, true);
-            int[] tris = new int[dirty.Count];
-            dirty.CopyTo(tris);
+            int[] tris = dirty.ToArray();
             bool[] isDirty = new bool[mesh.MaxTriangleID];
             foreach (int tid in tris)
                 isDirty[tid] = true;
