@@ -53,6 +53,22 @@ static class Program
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         row["tris_in"] = mesh.TriangleCount;
         row["diag"] = diag;
+        // the closed parts of the input by the sign of their volume, and the open ones (the nesting classes of the summary, #2609)
+        {
+            var pc = new MeshConnectedComponents(mesh); pc.FindConnectedT();
+            int pos = 0, neg = 0, open = 0;
+            foreach (var comp in pc.Components) {
+                bool isOpen = false;
+                foreach (int tid in comp.Indices) {
+                    Index3i te = mesh.GetTriEdges(tid);
+                    if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c)) { isOpen = true; break; }
+                }
+                if (isOpen) ++open;
+                else if (MeshMeasurements.VolumeArea(mesh, comp.Indices, mesh.GetVertex).x < 0) ++neg;
+                else ++pos;
+            }
+            row["closed_pos_parts_in"] = pos; row["closed_neg_parts_in"] = neg; row["open_parts_in"] = open;
+        }
         bool probe = args.Length > 3 && args[3] == "probe";
         if (probe) {
             // the orientation steps of the repair stage on the input, step by step (signed volumes of the components, no geometry): what makes a closed

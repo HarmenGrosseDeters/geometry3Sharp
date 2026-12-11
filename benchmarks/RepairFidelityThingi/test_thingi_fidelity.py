@@ -80,6 +80,33 @@ class External(unittest.TestCase):
         self.assertIn("winding number 1 - IoU: ours closer 1, meshfix closer 0, equal 0", s)
         self.assertIn("volume IoU (higher is closer): ours closer 1", s)
 
+class Nesting(unittest.TestCase):
+    def test_classes(self):
+        c = t.nest_class
+        self.assertEqual(c({"verdict": "failed", "reason": "nesting ambiguous: inner shells taken as cavities"}), "refused")
+        base = {"verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 2, "inside_out_parts_out": 1}
+        self.assertEqual(c(base), "inward_cavity")
+        self.assertEqual(c(dict(base, closed_pos_parts_in=1)), "mixed_cavity")
+        self.assertIsNone(c(dict(base, inside_out_parts_out=0)))
+        self.assertEqual(c(dict(base, inside_out_parts_out=0, flipped_by_nesting=1)), "outward_union")
+        self.assertIsNone(c({"verdict": "failed", "reason": "scale disparity"}))
+        self.assertIsNone(c({"verdict": "clean"}))     # (rows of an older run have no part counts)
+
+    def test_summary_counts_them(self):
+        rows = [{"case": "1-on", "id": "1", "verdict": "failed", "reason": "nesting ambiguous: x", "tris_in": 5},
+                {"case": "2-on", "id": "2", "verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 3, "inside_out_parts_out": 2, "tris_in": 5, "fm_ok": True},
+                {"case": "3-on", "id": "3", "verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 2, "inside_out_parts_out": 1, "tris_in": 5, "fm_ok": True}]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                for r in rows: f.write(json.dumps(r) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("silently read as a cavity (#2609) | 2 | 2, 3 |", s)
+        self.assertIn("refused (\"nesting ambiguous\") | 1 | 1 |", s)
+
 class Winding(unittest.TestCase):
     def test_derived_shares(self):
         m = [0] * 16

@@ -161,6 +161,44 @@ def wn_derived(r):
         return None
     return {"wn_lost": 1 - both / a, "wn_added": (1 - both / b) if b else 0.0, "wn_1miou": 1 - both / (a + b - both)}
 
+NEST_CLASSES = (
+    ("refused", "outward nested shells, refused (\"nesting ambiguous\")"),
+    ("inward_cavity", "inward shells nested in inward shells, silently read as a cavity (#2609)"),
+    ("mixed_cavity", "closed parts of both signs, a negative part kept in the result (a cavity, or an inward part inside)"),
+    ("outward_union", "outward nested shells flipped by the nesting reading but not refused (the result is not the cavity reading)"),
+)
+
+def nest_class(r):
+    """the nesting case of a row (#2609), from the input's closed parts by sign, the result's inside-out parts and the repair's account: None where none applies"""
+    if r.get("verdict") == "failed" and "nesting ambiguous" in (r.get("reason") or ""):
+        return "refused"
+    if r.get("verdict") not in ("clean", "not clean"):
+        return None
+    pos, neg, out_neg = r.get("closed_pos_parts_in"), r.get("closed_neg_parts_in"), r.get("inside_out_parts_out")
+    if pos is None or neg is None or out_neg is None:
+        return None
+    if pos == 0 and neg >= 2 and out_neg >= 1:
+        return "inward_cavity"
+    if pos >= 1 and neg >= 1 and out_neg >= 1:
+        return "mixed_cavity"
+    if (r.get("flipped_by_nesting") or 0) > 0:
+        return "outward_union"
+    return None
+
+def print_nesting(rs):
+    """counts and ids of the nesting cases (the owner decision of #2609 needs the numbers)"""
+    by = {k: [] for k, _ in NEST_CLASSES}
+    for r in rs:
+        k = nest_class(r)
+        if k:
+            by[k].append(r)
+    print("\n### Nested shells (#2609): how many models fall into each case\n")
+    print("| case | models | ids (first 25) |")
+    print("|---|---|---|")
+    for k, name in NEST_CLASSES:
+        ids = sorted((r["id"] for r in by[k]), key=int)
+        print(f"| {name} | {len(ids)} | {', '.join(ids[:25])}{' ...' if len(ids) > 25 else ''} |")
+
 def pct(a, q):
     a = sorted(a)
     return a[min(len(a) - 1, int(q * len(a)))] if a else float("nan")
@@ -267,6 +305,7 @@ def summary_repair(rs):
             a = [f(v) if f else v for r in closed for v in [num(r, key)] if v is not None]
             print(f"| {name} | {len(a)} | {pct(a, .5):.2e} | {pct(a, .95):.2e} | {pct(a, .99):.2e} | {max(a, default=float('nan')):.2e} | "
                   + " | ".join(f"{sum(1 for x in a if x > t)} ({100 * sum(1 for x in a if x > t) / max(1, len(a)):.1f} %)" for t in th) + " |")
+    print_nesting(rs)
     bad = [r for r in rs if r["verdict"] not in ("clean",)]
     if bad:
         print("\n### Cases without a measured clean result (id, triangles, verdict, path, reason)\n")
