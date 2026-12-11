@@ -835,117 +835,125 @@ namespace gs
             var vertPosHasReflex = doPos ? new bool[nv] : null;
             var vertNegHasReflex = doNeg ? new bool[nv] : null;
 
-            // 2a. Manifold convex edge wedges (clipped against endpoint umbrella faces if an asymmetric corner would protrude).
-            foreach (long key in edgeKeys) {
-                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
-                var inc = edgeInc[key];
-                if (inc.Count != 2)
-                    continue;
-                var e0 = inc[0];
-                var e1 = inc[1];
-                if (!(e0.u == e1.v && e0.v == e1.u))
-                    continue;
-                if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) {
-                    int flatOrient = ExactPredicates.Orient3d(
-                        workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
-                    if (flatOrient > 0 && doPos) {
-                        vertPosHasReflex[e0.u] = true;
-                        vertPosHasReflex[e0.v] = true;
-                    } else if (flatOrient < 0 && doNeg) {
-                        vertNegHasReflex[e0.u] = true;
-                        vertNegHasReflex[e0.v] = true;
-                    }
-                    continue;
-                }
-
-                if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
-                    continue;
-
-                Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
-                int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
-
-                if (orient == 0) {
-                    // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
-                    if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
-                        if (doPos && doNeg) {
+            // The wedges are planned in a first pass (nothing is emitted: the clip planes of each wedge are collected) and emitted in the second: a clip plane that splits the end cap
+            // of a wedge at a vertex also clips the wedges that share that cap (#2579, see WedgeClipBook)
+            var wedgeBook = new WedgeClipBook();
+            for (int wedgePass = 0; wedgePass < 2; ++wedgePass) {
+                wedgeBook.Collecting = wedgePass == 0;
+                // 2a. Manifold convex edge wedges (clipped against endpoint umbrella faces if an asymmetric corner would protrude).
+                foreach (long key in edgeKeys) {
+                    if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                    var inc = edgeInc[key];
+                    if (inc.Count != 2)
+                        continue;
+                    var e0 = inc[0];
+                    var e1 = inc[1];
+                    if (!(e0.u == e1.v && e0.v == e1.u))
+                        continue;
+                    if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) {
+                        int flatOrient = ExactPredicates.Orient3d(
+                            workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
+                        if (flatOrient > 0 && doPos) {
+                            vertPosHasReflex[e0.u] = true;
+                            vertPosHasReflex[e0.v] = true;
+                        } else if (flatOrient < 0 && doNeg) {
                             vertNegHasReflex[e0.u] = true;
                             vertNegHasReflex[e0.v] = true;
                         }
+                        continue;
+                    }
+
+                    if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
+                        continue;
+
+                    Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
+                    int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
+
+                    if (orient == 0) {
+                        // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
+                        if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
+                            if (doPos && doNeg) {
+                                vertNegHasReflex[e0.u] = true;
+                                vertNegHasReflex[e0.v] = true;
+                            }
+                            if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
+                                dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                                out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                                polyCount++;
+                                record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null, profPos, clippedPos);
+                            } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                                dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                                out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                                polyCount++;
+                                record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null, profNeg, clippedNeg);
+                            }
+                        } else {
+                            if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
+                            if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
+                        }
+                        continue;
+                    }
+
+                    if (orient < 0) {
+                        if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron, patchId)) {
+                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
                             polyCount++;
-                            record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null, profPos, clippedPos);
-                        } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron, patchId)) {
-                            polyCount++;
-                            record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null, profNeg, clippedNeg);
+                            record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
                         }
                     } else {
                         if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
-                        if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
-                    }
-                    continue;
-                }
-
-                if (orient < 0) {
-                    if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
-                    if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId)) {
-                        polyCount++;
-                        record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
-                    }
-                } else {
-                    if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
-                    if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId)) {
-                        polyCount++;
-                        record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
+                        if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                            out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                            polyCount++;
+                            record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
+                        }
                     }
                 }
-            }
 
-            // 2b. Non-manifold edge sectors: > pi interior on -n (Inward), > pi exterior on +n (DoubleSided), and in Outward mode the material sectors < pi, each the
-            // convex edge of its own solid (#1956: the union of the offsets of the solids; no wedge across a gap between two solids).
-            for (int si = 0; si < nonManifoldSectors.Count; ++si) {
-                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
-                var s = nonManifoldSectors[si];
-                if (is_same_offset_plane(patchId[s.triA], faceNormal[s.triA], patchId[s.triB], faceNormal[s.triB]))
-                    continue;
-                if (s.ownConvex) {
-                    // Outward: the offset of the input is the union of the offsets of its solids (also where solids touch along an edge): each
-                    // material sector of less than pi has the miter wedge of its own two faces, as a manifold convex edge
-                    if (Mode == OffsetModes.Outward && doPos
-                        && emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
+                // 2b. Non-manifold edge sectors: > pi interior on -n (Inward), > pi exterior on +n (DoubleSided), and in Outward mode the material sectors < pi, each the
+                // convex edge of its own solid (#1956: the union of the offsets of the solids; no wedge across a gap between two solids).
+                for (int si = 0; si < nonManifoldSectors.Count; ++si) {
+                    if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                    var s = nonManifoldSectors[si];
+                    if (is_same_offset_plane(patchId[s.triA], faceNormal[s.triA], patchId[s.triB], faceNormal[s.triB]))
+                        continue;
+                    if (s.ownConvex) {
+                        // Outward: the offset of the input is the union of the offsets of its solids (also where solids touch along an edge): each
+                        // material sector of less than pi has the miter wedge of its own two faces, as a manifold convex edge
+                        if (Mode == OffsetModes.Outward && doPos
+                            && emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
+                                faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
+                                vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                            polyCount++;
+                            record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, ownBevel, partnerNormal: null);
+                        }
+                        continue;
+                    }
+                    // (Outward: no wedge across the gap between two solids, that is the offset of the solids merged, not their union)
+                    if (s.isExterior && doPos && Mode != OffsetModes.Outward) {
+                        if (emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
                             faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                            vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel, ref nonPositivePolyhedron, patchId)) {
-                        polyCount++;
-                        record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, ownBevel, partnerNormal: null);
-                    }
-                    continue;
-                }
-                // (Outward: no wedge across the gap between two solids, that is the offset of the solids merged, not their union)
-                if (s.isExterior && doPos && Mode != OffsetModes.Outward) {
-                    if (emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
-                        faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId)) {
-                        polyCount++;
-                        // Record partner face normals so neither touching shell's corner overshoots the cross-shell wedge.
-                        record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
-                            partnerNormal: (faceNormal[s.triA], faceNormal[s.triB]));
-                    }
-                } else if (!s.isExterior && doNeg) {
-                    if (emit_edge_wedge(combined, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
-                        -faceNormal[s.triA], -faceNormal[s.triB], dWork, MiterLimit, isNegSide: true, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId)) {
-                        polyCount++;
-                        record_vertex_convex_edge(vertNegConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
-                            partnerNormal: (-faceNormal[s.triA], -faceNormal[s.triB]));
+                            vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                            polyCount++;
+                            // Record partner face normals so neither touching shell's corner overshoots the cross-shell wedge.
+                            record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
+                                partnerNormal: (faceNormal[s.triA], faceNormal[s.triB]));
+                        }
+                    } else if (!s.isExterior && doNeg) {
+                        if (emit_edge_wedge(combined, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
+                            -faceNormal[s.triA], -faceNormal[s.triB], dWork, MiterLimit, isNegSide: true, s.triA, s.triB,
+                            vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId, book: wedgeBook)) {
+                            polyCount++;
+                            record_vertex_convex_edge(vertNegConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
+                                partnerNormal: (-faceNormal[s.triA], -faceNormal[s.triB]));
+                        }
                     }
                 }
+                if (wedgePass == 0)
+                    wedgeBook.Propagate();
             }
             if (trackProv) {
                 wedgePolyCount = polyCount - prismPolyCount;
@@ -2923,18 +2931,18 @@ namespace gs
         internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
-            out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron, int[] patchId = null)
+            out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron, int[] patchId = null, WedgeClipBook book = null)
         {
             return emit_edge_wedge(dst, pa, pb, idA, idB, pc0, n1, n2, d, miterLimit, isNegSide,
                 refTriA, refTriB, vertUmbrellas, vertTriToUmb, faceNormals,
-                out bevelPlane, out _, out _, ref nonPositivePolyhedron, patchId);
+                out bevelPlane, out _, out _, ref nonPositivePolyhedron, patchId, book);
         }
 
         internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
             out (Vector3d n, double rhs)? bevelPlane, out Vector3d[] wedgeProfile, out bool wasEndpointClipped,
-            ref bool nonPositivePolyhedron, int[] patchId = null)
+            ref bool nonPositivePolyhedron, int[] patchId = null, WedgeClipBook book = null)
         {
             bevelPlane = null;
             wedgeProfile = null;
@@ -3035,17 +3043,37 @@ namespace gs
             collect_violated_endpoint_planes(idA, refTriA, refTriB, pa, pb, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, patchId, ref clipPlanes);
             collect_violated_endpoint_planes(idB, refTriA, refTriB, pb, pa, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, patchId, ref clipPlanes);
 
+            double clipEps = wedge_clip_eps(d, pa, pb);
+            List<(Vector3d n, Vector3d origin, double offset, int patch)> ownPlanes = clipPlanes;
+            if (book != null) {
+                var bookKey = (isNegSide, refTriA, refTriB);
+                if (book.Collecting) {
+                    // (first pass: the wedge is only planned, its cap polygons and clip planes are recorded)
+                    book.Add(bookKey, new WedgeClipPlan { IdA = idA, IdB = idB, Pa = pa, Pb = pb, Profile = profile.ToArray(), Eps = clipEps, Own = clipPlanes });
+                    return false;
+                }
+                clipPlanes = book.Merge(bookKey, clipPlanes);
+            }
+
             if (clipPlanes != null) {
                 wasEndpointClipped = true;
                 // Asymmetric convex corner (e.g. hip roof ridge): clip wedge polyhedron directly in work coordinates
                 // using origin-shifted plane evaluations so unclipped vertices stay bit-identical to adjacent face prisms
                 // while clipEps remains tiny relative to d even at MinRelativeDistance (1e-12).
                 var poly = ConvexPolyhedron.CreateExtrudedPrism(pa, pb, profile, idA, idB, isNegSide);
-                double clipEps = Math.Max(1e-11 * d, 1e-15 * Math.Max(max_abs(pa), max_abs(pb)));
-                for (int i = 0; i < clipPlanes.Count; ++i) {
-                    if (!poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipPlanes[i].offset, clipEps))
-                        return false;
+                bool clippedAll = true;
+                for (int i = 0; i < clipPlanes.Count && clippedAll; ++i)
+                    clippedAll = poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipPlanes[i].offset, clipEps);
+                if (!clippedAll && !ReferenceEquals(clipPlanes, ownPlanes)) {
+                    // (a plane inherited from a wedge that shares a cap must not remove this wedge: its own planes only, as before #2579)
+                    clipPlanes = ownPlanes;
+                    poly = ConvexPolyhedron.CreateExtrudedPrism(pa, pb, profile, idA, idB, isNegSide);
+                    clippedAll = true;
+                    for (int i = 0; clipPlanes != null && i < clipPlanes.Count && clippedAll; ++i)
+                        clippedAll = poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipPlanes[i].offset, clipEps);
                 }
+                if (!clippedAll)
+                    return false;
                 return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d);
             }
 
@@ -3087,6 +3115,173 @@ namespace gs
             if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
                 nonPositivePolyhedron = true;
             return true;
+        }
+
+        static double wedge_clip_eps(double d, Vector3d pa, Vector3d pb)
+        {
+            return Math.Max(1e-11 * d, 1e-15 * Math.Max(max_abs(pa), max_abs(pb)));
+        }
+
+        /// <summary> one planned wedge: its two end cap polygons (the end points plus the cross-section profile) and its clip planes </summary>
+        internal sealed class WedgeClipPlan
+        {
+            public int IdA, IdB;
+            public Vector3d Pa, Pb;
+            public Vector3d[] Profile;
+            public double Eps;
+            public List<(Vector3d n, Vector3d origin, double offset, int patch)> Own;
+            public List<(Vector3d n, Vector3d origin, double offset, int patch)> Extra;
+            public bool Shared;
+        }
+
+        /// <summary>
+        /// (#2579) Two wedges of the same two offset planes that meet at a vertex (the two halves of a straight crease with a vertex in its middle) have the same end cap there: the
+        /// same points, computed from the same cross-section, opposite in orientation, so the exact union cancels them. The points of a cap are only coplanar up to the rounding of
+        /// the input, so the cancellation needs the two caps to be the same polygon, triangulated alike. A wedge that a clip plane of its other end (a face next to that end that the
+        /// miter would protrude past) also cuts at this cap has a clipped polygon there, the other wedge the whole one: the two triangulations of the nearly coplanar points enclose a
+        /// sliver the union keeps, a hair-thin membrane with its apex at the vertex, a result vertex on the input surface. The book plans every wedge first, then lets each clip plane
+        /// that splits a cap (points strictly on both sides) clip all wedges that share that cap, until no wedge gets a plane it has not, so the caps stay the same polygons; a wedge
+        /// that exchanges planes clips them in one canonical order.
+        /// </summary>
+        internal sealed class WedgeClipBook
+        {
+            public bool Collecting;
+            public int Count => plans.Count;
+            readonly Dictionary<(bool, int, int), WedgeClipPlan> byKey = new Dictionary<(bool, int, int), WedgeClipPlan>();
+            readonly List<WedgeClipPlan> plans = new List<WedgeClipPlan>();
+
+            public void Add((bool, int, int) key, WedgeClipPlan plan)
+            {
+                if (byKey.ContainsKey(key))
+                    return;
+                byKey[key] = plan;
+                plans.Add(plan);
+            }
+
+            static bool same_plane((Vector3d n, Vector3d origin, double offset, int patch) a, (Vector3d n, Vector3d origin, double offset, int patch) b)
+            {
+                return a.n == b.n && a.origin == b.origin && a.offset == b.offset && a.patch == b.patch;
+            }
+
+            static bool has_plane(WedgeClipPlan p, (Vector3d n, Vector3d origin, double offset, int patch) q)
+            {
+                if (p.Own != null)
+                    for (int i = 0; i < p.Own.Count; ++i) if (same_plane(p.Own[i], q)) return true;
+                if (p.Extra != null)
+                    for (int i = 0; i < p.Extra.Count; ++i) if (same_plane(p.Extra[i], q)) return true;
+                return false;
+            }
+
+            static bool same_profile(Vector3d[] a, Vector3d[] b)
+            {
+                if (a.Length != b.Length) return false;
+                for (int i = 0; i < a.Length; ++i)
+                    if (a[i] != b[i]) return false;
+                return true;
+            }
+
+            // (the plane has cap points strictly on both sides: the same signed distance as ConvexPolyhedron.Clip)
+            static bool splits_cap((Vector3d n, Vector3d origin, double offset, int patch) q, Vector3d end, Vector3d[] profile, double eps)
+            {
+                bool hasOrigin = q.origin != Vector3d.Zero;
+                bool outside = false, inside = false;
+                for (int i = 0; i < profile.Length; ++i) {
+                    Vector3d x = end + profile[i];
+                    double dist = hasOrigin ? q.n.Dot(x - q.origin) - q.offset : q.n.Dot(x) - q.offset;
+                    if (dist > eps) outside = true;
+                    else if (dist < -eps) inside = true;
+                }
+                return outside && inside;
+            }
+
+            public void Propagate()
+            {
+                // the wedge ends at each vertex, in the order the wedges were planned
+                var atVertex = new Dictionary<int, List<(WedgeClipPlan p, bool atA)>>();
+                for (int i = 0; i < plans.Count; ++i) {
+                    var p = plans[i];
+                    if (!atVertex.TryGetValue(p.IdA, out var la)) atVertex[p.IdA] = la = new List<(WedgeClipPlan p, bool atA)>(2);
+                    la.Add((p, true));
+                    if (!atVertex.TryGetValue(p.IdB, out var lb)) atVertex[p.IdB] = lb = new List<(WedgeClipPlan p, bool atA)>(2);
+                    lb.Add((p, false));
+                }
+                // the groups of wedge ends with the same cap at a vertex (the same cross-section profile), each group listed from its first member
+                var groups = new List<List<(WedgeClipPlan p, bool atA)>>();
+                for (int i = 0; i < plans.Count; ++i) {
+                    for (int side = 0; side < 2; ++side) {
+                        var p = plans[i];
+                        bool atA = side == 0;
+                        var members = atVertex[atA ? p.IdA : p.IdB];
+                        if (members.Count < 2)
+                            continue;
+                        var g = new List<(WedgeClipPlan p, bool atA)>(members.Count);
+                        bool first = true;
+                        for (int j = 0; j < members.Count; ++j) {
+                            if (!same_profile(members[j].p.Profile, p.Profile))
+                                continue;
+                            if (ReferenceEquals(members[j].p, p) && members[j].atA == atA)
+                                first = g.Count == 0;
+                            g.Add(members[j]);
+                        }
+                        if (first && g.Count >= 2)
+                            groups.Add(g);
+                    }
+                }
+                bool changed = true;
+                while (changed) {
+                    changed = false;
+                    for (int gi = 0; gi < groups.Count; ++gi) {
+                        var g = groups[gi];
+                        for (int ai = 0; ai < g.Count; ++ai) {
+                            var a = g[ai];
+                            int nOwn = a.p.Own != null ? a.p.Own.Count : 0;
+                            int count = nOwn + (a.p.Extra != null ? a.p.Extra.Count : 0);
+                            for (int qi = 0; qi < count; ++qi) {
+                                var q = qi < nOwn ? a.p.Own[qi] : a.p.Extra[qi - nOwn];
+                                if (!splits_cap(q, a.atA ? a.p.Pa : a.p.Pb, a.p.Profile, a.p.Eps))
+                                    continue;
+                                for (int bi = 0; bi < g.Count; ++bi) {
+                                    var b = g[bi].p;
+                                    if (bi == ai || ReferenceEquals(b, a.p) || has_plane(b, q))
+                                        continue;
+                                    if (b.Extra == null) b.Extra = new List<(Vector3d n, Vector3d origin, double offset, int patch)>(2);
+                                    b.Extra.Add(q);
+                                    b.Shared = a.p.Shared = true;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /// <summary> the clip planes of a wedge in the second pass: its own, with those of the wedges it shares caps with, in one canonical order where planes are exchanged </summary>
+            public List<(Vector3d n, Vector3d origin, double offset, int patch)> Merge((bool, int, int) key,
+                List<(Vector3d n, Vector3d origin, double offset, int patch)> own)
+            {
+                if (!byKey.TryGetValue(key, out var p) || !p.Shared)
+                    return own;
+                var all = new List<(Vector3d n, Vector3d origin, double offset, int patch)>();
+                if (own != null) all.AddRange(own);
+                if (p.Extra != null)
+                    for (int i = 0; i < p.Extra.Count; ++i) {
+                        bool dup = false;
+                        for (int j = 0; j < all.Count && !dup; ++j) dup = same_plane(all[j], p.Extra[i]);
+                        if (!dup) all.Add(p.Extra[i]);
+                    }
+                all.Sort(compare_planes);
+                return all;
+            }
+
+            static int compare_planes((Vector3d n, Vector3d origin, double offset, int patch) a, (Vector3d n, Vector3d origin, double offset, int patch) b)
+            {
+                int c = lex_compare_vec(a.n, b.n);
+                if (c != 0) return c;
+                c = lex_compare_vec(a.origin, b.origin);
+                if (c != 0) return c;
+                c = a.offset.CompareTo(b.offset);
+                return c != 0 ? c : a.patch.CompareTo(b.patch);
+            }
         }
 
         static void collect_violated_endpoint_planes(int vId, int refTriA, int refTriB, Vector3d vPos, Vector3d otherPos,
