@@ -19,12 +19,19 @@ namespace G3Demos.Demos
             if (ba.Max.x < bb.Min.x || bb.Max.x < ba.Min.x || ba.Max.y < bb.Min.y || bb.Max.y < ba.Min.y || ba.Max.z < bb.Min.z || bb.Max.z < ba.Min.z) return false;   // closed bounds: touching boxes still pass
             double va = Shapes.Volume(a), vb = Shapes.Volume(b);
             var inter = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Intersection);
-            if (inter.Compute() && inter.Result.TriangleCount > 0 && Shapes.Volume(inter.Result) > 0) return true;
+            if (inter.Compute() && OverlapJoined(inter.Result.TriangleCount, inter.Result.TriangleCount > 0 ? Shapes.Volume(inter.Result) : 0)) return true;
             var union = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
-            if (!union.Compute() || union.Result.TriangleCount == 0) return false;
+            if (!union.Compute() || union.Result.TriangleCount == 0) return false;      // a refused Boolean never counts as joined
             MeshCheck chk = MeshCheck.Of(union.Result, false);
-            return chk.Closed && chk.Manifold && chk.Components == 1 && Math.Abs(chk.Volume - (va + vb)) <= 1e-9 * Math.Max(1, va + vb);
+            return SolidJoined(chk.Closed, chk.Manifold, chk.Components, chk.Volume, va + vb);
         }
+
+        /// <summary> the Intersection of two pieces decides alone when it has volume (they overlap) </summary>
+        public static bool OverlapJoined(int triangles, double volume) => triangles > 0 && volume > 0;
+
+        /// <summary> the Union of two pieces that only touch is one closed manifold solid of the summed volume exactly when they share a face (not an edge or a corner: those stay two components) </summary>
+        public static bool SolidJoined(bool closed, bool manifold, int components, double volume, double expectedVolume) =>
+            closed && manifold && components == 1 && Math.Abs(volume - expectedVolume) <= 1e-9 * Math.Max(1, expectedVolume);
 
         /// <summary> the component label of every piece </summary>
         public static int[] Components(IList<DMesh3> pieces)
@@ -127,11 +134,13 @@ namespace G3Demos.Demos
             return comp.Length >= 2 && comp[0] == comp[1];
         }
 
+        /// <summary> the bands of the score over the par: up to 1.25 gold, up to 2 silver, up to 4 bronze, otherwise just connected </summary>
+        public static string Rate(double ratio) => ratio <= 1.25 ? "gold" : ratio <= 2 ? "silver" : ratio <= 4 ? "bronze" : "connected";
+
         public string Rating(bool connected)
         {
             if (!connected) return "not connected";
-            double r = Score / Math.Max(Par, 1e-9);
-            return r <= 1.25 ? "gold" : r <= 2 ? "silver" : r <= 4 ? "bronze" : "connected";
+            return Rate(Score / Math.Max(Par, 1e-9));
         }
     }
 
