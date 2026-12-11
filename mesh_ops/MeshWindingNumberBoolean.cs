@@ -23,11 +23,12 @@ namespace gs
     /// expects a non-empty result checks Result.TriangleCount and uses a smaller CellSize. For exact booleans that keep the input geometry,
     /// use ExactMeshBoolean (mesh arrangement) instead. The inputs are not modified.
     ///
-    /// Each input is read as its oriented copy (WindingContouring.OrientedCopy), which takes the nesting of closed shells by parity: a shell inside an
-    /// odd number of others is a cavity, so an outward shell inside another (an insert in a housing) is reversed and hollow. ComponentsFlippedByNestingA
-    /// and B count them per input; MinVolumeIoU refuses an input where that reading and the plain union of its shells differ (#1609). The judgement is per
+    /// Each input is read as its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609): the solid
+    /// is where the winding number of the oriented shells is not 0, so an outward shell inside another merges and an inward shell inside an outward one is a cavity.
+    /// ComponentsFlippedByNestingA and B count the shells that the parity reading (a shell inside an odd number of others is a cavity) would reverse differently;
+    /// MinVolumeIoU refuses an input where that reading and the nonzero one differ by more than half of the volume, an inner shell of over half of its container (#1609). The judgement is per
     /// input (an input whose own two readings differ), not per result: the combined result of the operation is not compared with anything.
-    /// The mirrored case is a limit of the parity reading: an insert in a housing with both shells inside-out (inward) is not seen, because only the housing is flagged by FindInvertedComponents (the count is 0, the reading is the hollow one and nothing is refused; the same limit as MeshRobustRepair, #1566).
+    /// An insert in a housing with both shells inside-out (inward) merges like the outward case.
     /// </summary>
     public class MeshWindingNumberBoolean
     {
@@ -80,9 +81,9 @@ namespace gs
         public bool LocalRefinement = true;
 
         /// <summary>
-        /// Each input is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by parity (#1609). If an input has
-        /// outward shells inside others (ComponentsFlippedByNestingA / B above 0) and the solid of that reading differs in volume from the plain union of
-        /// its shells (the nonzero winding number) by more than 1 - MinVolumeIoU, Compute() is false with ResultReason NestingAmbiguous; below that
+        /// Each input is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609). If an input has
+        /// shells that the parity reading would treat differently (ComponentsFlippedByNestingA / B above 0) and the solid of the parity reading differs in volume from the
+        /// nonzero one by more than 1 - MinVolumeIoU (at most half: the refusal bound is min(MinVolumeIoU, 0.5)), Compute() is false with ResultReason NestingAmbiguous; below that
         /// difference it only reports the counts. 0 or less: no refusal (the counts are still reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU.
         /// An input without a nested outward shell is not affected. An input that the operation does not read (the other one is empty) is not checked.
         /// Above 1 every input with a nested outward shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal.
