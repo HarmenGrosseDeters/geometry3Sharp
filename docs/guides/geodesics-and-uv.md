@@ -136,6 +136,8 @@ if (cut.Compute())
 | `Charts` | Normal-based `MeshChartSegmentation`, recursively split until overlap-free and within distortion bounds | Complex / high-genus geometry |
 | `SingleChart` | Cut to a single disc (`MeshDiscCut`) and flattened with BFF | Mandatory single chart (higher distortion on closed surfaces) |
 
+`Auto` abandons the cone attempt of a component once 12 cones are placed and the largest log scale factor is still above 6 * `MaxConeScaleFactor`, because the cones would not reach the limits within `MaxCones`; set `ConeEarlyStop = false` to run every attempt to its end. `ConeAttempts` lists each attempt (cones, trace of the scale factor, accepted, stopped early).
+
 ---
 
 ## Single-Chart Parameterization & Fixed-Boundary Untangling
