@@ -52,6 +52,9 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node demos/G3Demos/e2e/smoke.mjs out/wwwroot "$RUNNER_TEMP/three/package" "$RUNNER_TEMP/shots"
           # the gate of the chunked dig prototype (docs/design/TUNNEL_DIGGER_GAME.md section 4a, owner OK 2026-12-10): median dig <= 100 ms in AOT, bits equal native
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node demos/G3Demos/e2e/dig-chunks-gate.mjs out/wwwroot "$RUNNER_TEMP/three/package"
+          # the tunnel digger and the lignite mine tabs (owner OK 2026-12-11): scripted sequences equal the native bits, pointer clicks dig, cut and dump
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node demos/G3Demos/e2e/dig-game.mjs out/wwwroot "$RUNNER_TEMP/three/package" "$RUNNER_TEMP/shots/dig-game.png"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node demos/G3Demos/e2e/mine-game.mjs out/wwwroot "$RUNNER_TEMP/three/package" "$RUNNER_TEMP/shots/mine-game.png"
       - name: Prepare the site (base path, 404 page, no Jekyll)
         run: |
           # the page uses <base href="./"> (works from any folder, as the browser check served it); Pages serves it under

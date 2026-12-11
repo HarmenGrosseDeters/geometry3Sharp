@@ -19,12 +19,27 @@ function applyCamera() {
     camera.lookAt(pos.clone().add(lookDir()));
 }
 
-export function init(canvas, ref, size) {
+window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
+window.addEventListener('keyup', e => keys.delete(e.code));
+let frontSide = false, mineStyle = false, excavator = null, wheel = null;
+
+// a tab (Tunnel digger, Lignite mine) calls init with its own canvas; a canvas of an earlier tab is released first
+export function init(canvas, ref, size, front = false, style = '') {
     dotnet = ref;
+    frontSide = front;
+    mineStyle = style === 'mine';
+    if (renderer && canvasEl !== canvas) {
+        running = false;
+        for (const m of chunks.values()) { m.geometry.dispose(); m.material.dispose(); }
+        chunks.clear();
+        renderer.dispose();
+        renderer = null;
+    }
     canvasEl = canvas;
     if (!renderer) {
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
         renderer.setPixelRatio(window.devicePixelRatio || 1);
+        if (mineStyle) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; }
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0xcfd8e3);
         camera = new THREE.PerspectiveCamera(60, 1, 0.05, 500);
@@ -36,9 +51,11 @@ export function init(canvas, ref, size) {
         ghost = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.35, depthWrite: false }));
         ghost.visible = false;
         scene.add(ghost);
+        if (mineStyle) buildMineScene(size); else {
         const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size[0], size[1], size[2])), new THREE.LineBasicMaterial({ color: 0x475569 }));
         box.position.set(size[0] / 2, size[1] / 2, size[2] / 2);
         scene.add(box);
+        }
         const resize = () => {
             const w = canvas.clientWidth || 800, h = canvas.clientHeight || 500;
             renderer.setSize(w, h, false);
@@ -47,8 +64,6 @@ export function init(canvas, ref, size) {
         };
         new ResizeObserver(() => requestAnimationFrame(resize)).observe(canvas);
         resize();
-        window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
-        window.addEventListener('keyup', e => keys.delete(e.code));
         let down = null;
         canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
         canvas.addEventListener('pointermove', e => {
@@ -75,6 +90,7 @@ export function init(canvas, ref, size) {
             if (keys.has('KeyA')) pos.addScaledVector(right, -speed);
             if (keys.has('KeyE')) pos.z += speed;
             if (keys.has('KeyQ')) pos.z -= speed;
+            if (wheel) wheel.rotation.y += dt * 0.9;
             applyCamera();
             updateGhost();
             renderer.render(scene, camera);
@@ -99,12 +115,16 @@ export function setChunk(idx, mesh) {
     g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
     g.setIndex(mesh.indices);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: frontSide ? THREE.FrontSide : THREE.DoubleSide });
+    if (mineStyle) strataMaterial(mat);
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = m.receiveShadow = mineStyle;
     scene.add(m);
     chunks.set(idx, m);
 }
 
 export function setBrush(radius) { brushRadius = radius; }
+export function clear() { for (const m of chunks.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } chunks.clear(); }
 
 function pick(cx, cy) {
     const r = canvasEl.getBoundingClientRect();
@@ -143,3 +163,94 @@ export function pickInfo(fx, fy) {
 }
 export function screenPoint(fx, fy) { const r = canvasEl.getBoundingClientRect(); return [r.left + fx * r.width, r.top + fy * r.height]; }
 export function chunkCount() { return chunks.size; }
+
+// ---- open pit look (Lignite mine tab): strata by height in the fragment shader, sun with shadows, apron, fog, a bucket-wheel excavator ----
+function strataMaterial(mat) {
+    mat.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+varying vec3 vWp;
+vec3 strata(float z, vec2 xy) {
+    z -= 0.01;                                   // a floor exactly at a band edge takes the colour of the layer below it
+    vec3 c;
+    if (z >= 9.7) c = vec3(0.30, 0.34, 0.18);    // top soil
+    else if (z >= 8.0) c = vec3(0.74, 0.63, 0.40);   // loess
+    else if (z >= 6.0) c = vec3(0.86, 0.80, 0.58);   // sand
+    else if (z >= 4.0) c = vec3(0.50, 0.55, 0.60);   // grey clay
+    else if (z >= 2.0) c = vec3(0.42, 0.32, 0.24);   // brown clay
+    else c = vec3(0.07, 0.065, 0.06);            // lignite
+    float n = fract(sin(dot(floor(xy * 1.5), vec2(12.9898, 78.233))) * 43758.5453);
+    return c * (0.92 + 0.16 * n);
+}`)
+            .replace('#include <color_fragment>', 'diffuseColor.rgb = strata(vWp.z, vWp.xy);');
+    };
+}
+
+function buildMineScene(size) {
+    scene.background = new THREE.Color(0xbfd3e6);
+    scene.fog = new THREE.Fog(0xbfd3e6, 70, 190);
+    const cx = size[0] / 2, cy = size[1] / 2;
+    // the apron is the ground around the field: a plane with the field cut out (a full plane would cover the pit)
+    const shape = new THREE.Shape([new THREE.Vector2(-200, -200), new THREE.Vector2(200, -200), new THREE.Vector2(200, 200), new THREE.Vector2(-200, 200)]);
+    shape.holes.push(new THREE.Path([new THREE.Vector2(-cx, -cy), new THREE.Vector2(-cx, cy), new THREE.Vector2(cx, cy), new THREE.Vector2(cx, -cy)]));
+    const apron = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0x77805a, roughness: 1, side: THREE.DoubleSide }));
+    apron.position.set(cx, cy, size[2]);
+    apron.receiveShadow = true;
+    scene.add(apron);
+    const sun = scene.children.find(o => o.isDirectionalLight);
+    sun.position.set(cx - 22, cy - 28, 24);
+    sun.target.position.set(cx, cy, size[2] / 2);
+    scene.add(sun.target);
+    sun.intensity = 2.3;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const cam = sun.shadow.camera;
+    cam.left = -34; cam.right = 34; cam.top = 34; cam.bottom = -34; cam.near = 1; cam.far = 120;
+    cam.updateProjectionMatrix();
+    sun.shadow.bias = -0.0008;
+    scene.children.filter(o => o.isHemisphereLight).forEach(h => { h.intensity = 0.65; });
+    excavator = buildExcavator();
+    scene.add(excavator);
+}
+
+function buildExcavator() {
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xf0a800, roughness: 0.6 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x33363b, roughness: 0.8 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: 0.5, metalness: 0.4 });
+    const g = new THREE.Group();
+    const add = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+    add(new THREE.BoxGeometry(3.4, 0.7, 0.55), dark, 0, 0.95, 0.28);
+    add(new THREE.BoxGeometry(3.4, 0.7, 0.55), dark, 0, -0.95, 0.28);
+    add(new THREE.BoxGeometry(2.2, 1.7, 0.9), yellow, 0, 0, 1.0);
+    add(new THREE.BoxGeometry(1.0, 1.0, 0.8), yellow, -0.2, 0, 1.85);
+    add(new THREE.BoxGeometry(5.6, 0.35, 0.35), yellow, 3.4, 0, 2.2, -0.32);
+    add(new THREE.BoxGeometry(3.2, 0.3, 0.3), steel, -2.3, 0, 2.0, 0.25);
+    add(new THREE.BoxGeometry(1.0, 0.8, 0.8), dark, -3.8, 0, 1.75);
+    wheel = new THREE.Group();
+    wheel.position.set(6.0, 0, 3.0);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.1, 8, 24), steel);
+    ring.rotation.x = Math.PI / 2; ring.castShadow = true; wheel.add(ring);
+    for (let i = 0; i < 10; ++i) {
+        const a = (i / 10) * Math.PI * 2;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, 0.32), yellow);
+        b.position.set(Math.cos(a) * 1.4, 0, Math.sin(a) * 1.4);
+        b.rotation.y = -a;
+        b.castShadow = true;
+        wheel.add(b);
+    }
+    g.add(wheel);
+    g.scale.setScalar(0.9);
+    g.visible = false;
+    return g;
+}
+
+// the machine stands at the pivot of the last cut and faces along its heading (in turns)
+export function showExcavator(x, y, z, turns) {
+    if (!excavator) return;
+    excavator.position.set(x, y, z);
+    excavator.rotation.z = turns * Math.PI * 2;
+    excavator.visible = true;
+}

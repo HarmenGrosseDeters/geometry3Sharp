@@ -38,12 +38,14 @@
   <ItemGroup Condition="'$(UseNuGetG3)' != 'true' And '$(TargetFramework)' == 'net10.0'">
     <Compile Include="..\..\demos\G3Demos\Demos\DigChunks.cs" Link="DigDemo\DigChunks.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\DigGame.cs" Link="DigDemo\DigGame.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\MineGame.cs" Link="DigDemo\MineGame.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true' Or '$(TargetFramework)' != 'net10.0'">
     <Compile Remove="DigChunksTests.cs" />
     <Compile Remove="DigGameTests.cs" />
+    <Compile Remove="MineGameTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->
