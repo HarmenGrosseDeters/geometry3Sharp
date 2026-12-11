@@ -16,6 +16,8 @@
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
 //                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
+//     --footprint-counts                     count the candidates the footprint dropped and passed (a shared counter on each step, so
+//                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
 //                                            open-operand classification on the Antipodal path everywhere; T5 option A)
 //     --ab <switch>                          in-process A/B of one switch: every repeat runs the case twice, side A (switch off) and side B
@@ -40,6 +42,7 @@ static class Profile
     // the switches that --ab can flip: name -> how to set it on an instance (true = side B). A lever that wants an A/B adds a line.
     static readonly Dictionary<string, Action<ExactMeshBoolean, bool>> AbSwitches = new Dictionary<string, Action<ExactMeshBoolean, bool>> {
         ["safe-rounding"] = (b, on) => b.SafeRounding = on,
+        ["footprint"] = (b, on) => b.CrossingFootprint = on,
     };
 
     public static int Run(string[] args)
@@ -48,6 +51,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        bool footprintCounts = false;
         string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -58,6 +62,7 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
+            else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -143,6 +148,7 @@ static class Profile
                     var boolean = run.Value();
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
+                    boolean.CountFootprint = footprintCounts;
                     if (ab != null)
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
@@ -185,6 +191,7 @@ static class Profile
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
                             ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
                         ["counts"] = boolean.Counts,
+                        ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
                     if (boolean.Rounding != null) {

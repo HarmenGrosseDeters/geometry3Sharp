@@ -423,12 +423,12 @@ def plane_side(c, r):
 
 
 @entry('EB-3 plane_side_abs', BOOL,
-       ['double bound = 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-15);',
-        'double a = pa[0] * x.x, b = pa[1] * x.y, c = pa[2] * x.z, d = pa[3];', 'if (!(mag < double.MaxValue) || mag < 1e-290)',
+       ['double bound = 1e-14 * mag + (Math.Abs(pa[o]) + Math.Abs(pa[o + 1]) + Math.Abs(pa[o + 2])) * e * (1 + 1e-15);',
+        'double a = pa[o] * x.x, b = pa[o + 1] * x.y, c = pa[o + 2] * x.z, d = pa[o + 3];', 'if (!(mag < double.MaxValue) || mag < 1e-290)',
         'double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(c) + Math.Abs(d);', 'double v = a + b + c - d;'],
        'sign of the plane equation at a point within e per coordinate of the exact one',
        'plane coefficients within one ulp; mag >= 1e-290 (checked)', '1e-14 * mag + (|A| + |B| + |C|) e (1 + 1e-15)',
-       emin=-200, emax=200, scope='internal static int plane_side_abs(')
+       emin=-200, emax=200, scope='internal static int plane_side_abs(double[] pa, int o, ')
 def plane_side_abs(c, r):
     pa = [c.leaf('pa%d' % k, Poly.atom('pa%d' % k) * CONV) for k in range(4)]
     e, E = c.param('E', scale=-30)

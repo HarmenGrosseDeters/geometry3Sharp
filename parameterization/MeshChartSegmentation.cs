@@ -198,25 +198,70 @@ namespace g3
         }
 
         // flood from the seeds in order of cost; each triangle joins the chart that reaches it first
+        // (a binary heap ordered by (cost, triangle, chart), the order of the Tuple<double, int, int> it replaces)
         static void grow(List<int> seeds, int[][] nbr, int[] labels, Func<int, int, double> cost)
         {
             int n = labels.Length;
             for (int t = 0; t < n; ++t) labels[t] = -1;
-            var heap = new SortedSet<Tuple<double, int, int>>();
+            var heap = new GrowHeap(Math.Max(16, 2 * n));
             for (int k = 0; k < seeds.Count; ++k) {
                 labels[seeds[k]] = k;
             }
             for (int k = 0; k < seeds.Count; ++k)
                 foreach (int m in nbr[seeds[k]])
-                    if (labels[m] < 0) heap.Add(Tuple.Create(cost(m, k), m, k));
-            while (heap.Count > 0) {
-                var top = heap.Min;
-                heap.Remove(top);
-                int t = top.Item2, k = top.Item3;
-                if (labels[t] >= 0) continue;
-                labels[t] = k;
-                foreach (int m in nbr[t])
-                    if (labels[m] < 0) heap.Add(Tuple.Create(cost(m, k), m, k));
+                    if (labels[m] < 0) heap.Push(cost(m, k), m, k);
+            double c; int t0, k0;
+            while (heap.Pop(out c, out t0, out k0)) {
+                if (labels[t0] >= 0) continue;
+                labels[t0] = k0;
+                foreach (int m in nbr[t0])
+                    if (labels[m] < 0) heap.Push(cost(m, k0), m, k0);
+            }
+        }
+
+        // min-heap of (cost, triangle, chart) in the order of Tuple.Create(cost, triangle, chart) (double.CompareTo, then ints)
+        internal sealed class GrowHeap
+        {
+            double[] c; int[] t, k; int count;
+            internal GrowHeap(int capacity) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; }
+            static bool less(double c1, int t1, int k1, double c2, int t2, int k2)
+            {
+                int r = c1.CompareTo(c2);
+                if (r != 0) return r < 0;
+                if (t1 != t2) return t1 < t2;
+                return k1 < k2;
+            }
+            internal void Push(double cost, int tri, int chart)
+            {
+                if (count == c.Length) { Array.Resize(ref c, count * 2); Array.Resize(ref t, count * 2); Array.Resize(ref k, count * 2); }
+                int i = count++;
+                while (i > 0) {
+                    int parent = (i - 1) >> 1;
+                    if (!less(cost, tri, chart, c[parent], t[parent], k[parent])) break;
+                    c[i] = c[parent]; t[i] = t[parent]; k[i] = k[parent];
+                    i = parent;
+                }
+                c[i] = cost; t[i] = tri; k[i] = chart;
+            }
+            internal bool Pop(out double cost, out int tri, out int chart)
+            {
+                if (count == 0) { cost = 0; tri = chart = -1; return false; }
+                cost = c[0]; tri = t[0]; chart = k[0];
+                --count;
+                if (count > 0) {
+                    double lc = c[count]; int lt = t[count], lk = k[count];
+                    int i = 0;
+                    while (true) {
+                        int ch = 2 * i + 1;
+                        if (ch >= count) break;
+                        if (ch + 1 < count && less(c[ch + 1], t[ch + 1], k[ch + 1], c[ch], t[ch], k[ch])) ++ch;
+                        if (!less(c[ch], t[ch], k[ch], lc, lt, lk)) break;
+                        c[i] = c[ch]; t[i] = t[ch]; k[i] = k[ch];
+                        i = ch;
+                    }
+                    c[i] = lc; t[i] = lt; k[i] = lk;
+                }
+                return true;
             }
         }
     }

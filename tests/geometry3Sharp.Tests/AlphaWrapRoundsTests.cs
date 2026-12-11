@@ -445,5 +445,178 @@ namespace geometry3Sharp.Tests
             tm.Compute();
             Assert.Equal(3, tm.Wrap.UsedThreads);
         }
+
+        // Exact copy of the pre-C1 4-array arity-2 max-heap so GateQueue pop-order identity (including ties) stays pinned.
+        sealed class Reference4ArrayGateQueue
+        {
+            double[] key = new double[256];
+            int[] cell = new int[256], facet = new int[256], stamp = new int[256];
+            int count = 0;
+            public int Count { get { return count; } }
+            public void Clear() { count = 0; }
+            public void Push(double k, int c, int f, int s)
+            {
+                if (count == key.Length) {
+                    int n = 2 * count;
+                    Array.Resize(ref key, n); Array.Resize(ref cell, n); Array.Resize(ref facet, n); Array.Resize(ref stamp, n);
+                }
+                int i = count++;
+                while (i > 0) {
+                    int p = (i - 1) / 2;
+                    if (key[p] >= k) break;
+                    move(p, i);
+                    i = p;
+                }
+                key[i] = k; cell[i] = c; facet[i] = f; stamp[i] = s;
+            }
+            public void Pop(out double k0, out int c, out int f, out int s)
+            {
+                k0 = key[0]; c = cell[0]; f = facet[0]; s = stamp[0];
+                count--;
+                if (count == 0) return;
+                double k = key[count];
+                int lc = cell[count], lf = facet[count], ls = stamp[count];
+                int i = 0;
+                while (true) {
+                    int l = 2 * i + 1;
+                    if (l >= count) break;
+                    int r = l + 1;
+                    int m = (r < count && key[r] > key[l]) ? r : l;
+                    if (key[m] <= k) break;
+                    move(m, i);
+                    i = m;
+                }
+                key[i] = k; cell[i] = lc; facet[i] = lf; stamp[i] = ls;
+            }
+            void move(int from, int to)
+            {
+                key[to] = key[from]; cell[to] = cell[from]; facet[to] = facet[from]; stamp[to] = stamp[from];
+            }
+        }
+
+        [Fact]
+        public void GateQueue_EntryStruct_Is16Bytes()
+        {
+            Assert.Equal(16, System.Runtime.InteropServices.Marshal.SizeOf(typeof(MeshAlphaWrap.GateQueue.GateEntry)));
+        }
+
+        [Fact]
+        public void GateQueue_EqualKeys_PopOrderPinned()
+        {
+            var q = new MeshAlphaWrap.GateQueue();
+            var r = new Reference4ArrayGateQueue();
+            // Repeated equal keys force multi-level sift-up/sift-down tie-breaking across both children.
+            (double k, int c, int f, int s)[] batch1 = {
+                (10.0, 1, 0, 1),
+                (5.0, 2, 1, 2),
+                (5.0, 3, 2, 3),
+                (5.0, 4, 3, 4),
+                (5.0, 5, 0, 5),
+                (8.0, 6, 1, 6),
+                (5.0, 7, 2, 7),
+                (1.0, 8, 3, 8),
+                (5.0, 9, 0, 9),
+                (5.0, 10, 1, 10),
+            };
+            foreach (var e in batch1) { q.Push(e.k, e.c, e.f, e.s); r.Push(e.k, e.c, e.f, e.s); }
+
+            // Explicit pop order pinned from the pre-C1 4-array heap:
+            (double k, int c, int f, int s)[] expectedFirst3 = {
+                (10.0, 1, 0, 1),
+                (8.0, 6, 1, 6),
+                (5.0, 9, 0, 9),
+            };
+            var actual = new List<(double k, int c, int f, int s)>();
+            for (int p = 0; p < 3; ++p) {
+                q.Pop(out double qk, out int qc, out int qf, out int qs);
+                r.Pop(out double rk, out int rc, out int rf, out int rs);
+                Assert.Equal((rk, rc, rf, rs), (qk, qc, qf, qs));
+                actual.Add((qk, qc, qf, qs));
+            }
+            Assert.Equal(expectedFirst3, actual.ToArray());
+
+            // Interleave pushes past initial capacity 256 while maintaining ties.
+            for (int i = 0; i < 300; ++i) {
+                double k = (i % 5 == 0) ? 5.0 : (i % 7);
+                int c = 20 + i, f = i & 3, s = 100 + i;
+                q.Push(k, c, f, s);
+                r.Push(k, c, f, s);
+            }
+            while (r.Count > 0) {
+                q.Pop(out double qk, out int qc, out int qf, out int qs);
+                r.Pop(out double rk, out int rc, out int rf, out int rs);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rk), BitConverter.DoubleToInt64Bits(qk));
+                Assert.Equal((rc, rf, rs), (qc, qf, qs));
+            }
+            Assert.Equal(0, q.Count);
+        }
+
+        [Fact]
+        public void GateQueue_RandomizedWithEqualKeys_BitIdenticalToReference4ArrayHeap()
+        {
+            var q = new MeshAlphaWrap.GateQueue();
+            var r = new Reference4ArrayGateQueue();
+            var rng = new Random(20261210);
+            double[] palette = { double.NegativeInfinity, -0.0, 0.0, 1.0, 2.0, 2.0, 3.5, 4.0, double.PositiveInfinity, double.NaN };
+            q.Push(1.0, 1, 0, 1); q.Push(2.0, 2, 1, 2);
+            r.Push(1.0, 1, 0, 1); r.Push(2.0, 2, 1, 2);
+            q.Clear(); r.Clear();
+            Assert.Equal(0, q.Count);
+            for (int phase = 0; phase < 3; ++phase) {
+                q.Clear(); r.Clear();
+                for (int step = 0; step < 2500; ++step) {
+                    if (r.Count == 0 || rng.Next(100) < 62) {
+                        double k = rng.Next(100) < 70
+                            ? palette[rng.Next(palette.Length)]
+                            : rng.NextDouble() * 100.0;
+                        int c = rng.Next(0, 1 << 20);
+                        int f = rng.Next(0, 4);
+                        int s = rng.Next(int.MinValue, int.MaxValue);
+                        q.Push(k, c, f, s);
+                        r.Push(k, c, f, s);
+                    } else {
+                        q.Pop(out double qk, out int qc, out int qf, out int qs);
+                        r.Pop(out double rk, out int rc, out int rf, out int rs);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(rk), BitConverter.DoubleToInt64Bits(qk));
+                        Assert.Equal((rc, rf, rs), (qc, qf, qs));
+                    }
+                    Assert.Equal(r.Count, q.Count);
+                }
+                while (r.Count > 0) {
+                    q.Pop(out double qk, out int qc, out int qf, out int qs);
+                    r.Pop(out double rk, out int rc, out int rf, out int rs);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(rk), BitConverter.DoubleToInt64Bits(qk));
+                    Assert.Equal((rc, rf, rs), (qc, qf, qs));
+                }
+            }
+        }
+
+        [Fact]
+        public void GateQueue_BoundaryPackingAndGuards()
+        {
+            var q = new MeshAlphaWrap.GateQueue();
+            (double k, int c, int f, int s)[] cases = {
+                (1.5, 0, 0, 0),
+                (2.5, (1 << 30) - 1, 3, int.MinValue),
+                (-0.0, 1234567, 2, int.MaxValue),
+                (0.5, 42, 1, -1),
+            };
+            foreach (var e in cases) q.Push(e.k, e.c, e.f, e.s);
+
+            q.Pop(out double k0, out int c0, out int f0, out int s0);
+            Assert.Equal((2.5, (1 << 30) - 1, 3, int.MinValue), (k0, c0, f0, s0));
+            q.Pop(out double k1, out int c1, out int f1, out int s1);
+            Assert.Equal((1.5, 0, 0, 0), (k1, c1, f1, s1));
+            q.Pop(out double k2, out int c2, out int f2, out int s2);
+            Assert.Equal((0.5, 42, 1, -1), (k2, c2, f2, s2));
+            q.Pop(out double k3, out int c3, out int f3, out int s3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(-0.0), BitConverter.DoubleToInt64Bits(k3));
+            Assert.Equal((1234567, 2, int.MaxValue), (c3, f3, s3));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => q.Push(1.0, -1, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => q.Push(1.0, 1 << 30, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => q.Push(1.0, 0, -1, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => q.Push(1.0, 0, 4, 0));
+        }
     }
 }

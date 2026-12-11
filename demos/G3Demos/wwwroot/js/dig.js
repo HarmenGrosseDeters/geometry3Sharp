@@ -1,0 +1,288 @@
+// Render and input layer of the tunnel digger demo (Pages/DigGame.razor, Demos/DigGame.cs). All geometry, digging and checks are computed in C#;
+// this file draws the chunk meshes with three.js, moves the camera (z is up, as in the library), and picks the point under the pointer.
+// Controls: drag = look, W A S D = move, Q / E = down / up, Shift = fast, click (without dragging) = dig at the pointer.
+import * as THREE from 'three';
+
+let renderer, scene, camera, canvasEl, dotnet, ghost;
+const chunks = new Map();
+const keys = new Set();
+let yaw = 0.6, pitch = -0.5, brushRadius = 0.5, running = false, hover = null;
+const raycaster = new THREE.Raycaster();
+const pos = new THREE.Vector3(-6, -6, 12);
+
+function lookDir() {
+    return new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch));
+}
+
+function applyCamera() {
+    camera.position.copy(pos);
+    camera.lookAt(pos.clone().add(lookDir()));
+}
+
+window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
+window.addEventListener('keyup', e => keys.delete(e.code));
+let frontSide = false, mineStyle = false, excavator = null, wheel = null;
+
+// a tab (Tunnel digger, Lignite mine) calls init with its own canvas; a canvas of an earlier tab is released first
+export function init(canvas, ref, size, front = false, style = '') {
+    dotnet = ref;
+    frontSide = front;
+    mineStyle = style === 'mine';
+    if (renderer && canvasEl !== canvas) {
+        running = false;
+        for (const m of chunks.values()) { m.geometry.dispose(); m.material.dispose(); }
+        chunks.clear();
+        renderer.dispose();
+        renderer = null;
+    }
+    canvasEl = canvas;
+    if (!renderer) {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+        renderer.setPixelRatio(window.devicePixelRatio || 1);
+        if (mineStyle) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; }
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xcfd8e3);
+        camera = new THREE.PerspectiveCamera(60, 1, 0.05, 500);
+        camera.up.set(0, 0, 1);
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x706a60, 1.5));
+        const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+        sun.position.set(6, -4, 12);
+        scene.add(sun);
+        ghost = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.35, depthWrite: false }));
+        ghost.visible = false;
+        scene.add(ghost);
+        if (mineStyle) buildMineScene(size); else {
+        const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size[0], size[1], size[2])), new THREE.LineBasicMaterial({ color: 0x475569 }));
+        box.position.set(size[0] / 2, size[1] / 2, size[2] / 2);
+        scene.add(box);
+        }
+        const resize = () => {
+            const w = canvas.clientWidth || 800, h = canvas.clientHeight || 500;
+            renderer.setSize(w, h, false);
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+        };
+        new ResizeObserver(() => requestAnimationFrame(resize)).observe(canvas);
+        resize();
+        let down = null;
+        canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
+        canvas.addEventListener('pointermove', e => {
+            if (down) {
+                const dx = e.clientX - down.x, dy = e.clientY - down.y;
+                if (Math.abs(dx) + Math.abs(dy) > 3) down.moved = true;
+                if (down.moved) { yaw -= dx * 0.005; pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * 0.005)); down.x = e.clientX; down.y = e.clientY; }
+            }
+            hover = { x: e.clientX, y: e.clientY };
+        });
+        canvas.addEventListener('pointerup', async e => {
+            const d = down; down = null;
+            if (d && !d.moved) await digAt(e.clientX, e.clientY);
+        });
+        let last = performance.now();
+        const loop = now => {
+            if (!running) return;
+            const dt = Math.min(0.1, (now - last) / 1000); last = now;
+            const speed = (keys.has('ShiftLeft') ? 10 : 4) * dt;
+            const f = lookDir(), flat = new THREE.Vector3(f.x, f.y, 0).normalize(), right = new THREE.Vector3(flat.y, -flat.x, 0);
+            if (keys.has('KeyW')) pos.addScaledVector(f, speed);
+            if (keys.has('KeyS')) pos.addScaledVector(f, -speed);
+            if (keys.has('KeyD')) pos.addScaledVector(right, speed);
+            if (keys.has('KeyA')) pos.addScaledVector(right, -speed);
+            if (keys.has('KeyE')) pos.z += speed;
+            if (keys.has('KeyQ')) pos.z -= speed;
+            if (wheel) wheel.rotation.y += dt * 0.9;
+            applyCamera();
+            updateGhost();
+            renderer.render(scene, camera);
+            requestAnimationFrame(loop);
+        };
+        window.__digLoop = () => { if (!running) { running = true; last = performance.now(); requestAnimationFrame(loop); } };
+    }
+    applyCamera();
+    window.__digLoop();
+    return true;
+}
+
+export function stop() { running = false; keys.clear(); }
+
+// mesh: { positions, indices, colors } or null (an empty chunk)
+export function setChunk(idx, mesh) {
+    const old = chunks.get(idx);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); chunks.delete(idx); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: frontSide ? THREE.FrontSide : THREE.DoubleSide });
+    if (mineStyle) strataMaterial(mat);
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = m.receiveShadow = mineStyle;
+    scene.add(m);
+    chunks.set(idx, m);
+}
+
+export function setBrush(radius) { brushRadius = radius; }
+export function clear() { for (const m of chunks.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } chunks.clear(); }
+
+function pick(cx, cy) {
+    const r = canvasEl.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    camera.updateMatrixWorld();
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects([...chunks.values()], false);
+    return hits.length ? hits[0] : null;
+}
+
+function updateGhost() {
+    if (!hover) { ghost.visible = false; return; }
+    const h = pick(hover.x, hover.y);
+    if (!h) { ghost.visible = false; return; }
+    ghost.visible = true;
+    ghost.scale.setScalar(brushRadius);
+    ghost.position.copy(h.point).addScaledVector(raycaster.ray.direction, brushRadius * 0.5);
+}
+
+async function digAt(cx, cy) {
+    const h = pick(cx, cy);
+    if (!h) return;
+    const d = raycaster.ray.direction;
+    // the brush centre sits slightly inside the surface, along the ray
+    const p = h.point.clone().addScaledVector(d, brushRadius * 0.5);
+    await dotnet.invokeMethodAsync('OnDig', p.x, p.y, p.z, d.x, d.y, d.z);
+}
+
+// for the browser check: the camera, and a pointer click at a canvas position given as fractions
+export function setCamera(x, y, z, yawRad, pitchRad) { pos.set(x, y, z); yaw = yawRad; pitch = pitchRad; applyCamera(); }
+export function pickInfo(fx, fy) {
+    const r = canvasEl.getBoundingClientRect();
+    camera.updateMatrixWorld();
+    const h = pick(r.left + fx * r.width, r.top + fy * r.height);
+    return h ? [h.point.x, h.point.y, h.point.z] : null;
+}
+export function screenPoint(fx, fy) { const r = canvasEl.getBoundingClientRect(); return [r.left + fx * r.width, r.top + fy * r.height]; }
+export function chunkCount() { return chunks.size; }
+
+// ---- open pit look (Lignite mine tab): strata by height in the fragment shader, sun with shadows, apron, fog, a bucket-wheel excavator ----
+function strataMaterial(mat) {
+    mat.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+varying vec3 vWp;
+vec3 strata(float z, vec2 xy) {
+    z -= 0.01;                                   // a floor exactly at a band edge takes the colour of the layer below it
+    vec3 c;
+    if (z >= 9.7) c = vec3(0.30, 0.34, 0.18);    // top soil
+    else if (z >= 8.0) c = vec3(0.74, 0.63, 0.40);   // loess
+    else if (z >= 6.0) c = vec3(0.86, 0.80, 0.58);   // sand
+    else if (z >= 4.0) c = vec3(0.50, 0.55, 0.60);   // grey clay
+    else if (z >= 2.0) c = vec3(0.42, 0.32, 0.24);   // brown clay
+    else c = vec3(0.07, 0.065, 0.06);            // lignite
+    float n = fract(sin(dot(floor(xy * 1.5), vec2(12.9898, 78.233))) * 43758.5453);
+    return c * (0.92 + 0.16 * n);
+}`)
+            .replace('#include <color_fragment>', 'diffuseColor.rgb = strata(vWp.z, vWp.xy);');
+    };
+}
+
+function buildMineScene(size) {
+    scene.background = new THREE.Color(0xbfd3e6);
+    scene.fog = new THREE.Fog(0xbfd3e6, 70, 190);
+    const cx = size[0] / 2, cy = size[1] / 2;
+    // the apron is the ground around the field: a plane with the field cut out (a full plane would cover the pit)
+    const shape = new THREE.Shape([new THREE.Vector2(-200, -200), new THREE.Vector2(200, -200), new THREE.Vector2(200, 200), new THREE.Vector2(-200, 200)]);
+    shape.holes.push(new THREE.Path([new THREE.Vector2(-cx, -cy), new THREE.Vector2(-cx, cy), new THREE.Vector2(cx, cy), new THREE.Vector2(cx, -cy)]));
+    const apron = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0x77805a, roughness: 1, side: THREE.DoubleSide }));
+    apron.position.set(cx, cy, size[2]);
+    apron.receiveShadow = true;
+    scene.add(apron);
+    const sun = scene.children.find(o => o.isDirectionalLight);
+    sun.position.set(cx - 22, cy - 28, 24);
+    sun.target.position.set(cx, cy, size[2] / 2);
+    scene.add(sun.target);
+    sun.intensity = 2.3;
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const cam = sun.shadow.camera;
+    cam.left = -34; cam.right = 34; cam.top = 34; cam.bottom = -34; cam.near = 1; cam.far = 120;
+    cam.updateProjectionMatrix();
+    sun.shadow.bias = -0.0008;
+    scene.children.filter(o => o.isHemisphereLight).forEach(h => { h.intensity = 0.65; });
+    excavator = buildExcavator();
+    scene.add(excavator);
+}
+
+function buildExcavator() {
+    const yellow = new THREE.MeshStandardMaterial({ color: 0xf0a800, roughness: 0.6 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x33363b, roughness: 0.8 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: 0.5, metalness: 0.4 });
+    const g = new THREE.Group();
+    const add = (geo, mat, x, y, z, ry = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
+    add(new THREE.BoxGeometry(3.4, 0.7, 0.55), dark, 0, 0.95, 0.28);
+    add(new THREE.BoxGeometry(3.4, 0.7, 0.55), dark, 0, -0.95, 0.28);
+    add(new THREE.BoxGeometry(2.2, 1.7, 0.9), yellow, 0, 0, 1.0);
+    add(new THREE.BoxGeometry(1.0, 1.0, 0.8), yellow, -0.2, 0, 1.85);
+    add(new THREE.BoxGeometry(5.6, 0.35, 0.35), yellow, 3.4, 0, 2.2, -0.32);
+    add(new THREE.BoxGeometry(3.2, 0.3, 0.3), steel, -2.3, 0, 2.0, 0.25);
+    add(new THREE.BoxGeometry(1.0, 0.8, 0.8), dark, -3.8, 0, 1.75);
+    wheel = new THREE.Group();
+    wheel.position.set(6.0, 0, 3.0);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.1, 8, 24), steel);
+    ring.rotation.x = Math.PI / 2; ring.castShadow = true; wheel.add(ring);
+    for (let i = 0; i < 10; ++i) {
+        const a = (i / 10) * Math.PI * 2;
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, 0.32), yellow);
+        b.position.set(Math.cos(a) * 1.4, 0, Math.sin(a) * 1.4);
+        b.rotation.y = -a;
+        b.castShadow = true;
+        wheel.add(b);
+    }
+    g.add(wheel);
+    g.scale.setScalar(0.9);
+    g.visible = false;
+    return g;
+}
+
+// the machine stands at the pivot of the last cut and faces along its heading (in turns)
+export function showExcavator(x, y, z, turns) {
+    if (!excavator) return;
+    excavator.position.set(x, y, z);
+    excavator.rotation.z = turns * Math.PI * 2;
+    excavator.visible = true;
+}
+
+export function setExcavatorVisible(v) { if (excavator) excavator.visible = v; }
+
+// labels next to a section: [{ x, y, z, text, color: '#rrggbb' }]; an empty list removes them
+let labelGroup = null;
+export function setLabels(labels) {
+    if (!scene) return;
+    if (labelGroup) { scene.remove(labelGroup); labelGroup.children.forEach(o => { o.material.map.dispose(); o.material.dispose(); }); labelGroup = null; }
+    if (!labels || labels.length === 0) return;
+    labelGroup = new THREE.Group();
+    for (const l of labels) {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 96;
+        const g = c.getContext('2d');
+        g.font = 'bold 38px sans-serif';
+        g.fillStyle = 'rgba(255,255,255,0.88)';
+        g.fillRect(0, 0, 512, 96);
+        g.fillStyle = l.color;
+        g.fillRect(0, 0, 18, 96);
+        g.fillStyle = '#1e293b';
+        g.textBaseline = 'middle';
+        g.fillText(l.text, 30, 48);
+        const t = new THREE.CanvasTexture(c);
+        t.colorSpace = THREE.SRGBColorSpace;
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+        sp.scale.set(7, 1.3, 1);
+        sp.position.set(l.x, l.y, l.z);
+        sp.renderOrder = 10;
+        labelGroup.add(sp);
+    }
+    scene.add(labelGroup);
+}

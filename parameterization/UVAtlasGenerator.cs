@@ -64,6 +64,15 @@ namespace g3
         /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
         public double MaxConeScaleFactor = 0.2;
         public int MaxCones = 64;
+        /// <summary>
+        /// Auto only: abandon the cone attempt of a component once 12 cones are placed and the largest log scale factor is still
+        /// above 6 * MaxConeScaleFactor (about 1.2): the cones would not reach the limits within MaxCones, and the attempt
+        /// (up to MaxCones sparse factorizations) is discarded anyway. Measured on the 250-mesh Thingi10K selection: no
+        /// accepted attempt is cut (the closest has a factor of 3.5 at 12 cones), 87 of 525 discarded attempts are, saving
+        /// about 40 % of the discarded cone time. false: the attempt runs to its end (the result of Auto can differ only for a
+        /// component whose cone result would have passed)
+        /// </summary>
+        public bool ConeEarlyStop = true;
         /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with many charts the packer lowers the gap to fit; unused without Pack </summary>
         public double Padding = 0.005;
         /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
@@ -128,6 +137,23 @@ namespace g3
         public bool PaddingLowered;
         /// <summary> per chart: how it was flattened and its distortion </summary>
         public List<ChartInfo> Charts = new List<ChartInfo>();
+        /// <summary> diagnostics: one entry per component for which the cone flattening was tried (Cones and Auto) </summary>
+        public List<ConeAttempt> ConeAttempts = new List<ConeAttempt>();
+
+        public class ConeAttempt
+        {
+            public int Triangles;
+            /// <summary> cones placed; -1 if the flattening failed </summary>
+            public int Cones;
+            /// <summary> the cone chart was used </summary>
+            public bool Accepted;
+            public bool Injective, WithinLimits;
+            /// <summary> ConeFlattening.EarlyStopped </summary>
+            public bool StoppedEarly;
+            public double Milliseconds;
+            /// <summary> ConeFlattening.PlacementTrace </summary>
+            public List<KeyValuePair<int, double>> Trace;
+        }
 
         public class ChartInfo
         {
@@ -172,7 +198,7 @@ namespace g3
         {
             Status = UVAtlasStatus.Success; Error = null; AtlasMesh = null; UV = null;
             ChartCount = ChartsOverLimit = ConeCount = ConeComponents = ComponentCount = CollapsedTriangleCount = FloatRoundingDefects = 0; SeamLength = 0; Coverage = 0; AchievedPadding = 0; PaddingLowered = false;
-            Charts = new List<ChartInfo>();
+            Charts = new List<ChartInfo>(); ConeAttempts = new List<ConeAttempt>();
             Overlap = null; Distortion = null; StoredOverlap = null;
             AtlasToInputVertex = AtlasToInputTriangle = TriangleChart = null;
             if (Pack && !(Padding >= 0 && Padding < UVPacker.MaxPadding))
@@ -224,8 +250,14 @@ namespace g3
                     continue;
                 }
                 if (Method == Methods.Cones || Method == Methods.Auto) {
-                    Chart c = flattenCones(comp);
+                    var attempt = new ConeAttempt { Triangles = comp.Count };
+                    var coneWatch = System.Diagnostics.Stopwatch.StartNew();
+                    Chart c = flattenCones(comp, attempt);
+                    attempt.Milliseconds = coneWatch.Elapsed.TotalMilliseconds;
+                    ConeAttempts.Add(attempt);
+                    if (c != null) { attempt.Injective = c.Injective; attempt.WithinLimits = c.Info.WithinLimits; }
                     if (c != null && c.Injective && (Method == Methods.Cones || c.Info.WithinLimits)) {
+                        attempt.Accepted = true;
                         charts.Add(c);
                         ConeComponents++;
                         ConeCount += c.Info.Cones;
@@ -358,12 +390,16 @@ namespace g3
             return new ParameterizationResult() { UV = uv, Distortion = ParameterizationDistortion.Compute(mesh, uv) };
         }
 
-        Chart flattenCones(IList<int> tris)
+        Chart flattenCones(IList<int> tris, ConeAttempt attempt)
         {
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cf = new ConeFlattening(sub) { FeatureWeight = FeatureWeight, MaxScaleFactor = MaxConeScaleFactor, MaxCones = MaxCones };
+            if (ConeEarlyStop && Method == Methods.Auto) { cf.EarlyStopCones = 12; cf.EarlyStopFactor = 6; }
             ParameterizationResult r = cf.Compute();
+            attempt.Trace = cf.PlacementTrace;
+            attempt.StoppedEarly = cf.EarlyStopped;
+            attempt.Cones = r.Succeeded ? cf.ConeVertices.Count : -1;
             if (!r.Succeeded)
                 return null;
             var c = makeChart(cf.CutMesh, cf.Cut.CutToInputVertex, cf.Cut.CutToInputTriangle, subToWorkV, subToWorkT);

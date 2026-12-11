@@ -334,7 +334,15 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "torus 4 1 refined", 0, "Success splits 0 | I1 114 (chart 19, two dirs 22, collisions 73, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 96 of 531 | closed | result I2 0 I3 0 | fallback faces 2 I3 0" };
         }
 
+        // (the extraction and its repairs under test: without the last run on a remeshed copy, #2535, which closes some of these refusals)
         internal static QuadRemesher CaseOf(string name, int seed)
+        {
+            QuadRemesher q = CaseOfCore(name, seed);
+            q.RemeshRetry = false;
+            return q;
+        }
+
+        static QuadRemesher CaseOfCore(string name, int seed)
         {
             switch (name) {
                 case "plate": {

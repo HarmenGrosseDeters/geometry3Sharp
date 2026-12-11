@@ -130,15 +130,17 @@ class Program
             r["load_ms"] = sw.ElapsedMilliseconds;
             var swStats = Stopwatch.StartNew();
             bool volumeProbeOnly = Environment.GetEnvironmentVariable("BENCH_VOLUME_PROBE_ONLY") == "1";
-            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") != null)
+            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad")
                 r["before_tris"] = mesh.TriangleCount;
             else
                 Stats(mesh, r, "before");
             r["stats_before_ms"] = swStats.ElapsedMilliseconds;
-            if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "robust" && Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") != null) {
-                // measurement branch only (QuadRemesher on Thingi10K): QuadRemesher with its default options at a target edge of BENCH_QUAD_EDGE times the bounding box diagonal
+            if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad") {
+                // quad: QuadRemesher (#2535) at a target edge of BENCH_QUAD_EDGE (default 0.04) times the bounding box diagonal, default options; BENCH_QUAD_PURE=1: PureQuads,
+                // BENCH_QUAD_CREASE=1: PreserveCreases, BENCH_QUAD_PREREMESH=1: the input remeshed first as the retry does (forced, not only after a refusal),
+                // BENCH_QUAD_RETRY=0: without the retry on a remeshed copy of Compute(); one row per mesh: status, closedness, quality, holes of an open result
                 stage = "quad";
-                double rel = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE"), System.Globalization.CultureInfo.InvariantCulture);
+                double rel = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") ?? "0.04", System.Globalization.CultureInfo.InvariantCulture);
                 r["repair_mode"] = "quad"; r["quad_edge_rel"] = rel;
                 r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
                 r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
@@ -156,13 +158,13 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
-                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1" };
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0" };
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
-                r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["q_remeshed"] = qr.RemeshedRun; r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {
                     var pm = PolyMeshMetrics.Compute(qr.Result);
@@ -192,8 +194,7 @@ class Program
                         for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 1; k < fv.Length; ++k) { int ra = fnd(fv[0]), rb = fnd(fv[k]); if (ra != rb) uf[ra] = rb; } }
                         var roots = new System.Collections.Generic.HashSet<int>(); foreach (int k in uf.Keys.ToArray()) roots.Add(fnd(k));
                         r["comps"] = roots.Count;
-                        r["fill_tried"] = qr.DiagFillTried; r["fill_why"] = qr.DiagFillWhy ?? "";
-                    }
+                                            }
                     double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
                     Array.Sort(cd); Array.Sort(asp);
                     r["corner_p50"] = PolyMeshMetrics.Percentile(cd, 0.5); r["corner_p95"] = PolyMeshMetrics.Percentile(cd, 0.95); r["aspect_p95"] = PolyMeshMetrics.Percentile(asp, 0.95);

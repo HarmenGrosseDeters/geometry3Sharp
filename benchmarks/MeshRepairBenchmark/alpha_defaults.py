@@ -29,7 +29,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_ENV = {"A": {"BENCH_QUAD_EDGE": "0.04", "BENCH_QUAD_PREREMESH": "1"}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_QUAD_EDGE": "0.02", "BENCH_QUAD_PREREMESH": "1"},
+CONFIG_ENV = {"A": {"BENCH_QUAD_EDGE": "0.04"}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_QUAD_EDGE": "0.02"},
               # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
               "D": {"BENCH_QUAD_EDGE": "0.02"},
               "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
@@ -89,7 +89,7 @@ def run_one(mesh, cfg, timeout, bench_dir=HERE, repair_mode="wrappipe"):
     check_mode(repair_mode, cfg)
     env = {k: v for k, v in os.environ.items() if k not in UNSET}
     env.update(CONFIG_ENV[cfg])
-    env.update(BENCH_REPAIR=repair_mode, TIMEOUT=str(timeout))
+    env.update(BENCH_REPAIR="quad" if repair_mode == "robust" else repair_mode, TIMEOUT=str(timeout))   # measurement branch only: robust runs the quad mode
     t0 = time.monotonic()
     out = subprocess.run([os.path.join(bench_dir, "run.sh"), mesh], env=env, capture_output=True, text=True).stdout
     wall = time.monotonic() - t0
