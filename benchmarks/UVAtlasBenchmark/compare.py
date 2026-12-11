@@ -67,6 +67,8 @@ def process(args, item):
         prod = {"status": "timeout" if rc is None else "crash", "ms": None}
     ours_ok = prod.get("status") in ("Success", "DistortionLimitExceeded") and os.path.exists(ours)
     row_ours = evaluate(args, mesh_path, ours if ours_ok else "-", "UVAtlasGenerator", prod, cat, file)
+    if prod.get("cone_attempts") is not None:
+        row_ours["cone_attempts"] = prod["cone_attempts"]   # for cone_trace.py
 
     # xatlas (driver: same input, default options)
     rc, out, _ = run([args.xatlas, inp, xa], args.timeout)

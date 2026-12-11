@@ -23,6 +23,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_FALLBACK_MONOMIALS.md](EXACT_FALLBACK_MONOMIALS.md) | **Test-coupled:** Stack-allocated monomial kernels for exact double predicates at any exponent |
 | [MITERED_SHELL_CELLS.md](MITERED_SHELL_CELLS.md) | Mitered offset: disjoint shell cells instead of overlapping prisms; counting prototype (3.6x to 6.1x fewer pieces on convex inputs), exact shared walls, where the partition applies (#2040) |
 | [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md) | Holistic strategy & architectural review of `MeshMiteredOffset`: full issue & nightly failure inventory, per-stage fixed-corpus measurements, literature check, ranked root causes, alternatives, and ordered work packages (no library code) |
+| [MITERED_VERTEX_POOL_DECISION.md](MITERED_VERTEX_POOL_DECISION.md) | Decision note for the owner: shared vertex pool of `MeshMiteredOffset` (why the nightly seeds `1017179` and `1017371` fail, four options with prior art, effect on output and API, recommendation) |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |
@@ -160,6 +161,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
+| [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |
 | [TPMS_LATTICE.md](TPMS_LATTICE.md) | TPMS lattice generation (`TpmsLattice`) |
 | [TPMS_GRADED_CELL.md](TPMS_GRADED_CELL.md) | Spatially graded TPMS cell sizing |
 

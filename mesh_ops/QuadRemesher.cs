@@ -842,21 +842,21 @@ namespace gs
             int tq = tree.FindNearestTriangle(q);
             if (tp < 0 || tq < 0) return none;
             var prev = new Dictionary<int, int>(); var dist = new Dictionary<int, double>(); var done = new HashSet<int>();
-            var open = new SortedSet<(double, int)>(); dist[tp] = 0; open.Add((0, tp)); prev[tp] = -1;
+            var open = new MeshChartSegmentation.GrowHeap(64); dist[tp] = 0; open.Push(0, tp, 0); prev[tp] = -1;   // (ordered by (distance, triangle), as the SortedSet<(double, int)> it replaces)
             int expanded = 0;
-            while (open.Count > 0) {
-                var (d, t) = open.Min; open.Remove(open.Min);
-                if (!done.Add(t)) continue;
-                if (t == tq) break;
+            double d; int tc, unusedChart;
+            while (open.Pop(out d, out tc, out unusedChart)) {
+                if (!done.Add(tc)) continue;
+                if (tc == tq) break;
                 if (++expanded > SurfaceMaxExpanded) return none;
-                Vector3d ct = mesh.GetTriCentroid(t);
-                Index3i nbs = mesh.GetTriNeighbourTris(t);
+                Vector3d ct = mesh.GetTriCentroid(tc);
+                Index3i nbs = mesh.GetTriNeighbourTris(tc);
                 for (int i = 0; i < 3; ++i) {
                     int nb = nbs[i];
                     if (nb < 0 || done.Contains(nb)) continue;
                     double nd = d + (mesh.GetTriCentroid(nb) - ct).Length;
                     double od;
-                    if (!dist.TryGetValue(nb, out od) || nd < od) { dist[nb] = nd; prev[nb] = t; open.Add((nd, nb)); }
+                    if (!dist.TryGetValue(nb, out od) || nd < od) { dist[nb] = nd; prev[nb] = tc; open.Push(nd, nb, 0); }
                 }
             }
             if (!done.Contains(tq)) return none;

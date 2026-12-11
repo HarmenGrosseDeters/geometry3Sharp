@@ -1,0 +1,470 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using G3Demos.Demos;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> The lignite mine demo (demos/G3Demos/Demos/MineGame.cs): bucket-wheel cutters, exact removed volumes per layer, the haul and spoil balance. </summary>
+    public class MineGameTests
+    {
+        static double SectorArea(CutParams p, int segs)
+        {
+            // the polygon area of the annular sector with the exact rational circle points, centred anywhere
+            var pts = new List<Vector2d>();
+            for (int i = -segs; i <= segs; ++i) pts.Add(Shapes.Circle((0 + (double)i * p.HalfWidth / segs) / 64.0) * p.Outer);
+            for (int i = segs; i >= -segs; --i) pts.Add(Shapes.Circle((0 + (double)i * p.HalfWidth / segs) / 64.0) * p.Inner);
+            double a = 0;
+            for (int i = 0; i < pts.Count; ++i) { Vector2d u = pts[i], v = pts[(i + 1) % pts.Count]; a += u.x * v.y - v.x * u.y; }
+            return Math.Abs(a) / 2;
+        }
+
+        [Fact]
+        public void Cutter_IsAClosedSolidOfTheSectorArea_AndShearKeepsTheVolume()
+        {
+            var p = new CutParams { HalfWidth = 5, Inner = 2, Outer = 6, Height = 2 };
+            DMesh3 flat = MineWorld.MakeCutter(new Vector3d(12, 12, 6), 0, p, 7);
+            MeshCheck chk = MeshCheck.Of(flat, false);
+            Assert.True(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite);
+            Assert.Equal(SectorArea(p, 5) * 2, Shapes.Volume(flat), 9);
+            p.Shear = 0.5;
+            DMesh3 sheared = MineWorld.MakeCutter(new Vector3d(12, 12, 6), 0, p, 7);
+            Assert.True(MeshCheck.Of(sheared, false).Closed);
+            Assert.Equal(Shapes.Volume(flat), Shapes.Volume(sheared), 9);                      // a shear preserves volume
+            Assert.Equal(flat.GetBounds().Max.x + 0.5 * 2, sheared.GetBounds().Max.x, 9);       // the top is shifted along the heading (+x): an overhang above the cut
+        }
+
+        [Theory]
+        [InlineData(1, 0, 0, 0)]
+        [InlineData(0, 1, 0, 16)]
+        [InlineData(-1, 0, 0, 32)]
+        [InlineData(0, -1, 0, 48)]
+        public void HeadingIndex_PicksTheNearestSixtyFourthTurn(double x, double y, double z, int expected)
+            => Assert.Equal(expected, MineWorld.HeadingIndex(new Vector3d(x, y, z)));
+
+        static HashSet<(int, int)> ExpectedTouched(MineWorld w, DMesh3 cutter)
+        {
+            var set = new HashSet<(int, int)>();
+            for (int li = 0; li < w.Layers.Count; ++li) {
+                DMesh3 local = new DMesh3(cutter);
+                double z0 = w.Layers[li].Z0;
+                Shapes.Transform(local, v => new Vector3d(v.x, v.y, v.z - z0));
+                foreach (int idx in w.Layers[li].World.Overlapping(local.GetBounds())) set.Add((li, idx));
+            }
+            return set;
+        }
+
+        [Fact]
+        public void CutAcrossBothLayers_RemovesExactlyTheCutterVolume_SplitByLayer()
+        {
+            var w = new MineWorld();
+            var p = new CutParams { HalfWidth = 5, Inner = 2, Outer = 6, Height = 2 };
+            // the cutter occupies z in [1, 3]: one unit in the coal (z < 2), one in the overburden
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 2.5), new Vector3d(1, 0, 0), p, true);
+            Assert.True(o.Ok && o.Sound, o.Status);
+            double vol = Shapes.Volume(MineWorld.MakeCutter(new Vector3d(12, 12, 2.5), 0, p, 3.0));
+            Assert.Equal(vol / 2, o.Removed["coal"], 9);
+            Assert.Equal(vol / 2, o.Removed["overburden"], 9);
+            Assert.True(o.VerifyResidual >= 0 && o.VerifyResidual < 1e-9, $"residual {o.VerifyResidual}");
+            Assert.True(o.VerifyResidual > 0, "the residual is the maximum over the chunks (floating point sums: small but not zero here)");
+            Assert.Equal(vol, o.VerifiedVolume, 9);                        // the Intersection volumes were computed, and add up to the cutter
+            Assert.True(o.VerifyMs >= 0);
+            var expectedTouched = ExpectedTouched(new MineWorld(), MineWorld.MakeCutter(new Vector3d(12, 12, 2.5), 0, p, 3.0));
+            Assert.True(expectedTouched.Select(t => t.Item1).Distinct().Count() == 2);
+            Assert.Equal(expectedTouched.Count, o.Touched.Count);
+            Assert.True(expectedTouched.SetEquals(o.Touched));
+            Assert.Equal(w.Layers[0].InitialVolume - vol / 2, w.VolumeNow(w.Layers[0]), 9);
+            Assert.Equal(w.Layers[1].InitialVolume - vol / 2, w.VolumeNow(w.Layers[1]), 9);
+            Assert.Equal(vol / 2, w.Pending, 9);
+        }
+
+        [Fact]
+        public void CutInTheOverburden_LeavesTheCoalAlone()
+        {
+            var w = new MineWorld();
+            double coal = w.VolumeNow(w.Layers[1]);
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(0, 1, 0), new CutParams(), false);
+            Assert.True(o.Ok && o.Sound, o.Status);
+            Assert.Equal(0.0, o.Removed["coal"]);
+            Assert.True(o.Removed["overburden"] > 1);
+            Assert.Equal(coal, w.VolumeNow(w.Layers[1]));
+            Assert.Equal(-1.0, o.VerifyResidual);
+            Assert.Equal(0.0, o.VerifiedVolume);
+            Assert.NotEmpty(o.Touched);
+            Assert.All(o.Touched, t => Assert.Equal(0, t.layer));
+        }
+
+        [Fact]
+        public void Cut_ReportsAnUnsoundChunk_WhenTheCheckFails()
+        {
+            var w = new MineWorld { SoundCheck = m => false };
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(o.Ok);
+            Assert.False(o.Sound);
+            Assert.Equal("chunk not closed or not manifold", o.Status);
+        }
+
+        [Fact]
+        public void Cut_IntoABrokenChunk_IsCountedAsFailed_AndTheChunkStaysTheSame()
+        {
+            var w = new MineWorld();
+            // the cutter at (12, 12, 9.5) reaches the overburden chunks around x, y = 12; open one of them
+            var cutter = MineWorld.MakeCutter(new Vector3d(12, 12, 9.5), 0, new CutParams(), 10.0);
+            DMesh3 local = new DMesh3(cutter);
+            Shapes.Transform(local, v => new Vector3d(v.x, v.y, v.z - w.Layers[0].Z0));
+            int idx = w.Layers[0].World.Overlapping(local.GetBounds()).First();
+            w.Layers[0].World.Chunks[idx].RemoveTriangle(0);
+            int tris = w.Layers[0].World.Chunks[idx].TriangleCount;
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.False(o.Ok);
+            Assert.Equal(1, w.Failed);
+            Assert.Contains("overburden chunk", o.Status);
+            Assert.Equal(tris, w.Layers[0].World.Chunks[idx].TriangleCount);
+            Assert.DoesNotContain((0, idx), o.Touched);
+        }
+
+        [Fact]
+        public void Dump_IsRefusedWithoutHaul_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            var d = w.Dump(new Vector3d(12, 12, 10), 2, 1, 1.5);
+            Assert.False(d.ok);
+            Assert.Contains("not enough hauled material", d.status);
+            Assert.Null(w.Spoil);
+            Assert.Equal(0, w.Dumps);
+            Assert.Equal(0.0, w.DumpedBank);
+        }
+
+        [Fact]
+        public void Dump_UsesTheBankVolumeOfTheHeap_AndTheOverburdenBalanceCloses()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            double haul = w.Pending;
+            Assert.True(haul > 1);
+            var d1 = w.Dump(new Vector3d(4, 4, 10), 2, 1, 1.5);
+            var d2 = w.Dump(new Vector3d(5, 4, 10), 2, 1, 1.5);                  // overlaps the first heap: the union adds less than a full heap
+            Assert.True(d1.ok && d2.ok);
+            Assert.True(d2.looseVolume < d1.looseVolume && d2.looseVolume > 0);
+            Assert.Equal(Shapes.Volume(w.Spoil), d1.looseVolume + d2.looseVolume, 9);
+            Assert.Equal(haul - Shapes.Volume(w.Spoil) / MineWorld.Swell, w.Pending, 9);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+            Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
+        }
+
+        static MineWorld WorldWithHaul(int cuts)
+        {
+            var w = new MineWorld();
+            for (int i = 0; i < cuts; ++i) w.Cut(new Vector3d(8 + 4 * (i % 4), 8 + 5 * (i / 4), 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            return w;
+        }
+
+        [Fact]
+        public void Spreader_PlacesDisjointHeaps_UntilTheHaulIsUsed_AndTheBalanceCloses()
+        {
+            MineWorld w = WorldWithHaul(6);
+            double haul = w.Pending;
+            var r = w.SpreaderRun(1000);
+            Assert.True(r.Placed >= 2, "the haul feeds several heaps");
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Equal(r.Placed, w.HeapsPlaced);
+            Assert.Equal(r.Placed, w.Dumps);
+            Assert.Equal(Shapes.Volume(w.Spoil), r.Loose, 9);                         // the heaps do not touch: the loose volumes add up
+            double heapBank = Shapes.Volume(MineWorld.Frustum(0, 0, 10, 2, 1, 1.5, 12)) / MineWorld.Swell;
+            Assert.True(w.Pending < heapBank + 1e-9, "less than one more heap is left");
+            Assert.Equal(haul - r.Placed * heapBank, w.Pending, 9);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+            Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_StopsAtTheRequestedCount_AndContinuesAtTheNextPosition()
+        {
+            MineWorld w = WorldWithHaul(6);
+            var a = w.SpreaderRun(1);
+            Assert.Equal(1, a.Placed);
+            Assert.Equal("requested heaps placed", a.Stopped);
+            var b = w.SpreaderRun(1);
+            Assert.Equal(1, b.Placed);
+            Assert.Equal(2, w.HeapsPlaced);
+            Vector3d p0 = MineWorld.HeapPosition(0), p1 = MineWorld.HeapPosition(1);
+            Assert.Equal(MineWorld.DumpPitch, p1.x - p0.x);
+            Assert.Equal(p0.y, p1.y);
+            AxisAlignedBox3d bb = w.Spoil.GetBounds();
+            Assert.True(bb.Min.x >= p0.x - 2 - 1e-9 && bb.Max.x <= p1.x + 2 + 1e-9);   // two heaps of base radius 2 at the first two positions
+            Assert.Equal(p0.z, bb.Min.z);
+            Vector3d first2 = MineWorld.HeapPosition(MineWorld.DumpColumns), last = MineWorld.HeapPosition(MineWorld.DumpColumns * MineWorld.DumpRows - 1);
+            Assert.Equal(new Vector3d(MineWorld.DumpX0, MineWorld.DumpY0 + MineWorld.DumpPitch, 10), first2);                       // the second row starts after DumpColumns heaps
+            Assert.Equal(new Vector3d(MineWorld.DumpX0 + MineWorld.DumpPitch * (MineWorld.DumpColumns - 1), MineWorld.DumpY0 + MineWorld.DumpPitch * (MineWorld.DumpRows - 1), 10), last);
+        }
+
+        [Fact]
+        public void Spreader_WithoutHaul_PlacesNothing_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            var r = w.SpreaderRun(5);
+            Assert.Equal(0, r.Placed);
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Null(w.Spoil);
+            Assert.Equal(0, w.HeapsPlaced);
+        }
+
+        [Fact]
+        public void Spreader_StopsWhenTheDumpFieldIsFull()
+        {
+            var w = new MineWorld();
+            w.Pending = 1e6;
+            var r = w.SpreaderRun(1000);
+            Assert.Equal(MineWorld.DumpColumns * MineWorld.DumpRows, r.Placed);
+            Assert.Equal("the dump field is full", r.Stopped);
+            Assert.Equal(0, w.SpreaderRun(1).Placed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_IsDeterministic()
+        {
+            MineWorld a = WorldWithHaul(6), b = WorldWithHaul(6);
+            a.SpreaderRun(1000); b.SpreaderRun(1000);
+            Assert.Equal(a.Hash(), b.Hash());
+        }
+
+        [Fact]
+        public void Frustum_HasTheClosedFormVolume()
+        {
+            DMesh3 f = MineWorld.Frustum(1, 2, 3, 2, 1, 1.5, 12);
+            MeshCheck chk = MeshCheck.Of(f, false);
+            Assert.True(chk.Closed && chk.Manifold);
+            double ab = 12 * 0.5 * 2 * 2 * Math.Sin(2 * Math.PI / 12), at = 12 * 0.5 * 1 * 1 * Math.Sin(2 * Math.PI / 12);   // the 12-gon areas (rational circle points are not uniform: loose bound)
+            double expect = 1.5 / 3 * (ab + at + Math.Sqrt(ab * at));
+            Assert.InRange(Shapes.Volume(f), expect * 0.9, expect * 1.1);
+            Assert.Equal(3.0, f.GetBounds().Min.z);
+            Assert.Equal(4.5, f.GetBounds().Max.z);
+        }
+
+        [Fact]
+        public void ScriptedMine_IsSound_AndPinnedToTheBrowserCheck()
+        {
+            string line = MineScript.Run("{\"Cuts\":8}");
+            Assert.Contains("failed=0 unsound=0", line);
+            Assert.Contains("refused=0", line);
+            Assert.Contains("chain=8e30cd085f0641a8 out=e2022ee4316ac626", line);            // pinned in demos/G3Demos/e2e/mine-game.mjs
+            string again = MineScript.Run("{\"Cuts\":8}");
+            Assert.Equal(line.Substring(line.IndexOf("overburden=")), again.Substring(again.IndexOf("overburden=")));      // the volumes, residuals and hashes (the timing before them differs)
+        }
+
+        [Fact]
+        public void BenchCutter_IsAClosedSolid_WithBatteredWalls()
+        {
+            DMesh3 b = MineWorld.BenchCutter(0, 0, 10, 10, 0, 2, 0.5);
+            Assert.True(MeshCheck.Of(b, false).Closed);
+            Assert.Equal((12.0 * 12 * 12 - 10.0 * 10 * 10) / 3, Shapes.Volume(b), 9);        // the width grows from 10 to 12 over the height
+            AxisAlignedBox3d bb = b.GetBounds();
+            Assert.Equal(-1.0, bb.Min.x);
+            Assert.Equal(11.0, bb.Max.y);
+        }
+
+        [Fact]
+        public void Pit_TakesOutTheBenchVolume_AndExposesTheCoalSeam()
+        {
+            MineWorld w = MineWorld.CreatePit();
+            MineLayer ob = w.Layers[0], coal = w.Layers[1];
+            // levels of the benches: half width h0 at the floor, growing by 0.5 per unit of height over 2 units: area (2 h)^2
+            double expected = 0;
+            foreach (double h0 in new[] { 12.0, 9.0, 6.0, 3.0 })
+                expected += 4 * (Math.Pow(h0 + 1, 3) - Math.Pow(h0, 3)) / 1.5;
+            Assert.Equal(32.0 * 32 * 8 - expected, w.VolumeNow(ob), 6);
+            Assert.Equal(32.0 * 32 * 2, w.VolumeNow(coal), 9);                    // the last floor is the top of the seam: no coal removed
+            Assert.Equal(w.VolumeNow(ob), ob.InitialVolume);                      // the balance starts from the pit
+            Assert.Equal(0.0, w.Pending);
+            Assert.Equal(0, w.Cuts);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9, "residual");
+            int empty = 0;
+            foreach (MineLayer l in w.Layers)
+                foreach (DMesh3 c in l.World.Chunks) {
+                    if (c.TriangleCount == 0) { ++empty; continue; }                // a chunk the pit removed completely
+                    MeshCheck chk = MeshCheck.Of(c, false);
+                    Assert.True(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite, $"closed {chk.Closed} winding {chk.WindingClosed} manifold {chk.Manifold} finite {chk.Finite} boundary {chk.BoundaryEdges}");
+                }
+            Assert.True(empty > 0, "the pit empties whole chunks");
+        }
+
+        [Fact]
+        public void CutInThePit_ReachesTheCoal_WithAnExactVolumeCheck()
+        {
+            MineWorld w = MineWorld.CreatePit();
+            // on the lowest floor (z = 2): the cutter spans [1.5, 3.5]... half in the coal below, the rest above it in the pit
+            MineOutcome o = w.Cut(new Vector3d(16, 16, 1.5), new Vector3d(1, 0, 0), new CutParams { Height = 1.5 }, true);
+            Assert.True(o.Ok && o.Sound, o.Status);
+            Assert.True(o.Removed["coal"] > 1);
+            Assert.True(o.VerifyResidual < 1e-9);
+            Assert.True(w.CoalRemoved > 1);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
+        [Fact]
+        public void Render_PutsEachLayerInItsOwnFrame_AndColoursCoalBlack()
+        {
+            var w = new MineWorld();
+            RenderMesh coal = w.Render(1, 0), ob = w.Render(0, 0);
+            Assert.Equal(0.10f, coal.colors[0]);
+            float maxCoalZ = Enumerable.Range(0, coal.positions.Length / 3).Max(i => coal.positions[3 * i + 2]);
+            float minObZ = Enumerable.Range(0, ob.positions.Length / 3).Min(i => ob.positions[3 * i + 2]);
+            Assert.Equal(2f, maxCoalZ);
+            Assert.Equal(2f, minObZ);
+        }
+
+        // ---- sections ----
+
+        [Fact]
+        public void ClippedArea_ClipsATriangleToAZRange()
+        {
+            Assert.Equal(1.5, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 0, 1), 12);
+            Assert.Equal(0.5, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 1, 2), 12);
+            Assert.Equal(2.0, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, -1, 3), 12);
+            Assert.Equal(0.0, MineWorld.ClippedArea(0, 0, 2, 0, 0, 2, 3, 4), 12);
+        }
+
+        [Theory]
+        [InlineData(0, 10.0)]     // inside a chunk
+        [InlineData(0, 12.0)]     // exactly on a chunk plane
+        [InlineData(1, 6.5)]
+        [InlineData(1, 8.0)]
+        public void Section_OfAnUntouchedWorld_HasTheFullStrataArea(int axis, double p)
+        {
+            var w = new MineWorld();                                          // 24 x 24 units, strata over 10 units of height
+            string before = w.Hash();
+            MineWorld.SectionResult r = w.Section(axis, p);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(before, w.Hash());                                   // the world is not changed
+            Assert.Equal(24.0 * 10, r.Area, 9);
+            for (int k = 0; k < MineWorld.Strata.Length; ++k)
+                Assert.Equal(24.0 * (MineWorld.Strata[k].z1 - MineWorld.Strata[k].z0), r.BandArea[k], 9);
+            Assert.NotEmpty(r.Chunks.Where(c => c.mesh != null));
+        }
+
+        [Fact]
+        public void Section_DropsTheChunksBehindThePlane_AndKeepsTheOthers()
+        {
+            var w = new MineWorld();
+            MineWorld.SectionResult r = w.Section(0, 12);                    // cells 0, 1, 2 along x lie behind the plane
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                int cell = chunk % w.Layers[layer].World.Nx;
+                if (cell < 3) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            MineWorld.SectionResult r2 = w.Section(0, 10);                   // the plane crosses cell 2
+            Assert.All(r2.Chunks.Where(c => c.chunk % 6 == 2), c => Assert.NotNull(c.mesh));
+            Assert.All(r2.Chunks.Where(c => c.chunk % 6 < 2), c => Assert.Null(c.mesh));
+        }
+
+        [Fact]
+        public void Section_OfANonSquareWorld_StepsTheChunksAlongYByTheYGrid()
+        {
+            var w = new MineWorld(24, 16, 2, 8, 4);                          // 6 x 4 chunks: a wrong row/column mix-up shows
+            Assert.NotEqual(w.Layers[0].World.Nx, w.Layers[0].World.Ny);
+            MineWorld.SectionResult r = w.Section(1, 8);                     // rows 0 and 1 lie behind the plane, the plane is the start of row 2
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(24.0 * 10, r.Area, 9);
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 2) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            MineWorld.SectionResult r2 = w.Section(1, 6);                    // inside row 1
+            foreach (var (layer, chunk, mesh) in r2.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                int row = chunk / cw.Nx % cw.Ny;
+                if (row < 1) Assert.Null(mesh); else Assert.NotNull(mesh);
+            }
+            Assert.Equal(24.0 * 10, r2.Area, 9);
+        }
+
+        [Fact]
+        public void Section_OfACutWorld_KeepsTheHiddenFaceSetOfTheChunksBeyondThePlane()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(14, 12, 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            Assert.True(w.Layers[0].World.SeamTriangles() > 0);
+            MineWorld.SectionResult r = w.Section(0, 8);                     // chunks of cell 2 and beyond (x >= 8) are not crossed
+            int compared = 0;
+            foreach (var (layer, chunk, mesh) in r.Chunks) {
+                ChunkedWorld cw = w.Layers[layer].World;
+                if (chunk % cw.Nx < 3) continue;                     // cell 2 starts on the plane: its face there is the cap, drawn on purpose
+                RenderMesh plain = w.Render(layer, chunk);
+                Assert.Equal(plain?.indices.Length ?? 0, mesh?.indices.Length ?? 0);   // the same faces stay hidden as in the plain view
+                ++compared;
+            }
+            Assert.True(compared > 10);
+        }
+
+        [Fact]
+        public void Section_OnAChunkPlane_DrawsTheCapOfTheChunkBesideIt()
+        {
+            var w = new MineWorld();
+            MineWorld.SectionResult r = w.Section(0, 12);                    // cell 3 starts exactly at x = 12
+            var (layer, chunk, mesh) = r.Chunks.First(c => c.layer == 0 && c.chunk == 3);
+            // cap (2) + the outer face at y = 0 (2) + the outer bottom face (2); the faces towards chunks that are kept stay hidden
+            Assert.Equal(6, mesh.indices.Length / 3);
+            float minX = Enumerable.Range(0, mesh.positions.Length / 3).Min(i => mesh.positions[3 * i]);
+            Assert.Equal(12f, minX);
+        }
+
+        [Fact]
+        public void Dump_WhoseUnionFails_IsCountedAsFailed_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(w.Dump(new Vector3d(4, 4, 10), 2, 1, 1.5).ok);
+            w.Spoil.RemoveTriangle(0);                                       // the spoil is no longer a closed solid: the union refuses it
+            double pending = w.Pending;
+            int tris = w.Spoil.TriangleCount;
+            var d = w.Dump(new Vector3d(5, 4, 10), 2, 1, 1.5);
+            Assert.False(d.ok);
+            Assert.Equal(1, w.Failed);
+            Assert.Equal(1, w.Dumps);
+            Assert.Equal(pending, w.Pending);
+            Assert.Equal(tris, w.Spoil.TriangleCount);
+        }
+
+        static double PitWidthBand(double z0, double z1)
+        {
+            // the pit's width in y through its centre at height z: 2 * (h0 + 0.5 (z - floor)) on each bench (h0 12, 9, 6, 3, floors 8, 6, 4, 2)
+            double area = 0;
+            foreach (var (h0, floor) in new[] { (12.0, 8.0), (9.0, 6.0), (6.0, 4.0), (3.0, 2.0) }) {
+                double a = Math.Max(z0, floor), b = Math.Min(z1, floor + 2);
+                if (b <= a) continue;
+                double wa = 2 * (h0 + 0.5 * (a - floor)), wb = 2 * (h0 + 0.5 * (b - floor));
+                area += (wa + wb) / 2 * (b - a);
+            }
+            return area;
+        }
+
+        [Fact]
+        public void Section_ThroughThePit_HasTheStrataAreaOfTheBenches()
+        {
+            MineWorld w = MineWorld.CreatePit();                             // 32 x 32, benches centred on x = y = 16
+            MineWorld.SectionResult r = w.Section(0, 16);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(32.0 * 10 - PitWidthBand(0, 10), r.Area, 7);
+            for (int k = 0; k < MineWorld.Strata.Length; ++k) {
+                var (name, z0, z1, _) = MineWorld.Strata[k];
+                Assert.True(Math.Abs(r.BandArea[k] - (32.0 * (z1 - z0) - PitWidthBand(z0, z1))) < 1e-7, $"{name}: {r.BandArea[k]}");
+            }
+            Assert.Equal(64.0, r.BandArea[5], 9);                            // the seam is untouched
+        }
+
+        [Fact]
+        public void Section_ClipsTheSpoil()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(w.Dump(new Vector3d(10, 10, 10), 3, 1, 2).ok);
+            Assert.NotNull(w.Section(0, 10).Spoil);                           // the heap spans x = 7 .. 13: part of it is left
+            Assert.Null(w.Section(0, 14).Spoil);                              // all of it is behind the plane
+        }
+    }
+}

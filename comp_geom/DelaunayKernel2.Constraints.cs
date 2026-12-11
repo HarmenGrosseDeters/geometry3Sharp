@@ -657,6 +657,7 @@ namespace g3
             }
 
             // mark the cavity triangle slots so uncrossed edges shared between two cavity triangles (hanging edges) are detected
+            EnsureMark();
             if (stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
             int cavStamp = ++stamp;
             for (int i = 0; i < cavSlots.Count; ++i) mark[cavSlots[i]] = cavStamp;
