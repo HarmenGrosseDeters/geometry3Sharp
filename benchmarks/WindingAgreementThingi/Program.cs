@@ -52,7 +52,7 @@ static class Program
             tree.FastWindingNumber(Vector3d.Zero);
             var st = new Dictionary<(string cls, int beta, int bin), Stat>();
             var worst = new List<(double score, string cls, double dist, double wE, double wF, double beta)>();
-            var rng = new Random(unchecked((int)(2166136261u ^ (uint)id.GetHashCode()) ^ 20261211));
+            var rng = new Random(int.TryParse(id, NumberStyles.None, ci, out int idNum) ? unchecked(idNum * 31 + 20261211) : 20261211);   // (string.GetHashCode is randomized per process)
             double exactMs = 0, fastMs = 0;
             var sw = Stopwatch.StartNew();
             bool truncated = false;
