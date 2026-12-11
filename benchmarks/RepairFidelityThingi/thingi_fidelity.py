@@ -160,6 +160,18 @@ def summary(paths):
         cnt = [sum(1 for x in a if x > t) for t in th]
         print(f"| {name} | {len(a)} | {pct(a, .5):.2e} | {pct(a, .95):.2e} | {pct(a, .99):.2e} | {max(a, default=float('nan')):.2e} | "
               + " | ".join(f"{n} ({100 * n / max(1, len(a)):.1f} %)" for n in cnt) + " | " + ", ".join(f"{t:g}" for t in th) + " |")
+    closed = [r for r in ms if r.get("open_edges_in") == 0]
+    if any("open_edges_in" in r for r in ms):
+        print(f"\n{len(closed)} of {len(ms)} measured inputs are closed (no open edge). A result is closed, so on an open input its hole caps lie far from the input: "
+              "the Hausdorff distance result -> input is meaningful on the closed inputs only:\n")
+        print("| closed inputs | n | median | p95 | p99 | max | > t1 | > t2 | > t3 |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for name, key, f, th in METRICS:
+            if key not in ("hd_res_in", "vol_change", "vol_iou"):
+                continue
+            a = [f(v) if f else v for r in closed for v in [num(r, key)] if v is not None]
+            print(f"| {name} | {len(a)} | {pct(a, .5):.2e} | {pct(a, .95):.2e} | {pct(a, .99):.2e} | {max(a, default=float('nan')):.2e} | "
+                  + " | ".join(f"{sum(1 for x in a if x > t)} ({100 * sum(1 for x in a if x > t) / max(1, len(a)):.1f} %)" for t in th) + " |")
     bad = [r for r in rs if r["verdict"] not in ("clean",)]
     if bad:
         print("\n### Cases without a measured clean result (id, triangles, verdict, path, reason)\n")

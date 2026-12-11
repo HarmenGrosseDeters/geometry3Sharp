@@ -15,6 +15,7 @@
 //   max_res_in, max_in_res, chamfer = the sampled (lower bound) maxima and the mean over both directions
 //   open_edges_in/out, parts_in, inside_out_parts_in = what kind of input it is; far_area_share_1e3/1e2 = share of the result's area (by triangle centroid) farther than
 //                 1e-3 / 1e-2 of the diagonal from the input's surface (hole caps and invented geometry show here)
+//   wn_matrix = 16 counts [input bin * 4 + result bin] of the winding numbers at 20000 points (bins: < -0.5, |w| < 0.5, one layer, >= 1.5)
 //   signed_vol_in / signed_vol_out = the divergence theorem volumes (diagnostics: the input's is not a volume where it intersects itself)
 // verdict: clean (Apply() true and NotCleanReason empty), not clean, failed (Apply() false, the library says no: no fidelity measures),
 // exception, load-failed. A measure that ran out of its budget (budget_s, default 60 per measure) is NaN and its "*_timeout" flag is set.
@@ -83,6 +84,19 @@ static class Program
                 }
                 row["far_area_share_" + (fr == 1e-3 ? "1e3" : "1e2")] = area > 0 ? far / area : 0.0;
             }
+            // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
+            // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
+            if (mesh.TriangleCount <= 300000) {
+                var inTree = tree; var outTree = new DMeshAABBTree3(result, true);
+                var box = MeshRepairMetrics.TriangleBounds(mesh);
+                var rnd = new Random(1);
+                var wm = new int[16];
+                for (int i = 0; i < 20000; ++i) {
+                    var q = new Vector3d(box.Min.x + rnd.NextDouble() * box.Width, box.Min.y + rnd.NextDouble() * box.Height, box.Min.z + rnd.NextDouble() * box.Depth);
+                    wm[WBin(inTree.FastWindingNumber(q)) * 4 + WBin(outTree.FastWindingNumber(q))]++;
+                }
+                row["wn_matrix"] = wm;
+            }
             row["signed_vol_in"] = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
             row["signed_vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
 
@@ -123,6 +137,8 @@ static class Program
         }
         return 0;
     }
+
+    static int WBin(double w) => w < -0.5 ? 0 : w < 0.5 ? 1 : w < 1.5 ? 2 : 3;
 
     static int CountBoundaryEdges(DMesh3 m)
     {
