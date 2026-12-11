@@ -36,25 +36,26 @@ namespace G3Demos.Demos
     /// </summary>
     public static class Stability
     {
-        struct Tri { public Vector3d A, B, C; public double Nz; }
+        internal struct Tri { public Vector3d A, B, C; public double Nz; }
 
         /// <summary>
-        /// The drawn surface of the whole world: the visible triangles of every chunk, minus the seam triangles the exact test of <see cref="ChunkedWorld.VisibleTriangles(int)"/> misses:
-        /// a Boolean leaves a vertex a few 1e-7 off the chunk plane, so a face of the interface between two solid chunks can fail the exact plane test and stay "visible".
-        /// Such a triangle (all vertices within tolerance of the same inner grid plane, centroid inside a triangle of the neighbour's face in that plane) is dropped
+        /// The surface of the whole world as the stability check sees it: every triangle of every chunk except the interface between two solid chunks. A triangle lying in an inner
+        /// grid plane (all vertices within <see cref="PlaneTolerance"/> of it) is hidden when the faces of the neighbouring chunk in that plane cover it completely (area covered at least
+        /// 1 - 1e-6); one that is only partly covered, or not at all, is a wall or roof of a cavity and stays. This replaces <see cref="ChunkedWorld.VisibleTriangles(int)"/>, whose centroid
+        /// test hides a big face over a cavity that is flush with a chunk plane (the roof of such a cavity is the untouched bottom face of the chunk above, and its centroid lies in the
+        /// neighbour's face around the hole), and whose exact plane test misses faces with a vertex slightly off the plane.
         /// </summary>
-        static List<Tri> Surface(ChunkedWorld w)
+        internal static List<Tri> Surface(ChunkedWorld w)
         {
             var list = new List<Tri>();
             int[] n = { w.Nx, w.Ny, w.Nz };
             double[] c = { w.Cx, w.Cy, w.Cz };
-            double tol = 1e-5 * Math.Max(w.Nx * w.Cx, Math.Max(w.Ny * w.Cy, w.Nz * w.Cz)) / 16;
+            double tol = PlaneTolerance(w);
             int PlaneOf(Vector3d a, Vector3d b, Vector3d cc, out int q)
             {
                 q = 0;
                 for (int axis = 0; axis < 3; ++axis) {
-                    double r = a[axis] / c[axis];
-                    double rq = Math.Round(r);
+                    double rq = Math.Round(a[axis] / c[axis]);
                     if (rq <= 0 || rq >= n[axis]) continue;
                     double p = rq * c[axis];
                     if (Math.Abs(a[axis] - p) <= tol && Math.Abs(b[axis] - p) <= tol && Math.Abs(cc[axis] - p) <= tol) { q = (int)rq; return axis; }
@@ -65,7 +66,7 @@ namespace G3Demos.Demos
                 DMesh3 m = w.Chunks[i];
                 int[] cell = { i % w.Nx, i / w.Nx % w.Ny, i / (w.Nx * w.Ny) };
                 var neighbour = new Dictionary<(int, int), List<(Vector3d, Vector3d, Vector3d)>>();
-                foreach (int tid in w.VisibleTriangles(i)) {
+                foreach (int tid in m.TriangleIndices()) {
                     Index3i t = m.GetTriangle(tid);
                     Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), cc = m.GetVertex(t.c);
                     int axis = PlaneOf(a, b, cc, out int q);
@@ -83,8 +84,8 @@ namespace G3Demos.Demos
                                 }
                                 neighbour[(axis, q)] = faces;
                             }
-                            Vector3d cen = (a + b + cc) / 3;
-                            if (faces.Any(f => InTriangle2D(cen, f.Item1, f.Item2, f.Item3, axis))) continue;
+                            foreach (Tri piece in Uncovered(a, b, cc, faces, axis)) list.Add(piece);
+                            continue;
                         }
                     }
                     double nz = (b.x - a.x) * (cc.y - a.y) - (b.y - a.y) * (cc.x - a.x);      // z of the (unnormalized) normal: the signed area of the projection; its sign is up or down
@@ -94,17 +95,97 @@ namespace G3Demos.Demos
             return list;
         }
 
-        static bool InTriangle2D(Vector3d p, Vector3d a, Vector3d b, Vector3d c, int dropAxis)
+        /// <summary>
+        /// How far a vertex may lie off a chunk plane and still count as in it: 2^-20 (9.5e-7) of a 16 unit world, scaled with the world. The offsets seen after Booleans with skew cutters
+        /// are up to 3.8e-7 (an intersection of a nearly parallel cutter edge with the plane, rounded to doubles); axis-parallel cuts round exactly and leave none. 2.5 times the largest
+        /// offset seen keeps the margin small, so that a roof a hundredth of a millimetre off a plane is still a roof
+        /// </summary>
+        internal static double PlaneTolerance(ChunkedWorld w) => Math.Max(w.Nx * w.Cx, Math.Max(w.Ny * w.Cy, w.Nz * w.Cz)) / 16 * 9.5367431640625e-7;
+
+        static double PolyArea(List<(double x, double y)> poly)
         {
-            int i = dropAxis == 0 ? 1 : 0, j = dropAxis == 2 ? 1 : 2;
-            double px = p[i], py = p[j];
-            double d1 = (px - b[i]) * (a[j] - b[j]) - (a[i] - b[i]) * (py - b[j]);
-            double d2 = (px - c[i]) * (b[j] - c[j]) - (b[i] - c[i]) * (py - c[j]);
-            double d3 = (px - a[i]) * (c[j] - a[j]) - (c[i] - a[i]) * (py - a[j]);
-            return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+            double pa = 0;
+            for (int k = 0; k < poly.Count; ++k) { var q0 = poly[k]; var q1 = poly[(k + 1) % poly.Count]; pa += q0.x * q1.y - q1.x * q0.y; }
+            return pa / 2;
         }
 
-        static double Area(Vector3d a, Vector3d b, Vector3d c)
+        /// <summary> the part of a convex polygon on the left of the directed line p0 -> p1 (<paramref name="left"/>) or on its right </summary>
+        static List<(double x, double y)> ClipHalf(List<(double x, double y)> poly, (double x, double y) p0, (double x, double y) p1, bool left)
+        {
+            double Side((double x, double y) p) => ((p1.x - p0.x) * (p.y - p0.y) - (p1.y - p0.y) * (p.x - p0.x)) * (left ? 1 : -1);
+            var next = new List<(double x, double y)>();
+            for (int k = 0; k < poly.Count; ++k) {
+                var s0 = poly[k]; var s1 = poly[(k + 1) % poly.Count];
+                double d0 = Side(s0), d1 = Side(s1);
+                if (d0 >= 0) next.Add(s0);
+                if ((d0 >= 0) != (d1 >= 0)) { double u = d0 / (d0 - d1); next.Add((s0.x + (s1.x - s0.x) * u, s0.y + (s1.y - s0.y) * u)); }
+            }
+            return next;
+        }
+
+        /// <summary>
+        /// The part of an in-plane triangle that the neighbour's faces in the same plane do not cover (the triangle itself if they do not touch it, nothing if they cover it up to
+        /// 1e-6 of its area). A big face of the chunk above a cavity that is flush with the plane is then cut down to the roof over the cavity. Convex pieces, clipped by Sutherland-Hodgman
+        /// against each neighbour face (the faces of a chunk do not overlap), are fanned into triangles of the original orientation; their 3D points lie on the triangle's plane.
+        /// </summary>
+        static List<Tri> Uncovered(Vector3d a, Vector3d b, Vector3d c, List<(Vector3d a, Vector3d b, Vector3d c)> faces, int axis)
+        {
+            int i = axis == 0 ? 1 : 0, j = axis == 2 ? 1 : 2;
+            var tri = new List<(double x, double y)> { (a[i], a[j]), (b[i], b[j]), (c[i], c[j]) };
+            double signed = PolyArea(tri);
+            double nzOf(Vector3d p, Vector3d q, Vector3d r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+            if (signed == 0) return new List<Tri>();
+            bool flip = signed < 0;
+            if (flip) tri.Reverse();
+            double area = Math.Abs(signed);
+            double xmin = tri.Min(p => p.x), xmax = tri.Max(p => p.x), ymin = tri.Min(p => p.y), ymax = tri.Max(p => p.y);
+            var pieces = new List<List<(double x, double y)>> { tri };
+            bool touched = false;
+            foreach (var f in faces) {
+                var fp = new List<(double x, double y)> { (f.a[i], f.a[j]), (f.b[i], f.b[j]), (f.c[i], f.c[j]) };
+                if (fp.Max(p => p.x) < xmin || fp.Min(p => p.x) > xmax || fp.Max(p => p.y) < ymin || fp.Min(p => p.y) > ymax) continue;
+                if (PolyArea(fp) < 0) fp.Reverse();
+                var next = new List<List<(double x, double y)>>();
+                foreach (var piece in pieces) {
+                    var rest = piece;                                   // what is left of the piece after cutting away the part on the inner side of each edge in turn
+                    var outside = new List<List<(double x, double y)>>();
+                    for (int e = 0; e < 3 && rest.Count >= 3; ++e) {
+                        var p0 = fp[e]; var p1 = fp[(e + 1) % 3];
+                        var o = ClipHalf(rest, p0, p1, false);
+                        if (o.Count >= 3 && Math.Abs(PolyArea(o)) > 0) outside.Add(o);
+                        rest = ClipHalf(rest, p0, p1, true);
+                    }
+                    if (rest.Count >= 3 && Math.Abs(PolyArea(rest)) > 0) touched = true;   // the face covers a part of this piece
+                    next.AddRange(outside);
+                }
+                pieces = next;
+                if (pieces.Count == 0) break;
+            }
+            double left = pieces.Sum(p => Math.Abs(PolyArea(p)));
+            var result = new List<Tri>();
+            if (!touched) { result.Add(new Tri { A = a, B = b, C = c, Nz = nzOf(a, b, c) }); return result; }
+            if (left <= area * 1e-6) return result;
+            // 3D point of a plane point: barycentric coordinates in the original triangle
+            Vector3d At((double x, double y) p)
+            {
+                double d = (tri[1].y - tri[2].y) * (tri[0].x - tri[2].x) + (tri[2].x - tri[1].x) * (tri[0].y - tri[2].y);
+                double l1 = ((tri[1].y - tri[2].y) * (p.x - tri[2].x) + (tri[2].x - tri[1].x) * (p.y - tri[2].y)) / d;
+                double l2 = ((tri[2].y - tri[0].y) * (p.x - tri[2].x) + (tri[0].x - tri[2].x) * (p.y - tri[2].y)) / d;
+                Vector3d v0 = flip ? c : a, v1 = b, v2 = flip ? a : c;
+                return v0 * l1 + v1 * l2 + v2 * (1 - l1 - l2);
+            }
+            foreach (var piece in pieces) {
+                if (Math.Abs(PolyArea(piece)) <= area * 1e-9) continue;
+                for (int k = 1; k + 1 < piece.Count; ++k) {
+                    Vector3d p0 = At(piece[0]), p1 = At(piece[k]), p2 = At(piece[k + 1]);
+                    if (flip) { var tmp = p1; p1 = p2; p2 = tmp; }
+                    result.Add(new Tri { A = p0, B = p1, C = p2, Nz = nzOf(p0, p1, p2) });
+                }
+            }
+            return result;
+        }
+
+        internal static double Area(Vector3d a, Vector3d b, Vector3d c)
         {
             Vector3d u = b - a, v = c - a;
             Vector3d n = new Vector3d(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
@@ -112,7 +193,7 @@ namespace G3Demos.Demos
         }
 
         /// <summary> z of the plane of the triangle at (x, y), with the barycentric inclusion test; NaN if (x, y) is outside or the triangle is vertical </summary>
-        static double ZAt(Tri t, double x, double y)
+        internal static double ZAt(Tri t, double x, double y)
         {
             double d = (t.B.y - t.C.y) * (t.A.x - t.C.x) + (t.C.x - t.B.x) * (t.A.y - t.C.y);
             if (d == 0) return double.NaN;
