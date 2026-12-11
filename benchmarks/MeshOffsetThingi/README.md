@@ -1,0 +1,34 @@
+# MeshOffsetThingi
+
+`MeshOffset` (signed distance field + dual contouring, [design](../../docs/design/MESH_OFFSET.md)) on real closed solids: Outward and Inward at a few
+distances (fractions of the bounding box diagonal) on the seeded sample of the clean Thingi10K models that [MeshMiteredOffsetThingi](../MeshMiteredOffsetThingi/README.md)
+uses; the planning, fetching and running are that benchmark's script (`thingi_offset.py`), so the same count, max-tris, fractions and modes give the same cases.
+Nothing of the data is committed; the rows hold ids, sizes, verdicts and times, never a mesh or a coordinate.
+
+One process is one case (model, mode, distance) and prints one JSON row. The verdicts:
+
+| verdict | meaning |
+|---|---|
+| `ok` | `Success`, closed, finite, `MeshRobustRepair.NotCleanReason(.., checkSelfIntersections: true)` empty (no degenerate triangle), `SelfIntersectionFree` and `BandCertified` |
+| `empty` | `Status.Empty`: an inset that consumed the solid; a correct answer, left out of the rates |
+| `defect` | `Success`, but one guarantee is not met (`defects`: not-closed, non-finite, not-clean, intersecting, band-uncertified) |
+| `refused-input` | `InvalidInput`, `NotClosed` or `InsideOut`; a second column repairs the input with `MeshRobustRepair` and offsets again (`rep_*` fields) |
+| `refused` | any other status (`Failed`, `GridTooLarge`, `NotResolved`, `Cancelled`) |
+| `error`, `load-failed`, `timeout`, `process failed` | breakage of the case itself |
+
+Also in a row: runtime and the phases of `PhaseMilliseconds`, the cell size, result triangles, degenerate triangles, `BandDeviation` over the distance, and for an `ok`
+case the `MeshMiteredOffset` result of the same case (`ref_*`, budget 60 s) with the certified symmetric Hausdorff distance between the two over the distance
+(`hd_over_d`). The two surfaces differ by design at convex corners (round against mitered), so that figure is a comparison, not an error. With
+`summary ... --mitered <rows of a MeshMiteredOffsetThingi run>` the summary also cross-tabulates the verdicts against that run's (cases that time out there, wrong or refused).
+
+```
+dotnet build benchmarks/MeshOffsetThingi/MeshOffsetThingi.csproj -c Release
+S=benchmarks/MeshOffsetThingi/thingi_sdf_offset.py
+python3 $S plan cases.jsonl --count 300 --max-tris 20000          # --fractions 0.005,0.02,0.05 --modes Outward,Inward --shard I --shards K
+python3 $S fetch ~/thingi-data cases.jsonl
+python3 $S run cases.jsonl ~/thingi-data rows.jsonl --timeout 300
+python3 $S summary rows.jsonl [--mitered mitered-rows.jsonl]
+python3 benchmarks/MeshOffsetThingi/test_thingi_sdf_offset.py      # the summary, no network
+```
+
+On GitHub the workflow `mesh-offset-thingi.yml` (manual only, read-only token, GitHub-hosted) runs the shards and writes the summary to the step summary.
