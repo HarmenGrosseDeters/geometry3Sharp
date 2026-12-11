@@ -123,8 +123,8 @@ default off). Two variants, Thingi10K union, `--safe-rounding`, GitHub runner, s
 
 | Variant | Case | Peak working set master (median, range) | with partner data | Triangulation phase | Pairs |
 |---|---|---|---|---|---|
-| Dictionary per triangle, all partners | 55928 (2 runs) | 4.8-6.0 GB | 6.9 GB (+14 % to +27 %) | +4.4 s wall | |
-| | 1087141 (2 runs) | 6.4 GB | 7.2-7.3 GB (+12-13 %) | +0.04 s | |
+| Dictionary per triangle, all partners | 55928 (2 runs per side, no pairing) | 4.76 and 6.02 GB | 6.87 and 6.85 GB (+14 % against the higher master run, +27 % against the mean of both; the master runs themselves differ by 26 %) | +4.4 s wall | |
+| | 1087141 (2 runs per side) | 6.40 and 6.42 GB | 7.19 and 7.27 GB (+12 % and +13 %, run against run) | +0.04 s | |
 | Flat sorted arrays, same-mesh partners (12 B per pair) | 55928 (5 runs per side, alternating) | 5051 MB (4938-5083) | 6223 MB (5883-6309): **+23 %** | 49.96 s to 50.12 s (+0.16 s) | 7.71M (92 MB, 1.8 % of the peak) |
 | | 1087141 (5 runs per side) | 6374 MB (6285-6422) | 6454 MB (6418-6490): +1.3 % | 0.154 s to 0.161 s | 4564 |
 
