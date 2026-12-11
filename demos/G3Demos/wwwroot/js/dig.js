@@ -123,6 +123,39 @@ export function setChunk(idx, mesh) {
     chunks.set(idx, m);
 }
 
+// segment lining rings of the boring machine (not pickable: a click goes to the wall behind them)
+const rings = new Map();
+export function setRing(idx, mesh) {
+    const old = rings.get(idx);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); rings.delete(idx); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide }));
+    scene.add(m);
+    rings.set(idx, m);
+}
+export function clearRings() { for (const m of rings.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } rings.clear(); }
+export function ringCount() { return rings.size; }
+
+// the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
+let waterMesh = null;
+export function setWater(mesh) {
+    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh.material.dispose(); waterMesh = null; }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2a6cb0, transparent: true, opacity: 0.72, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+    waterMesh = new THREE.Mesh(g, mat);
+    waterMesh.receiveShadow = true;
+    scene.add(waterMesh);
+}
+
 export function setBrush(radius) { brushRadius = radius; }
 export function clear() { for (const m of chunks.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } chunks.clear(); }
 
@@ -253,6 +286,48 @@ export function showExcavator(x, y, z, turns) {
     excavator.position.set(x, y, z);
     excavator.rotation.z = turns * Math.PI * 2;
     excavator.visible = true;
+}
+
+// the conveyor: a belt through the points [x, y, z, x, y, z, ...] on posts to the ground, the last segment is the boom of the spreader; an empty list removes it
+let conveyor = null;
+export function showConveyor(pts) {
+    if (!scene) return;
+    if (conveyor) { scene.remove(conveyor); conveyor.traverse(o => { if (o.geometry) o.geometry.dispose(); }); conveyor = null; }
+    if (!pts || pts.length < 6) return;
+    const belt = new THREE.MeshStandardMaterial({ color: 0x2b2d31, roughness: 0.9 });
+    const frame = new THREE.MeshStandardMaterial({ color: 0xc9a227, roughness: 0.6 });
+    const g = new THREE.Group();
+    const n = pts.length / 3;
+    const seg = (a, b, mat, w, hgt) => {
+        const len = a.distanceTo(b);
+        if (len < 1e-6) return;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(len, w, hgt), mat);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.rotation.z = Math.atan2(b.y - a.y, b.x - a.x);
+        m.rotation.y = -Math.asin(Math.max(-1, Math.min(1, (b.z - a.z) / len)));
+        m.rotation.order = 'ZYX';
+        m.castShadow = true; m.receiveShadow = true;
+        g.add(m);
+    };
+    for (let i = 0; i + 1 < n; ++i) {
+        const a = new THREE.Vector3(pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]);
+        const b = new THREE.Vector3(pts[3 * i + 3], pts[3 * i + 4], pts[3 * i + 5]);
+        const boom = i + 2 == n;
+        seg(a, b, boom ? frame : belt, boom ? 0.5 : 0.8, boom ? 0.35 : 0.2);
+        const len = a.distanceTo(b), k = Math.max(1, Math.floor(len / 6));
+        if (!boom) for (let j = 0; j <= k; ++j) {                    // posts down to the ground below the belt
+            const p = a.clone().lerp(b, j / k);
+            const h = Math.max(0.5, p.z - 9.5);
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, h), frame);
+            post.position.set(p.x, p.y, p.z - h / 2); post.castShadow = true; g.add(post);
+        }
+    }
+    const t = new THREE.Vector3(pts[3 * n - 3], pts[3 * n - 2], pts[3 * n - 1]);
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 3), frame);
+    tower.position.set(pts[3 * n - 9], pts[3 * n - 8], pts[3 * n - 7] - 1.5);
+    tower.castShadow = true; g.add(tower);
+    scene.add(g);
+    conveyor = g;
 }
 
 export function setExcavatorVisible(v) { if (excavator) excavator.visible = v; }

@@ -612,6 +612,11 @@ implements this protocol for ExactMeshBoolean:
 dotnet bin/Release/net10.0/BooleanComparison.dll obb --request request.json --result result.json
 ```
 
+`obb ... --nary` runs a request that is a plain union chain (the n-ary family of the stratified benchmark) as one
+n-ary `ExactMeshBoolean` union, one arrangement for all operands; `compare.py --methods ours,ours_nary` puts both
+next to each other (the one-pass time is on the last operation; rows carry `final_passes`, the number of arrangements).
+On the 125-operand cube lattice (4 cores): chain about 940 ms, one pass about 400 ms.
+
 It passes the smoke test of the runners repository (`tests/smoke`, cube minus cube). `obb-runner/` contains a
 `runner.yaml` and `build.py` in the layout of that repository; copied there as `exactmeshboolean/<version>/`
 (with `upstream.ref` set to a fixed commit), the benchmark's meta-runner can run ExactMeshBoolean next to the

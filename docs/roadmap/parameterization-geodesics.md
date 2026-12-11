@@ -60,6 +60,7 @@ Part of the [roadmap](../ROADMAP.md).
 
 ### Done / history
 
+- [x] UV and geodesic speed, 2026-12-10/11: the chart growing of `MeshChartSegmentation` runs on a heap, output-identical (`#2549`; 38k-triangle proxy of Thingi 35269: segmentation 14.6 s to 4.7 s, `Auto` 23.6 s to 14.0 s); the remaining `SortedSet` priority queues of `MeshDiscCut`, `MeshGeodesicPath`, `RemeshSizing`, `QuadRemesher` and `Remesher` are replaced (`#2555`, audit `#2552`); `UVAtlasGenerator.Auto` abandons a hopeless cone attempt after 12 cones (`#2558`, `ConeEarlyStop` default on, owner-approved output change, 0 flips on the corpus; [UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md)).
 - [x] Parameterization: LSCM, ARAP, SLIM (Rabinovich et al. 2017), Boundary First Flattening (Sawhney & Crane 2017);
   UV packing; distortion measures; sparse Cholesky solver (`SparseCholesky`)
 - [x] Cutting closed surfaces into discs (seams) and automatic chart segmentation; BFF with cone singularities:

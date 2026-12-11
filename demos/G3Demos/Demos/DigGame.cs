@@ -75,7 +75,12 @@ namespace G3Demos.Demos
 
         public DigOutcome Dig(Brush brush, Vector3d p, Vector3d dir)
         {
-            DMesh3 cutter = MakeCutter(brush, p, dir);
+            return DigCutter(MakeCutter(brush, p, dir));
+        }
+
+        /// <summary> digs any closed cutter (a brush, a boring machine ring) with the same checks and hash chain </summary>
+        public DigOutcome DigCutter(DMesh3 cutter)
+        {
             var failures = new List<string>();
             var sw = Stopwatch.StartNew();
             List<int> touched = World.Dig(cutter, true, failures);

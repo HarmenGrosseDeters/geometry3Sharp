@@ -3,7 +3,7 @@
 // (thingi-pairs/selfint_models.csv, the metadata's 4524), with SafeRounding off or on. One case per process (the driver
 // data/certify_thingi.py runs each with a timeout); the output is one JSON row on stdout. No mesh and no derived mesh is written.
 //
-//   rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1]
+//   rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1|keep-local-after-grow|keep-local-after-grow-proto]
 //
 // The row: the input's triangles and diagonal; Apply()'s value, the stage that made the result (ResultPath) and its reason;
 // MeshRobustRepair.NotCleanReason of the result with the self-intersection check, computed here apart from the repair (the verdict:
@@ -32,9 +32,10 @@ static class RoundingThingi
         CultureInfo.CurrentCulture = ci;
         string extra = args.Length == 3 ? args[2] : "";
         bool validExtra = extra == "" || extra == "localized-replay"
-            || extra == "refine-proto" || extra == "keep-local" || extra == "keep-local-k1" || extra == "k1";
+            || extra == "refine-proto" || extra == "keep-local" || extra == "keep-local-k1" || extra == "k1"
+            || extra == "keep-local-after-grow" || extra == "keep-local-after-grow-proto";
         if (args.Length < 2 || args.Length > 3 || (args[1] != "off" && args[1] != "on") || !validExtra) {
-            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1]");
+            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1|keep-local-after-grow|keep-local-after-grow-proto]");
             return 1;
         }
         bool on = args[1] == "on";
@@ -53,17 +54,25 @@ static class RoundingThingi
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         if (extra == "refine-proto") {
             WarmupJit();
-            DMesh3 baselineResult = RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "default", keepLocal: false, stepOne: false, baselineMesh: null);
+            DMesh3 baselineResult = RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "default", keepLocal: false, stepOne: false, keepLocalAfterGrow: false, baselineMesh: null);
             GC.Collect(); GC.WaitForPendingFinalizers();
-            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local", keepLocal: true, stepOne: false, baselineMesh: baselineResult);
+            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local", keepLocal: true, stepOne: false, keepLocalAfterGrow: false, baselineMesh: baselineResult);
             GC.Collect(); GC.WaitForPendingFinalizers();
-            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local-k1", keepLocal: true, stepOne: true, baselineMesh: baselineResult);
+            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local-k1", keepLocal: true, stepOne: true, keepLocalAfterGrow: false, baselineMesh: baselineResult);
+            return 0;
+        }
+        if (extra == "keep-local-after-grow-proto") {
+            WarmupJit();
+            DMesh3 baselineResult = RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "default", keepLocal: false, stepOne: false, keepLocalAfterGrow: false, baselineMesh: null);
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local-after-grow", keepLocal: false, stepOne: false, keepLocalAfterGrow: true, baselineMesh: baselineResult);
             return 0;
         }
         bool keepLocal = extra == "keep-local" || extra == "keep-local-k1";
         bool stepOne = extra == "keep-local-k1" || extra == "k1";
-        string protoLabel = (keepLocal || stepOne) ? extra : null;
-        RunOne(args[0], args[1], on, localizedReplay, mesh, diag, protoLabel, keepLocal, stepOne, baselineMesh: null);
+        bool keepLocalAfterGrow = extra == "keep-local-after-grow";
+        string protoLabel = (keepLocal || stepOne || keepLocalAfterGrow) ? extra : null;
+        RunOne(args[0], args[1], on, localizedReplay, mesh, diag, protoLabel, keepLocal, stepOne, keepLocalAfterGrow, baselineMesh: null);
         return 0;
     }
 
@@ -107,7 +116,7 @@ static class RoundingThingi
     }
 
     static DMesh3 RunOne(string meshPath, string mode, bool on, bool localizedReplay, DMesh3 mesh, double diag,
-        string protoLabel, bool keepLocal, bool stepOne, DMesh3 baselineMesh)
+        string protoLabel, bool keepLocal, bool stepOne, bool keepLocalAfterGrow, DMesh3 baselineMesh)
     {
         var row = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(meshPath), ["mode"] = mode };
         if (localizedReplay) row["localized_replay"] = true;
@@ -116,8 +125,10 @@ static class RoundingThingi
         row["diag"] = diag;
         bool prevKeep = WindingContouring.DefaultKeepLocalAboveMaxFraction;
         bool prevStep = WindingContouring.DefaultStepOneLevelAtATime;
+        bool prevKeepGrow = WindingContouring.DefaultKeepLocalAfterGrow;
         WindingContouring.DefaultKeepLocalAboveMaxFraction = keepLocal;
         WindingContouring.DefaultStepOneLevelAtATime = stepOne;
+        WindingContouring.DefaultKeepLocalAfterGrow = keepLocalAfterGrow;
         WindingContouring.LastRefinementStats = null;
         DMesh3 result = null;
         try {
@@ -151,6 +162,7 @@ static class RoundingThingi
                 var stats = WindingContouring.LastRefinementStats;
                 if (stats != null) {
                     row["used_global"] = stats.UsedGlobalFallback;
+                    row["kept_local_after_grow"] = stats.KeptLocalAfterGrow;
                     row["coarse_cells"] = stats.CoarseSurfaceCells;
                     row["init_local_frac"] = stats.InitialLocalFraction;
                     row["final_local_frac"] = stats.FinalLocalFraction;
@@ -201,6 +213,7 @@ static class RoundingThingi
         } finally {
             WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
             WindingContouring.DefaultStepOneLevelAtATime = prevStep;
+            WindingContouring.DefaultKeepLocalAfterGrow = prevKeepGrow;
         }
     }
 

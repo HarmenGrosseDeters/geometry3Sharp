@@ -72,6 +72,44 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// bench planning: an L-shaped outline with a reflex corner, three benches
+await page.selectOption('#mine-plan-outline', 'l-shape');
+await page.click('#mine-plan');
+try { await page.waitForFunction(() => /planned pit: 3 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 120000 }); }
+catch { problems.push('the bench plan was not applied: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-plan.png') });
+await page.selectOption('#mine-plan-outline', 'rectangle');
+await page.selectOption('#mine-mode', 'cut');
+await click(0.5, 0.55, 'cut in the planned pit');
+// spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
+const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+await page.click('#mine-spreader');
+try { await page.waitForFunction(() => /spreader: \d+ heaps placed/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 300000 }); }
+catch { problems.push('the spreader run did not finish'); }
+const dumpsAfter = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
+console.log((await page.textContent('#dig-headline')).trim());
+if (!(dumpsAfter > dumpsBefore)) problems.push(`the spreader placed no heap (${dumpsBefore} -> ${dumpsAfter})`);
+if (!/not enough hauled material|requested heaps|dump field is full/.test(await page.textContent('#dig-headline'))) problems.push('the spreader gave no stop reason');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures after the spreader');
+if (!(await page.$('#mine-bars .bar'))) problems.push('no mass balance bars');
+const st2 = (await page.textContent('#dig-status')).replace(/\s+/g, ' ');
+if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(st2)) problems.push('a residual above 1e-9 after the spreader');
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-spreader.png') });
+// recultivation lake: fill the planned pit step by step; the exact water volume grows, the surface area is the pit's section at the level
+await page.fill('#mine-lake-level', '6');
+await page.dispatchEvent('#mine-lake-level', 'change');
+try { await page.waitForSelector('#mine-lake-info', { timeout: 120000 }); }
+catch { problems.push('no lake info after setting a level'); }
+const lakeInfo = (await page.textContent('#mine-lake-info')) || '';
+console.log('lake: ' + lakeInfo.trim());
+const lakeM3 = Number((lakeInfo.match(/= ([\d,]+) m3/) || [])[1]?.replace(/,/g, ''));
+if (!(lakeM3 > 0)) problems.push('the lake holds no water at level 6: ' + lakeInfo);
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(-6, -9, 22, 0.9, -0.5); });
+await page.waitForTimeout(500);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-lake.png') });
+await page.fill('#mine-lake-level', '0');
+await page.dispatchEvent('#mine-lake-level', 'change');
 // section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
 await page.check('#mine-section');
 await page.waitForSelector('#mine-section-table', { timeout: 180000 });
@@ -82,6 +120,16 @@ console.log('section rows: ' + JSON.stringify(rows));
 if (!(total > 0) || Math.abs(bands.reduce((a, b) => a + b, 0) - total) > 6) problems.push(`strata areas ${bands} do not add up to ${total}`);
 await page.waitForTimeout(800);
 if (shot) await page.screenshot({ path: shot });
+// the Hambach-inspired scenario: its own scale (1 unit = 20 m), five benches, nothing failed
+await page.click('#mine-hambach');
+try { await page.waitForFunction(() => /Hambach-inspired pit: 5 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 180000 }); }
+catch { problems.push('the Hambach scenario was not loaded: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (!/1 unit = 20 m/.test(await page.textContent('#dig-status'))) problems.push('the status does not show the 20 m scale');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the Hambach scenario');
+await page.waitForTimeout(800);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-hambach.png') });
+
 await browser.close();
 server.close();
 if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }

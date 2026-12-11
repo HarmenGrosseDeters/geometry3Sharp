@@ -70,8 +70,11 @@ SHARED = (
     "demos/G3Demos/Demos/DigChunks.cs",                         # DigChunksTests (the chunked dig engine of the tunnel digger demo)
     "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
     "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
+    "demos/G3Demos/Demos/TunnelBoring.cs",                     # TunnelBoringTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
     "demos/G3Demos/Demos/ComplexShapes.cs",
+    "demos/G3Demos/Demos/TunnelGame.cs",                        # TunnelGameTests (the road tunnel demo)
+    "demos/G3Demos/Demos/CorridorDemo.cs",                      # CorridorDemoTests (the road corridor demo)
     "tools/analyzers/",
     "tools/PredicateCompiler/Compiler.cs",
     "tools/PredicateCompiler/Monomials.cs",

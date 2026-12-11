@@ -47,7 +47,9 @@ namespace G3Demos.Demos
     /// </summary>
     public sealed class MineWorld
     {
-        public const double UnitMetres = 10, Swell = 1.25, M3PerUnit3 = UnitMetres * UnitMetres * UnitMetres;
+        public const double UnitMetres = 10, Swell = 1.25, M3PerUnit3 = UnitMetres * UnitMetres * UnitMetres;      // the defaults: 1 unit = 10 m
+        public double Metres = UnitMetres;                                  // metres per unit of this mine (a scenario may use another scale)
+        public double M3Per => Metres * Metres * Metres;
         public readonly List<MineLayer> Layers = new List<MineLayer>();
         public DMesh3 Spoil;
         public double SizeX, SizeY, TopZ;
@@ -59,8 +61,9 @@ namespace G3Demos.Demos
         public int Cuts, Dumps, Failed;
         public ulong Chain = 14695981039346656037UL;
 
-        public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4)
+        public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4, double unitMetres = UnitMetres)
         {
+            Metres = unitMetres;
             SizeX = sx; SizeY = sy; TopZ = seamHeight + coverHeight;
             Layers.Add(new MineLayer {
                 Name = "overburden", World = new ChunkedWorld(sx, sy, coverHeight, chunk), Z0 = seamHeight, Density = 1.8,
@@ -204,6 +207,26 @@ namespace G3Demos.Demos
             return w;
         }
 
+        /// <summary> A pit from a bench plan (see <see cref="BenchPlan"/>) in a 32 by 32 unit field: every bench cutter is applied to all layers; the balance starts from this state </summary>
+        public static MineWorld CreatePlannedPit(BenchPlan plan, out string error, double unitMetres = UnitMetres)
+        {
+            error = "";
+            if (!plan.Build()) { error = plan.Error; return null; }
+            var w = new MineWorld(32, 32, 2, 8, 4, unitMetres);
+            for (int k = 0; k < plan.Benches; ++k) {
+                DMesh3 c = plan.Cutter(k);
+                AxisAlignedBox3d bb = c.GetBounds();
+                if (bb.Min.x < 0.5 || bb.Min.y < 0.5 || bb.Max.x > 31.5 || bb.Max.y > 31.5) { error = $"bench {k + 1} leaves the 32 by 32 field"; return null; }
+                var o = new MineOutcome();
+                w.Apply(c, false, o, out _, out _);
+                if (!o.Ok) { error = o.Status; return null; }
+            }
+            foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
+            Vector2d c0 = plan.Floors[0][0];
+            w.LastPivot = new Vector3d(c0.x + 1, c0.y + 1, 0); w.LastHeading = 0; w.LastZ = plan.FloorTop;
+            return w;
+        }
+
         /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
         public (bool ok, string status, double looseVolume) Dump(Vector3d at, double baseRadius, double topRadius, double height)
         {
@@ -217,7 +240,7 @@ namespace G3Demos.Demos
             }
             double loose = Shapes.Volume(next) - (Spoil == null ? 0 : Shapes.Volume(Spoil));
             double bank = loose / Swell;
-            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3PerUnit3:N0} m3 bank, haul has {Pending * M3PerUnit3:N0} m3", loose);
+            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3Per:N0} m3 bank, haul has {Pending * M3Per:N0} m3", loose);
             Spoil = next;
             Pending -= bank; DumpedBank += bank; ++Dumps;
             return (true, "ok", loose);
@@ -275,6 +298,107 @@ namespace G3Demos.Demos
         }
 
         public RenderMesh RenderSpoil() => Spoil == null ? null : RenderMesh.OfVertexColored(Spoil, v => (0.78f, 0.70f, 0.52f));
+
+        // ---- the conveyor and the spreader: heaps in rows on the dump field beside the pit ----
+        public const double DumpX0 = 38, DumpY0 = 6, DumpPitch = 5;      // the first heap of the dump field, and the spacing (the heaps do not touch)
+        public const int DumpColumns = 6, DumpRows = 5;
+        public int HeapsPlaced;                                           // heaps of the spreader (not those dumped by hand)
+
+        public static Vector3d HeapPosition(int i) => new Vector3d(DumpX0 + DumpPitch * (i % DumpColumns), DumpY0 + DumpPitch * (i / DumpColumns), 10);
+
+        public sealed class SpreaderResult { public int Placed; public string Stopped = ""; public double Loose; public long Ms; }
+
+        /// <summary>
+        /// The spreader at the end of the conveyor puts the haul on the dump field, heap by heap (frustum, base radius 2, top radius 1, height 1.5), each one an exact union
+        /// into the spoil, until the haul no longer covers the next heap (it is refused, nothing changes) or the field is full
+        /// </summary>
+        public SpreaderResult SpreaderRun(int maxHeaps)
+        {
+            var r = new SpreaderResult();
+            var sw = Stopwatch.StartNew();
+            while (r.Placed < maxHeaps) {
+                if (HeapsPlaced >= DumpColumns * DumpRows) { r.Stopped = "the dump field is full"; break; }
+                var d = Dump(HeapPosition(HeapsPlaced), 2, 1, 1.5);
+                if (!d.ok) { r.Stopped = d.status; break; }
+                ++HeapsPlaced; ++r.Placed; r.Loose += d.looseVolume;
+            }
+            if (r.Stopped.Length == 0) r.Stopped = "requested heaps placed";
+            r.Ms = sw.ElapsedMilliseconds;
+            return r;
+        }
+
+        // ---- recultivation: a lake in the pit ----
+        public sealed class LakeResult
+        {
+            public double Level;                 // absolute height of the water surface, units
+            public double Volume;                // water volume, units^3
+            public double SurfaceArea;           // area of the water surface, units^2
+            public RenderMesh Surface;           // the water surface (null when there is no water)
+            public long Ms;
+            public bool Ok = true;
+            public string Status = "ok";
+        }
+
+        /// <summary>
+        /// Fill the void of the mine with water up to the absolute height <paramref name="h"/>: per chunk the water is the exact Boolean difference of the chunk's box below
+        /// the level and the chunk's mesh (chunks wholly below the level count box volume minus mesh volume, chunks wholly above count nothing), so the volume is the exact
+        /// void below the level and the surface is the set of the horizontal faces at the level. Every void below the level fills (an enclosed cave as well): the lake
+        /// is a model of the pit filling up, not a hydraulic simulation.
+        /// </summary>
+        public LakeResult Lake(double h, bool surface = true)
+        {
+            var r = new LakeResult { Level = h };
+            var sw = Stopwatch.StartNew();
+            var pos = new List<float>(); var ind = new List<int>(); var col = new List<float>();
+            foreach (MineLayer l in Layers) {
+                ChunkedWorld w = l.World;
+                double hl = h - l.Z0;                                                  // the level in the layer's frame
+                for (int idx = 0; idx < w.Chunks.Length; ++idx) {
+                    int k = idx / (w.Nx * w.Ny);
+                    double lo = k * w.Cz, hi = lo + w.Cz;
+                    if (lo >= hl) continue;                                            // wholly above the level
+                    DMesh3 m = w.Chunks[idx];
+                    double boxVol = w.Cx * w.Cy * w.Cz;
+                    if (hi < hl) { r.Volume += boxVol - Shapes.Volume(m); continue; }               // wholly below (a chunk whose top is the level goes through the Boolean: its surface faces are needed)
+                    int i = idx % w.Nx, j = idx / w.Nx % w.Ny;
+                    double top = hl - lo;                                              // the level inside this chunk
+                    DMesh3 box = Shapes.Box(new Vector3d((i + 0.5) * w.Cx, (j + 0.5) * w.Cy, lo + top / 2), new Vector3d(w.Cx / 2, w.Cy / 2, top / 2), 2);
+                    var eb = new ExactMeshBoolean(box, m, ExactMeshBoolean.Operations.Difference);
+                    if (!eb.Compute()) { r.Ok = false; r.Status = $"{l.Name} chunk {idx}: {eb.Status} {eb.Error}"; continue; }
+                    DMesh3 water = eb.Result;
+                    if (water.TriangleCount == 0) continue;
+                    r.Volume += Shapes.Volume(water);
+                    foreach (int tid in water.TriangleIndices()) {
+                        Index3i t = water.GetTriangle(tid);
+                        Vector3d a = water.GetVertex(t.a), b = water.GetVertex(t.b), c = water.GetVertex(t.c);
+                        if (a.z != hl || b.z != hl || c.z != hl) continue;
+                        Vector3d n = (b - a).Cross(c - a);
+                        if (n.z <= 0) continue;                                        // the surface faces up
+                        r.SurfaceArea += n.z / 2;
+                        if (!surface) continue;
+                        int b0 = pos.Count / 3;
+                        foreach (Vector3d v in new[] { a, b, c }) { pos.Add((float)v.x); pos.Add((float)v.y); pos.Add((float)(v.z + l.Z0)); col.Add(0.16f); col.Add(0.42f); col.Add(0.62f); }
+                        ind.Add(b0); ind.Add(b0 + 1); ind.Add(b0 + 2);
+                    }
+                }
+            }
+            if (ind.Count > 0) r.Surface = new RenderMesh { positions = pos.ToArray(), indices = ind.ToArray(), colors = col.ToArray(), opacity = 0.7 };
+            r.Ms = sw.ElapsedMilliseconds;
+            return r;
+        }
+
+        /// <summary> the water level (a multiple of <paramref name="resolution"/>) at which the lake holds at least <paramref name="volume"/> units^3, by bisection; the top of the world when the void is smaller </summary>
+        public double LevelForVolume(double volume, double resolution = 1.0 / 256)
+        {
+            double lo = 0, hi = TopZ;
+            if (Lake(hi, false).Volume < volume) return hi;
+            while (hi - lo > resolution) {
+                double mid = Math.Round((lo + hi) / 2 / resolution) * resolution;
+                if (mid <= lo || mid >= hi) break;
+                if (Lake(mid, false).Volume >= volume) hi = mid; else lo = mid;
+            }
+            return hi;
+        }
 
         /// <summary> the strata of the overburden and the seam (z range in units); the page draws the same bands in its shader </summary>
         public static readonly (string name, double z0, double z1, (float r, float g, float b) color)[] Strata = {
@@ -394,6 +518,176 @@ namespace G3Demos.Demos
         }
 
         public string Hash() => Shapes.Hash(Layers.SelectMany(l => l.World.Chunks).Concat(Spoil == null ? new DMesh3[0] : new[] { Spoil }).ToArray());
+    }
+
+    /// <summary>
+    /// Bench planning: from the plan outline of the top floor (a simple polygon, convex or not) to a staircase of benches. Bench k has its floor at
+    /// <c>FloorTop - k * BenchHeight</c>, its outline is the previous floor outline moved inwards by <c>Berm + Batter * BenchHeight</c> (a berm of
+    /// <c>Berm</c> stays between the batter's foot and the next wall), and its walls rise to <c>Top</c> leaning outwards by <c>Batter</c> per unit of height:
+    /// the top outline is the mitered offset of the floor outline by <c>Batter * (Top - floor)</c>, so every wall is a plane with the same slope. The cutters
+    /// are closed solids for the exact Boolean; no trigonometry is used (the miter uses square roots only), so 2^k scales of the outline give the same bits.
+    /// </summary>
+    public sealed class BenchPlan
+    {
+        public List<Vector2d> Outline = new List<Vector2d>();      // floor of the top bench
+        public int Benches = 4;
+        public double FloorTop = 8, BenchHeight = 2, Top = 11, Batter = 0.5, Berm = 2;
+        public List<List<Vector2d>> Floors = new List<List<Vector2d>>();     // the floor outline of every bench (after Build)
+        public string Error = "";
+
+        public static double SignedArea(IList<Vector2d> p)
+        {
+            double a = 0;
+            for (int i = 0; i < p.Count; ++i) { Vector2d u = p[i], v = p[(i + 1) % p.Count]; a += u.x * v.y - v.x * u.y; }
+            return a / 2;
+        }
+
+        /// <summary> no two edges cross or touch, except neighbours at their shared vertex (a plain O(n^2) check, floating point is enough for validating a plan) </summary>
+        public static bool IsSimple(IList<Vector2d> p)
+        {
+            int n = p.Count;
+            if (n < 3) return false;
+            double Cross(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            for (int i = 0; i < n; ++i) {
+                Vector2d a = p[i], b = p[(i + 1) % n];
+                if (a.x == b.x && a.y == b.y) return false;
+                for (int j = i + 1; j < n; ++j) {
+                    if (j == i + 1 || (i == 0 && j == n - 1)) continue;
+                    Vector2d c = p[j], d = p[(j + 1) % n];
+                    double d1 = Cross(a, b, c), d2 = Cross(a, b, d), d3 = Cross(c, d, a), d4 = Cross(c, d, b);
+                    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return false;      // proper crossing
+                    bool OnSeg(Vector2d u, Vector2d v, Vector2d w) => Cross(u, v, w) == 0 && Math.Min(u.x, v.x) <= w.x && w.x <= Math.Max(u.x, v.x) && Math.Min(u.y, v.y) <= w.y && w.y <= Math.Max(u.y, v.y);
+                    if (OnSeg(a, b, c) || OnSeg(a, b, d) || OnSeg(c, d, a) || OnSeg(c, d, b)) return false;                                // touching
+                }
+            }
+            return true;
+        }
+
+        /// <summary> the mitered offset of a counter-clockwise polygon: every edge moves outwards by <paramref name="d"/> (inwards when negative); null for a spike (a miter at a turn near 180 degrees) </summary>
+        public static List<Vector2d> Offset(IList<Vector2d> p, double d)
+        {
+            int n = p.Count;
+            var nrm = new Vector2d[n];
+            for (int i = 0; i < n; ++i) {
+                Vector2d e = p[(i + 1) % n] - p[i];
+                double len = Math.Sqrt(e.x * e.x + e.y * e.y);
+                if (len == 0) return null;
+                nrm[i] = new Vector2d(e.y / len, -e.x / len);
+            }
+            var r = new List<Vector2d>(n);
+            for (int i = 0; i < n; ++i) {
+                Vector2d n0 = nrm[(i + n - 1) % n], n1 = nrm[i];
+                double k = 1 + n0.x * n1.x + n0.y * n1.y;
+                if (k < 1e-3) return null;
+                r.Add(new Vector2d(p[i].x + d * (n0.x + n1.x) / k, p[i].y + d * (n0.y + n1.y) / k));
+            }
+            return r;
+        }
+
+        /// <summary> the area of the mitered offset by <paramref name="d"/>, in closed form: A + L d + d^2 * sum tan(turn / 2) over the corners (a test oracle) </summary>
+        public static double OffsetArea(IList<Vector2d> p, double d)
+        {
+            int n = p.Count;
+            double a = SignedArea(p), len = 0, corner = 0;
+            for (int i = 0; i < n; ++i) {
+                Vector2d e0 = p[i] - p[(i + n - 1) % n], e1 = p[(i + 1) % n] - p[i];
+                len += Math.Sqrt(e1.x * e1.x + e1.y * e1.y);
+                double turn = Math.Atan2(e0.x * e1.y - e0.y * e1.x, e0.x * e1.x + e0.y * e1.y);
+                corner += Math.Tan(turn / 2);
+            }
+            return a + len * d + d * d * corner;
+        }
+
+        /// <summary> the floor outlines of all benches; false (with <see cref="Error"/>) when the outline is not a simple polygon or a bench no longer fits </summary>
+        public bool Build()
+        {
+            Floors.Clear();
+            Error = "";
+            var poly = new List<Vector2d>(Outline);
+            if (poly.Count < 3 || !IsSimple(poly)) { Error = "the outline is not a simple polygon"; return false; }
+            if (SignedArea(poly) < 0) poly.Reverse();
+            for (int k = 0; k < Benches; ++k) {
+                if (k > 0) {
+                    poly = Offset(poly, -(Berm + Batter * BenchHeight));
+                    if (poly == null || !IsSimple(poly) || SignedArea(poly) < 1) { Error = $"bench {k + 1} does not fit inside bench {k}"; Floors.Clear(); return false; }
+                }
+                Floors.Add(poly);
+            }
+            for (int k = 0; k < Benches; ++k) {               // the walls lean outwards: the top outline must still be a simple polygon (no slot or notch closes up, no spike)
+                List<Vector2d> top = Offset(Floors[k], Batter * (Top - FloorZ(k)));
+                if (top == null) { Error = $"bench {k + 1} has a corner too sharp for its batter (a spike)"; Floors.Clear(); return false; }
+                if (!IsSimple(top) || SignedArea(top) <= 0) { Error = $"the walls of bench {k + 1} run into each other at the top (a slot or notch narrower than twice the batter's reach)"; Floors.Clear(); return false; }
+            }
+            return true;
+        }
+
+        /// <summary> outlines for the demo page: "rectangle", "l-shape" (a reflex corner) and "pentagon" (acute, obtuse and reflex corners) </summary>
+        public static List<Vector2d> Preset(string name)
+        {
+            switch (name) {
+                case "l-shape": return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(30, 4), new Vector2d(30, 20), new Vector2d(20, 20), new Vector2d(20, 30), new Vector2d(4, 30) };
+                case "pentagon": return new List<Vector2d> { new Vector2d(6, 6), new Vector2d(26, 8), new Vector2d(18, 16), new Vector2d(26, 26), new Vector2d(8, 24) };
+                default: return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(28, 4), new Vector2d(28, 28), new Vector2d(4, 28) };
+            }
+        }
+
+        public double FloorZ(int k) => FloorTop - k * BenchHeight;
+
+        /// <summary> the cutter of bench k: a closed solid from its floor up to <see cref="Top"/>, walls leaning outwards at the batter </summary>
+        public DMesh3 Cutter(int k)
+        {
+            List<Vector2d> bottom = Floors[k], top = Offset(bottom, Batter * (Top - FloorZ(k)));
+            if (top == null) throw new InvalidOperationException("the batter turns the outline inside out");
+            int n = bottom.Count;
+            var m = new DMesh3();
+            for (int i = 0; i < n; ++i) {
+                m.AppendVertex(new Vector3d(bottom[i].x, bottom[i].y, FloorZ(k)));
+                m.AppendVertex(new Vector3d(top[i].x, top[i].y, Top));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(2 * i, 2 * j, 2 * j + 1);
+                m.AppendTriangle(2 * i, 2 * j + 1, 2 * i + 1);
+            }
+            foreach (Index3i t in ComplexShapes.EarClip(bottom)) m.AppendTriangle(2 * t.a, 2 * t.c, 2 * t.b);
+            foreach (Index3i t in ComplexShapes.EarClip(top)) m.AppendTriangle(2 * t.a + 1, 2 * t.b + 1, 2 * t.c + 1);
+            if (Shapes.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        /// <summary> volume of the cutter of bench k in closed form: the integral of the offset area over the height </summary>
+        public double CutterVolume(int k)
+        {
+            double h = Top - FloorZ(k), b = Batter, A = SignedArea(Floors[k]);
+            double a1 = OffsetArea(Floors[k], 1) - A;                 // L + corner terms, from A(d) = A + L d + C d^2 at d = 1 and d = -1
+            double a2 = OffsetArea(Floors[k], -1) - A;
+            double L = (a1 - a2) / 2, C = (a1 + a2) / 2;
+            return A * h + L * b * h * h / 2 + C * b * b * h * h * h / 3;
+        }
+    }
+
+    /// <summary>
+    /// A Hambach-inspired scenario, simplified and alienated: a kidney-shaped outline with five large benches over a seam, 1 unit = 20 m (a 640 m window).
+    /// The figures come from a W-E and a N-S height profile of the Geobasis NRW terrain model (DGM 1 m, licence dl-de/zero-2-0; read off once, no data in the repo):
+    /// the rim at about 120 m above sea level, the floor of the profile at -188 m (the public maximum is about -299 m), steep runs of 12 to 30 m height
+    /// over about 40 m (a mean slope of 24 degrees including the berms), berms of 10 to 30 m; plus the public figures overburden : coal about 6.2 : 1 and a
+    /// seam up to 100 m. The window keeps the 8 + 2 units height of the demo mine, so the benches are 30 m high with walls of 0.75 : 1 (steeper than the profile's
+    /// mean, which also counts the berms and the haul roads) and berms of 10 m, and the stripping ratio of the window is what the geometry gives, not 6.2.
+    /// </summary>
+    public static class HambachScenario
+    {
+        public const double UnitMetres = 20;
+        public const string Source = "Geobasis NRW DGM 1 m (dl-de/zero-2-0), read off as coarse figures only; public figures: overburden : coal about 6.2 : 1, seam up to 100 m, depth about 300 m";
+
+        public static BenchPlan Plan() => new BenchPlan {
+            Benches = 5, FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 0.5,
+            Outline = new List<Vector2d> {
+                new Vector2d(6, 6), new Vector2d(16, 4), new Vector2d(26, 6), new Vector2d(29, 14), new Vector2d(26, 24),
+                new Vector2d(16, 22), new Vector2d(6, 25), new Vector2d(4, 15)
+            },
+        };
+
+        public static MineWorld Create(out string error) => MineWorld.CreatePlannedPit(Plan(), out error, UnitMetres);
     }
 
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
