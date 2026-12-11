@@ -23,6 +23,7 @@ namespace LigniteDesktop
         List<Vector2> _driveRoute;
         readonly ConveyorNetwork _conveyor = new ConveyorNetwork();
         readonly SpreaderAgent _spreader = new SpreaderAgent();
+        readonly AutoMineCoordinator _auto = new AutoMineCoordinator();
         double _overlayTimer;
         bool _init, _running, _cancel, _loading;
         Vector3? _lastCursor;
@@ -62,7 +63,8 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true) {
                 sb.AppendLine($"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)");
                 sb.AppendLine($"Kohle -> Kraftwerk: {_conveyor.CoalDeliveredBankM3:N0} m³");
-                sb.Append($"Absetzer verkippt: {_spreader.DumpedLooseM3:N0} m³ lose");
+                double dumpedLoose = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : _spreader.DumpedLooseM3;
+                sb.Append($"Absetzer verkippt: {dumpedLoose:N0} m³ lose");
             }
             return sb.ToString();
         }
@@ -229,7 +231,7 @@ namespace LigniteDesktop
                 for (int i = 0; i < piv.Count; i += every)
                     boxes.Add(new OverlayBox(P3(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
             }
-            if (ConveyorEnabledCheck?.IsChecked == true)
+            if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
         }
@@ -391,7 +393,24 @@ namespace LigniteDesktop
 
         void Viewport_OnFrameTick(float sdt)
         {
-            if (_store == null || ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
+            if (_store == null) return;
+            if (_auto.IsActive) {
+                float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
+                _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles);
+                if (autoTiles.Count > 0) {
+                    Viewport.UpdateTileSlices(autoTiles);
+                    UpdateTelemetry();
+                }
+                _overlayTimer += sdt;
+                if (_overlayTimer >= 0.12) {
+                    _overlayTimer = 0;
+                    RefreshOverlay();
+                    UpdateAutoStatus();
+                    UpdateTelemetry();
+                }
+                return;
+            }
+            if (ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
             _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
             _conveyor.Step(sdt, _spreader);
             _spreader.Step(sdt, _store, _conveyor.DumpBenchSegment, out var dumpedTiles);
@@ -474,29 +493,87 @@ namespace LigniteDesktop
                 boxes.Add(new OverlayBox(P3(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
             }
 
-            // Bandschleifenwagen (BSW) on the dump bench conveyor
-            Vector2 bsw = _spreader.BswPos;
+            // Bandschleifenwagen (BSW) + Articulated Absetzer(s)
+            if (_auto.IsActive) {
+                foreach (var ex in _auto.Excavators)
+                    AppendExcavatorOverlay(rods, boxes, ex);
+                foreach (var (_, _, agent, _) in _auto.Spreaders)
+                    AppendSpreaderOverlay(rods, boxes, agent);
+            } else {
+                AppendSpreaderOverlay(rods, boxes, _spreader);
+            }
+        }
+
+        void AppendSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes, SpreaderAgent spAgent)
+        {
+            Vector2 bsw = spAgent.BswPos;
             boxes.Add(new OverlayBox(P3(bsw, 4f), new Vector3(14f, 10f, 8f), new Vector3(0.2f, 0.65f, 0.9f)));
-            rods.Add(new OverlayRod(P3(bsw, 4f), P3(bsw + new Vector2(MathF.Cos(_spreader.BswHeading), MathF.Sin(_spreader.BswHeading)) * 18f, 11f), 2.2f, new Vector3(0.95f, 0.72f, 0.12f)));
+            rods.Add(new OverlayRod(P3(bsw, 4f), P3(bsw + new Vector2(MathF.Cos(spAgent.BswHeading), MathF.Sin(spAgent.BswHeading)) * 18f, 11f), 2.2f, new Vector3(0.95f, 0.72f, 0.12f)));
 
-            // Articulated Absetzer (3-belt spreader, ~100 m discharge boom)
-            Vector2 sp = _spreader.Pos;
-            Vector3 spBase = P3(sp, 6f);
-            boxes.Add(new OverlayBox(spBase, new Vector3(24f, 18f, 8f), new Vector3(0.30f, 0.32f, 0.36f))); // crawlers
-            boxes.Add(new OverlayBox(P3(sp, 14f), new Vector3(18f, 14f, 10f), new Vector3(0.92f, 0.68f, 0.08f))); // superstructure
-            Vector2 cw = sp - new Vector2(MathF.Cos(_spreader.Yaw + _spreader.BoomSlew), MathF.Sin(_spreader.Yaw + _spreader.BoomSlew)) * 22f;
-            boxes.Add(new OverlayBox(P3(cw, 16f), new Vector3(12f, 10f, 8f), new Vector3(0.20f, 0.22f, 0.25f))); // counterweight
+            Vector2 sp = spAgent.Pos;
+            boxes.Add(new OverlayBox(P3(sp, 6f), new Vector3(24f, 18f, 8f), new Vector3(0.30f, 0.32f, 0.36f)));
+            boxes.Add(new OverlayBox(P3(sp, 14f), new Vector3(18f, 14f, 10f), new Vector3(0.92f, 0.68f, 0.08f)));
+            Vector2 cw = sp - new Vector2(MathF.Cos(spAgent.Yaw + spAgent.BoomSlew), MathF.Sin(spAgent.Yaw + spAgent.BoomSlew)) * 22f;
+            boxes.Add(new OverlayBox(P3(cw, 16f), new Vector3(12f, 10f, 8f), new Vector3(0.20f, 0.22f, 0.25f)));
 
-            // A-frame mast + discharge boom + hoist cables
             Vector3 mastTop = P3(sp, 46f);
             rods.Add(new OverlayRod(P3(sp, 16f), mastTop, 2.0f, new Vector3(0.65f, 0.68f, 0.72f)));
-            Vector2 tip = _spreader.DischargeTip;
-            float tipLift = 16f + (float)SpreaderAgent.BoomLengthM * MathF.Sin(_spreader.BoomPitch);
+            Vector2 tip = spAgent.DischargeTip;
+            float tipLift = 16f + (float)SpreaderAgent.BoomLengthM * MathF.Sin(spAgent.BoomPitch);
             Vector3 tip3 = P3(tip, Math.Max(8f, tipLift));
             rods.Add(new OverlayRod(P3(sp, 16f), tip3, 3.0f, new Vector3(0.95f, 0.72f, 0.10f)));
             rods.Add(new OverlayRod(mastTop, tip3, 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
             rods.Add(new OverlayRod(mastTop, P3(cw, 19f), 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
             boxes.Add(new OverlayBox(tip3, new Vector3(5f, 5f, 5f), new Vector3(0.9f, 0.25f, 0.15f)));
+        }
+
+        void AppendExcavatorOverlay(List<OverlayRod> rods, List<OverlayBox> boxes, AutoExcavatorUnit ex)
+        {
+            if (ex.BenchLine.Count >= 2)
+                AddLine(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f);
+            Vector2 p = ex.Pos;
+            float boomYaw = ex.Yaw + ex.BoomSlew;
+            Vector2 dir = new Vector2(MathF.Cos(boomYaw), MathF.Sin(boomYaw));
+            boxes.Add(new OverlayBox(P3(p, 6f), new Vector3(34f, 28f, 10f), new Vector3(0.28f, 0.30f, 0.34f)));
+            boxes.Add(new OverlayBox(P3(p, 16f), new Vector3(24f, 20f, 14f), new Vector3(0.95f, 0.70f, 0.08f)));
+            Vector2 cw = p - dir * 32f;
+            boxes.Add(new OverlayBox(P3(cw, 20f), new Vector3(16f, 14f, 12f), new Vector3(0.20f, 0.22f, 0.26f)));
+            Vector3 mastTop = P3(p, 58f);
+            rods.Add(new OverlayRod(P3(p, 20f), mastTop, 2.4f, new Vector3(0.68f, 0.70f, 0.74f)));
+            Vector2 tip = p + dir * (float)ex.Spec.Reach;
+            float tipLift = 22f + (float)ex.Spec.Reach * MathF.Sin(ex.BoomPitch);
+            Vector3 tip3 = P3(tip, Math.Max(8f, tipLift));
+            rods.Add(new OverlayRod(P3(p, 22f), tip3, 3.2f, new Vector3(0.95f, 0.72f, 0.10f)));
+            rods.Add(new OverlayRod(mastTop, tip3, 1.0f, new Vector3(0.55f, 0.58f, 0.62f)));
+            rods.Add(new OverlayRod(mastTop, P3(cw, 24f), 1.0f, new Vector3(0.55f, 0.58f, 0.62f)));
+            boxes.Add(new OverlayBox(tip3, new Vector3(8f, (float)ex.Spec.Wheel * 0.8f, (float)ex.Spec.Wheel * 0.8f), new Vector3(0.90f, 0.55f, 0.08f)));
+        }
+
+        void UpdateAutoStatus()
+        {
+            if (AutoStatusText == null || !_auto.IsActive) return;
+            var parts = _auto.Excavators.Select(e => $"{e.Label} -> {e.AssignedSpreaderId} ({e.ExcavatedBankM3:N0} m³)");
+            AutoStatusText.Text = string.Join(" · ", parts);
+        }
+
+        void AutoStart_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Bitte zuerst das Gelände laden."); return; }
+            if (_running) Stop_Click(sender, e);
+            int nExc = (int)AutoExcCountSlider.Value;
+            int nSp = (int)AutoSpreaderCountSlider.Value;
+            string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
+            RefreshOverlay();
+            UpdateAutoStatus();
+            UpdateTelemetry();
+            Say(msg);
+        }
+
+        void AutoStop_Click(object sender, RoutedEventArgs e)
+        {
+            _auto.Stop();
+            if (AutoStatusText != null) AutoStatusText.Text = "Auto-Betrieb gestoppt.";
+            RefreshOverlay();
         }
 
         void ConveyorParam_Changed(object sender, RoutedEventArgs e)

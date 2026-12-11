@@ -37,6 +37,20 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander Header="Auto-Betrieb (Mehrere Bagger &amp; Absetzer)" IsExpanded="True">
+                    <StackPanel>
+                        <TextBlock Text="{Binding Value, ElementName=AutoExcCountSlider, StringFormat='Anzahl Bagger: {0:F0}'}" />
+                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" />
+                        <TextBlock Text="{Binding Value, ElementName=AutoSpreaderCountSlider, StringFormat='Anzahl Absetzer: {0:F0}'}" />
+                        <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" />
+                        <WrapPanel>
+                            <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Click="AutoStart_Click" />
+                            <Button x:Name="AutoStopBtn" Content="Auto-Stopp" Click="AutoStop_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="AutoStatusText" Text="Auto-Betrieb bereit (nach Gelände-Laden)." FontSize="10.5" Foreground="#475569" />
+                    </StackPanel>
+                </Expander>
+
                 <Expander Header="Bedienmodus (Linksklick im Gelände)" IsExpanded="True">
                     <StackPanel>
                         <RadioButton x:Name="ModeDrive" Content="Fahren – Bagger zum Punkt fahren (ohne Schnitt, folgt dem Gelände)" IsChecked="True" Checked="Mode_Changed" />

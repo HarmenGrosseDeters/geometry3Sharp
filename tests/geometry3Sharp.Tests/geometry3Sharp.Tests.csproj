@@ -150,6 +150,9 @@
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\AutoMineCoordinator.cs" Link="LigniteDesktop\AutoMineCoordinator.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' != 'net10.0' Or '$(UseNuGetG3)' == 'true'">
     <Compile Remove="TerrainDistanceMetricTests.cs" />

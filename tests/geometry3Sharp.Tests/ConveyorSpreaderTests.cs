@@ -111,5 +111,36 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Math.Abs(spreader.BswPos.Y - beforeBsw.Y), 29.5f, 30.5f);
             Assert.InRange(Math.Abs(spreader.Pos.Y - beforeSpreader.Y), 29.5f, 30.5f);
         }
+
+        [Fact]
+        public void AutoMineCoordinator_PlansAndRunsMultipleExcavatorsAndSpreaders()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            // Carve a synthetic pit slope in the centre so the auto-planner finds steep benches and a pit floor
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            double initialExcavated = store.ExcavatedM3;
+
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 24f,
+                DeepWindow = 8f,
+                BatterDeg = 55f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            string msg = coord.BuildAndStart(store, net, 3, 2, opts);
+            Assert.True(coord.IsActive, msg);
+            Assert.Equal(3, coord.Excavators.Count);
+            Assert.Equal(2, coord.Spreaders.Count);
+
+            for (int i = 0; i < 400; ++i)
+                coord.Step(2.0f, 0.05f, store, net, out _);
+
+            Assert.True(store.ExcavatedM3 > initialExcavated, "Expected auto-excavators to carve material.");
+            Assert.True(net.TotalEnqueuedBankM3 > 0.0, "Expected auto-excavators to feed the conveyor network.");
+        }
     }
 }

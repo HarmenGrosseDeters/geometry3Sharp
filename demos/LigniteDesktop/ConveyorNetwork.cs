@@ -19,6 +19,7 @@ namespace LigniteDesktop
         public int MaterialClass;
         public double BankVolumeM3;
         public double DistanceM;
+        public string TargetSpreaderId;
     }
 
     public sealed class ConveyorNode
@@ -108,6 +109,12 @@ namespace LigniteDesktop
         public ConveyorSegment DumpBenchSegment { get; private set; }
         public ConveyorSegment BswBridgeSegment { get; private set; }
 
+        public Dictionary<string, ConveyorSegment> FaceSegmentsById { get; } = new Dictionary<string, ConveyorSegment>();
+        public Dictionary<string, ConveyorSegment> DumpBenchBySpreaderId { get; } = new Dictionary<string, ConveyorSegment>();
+        public Dictionary<string, ConveyorSegment> BridgeBySpreaderId { get; } = new Dictionary<string, ConveyorSegment>();
+        public Dictionary<string, ConveyorNode> BswBySpreaderId { get; } = new Dictionary<string, ConveyorNode>();
+        public Dictionary<string, ConveyorNode> SpreaderNodesById { get; } = new Dictionary<string, ConveyorNode>();
+
         public double TotalEnqueuedBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
         public double OverburdenDeliveredBankM3 { get; private set; }
@@ -153,101 +160,147 @@ namespace LigniteDesktop
 
         public void BuildTopology(DgmTileStore store, Vector2 excPos, IReadOnlyList<Vector2> dumpLine, Vector2? coalBunkerPos = null)
         {
+            var dumpPts = (dumpLine != null && dumpLine.Count >= 2)
+                ? dumpLine.ToList()
+                : new List<Vector2> { excPos + new Vector2(-500f, -350f), excPos + new Vector2(100f, -350f) };
+            BuildMultiTopology(store,
+                new[] { ("exc0", excPos) },
+                new[] { ("spreader0", (IReadOnlyList<Vector2>)dumpPts) },
+                coalBunkerPos);
+        }
+
+        public void BuildMultiTopology(
+            DgmTileStore store,
+            IReadOnlyList<(string id, Vector2 pos)> excavators,
+            IReadOnlyList<(string id, IReadOnlyList<Vector2> dumpLine)> spreaders,
+            Vector2? coalBunkerPos = null)
+        {
             Nodes.Clear();
             Segments.Clear();
+            FaceSegmentsById.Clear();
+            DumpBenchBySpreaderId.Clear();
+            BridgeBySpreaderId.Clear();
+            BswBySpreaderId.Clear();
+            SpreaderNodesById.Clear();
 
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
             Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             double Elev(Vector2 p) => store != null ? store.SampleHeight(p.X, p.Y) : 0.0;
 
-            Vector2 feedPos = ClampPt(excPos + new Vector2(-45f, -20f));
-            Vector2 dumpStart, dumpEnd;
-            if (dumpLine != null && dumpLine.Count >= 2) {
-                dumpStart = ClampPt(dumpLine[0]);
-                dumpEnd = ClampPt(dumpLine[dumpLine.Count - 1]);
-            } else {
-                // Default Innenkippe bench ~650 m behind/south-west of the excavator
-                dumpStart = ClampPt(excPos + new Vector2(-500f, -350f));
-                dumpEnd = ClampPt(dumpStart + new Vector2(600f, 0f));
-            }
+            Vector2 avgExc = excavators.Count > 0
+                ? new Vector2(excavators.Average(e => e.pos.X), excavators.Average(e => e.pos.Y))
+                : new Vector2(w * 0.5f, h * 0.5f);
+            Vector2 firstDump = spreaders.Count > 0 && spreaders[0].dumpLine.Count > 0
+                ? ClampPt(spreaders[0].dumpLine[0])
+                : ClampPt(avgExc + new Vector2(-400f, -300f));
 
             Vector2 bvPos = ClampPt(new Vector2(
-                0.5f * (feedPos.X + dumpStart.X),
-                Math.Min(feedPos.Y, dumpStart.Y) - 180f));
+                0.5f * (avgExc.X + firstDump.X),
+                Math.Min(avgExc.Y, firstDump.Y) - 180f));
             Vector2 bunkerPos = ClampPt(coalBunkerPos ?? new Vector2(bvPos.X + 420f, bvPos.Y - 260f));
 
-            ExcavatorFeed = new ConveyorNode("feed", ConveyorNodeKind.ExcavatorFeed, feedPos, Elev(feedPos));
             Bandverteiler = new ConveyorNode("bv", ConveyorNodeKind.Bandverteiler, bvPos, Elev(bvPos));
             CoalBunker = new ConveyorNode("bunker", ConveyorNodeKind.CoalBunker, bunkerPos, Elev(bunkerPos));
-            TripperBsw = new ConveyorNode("bsw", ConveyorNodeKind.TripperCarBsw, dumpStart, Elev(dumpStart));
-            SpreaderNode = new ConveyorNode("spreader", ConveyorNodeKind.Spreader, dumpStart + new Vector2(0f, 35f), Elev(dumpStart));
+            Nodes.Add(Bandverteiler);
+            Nodes.Add(CoalBunker);
 
-            Nodes.AddRange(new[] { ExcavatorFeed, Bandverteiler, CoalBunker, TripperBsw, SpreaderNode });
-
-            FaceSegment = new ConveyorSegment("Strossenband (Abbau)", ExcavatorFeed, Bandverteiler,
-                new List<Vector2> { feedPos, new Vector2(feedPos.X, bvPos.Y), bvPos }, isShiftable: true);
             CoalSegment = new ConveyorSegment("Kohleband -> Kraftwerk", Bandverteiler, CoalBunker,
                 new List<Vector2> { bvPos, bunkerPos }, isShiftable: false, isCoalBranch: true);
-            var linkSeg = new ConveyorSegment("Verbindungsband", Bandverteiler, TripperBsw,
-                new List<Vector2> { bvPos, dumpStart }, isShiftable: false);
-
-            var dumpPts = (dumpLine != null && dumpLine.Count >= 2)
-                ? dumpLine.Select(ClampPt).ToList()
-                : new List<Vector2> { dumpStart, dumpEnd };
-            DumpBenchSegment = new ConveyorSegment("Kippstrossenband", TripperBsw, TripperBsw, dumpPts, isShiftable: true);
-            BswBridgeSegment = new ConveyorSegment("BSW -> Absetzer", TripperBsw, SpreaderNode,
-                new List<Vector2> { TripperBsw.Position, SpreaderNode.Position }, isShiftable: false);
-
-            Segments.Add(FaceSegment);
             Segments.Add(CoalSegment);
-            Segments.Add(linkSeg);
-            Segments.Add(DumpBenchSegment);
-            Segments.Add(BswBridgeSegment);
+
+            for (int i = 0; i < excavators.Count; ++i) {
+                var (id, pos) = excavators[i];
+                Vector2 feedPos = ClampPt(pos + new Vector2(-45f, -20f));
+                var feed = new ConveyorNode(id, ConveyorNodeKind.ExcavatorFeed, feedPos, Elev(feedPos));
+                Nodes.Add(feed);
+                var faceSeg = new ConveyorSegment($"Strossenband ({id})", feed, Bandverteiler,
+                    new List<Vector2> { feedPos, new Vector2(feedPos.X, bvPos.Y), bvPos }, isShiftable: true);
+                Segments.Add(faceSeg);
+                FaceSegmentsById[id] = faceSeg;
+                if (i == 0) { ExcavatorFeed = feed; FaceSegment = faceSeg; }
+            }
+
+            for (int j = 0; j < spreaders.Count; ++j) {
+                var (sid, line) = spreaders[j];
+                var pts = (line != null && line.Count >= 2 ? line : new[] { firstDump, firstDump + new Vector2(500f, 0f) }).Select(ClampPt).ToList();
+                Vector2 dumpStart = pts[0];
+                var bsw = new ConveyorNode($"bsw_{sid}", ConveyorNodeKind.TripperCarBsw, dumpStart, Elev(dumpStart));
+                var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, dumpStart + new Vector2(0f, 35f), Elev(dumpStart));
+                Nodes.Add(bsw);
+                Nodes.Add(spNode);
+                BswBySpreaderId[sid] = bsw;
+                SpreaderNodesById[sid] = spNode;
+
+                var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", Bandverteiler, bsw,
+                    new List<Vector2> { bvPos, dumpStart }, isShiftable: false);
+                var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
+                var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
+                    new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);
+                Segments.Add(linkSeg);
+                Segments.Add(dumpSeg);
+                Segments.Add(bridgeSeg);
+                DumpBenchBySpreaderId[sid] = dumpSeg;
+                BridgeBySpreaderId[sid] = bridgeSeg;
+
+                if (j == 0) {
+                    TripperBsw = bsw;
+                    SpreaderNode = spNode;
+                    DumpBenchSegment = dumpSeg;
+                    BswBridgeSegment = bridgeSeg;
+                }
+            }
         }
 
-        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw)
+        public void UpdateExcavatorTail(DgmTileStore store, Vector2 excPos, float excYaw, string excavatorId = null)
         {
-            if (ExcavatorFeed == null || FaceSegment == null) return;
+            ConveyorSegment faceSeg = excavatorId != null && FaceSegmentsById.TryGetValue(excavatorId, out var fs) ? fs : FaceSegment;
+            if (faceSeg == null) return;
+            var feed = faceSeg.From;
             Vector2 tail = excPos - new Vector2(MathF.Cos(excYaw), MathF.Sin(excYaw)) * 55f;
             if (store != null) {
                 tail.X = Math.Clamp(tail.X, 40f, (float)store.WidthMetres - 40f);
                 tail.Y = Math.Clamp(tail.Y, 40f, (float)store.HeightMetres - 40f);
-                ExcavatorFeed.ElevationM = store.SampleHeight(tail.X, tail.Y);
+                feed.ElevationM = store.SampleHeight(tail.X, tail.Y);
             }
-            ExcavatorFeed.Position = tail;
-            if (FaceSegment.Points.Count > 0) {
-                FaceSegment.Points[0] = tail;
-                FaceSegment.RecomputeLength();
+            feed.Position = tail;
+            if (faceSeg.Points.Count > 0) {
+                faceSeg.Points[0] = tail;
+                faceSeg.RecomputeLength();
             }
         }
 
-        public void UpdateBswAndSpreader(DgmTileStore store, Vector2 bswPos, Vector2 spreaderPos)
+        public void UpdateBswAndSpreader(DgmTileStore store, Vector2 bswPos, Vector2 spreaderPos, string spreaderId = null)
         {
-            if (TripperBsw == null || SpreaderNode == null || BswBridgeSegment == null) return;
-            TripperBsw.Position = bswPos;
-            SpreaderNode.Position = spreaderPos;
+            ConveyorNode bsw = spreaderId != null && BswBySpreaderId.TryGetValue(spreaderId, out var bn) ? bn : TripperBsw;
+            ConveyorNode spNode = spreaderId != null && SpreaderNodesById.TryGetValue(spreaderId, out var sn) ? sn : SpreaderNode;
+            ConveyorSegment bridge = spreaderId != null && BridgeBySpreaderId.TryGetValue(spreaderId, out var br) ? br : BswBridgeSegment;
+            if (bsw == null || spNode == null || bridge == null) return;
+            bsw.Position = bswPos;
+            spNode.Position = spreaderPos;
             if (store != null) {
-                TripperBsw.ElevationM = store.SampleHeight(bswPos.X, bswPos.Y);
-                SpreaderNode.ElevationM = store.SampleHeight(spreaderPos.X, spreaderPos.Y);
+                bsw.ElevationM = store.SampleHeight(bswPos.X, bswPos.Y);
+                spNode.ElevationM = store.SampleHeight(spreaderPos.X, spreaderPos.Y);
             }
-            if (BswBridgeSegment.Points.Count >= 2) {
-                BswBridgeSegment.Points[0] = bswPos;
-                BswBridgeSegment.Points[1] = spreaderPos;
-                BswBridgeSegment.RecomputeLength();
+            if (bridge.Points.Count >= 2) {
+                bridge.Points[0] = bswPos;
+                bridge.Points[1] = spreaderPos;
+                bridge.RecomputeLength();
             }
         }
 
-        public void EnqueueCut(double[] bankDeltaByClass)
+        public void EnqueueCut(double[] bankDeltaByClass, string excavatorId = null, string targetSpreaderId = null)
         {
-            if (FaceSegment == null || bankDeltaByClass == null) return;
+            ConveyorSegment faceSeg = excavatorId != null && FaceSegmentsById.TryGetValue(excavatorId, out var fs) ? fs : FaceSegment;
+            if (faceSeg == null || bankDeltaByClass == null) return;
             for (int c = 0; c < bankDeltaByClass.Length; ++c) {
                 double vol = bankDeltaByClass[c];
                 if (vol <= 0.01) continue;
-                FaceSegment.Packets.Add(new BeltPacket {
+                faceSeg.Packets.Add(new BeltPacket {
                     MaterialClass = c,
                     BankVolumeM3 = vol,
-                    DistanceM = 0.0
+                    DistanceM = 0.0,
+                    TargetSpreaderId = targetSpreaderId
                 });
                 TotalEnqueuedBankM3 += vol;
             }
@@ -278,14 +331,16 @@ namespace LigniteDesktop
             }
         }
 
-        public void Step(double simDt, SpreaderAgent spreader)
+        public void Step(double simDt, SpreaderAgent spreader) => Step(simDt, _ => spreader);
+
+        public void Step(double simDt, Func<string, SpreaderAgent> resolveSpreader)
         {
             if (simDt <= 0 || Segments.Count == 0) return;
             var arrivals = new List<(ConveyorSegment seg, BeltPacket pkt)>();
 
             foreach (var seg in Segments) {
                 // DumpBenchSegment is a rail for the BSW rather than a directional transfer edge
-                if (seg == DumpBenchSegment) continue;
+                if (seg.From == seg.To) continue;
                 double advance = seg.BeltSpeedMs * simDt;
                 for (int i = seg.Packets.Count - 1; i >= 0; --i) {
                     var p = seg.Packets[i];
@@ -300,9 +355,13 @@ namespace LigniteDesktop
             foreach (var (seg, pkt) in arrivals) {
                 switch (seg.To.Kind) {
                     case ConveyorNodeKind.Bandverteiler:
-                        ConveyorSegment next = pkt.MaterialClass == 3
-                            ? CoalSegment
-                            : Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == TripperBsw);
+                        ConveyorSegment next = null;
+                        if (pkt.MaterialClass == 3) {
+                            next = CoalSegment;
+                        } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
+                            next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
+                        }
+                        next ??= Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
                         if (next != null) {
                             pkt.DistanceM = 0;
                             next.Packets.Add(pkt);
@@ -314,15 +373,16 @@ namespace LigniteDesktop
                         break;
 
                     case ConveyorNodeKind.TripperCarBsw:
-                        if (BswBridgeSegment != null) {
+                        var bridge = BridgeBySpreaderId.Values.FirstOrDefault(b => b.From == seg.To) ?? BswBridgeSegment;
+                        if (bridge != null) {
                             pkt.DistanceM = 0;
-                            BswBridgeSegment.Packets.Add(pkt);
+                            bridge.Packets.Add(pkt);
                         }
                         break;
 
                     case ConveyorNodeKind.Spreader:
                         OverburdenDeliveredBankM3 += pkt.BankVolumeM3;
-                        spreader?.ReceiveOverburden(pkt.MaterialClass, pkt.BankVolumeM3);
+                        resolveSpreader?.Invoke(seg.To.Id)?.ReceiveOverburden(pkt.MaterialClass, pkt.BankVolumeM3);
                         break;
                 }
             }
