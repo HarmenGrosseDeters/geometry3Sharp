@@ -112,11 +112,27 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        [Fact]
-        public void PerPlaneShallowEdgeBowtie_Outward_IsCleanAndContactFree()
+        // scale by (1, 1, -1) with every triangle's winding flipped (the scale has one -1): the inversion of the wedge section then lies at the other end of the edge
+        static DMesh3 MirrorZ(DMesh3 src)
+        {
+            var r = new DMesh3();
+            foreach (int vid in src.VertexIndices()) { Vector3d v = src.GetVertex(vid); r.AppendVertex(new Vector3d(v.x, v.y, -v.z)); }
+            foreach (int tid in src.TriangleIndices()) { Index3i t = src.GetTriangle(tid); r.AppendTriangle(t.a, t.c, t.b); }
+            return r;
+        }
+
+        // (epsA, epsB) = (2e-5 d, 1e-8 d): the section is inverted at the A end, first fan triangle; swapped (1e-8 d, 2e-5 d): the bulge is at the far vertex and the
+        // second fan triangle is inverted; mirrored in z: the B end. Each of the four variants fails on master (checked per end and per fan triangle by hand mutants)
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        public void PerPlaneShallowEdgeBowtie_Outward_IsCleanAndContactFree(bool swapEps, bool mirrorZ)
         {
             double d = 0.1;
-            DMesh3 input = BuildShallowEdgeBowtieSolid(epsA: 2e-5 * d, epsB: 1e-8 * d);
+            DMesh3 input = swapEps ? BuildShallowEdgeBowtieSolid(epsA: 1e-8 * d, epsB: 2e-5 * d) : BuildShallowEdgeBowtieSolid(epsA: 2e-5 * d, epsB: 1e-8 * d);
+            if (mirrorZ) input = MirrorZ(input);
             Assert.True(input.TriangleCount <= 1500);
             Assert.True(input.IsClosed());
             Assert.Equal(string.Empty, MeshRobustRepair.NotCleanReason(input, checkSelfIntersections: true));

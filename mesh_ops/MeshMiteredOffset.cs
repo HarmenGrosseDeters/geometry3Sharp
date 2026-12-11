@@ -3316,6 +3316,7 @@ namespace gs
         /// <summary>
         /// (#2607) false when a fan triangle of the wedge cross-section [apex, face 1, ..., face 2] at either end has the opposite orientation of the unshifted section
         /// (pa/pb + profile; the exact orientation test, a zero is not an inversion). The unshifted section is strictly oriented: emit_edge_wedge checked that before.
+        /// A zero cannot matter: it means the moved apex lies on the ray of a face point and on that point's shifted plane, so it is the face point itself, and the degenerate section is not inverted.
         /// </summary>
         static bool wedge_section_not_inverted(Vector3d[] ptsA, Vector3d[] ptsB, Vector3d pa, Vector3d pb, List<Vector3d> profile)
         {
