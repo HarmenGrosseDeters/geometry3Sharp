@@ -86,7 +86,7 @@ static class Program
             } else row["fm_timeout"] = true;
 
             // certified one-sided Hausdorff distance result -> input
-            var hd = new MeshHausdorffDistance(result, mesh) { Symmetric = false, RelativeTolerance = 1e-3, MaxSubdivisions = 2000000, CancelF = Deadline(budget) };
+            var hd = new MeshHausdorffDistance(result, mesh) { Symmetric = false, RelativeTolerance = 1e-6, MaxSubdivisions = 2000000, CancelF = Deadline(budget) };
             var sw3 = Stopwatch.StartNew();
             bool hdOk = hd.Compute();
             row["hd_ms"] = sw3.ElapsedMilliseconds;

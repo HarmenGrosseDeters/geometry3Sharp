@@ -11,7 +11,7 @@ One process is one model and prints one JSON row. Measures (volumes are shares o
 |---|---|
 | `vol_change`, `vol_missing`, `vol_extra`, `vol_iou` | the result against the winding number solid of the input (inside-out parts oriented), `MeshFidelityMetrics`; `vol_change` = extra - missing |
 | `outer_vol_*` | the same against the solid of the input's outer faces only (interior walls and double layers dropped, which a repair does on purpose) |
-| `hd_res_in` | certified upper bound of the one-sided Hausdorff distance result -> input (`MeshHausdorffDistance`): geometry the repair invented |
+| `hd_res_in` | certified upper bound of the one-sided Hausdorff distance result -> input (`MeshHausdorffDistance`): geometry the repair invented; computed to a tolerance of 1e-6 of the diagonal, far below the smallest reporting bin (1e-4), so an exact repair bins as 0 |
 | `outer_max_in_res`, `max_in_res`, `max_res_in`, `chamfer` | sampled (lower bound) largest distances input (outer surface / all faces) -> result, result -> input, and the mean over both |
 | `signed_vol_in/out` | divergence theorem volumes (diagnostic: the input's is not a volume where it intersects itself) |
 | `verdict` | `clean`, `not clean`, `failed` (`Apply()` false, no measures), `exception`, `load-failed`, `timeout`, `process failed` |

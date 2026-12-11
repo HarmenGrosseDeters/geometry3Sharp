@@ -121,7 +121,7 @@ METRICS = [
     ("volume extra (share of the result outside the reference solid)", "vol_extra", None, (0.001, 0.01, 0.05)),
     ("1 - volume IoU", "vol_iou", lambda x: 1 - x, (0.001, 0.01, 0.05)),
     ("outer: |extra - missing| against the outer faces' solid", "outer_vol_change", abs, (0.001, 0.01, 0.05)),
-    ("Hausdorff result -> input, certified upper bound / diagonal", "hd_res_in", None, (1e-4, 1e-3, 1e-2)),
+    ("Hausdorff result -> input, certified upper bound (tolerance 1e-6) / diagonal", "hd_res_in", None, (1e-4, 1e-3, 1e-2)),
     ("sampled input -> result, outer surface only, max / diagonal", "outer_max_in_res", None, (1e-4, 1e-3, 1e-2)),
     ("sampled input -> result, all faces, max / diagonal (interior walls count)", "max_in_res", None, (1e-3, 1e-2, 1e-1)),
     ("chamfer (mean both directions) / diagonal", "chamfer", None, (1e-4, 1e-3, 1e-2)),
