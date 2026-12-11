@@ -41,6 +41,7 @@ namespace G3Demos.Demos
                     case "terrain": r = TerrainDemo.Compute(JsonSerializer.Deserialize<TerrainParams>(json, options)); break;
                     case "deform": r = DeformDemo.Compute(JsonSerializer.Deserialize<DeformParams>(json, options)); break;
                     case "tolerance-band": r = ToleranceBandDemo.Compute(JsonSerializer.Deserialize<ToleranceBandParams>(json, options)); break;
+                    case "corridor": r = CorridorDemo.Compute(JsonSerializer.Deserialize<CorridorParams>(json, options)); break;
                     case "terrain-offset": r = TerrainOffsetDemo.Compute(JsonSerializer.Deserialize<TerrainOffsetParams>(json, options)); break;
                     case "certified-remesh": r = CertifiedRemeshDemo.Compute(JsonSerializer.Deserialize<CertifiedRemeshParams>(json, options)); break;
                     default: return "unknown demo " + demo;
