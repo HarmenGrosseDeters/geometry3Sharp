@@ -83,10 +83,13 @@ def load_rows(paths):
         with open(p, errors="replace") as f:
             for l in f:
                 i = l.find(ROW_PREFIX)
-                if i >= 0:
-                    rows.append(json.loads(l[i + len(ROW_PREFIX):]))
-                elif l.startswith("{"):
-                    rows.append(json.loads(l))
+                try:
+                    if i >= 0:
+                        rows.append(json.loads(l[i + len(ROW_PREFIX):]))
+                    elif l.startswith("{"):
+                        rows.append(json.loads(l))
+                except ValueError:
+                    pass        # (a line cut by a killed job)
     return rows
 
 def run(cases, d, out, timeout, tool):
@@ -99,7 +102,7 @@ def run(cases, d, out, timeout, tool):
             p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])], capture_output=True, text=True, timeout=timeout)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
-                got = [{"verdict": "process failed", "error": (p.stderr or "")[-300:]}]
+                got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or "")[-300:])}]
         except subprocess.TimeoutExpired:
             got = [{"verdict": "timeout", "timeout_s": timeout}]
         for r in got[:1]:

@@ -59,6 +59,9 @@ class Log(unittest.TestCase):
             with open(p, "w") as f:
                 f.write("2026-12-11T08:00:00.000Z 1-Outward-0.02 ok Success 1.0s\n2026-12-11T08:00:00.001Z row| " + json.dumps(r) + "\n##[error]Process completed with exit code 143.\n")
             self.assertEqual(t.load_rows([p]), [r])
+            with open(p, "a") as f:
+                f.write("2026-12-11T08:00:01.000Z row| " + json.dumps(r)[:20])          # (cut in the middle of a row)
+            self.assertEqual(t.load_rows([p]), [r])
 
 if __name__ == "__main__":
     unittest.main()
