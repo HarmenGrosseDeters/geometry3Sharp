@@ -489,3 +489,6 @@ Harmen 04:46Z ("okay, so machen"): option 1 of docs/design/MITERED_VERTEX_POOL_D
 
 ## 2026-12-11 04:50 UTC (owner decision: blanket OK for demo csproj lines)
 Harmen 04:47Z ("ok"): blanket OK for same-shape `Compile Include` / `Compile Remove` lines (one per demo file, same pattern as DigChunks.cs) in tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj, with the matching `tools/ci_scope.py` SHARED entry, for all tunnel digger, mine and civil demo PRs. Any other gate-file or workflow edit (including pages.yml steps) stays owner-only.
+
+## 2026-12-11 04:52 UTC (owner decision: #2538 MaxPieces)
+Harmen 04:48Z ("auch da ja"): the #2538 MaxPieces status change is approved. Culled pieces no longer count toward MaxPieces, so open-input booleans that fail today with BudgetExceeded may now succeed (a status change from failure to success; the exact review still checks that clean results pass the oracle and 2^k frames are bit-identical). The guide gets one line on it. #2538 still needs the lane's fixes (master conflict, red Z3 digest with the owner-approved transcription edit, surviving mutant), then the Opus exact delta review and green full-ci on the final head.
