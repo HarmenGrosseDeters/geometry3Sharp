@@ -204,7 +204,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
             if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
             new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
-            return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback };
+            return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback, RemeshRetry = false };
         }
 
         // a result that closes without the fallback is the same bit for bit with it (the fallback runs only at the refusal): the plate seeds
