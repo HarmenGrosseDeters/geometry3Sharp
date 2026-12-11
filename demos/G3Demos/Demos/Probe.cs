@@ -26,6 +26,8 @@ namespace G3Demos.Demos
                     case "dig": return DigSpike.Run(json);
                     case "dig-chunks": return DigChunks.Run(json);
                     case "game": return DigGameScript.Run(json);
+                    case "tbm": return TunnelBoreScript.Run(json);
+                    case "geo": return GeologyScript.Run(json);
                     case "mine": return MineScript.Run(json);
                     case "seedpit": return MineScript.RunSeed(json);
                     case "tunnel": return TunnelScript.Run(json);
