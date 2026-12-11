@@ -162,6 +162,8 @@ namespace G3Demos.Demos
         public int Touched;
         public double Removed;                                  // volume change of the touched chunks (exact Booleans, floating point sums)
         public double CutterVolume, LiningVolume;
+        public double Rock, Ore, Water;                         // the split of Removed when the world has a geology
+        public List<int> GeoChanged = new List<int>();
         public bool ChunksSound = true;
     }
 
@@ -260,15 +262,10 @@ namespace G3Demos.Demos
             DMesh3 cutter = (CutterSource ?? CutterOfRing)(Advanced);
             o.CutterVolume = Shapes.Volume(cutter);
             var sw = Stopwatch.StartNew();
-            List<int> touched = Game.World.Overlapping(cutter.GetBounds());
-            double before = 0;
-            foreach (int idx in touched) before += Shapes.Volume(Game.World.Chunks[idx]);
             DigOutcome d = Game.DigCutter(cutter);
-            double after = 0;
-            foreach (int idx in d.Touched) after += Shapes.Volume(Game.World.Chunks[idx]);
             o.Ms = sw.ElapsedMilliseconds;
             o.Touched = d.Touched.Count; o.Ok = d.Ok; o.ChunksSound = d.ChunksSound; o.Status = d.Status;
-            o.Removed = before - after;
+            o.Removed = d.Removed; o.Rock = d.Rock; o.Ore = d.Ore; o.Water = d.Water; o.GeoChanged = d.GeoChanged;
             if (d.Ok) {
                 DMesh3 lining = LiningOfRing(Advanced);
                 o.LiningVolume = Shapes.Volume(lining);

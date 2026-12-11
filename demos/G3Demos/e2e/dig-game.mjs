@@ -15,6 +15,8 @@ const { chromium } = require('playwright');
 const [root, threeDir, shot] = process.argv.slice(2);
 // tunnel boring machine: `dotnet run --project demos/DigSpikeNative -c Release -- tbm '{"Rings":8}'`
 const tbm = { chain: '9fdf5710bf365c61', out: 'dc2ebde7852970cb', lining: '57272e094186f061', removed: '12.5685986936', liningVol: '4.2453961182' };
+// geology (ore veins, water pockets): `DigSpikeNative geo '{"Seed":7,"Rings":8}'`
+const geo = { line: 'rock=10.5572137107 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0', hash: '47f8a0b18e31db90' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
@@ -48,6 +50,11 @@ if (!tbmScript.includes(`chain=${tbm.chain} out=${tbm.out} liningHash=${tbm.lini
 if (!tbmScript.includes(`removed=${tbm.removed} lining=${tbm.liningVol}`)) problems.push('boring machine volumes differ from the native run');
 if (!/failed=0 unsound=0/.test(tbmScript)) problems.push('boring machine: failed or unsound rings');
 
+const geoScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'geo', '{"Seed":7,"Rings":8}'));
+console.log(geoScript);
+if (!geoScript.includes(geo.line) || !geoScript.includes(`geoHash=${geo.hash}`)) problems.push('geology run differs from the native run');
+if (!/rings=8 bad=0/.test(geoScript)) problems.push('geology run: bad rings');
+
 await page.click('#tab-dig-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
 await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(8, -4, 11, Math.PI / 2, -0.75); });
@@ -68,6 +75,12 @@ await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.
 if (await page.getAttribute('#tbm-status', 'data-failed') !== '0') problems.push('a ring failed');
 const nRings = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.ringCount(); });
 if (nRings !== 5) problems.push(`${nRings} lining rings drawn, expected 5`);
+const nBodies = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.bodyCount(); });
+if (nBodies < 8) problems.push(`${nBodies} geology bodies drawn`);
+const ledger = (await page.textContent('#geo-status')).replace(/\s+/g, ' ');
+console.log(ledger);
+const led = /ledger \(rock \+ ore \+ water - removed\)\s*(-?[0-9.]+E[+-]\d+)/.exec(ledger);
+if (!led || Math.abs(Number(led[1])) > 1e-9) problems.push('geology ledger does not balance: ' + (led ? led[1] : ledger));
 const head = await page.textContent('#dig-headline');
 const status = await page.textContent('#dig-status');
 console.log(head.trim());
