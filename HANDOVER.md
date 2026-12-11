@@ -513,3 +513,6 @@ Harmen 13:58Z ("1. ja zu dem Vorschlag 2.yes. 3. ja"): B2 design OK'd, memory ca
 
 ## 2026-12-11 14:30 UTC (Claude thread)
 MeshFix (GPL) allowed as build-and-run black box on GitHub-hosted runners: pinned commit, no source read/copied/vendored, output rows only (Harmen "3. ja" 13:58Z to the coordinator post that listed the memory cap and MeshFix as black box; coordinator relayed). #2610 merges on green after the author fixes (validate meshfix/probe, README contradiction, docs/sources entry). #2608 (demo culture fix) labeled, waits green.
+
+## 2026-12-11 15:40 UTC (Claude thread)
+B2 stopped at the 10 % memory rule (Harmen cap 10 %, decided 13:58Z): #2611 (stop record; 55928 +23 % peak, 1087141 +1.3 %, best runs still +16 %) merged. Also merged #2603 (KeepLocalAfterGrow default true), #2608, #2610 (MeshFix black box), #2584 (canonical CDT ties; exact delta PASS at 784eb1d9).
