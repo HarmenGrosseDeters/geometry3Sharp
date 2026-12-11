@@ -23,6 +23,8 @@ const stab = { line: 'fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6
 const nav = { line: 'floorTris=101 area=5.61105979603 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=dc2ebde7852970cb' };
 // challenge: `DigSpikeNative challenge '{"Seed":3}'` (seed 3, chambers 5 m apart, a straight bore of 5 rings)
 const challenge = { line: 'rings=5/5 bad=0 connected=True excavated=2.89766951692', tail: 'breaches=0 score=2.89766951692 par=2.76378361548 efficiency=0.953795 rating=gold out=99ccba6f6d1a0256 geoHash=f889186586b7ce81' };
+// replay by share code and STL export: `DigSpikeNative tunnelshare '{"Seed":7,"Digs":6}'`
+const share = { line: 'code=7-6 digs=6 bad=0 removed=14.6382775376 chain=7251992c064777d3 out=b2ccdba6a9aa8477 export ok=True tris=3436 volume=2033.36172246', tail: 'stlBytes=171884 solidHash=a098724fad5b5d19' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
@@ -73,6 +75,10 @@ if (!navScript.includes(nav.line)) problems.push('navigation run differs from th
 const chScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'challenge', '{"Seed":3}'));
 console.log(chScript);
 if (!chScript.includes(challenge.line) || !chScript.includes(challenge.tail)) problems.push('challenge run differs from the native run');
+
+const shareScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'tunnelshare', '{"Seed":7,"Digs":6}'));
+console.log(shareScript);
+if (!shareScript.includes(share.line) || !shareScript.includes(share.tail)) problems.push('replay and export run differs from the native run');
 
 await page.click('#tab-dig-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
@@ -144,6 +150,16 @@ await page.click('#ch-check');
 await page.waitForFunction(() => document.querySelector('#ch-status')?.dataset.connected === 'yes', null, { timeout: 120000 });
 if (await page.getAttribute('#ch-status', 'data-excavated') !== '2.89766951692') problems.push('challenge excavated volume differs from the native run: ' + await page.getAttribute('#ch-status', 'data-excavated'));
 console.log((await page.textContent('#ch-status')).replace(/\s+/g, ' ').trim());
+
+// replay of the share code 7-6 gives the world bits of the native run; the export is one sound solid with the native triangle count
+await page.fill('#share-code', '7-6'); await page.press('#share-code', 'Tab');
+await page.click('#share-replay');
+await page.waitForFunction(() => document.querySelector('#share-status')?.dataset.hash === 'b2ccdba6a9aa8477', null, { timeout: 120000 });
+if (await page.getAttribute('#share-status', 'data-chain') !== '7251992c064777d3') problems.push('replayed hash chain differs from the native run');
+await page.click('#share-export');
+await page.waitForFunction(() => document.querySelector('#share-status')?.dataset.ok === 'yes', null, { timeout: 180000 });
+if (await page.getAttribute('#share-status', 'data-tris') !== '3436') problems.push('exported triangle count differs from the native run');
+console.log((await page.textContent('#share-status')).replace(/\s+/g, ' ').trim());
 
 if (shot) await page.screenshot({ path: shot });
 await browser.close();

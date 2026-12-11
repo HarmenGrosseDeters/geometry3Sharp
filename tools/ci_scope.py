@@ -75,6 +75,7 @@ SHARED = (
     "demos/G3Demos/Demos/TunnelStability.cs",                  # TunnelStabilityTests
     "demos/G3Demos/Demos/TunnelNav.cs",                        # TunnelNavTests
     "demos/G3Demos/Demos/TunnelChallenge.cs",                  # TunnelChallengeTests
+    "demos/G3Demos/Demos/TunnelShare.cs",                      # TunnelShareTests
     "demos/G3Demos/Demos/Core.cs",                             # compiled into the tests with it
     "demos/G3Demos/Demos/ComplexShapes.cs",
     "demos/G3Demos/Demos/TunnelGame.cs",                        # TunnelGameTests (the road tunnel demo)
