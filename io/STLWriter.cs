@@ -78,9 +78,9 @@ namespace g3
                 stream.ProducerF = producerF;
                 stream.ConsumerF = consumerF;
 
-                // parallel version is slower =\
-                //stream.Run_Thread(mesh.TriangleIndices());
-                stream.Run(mesh.TriangleIndices());
+                // sequential: the threaded Run never finishes on single-threaded runtimes (WebAssembly in a browser),
+                // and the bytes written are the same in the same order
+                stream.Run_NoThreads(mesh.TriangleIndices());
             }
 
             return new IOWriteResult(IOCode.Ok, "");
