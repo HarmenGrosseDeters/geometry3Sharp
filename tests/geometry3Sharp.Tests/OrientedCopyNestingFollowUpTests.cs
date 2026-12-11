@@ -110,17 +110,16 @@ namespace geometry3Sharp.Tests
             Assert.True(sNested.PhaseMilliseconds.ContainsKey("nesting"));
         }
 
-        // MinVolumeIoU above 1 (#2609: the same limit as the default, the readings must differ by more than half); NaN: no refusal (the count is still reported)
+        // MinVolumeIoU above 1: every input with a nested outward shell is refused; NaN: no refusal (the count is still reported)
         [Fact]
         public void MinVolumeIoU_AboveOne_Refuses_AndNaN_DoesNot()
         {
             string reason = (string)typeof(MeshWindingNumberBoolean).GetField("NestingAmbiguous").GetRawConstantValue();
             // (the inner cube is half the size: the readings differ by 0.125 of the volume, below the default 0.99 only at IoU 0.875)
-            // (#2609: the refusal needs the readings to differ by more than half of the volume, whatever MinVolumeIoU above that says)
             var above = new MeshWindingNumberBoolean(Nested(), Far(), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 24 };
             SetMin(above, 1.5);
-            Assert.True(above.Compute());
-            Assert.Equal("", above.ResultReason);
+            Assert.False(above.Compute());
+            Assert.Equal(reason, above.ResultReason);
             var nan = new MeshWindingNumberBoolean(Nested(), Far(), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 24 };
             SetMin(nan, double.NaN);
             Assert.True(nan.Compute());
@@ -128,7 +127,7 @@ namespace geometry3Sharp.Tests
             Assert.True(nan.ComponentsFlippedByNestingA > 0);
             var sAbove = new MeshWindingNumberSolidify(Nested()) { GridResolution = 24, Adaptive = true };
             SetMin(sAbove, 1.5);
-            Assert.True(sAbove.Compute());
+            Assert.False(sAbove.Compute());
             var sNan = new MeshWindingNumberSolidify(Nested()) { GridResolution = 24, Adaptive = true };
             SetMin(sNan, double.NaN);
             Assert.True(sNan.Compute());

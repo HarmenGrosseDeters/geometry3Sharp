@@ -85,8 +85,8 @@ namespace gs
         /// shells that the parity reading would treat differently (ComponentsFlippedByNestingA / B above 0) and the solid of the parity reading differs in volume from the
         /// nonzero one by more than 1 - MinVolumeIoU (at most half: the refusal bound is min(MinVolumeIoU, 0.5)), Compute() is false with ResultReason NestingAmbiguous; below that
         /// difference it only reports the counts. 0 or less: no refusal (the counts are still reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU.
-        /// An input without a nested outward shell is not affected. An input that the operation does not read (the other one is empty) is not checked.
-        /// Above 1 every input with a nested outward shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal.
+        /// An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one is a designed cavity). An input that the operation does not read (the other one is empty) is not checked.
+        /// Above 1 every input with such a shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal.
         /// MeshA and MeshB the same instance: checked once
         /// </summary>
         public double MinVolumeIoU = 0.99;
@@ -102,7 +102,7 @@ namespace gs
         public int ComponentsFlippedByNestingB { get; private set; }
 
         /// <summary> ResultReason of a Compute() that is false because an input has outward shells inside others that its oriented copy takes for cavities (see MinVolumeIoU) </summary>
-        public const string NestingAmbiguous = "nesting ambiguous: inner shells taken as cavities";
+        public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
         /// <summary> "" or NestingAmbiguous after the last Compute(); the other failures (see Compute()) leave it empty </summary>
         public string ResultReason { get; private set; } = "";

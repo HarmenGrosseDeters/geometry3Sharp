@@ -50,11 +50,11 @@ namespace gs
 
         /// <summary>
         /// The input's solid is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609). If the parity reading differs
-        /// (ComponentsFlippedByNesting above 0) in volume from it by more than 1 - MinVolumeIoU (and more than half: the bound is min(MinVolumeIoU, 0.5)),
-        /// Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
+        /// (ComponentsFlippedByNesting above 0) in volume from it by more than 1 - MinVolumeIoU (and more than half: the bound is min(MinVolumeIoU, 0.5)) and an
+        /// outward shell lies inside an outward one, Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
         /// would be hollow where the union is solid); below that difference it only reports the count. 0 or less: no refusal (the count is still
-        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without a nested outward shell is not affected. Above 1 every input with
-        /// a nested outward shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal
+        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one is a designed cavity and
+        /// is never refused). Above 1 every input with such a shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal
         /// </summary>
         public double MinVolumeIoU = 0.99;
 
@@ -77,7 +77,7 @@ namespace gs
         /// ResultReason of a Compute() that is false because the input has outward shells inside others (ComponentsFlippedByNesting above 0) that the
         /// oriented copy takes for cavities, and its solid differs from the plain union of the input's shells by more than 1 - MinVolumeIoU
         /// </summary>
-        public const string NestingAmbiguous = "nesting ambiguous: inner shells taken as cavities";
+        public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)

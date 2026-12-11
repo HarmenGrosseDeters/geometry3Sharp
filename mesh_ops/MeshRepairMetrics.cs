@@ -899,6 +899,12 @@ namespace gs
         /// </summary>
         internal const double NestingMinIoU = 0.5;
 
+        /// <summary>
+        /// the volume IoU below which the two readings count as ambiguous for a caller's MinVolumeIoU: at most NestingMinIoU, but a value above 1 (every
+        /// ambiguity refused, as before) and the caller's own lower value keep their meaning
+        /// </summary>
+        internal static double NestingBound(double minVolumeIoU) => minVolumeIoU > 1 ? minVolumeIoU : Math.Min(minVolumeIoU, NestingMinIoU);
+
         // is the nesting of mesh ambiguous (#1609): an outward shell inside another (count) and the volume IoU of the parity reading and the plain
         // union below minIoU? For the operations that read their input by WindingContouring.OrientedCopy; minIoU 0 only counts
         internal static bool NestingAmbiguous(DMesh3 mesh, double minIoU, out int count, Func<bool> cancel = null)
@@ -908,15 +914,16 @@ namespace gs
                 return false;
             }
             DMesh3 reading, union;
-            MeshPostRepairCleanup.NestingReadings(mesh, out reading, out union, out count);
-            if (count == 0)
+            MeshPostRepairCleanup.NestingReadingsWithOutward(mesh, out reading, out union, out count, out int outward);
+            // (only an outward shell inside an outward one is refused: an inward shell inside an inward one is a designed cavity, the nonzero rule is right there)
+            if (count == 0 || outward == 0)
                 return false;
             // (a cancel before the sampling: the caller sees it and stops)
             if (cancel != null && cancel())
                 return false;
             double iou;
             // (the reading is oriented already)
-            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), Math.Min(minIoU, NestingMinIoU), out iou) == false;
+            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), NestingBound(minIoU), out iou) == false;
         }
 
         /// <summary>

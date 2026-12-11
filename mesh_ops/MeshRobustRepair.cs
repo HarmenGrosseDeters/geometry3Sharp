@@ -978,8 +978,8 @@ namespace gs
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             DMesh3 nestedReading, nestedUnion;
-            int nested;
-            nesting_references_cached(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
+            int nested, nestedOutward;
+            MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
             // (the oriented copy is the nonzero reading: the union of the shells)
             if (nested > 0 && nestedUnion != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
@@ -1010,7 +1010,7 @@ namespace gs
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
-            if (ok && nested > 0 && MinVolumeIoU > 0 && CancelF() == false) {
+            if (ok && nestedOutward > 0 && MinVolumeIoU > 0 && CancelF() == false) {
                 double nestingIoU;
                 var readingSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
@@ -1018,7 +1018,7 @@ namespace gs
                 var unionSolid = unoriented_solid(nestedUnion);
                 // (the repair follows the nonzero rule, so the union stays: only an input whose two readings differ by more than half of the solid, a
                 // hollow body whose inner wall has the wrong orientation or an insert that fills its housing, is refused, #2609)
-                if (MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, unionSolid, Math.Min(MinVolumeIoU, MeshRepairMetrics.NestingMinIoU), out nestingIoU, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false) {
+                if (MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, unionSolid, MeshRepairMetrics.NestingBound(MinVolumeIoU), out nestingIoU, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false) {
                     ResultReason = ResultReason == "" ? NestingAmbiguous : NestingAmbiguous + "; " + ResultReason;
                     ok = false;
                 }
@@ -2179,34 +2179,30 @@ namespace gs
         }
 
         /// <summary>
-        /// the number of closed components of the last Apply()'s input that the repair's reading of nesting flips although they are outward by
-        /// their own volume (#1566): a closed shell inside an odd number of others counts as a cavity (MeshPostRepairCleanup.FindInvertedComponents,
-        /// by parity), so a shell that is oriented outward inside another (an insert in a housing, a part modelled twice) is reversed and the
-        /// result is hollow where the plain union of the input's shells (the nonzero winding number, the reading of ExactMeshBoolean.Resolve) is
-        /// solid. 0 for an input without such a shell, and so for a real cavity (inward inside outward). The input as given to Apply(), counted
-        /// on its welded, oriented copy if it is unwelded (#1548). If MinVolumeIoU is above 0 and the two readings differ in volume by more than
-        /// 1 - MinVolumeIoU, Apply() is false with ResultReason NestingAmbiguous; below that difference it only reports the count
+        /// the number of closed components of the last Apply()'s input that the nonzero rule (#2609, MeshPostRepairCleanup.OrientationFlips: the solid is
+        /// where the winding number of the shells is not 0) and the parity reading (#1566, FindInvertedComponents: a closed shell inside an odd number of
+        /// others is a cavity) treat differently: eg an outward shell inside another (an insert in a housing, a part modelled twice), which the repair
+        /// merges and the parity reading would reverse into a cavity. 0 for an input without such a shell, and so for a real cavity (inward inside
+        /// outward). The input as given to Apply(), counted on its welded, oriented copy if it is unwelded (#1548). If an outward shell inside an outward
+        /// one is among them, MinVolumeIoU is above 0 and the two readings differ in volume by more than half (the bound is MeshRepairMetrics.NestingBound:
+        /// at most 0.5, a MinVolumeIoU above 1 refuses every such input), Apply() is false with ResultReason NestingAmbiguous; otherwise it only
+        /// reports the count. An inward shell inside an inward one is never refused (a designed cavity)
         /// </summary>
         public int ComponentsFlippedByNesting { get; private set; }
 
         /// <summary>
-        /// ResultReason of an Apply() that is false because the input has outward shells inside others (ComponentsFlippedByNesting above 0) that the
-        /// repair took for cavities, and the solid with them taken for cavities differs from the plain union of the input's shells by more than
-        /// 1 - MinVolumeIoU: the input is ambiguous (an insert inside a housing, or a cavity modelled with the wrong orientation), and the repair
-        /// does not decide it silently. Only a result that follows the cavity reading is refused (a fallback can return the union); it stays in Mesh. Any earlier ResultReason follows after "; "
+        /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half
+        /// of the shell around it, so that the solid with the inner shell as a cavity differs from the union by more than half: the input is
+        /// ambiguous (a hollow body whose inner wall has the wrong orientation, or an insert that fills its housing), and the repair does not decide it
+        /// silently. The result is the union and stays in Mesh. Any earlier ResultReason follows after "; "
         /// </summary>
-        public const string NestingAmbiguous = "nesting ambiguous: inner shells taken as cavities";
+        public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
         // the solid of the input as the repair reads its nesting (reference) and as the plain union of its shells (a component outward by its own
         // volume is not reversed for lying inside another); count: the components that differ, 0 if the two are the same solid
         internal static void nesting_references(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count)
         {
             MeshPostRepairCleanup.NestingReadings(welded ?? given, out reading, out union, out count);
-        }
-
-        static void nesting_references_cached(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count, MeshPostRepairCleanup.InvertedComponentsCache cache)
-        {
-            MeshPostRepairCleanup.NestingReadingsCached(welded ?? given, out reading, out union, out count, cache);
         }
 
         // an unclean repair result can have lost parts of the input as well (eg erosion of an open region, which the

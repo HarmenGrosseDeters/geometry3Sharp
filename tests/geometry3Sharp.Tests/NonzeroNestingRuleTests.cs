@@ -160,13 +160,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshWindingNumberSolidify.NestingAmbiguous, s.ResultReason);
         }
 
-        [Fact]
-        public void ThinWall_InwardInInward_AboveHalfOfTheVolume_IsRefusedToo()
+        [Theory]
+        [InlineData(0.6)]
+        [InlineData(0.8)]
+        [InlineData(0.95)]
+        public void InwardInInward_AboveHalfOfTheVolume_IsNotRefused_ItIsADesignedCavity(double inner)
         {
-            DMesh3 m = Scene(true, In(0.95, true));
+            // the refusal is for an outward shell inside an outward one only (owner decision 2026-12-11): an inward shell inside an inward one is the
+            // cavity of an inside-out body, whatever its size, and the repair, the solidify and the boolean read it by the nonzero rule
+            DMesh3 m = Scene(true, In(inner, true));
             Assert.Equal(1, MeshRepairMetrics.ComponentsFlippedByNesting(m));
-            MeshRobustRepair r = Repair(m);
-            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, r.ResultReason);
+            MeshRobustRepair r = Repair(m, out bool ok);
+            Assert.True(ok, r.ResultReason);
+            Assert.Equal("", r.ResultReason);
+            var s = new MeshWindingNumberSolidify(new DMesh3(m)) { GridResolution = 24, Adaptive = true };
+            Assert.True(s.Compute(), s.ResultReason);
+            var b = new MeshWindingNumberBoolean(new DMesh3(m), Box(new Vector3d(5, 1, 1), 0.5), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 24 };
+            Assert.True(b.Compute(), b.ResultReason);
+        }
+
+        [Fact]
+        public void Solidify_CubeInCube_MergesAt079_IsRefusedAt080()
+        {
+            // the volume ratio is 0.79^3 = 49.3 % and 0.80^3 = 51.2 % of the outer cube
+            var below = new MeshWindingNumberSolidify(new DMesh3(Scene(false, In(0.79)))) { GridResolution = 24, Adaptive = true };
+            Assert.True(below.Compute(), below.ResultReason);
+            var above = new MeshWindingNumberSolidify(new DMesh3(Scene(false, In(0.80)))) { GridResolution = 24, Adaptive = true };
+            Assert.False(above.Compute());
+            Assert.Equal(MeshWindingNumberSolidify.NestingAmbiguous, above.ResultReason);
+        }
+
+        [Fact]
+        public void OutwardCube_InsideTwoInwardCubes_IsNotFlipped_TheTwoInwardOnesAre()
+        {
+            // around = -2 at the innermost cube: not the single inward shell around it that the rule flips an outward shell for (triangle ids 24 to 35)
+            DMesh3 m = Scene(true, In(0.8, true), In(0.5, true) );
+            MeshEditor.Append(m, Box(new Vector3d(1, 1, 1), 0.2));
+            // the outer cube is inward too (Scene(true)), the two inner ones inward, the innermost outward: depth 0, 1, 2 with around 0, -1, -2
+            var flagged = MeshPostRepairCleanup.OrientationFlips(m, null);
+            Assert.Equal(3, flagged.Count);
+            Assert.DoesNotContain(flagged, c => c.Contains(36));
+        }
+
+        [Fact]
+        public void NearlyClosedBody_WithAnInwardSphere_AndAFarSphere_KeepsTheCavity()
+        {
+            // the exemption of an open body that nearly encloses an inward shell, with a far shell next to it
+            DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
+            m.RemoveTriangle(0);
+            DMesh3 inner = new Sphere3Generator_NormalizedCube() { Radius = 0.4, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(inner, new Vector3d(1, 1, 1));
+            inner.ReverseOrientation(false);
+            MeshEditor.Append(m, inner);
+            DMesh3 far = new Sphere3Generator_NormalizedCube() { Radius = 0.4, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(far, new Vector3d(9, 1, 1));
+            MeshEditor.Append(m, far);
+            Assert.Equal(0, Flips(m));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CrossingPairInAShell_KeepsItsOrientation_ByTheRule(bool cubeInwards)
+        {
+            // a shell, an inward sphere in it and a cube whose corners poke out of the sphere: the cube crosses the sphere, has no nesting and keeps its orientation
+            DMesh3 mesh = Box(Vector3d.Zero, 5.0);
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh();
+            sphere.ReverseOrientation(false);
+            MeshEditor.Append(mesh, sphere);
+            DMesh3 cube = Box(Vector3d.Zero, 0.62);
+            if (cubeInwards) cube.ReverseOrientation(false);
+            MeshEditor.Append(mesh, cube);
+            Assert.Equal(0, Flips(mesh));
         }
 
         [Fact]

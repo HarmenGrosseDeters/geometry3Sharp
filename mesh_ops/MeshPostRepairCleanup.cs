@@ -1174,7 +1174,7 @@ namespace gs
         {
             if (b.TriangleCount == 0 || MayHaveNestedShells(b) == false)
                 return 0;
-            return nesting_difference(b, null, out _, out _);
+            return nesting_difference(b, null, out _, out _, out _);
         }
 
         /// <summary>
@@ -1193,8 +1193,11 @@ namespace gs
         }
 
         // the components that differ between the nonzero rule and the parity reading (flagged by one only), with both lists
-        static int nesting_difference(DMesh3 b, InvertedComponentsCache cache, out List<int[]> byRule, out List<int[]> byParity)
+        // outward: the components of the parity reading only that are outward by their own volume: the outward shells inside outward ones that the
+        // parity reading takes for cavities (the only nesting that NestingAmbiguous refuses, #2609)
+        static int nesting_difference(DMesh3 b, InvertedComponentsCache cache, out List<int[]> byRule, out List<int[]> byParity, out int outward)
         {
+            outward = 0;
             byRule = OrientationFlips(b, cache);
             byParity = find_inverted(b, null, false);
             var rule = new HashSet<int>();
@@ -1204,8 +1207,11 @@ namespace gs
             foreach (int[] c in byParity) {
                 if (rule.Contains(c[0]))
                     ++both;
-                else
+                else {
                     ++count;
+                    if (volume_sign(b, c) > 0)
+                        ++outward;
+                }
             }
             return count + byRule.Count - both;
         }
@@ -1218,13 +1224,25 @@ namespace gs
         /// </summary>
         internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count)
         {
-            NestingReadingsCached(b, out reading, out union, out count, null);
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out _, null);
+        }
+
+        internal static void NestingReadingsWithOutward(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, out int outward)
+        {
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out outward, null);
         }
 
         internal static void NestingReadingsCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, InvertedComponentsCache cache)
         {
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out _, cache);
+        }
+
+        /// <summary> NestingReadingsCached with outward: how many of the differing components are outward shells inside outward ones (the parity reading takes them for cavities, the nonzero rule merges them) </summary>
+        internal static void NestingReadingsOutwardCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, out int outward, InvertedComponentsCache cache)
+        {
             reading = union = null;
             count = 0;
+            outward = 0;
             if (b.TriangleCount == 0)
                 return;
             // (a shell can only be taken for a cavity inside another: no closed shell whose box lies in another's, no difference)
@@ -1232,7 +1250,7 @@ namespace gs
                 return;
             // (a mesh with unused triangle ids: the lists are those of its compacted copy, which the oriented copies are made from)
             DMesh3 m = b.TriangleCount == b.MaxTriangleID ? b : new DMesh3(b, true);
-            count = nesting_difference(m, ReferenceEquals(m, b) ? cache : null, out List<int[]> byRule, out List<int[]> byParity);
+            count = nesting_difference(m, ReferenceEquals(m, b) ? cache : null, out List<int[]> byRule, out List<int[]> byParity, out outward);
             if (count == 0)
                 return;
             union = WindingContouring.OrientedCopy(m, byRule);

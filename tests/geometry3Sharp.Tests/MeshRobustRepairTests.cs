@@ -943,7 +943,15 @@ namespace geometry3Sharp.Tests
             // winding number, not the signed sum of the shells
             double iou = MeshRepairMetrics.VolumeIoU(Sphere(1, Vector3d.Zero), r.Mesh, out double missing, out double extra);
             Assert.True(iou > 0.99, $"IoU {iou}");
-            Assert.True(Volume(r.Mesh) >= outer - 1e-6);
+            // what changed against the parity reading: no exact resolve is needed (the result already has the input's solid, so UsedExactResolve is false and
+            // no round runs), and the result keeps the welded inner sphere as a shell of its own: two closed shells, signed volume outer + inner, a solid of
+            // the winding number that is the outer ball (a redundant inner shell, which the nonzero rule reads as merged)
+            Assert.False(r.UsedExactResolve);
+            Assert.Equal(0, r.ExactResolveRoundsUsed);
+            Assert.Equal(outer + Volume(Sphere(0.6, new Vector3d(0.1, 0, 0))), Volume(r.Mesh), 6);
+            var cc = new MeshConnectedComponents(r.Mesh);
+            cc.FindConnectedT();
+            Assert.Equal(2, cc.Count);
         }
 
         // thin rotated plates (about a cell thick at resolution 64), overlapping: the solidify leaves
