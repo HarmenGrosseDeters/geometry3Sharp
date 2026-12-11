@@ -891,5 +891,121 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(w.Section(0, 10).Spoil);                           // the heap spans x = 7 .. 13: part of it is left
             Assert.Null(w.Section(0, 14).Spoil);                              // all of it is behind the plane
         }
+
+        // ---- path mode ----
+
+        static MineWorld PathPit() => HambachScenario.Create(out _);
+
+        [Fact]
+        public void PathNav_IsTheWalkableSurface_BenchesAreNotConnected_AndCoalUnderCoverIsNotSurface()
+        {
+            MineWorld w = PathPit();
+            NavMesh nav = MinePath.BuildNav(w);
+            Assert.True(nav.Floor.Count > 100);
+            Assert.All(nav.Floor, t => { Vector3d n = (t.b - t.a).Cross(t.c - t.a); Assert.True(n.z > 0 && n.z / Math.Sqrt(n.Dot(n)) >= NavMesh.Cos30 - 1e-9); });
+            // the surface levels of the pit: the ground (10), the four floors (8, 6.5, 5, 3.5); no face at the seam top (2) under the cover
+            var levels = nav.Floor.Select(t => Math.Round((t.a.z + t.b.z + t.c.z) / 3, 3)).Distinct().OrderBy(z => z).ToList();
+            Assert.Contains(10.0, levels); Assert.Contains(8.0, levels); Assert.Contains(3.5, levels);
+            Assert.DoesNotContain(2.0, levels);
+            // the first floor and the last floor are separate: there is no ramp, and a machine does not climb a wall
+            MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(16, 16, 8), new Vector3d(16, 16, 3.5) }, 0.5);
+            Assert.False(plan.Found);
+            Assert.Contains("not connected", plan.Status);
+            Assert.False(MinePath.Plan(nav, new[] { new Vector3d(16, 16, 3.5) }, 0.5).Found);
+        }
+
+        [Fact]
+        public void PathPlan_FollowsTheRoute_OnOneFloor_WithOverlappingPasses()
+        {
+            MineWorld w = PathPit();
+            NavMesh nav = MinePath.BuildNav(w);
+            CutParams cp = HambachScenario.Cut();
+            double spacing = MinePath.Spacing(cp);
+            Assert.True(spacing < cp.Outer - cp.Inner && spacing > 0);                     // passes overlap
+            MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(14, 16, 3.5), new Vector3d(19, 16, 3.5) }, spacing);
+            Assert.True(plan.Found, plan.Status);
+            Assert.True(plan.Targets.Count >= 4, $"{plan.Targets.Count} passes");
+            Assert.Equal(plan.Targets.Count, plan.Directions.Count);
+            Assert.All(plan.Targets, t => Assert.InRange(t.z, 3.49, 3.51));                // on the last floor
+            for (int i = 1; i < plan.Targets.Count - 1; ++i) {
+                double gap = TunnelSpline.Len(plan.Targets[i] - plan.Targets[i - 1]);
+                Assert.InRange(gap, 0.5 * spacing, 1.5 * spacing);
+            }
+            Assert.True(plan.Directions[1].x > 0, "heading along the route (+x)");
+            // the route starts and ends at the marked points (x, y), not at face centroids
+            Assert.Equal(14.0, plan.Route[0].x, 9); Assert.Equal(16.0, plan.Route[0].y, 9);
+            Assert.Equal(19.0, plan.Route[plan.Route.Count - 1].x, 9); Assert.Equal(16.0, plan.Route[plan.Route.Count - 1].y, 9);
+            // the zigzag of the face centroids is smoothed: the heading turns by at most a quarter turn between consecutive passes, and the sideways drift stays small
+            for (int i = 1; i < plan.Directions.Count; ++i) {
+                Vector3d a = plan.Directions[i - 1], b = plan.Directions[i];
+                double cos = (a.x * b.x + a.y * b.y) / Math.Sqrt((a.x * a.x + a.y * a.y) * (b.x * b.x + b.y * b.y));
+                Assert.True(cos > 0.7, $"heading turns too sharply at pass {i}");
+            }
+            // a straight run between two points does not wander: the targets stay within one pass depth of the straight line
+            Assert.All(plan.Targets, t => Assert.InRange(t.y, 16 - 0.5, 16 + 0.5));
+            // the last pass is not a stub: it is at least half a spacing from the one before
+            Assert.True(TunnelSpline.Len(plan.Targets[plan.Targets.Count - 1] - plan.Targets[plan.Targets.Count - 2]) >= 0.5 * spacing - 1e-9);
+            Assert.Equal(19.0, plan.Targets[plan.Targets.Count - 1].x, 9);       // and the run ends at the second point
+            Assert.InRange(plan.Length, 4.0, 7.0);
+        }
+
+        [Fact]
+        public void PathPlan_RoundsTheCornersOfTheFaceCentroidRoute()
+        {
+            // a flat 12 x 12 grid of unit cells, two triangles each, with a wall of missing cells (x 5..6, y 0..8): the route must go round it
+            var tris = new List<(Vector3d, Vector3d, Vector3d)>();
+            for (int j = 0; j < 12; ++j)
+                for (int i = 0; i < 12; ++i) {
+                    if (i >= 5 && i <= 6 && j <= 8) continue;
+                    var a = new Vector3d(i, j, 5); var b = new Vector3d(i + 1, j, 5); var c = new Vector3d(i + 1, j + 1, 5); var d = new Vector3d(i, j + 1, 5);
+                    tris.Add((a, b, c)); tris.Add((a, c, d));
+                }
+            NavMesh nav = NavMesh.FromTriangles(tris);
+            var from = new Vector3d(1.5, 1.5, 5); var to = new Vector3d(10.5, 1.5, 5);
+            double MaxTurn(IList<Vector3d> p) {
+                double t = 0;
+                for (int i = 2; i < p.Count; ++i) {
+                    Vector3d u = p[i - 1] - p[i - 2], v = p[i] - p[i - 1];
+                    double lu = Math.Sqrt(u.x * u.x + u.y * u.y), lv = Math.Sqrt(v.x * v.x + v.y * v.y);
+                    if (lu < 1e-9 || lv < 1e-9) continue;
+                    t = Math.Max(t, Math.Acos(Math.Max(-1, Math.Min(1, (u.x * v.x + u.y * v.y) / (lu * lv)))));
+                }
+                return t;
+            }
+            List<Vector3d> raw = nav.FindPath(from, to, 0).Points;
+            MinePathPlan plan = MinePath.Plan(nav, new[] { from, to }, 0.5);
+            Assert.True(plan.Found, plan.Status);
+            Assert.True(plan.Route.Max(p => p.y) > 8.5, "the route goes round the wall");
+            Assert.True(MaxTurn(raw) > 0.7, $"the centroid route has sharp corners (max turn {MaxTurn(raw):F2} rad)");
+            Assert.True(MaxTurn(plan.Targets) < 0.8 * MaxTurn(raw), $"the passes turn by at most {MaxTurn(plan.Targets):F2} rad against {MaxTurn(raw):F2} on the raw route");
+        }
+
+        [Fact]
+        public void PathExecution_DigsTheRouteAway_WithExactBookkeeping_AndIsDeterministic()
+        {
+            ulong Run(out double removed, out double residual, out int passes)
+            {
+                MineWorld w = PathPit();
+                NavMesh nav = MinePath.BuildNav(w);
+                CutParams cp = HambachScenario.Cut();
+                MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(13, 16, 3.5), new Vector3d(17, 16, 3.5) }, MinePath.Spacing(cp));
+                Assert.True(plan.Found, plan.Status);
+                passes = plan.Targets.Count;
+                for (int i = 0; i < passes; ++i) {
+                    MineOutcome o = w.Cut(plan.Targets[i], plan.Directions[i], cp, false);
+                    Assert.True(o.Ok && o.Sound, o.Status);
+                }
+                removed = w.OverburdenRemoved + w.CoalRemoved;
+                residual = w.OverburdenResidual();
+                Assert.Equal(0, w.Failed);
+                return w.Chain;
+            }
+            ulong c1 = Run(out double r1, out double res1, out int n1), c2 = Run(out double r2, out double res2, out int n2);
+            Assert.Equal(c1, c2);
+            Assert.Equal(r1, r2);
+            Assert.True(r1 > 0.5, "the route is dug away");
+            Assert.True(Math.Abs(res1) < 1e-9, $"overburden balance {res1}");
+            Assert.True(n1 >= 4);
+        }
     }
 }

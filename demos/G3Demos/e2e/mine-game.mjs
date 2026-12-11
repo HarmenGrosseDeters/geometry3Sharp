@@ -148,6 +148,33 @@ if (!/1 unit = 25 m/.test(await page.textContent('#dig-status'))) problems.push(
 if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the Hambach scenario');
 await page.waitForTimeout(800);
 if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-hambach.png') });
+// path mode: mark two points on the last floor of the Hambach pit seen from above, the planner finds a route, Execute digs it away pass by pass
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(16, 15, 48, 0, -Math.PI / 2 + 0.02); });
+await page.waitForTimeout(500);
+await page.selectOption('#mine-mode', 'path');
+// the clicks must land on the last floor (z 3.5): check the pick before clicking, and wait for the first mark to be taken before the second click (a click during a dig is ignored)
+async function markAt(fx, fy, label) {
+    const info = await page.evaluate(async ([a, b]) => { const m = await import('./js/dig.js'); return m.pickInfo(a, b); }, [fx, fy]);
+    if (!info || Math.abs(info[2] - 3.5) > 0.2) { problems.push(`${label}: the pick is not on the last floor (z ${info ? info[2] : 'none'})`); return false; }
+    await click(fx, fy, label, false);
+    return true;
+}
+const okFirst = await markAt(0.47, 0.5, 'first path point');
+try { await page.waitForFunction(() => /1 point marked/.test(document.querySelector('#mine-path-info')?.textContent || ''), null, { timeout: 60000 }); }
+catch { problems.push('the first path point was not taken: ' + (await page.textContent('#mine-path-info'))); }
+await markAt(0.53, 0.5, 'second path point');
+try { await page.waitForFunction(() => /passes/.test(document.querySelector('#mine-path-info')?.textContent || ''), null, { timeout: 120000 }); }
+catch { problems.push('no route was planned: ' + (await page.textContent('#mine-path-info'))); }
+const cutsBeforePath = Number(await page.getAttribute('#dig-headline', 'data-cuts'));
+if (await page.isEnabled('#mine-path-execute')) {
+    await page.click('#mine-path-execute');
+    try { await page.waitForFunction(() => /path (done|stopped|failed)/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 600000 }); }
+    catch { problems.push('the path run did not finish'); }
+    if (!/path done/.test(await page.textContent('#dig-headline'))) problems.push('the path run: ' + (await page.textContent('#dig-headline')).trim());
+    if (!(Number(await page.getAttribute('#dig-headline', 'data-cuts')) > cutsBeforePath)) problems.push('the path run dug nothing');
+    if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the path run');
+} else problems.push('Execute is disabled after marking two points');
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-path.png') });
 
 await browser.close();
 server.close();
