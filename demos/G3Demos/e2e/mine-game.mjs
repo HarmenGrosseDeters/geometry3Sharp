@@ -96,6 +96,20 @@ if (!(await page.$('#mine-bars .bar'))) problems.push('no mass balance bars');
 const st2 = (await page.textContent('#dig-status')).replace(/\s+/g, ' ');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(st2)) problems.push('a residual above 1e-9 after the spreader');
 if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-spreader.png') });
+// recultivation lake: fill the planned pit step by step; the exact water volume grows, the surface area is the pit's section at the level
+await page.fill('#mine-lake-level', '6');
+await page.dispatchEvent('#mine-lake-level', 'change');
+try { await page.waitForSelector('#mine-lake-info', { timeout: 120000 }); }
+catch { problems.push('no lake info after setting a level'); }
+const lakeInfo = (await page.textContent('#mine-lake-info')) || '';
+console.log('lake: ' + lakeInfo.trim());
+const lakeM3 = Number((lakeInfo.match(/= ([\d,]+) m3/) || [])[1]?.replace(/,/g, ''));
+if (!(lakeM3 > 0)) problems.push('the lake holds no water at level 6: ' + lakeInfo);
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(-6, -9, 22, 0.9, -0.5); });
+await page.waitForTimeout(500);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-lake.png') });
+await page.fill('#mine-lake-level', '0');
+await page.dispatchEvent('#mine-lake-level', 'change');
 // section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
 await page.check('#mine-section');
 await page.waitForSelector('#mine-section-table', { timeout: 180000 });
