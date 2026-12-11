@@ -64,6 +64,15 @@ namespace g3
         /// <summary> cones: see ConeFlattening.MaxScaleFactor and MaxCones </summary>
         public double MaxConeScaleFactor = 0.2;
         public int MaxCones = 64;
+        /// <summary>
+        /// Auto only: abandon the cone attempt of a component once 12 cones are placed and the largest log scale factor is still
+        /// above 6 * MaxConeScaleFactor (about 1.2): the cones would not reach the limits within MaxCones, and the attempt
+        /// (up to MaxCones sparse factorizations) is discarded anyway. Measured on the 250-mesh Thingi10K selection: no
+        /// accepted attempt is cut (the closest has a factor of 3.5 at 12 cones), 87 of 525 discarded attempts are, saving
+        /// about 40 % of the discarded cone time. false: the attempt runs to its end (the result of Auto can differ only for a
+        /// component whose cone result would have passed)
+        /// </summary>
+        public bool ConeEarlyStop = true;
         /// <summary> gap between charts in the unit square (UVPacker.Padding), in [0, UVPacker.MaxPadding) when Pack is set (else InvalidInput); with many charts the packer lowers the gap to fit; unused without Pack </summary>
         public double Padding = 0.005;
         /// <summary> false: no packing, each chart keeps its own UVs (charts overlap each other; Overlap only tests within charts) </summary>
@@ -139,6 +148,8 @@ namespace g3
             /// <summary> the cone chart was used </summary>
             public bool Accepted;
             public bool Injective, WithinLimits;
+            /// <summary> ConeFlattening.EarlyStopped </summary>
+            public bool StoppedEarly;
             public double Milliseconds;
             /// <summary> ConeFlattening.PlacementTrace </summary>
             public List<KeyValuePair<int, double>> Trace;
@@ -384,8 +395,10 @@ namespace g3
             int[] subToWorkV, subToWorkT;
             DMesh3 sub = extract(tris, out subToWorkV, out subToWorkT);
             var cf = new ConeFlattening(sub) { FeatureWeight = FeatureWeight, MaxScaleFactor = MaxConeScaleFactor, MaxCones = MaxCones };
+            if (ConeEarlyStop && Method == Methods.Auto) { cf.EarlyStopCones = 12; cf.EarlyStopFactor = 6; }
             ParameterizationResult r = cf.Compute();
             attempt.Trace = cf.PlacementTrace;
+            attempt.StoppedEarly = cf.EarlyStopped;
             attempt.Cones = r.Succeeded ? cf.ConeVertices.Count : -1;
             if (!r.Succeeded)
                 return null;

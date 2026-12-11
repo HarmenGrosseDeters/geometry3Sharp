@@ -38,6 +38,16 @@ namespace g3
         public double MaxScaleFactor = 0.2;
         /// <summary> automatic placement: at most this many cones </summary>
         public int MaxCones = 64;
+        /// <summary>
+        /// automatic placement, early stop: when this many cones are placed and the largest |u| is still above
+        /// EarlyStopFactor * MaxScaleFactor, the placement is abandoned (InvalidConstraints, EarlyStopped = true) instead of
+        /// solving up to MaxCones systems; the largest |u| falls roughly like 1 / cones, so such a surface is flattened badly
+        /// by any cone set within MaxCones. 0: off (default)
+        /// </summary>
+        public int EarlyStopCones = 0;
+        public double EarlyStopFactor = 6;
+        /// <summary> the placement was abandoned by EarlyStopCones (false before Compute) </summary>
+        public bool EarlyStopped;
         /// <summary> seams prefer sharp edges (see MeshDiscCut.FeatureWeight) </summary>
         public double FeatureWeight = 0;
         public BoundaryFirstFlattening.ExtensionModes Extension = BoundaryFirstFlattening.ExtensionModes.Conformal;
@@ -69,7 +79,7 @@ namespace g3
         public ParameterizationResult Compute()
         {
             ConeVertices = new List<int>(); ConeCurvature = new Dictionary<int, double>();
-            ScaleFactors = null; Cut = null; MaxAbsScaleFactor = 0; PlacementTrace = new List<KeyValuePair<int, double>>();
+            ScaleFactors = null; Cut = null; MaxAbsScaleFactor = 0; PlacementTrace = new List<KeyValuePair<int, double>>(); EarlyStopped = false;
             ParamMesh pm = new ParamMesh(Mesh);
             if (!pm.Valid)
                 return Result = pm.Failure();
@@ -162,6 +172,12 @@ namespace g3
                     if (!fix[i] && (best < 0 || Math.Abs(u[i]) > Math.Abs(u[best]))) best = i;
                 if (best >= 0)
                     PlacementTrace.Add(new KeyValuePair<int, double>(cones.Count, Math.Abs(u[best])));
+                if (Cones == null && best >= 0 && EarlyStopCones > 0 && cones.Count == EarlyStopCones && cones.Count < MaxCones
+                    && Math.Abs(u[best]) > EarlyStopFactor * MaxScaleFactor) {
+                    EarlyStopped = true;
+                    return Result = ParameterizationResult.Failure(ParameterizationStatus.InvalidConstraints,
+                        "cone placement stopped early: the largest log scale factor is " + Math.Abs(u[best]) + " with " + cones.Count + " cones");
+                }
                 if (Cones != null || best < 0 || Math.Abs(u[best]) <= MaxScaleFactor || cones.Count >= MaxCones)
                     break;
                 isCone[best] = true; cones.Add(best);

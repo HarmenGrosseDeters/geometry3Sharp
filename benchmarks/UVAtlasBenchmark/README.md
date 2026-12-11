@@ -227,3 +227,12 @@ parallel, so times are relative; the output of `spectral_ab.py`):
   definite (more null modes than the translations). There the caller keeps LSCM.
 - Time: 2.2x LSCM in all, 2.0x on the charts with at least 2000 triangles (the next-pair estimate costs about 4 more
   solves).
+
+## Cone attempts and the early stop (2026-12-11)
+
+`UVAtlasGenerator.ConeAttempts` and `ConeFlattening.PlacementTrace` record, per cone attempt, the largest log scale factor after each
+cone; `compare.py` writes them into the atlas rows and `cone_trace.py` evaluates a rule "after K cones, stop if the factor is above
+F * 0.2" on them. 250-mesh selection (run 48667859663, Auto): 1201 cone attempts, 676 accepted (at most 41 cones), 525 discarded
+(348 s of the 361 s spent on cone attempts; 390 of the discarded reach the 0.2 target and fail on the distortion limits, which no stop can
+help). The tightest accepted attempt (105857) is at 5.0x the bound at 8 cones, 3.5x at 12, 2.7x at 16. Chosen: K = 12, F = 6: 0 accepted
+attempts cut (margin 1.7x), 87 of 525 discarded cut, about 142 s saved (estimate: attempt time * (1 - 12 / cones)).
