@@ -44,12 +44,12 @@ namespace LigniteDesktop
                 return new List<Vector2> { from, to };
 
             foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
-                var path = SearchCoarse(s, from, to, Math.Tan(deg * Math.PI / 180.0), 24f);
+                var path = SearchCoarse(s, from, to, Math.Tan(deg * Math.PI / 180.0), 40f);
                 if (path != null) {
                     path.Insert(0, from);
                     path.Add(to);
-                    path = Chaikin(path, 2);
-                    return Resample(path, 25f);
+                    path = Chaikin(path, 3);
+                    return Resample(path, 35f);
                 }
             }
             return new List<Vector2> { from, to };
@@ -98,7 +98,12 @@ namespace LigniteDesktop
                     float dist = cell * (k < 4 ? 1f : 1.4142f);
                     double slope = Math.Abs(h[n] - h[cur]) / dist;
                     if (slope > tanMax) continue;
-                    double penalty = 1.0 + 3.5 * Math.Pow(slope / tanMax, 2);
+                    // Strongly prefer flat benches (Sohlen) and gentle conveyor ramps over sloped faces
+                    int i0 = Math.Max(0, ni - 1), i1 = Math.Min(nx - 1, ni + 1), j0 = Math.Max(0, nj - 1), j1 = Math.Min(ny - 1, nj + 1);
+                    double gx = (h[Idx(i1, nj)] - h[Idx(i0, nj)]) / ((i1 - i0) * cell);
+                    double gy = (h[Idx(ni, j1)] - h[Idx(ni, j0)]) / ((j1 - j0) * cell);
+                    double localSlope = Math.Sqrt(gx * gx + gy * gy);
+                    double penalty = 1.0 + 14.0 * Math.Pow(slope / tanMax, 2) + 8.0 * Math.Pow(Math.Min(1.5, localSlope / tanMax), 2);
                     float ng = g[cur] + (float)(dist * penalty);
                     if (ng < g[n]) {
                         g[n] = ng;

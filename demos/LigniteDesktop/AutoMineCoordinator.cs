@@ -138,7 +138,8 @@ namespace LigniteDesktop
             var benchCandidates = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
             Vector2 pitFloor = new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
-            float minZ = float.MaxValue;
+            Vector2 rimPivot = new Vector2(margin + 200f, margin + 200f);
+            float minZ = float.MaxValue, bestRimScore = float.MinValue;
 
             for (float y = margin; y <= store.HeightMetres - margin; y += step) {
                 for (float x = margin; x <= store.WidthMetres - margin; x += step) {
@@ -152,6 +153,12 @@ namespace LigniteDesktop
                         benchCandidates.Add((new Vector2(x, y), z, slopeDeg, grad));
                     else if (slopeDeg <= 14f && z < store.ZRef - 30f && z > minZ + 10f)
                         dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
+                    else if (slopeDeg <= 8f && z >= store.ZRef - 18f) {
+                        // Prefer SW rim (Drehpunkt / Bandsammelpunkt) near the pit edge
+                        float swBias = -((x / (float)store.WidthMetres) + (y / (float)store.HeightMetres));
+                        float rScore = swBias * 400f - slopeDeg * 10f;
+                        if (rScore > bestRimScore) { bestRimScore = rScore; rimPivot = new Vector2(x, y); }
+                    }
                 }
             }
 
@@ -185,7 +192,7 @@ namespace LigniteDesktop
                 chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
             }
 
-            // Pick flat dump terraces well separated from mining benches and each other
+            // Pick flat dump terraces overlooking pitFloor (drop toward pitFloor so Tiefschuettung casts into the pit void)
             var chosenDumps = new List<List<Vector2>>();
             for (int j = 0; j < spreaderCount; ++j) {
                 Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
@@ -194,16 +201,22 @@ namespace LigniteDesktop
                     if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < 650f)) continue;
                     if (chosenDumps.Any(dl => Vector2.Distance(dl[0], d.pos) < 550f)) continue;
                     float distPit = Vector2.Distance(d.pos, pitFloor);
-                    float score = -d.slopeDeg * 3f - MathF.Abs(distPit - 700f) * 0.1f;
+                    if (distPit < 120f) continue;
+                    Vector2 toPit = Vector2.Normalize(pitFloor - d.pos);
+                    float dropTowardPit = d.z - store.SampleHeight(d.pos.X + toPit.X * 140f, d.pos.Y + toPit.Y * 140f);
+                    float score = dropTowardPit * 2.5f - d.slopeDeg * 3f - MathF.Abs(distPit - 700f) * 0.08f;
                     if (score > bestScore) { bestScore = score; seed = d.pos; }
                 }
+                // Align dump conveyor perpendicular to pitFloor direction so the spreader casts cleanly into the pit void
+                Vector2 toVoid = Vector2.Distance(seed, pitFloor) > 10f ? Vector2.Normalize(pitFloor - seed) : Vector2.UnitY;
+                Vector2 along = new Vector2(-toVoid.Y, toVoid.X);
                 float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
-                Vector2 p0 = new Vector2(Math.Clamp(seed.X - 220f, 150f, w - 150f), Math.Clamp(seed.Y, 150f, h - 150f));
-                Vector2 p1 = new Vector2(Math.Clamp(seed.X + 220f, 150f, w - 150f), Math.Clamp(seed.Y + 40f, 150f, h - 150f));
+                Vector2 p0 = new Vector2(Math.Clamp(seed.X - along.X * 240f, 150f, w - 150f), Math.Clamp(seed.Y - along.Y * 240f, 150f, h - 150f));
+                Vector2 p1 = new Vector2(Math.Clamp(seed.X + along.X * 240f, 150f, w - 150f), Math.Clamp(seed.Y + along.Y * 240f, 150f, h - 150f));
                 chosenDumps.Add(new List<Vector2> { p0, p1 });
             }
 
-            // 2. Build multi-branch conveyor network
+            // 2. Build multi-branch conveyor network anchored at the SW Drehpunkt (Bandverteiler + Kohlebunker on the outer rim)
             var excInputs = new List<(string id, Vector2 pos)>();
             var spInputs = new List<(string id, IReadOnlyList<Vector2> dumpLine)>();
             for (int i = 0; i < excavatorCount; ++i)
@@ -211,16 +224,24 @@ namespace LigniteDesktop
             for (int j = 0; j < spreaderCount; ++j)
                 spInputs.Add(($"Absetzer_{j + 1}", chosenDumps[j]));
 
-            net.BuildMultiTopology(store, excInputs, spInputs, pitFloor + new Vector2(650f, -650f));
+            Vector2 bunkerPos = new Vector2(
+                Math.Clamp(rimPivot.X - 240f, 120f, (float)store.WidthMetres - 120f),
+                Math.Clamp(rimPivot.Y - 180f, 120f, (float)store.HeightMetres - 120f));
+            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
 
-            // 3. Create spreaders and excavators
+            // 3. Create spreaders oriented toward pitFloor (into the open pit void) and excavators
             for (int j = 0; j < spreaderCount; ++j) {
                 string sid = $"Absetzer_{j + 1}";
                 var seg = net.DumpBenchBySpreaderId[sid];
+                Vector2 segDir = Vector2.Normalize(seg.Points[seg.Points.Count - 1] - seg.Points[0]);
+                Vector2 rightSide = new Vector2(segDir.Y, -segDir.X);
+                Vector2 midDump = 0.5f * (seg.Points[0] + seg.Points[seg.Points.Count - 1]);
+                bool dumpRight = Vector2.Dot(rightSide, pitFloor - midDump) >= 0;
+
                 var agent = new SpreaderAgent {
-                    Mode = j % 2 == 0 ? DumpMode.Tiefschuettung : DumpMode.Schwenkbetrieb,
-                    TargetLiftM = -10.0,
-                    DumpToRight = true
+                    Mode = DumpMode.Tiefschuettung,
+                    TargetLiftM = -3.0,
+                    DumpToRight = dumpRight
                 };
                 agent.ResetToConveyor(store, seg);
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);

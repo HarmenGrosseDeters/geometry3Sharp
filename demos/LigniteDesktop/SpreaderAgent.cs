@@ -119,7 +119,7 @@ namespace LigniteDesktop
                 }
             }
 
-            double minBatch = flushAll ? 1.0 : 40.0;
+            double minBatch = flushAll ? 1.0 : 25.0;
             if (PendingBankM3 >= minBatch) {
                 double dumpBank = PendingBankM3;
                 PendingBankM3 = 0;
@@ -129,14 +129,13 @@ namespace LigniteDesktop
                 double tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
                 double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
 
-                // In Tiefschuettung, check target elevation relative to BswZ; if filled, advance BSW along bench
-                double tipZ = store.SampleHeight(tipX, tipY);
                 double targetZ = Mode == DumpMode.Hochschuettung
-                    ? BswZ + Math.Max(4.0, Math.Abs(TargetLiftM))
-                    : BswZ + Math.Min(-2.0, TargetLiftM);
+                    ? BswZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 12.0)
+                    : BswZ + Math.Clamp(TargetLiftM, -18.0, -1.0);
 
-                if (tipZ >= targetZ) {
-                    AdvanceBsw(dumpBench, 22.0);
+                double tipZ = store.SampleHeight(tipX, tipY);
+                if (tipZ >= targetZ - 0.5) {
+                    AdvanceBsw(dumpBench, 14.0);
                     SyncPoseFromBsw(store, dumpBench);
                     tip = DischargeTip;
                     tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
@@ -144,7 +143,7 @@ namespace LigniteDesktop
                 }
 
                 double tanRepose = Math.Tan(ReposeAngleDeg * Math.PI / 180.0);
-                touchedTiles = store.DumpHeap(tipX, tipY, looseVol, tanRepose, out _);
+                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose);
                 DumpedBankM3 += dumpBank;
                 DumpedLooseM3 += looseVol;
             }

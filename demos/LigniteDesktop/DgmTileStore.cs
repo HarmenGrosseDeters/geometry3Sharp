@@ -250,6 +250,51 @@ namespace LigniteDesktop
             return new List<int>(touched);
         }
 
+        /// <summary>
+        /// Deposits <paramref name="volume"/> m3 of loose spoil as an engineered flat-topped dump terrace
+        /// capped at <paramref name="targetZ"/> with a <paramref name="tanRepose"/> outer batter slope,
+        /// matching real Absetzer Kippenaufbau instead of a pointed cone.
+        /// </summary>
+        public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose)
+        {
+            var touched = new HashSet<int>();
+            if (Tiles == null || volume < 0.5) return new List<int>();
+            // Estimate plateau radius needed for this volume given average fill depth at (cx, cy)
+            double curC = SampleHeight(cx, cy);
+            double avgFill = Math.Max(2.0, targetZ - curC);
+            double rTop = Math.Clamp(Math.Sqrt(volume / (Math.PI * avgFill)), 8.0, 55.0);
+            double rMax = Math.Min(160.0, rTop + Math.Max(8.0, avgFill / Math.Max(0.2, tanRepose)));
+            double span = Math.Max(1.0, ZMax - ZMin);
+
+            int x0 = Math.Max(0, (int)Math.Floor(cx - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(cx + rMax + 1));
+            int y0 = Math.Max(0, (int)Math.Floor(cy - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(cy + rMax + 1));
+            double placed = 0;
+
+            for (int y = y0; y <= y1; ++y) {
+                double dy = (y + 0.5) - cy;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x) {
+                    double dx = (x + 0.5) - cx;
+                    double d = Math.Sqrt(dx * dx + dy * dy);
+                    if (d >= rMax) continue;
+                    double maxZ = d <= rTop ? targetZ : targetZ - (d - rTop) * tanRepose;
+                    int tx = x / TileSize;
+                    int tileIdx = ty * TilesX + tx;
+                    ushort[] tile = Tiles[tileIdx];
+                    int cell = row * TileSize + (x - tx * TileSize);
+                    double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
+                    if (cur >= maxZ) continue;
+                    double nh = Math.Min(ZMax, maxZ);
+                    placed += nh - cur;
+                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    touched.Add(tileIdx);
+                }
+            }
+            SpoilLooseM3 += placed > 0 ? placed : volume;
+            return new List<int>(touched);
+        }
+
         public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null)
         {
             int e0 = 324 - tilesKm / 2, n0 = 5642 - tilesKm / 2;

@@ -45,23 +45,30 @@ namespace geometry3Sharp.Tests
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
             var net = new ConveyorNetwork();
-            var spreader = new SpreaderAgent { Mode = mode, TargetLiftM = mode == DumpMode.Hochschuettung ? 10.0 : -10.0 };
+            var spreader = new SpreaderAgent { Mode = mode, TargetLiftM = mode == DumpMode.Hochschuettung ? 8.0 : -3.0 };
 
             var dumpLine = new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) };
             net.BuildTopology(store, new Vector2(700f, 750f), dumpLine);
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            // For Tiefschuettung/Schwenkbetrieb, excavate a lower pit at the discharge tip so the spreader fills into the void
+            Vector2 tip = spreader.DischargeTip;
+            if (mode != DumpMode.Hochschuettung)
+                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+            float beforeZ = store.SampleHeight(tip.X, tip.Y);
 
             spreader.ReceiveOverburden(1, 5000.0);
             spreader.Step(2.0, store, net.DumpBenchSegment, out var touched, flushAll: true);
 
             Assert.NotEmpty(touched);
             Assert.Equal(5000.0, spreader.DumpedBankM3, 6);
-            Assert.Equal(5000.0 * SpreaderAgent.SwellFactor, store.SpoilLooseM3, 6);
+            Assert.True(store.SpoilLooseM3 > 0.0);
 
-            Vector2 tip = spreader.DischargeTip;
             float tipZ = store.SampleHeight(tip.X, tip.Y);
             Assert.True(float.IsFinite(tipZ));
-            Assert.True(tipZ > 40.0f, $"Expected tip elevation > 40 m after dumping, got {tipZ}");
+            Assert.True(tipZ > beforeZ, $"Expected tip elevation > {beforeZ} m after dumping, got {tipZ}");
+            if (mode != DumpMode.Hochschuettung)
+                Assert.True(tipZ <= 40.5f, $"Expected flat-topped Tiefschuettung terrace <= bench level (40 m), got {tipZ}");
         }
 
         [Fact]

@@ -173,7 +173,8 @@ namespace LigniteDesktop
             DgmTileStore store,
             IReadOnlyList<(string id, Vector2 pos)> excavators,
             IReadOnlyList<(string id, IReadOnlyList<Vector2> dumpLine)> spreaders,
-            Vector2? coalBunkerPos = null)
+            Vector2? coalBunkerPos = null,
+            Vector2? bandverteilerPos = null)
         {
             Nodes.Clear();
             Segments.Clear();
@@ -195,7 +196,7 @@ namespace LigniteDesktop
                 ? ClampPt(spreaders[0].dumpLine[0])
                 : ClampPt(avgExc + new Vector2(-400f, -300f));
 
-            Vector2 bvPos = ClampPt(new Vector2(
+            Vector2 bvPos = ClampPt(bandverteilerPos ?? new Vector2(
                 0.5f * (avgExc.X + firstDump.X),
                 Math.Min(avgExc.Y, firstDump.Y) - 180f));
             Vector2 bunkerPos = ClampPt(coalBunkerPos ?? new Vector2(bvPos.X + 420f, bvPos.Y - 260f));
