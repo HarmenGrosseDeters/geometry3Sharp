@@ -26,6 +26,10 @@ class Plan(unittest.TestCase):
         self.assertEqual(set().union(*parts), whole)
         self.assertEqual(sum(len(p) for p in parts), len(whole))
 
+    def test_named_ids_replace_the_sample(self):
+        cs = self.cases(ids=["137707", "5", "137707"], count=1, max_tris=12)
+        self.assertEqual([c["id"] for c in cs], ["137707"] * 4 + ["5"] * 4)
+
     def test_max_tris_is_respected(self):
         self.assertTrue(all(c["tris"] <= 500 for c in self.cases(max_tris=500)))
 

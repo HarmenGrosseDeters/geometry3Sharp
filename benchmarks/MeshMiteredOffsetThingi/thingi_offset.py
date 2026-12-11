@@ -2,7 +2,7 @@
 # repository: the models are fetched at run time into a directory outside it, and the rows hold ids, sizes, verdicts and times only.
 #
 #   python3 thingi_offset.py plan <cases.jsonl> [--count N] [--max-tris T] [--min-tris T] [--fractions f1,f2,..] [--modes Outward,Inward]
-#           [--shard I --shards K]
+#           [--ids 'a b'] [--shard I --shards K]
 #           N models of the clean list (benchmarks/BooleanComparison/thingi-pairs/clean_models.csv: closed, manifold, no degenerate
 #           faces, no self-intersections) in a SplitMix64 order (seed 20261211, a prefix does not depend on N), the shard I of K
 #           (round robin), each with every mode and every fraction of the bounding box diagonal (default 0.005,0.02,0.05; 1 case = 1 process)
@@ -33,9 +33,13 @@ def seeded(ids, seed):
         pool[i], pool[j] = pool[j], pool[i]
     return pool
 
-def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards):
+def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()):
     tris = {k: n for k, n in tp.read_clean()}
-    pool = [k for k in seeded([k for k in tris if min_tris <= tris[k] <= max_tris], SEED)][:count]
+    if ids:         # (named models: not restricted by the size limits; models outside the clean list get 0 triangles in the plan)
+        pool = list(dict.fromkeys(ids))
+        tris = {k: tris.get(k, 0) for k in pool}
+    else:
+        pool = [k for k in seeded([k for k in tris if min_tris <= tris[k] <= max_tris], SEED)][:count]
     cases = []
     for k in pool[shard::shards]:
         for m in modes:
@@ -167,6 +171,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--count", type=int, default=300); p.add_argument("--max-tris", type=int, default=20000)
     p.add_argument("--min-tris", type=int, default=12); p.add_argument("--fractions", default=FRACTIONS); p.add_argument("--modes", default=",".join(MODES))
+    p.add_argument("--ids", default="", help="space separated model ids: exactly these models (count and the size limits are ignored)")
     p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=300)
@@ -182,7 +187,10 @@ def main():
             sys.exit("modes must be Outward and/or Inward")
         if not 0 <= a.shard < a.shards:
             sys.exit("shard must be in [0, shards)")
-        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards)
+        ids = a.ids.split()
+        if any(not x.isdigit() for x in ids):
+            sys.exit("ids must be numbers separated by spaces")
+        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool)
     else: sys.exit(summary(a.paths))
