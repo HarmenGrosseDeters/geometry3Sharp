@@ -7,8 +7,8 @@
 #           (default 60000; per module also at most MODULE_CAP) in a SplitMix64 order (seed 20261212; a prefix does not depend on N; N=0: all), one case per model and module,
 #           shard I of K (round robin over the cases)
 #   python3 thingi_modules.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
-#   python3 thingi_modules.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--budget S] [--tool RealDataModulesThingi.dll]
-#           one process per case, resumes; a case over the timeout gets the verdict "timeout"; budget = seconds per long step inside the case
+#   python3 thingi_modules.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--budget S] [--deadline S] [--tool RealDataModulesThingi.dll]
+#           one process per case, resumes; a case over the timeout gets the verdict "timeout"; budget = seconds per long step inside the case; deadline = seconds after which the cases left of the shard get the verdict "not run" (0: none)
 #   python3 thingi_modules.py summary <file>...             per module: verdicts, defect classes with counts and the worst cases, metric percentiles
 #           (files: rows jsonl or job logs with "row| " lines)
 import argparse, csv, json, math, os, re, subprocess, sys, time
@@ -95,19 +95,31 @@ def load_rows(paths):
                         pass
     return rows
 
-def run(cases, d, out, timeout, budget, tool):
+def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
+    start = time.time()
     for c in load_cases(cases):
         if c["case"] in done:
             continue
         t0 = time.time()
-        try:
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout)
-            got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
-            if p.returncode != 0 or not got:
-                got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
-        except subprocess.TimeoutExpired:
-            got = [{"verdict": "timeout", "timeout_s": timeout}]
+        if deadline_s and t0 - start > deadline_s:      # (the job has a time limit: the cases left are reported as not run, not lost with the job)
+            got = [{"verdict": "not run", "error": "shard deadline"}]
+        else:
+            try:
+                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout)
+                got = []
+                for l in p.stdout.splitlines():
+                    if l.startswith("{"):
+                        try:
+                            got.append(json.loads(l))
+                        except ValueError:
+                            pass
+                if p.returncode != 0 or not got:
+                    got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
+            except subprocess.TimeoutExpired:
+                got = [{"verdict": "timeout", "timeout_s": timeout}]
+            except FileNotFoundError:
+                got = [{"verdict": "load-failed", "error": "model file missing"}]
         r = got[0]
         r.update({"case": c["case"], "id": c["id"], "module": c["module"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
         with open(out, "a") as f:
@@ -170,7 +182,7 @@ def summary(paths):
             for r in ref:
                 c[r.get("refused", "")] = c.get(r.get("refused", ""), 0) + 1
             print("refused (the library says no, with a reason): " + ", ".join(f"{k}: {v}" for k, v in sorted(c.items(), key=lambda x: -x[1])[:8]) + "\n")
-        bad = [r for r in mr if r.get("verdict") in ("exception", "timeout", "process failed", "load-failed")]
+        bad = [r for r in mr if r.get("verdict") in ("exception", "timeout", "process failed", "load-failed", "not run")]
         if bad:
             print("| id | triangles | verdict | detail |\n|---|---|---|---|")
             for r in sorted(bad, key=lambda r: r["id"])[:30]:
@@ -193,7 +205,7 @@ def main():
     p.add_argument("--max-tris", type=int, default=DEFAULT_MAX_TRIS); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
-    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60)
+    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--deadline", type=int, default=0)
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "RealDataModulesThingi.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
@@ -205,7 +217,7 @@ def main():
             sys.exit(f"modules must be a comma list of {MODULES}")
         plan(a.out, mods, a.count, a.max_tris, a.shard, a.shards, [x for x in a.ids.split(',') if x])
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.deadline)
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":

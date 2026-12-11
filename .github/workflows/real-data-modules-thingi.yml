@@ -22,7 +22,7 @@ on:
         default: '0'
       shards:
         description: 'Number of shards (1 to 64); the cases go round robin over them'
-        default: '30'
+        default: '64'
       max_tris:
         description: 'Only models with at most this many triangles (12 to 1000000; every module also has its own cap)'
         default: '60000'
@@ -118,7 +118,7 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           BUDGET_S: ${{ inputs.budget_s }}
         run: |
-          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S"
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000   # (300 min of the 345 of the job: the cases left are reported as "not run")
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -33,6 +33,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(set().union(*parts), whole)
         self.assertEqual(sum(len(p) for p in parts), len(whole))
 
+class Run(unittest.TestCase):
+    def test_deadline_and_missing_model_become_rows(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            c = os.path.join(d, "c.jsonl")
+            with open(c, "w") as f:
+                f.write(json.dumps({"case": "1-arap", "id": "1", "module": "arap", "tris": 5}) + "\n")
+            os.makedirs(os.path.join(d, "meshes"))
+            t.run(c, d, os.path.join(d, "late.jsonl"), 10, 5, "none.dll", deadline_s=-1)
+            t.run(c, d, os.path.join(d, "miss.jsonl"), 10, 5, "none.dll")
+            self.assertEqual(t.load_rows([os.path.join(d, "late.jsonl")])[0]["verdict"], "not run")
+            self.assertEqual(t.load_rows([os.path.join(d, "miss.jsonl")])[0]["verdict"], "load-failed")
+
 class Summary(unittest.TestCase):
     def test_counts_classes_and_dedups(self):
         rows = [

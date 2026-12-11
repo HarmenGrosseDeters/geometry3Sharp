@@ -6,7 +6,7 @@
 //
 // Every module has oracles that need no external tool. A violated oracle is a defect class: it is put into the row's "defects" (class -> worst value) and
 // the summary counts it per module; a clean row has none. The verdict is "ok" (no defect), "defects", "refused" (the library says no and says so: a status, not a
-// defect, but counted), "exception", "load-failed", "skipped" (the input does not fit the module's premise, eg an inverted solid).
+// defect, but counted; a case that also has a defect is "defects"), "exception", "load-failed", "skipped" (the input does not fit the module's premise, eg an inverted solid).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -24,6 +24,7 @@ static class Program
     static Dictionary<string, double> defects = new Dictionary<string, double>();
     static double budgetS = 60;
     static string refused = null;
+    static bool skipped = false;
 
     static int Main(string[] args)
     {
@@ -51,7 +52,7 @@ static class Program
                 case "tpms": Tpms(mesh, diag, seed); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
-            Emit(refused != null ? "refused" : defects.Count > 0 ? "defects" : "ok");
+            Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
             Emit("exception");
@@ -490,8 +491,8 @@ static class Program
     {
         double vol = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
         row["domain_volume_over_diag3"] = vol / (diag * diag * diag);
-        if (!(vol > 0)) { refused = "domain volume not positive"; row["skipped"] = true; return; }
-        if (MeshRobustRepair.NotCleanReason(mesh, false) != "") { refused = "domain not clean"; row["skipped"] = true; return; }
+        if (!(vol > 0)) { refused = "domain volume not positive"; skipped = true; return; }
+        if (MeshRobustRepair.NotCleanReason(mesh, false) != "") { refused = "domain not clean"; skipped = true; return; }
         var configs = new[] { (TpmsType.Gyroid, TpmsStyle.Sheet, 0.30, "gyroid_sheet"), (TpmsType.SchwarzD, TpmsStyle.SkeletalLow, 0.40, "schwarzd_skeletal") };
         var tree = new DMeshAABBTree3(mesh, true);
         foreach (var (type, style, frac, name) in configs) {
