@@ -262,22 +262,26 @@ namespace gs
             }
             // gradient limiting along the edges (Dijkstra from every vertex with a length; ties by vertex id). Vertices that
             // are not finite take part in nothing (their candidates would be NaN)
-            var heap = new SortedSet<(double, int)>();
+            // (a lazy-delete binary heap ordered by (length, vertex id), the order of the SortedSet<(double, int)> it replaces: an entry
+            // is live while L[v] still equals its length, lengths of one vertex only decrease, so a stale entry is skipped and the
+            // live ones pop in the order of the set that removed the old key before each add)
+            var heap = new MeshChartSegmentation.GrowHeap(Math.Max(16, 2 * m.MaxVertexID));
             foreach (int v in m.VertexIndices())
-                if (!double.IsNaN(L[v])) heap.Add((L[v], v));
-            while (heap.Count > 0) {
-                var (l, v) = heap.Min;
-                heap.Remove(heap.Min);
+                if (!double.IsNaN(L[v])) heap.Push(L[v], v, 0);
+            double lp; int v0, unused;
+            while (heap.Pop(out lp, out v0, out unused)) {
+                int v = v0;
+                if (L[v] != lp)
+                    continue;
                 Vector3d pv = m.GetVertex(v);
                 foreach (int u in m.VtxVerticesItr(v)) {
                     if (finite[u] == false)
                         continue;
-                    double cand = l + gradation * pv.Distance(m.GetVertex(u));
+                    double cand = lp + gradation * pv.Distance(m.GetVertex(u));
                     if (!(cand < double.PositiveInfinity) || L[u] <= cand)
                         continue;
-                    if (!double.IsNaN(L[u])) heap.Remove((L[u], u));
                     L[u] = cand;
-                    heap.Add((cand, u));
+                    heap.Push(cand, u, 0);
                 }
             }
             return L;
