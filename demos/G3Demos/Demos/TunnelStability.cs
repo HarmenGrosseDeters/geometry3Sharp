@@ -38,20 +38,70 @@ namespace G3Demos.Demos
     {
         struct Tri { public Vector3d A, B, C; public double Nz; }
 
-        /// <summary> the drawn surface of the whole world: the visible triangles of every chunk </summary>
+        /// <summary>
+        /// The drawn surface of the whole world: the visible triangles of every chunk, minus the seam triangles the exact test of <see cref="ChunkedWorld.VisibleTriangles(int)"/> misses:
+        /// a Boolean leaves a vertex a few 1e-7 off the chunk plane, so a face of the interface between two solid chunks can fail the exact plane test and stay "visible".
+        /// Such a triangle (all vertices within tolerance of the same inner grid plane, centroid inside a triangle of the neighbour's face in that plane) is dropped
+        /// </summary>
         static List<Tri> Surface(ChunkedWorld w)
         {
             var list = new List<Tri>();
+            int[] n = { w.Nx, w.Ny, w.Nz };
+            double[] c = { w.Cx, w.Cy, w.Cz };
+            double tol = 1e-5 * Math.Max(w.Nx * w.Cx, Math.Max(w.Ny * w.Cy, w.Nz * w.Cz)) / 16;
+            int PlaneOf(Vector3d a, Vector3d b, Vector3d cc, out int q)
+            {
+                q = 0;
+                for (int axis = 0; axis < 3; ++axis) {
+                    double r = a[axis] / c[axis];
+                    double rq = Math.Round(r);
+                    if (rq <= 0 || rq >= n[axis]) continue;
+                    double p = rq * c[axis];
+                    if (Math.Abs(a[axis] - p) <= tol && Math.Abs(b[axis] - p) <= tol && Math.Abs(cc[axis] - p) <= tol) { q = (int)rq; return axis; }
+                }
+                return -1;
+            }
             for (int i = 0; i < w.Chunks.Length; ++i) {
                 DMesh3 m = w.Chunks[i];
+                int[] cell = { i % w.Nx, i / w.Nx % w.Ny, i / (w.Nx * w.Ny) };
+                var neighbour = new Dictionary<(int, int), List<(Vector3d, Vector3d, Vector3d)>>();
                 foreach (int tid in w.VisibleTriangles(i)) {
                     Index3i t = m.GetTriangle(tid);
-                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
-                    double nz = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);      // z of the (unnormalized) normal: the signed area of the projection; sign decides up or down
-                    list.Add(new Tri { A = a, B = b, C = c, Nz = nz });
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), cc = m.GetVertex(t.c);
+                    int axis = PlaneOf(a, b, cc, out int q);
+                    if (axis >= 0) {
+                        int nbCell = q == cell[axis] + 1 ? cell[axis] + 1 : q == cell[axis] ? cell[axis] - 1 : -1;
+                        if (nbCell >= 0 && nbCell < n[axis]) {
+                            if (!neighbour.TryGetValue((axis, q), out var faces)) {
+                                int[] nc = (int[])cell.Clone(); nc[axis] = nbCell;
+                                DMesh3 nm = w.Chunks[w.Index(nc[0], nc[1], nc[2])];
+                                faces = new List<(Vector3d, Vector3d, Vector3d)>();
+                                foreach (int ntid in nm.TriangleIndices()) {
+                                    Index3i nt = nm.GetTriangle(ntid);
+                                    Vector3d na = nm.GetVertex(nt.a), nb = nm.GetVertex(nt.b), nc2 = nm.GetVertex(nt.c);
+                                    if (PlaneOf(na, nb, nc2, out int nq) == axis && nq == q) faces.Add((na, nb, nc2));
+                                }
+                                neighbour[(axis, q)] = faces;
+                            }
+                            Vector3d cen = (a + b + cc) / 3;
+                            if (faces.Any(f => InTriangle2D(cen, f.Item1, f.Item2, f.Item3, axis))) continue;
+                        }
+                    }
+                    double nz = (b.x - a.x) * (cc.y - a.y) - (b.y - a.y) * (cc.x - a.x);      // z of the (unnormalized) normal: the signed area of the projection; its sign is up or down
+                    list.Add(new Tri { A = a, B = b, C = cc, Nz = nz });
                 }
             }
             return list;
+        }
+
+        static bool InTriangle2D(Vector3d p, Vector3d a, Vector3d b, Vector3d c, int dropAxis)
+        {
+            int i = dropAxis == 0 ? 1 : 0, j = dropAxis == 2 ? 1 : 2;
+            double px = p[i], py = p[j];
+            double d1 = (px - b[i]) * (a[j] - b[j]) - (a[i] - b[i]) * (py - b[j]);
+            double d2 = (px - c[i]) * (b[j] - c[j]) - (b[i] - c[i]) * (py - c[j]);
+            double d3 = (px - a[i]) * (c[j] - a[j]) - (c[i] - a[i]) * (py - a[j]);
+            return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
         }
 
         static double Area(Vector3d a, Vector3d b, Vector3d c)
