@@ -117,10 +117,34 @@ namespace G3Demos.Demos
         public int LastHeading;
         public double LastZ = 8;
 
-        public MineOutcome Cut(Vector3d target, Vector3d dir, CutParams p, bool verify)
+        /// <summary>
+        /// Where the machine of a cut stands: the pivot is the pick point moved back along the heading by the middle radius of the sweep, on the floor of the cutter.
+        /// The heading is the nearest 64th turn of <paramref name="dir"/>. <see cref="Cut"/> uses exactly this pose.
+        /// </summary>
+        public static (Vector3d pivot, int heading, double z, double zTop) PlanStand(Vector3d target, Vector3d dir, CutParams p)
         {
             int heading = HeadingIndex(dir);
             double zTop = Math.Round(target.z * 2) / 2 + 0.5;           // half a unit above the picked point: the cutter never has a face in a layer plane by accident
+            Vector2d h = Shapes.Circle(heading / 64.0);
+            double rMid = (p.Inner + p.Outer) / 2;
+            return (new Vector3d(GameWorld.Snap(target.x) - rMid * h.x, GameWorld.Snap(target.y) - rMid * h.y, zTop - p.Height), heading, zTop - p.Height, zTop);
+        }
+
+        /// <summary>
+        /// The direction the machine faces for a pick: from where it stands to the pick (it turns towards its work, drives straight at it and stops one sweep radius short),
+        /// not along the camera's view; the view direction is used only when the pick is where the machine stands
+        /// </summary>
+        public Vector3d FaceDirection(Vector3d target, Vector3d viewDir)
+        {
+            double dx = target.x - LastPivot.x, dy = target.y - LastPivot.y;
+            return dx * dx + dy * dy > 1e-6 ? new Vector3d(dx, dy, 0) : viewDir;
+        }
+
+        public MineOutcome Cut(Vector3d target, Vector3d dir, CutParams p, bool verify)
+        {
+            var st = PlanStand(target, dir, p);
+            int heading = st.heading;
+            double zTop = st.zTop;
             DMesh3 cutter = MakeCutter(target, heading, p, zTop);
             var o = new MineOutcome { VerifyResidual = verify ? 0 : -1 };
             var sw = Stopwatch.StartNew();
@@ -128,10 +152,8 @@ namespace G3Demos.Demos
             o.Ms = sw.ElapsedMilliseconds - o.VerifyMs;
             ++Cuts;
             CoalRemoved += coal; OverburdenRemoved += ob; Pending += ob;
-            Vector2d h = Shapes.Circle(heading / 64.0);
-            double rMid = (p.Inner + p.Outer) / 2;
-            LastPivot = new Vector3d(GameWorld.Snap(target.x) - rMid * h.x, GameWorld.Snap(target.y) - rMid * h.y, zTop - p.Height);
-            LastHeading = heading; LastZ = zTop - p.Height;
+            LastPivot = st.pivot;
+            LastHeading = heading; LastZ = st.z;
             if (o.Ok && !o.Sound) o.Status = "chunk not closed or not manifold";
             return o;
         }
@@ -703,27 +725,61 @@ namespace G3Demos.Demos
     }
 
     /// <summary>
-    /// A Hambach-inspired scenario, simplified and alienated: a kidney-shaped outline with five large benches over a seam, 1 unit = 20 m (a 640 m window).
-    /// The figures come from a W-E and a N-S height profile of the Geobasis NRW terrain model (DGM 1 m, licence dl-de/zero-2-0; read off once, no data in the repo):
-    /// the rim at about 120 m above sea level, the floor of the profile at -188 m (the public maximum is about -299 m), steep runs of 12 to 30 m height
-    /// over about 40 m (a mean slope of 24 degrees including the berms), berms of 10 to 30 m; plus the public figures overburden : coal about 6.2 : 1 and a
-    /// seam up to 100 m. The window keeps the 8 + 2 units height of the demo mine, so the benches are 30 m high with walls of 0.75 : 1 (steeper than the profile's
-    /// mean, which also counts the berms and the haul roads) and berms of 10 m, and the stripping ratio of the window is what the geometry gives, not 6.2.
+    /// A Hambach-inspired scenario in real proportions (simplified and alienated): a kidney-shaped outline with four benches of 37.5 m over the lower part of a 250 m deep
+    /// window, 1 unit = 25 m (an 800 m field). Sources in docs/sources/terrain-analysis-and-spatial.md: a single slope of the Rhenish pits is at most 40 m high (Bergbehoerde
+    /// NRW), the Hambach pit is 370 m deep and its dimensions come with the bucket-wheel excavator 288 of the public descriptions (220 m long, 46 m wide, wheel 21.6 m,
+    /// see <see cref="ExcavatorSpec"/>). Berms (the platforms a machine works and drives on) are 56 m: 1.1 chassis widths rounded up to a quarter unit, an assumption of the model, not a
+    /// published figure; the walls lean 0.75 : 1 (the steep runs of 12 to 30 m height over about 40 m in the NRW terrain model profile, read off once, no data in the repository).
+    /// The window keeps the 8 + 2 units height of the demo mine, so the 250 m of the window are one tenth of an everyday pit's width: the stripping ratio of the window is what the
+    /// geometry gives, not the real 6.2 : 1.
     /// </summary>
     public static class HambachScenario
     {
-        public const double UnitMetres = 20;
-        public const string Source = "Geobasis NRW DGM 1 m (dl-de/zero-2-0), read off as coarse figures only; public figures: overburden : coal about 6.2 : 1, seam up to 100 m, depth about 300 m";
+        public const double UnitMetres = 25;
+        public const string Source = "Bucket-wheel excavator 288 (220 x 46 x 96 m, wheel 21.6 m), single slopes of at most 40 m (Bergbehoerde NRW), Hambach depth 370 m, berm 56 m (model assumption); NRW DGM 1 m (dl-de/zero-2-0) read off as coarse figures only";
 
         public static BenchPlan Plan() => new BenchPlan {
-            Benches = 5, FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 0.5,
+            Benches = 4, FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 2.25,
             Outline = new List<Vector2d> {
-                new Vector2d(6, 6), new Vector2d(16, 4), new Vector2d(26, 6), new Vector2d(29, 14), new Vector2d(26, 24),
-                new Vector2d(16, 22), new Vector2d(6, 25), new Vector2d(4, 15)
+                new Vector2d(6, 5), new Vector2d(16, 3.5), new Vector2d(26, 5), new Vector2d(29, 15), new Vector2d(26, 26),
+                new Vector2d(16, 28.5), new Vector2d(6, 26), new Vector2d(3, 15)
             },
         };
 
         public static MineWorld Create(out string error) => MineWorld.CreatePlannedPit(Plan(), out error, UnitMetres);
+
+        /// <summary> the cut of one pass of the given machine (default the Bagger 288) at this scale, over a bench of the plan's height </summary>
+        public static CutParams Cut(ExcavatorSpec spec = null) => (spec ?? ExcavatorSpec.Bagger288).ToCutParams(UnitMetres, Plan().BenchHeight * UnitMetres);
+    }
+
+    /// <summary>
+    /// A bucket-wheel excavator as a parameterised model in metres: the machine drawn on the page and the cut it makes both follow from these numbers.
+    /// Published figures (length, width, height, wheel diameter) are marked; the reach of the wheel boom and the working height are model assumptions
+    /// (docs/sources/terrain-analysis-and-spatial.md): the wheel centre is <see cref="Reach"/> from the slewing axis, one pass cuts a slice one wheel diameter deep
+    /// (the sweep is the annulus <c>Reach -/+ Wheel / 2</c>), and the machine works a bench of at most <see cref="MaxBench"/> = 1.8 wheel diameters (a high cut above and a deep cut
+    /// below its stand: 39 m for the 288, which matches the 40 m limit of a single slope), and needs a berm of 1.1 chassis widths.
+    /// </summary>
+    public sealed class ExcavatorSpec
+    {
+        public string Name = "";
+        public double Length, Width, Height, Wheel, Reach;
+        public int Buckets = 18;
+        public string Source = "";
+        public double MaxBench => 1.8 * Wheel;
+        public double MinBerm => 1.1 * Width;
+
+        public static readonly ExcavatorSpec Bagger288 = new ExcavatorSpec { Name = "Bagger 288 (RWE)", Length = 220, Width = 46, Height = 96, Wheel = 21.6, Reach = 85, Source = "published: 220 x 46 x 96 m, wheel 21.6 m, 18 buckets; assumed: reach" };
+        public static readonly ExcavatorSpec Bagger293 = new ExcavatorSpec { Name = "Bagger 293 (RWE)", Length = 225, Width = 46, Height = 96, Wheel = 21.3, Reach = 88, Source = "published: 225 x 46 x 96 m, wheel about 21.3 m, 18 buckets; assumed: reach" };
+        public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
+        public static readonly ExcavatorSpec[] Presets = { Bagger288, Bagger293, Class1950s };
+
+        /// <summary> the cut of one pass at a scale of <paramref name="unitMetres"/> metres per unit: radii snapped to 1/16 unit, the height the machine's bench (at most <see cref="MaxBench"/>) </summary>
+        public CutParams ToCutParams(double unitMetres, double benchMetres = 0, int halfWidth = 5)
+        {
+            double Q(double m) => Math.Round(m / unitMetres * 16) / 16;
+            double bench = benchMetres > 0 ? Math.Min(benchMetres, MaxBench) : MaxBench;
+            return new CutParams { Inner = Q(Reach - Wheel / 2), Outer = Q(Reach + Wheel / 2), HalfWidth = halfWidth, Height = Q(bench), Shear = 0 };
+        }
     }
 
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>

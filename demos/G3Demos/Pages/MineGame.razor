@@ -6,18 +6,21 @@
 <div class="game" id="mine-game">
     <aside class="params">
         <h2>Lignite mine</h2>
-        <p class="muted">An open pit with four benches (Sohlen, floors 2 units apart, sloped batters) cut into an overburden of top soil, loess, sand and clays over a coal seam (black). A bucket-wheel cut is one exact solid: an annular sector of the picked bench height, optionally sheared into an <b>overhang</b>, subtracted from every layer it reaches. Removed volumes are the change of the chunk meshes, checked to 1e-9 against the cutter's Intersection. Overburden goes to the haul; <b>Dump</b> places a spoil heap and uses haul by its bank volume (swell 1.25). 1 unit = 10 m. Camera as in the tunnel tab.</p>
+        <p class="muted">An open pit in real proportions (1 unit = @world.Metres.ToString("F0") m): benches of 37.5 m, berms of 56 m, a bucket-wheel excavator chosen from presets with public dimensions (default Bagger 288: 220 by 46 m, wheel 21.6 m); its wheel, reach and working height set the cut (one pass is one wheel diameter deep). Overburden (top soil, loess, sand, grey and brown clay) lies over a coal seam (black). A bucket-wheel cut is one exact solid: an annular sector of the picked bench height, optionally sheared into an <b>overhang</b>, subtracted from every layer it reaches. The machine drives to the pick, turns to face it and cuts. Removed volumes are the change of the chunk meshes, checked to 1e-9 against the cutter's Intersection. Overburden goes to the haul; <b>Dump</b> places a spoil heap and uses haul by its bank volume (swell 1.25). Camera as in the tunnel tab.</p>
         <label>Click does
             <select id="mine-mode" @bind="mode">
                 <option value="cut">cut (bucket wheel)</option>
                 <option value="dump">dump (spreader heap)</option>
             </select></label>
-        <label>Outer radius: @cp.Outer.ToString("F1")
-            <input id="mine-outer" type="range" min="3" max="8" step="0.5" @bind="cp.Outer" @bind:event="onchange" /></label>
+        <label>Excavator
+            <select id="mine-excavator" @bind="specName" @bind:after="SpecChanged">
+                @foreach (var x in ExcavatorSpec.Presets) { <option value="@x.Name">@x.Name</option> }
+            </select></label>
+        <p id="mine-excavator-info" class="muted">@spec.Length.ToString("F0") x @spec.Width.ToString("F0") x @spec.Height.ToString("F0") m, wheel @spec.Wheel.ToString("F1") m, reach @spec.Reach.ToString("F0") m (the sweep is @((cp.Inner * world.Metres).ToString("F0")) to @((cp.Outer * world.Metres).ToString("F0")) m from the pivot, one pass @(((cp.Outer - cp.Inner) * world.Metres).ToString("F0")) m deep), bench up to @spec.MaxBench.ToString("F0") m, berm at least @spec.MinBerm.ToString("F0") m. @spec.Source.</p>
         <label>Sweep (half angle, 1/64 turns): @cp.HalfWidth
             <input type="range" min="2" max="10" step="1" @bind="cp.HalfWidth" @bind:event="onchange" /></label>
-        <label>Bench height: @cp.Height.ToString("F1")
-            <input type="range" min="1" max="4" step="0.5" @bind="cp.Height" @bind:event="onchange" /></label>
+        <label>Cut height: @((cp.Height * world.Metres).ToString("F1")) m
+            <input type="range" min="0.5" max="@MaxHeight" step="0.25" @bind="cp.Height" @bind:event="onchange" /></label>
         <label>Overhang (shear): @cp.Shear.ToString("F2")
             <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
         <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
@@ -48,7 +51,7 @@
         <button id="mine-random" disabled="@(!ready || busy)" @onclick="LoadSeed">Random mine from the seed</button>
         <p class="muted">The seed is the whole mine: the same number gives the same pit on every device (replay and share it).</p>
         <button id="mine-hambach" disabled="@(!ready || busy)" @onclick="LoadHambach">Hambach-inspired scenario</button>
-        <p class="muted">A kidney-shaped pit with five large benches (30 m high) over a seam, 1 unit = 20 m; figures read off the public NRW terrain model (DGM 1 m, dl-de/zero-2-0) and public pit data, simplified and alienated.</p>
+        <p class="muted">A kidney-shaped pit with four benches of 37.5 m and berms of 56 m, 1 unit = 25 m; figures from public pit and machine data and read off the NRW terrain model (DGM 1 m, dl-de/zero-2-0), simplified and alienated.</p>
         <h3>Recultivation lake</h3>
         <label>Water level: @((lakeLevel * world.Metres).ToString("F0")) m above the seam base
             <input id="mine-lake-level" type="range" min="0" max="@world.TopZ" step="0.25" @bind="lakeLevel" @bind:event="onchange" @bind:after="LakeChanged" /></label>
@@ -109,8 +112,20 @@
 </div>
 
 @code {
-    MineWorld world = MineWorld.CreatePit();
-    CutParams cp = new CutParams();
+    MineWorld world = StartMine();
+    ExcavatorSpec spec = ExcavatorSpec.Bagger288;
+    string specName = ExcavatorSpec.Bagger288.Name;
+    CutParams cp = HambachScenario.Cut();
+    double MaxHeight => Math.Floor(spec.MaxBench / world.Metres * 4) / 4;
+    async Task SpecChanged()
+    {
+        spec = ExcavatorSpec.Presets.First(x => x.Name == specName);
+        CutParams c = spec.ToCutParams(world.Metres, Math.Min(cp.Height, MaxHeight) * world.Metres, cp.HalfWidth);
+        c.Shear = cp.Shear; cp = c;
+        message = $"{spec.Name}: reach {spec.Reach:F0} m, cut {(cp.Outer - cp.Inner) * world.Metres:F0} m deep and {cp.Height * world.Metres:F1} m high";
+        await ShowMachine();
+    }
+    static MineWorld StartMine() => HambachScenario.Create(out _);
     string mode = "cut", message = "";
     bool verify = true, ready, lastSound = true;
     double lastVerify = -1;
@@ -144,7 +159,7 @@
         self = DotNetObjectReference.Create(this);
         mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
         await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.TopZ }, true, "mine");
-        await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
+        await mod.InvokeVoidAsync("setCamera", -8.0, -12.0, 26.0, 0.9, -0.5);
         await mod.InvokeVoidAsync("setBrush", 0.4);
         await SendAll();
         message = "Click the ground or a wall to cut a bench; switch to Dump to place spoil.";
@@ -161,7 +176,9 @@
         await ShowMachine();
     }
 
-    async Task ShowMachine() => await mod.InvokeVoidAsync("showExcavator", world.LastPivot.x, world.LastPivot.y, world.LastZ, world.LastHeading / 64.0);
+    // the machine at the pose of the last cut, at the real size of the Bagger 288 (metres) in the scale of this mine; the wheel sits at the middle radius of the sweep
+    object SpecArgs => new { length = spec.Length, width = spec.Width, height = spec.Height, wheel = spec.Wheel, reach = (cp.Inner + cp.Outer) / 2 * world.Metres, buckets = spec.Buckets };
+    async Task ShowMachine() => await mod.InvokeVoidAsync("showExcavator", world.LastPivot.x, world.LastPivot.y, world.LastZ, world.LastHeading / 64.0, world.Metres, SpecArgs);
 
     async Task Send(int layer, int idx)
     {
@@ -236,9 +253,9 @@
         StateHasChanged();
     }
 
-    Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline) }, MineWorld.UnitMetres, "planned pit");
+    Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline), FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 2.25 }, HambachScenario.UnitMetres, "planned pit");
 
-    Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), MineWorld.UnitMetres, $"seed {seed} pit");
+    Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), HambachScenario.UnitMetres, $"seed {seed} pit");
 
     Task LoadHambach() => ApplyPlan(HambachScenario.Plan(), HambachScenario.UnitMetres, "Hambach-inspired pit");
 
@@ -252,7 +269,7 @@
         lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
         world = w; lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         await SendAll();
-        await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
+        await mod.InvokeVoidAsync("setCamera", -8.0, -12.0, 26.0, 0.9, -0.5);
         message = $"{title}: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * world.Metres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * world.Metres * world.Metres):N0} m2";
     }
 
@@ -303,7 +320,7 @@
         await mod.InvokeVoidAsync("setLabels", new object[0]);
         await mod.InvokeVoidAsync("showConveyor", new double[0]);
         lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
-        world = MineWorld.CreatePit(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        world = StartMine(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
     }
@@ -314,10 +331,14 @@
         if (sectionOn) { message = "Section view is on: switch it off to cut or dump."; StateHasChanged(); return; }
         // the dig layer of dig.js hands over the point half a ghost radius inside the surface
         if (mode == "cut") {
-            MineOutcome o = world.Cut(new Vector3d(x, y, z), new Vector3d(dx, dy, dz), cp, verify);
+            // the machine faces its work and drives there first (it does not jump), then the cut is made from where it stands
+            var view = new Vector3d(dx, dy, dz);
+            var target = new Vector3d(x, y, z);
+            var stand = MineWorld.PlanStand(target, world.FaceDirection(target, view), cp);
+            await mod.InvokeVoidAsync("driveExcavator", stand.pivot.x, stand.pivot.y, stand.z, stand.heading / 64.0, world.Metres, SpecArgs);
+            MineOutcome o = world.Cut(target, world.FaceDirection(target, view), cp, verify);
             lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
             foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
-            await ShowMachine();
             message = $"cut: {o.Status}; overburden {M3(o.Removed["overburden"])} m3, coal {M3(o.Removed["coal"])} m3 in {o.Ms} ms";
         } else {
             var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);

@@ -401,17 +401,17 @@ namespace geometry3Sharp.Tests
             MineWorld w = HambachScenario.Create(out string err);
             Assert.True(w != null, err);
             Assert.Equal("", err);
-            Assert.Equal(20.0, w.Metres);
-            Assert.Equal(8000.0, w.M3Per);                                       // 1 unit = 20 m
+            Assert.Equal(25.0, w.Metres);
+            Assert.Equal(15625.0, w.M3Per);                                      // 1 unit = 25 m
             Assert.Equal(10.0, MineWorld.UnitMetres);                            // the default scale of the other mines is untouched
             BenchPlan plan = HambachScenario.Plan();
             Assert.True(plan.Build());
-            Assert.Equal(5, plan.Floors.Count);
-            Assert.Equal(2.0, plan.FloorZ(4));                                   // the last floor is the top of the seam
+            Assert.Equal(4, plan.Floors.Count);
+            Assert.Equal(3.5, plan.FloorZ(3));                                   // the last floor stays 1.5 units (37.5 m) above the seam: the seam is for the player to open
             var plain = new MineWorld(32, 32, 2, 8, 4);
             double full = plain.Layers.Sum(l => l.InitialVolume), left = w.Layers.Sum(l => l.World.Chunks.Sum(c => Shapes.Volume(c)));
             DMesh3 union = plan.Cutter(0);
-            for (int k = 1; k < 5; ++k) {
+            for (int k = 1; k < 4; ++k) {
                 var u = new ExactMeshBoolean(union, plan.Cutter(k), ExactMeshBoolean.Operations.Union);
                 Assert.True(u.Compute());
                 union = u.Result;
@@ -422,6 +422,78 @@ namespace geometry3Sharp.Tests
             Assert.True(full - left > 100, "the pit is a real hole");
             foreach (MineLayer l in w.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
             Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void HambachScenario_KeepsRealProportions_ExcavatorFitsOnTheBerms()
+        {
+            BenchPlan plan = HambachScenario.Plan();
+            double m = HambachScenario.UnitMetres;
+            ExcavatorSpec x = ExcavatorSpec.Bagger288;
+            Assert.True(plan.BenchHeight * m <= 40, "a single slope of the Rhenish pits is at most 40 m high");
+            Assert.True(plan.BenchHeight * m <= x.MaxBench, "the machine can work the bench");
+            Assert.True(plan.Berm * m >= x.MinBerm, "the machine's 46 m chassis must fit on a berm");
+            Assert.True(plan.Berm * m <= 2 * x.Width, "and a berm is not an arbitrary plain");
+            CutParams c = HambachScenario.Cut();
+            Assert.Equal(plan.BenchHeight, c.Height);                            // one cut takes one bench
+            Assert.True(x.Length / m < 10, "the machine is 220 m long: 8.8 units, not a third of the field");
+            Assert.True(plan.Build());
+            for (int k = 0; k < plan.Benches; ++k) {
+                AxisAlignedBox3d bb = plan.Cutter(k).GetBounds();
+                Assert.True(bb.Min.x >= 0.5 && bb.Min.y >= 0.5 && bb.Max.x <= 31.5 && bb.Max.y <= 31.5, $"bench {k + 1} inside the field");
+            }
+            var f = plan.Floors[plan.Benches - 1];
+            double minX = f.Min(v => v.x), maxX = f.Max(v => v.x), minY = f.Min(v => v.y), maxY = f.Max(v => v.y);
+            Assert.True(Math.Min(maxX - minX, maxY - minY) * m >= 2 * x.Width, "the last floor holds the machine with room to turn");
+        }
+
+        [Fact]
+        public void ExcavatorSpec_DerivesTheCutFromTheMachine()
+        {
+            double m = HambachScenario.UnitMetres;
+            foreach (ExcavatorSpec x in ExcavatorSpec.Presets) {
+                CutParams c = x.ToCutParams(m);
+                double tol = m / 16 + 1e-9;                                      // radii are snapped to 1/16 unit
+                Assert.InRange((c.Inner + c.Outer) / 2 * m, x.Reach - tol, x.Reach + tol);          // the wheel centre is the middle of the sweep
+                Assert.InRange((c.Outer - c.Inner) * m, x.Wheel - tol, x.Wheel + tol);              // a pass is one wheel diameter deep
+                Assert.InRange(c.Height * m, x.MaxBench - tol, x.MaxBench + tol);                   // and as high as the machine's bench
+                Assert.True(x.Reach > x.Wheel / 2 && x.Reach < x.Length / 2, x.Name);
+                Assert.True(x.Wheel < x.Width, x.Name);
+                Assert.True(x.Source.Contains("published") && x.Source.Contains("assumed"), "each preset says what is published and what is assumed");
+            }
+            // a smaller bench caps the height, a larger one is capped at what the machine can work
+            ExcavatorSpec b = ExcavatorSpec.Bagger288;
+            Assert.Equal(1.5, b.ToCutParams(25, 37.5).Height);
+            Assert.Equal(b.ToCutParams(25).Height, b.ToCutParams(25, 500).Height);
+            // a bigger machine removes more per pass: the exact volume of the cutter in open ground (a flat block) grows with the preset
+            double Vol(ExcavatorSpec x) { MineWorld w = new MineWorld(32, 32, 2, 8, 4, m); CutParams c = x.ToCutParams(m); w.Cut(new Vector3d(16, 16, 6), new Vector3d(1, 0, 0), c, false); return w.OverburdenRemoved + w.CoalRemoved; }
+            Assert.True(Vol(ExcavatorSpec.Bagger288) > Vol(ExcavatorSpec.Class1950s));
+        }
+
+        [Fact]
+        public void PlanStand_IsThePoseOfTheCut_AndTheMachineFacesItsWork()
+        {
+            var w = new MineWorld(24, 24, 2, 8, 4);
+            var p = new CutParams();
+            var target = new Vector3d(12.3, 11.9, 9.4);
+            var dir = new Vector3d(0.3, 1, 0);
+            var st = MineWorld.PlanStand(target, dir, p);
+            w.Cut(target, dir, p, false);
+            Assert.Equal(st.pivot, w.LastPivot);
+            Assert.Equal(st.heading, w.LastHeading);
+            Assert.Equal(st.z, w.LastZ);
+            Assert.Equal(st.z, st.zTop - p.Height);
+            // the pivot is one middle radius behind the pick, along the heading
+            Vector2d h = Shapes.Circle(st.heading / 64.0);
+            Assert.Equal(GameWorld.Snap(target.x), st.pivot.x + 4 * h.x, 12);
+            Assert.Equal(GameWorld.Snap(target.y), st.pivot.y + 4 * h.y, 12);
+            // facing: from the machine to the pick, not along the camera: the camera looking west still makes the machine face the pick (east of it)
+            w.LastPivot = new Vector3d(2, 2, 8);
+            Vector3d face = w.FaceDirection(new Vector3d(14, 2, 9), new Vector3d(-1, 0, 0));
+            Assert.Equal(12.0, face.x); Assert.Equal(0.0, face.y);
+            Assert.Equal(0, MineWorld.HeadingIndex(face));                       // east; the camera's -x would be 32
+            // a pick at the machine's own feet: the view direction decides
+            Assert.Equal(new Vector3d(0, 1, 0), w.FaceDirection(new Vector3d(2, 2, 9), new Vector3d(0, 1, 0)));
         }
 
         [Fact]
