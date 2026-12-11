@@ -14,6 +14,10 @@
                 <option value="@Brush.Pipe">pipe segment (12-gon, along the view axis)</option>
             </select></label>
         <button id="dig-reset" @onclick="Reset">New world</button>
+        <h3>Boring machine</h3>
+        <p class="muted">A 12-gon cutter (radius 0.75) sweeps along a spline from the west face; each advance digs one ring (1 m) and builds its lining (0.125 thick, the profile offset inward). Rings alternate in colour.</p>
+        <button id="tbm-advance" @onclick="() => Advance(1)" disabled="@(!bore.Valid || bore.Advanced >= bore.Rings)">Advance one ring</button>
+        <button id="tbm-bore" @onclick="() => Advance(4)" disabled="@(!bore.Valid || bore.Advanced >= bore.Rings)">Bore 4 rings</button>
     </aside>
     <main>
         <canvas id="dig-view" @ref="canvas"></canvas>
@@ -33,6 +37,15 @@
                 <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
             </table>
         </section>
+        <section id="tbm-status" data-rings="@bore.Advanced" data-failed="@bore.Failed">
+            <h3>Boring machine</h3>
+            <table>
+                <tr><td>rings</td><td>@bore.Advanced / @bore.Rings</td></tr>
+                <tr><td>excavated</td><td>@bore.Removed.ToString("F6") m^3</td></tr>
+                <tr><td>lining</td><td>@bore.LiningVolume.ToString("F6") m^3</td></tr>
+                <tr><td>last ring</td><td>@lastRing</td></tr>
+            </table>
+        </section>
     </aside>
 </div>
 
@@ -46,7 +59,12 @@
     int lastTouched, drawn;
     readonly List<long> times = new List<long>();
 
+    TunnelBore bore;
+    string lastRing = "-";
+
     static GameWorld Create() => new GameWorld(16, 16, 8, 4);
+    static TunnelBore CreateBore(GameWorld w) => new TunnelBore(w, TunnelBoreScript.DefaultPath, TunnelProfile.Regular(12, 0.75), 0.125);
+    protected override void OnInitialized() { bore = CreateBore(world); }
 
     string Median() => times.Count == 0 ? "-" : times.OrderBy(t => t).ElementAt(times.Count / 2).ToString();
 
@@ -79,8 +97,25 @@
 
     async Task Reset()
     {
-        world = Create(); times.Clear(); lastTouched = 0; lastSound = true;
+        world = Create(); bore = CreateBore(world); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
+        await mod.InvokeVoidAsync("clearRings");
         await SendAll();
+    }
+
+    async Task Advance(int n)
+    {
+        for (int i = 0; i < n && bore.Advanced < bore.Rings; ++i) {
+            RingOutcome o = bore.Advance();
+            lastRing = $"{o.Status}, {o.Ms} ms, {o.Touched} chunks, {o.Removed:F6} m^3";
+            times.Add(o.Ms);
+            lastSound = o.Ok && o.ChunksSound;
+            lastTouched = o.Touched;
+            if (!o.Ok) break;
+            for (int c = 0; c < world.World.Chunks.Length; ++c) await Send(c);
+            await mod.InvokeVoidAsync("setRing", o.Ring, bore.RenderLining(o.Ring));
+        }
+        drawn = world.VisibleTriangleCount();
+        StateHasChanged();
     }
 
     [JSInvokable]
