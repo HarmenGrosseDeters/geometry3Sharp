@@ -72,17 +72,37 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // tori of tube radius r (genus 1, Euler characteristic 0), target edge over the diagonal, the factor that closes
-        public static IEnumerable<object[]> Tori() => new[] { new object[] { 0.1, 0.08, 0.85 }, new object[] { 0.15, 0.12, 0.85 }, new object[] { 0.3, 0.2, 0.7 } };
+        // tori of tube radius r (genus 1, Euler characteristic 0) and target edge over the diagonal: refused by the default run, closed by one of the two finer
+        // runs (which one can differ between platforms for a case near the threshold, as the windows run of #2619 showed for r 0.15: so not pinned here)
+        public static IEnumerable<object[]> Tori() => new[] { new object[] { 0.1, 0.08 }, new object[] { 0.15, 0.12 }, new object[] { 0.3, 0.2 } };
 
         [Theory, MemberData(nameof(Tori))]
-        public void RefusedTorus_ClosesAtAFinerScaleWithItsGenus(double r, double rel, double scale)
+        public void RefusedTorus_ClosesAtAFinerScaleWithItsGenus(double r, double rel)
         {
             DMesh3 m = Torus(32, 8, r);
             double edge = rel * m.GetBounds().DiagonalLength;
             Assert.Equal(QuadRemeshStatus.NoFaces, Run(new DMesh3(m), edge, finer: false).Status);
             QuadRemesher on = Run(new DMesh3(m), edge, finer: true);
-            Assert.Equal(scale, on.FinerScale);
+            Assert.Contains(on.FinerScale, new[] { 0.85, 0.7 });
+            QuadBooleanScenarioShapes.AssertClosed(on, 0, "torus");
+        }
+
+        // the finer scale and the remeshed copy combine: these tori are refused at 1.0 and close only on a remeshed copy at a finer scale
+        // (RemeshedRun and FinerScale < 1). Note: the remeshed run inherits RetryFinerScales, so it is the finer run INSIDE the remeshed copy
+        // that closes them; the outer finer run (clones with their own remeshed copy) is reached only when that fails, and no procedural
+        // fixture was found that separates the two (hand mutant "outer finer clone without RemeshRetry" survives, see PR #2619)
+        [Theory]
+        [InlineData(0.04, 0.03)]
+        [InlineData(0.06, 0.04)]
+        public void FinerRun_UsesItsOwnRemeshedCopy(double r, double rel)
+        {
+            DMesh3 m = Torus(32, 8, r);
+            double edge = rel * m.GetBounds().DiagonalLength;
+            QuadRemesher off = Run(new DMesh3(m), edge, finer: false);
+            Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
+            QuadRemesher on = Run(new DMesh3(m), edge, finer: true);
+            Assert.True(on.FinerScale < 1, "FinerScale " + on.FinerScale);
+            Assert.True(on.RemeshedRun);
             QuadBooleanScenarioShapes.AssertClosed(on, 0, "torus");
         }
 
