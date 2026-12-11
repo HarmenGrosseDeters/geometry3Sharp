@@ -277,13 +277,39 @@ namespace g3
         /// </summary>
         internal bool RecordEdgeLines;
         /// <summary>
-        /// (#2409 B2, step 1) keep, for every input triangle, the partner triangles (indices, ascending, distinct) whose intersection with it
-        /// each edge of its output triangulation lies on (EdgePartnersOf), for the own-mesh certificate; unlike the edge lines also the triangle
-        /// planes of transversal partners, and the edge planes of coplanar ones (the union). Off by default
+        /// (#2409 B2, step 1) keep, for every input triangle, the same-mesh partner triangles (indices) whose intersection with it each edge of
+        /// its output triangulation lies on, as two parallel arrays per input triangle sorted by (edge key, partner), without duplicates (12 bytes per
+        /// pair; EdgePartnersOf): the union of the triangle planes of transversal partners and the edge planes of coplanar ones. Off by default
         /// </summary>
         internal bool RecordEdgePartners;
-        Dictionary<long, int[]>[] edgePartners;
-        internal Dictionary<long, int[]> EdgePartnersOf(int ti) { return edgePartners != null ? edgePartners[ti] : null; }
+        sealed class EdgePartnerList { public long[] Keys; public int[] Partners; }
+        EdgePartnerList[] edgePartners;
+        /// <summary> the partners of the constraint edge key of input triangle ti: the range [from, to) of <paramref name="partners"/> (empty if none recorded) </summary>
+        internal int[] EdgePartnersOf(int ti, long key, out int from, out int to)
+        {
+            from = to = 0;
+            EdgePartnerList l = edgePartners != null ? edgePartners[ti] : null;
+            if (l == null)
+                return null;
+            int lo = 0, hi = l.Keys.Length;
+            while (lo < hi) {
+                int mid = (lo + hi) >> 1;
+                if (l.Keys[mid] < key) lo = mid + 1; else hi = mid;
+            }
+            from = lo;
+            while (lo < l.Keys.Length && l.Keys[lo] == key) lo++;
+            to = lo;
+            return l.Partners;
+        }
+        /// <summary> the number of (edge, partner) pairs kept (a counter for tests and benchmarks) </summary>
+        internal long EdgePartnerPairs()
+        {
+            long n = 0;
+            if (edgePartners != null)
+                foreach (EdgePartnerList l in edgePartners)
+                    if (l != null) n += l.Keys.Length;
+            return n;
+        }
         internal void ReleaseEdgePartners() { edgePartners = null; }
         internal int EdgeLinesMinCoplanar = 16;
         Dictionary<long, int[]>[] edgeLines;
@@ -1665,7 +1691,7 @@ namespace g3
             var pieces = new List<OutputTriangle>[Triangles.Count];
             var constraints = new List<long>[Triangles.Count];
             edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
-            edgePartners = RecordEdgePartners ? new Dictionary<long, int[]>[Triangles.Count] : null;
+            edgePartners = RecordEdgePartners ? new EdgePartnerList[Triangles.Count] : null;
             // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
             gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                 if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
@@ -4619,8 +4645,7 @@ namespace g3
             t.Aliases = null;       // (read once, here: released with the triangulation)
             Dictionary<long, List<int>> edgePlanes = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             List<long> edgeKeys = edgePlanes != null ? new List<long>() : null;
-            Dictionary<long, List<int>> partnerLines = RecordEdgePartners ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
-            List<long> partnerKeys = partnerLines != null ? new List<long>() : null;
+            List<KeyValuePair<long, int>> partnerPairs = RecordEdgePartners ? new List<KeyValuePair<long, int>>() : null;
             for (int si = 0; si < t.Segments.Count; ++si) {
                 Segment s = t.Segments[si];
                 int sp = Canonical(s.P), sq = Canonical(s.Q);
@@ -4642,21 +4667,21 @@ namespace g3
                     int w = on[0]; on[0] = on[1]; on[1] = w;
                 }
                 List<int> extra = null;
-                if ((edgePlanes != null || partnerLines != null) && aliasLines != null)
+                if ((edgePlanes != null || partnerPairs != null) && aliasLines != null)
                     aliasLines.TryGetValue(EdgeKey(sp, sq), out extra);
                 for (int k = 0; k + 1 < on.Count; ++k) {
                     tri.InsertConstraint(on[k], on[k + 1]);
                     constraints.Add(EdgeKey(on[k], on[k + 1]));
                     if (edgePlanes != null)
                         add_edge_planes(edgePlanes, edgeKeys, EdgeKey(on[k], on[k + 1]), s.Line, extra);
-                    if (partnerLines != null)
-                        add_edge_planes(partnerLines, partnerKeys, EdgeKey(on[k], on[k + 1]), s.Line, extra);
+                    if (partnerPairs != null)
+                        add_partner_pairs(partnerPairs, EdgeKey(on[k], on[k + 1]), s.Line, extra, t.Mesh);
                 }
             }
             if (edgePlanes != null && edgeKeys.Count > 0)
                 edgeLines[ti] = edge_planes_to_triangles(edgePlanes, edgeKeys);
-            if (partnerLines != null && partnerKeys.Count > 0)
-                edgePartners[ti] = partners_to_triangles(partnerLines, partnerKeys);
+            if (partnerPairs != null && partnerPairs.Count > 0)
+                edgePartners[ti] = partner_list(partnerPairs);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
             tri.EnsureDelaunay();
             System.Threading.Interlocked.Add(ref TriangulationFlips, tri.Flips);
@@ -4707,32 +4732,40 @@ namespace g3
             return lines;
         }
 
-        // (#2409 B2) the per edge lists of the triangles that a segment's line key names: a triangle plane (line & 3 == 0, triangle line >> 2) or an edge plane
-        // of a coplanar triangle ((line - 1) >> 2), as sorted distinct arrays (the union of both kinds), keys in first-seen order
-        static Dictionary<long, int[]> partners_to_triangles(Dictionary<long, List<int>> map, List<long> keys)
+        // (#2409 B2) a segment's line key names a partner triangle: a triangle plane (line & 3 == 0, triangle line >> 2) or an edge plane of a
+        // coplanar triangle ((line - 1) >> 2); only partners of the mesh of t are kept (the other meshes' triangles do not change its winding number)
+        void add_partner_pairs(List<KeyValuePair<long, int>> pairs, long key, int line, List<int> extra, int mesh)
         {
-            var result = new Dictionary<long, int[]>(keys.Count, EdgeKeyComparer.Instance);
-            var triangles = new List<int>();
-            foreach (long key in keys) {
-                triangles.Clear();
-                foreach (int line in map[key]) {
-                    int u = (line & 3) == 0 ? line >> 2 : (line - 1) >> 2;
-                    int at = triangles.Count;
-                    bool present = false;
-                    for (int k = 0; k < triangles.Count; ++k)
-                        if (triangles[k] == u) { present = true; break; }
-                    if (present)
-                        continue;
-                    triangles.Add(u);
-                    while (at > 0 && triangles[at - 1] > u) { triangles[at] = triangles[at - 1]; --at; }
-                    triangles[at] = u;
+            add_partner_pair(pairs, key, line, mesh);
+            if (extra != null)
+                foreach (int e in extra)
+                    add_partner_pair(pairs, key, e, mesh);
+        }
+
+        void add_partner_pair(List<KeyValuePair<long, int>> pairs, long key, int line, int mesh)
+        {
+            int u = (line & 3) == 0 ? line >> 2 : (line - 1) >> 2;
+            if (Triangles[u].Mesh == mesh)
+                pairs.Add(new KeyValuePair<long, int>(key, u));
+        }
+
+        static EdgePartnerList partner_list(List<KeyValuePair<long, int>> pairs)
+        {
+            pairs.Sort((x, y) => x.Key != y.Key ? x.Key.CompareTo(y.Key) : x.Value.CompareTo(y.Value));
+            int n = 0;
+            for (int k = 0; k < pairs.Count; ++k)
+                if (k == 0 || pairs[k].Key != pairs[k - 1].Key || pairs[k].Value != pairs[k - 1].Value)
+                    n++;
+            if (n == 0)
+                return null;
+            var l = new EdgePartnerList() { Keys = new long[n], Partners = new int[n] };
+            int w = 0;
+            for (int k = 0; k < pairs.Count; ++k)
+                if (k == 0 || pairs[k].Key != pairs[k - 1].Key || pairs[k].Value != pairs[k - 1].Value) {
+                    l.Keys[w] = pairs[k].Key;
+                    l.Partners[w++] = pairs[k].Value;
                 }
-                var sorted = new int[triangles.Count];
-                for (int k = 0; k < sorted.Length; ++k)
-                    sorted[k] = triangles[k];
-                result[key] = sorted;
-            }
-            return result;
+            return l;
         }
 
         // (#1630) the edge planes (4 * triangle + 1 + k: the triangle that the edge belongs to is (line - 1) / 4) of a segment and of the duplicates

@@ -1260,6 +1260,7 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            if (RecordEdgePartners) Counts["edge_partner_pairs"] = arr.EdgePartnerPairs();
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
             // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
             Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;

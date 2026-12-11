@@ -110,7 +110,7 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     for line in p.stdout.splitlines():   # MEASUREMENT (B2 step 1, remove before merge): numbers only
         if line.startswith("{") and '"peak_ws_mb"' in line:
             r = json.loads(line)
-            print("ROW", extra, r.get("op"), r.get("ms"), r.get("peak_ws_mb"), json.dumps(r.get("phases_ms")), json.dumps({k: v for k, v in r.get("counts", {}).items() if k.startswith("l2_") or k in ("pieces",)}), flush=True)
+            print("ROW", extra, r.get("op"), r.get("ms"), r.get("peak_ws_mb"), json.dumps(r.get("phases_ms")), json.dumps({k: v for k, v in r.get("counts", {}).items() if k.startswith("l2_") or k in ("pieces", "edge_partner_pairs")}), flush=True)
     return p.stdout, time.time() - t0
 
 
