@@ -507,3 +507,6 @@ Merged (exact-head full-ci green, clean merge-tree, merged=true verified): #2575
 
 ## 2026-12-11 11:55 UTC (owner decision, Claude thread)
 Harmen ("Okay, dann machen wir flip", 11:54Z): flip KeepLocalAfterGrow to default true, based on G8 23-model survey (#2546 comment 7618210161: median 0.614x time, 23/23 clean and deterministic, Hausdorff median 0.57 %, max 4.1 % on 147736). G8 implements it on a #2546 follow-up after the #2538 docs fix; needs review and merge per rule (changed default: owner approval given). Also merged since 09:55: #2578, #2588, #2593, #2590, #2594, #2595, #2596, #2589 (10 clean configs change output, standing rule), #2597 pending green. MiteredOffset Thingi run approved by Harmen (step 1); optional dispatch inputs to complete it fall under that approval per coordinator.
+
+## 2026-12-11 14:05 UTC (Claude thread)
+Harmen 13:58Z ("1. ja zu dem Vorschlag 2.yes. 3. ja"): B2 design OK'd, memory cap X = 10 %. #2583 (B2 design, docs only, Opus delta cross-check PASS at 73df0f40) merged. Also merged #2538 (R1 cull), #2600, #2601, #2604, #2605 (repair-fidelity ids input, approved workflow family). #2603 (KeepLocalAfterGrow default true) awaiting green on 282fa638 after docs fix.
