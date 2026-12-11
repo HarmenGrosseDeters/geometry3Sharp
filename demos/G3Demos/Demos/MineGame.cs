@@ -327,6 +327,79 @@ namespace G3Demos.Demos
             return r;
         }
 
+        // ---- recultivation: a lake in the pit ----
+        public sealed class LakeResult
+        {
+            public double Level;                 // absolute height of the water surface, units
+            public double Volume;                // water volume, units^3
+            public double SurfaceArea;           // area of the water surface, units^2
+            public RenderMesh Surface;           // the water surface (null when there is no water)
+            public long Ms;
+            public bool Ok = true;
+            public string Status = "ok";
+        }
+
+        /// <summary>
+        /// Fill the void of the mine with water up to the absolute height <paramref name="h"/>: per chunk the water is the exact Boolean difference of the chunk's box below
+        /// the level and the chunk's mesh (chunks wholly below the level count box volume minus mesh volume, chunks wholly above count nothing), so the volume is the exact
+        /// void below the level and the surface is the set of the horizontal faces at the level. Every void below the level fills (an enclosed cave as well): the lake
+        /// is a model of the pit filling up, not a hydraulic simulation.
+        /// </summary>
+        public LakeResult Lake(double h, bool surface = true)
+        {
+            var r = new LakeResult { Level = h };
+            var sw = Stopwatch.StartNew();
+            var pos = new List<float>(); var ind = new List<int>(); var col = new List<float>();
+            foreach (MineLayer l in Layers) {
+                ChunkedWorld w = l.World;
+                double hl = h - l.Z0;                                                  // the level in the layer's frame
+                for (int idx = 0; idx < w.Chunks.Length; ++idx) {
+                    int k = idx / (w.Nx * w.Ny);
+                    double lo = k * w.Cz, hi = lo + w.Cz;
+                    if (lo >= hl) continue;                                            // wholly above the level
+                    DMesh3 m = w.Chunks[idx];
+                    double boxVol = w.Cx * w.Cy * w.Cz;
+                    if (hi < hl) { r.Volume += boxVol - Shapes.Volume(m); continue; }               // wholly below (a chunk whose top is the level goes through the Boolean: its surface faces are needed)
+                    int i = idx % w.Nx, j = idx / w.Nx % w.Ny;
+                    double top = hl - lo;                                              // the level inside this chunk
+                    DMesh3 box = Shapes.Box(new Vector3d((i + 0.5) * w.Cx, (j + 0.5) * w.Cy, lo + top / 2), new Vector3d(w.Cx / 2, w.Cy / 2, top / 2), 2);
+                    var eb = new ExactMeshBoolean(box, m, ExactMeshBoolean.Operations.Difference);
+                    if (!eb.Compute()) { r.Ok = false; r.Status = $"{l.Name} chunk {idx}: {eb.Status} {eb.Error}"; continue; }
+                    DMesh3 water = eb.Result;
+                    if (water.TriangleCount == 0) continue;
+                    r.Volume += Shapes.Volume(water);
+                    foreach (int tid in water.TriangleIndices()) {
+                        Index3i t = water.GetTriangle(tid);
+                        Vector3d a = water.GetVertex(t.a), b = water.GetVertex(t.b), c = water.GetVertex(t.c);
+                        if (a.z != hl || b.z != hl || c.z != hl) continue;
+                        Vector3d n = (b - a).Cross(c - a);
+                        if (n.z <= 0) continue;                                        // the surface faces up
+                        r.SurfaceArea += n.z / 2;
+                        if (!surface) continue;
+                        int b0 = pos.Count / 3;
+                        foreach (Vector3d v in new[] { a, b, c }) { pos.Add((float)v.x); pos.Add((float)v.y); pos.Add((float)(v.z + l.Z0)); col.Add(0.16f); col.Add(0.42f); col.Add(0.62f); }
+                        ind.Add(b0); ind.Add(b0 + 1); ind.Add(b0 + 2);
+                    }
+                }
+            }
+            if (ind.Count > 0) r.Surface = new RenderMesh { positions = pos.ToArray(), indices = ind.ToArray(), colors = col.ToArray(), opacity = 0.7 };
+            r.Ms = sw.ElapsedMilliseconds;
+            return r;
+        }
+
+        /// <summary> the water level (a multiple of <paramref name="resolution"/>) at which the lake holds at least <paramref name="volume"/> units^3, by bisection; the top of the world when the void is smaller </summary>
+        public double LevelForVolume(double volume, double resolution = 1.0 / 256)
+        {
+            double lo = 0, hi = TopZ;
+            if (Lake(hi, false).Volume < volume) return hi;
+            while (hi - lo > resolution) {
+                double mid = Math.Round((lo + hi) / 2 / resolution) * resolution;
+                if (mid <= lo || mid >= hi) break;
+                if (Lake(mid, false).Volume >= volume) hi = mid; else lo = mid;
+            }
+            return hi;
+        }
+
         /// <summary> the strata of the overburden and the seam (z range in units); the page draws the same bands in its shader </summary>
         public static readonly (string name, double z0, double z1, (float r, float g, float b) color)[] Strata = {
             ("top soil", 9.7, 10, (0.30f, 0.34f, 0.18f)),
