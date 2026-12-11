@@ -131,6 +131,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void JustAbove_IsAboveForZeroSubnormalNormalAndHugeValues()
+        {
+            // the guard that keeps BandDeviation above the tolerance whenever a triangle fails (reachable only through rounding, so tested on its own)
+            foreach (double tol in new[] { 0.0, double.Epsilon, 1e-320, 2.2250738585072014e-308, 1e-300, 1e-12, 0.05, 1.0, 1e10, 1e300, double.MaxValue / 4 }) {
+                double up = MeshOffset.JustAbove(tol);
+                Assert.True(up > tol, $"{tol:R}: {up:R}");
+                Assert.True(up <= tol * (1 + 1e-14) || tol < 1e-300, $"{tol:R}: {up:R}");
+            }
+        }
+
+        [Fact]
+        public void Tightening_SkipsTheWorkWhereTheCapCannotLowerTheMaximum()
+        {
+            // 300 identical failing triangles: the bound beyond the cap equals the highest, nothing can lower the maximum: no tightening evaluations
+            var m = new DMesh3();
+            for (int i = 0; i < 300; ++i) AddTri(m, 1.2, 0.1, 0);
+            MeshOffset.BandEvaluationsForTests = 0;
+            Assert.False(MeshOffset.CertifyBand(UnitBox(), m, 0.1, 0.05, out double dev, out int unc, 6, false));
+            Assert.Equal(300, unc);
+            Assert.True(dev > 0.05);
+            Assert.Equal(300, MeshOffset.BandEvaluationsForTests);
+        }
+
+        [Fact]
         public void Deviation_StaysAProvenBound_OnASurfaceWithVaryingError()
         {
             // the unit sphere against a tiny box at its centre: sd in [0.9826, 1] on the mesh, the error against d = 0.9 up to 0.1 (at most), tolerance 0.04

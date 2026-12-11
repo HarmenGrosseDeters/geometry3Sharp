@@ -657,9 +657,12 @@ namespace gs
             // the tolerance; the bound is the smaller of its own and its children's maximum, both proven), but lazily: in the order of the bound
             // (largest first, ties by index), only while the next triangle's bound is above the largest tightened one (the tightened bound of every
             // other triangle is at most its own, so the maximum is the same as tightening all of them), and at most Cap triangles (64 + 1/50 of
-            // the triangles; the cost is then at most about 1.7 evaluations per triangle more than the pass above, instead of 85 per failing
-            // triangle), the rest keeping their own bound. The order and the cap do not depend on the threads (batches of the order), so the result
-            // is the same serial and parallel.
+            // the triangles), the rest keeping their own bound. So the number is tight where at most Cap triangles fail or the early stop is reached
+            // (Thingi10K insets: 0.01 to 0.8 % of the triangles), and between the tight number and the first pass's where more fail (eg a tolerance
+            // far below the surface's accuracy). The cost is bounded: a tightened triangle re-runs its first-pass subtree and adds 84 evaluations per
+            // sub-triangle that stopped on the centre rule, so at most Cap times (85 times its first-pass cost) in all, about 1.7 evaluations per
+            // triangle of the surface when the failing triangles stop at the root. The order and the cap do not depend on the threads (batches of the
+            // order), so the result is the same serial and parallel.
             var order = new List<int>();
             double nonBad = 0;
             for (int i = 0; i < tris.Length; ++i) {
@@ -668,6 +671,8 @@ namespace gs
             }
             order.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
             int cap = 64 + tris.Length / 50;
+            // (more failing triangles than the cap, and the first one beyond it as high as the highest: the cap cannot lower the maximum, nothing to do)
+            if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
             int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;
             double tight = 0, unprocessed = 0;
             int pos = 0;
@@ -692,9 +697,12 @@ namespace gs
             m = Math.Max(nonBad, Math.Max(tight, unprocessed));
             // a failing triangle keeps BandDeviation above the tolerance (CertifyBand compares them): its tightened bound is at least about its centre's, which
             // is above it, up to rounding; raising a proven upper bound by an ulp is still one
-            if (!(m > tol)) m = tol > 0 ? tol * (1 + 4.5e-16) : double.Epsilon;
+            if (!(m > tol)) m = JustAbove(tol);
             return m;
         }
+
+        /// <summary> (internal, tests) a double above tol (finite, at least 0) by a few ulps, also for 0 and subnormal values </summary>
+        internal static double JustAbove(double tol) { return tol + Math.Max(tol * 4.5e-16, double.Epsilon); }
 
         // the exact point sum_i l_i v_i (barycentric l exact dyadic doubles summing to 1) as an interval box
         static void box_of(Vector3d v0, Vector3d v1, Vector3d v2, Vector3d l, out ExactInterval x, out ExactInterval y, out ExactInterval z)
