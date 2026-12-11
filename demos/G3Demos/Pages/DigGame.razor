@@ -22,6 +22,10 @@
         <label><input id="stab-auto" type="checkbox" @bind="stabAuto" /> collapse flagged roofs after every dig</label>
         <button id="stab-check" @onclick="CheckRoofs">Check roofs</button>
         <button id="stab-collapse" @onclick="CollapseRoofs" disabled="@(roofs.Count == 0)">Collapse flagged</button>
+        <h3>Floor and minecart</h3>
+        <p class="muted">The walkable floor is taken from the cut surface: faces that look up with a slope of at most 30 degrees and 1 m of head room. The minecart rides an A* path over the floor from the first to the last ring and back.</p>
+        <button id="nav-floor" @onclick="ShowFloor">Show floor</button>
+        <button id="nav-cart" @onclick="SendCart">Send minecart</button>
         <h3>Boring machine</h3>
         <p class="muted">A 12-gon cutter (radius 0.75) sweeps along a spline from the west face; each advance digs one ring (1 m) and builds its lining (0.125 thick, the profile offset inward). Rings alternate in colour.</p>
         <button id="tbm-advance" @onclick="() => Advance(1)" disabled="@(!bore.Valid || bore.Advanced >= bore.Rings)">Advance one ring</button>
@@ -63,6 +67,13 @@
                 <tr><td>last check</td><td>@stabLast</td></tr>
             </table>
         </section>
+        <section id="nav-status" data-floor="@navTris" data-path="@navPoints" data-found="@(navFound ? "yes" : "no")">
+            <h3>Floor and minecart</h3>
+            <table>
+                <tr><td>floor triangles / area</td><td>@navTris / @navArea.ToString("F3") m^2</td></tr>
+                <tr><td>path</td><td>@navText</td></tr>
+            </table>
+        </section>
         <section id="tbm-status" data-rings="@bore.Advanced" data-failed="@bore.Failed">
             <h3>Boring machine</h3>
             <table>
@@ -88,6 +99,10 @@
     TunnelBore bore;
     string lastRing = "-";
 
+    int navTris, navPoints;
+    double navArea;
+    bool navFound;
+    string navText = "-";
     double stabLimit = 1.0;
     bool stabAuto;
     List<Overhang> roofs = new List<Overhang>();
@@ -122,6 +137,29 @@
     {
         drawn = 0;
         for (int i = 0; i < world.World.Chunks.Length; ++i) await Send(i);
+    }
+
+    async Task ShowFloor()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        NavMesh nav = NavMesh.Build(world.World);
+        navTris = nav.Floor.Count; navArea = nav.Area;
+        navText = $"floor built in {sw.ElapsedMilliseconds} ms";
+        await mod.InvokeVoidAsync("setBody", 1001, 3, nav.Floor.Count == 0 ? null : nav.Render());
+    }
+
+    async Task SendCart()
+    {
+        if (bore.Advanced < 2) { navText = "bore at least 2 rings first"; return; }
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        NavMesh nav = NavMesh.Build(world.World);
+        navTris = nav.Floor.Count; navArea = nav.Area;
+        Vector3d a = bore.Frames.P[1], b = bore.Frames.P[bore.Advanced * bore.SubSegments];
+        NavPath p = nav.FindPath(new Vector3d(a.x, a.y, a.z - 0.7), new Vector3d(b.x, b.y, b.z - 0.7), 0.5);
+        navFound = p.Found; navPoints = p.Points.Count;
+        navText = p.Found ? $"{p.Triangles} floor triangles, {p.Length:F2} m, {sw.ElapsedMilliseconds} ms" : p.Status;
+        await mod.InvokeVoidAsync("setBody", 1001, 3, nav.Floor.Count == 0 ? null : nav.Render());
+        await mod.InvokeVoidAsync("setCart", p.Found ? p.Points.SelectMany(v => new[] { v.x, v.y, v.z }).ToArray() : null, 2.0);
     }
 
     async Task CheckRoofs()
@@ -174,6 +212,9 @@
     {
         roofs = new List<Overhang>(); collapses = 0; fell = 0; stabLast = "-";
         await mod.InvokeVoidAsync("setBody", 1000, 2, null);
+        await mod.InvokeVoidAsync("setBody", 1001, 3, null);
+        await mod.InvokeVoidAsync("setCart", null, 2.0);
+        navTris = 0; navPoints = 0; navArea = 0; navFound = false; navText = "-";
         world = Create(); bore = CreateBore(world); NewGeology(); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
         await mod.InvokeVoidAsync("clearRings");
         await SendAll();
