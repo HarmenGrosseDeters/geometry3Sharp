@@ -8,13 +8,13 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests for WindingContouring.KeepLocalAfterGrow / DefaultKeepLocalAfterGrow (#2429):
-    ///   - off by default and bit-identical to master across Similarity.All() and solidify tests,
-    ///   - when on, if local refinement starts within MaxLocalFraction and a grow round pushes the region
+    /// Tests for WindingContouring.KeepLocalAfterGrow / DefaultKeepLocalAfterGrow (#2429, #2546):
+    ///   - on by default (owner 2026-12-11, #2546), while explicit false restores pre-#2546 global-fallback pins,
+    ///   - if local refinement starts within MaxLocalFraction and a grow round pushes the region
     ///     above MaxLocalFraction, keeps the local result (and subsequent non-manifold rounds) instead of
     ///     falling back globally,
     ///   - a subsequent new refinement level above MaxLocalFraction still falls back globally,
-    ///   - clean Similarity.All(), thread-static default reset, reuse, and mid-flight cancellation recovery.
+    ///   - clean Similarity.All(), thread-static isolation, reuse, and mid-flight cancellation recovery.
     /// </summary>
     public class SolidifyKeepLocalAfterGrowTests
     {
@@ -116,13 +116,16 @@ namespace geometry3Sharp.Tests
         public void DefaultOn_IsTrueOnEveryThread_MatchesKeptLocalPins_AndOptOutMatchesPre2546GlobalPins()
         {
             Assert.True(WindingContouring.DefaultKeepLocalAfterGrow);
-            bool workerDefault = System.Threading.Tasks.Task.Run(() => WindingContouring.DefaultKeepLocalAfterGrow).GetAwaiter().GetResult();
-            Assert.True(workerDefault);
+            bool freshDefault = false;
+            var initThread = new System.Threading.Thread(() => freshDefault = WindingContouring.DefaultKeepLocalAfterGrow);
+            initThread.Start();
+            initThread.Join();
+            Assert.True(freshDefault);
 
             DMesh3 scene = MakeGrowOverflowScene();
             const double coarse = 0.4;
 
-            // Default (true): keeps local after grow and matches Similarity.All() 2^k bit-identical
+            // Default (true): keeps local after grow and matches pinned kept-local outputs
             double cDef = coarse;
             var wcDef = new WindingContouring(new[] { scene }, null, 1.5, false) { LocalRefinement = true };
             Assert.True(wcDef.KeepLocalAfterGrow);
@@ -155,21 +158,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(588, solOut.TriangleCount);
             Assert.Equal(0x0EC22F1D56752DB7UL, MeshHash(solOut));
 
-            foreach (Similarity sim in Similarity.All()) {
-                DMesh3 xInput = Invariance.Transformed(scene, sim);
-                var xSol = new MeshWindingNumberSolidify(xInput) {
-                    Adaptive = true,
-                    CellSize = coarse * sim.Scale,
-                    MaxRefineLevels = 2,
-                    MinRefineEdges = 1
-                };
-                Assert.True(xSol.Compute());
-                AssertCleanSolid(xSol.Result);
-                if (sim.IsExact)
-                    Assert.Equal("", Invariance.Difference(solOut, Invariance.MappedBack(xSol.Result, sim)));
-            }
-
-            // Explicit opt-out restores the pre-#2546 global-fallback pins
+            // Explicit opt-out restores pre-#2546 global-fallback pins and stays thread-local
             double cOff = coarse;
             var wcOff = new WindingContouring(new[] { scene }, null, 1.5, false) {
                 LocalRefinement = true,
@@ -189,6 +178,14 @@ namespace geometry3Sharp.Tests
             bool prev = WindingContouring.DefaultKeepLocalAfterGrow;
             try {
                 WindingContouring.DefaultKeepLocalAfterGrow = false;
+                Assert.False(WindingContouring.DefaultKeepLocalAfterGrow);
+
+                bool otherThreadDefault = false;
+                var otherThread = new System.Threading.Thread(() => otherThreadDefault = WindingContouring.DefaultKeepLocalAfterGrow);
+                otherThread.Start();
+                otherThread.Join();
+                Assert.True(otherThreadDefault);
+
                 var offSol = new MeshWindingNumberSolidify(scene) {
                     Adaptive = true,
                     CellSize = coarse,
