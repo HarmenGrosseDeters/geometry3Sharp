@@ -126,6 +126,20 @@ class FamilyTests(unittest.TestCase):
         self.assertTrue(all(o["operation_ms"] > 0.0 for o in (x for x in chain["ops"] if "operation_ms" in x)))      # the chain: 7 passes
         request["runs"][0]["operations"][-1]["op"] = "boolean-difference"                                            # not a plain union chain
         self.assertEqual(obb(request, "--nary")["status"], "unsupported")
+        request["runs"][0]["operations"][-1]["op"] = "boolean-union"
+        ops = request["runs"][0]["operations"]
+        def refused(mutate):
+            r = json.loads(json.dumps(request)); mutate(r["runs"][0]["operations"])
+            self.assertEqual(obb(r, "--nary")["status"], "unsupported")
+        unions = [i for i, o in enumerate(ops) if o["op"] == "boolean-union"]
+        loads = [i for i, o in enumerate(ops) if o["op"] == "load-mesh"]
+        refused(lambda o: o[unions[1]].update(args=[loads[0], loads[5]]))             # a tree: the first operand is a load, not the previous union
+        refused(lambda o: o[unions[2]].update(args=[unions[0], o[unions[2]]["args"][1]]))   # a link to an earlier union, not the previous one
+        refused(lambda o: o[unions[1]].update(args=[unions[0], loads[2]]) or o[unions[2]].update(args=[unions[1], loads[2]]))   # a load used twice, another unused
+        refused(lambda o: o[unions[1]].update(args=[unions[0], 99]))                  # an argument out of range
+        refused(lambda o: o[unions[1]].update(args=[unions[0], unions[1]]))           # an operand that is not an earlier operation
+        refused(lambda o: o[unions[1]].update(args=[unions[0]]))                      # one operand
+        refused(lambda o: o[loads[0]].pop("op"))                                      # malformed
 
     def test_ours_nary_is_only_a_method_of_the_union_chains(self):
         # (a chain with differences, and a pair case, have no n-ary form: the method is left out, not a failing row)

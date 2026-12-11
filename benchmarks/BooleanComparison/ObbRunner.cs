@@ -58,21 +58,31 @@ static class ObbRunner
     internal static bool IsUnionChain(JsonElement[] ops)
     {
         int loads = 0, current = -1;
+        var used = new HashSet<int>();
         for (int i = 0; i < ops.Length; ++i) {
-            string op = ops[i].GetProperty("op").GetString();
+            if (ops[i].TryGetProperty("op", out JsonElement opName) == false)
+                return false;
+            string op = opName.GetString();
             if (op == "load-mesh") {
                 ++loads;
             } else if (op == "boolean-union") {
-                int[] a = ops[i].GetProperty("args").EnumerateArray().Select(x => x.GetInt32()).ToArray();
-                if (a.Length != 2 || ops[a[1]].GetProperty("op").GetString() != "load-mesh")
+                if (ops[i].TryGetProperty("args", out JsonElement args) == false || args.ValueKind != JsonValueKind.Array)
                     return false;
-                if (current < 0 ? ops[a[0]].GetProperty("op").GetString() != "load-mesh" : a[0] != current)
+                int[] a = args.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out _)).Select(x => x.GetInt32()).ToArray();
+                if (a.Length != 2 || args.GetArrayLength() != 2 || a[0] < 0 || a[0] >= i || a[1] < 0 || a[1] >= i)
                     return false;
+                if (ops[a[1]].GetProperty("op").GetString() != "load-mesh" || used.Add(a[1]) == false)
+                    return false;
+                if (current < 0) {
+                    if (ops[a[0]].GetProperty("op").GetString() != "load-mesh" || used.Add(a[0]) == false)
+                        return false;
+                } else if (a[0] != current)
+                    return false;   // not a chain: the first operand is not the previous union
                 current = i;
             } else
                 return false;
         }
-        return current == ops.Length - 1 && loads >= 2;
+        return current == ops.Length - 1 && loads >= 2 && used.Count == loads;   // every load is an operand of the chain
     }
 
     static Dictionary<string, object> RunNary(JsonElement[] ops, string outDir, Stopwatch sw, Dictionary<string, object> r, List<Dictionary<string, object>> results)
