@@ -44,48 +44,74 @@ declared 55928 a size exception, so neither has to reach 20 s).
 - Benchmark: `BooleanComparison profile` on the knot stand-in (`knot --shift`) locally; 55928 and 1087141 on a runner, alternating
   A/B in one process.
 
-## 5. After B1: the measured bound and the B2 design (2026-12-11)
+## 5. After B1: the measured bound and the B2 design (2026-12-11, revised after the Opus cross-check of #2583)
 
 ### 5.1 Measurement (upper bound, runner, B1 on)
 
 Probe (timers in `trace_open_winding`, never merged) on Thingi10K 55928 union, `--safe-rounding`, GitHub runner, 4 cores, two runs within 2 %: wall
 196 s, `classification.open` 94.6 s (B1 alone: open 266.8 s to 128.4 s and wall 396 s to 257 s in the in-process A/B of the same session, hashes equal).
 CPU time of the in-block steps: `carried_crossings` in steps whose carry then succeeds 91.1 s (17.9M steps) plus 31.9 s in replays (7.4M), `carry_bound`
-of those 6.8 s; steps whose carry fails 59.7 s (2.9M), which B2 does not touch. So B2 can remove at most about 130 CPU-s: 17 % of wall at 4 busy
-cores, 27 % at the 2.4 average cores of G8's profile. With the 79 % of pieces for which `G * diam(t)` is below the margin (G8, M2) the realistic bound is
-13-21 % of wall (25-40 s of 196 s). Above the 10 % line set for B2, so it is built.
+of those 6.8 s; steps whose carry fails 59.7 s (2.9M), which B2 does not touch.
 
-### 5.2 Idea
+Replay policy (review item 5): a cross step out of a B2 triangle needs chi, which holds the pierce term N(p, q, R) and cannot come from the jumps. B2 writes thr
+only; pieces keep lazy chi and the replays stay. So the removable part is the non-replay steps and their `carry_bound`: 91.1 + 6.8 = about 98 CPU-s, not 130.
+That is 12 % of wall at 4 busy cores and 21 % at the 2.4 average cores of G8's profile; with the 79 % of pieces for which `G * diam(t)` is below the margin
+(G8, M2) the realistic bound is 10-16 % (20-31 s of 196 s). If the replays could be dropped too (neighbouring blocks take their own reference) the bound
+would be 13-21 %, at the price of more direct evaluations; not planned. The bound is at the line set for B2 (10 %), so the build has the measured stop rules of 5.6.
+
+### 5.2 Idea and scope
 
 Today a step between two pieces p, q of one input triangle t that is not a safe surface edge runs `carried_crossings`: the exact count of M's triangles that
 the segment c_p c_q crosses, then `carry_bound` for the margin. The count is the integer jump of w_M between the two pieces. Lever 1 already skips both across
 the safe edges (an edge on no constraint curve). B2 removes the geometry across the remaining edges where the jump is known combinatorially:
 
-- A non-safe edge e of t lies on the constraint curve of some partner triangles. Their meshes are known from the arrangement; the jump of w_M across e is the sum of
-  signs of the M-partners of e (0 where no partner belongs to M, +-1 by the side of U's normal against the crossing direction, summed over stacked partners).
-- The threshold of piece q is thr(ref) plus the signed jumps along a BFS tree of t's pieces from a reference piece r, valid while the margin of r covers
-  `G(box t) * diam(t)` (the same Biot-Savart bound as `carry_bound`, taken once per triangle, not once per step). No step runs `carried_crossings`.
+- Scope: steps inside one input triangle t only. Cross steps (T5) and L1 per-patch pieces are unchanged. An own-mesh t that touches M's boundary has infinite G
+  (box margin 1e-3) and is excluded automatically.
+- A non-safe edge e of t lies on the constraint curve of its partner triangles: the triangles U whose intersection with t contains e. The jump of w_M across e is the
+  sum of signs over the M-partners of e (0 where none belongs to M, +-1 by the side of U's normal against the crossing direction). Transversal stacks (two M triangles
+  meeting in a line inside t) are summed, which is correct; coplanar stacks (t lies in a stack, `stack[q] != null`) fall back (5.3).
+- Partners are recorded per edge when the constraint segment is created (the pair that produced it), not derived later from a plane test: a U whose plane contains e
+  but whose triangle stops short of e must not count.
+- The reference is the first piece of t that has thr and `rem > 0`, whether evaluated by `direct_reference` or carried in by T5; a triangle without such a piece
+  falls back entirely. The threshold of piece q is thr(ref) plus the signed jumps along a BFS tree of t's pieces from the reference, valid while
+  `rem(ref) > G(box t) * diam(t) * (1 + 1e-12)` (the Biot-Savart bound of `carry_bound`, taken once per triangle).
+- B2 builds its own adjacency within t: each interior edge of t's triangulation has exactly two pieces of t. The cluster's `adj` is not used: it keeps the first piece
+  per edge key, and on a constraint edge a piece of the partner triangle in the same cluster can come first, so two pieces of t then both link to the partner's piece.
 
 ### 5.3 Proof obligations (for the exact review)
 
-- Continuity: with G finite on the box of t, w_M is smooth on the box away from M's surface; inside t the only jumps are on M's intersection curves with t, which are
-  edges of t's pieces. Pieces of one input triangle are connected across their edges, so the BFS tree reaches all of them.
-- Jump rule: the sign of the jump over an M-partner U of an edge follows from the exact side tests the arrangement already has; a coplanar U, a contact at a vertex or
-  an edge of t, and stacks (several M triangles on one edge) fall back to the current step. The rule must be proven for the front limit (the displaced point).
-- Path independence: a non-tree edge must give the same jump; a mismatch is a bug, in verify mode a failure, in release the whole triangle falls back.
-- Margin: the certificate uses `rem(r) > G * diam(t) * (1 + 1e-12)`; diam is rounded up as in `midpoint_to_centroid_bound`; the 2e-6 slack of master stays.
+- Continuity: with G finite on the box of t, w_M is smooth on the box away from M's surface and jumps by +-1 across each transversal sheet; the Biot-Savart field is
+  curl-free on a loop that does not link the boundary, so the integer jump sum between two front points is path independent, and w(q) - w(r) = J + integral of B dl
+  along the straight segment, bounded by G * diam(t).
+- Front limit: the lemma is written for points displaced by eps * n_t, eps to 0, inside the padded box(t). Once contact (next item) is excluded, the interior of e lies
+  in the relative interior of U, so the displaced path near the midpoint of e crosses U and the jump is exactly the sign.
+- Contact fallback by U's corners: a partner U with any corner exactly on plane(t) (orient3d == 0) sends the whole triangle to the fallback. Reason: an M edge E in
+  plane(t) inside t with U, U' on opposite sides of t is crossed once by the front path (jump +-1), with both in front (ridge) or both behind the net jump is 0; the per-partner
+  sum would give +-2 or 0. Coplanar U, and a stack with `stack[q] != null`, also fall back. Contacts at a vertex or edge of t are covered by the same exact tests.
+- Path independence in code: a non-tree edge must give the same jump; a mismatch is a bug (a failure in verify mode); in release the triangle falls back.
+- Margin: `rem(ref) > G * diam(t) * (1 + 1e-12)`; diam rounded up as in `midpoint_to_centroid_bound` (Factor(14)); the 2e-6 slack of master stays.
 - Output: bit-identical to master wherever master's own evaluation is decided; where it is undecided (band up to 2e-6) the same accepted exception as levers 1 and 4,
   checked by verify mode with 0 mismatches above it.
 - Determinism: each input triangle is traced serially in a fixed order inside its cluster; no new parallel path, no floating-point reduction across threads.
 
-### 5.4 Open point before code
+### 5.4 Per-edge partner data: two options, cost both first
 
-The arrangement keeps `ConstraintEdges` as a set of keys, not which input triangles produced an edge. The jump rule needs, per constraint edge of t, the M-partners
-with their side; the first task of the build is to record that where the pieces of t are created (a per-edge list of partner ids), measure its memory on 55928
-(15.1M pieces), and keep it out of the path when no open mesh uses the Antipodal path. If that costs more than the time it saves, B2 stops there.
+(a) Record the partner ids per constraint edge where the pieces of t are created. (b) Without per-edge storage: per input triangle, the M-partners from the arrangement's
+pair list, matched to edges by an exact containment test when B2 runs. Step 1 of the build measures both on 55928 (15.1M pieces) before choosing; the choice and its
+numbers go into the PR.
 
 ### 5.5 Hand mutants planned (each needs a killing input)
 
-Jump sign flipped; M-partner test removed (all partners counted); stacked partners counted once; coplanar fallback removed; contact fallback removed; margin
-without the `G * diam(t)` term; diam factor 1; non-tree check removed; reference piece reused across triangles; verify mode compares thresholds only above 2e-6.
-Inputs: a tilted open box with a partner through each case (coplanar, edge contact, vertex contact, stack of two M layers), the knot stand-in, `Similarity.All()`.
+Jump sign flipped (input: a single transversal partner; a symmetric pair hides it); M-partner test removed (all partners counted); stacked partners counted once;
+coplanar fallback removed; contact tested only on t's corners (fixture: M edge in plane(t) inside t, three variants: pass-through, front ridge, back ridge);
+partner by plane only (U's plane passes through e, U stops short of it); cluster `adj` reused (a cluster where the partner's block precedes t's block);
+reference with `rem <= 0` accepted; G taken on the reference piece's box instead of box(t); margin without the `G * diam(t)` term; diam factor 1; 2e-6 slack dropped
+from the certificate; non-tree check removed; reference piece reused across triangles; verify mode compares thresholds only above 2e-6.
+Other inputs: a tilted open box with a partner through each case (edge contact, vertex contact, stack of two M layers), the knot stand-in, `Similarity.All()`.
+
+### 5.6 Stop rules (measured, 55928 on a runner, `--safe-rounding`, in-process A/B, two runs)
+
+- After build step 1 (partner data only, no use): stop if the peak working set grows by more than **X %** (X: the owner's number, placeholder, for example 10 %), or if
+  building the partner lists costs more than 10 % of the remaining bound (about 3 s CPU).
+- After step 2 (B2 in `trace_open_winding`): stop if the measured wall gain is below the line set for B2 (10 % of wall, same machine and A/B), or any hash differs
+  from master outside the accepted exception set.
