@@ -9,7 +9,7 @@
 #   python3 thingi_offset.py fetch <dir> <cases.jsonl>       the models of the cases -> <dir>/meshes (huggingface)
 #   python3 thingi_offset.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool MeshMiteredOffsetThingi.dll]
 #           one process per case; resumes (cases in out.jsonl are skipped); a case over the timeout gets the verdict "timeout"
-#   python3 thingi_offset.py summary <out.jsonl>...          failure rates by mode and fraction, failure classes, one row per failing case
+#   python3 thingi_offset.py summary <out.jsonl|job.log>...  (a job log: its "row| <json>" lines, so a shard that lost its runner still counts) failure rates by mode and fraction, failure classes, one row per failing case
 import argparse, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
 import thingi_pairs as tp
@@ -74,11 +74,22 @@ def mesh_path(d, k):
             return os.path.join(m, n)
     raise FileNotFoundError(k)
 
+ROW_PREFIX = "row| "
+
 def load_rows(paths):
+    """the rows of rows.jsonl files, and of job logs: a line with "row| <json>" (after any prefix such as a timestamp)"""
     rows = []
     for p in paths:
-        with open(p) as f:
-            rows += [json.loads(l) for l in f if l.strip()]
+        with open(p, errors="replace") as f:
+            for l in f:
+                i = l.find(ROW_PREFIX)
+                try:
+                    if i >= 0:
+                        rows.append(json.loads(l[i + len(ROW_PREFIX):]))
+                    elif l.startswith("{"):
+                        rows.append(json.loads(l))
+                except ValueError:
+                    pass        # (a line cut by a killed job)
     return rows
 
 def run(cases, d, out, timeout, tool):
@@ -91,7 +102,7 @@ def run(cases, d, out, timeout, tool):
             p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])], capture_output=True, text=True, timeout=timeout)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
-                got = [{"verdict": "process failed", "error": (p.stderr or "")[-300:]}]
+                got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or "")[-300:])}]
         except subprocess.TimeoutExpired:
             got = [{"verdict": "timeout", "timeout_s": timeout}]
         for r in got[:1]:
@@ -99,6 +110,7 @@ def run(cases, d, out, timeout, tool):
             with open(out, "a") as f:
                 f.write(json.dumps(r) + "\n")
             print(c["case"], r["verdict"], r.get("status", ""), f'{r["wall_s"]}s', flush=True)
+            print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)     # (the row in the job log: a runner that is shut down loses its files, not its log)
 
 def cls(r):
     """the failure class: the verdict and the status or the message with its numbers masked"""
