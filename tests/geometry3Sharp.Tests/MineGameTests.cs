@@ -286,6 +286,28 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BenchPlan_RefusesAnOutlineWhoseTopWouldFoldOver_RepeatedVerticesAndSpikes()
+        {
+            // a U shape with a slot 2 wide: the batter (0.5 per unit over 3 units) moves each slot wall 1.5 outwards, so the slot closes at the top
+            var u = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(24, 4), new Vector2d(24, 24), new Vector2d(15, 24), new Vector2d(15, 12), new Vector2d(13, 12), new Vector2d(13, 24), new Vector2d(4, 24) } };
+            Assert.False(u.Build());
+            Assert.Contains("run into each other", u.Error);
+            Assert.Empty(u.Floors);
+            u.Outline[3] = new Vector2d(18, 24); u.Outline[4] = new Vector2d(18, 12); u.Outline[5] = new Vector2d(10, 12); u.Outline[6] = new Vector2d(10, 24);      // the same U with a slot 8 wide is fine
+            Assert.True(u.Build(), u.Error);
+            Assert.True(MeshCheck.Of(u.Cutter(0), false).Closed);
+            var dup = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(20, 4), new Vector2d(20, 4), new Vector2d(20, 20), new Vector2d(4, 20) } };
+            Assert.False(dup.Build());                                                    // a repeated vertex
+            Assert.Contains("not a simple polygon", dup.Error);
+            Assert.Null(BenchPlan.Offset(dup.Outline, 1));                                // and the offset refuses it too
+            var spike = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(24, 4), new Vector2d(24, 20), new Vector2d(14.02, 20), new Vector2d(14, 30), new Vector2d(13.98, 20), new Vector2d(4, 20) } };
+            Assert.True(BenchPlan.IsSimple(spike.Outline));
+            Assert.Null(BenchPlan.Offset(spike.Outline, 1));                              // the miter at the tip is unbounded
+            Assert.False(spike.Build());
+            Assert.Contains("spike", spike.Error);
+        }
+
+        [Fact]
         public void BenchPlan_Cutters_AreClosedSolids_OfTheClosedFormVolume()
         {
             BenchPlan plan = LShape(3);

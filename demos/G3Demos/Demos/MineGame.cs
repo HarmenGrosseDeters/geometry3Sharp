@@ -540,6 +540,11 @@ namespace G3Demos.Demos
                 }
                 Floors.Add(poly);
             }
+            for (int k = 0; k < Benches; ++k) {               // the walls lean outwards: the top outline must still be a simple polygon (no slot or notch closes up, no spike)
+                List<Vector2d> top = Offset(Floors[k], Batter * (Top - FloorZ(k)));
+                if (top == null) { Error = $"bench {k + 1} has a corner too sharp for its batter (a spike)"; Floors.Clear(); return false; }
+                if (!IsSimple(top) || SignedArea(top) <= 0) { Error = $"the walls of bench {k + 1} run into each other at the top (a slot or notch narrower than twice the batter's reach)"; Floors.Clear(); return false; }
+            }
             return true;
         }
 
