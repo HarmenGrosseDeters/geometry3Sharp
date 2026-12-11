@@ -31,6 +31,9 @@ on:
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900)'
         default: '300'
+      ids:
+        description: 'Space separated Thingi10K model ids: exactly these models (count and max_tris are ignored); empty: the seeded sample. Every model also prints, for an Outward or Inward Success that the oracle rejects, a coordinate-free line per notch vertex (feature kind, dihedral angles, nearby triangles)'
+        default: ''
       only_shards:
         description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
         default: ''
@@ -63,6 +66,7 @@ jobs:
           MODES: ${{ inputs.modes }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           ONLY_SHARDS: ${{ inputs.only_shards }}
+          IDS: ${{ inputs.ids }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -75,6 +79,8 @@ jobs:
               sys.exit("fractions must be comma separated numbers in (0, 0.5]")
           if e["MODES"] not in ("Outward", "Inward", "Outward,Inward", "Inward,Outward"):
               sys.exit("modes must be Outward, Inward or Outward,Inward")
+          if not re.fullmatch(r"[0-9]+( [0-9]+){0,19}|", e["IDS"]):
+              sys.exit("ids must be at most 20 numbers separated by single spaces")
           shards = list(range(int(e["SHARDS"])))
           if e["ONLY_SHARDS"]:
               if not re.fullmatch(r"[0-9]{1,2}(,[0-9]{1,2})*", e["ONLY_SHARDS"]):
@@ -115,9 +121,10 @@ jobs:
           MAX_TRIS: ${{ inputs.max_tris }}
           FRACTIONS: ${{ inputs.fractions }}
           MODES: ${{ inputs.modes }}
+          IDS: ${{ inputs.ids }}
         run: |
           S=benchmarks/MeshMiteredOffsetThingi/thingi_offset.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
