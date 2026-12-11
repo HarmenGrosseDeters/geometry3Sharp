@@ -706,9 +706,9 @@ namespace gs
                     var e1 = inc[1];
                     if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) continue;
                     int orient = ExactPredicates.Orient3d(workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
-                    if (orient == 0) { mixedVert[e0.u] = true; mixedVert[e0.v] = true; }
-                    else if (orient < 0) { hasConvex[e0.u] = true; hasConvex[e0.v] = true; }
-                    else { hasReflex[e0.u] = true; hasReflex[e0.v] = true; }
+                    // (an exactly coplanar edge between two planes, a razor fold, marks nothing: it is neither convex nor reflex, and the patches it joins are shifted only through their other vertices)
+                    if (orient < 0) { hasConvex[e0.u] = true; hasConvex[e0.v] = true; }
+                    else if (orient > 0) { hasReflex[e0.u] = true; hasReflex[e0.v] = true; }
                 }
                 for (int v = 0; v < nv; ++v) if (hasConvex[v] && hasReflex[v]) mixedVert[v] = true;
             }
@@ -1891,6 +1891,9 @@ namespace gs
             public Vector3d[] AtA, AtB;
         }
 
+        /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
+        internal bool PerPlaneFacesEnabled = true;
+
         /// <summary>
         /// One shifted plane per offset plane (#2363, the per-plane face rule): the faces of a patch of nearly coplanar faces share one canonical normal, but their
         /// vertices n . v differ by the rounding of the input (up to about 1e-14 relative). Prism caps, wedge face points and corner planes that each used
@@ -1899,9 +1902,6 @@ namespace gs
         /// <c>p + (c - n . p) n</c>, one function of the point and the plane, so the primitives read the same bits. Patches that share a vertex and have bit-equal canonical normals lie in one
         /// plane (as <see cref="is_same_offset_plane"/> already treats them) and share one c.
         /// </summary>
-        /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
-        internal bool PerPlaneFacesEnabled = true;
-
         internal sealed class PatchPlanes
         {
             readonly int[] root;

@@ -220,6 +220,28 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        /// <summary> an open sheet: a noisy top plate (z about 1) folded down along x = 2 into a noisy wall (x about 2): one convex fold, no reflex edge, every vertex on the rim </summary>
+        static DMesh3 FoldedSheet()
+        {
+            var m = new DMesh3();
+            double[] nz = { 0, 1e-14, -2e-14, 3e-14, -1e-14, 2e-14 };
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 1 + nz[0])), a1 = m.AppendVertex(new Vector3d(1, 0, 1 + nz[1])), a2 = m.AppendVertex(new Vector3d(2, 0, 1));
+            int b0 = m.AppendVertex(new Vector3d(0, 1, 1 + nz[3])), b1 = m.AppendVertex(new Vector3d(1, 1, 1 + nz[4])), b2 = m.AppendVertex(new Vector3d(2, 1, 1));
+            int w0 = m.AppendVertex(new Vector3d(2 + 3e-14, 0, 0)), w1 = m.AppendVertex(new Vector3d(2 - 2e-14, 1, 0)), wm = m.AppendVertex(new Vector3d(2 + 1e-14, 0.5, 0.4));
+            m.AppendTriangle(a0, a1, b1); m.AppendTriangle(a0, b1, b0); m.AppendTriangle(a1, a2, b2); m.AppendTriangle(a1, b2, b1);
+            m.AppendTriangle(a2, w0, wm); m.AppendTriangle(a2, wm, b2); m.AppendTriangle(b2, wm, w1); m.AppendTriangle(w0, w1, wm);
+            return m;
+        }
+
+        [Fact]
+        public void OpenFoldedSheet_TheRuleReachesPatchesThatTouchOnlyRimVerticesOfAFold()
+        {
+            // the mixed vertices of this sheet are all boundary vertices (no reflex edge): the rule applies through the boundary-edge branch of the mixed-vertex check
+            var on = Run(FoldedSheet(), MeshMiteredOffset.OffsetModes.DoubleSided, 0.1, true);
+            var off = Run(FoldedSheet(), MeshMiteredOffset.OffsetModes.DoubleSided, 0.1, false);
+            Assert.NotEqual(Hash(off.Result), Hash(on.Result));
+        }
+
         static string Hash(DMesh3 m)
         {
             var sb = new System.Text.StringBuilder();

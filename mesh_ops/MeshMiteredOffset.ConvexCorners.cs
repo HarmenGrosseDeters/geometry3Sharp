@@ -131,6 +131,7 @@ namespace gs
             }
             if (normals.Count < 3)
                 return false;
+            // (the normals are already in lex order from the sort above, so this keeps the patches paired with them; it guards a future change of the dedup order)
             var normalOrder = new List<(Vector3d n, int patch)>(normals.Count);
             for (int i = 0; i < normals.Count; ++i) normalOrder.Add((normals[i], normalPatches[i]));
             normalOrder.Sort((a, b) => lex_compare_vec(a.n, b.n));
