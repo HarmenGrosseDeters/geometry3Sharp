@@ -36,14 +36,14 @@ namespace G3Demos.Demos
     /// </summary>
     public static class Stability
     {
-        struct Tri { public Vector3d A, B, C; public double Nz; }
+        internal struct Tri { public Vector3d A, B, C; public double Nz; }
 
         /// <summary>
         /// The drawn surface of the whole world: the visible triangles of every chunk, minus the seam triangles the exact test of <see cref="ChunkedWorld.VisibleTriangles(int)"/> misses:
         /// a Boolean leaves a vertex a few 1e-7 off the chunk plane, so a face of the interface between two solid chunks can fail the exact plane test and stay "visible".
         /// Such a triangle (all vertices within tolerance of the same inner grid plane, centroid inside a triangle of the neighbour's face in that plane) is dropped
         /// </summary>
-        static List<Tri> Surface(ChunkedWorld w)
+        internal static List<Tri> Surface(ChunkedWorld w)
         {
             var list = new List<Tri>();
             int[] n = { w.Nx, w.Ny, w.Nz };
@@ -104,7 +104,7 @@ namespace G3Demos.Demos
             return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
         }
 
-        static double Area(Vector3d a, Vector3d b, Vector3d c)
+        internal static double Area(Vector3d a, Vector3d b, Vector3d c)
         {
             Vector3d u = b - a, v = c - a;
             Vector3d n = new Vector3d(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
@@ -112,7 +112,7 @@ namespace G3Demos.Demos
         }
 
         /// <summary> z of the plane of the triangle at (x, y), with the barycentric inclusion test; NaN if (x, y) is outside or the triangle is vertical </summary>
-        static double ZAt(Tri t, double x, double y)
+        internal static double ZAt(Tri t, double x, double y)
         {
             double d = (t.B.y - t.C.y) * (t.A.x - t.C.x) + (t.C.x - t.B.x) * (t.A.y - t.C.y);
             if (d == 0) return double.NaN;

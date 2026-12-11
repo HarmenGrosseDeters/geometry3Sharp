@@ -29,6 +29,7 @@ namespace G3Demos.Demos
                     case "tbm": return TunnelBoreScript.Run(json);
                     case "geo": return GeologyScript.Run(json);
                     case "stab": return StabilityScript.Run(json);
+                    case "nav": return NavScript.Run(json);
                     case "mine": return MineScript.Run(json);
                     case "tunnel": return TunnelScript.Run(json);
                     case "boolean": r = BooleanDemo.Compute(JsonSerializer.Deserialize<BooleanParams>(json, options)); break;
