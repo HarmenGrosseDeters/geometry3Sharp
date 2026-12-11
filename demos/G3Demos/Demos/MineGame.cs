@@ -204,6 +204,26 @@ namespace G3Demos.Demos
             return w;
         }
 
+        /// <summary> A pit from a bench plan (see <see cref="BenchPlan"/>) in a 32 by 32 unit field: every bench cutter is applied to all layers; the balance starts from this state </summary>
+        public static MineWorld CreatePlannedPit(BenchPlan plan, out string error)
+        {
+            error = "";
+            if (!plan.Build()) { error = plan.Error; return null; }
+            var w = new MineWorld(32, 32, 2, 8, 4);
+            for (int k = 0; k < plan.Benches; ++k) {
+                DMesh3 c = plan.Cutter(k);
+                AxisAlignedBox3d bb = c.GetBounds();
+                if (bb.Min.x < 0.5 || bb.Min.y < 0.5 || bb.Max.x > 31.5 || bb.Max.y > 31.5) { error = $"bench {k + 1} leaves the 32 by 32 field"; return null; }
+                var o = new MineOutcome();
+                w.Apply(c, false, o, out _, out _);
+                if (!o.Ok) { error = o.Status; return null; }
+            }
+            foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
+            Vector2d c0 = plan.Floors[0][0];
+            w.LastPivot = new Vector3d(c0.x + 1, c0.y + 1, 0); w.LastHeading = 0; w.LastZ = plan.FloorTop;
+            return w;
+        }
+
         /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
         public (bool ok, string status, double looseVolume) Dump(Vector3d at, double baseRadius, double topRadius, double height)
         {
@@ -422,6 +442,147 @@ namespace G3Demos.Demos
         }
 
         public string Hash() => Shapes.Hash(Layers.SelectMany(l => l.World.Chunks).Concat(Spoil == null ? new DMesh3[0] : new[] { Spoil }).ToArray());
+    }
+
+    /// <summary>
+    /// Bench planning: from the plan outline of the top floor (a simple polygon, convex or not) to a staircase of benches. Bench k has its floor at
+    /// <c>FloorTop - k * BenchHeight</c>, its outline is the previous floor outline moved inwards by <c>Berm + Batter * BenchHeight</c> (a berm of
+    /// <c>Berm</c> stays between the batter's foot and the next wall), and its walls rise to <c>Top</c> leaning outwards by <c>Batter</c> per unit of height:
+    /// the top outline is the mitered offset of the floor outline by <c>Batter * (Top - floor)</c>, so every wall is a plane with the same slope. The cutters
+    /// are closed solids for the exact Boolean; no trigonometry is used (the miter uses square roots only), so 2^k scales of the outline give the same bits.
+    /// </summary>
+    public sealed class BenchPlan
+    {
+        public List<Vector2d> Outline = new List<Vector2d>();      // floor of the top bench
+        public int Benches = 4;
+        public double FloorTop = 8, BenchHeight = 2, Top = 11, Batter = 0.5, Berm = 2;
+        public List<List<Vector2d>> Floors = new List<List<Vector2d>>();     // the floor outline of every bench (after Build)
+        public string Error = "";
+
+        public static double SignedArea(IList<Vector2d> p)
+        {
+            double a = 0;
+            for (int i = 0; i < p.Count; ++i) { Vector2d u = p[i], v = p[(i + 1) % p.Count]; a += u.x * v.y - v.x * u.y; }
+            return a / 2;
+        }
+
+        /// <summary> no two edges cross or touch, except neighbours at their shared vertex (a plain O(n^2) check, floating point is enough for validating a plan) </summary>
+        public static bool IsSimple(IList<Vector2d> p)
+        {
+            int n = p.Count;
+            if (n < 3) return false;
+            double Cross(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            for (int i = 0; i < n; ++i) {
+                Vector2d a = p[i], b = p[(i + 1) % n];
+                if (a.x == b.x && a.y == b.y) return false;
+                for (int j = i + 1; j < n; ++j) {
+                    if (j == i + 1 || (i == 0 && j == n - 1)) continue;
+                    Vector2d c = p[j], d = p[(j + 1) % n];
+                    double d1 = Cross(a, b, c), d2 = Cross(a, b, d), d3 = Cross(c, d, a), d4 = Cross(c, d, b);
+                    if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return false;      // proper crossing
+                    bool OnSeg(Vector2d u, Vector2d v, Vector2d w) => Cross(u, v, w) == 0 && Math.Min(u.x, v.x) <= w.x && w.x <= Math.Max(u.x, v.x) && Math.Min(u.y, v.y) <= w.y && w.y <= Math.Max(u.y, v.y);
+                    if (OnSeg(a, b, c) || OnSeg(a, b, d) || OnSeg(c, d, a) || OnSeg(c, d, b)) return false;                                // touching
+                }
+            }
+            return true;
+        }
+
+        /// <summary> the mitered offset of a counter-clockwise polygon: every edge moves outwards by <paramref name="d"/> (inwards when negative); null for a spike (a miter at a turn near 180 degrees) </summary>
+        public static List<Vector2d> Offset(IList<Vector2d> p, double d)
+        {
+            int n = p.Count;
+            var nrm = new Vector2d[n];
+            for (int i = 0; i < n; ++i) {
+                Vector2d e = p[(i + 1) % n] - p[i];
+                double len = Math.Sqrt(e.x * e.x + e.y * e.y);
+                if (len == 0) return null;
+                nrm[i] = new Vector2d(e.y / len, -e.x / len);
+            }
+            var r = new List<Vector2d>(n);
+            for (int i = 0; i < n; ++i) {
+                Vector2d n0 = nrm[(i + n - 1) % n], n1 = nrm[i];
+                double k = 1 + n0.x * n1.x + n0.y * n1.y;
+                if (k < 1e-3) return null;
+                r.Add(new Vector2d(p[i].x + d * (n0.x + n1.x) / k, p[i].y + d * (n0.y + n1.y) / k));
+            }
+            return r;
+        }
+
+        /// <summary> the area of the mitered offset by <paramref name="d"/>, in closed form: A + L d + d^2 * sum tan(turn / 2) over the corners (a test oracle) </summary>
+        public static double OffsetArea(IList<Vector2d> p, double d)
+        {
+            int n = p.Count;
+            double a = SignedArea(p), len = 0, corner = 0;
+            for (int i = 0; i < n; ++i) {
+                Vector2d e0 = p[i] - p[(i + n - 1) % n], e1 = p[(i + 1) % n] - p[i];
+                len += Math.Sqrt(e1.x * e1.x + e1.y * e1.y);
+                double turn = Math.Atan2(e0.x * e1.y - e0.y * e1.x, e0.x * e1.x + e0.y * e1.y);
+                corner += Math.Tan(turn / 2);
+            }
+            return a + len * d + d * d * corner;
+        }
+
+        /// <summary> the floor outlines of all benches; false (with <see cref="Error"/>) when the outline is not a simple polygon or a bench no longer fits </summary>
+        public bool Build()
+        {
+            Floors.Clear();
+            Error = "";
+            var poly = new List<Vector2d>(Outline);
+            if (poly.Count < 3 || !IsSimple(poly)) { Error = "the outline is not a simple polygon"; return false; }
+            if (SignedArea(poly) < 0) poly.Reverse();
+            for (int k = 0; k < Benches; ++k) {
+                if (k > 0) {
+                    poly = Offset(poly, -(Berm + Batter * BenchHeight));
+                    if (poly == null || !IsSimple(poly) || SignedArea(poly) < 1) { Error = $"bench {k + 1} does not fit inside bench {k}"; Floors.Clear(); return false; }
+                }
+                Floors.Add(poly);
+            }
+            return true;
+        }
+
+        /// <summary> outlines for the demo page: "rectangle", "l-shape" (a reflex corner) and "pentagon" (acute, obtuse and reflex corners) </summary>
+        public static List<Vector2d> Preset(string name)
+        {
+            switch (name) {
+                case "l-shape": return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(30, 4), new Vector2d(30, 20), new Vector2d(20, 20), new Vector2d(20, 30), new Vector2d(4, 30) };
+                case "pentagon": return new List<Vector2d> { new Vector2d(6, 6), new Vector2d(26, 8), new Vector2d(18, 16), new Vector2d(26, 26), new Vector2d(8, 24) };
+                default: return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(28, 4), new Vector2d(28, 28), new Vector2d(4, 28) };
+            }
+        }
+
+        public double FloorZ(int k) => FloorTop - k * BenchHeight;
+
+        /// <summary> the cutter of bench k: a closed solid from its floor up to <see cref="Top"/>, walls leaning outwards at the batter </summary>
+        public DMesh3 Cutter(int k)
+        {
+            List<Vector2d> bottom = Floors[k], top = Offset(bottom, Batter * (Top - FloorZ(k)));
+            if (top == null) throw new InvalidOperationException("the batter turns the outline inside out");
+            int n = bottom.Count;
+            var m = new DMesh3();
+            for (int i = 0; i < n; ++i) {
+                m.AppendVertex(new Vector3d(bottom[i].x, bottom[i].y, FloorZ(k)));
+                m.AppendVertex(new Vector3d(top[i].x, top[i].y, Top));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(2 * i, 2 * j, 2 * j + 1);
+                m.AppendTriangle(2 * i, 2 * j + 1, 2 * i + 1);
+            }
+            foreach (Index3i t in ComplexShapes.EarClip(bottom)) m.AppendTriangle(2 * t.a, 2 * t.c, 2 * t.b);
+            foreach (Index3i t in ComplexShapes.EarClip(top)) m.AppendTriangle(2 * t.a + 1, 2 * t.b + 1, 2 * t.c + 1);
+            if (Shapes.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        /// <summary> volume of the cutter of bench k in closed form: the integral of the offset area over the height </summary>
+        public double CutterVolume(int k)
+        {
+            double h = Top - FloorZ(k), b = Batter, A = SignedArea(Floors[k]);
+            double a1 = OffsetArea(Floors[k], 1) - A;                 // L + corner terms, from A(d) = A + L d + C d^2 at d = 1 and d = -1
+            double a2 = OffsetArea(Floors[k], -1) - A;
+            double L = (a1 - a2) / 2, C = (a1 + a2) / 2;
+            return A * h + L * b * h * h / 2 + C * b * b * h * h * h / 3;
+        }
     }
 
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
