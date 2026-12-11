@@ -106,6 +106,16 @@ console.log('section rows: ' + JSON.stringify(rows));
 if (!(total > 0) || Math.abs(bands.reduce((a, b) => a + b, 0) - total) > 6) problems.push(`strata areas ${bands} do not add up to ${total}`);
 await page.waitForTimeout(800);
 if (shot) await page.screenshot({ path: shot });
+// the Hambach-inspired scenario: its own scale (1 unit = 20 m), five benches, nothing failed
+await page.click('#mine-hambach');
+try { await page.waitForFunction(() => /Hambach-inspired pit: 5 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 180000 }); }
+catch { problems.push('the Hambach scenario was not loaded: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (!/1 unit = 20 m/.test(await page.textContent('#dig-status'))) problems.push('the status does not show the 20 m scale');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the Hambach scenario');
+await page.waitForTimeout(800);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-hambach.png') });
+
 await browser.close();
 server.close();
 if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }
