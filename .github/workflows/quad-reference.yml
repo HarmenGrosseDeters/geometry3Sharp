@@ -80,28 +80,34 @@ jobs:
           dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
           grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: cmake below 4 (the bundled glfw of the pinned Instant Meshes commit sets cmake policies that cmake 4 removed)
+        if: ${{ contains(inputs.tools, 'instant') || contains(inputs.tools, 'quadriflow') }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cm"
+          "$RUNNER_TEMP/cm/bin/pip" install -q 'cmake<4'
+          echo "$RUNNER_TEMP/cm/bin" >> "$GITHUB_PATH"
       - name: Build Instant Meshes (BSD-3, black box)
         if: ${{ contains(inputs.tools, 'instant') }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake xorg-dev libgl1-mesa-dev
+          sudo apt-get install -y -q xorg-dev libgl1-mesa-dev
           git clone -q https://github.com/wjakob/instant-meshes "$RUNNER_TEMP/im"
           git -C "$RUNNER_TEMP/im" checkout -q 7b3160864a2e1025af498c84cfed91cbfb613698   # pinned
           git -C "$RUNNER_TEMP/im" submodule update -q --init --recursive
           git -C "$RUNNER_TEMP/im" rev-parse HEAD | sed 's/^/instant-meshes /' >> lib_sha.txt
-          cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release
+          cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5   # cmake 4 rejects the old minimum versions of the pinned projects
           cmake --build "$RUNNER_TEMP/im/build" -j "$(nproc)"
           echo "INSTANT_MESHES=$RUNNER_TEMP/im/build/Instant Meshes" >> "$GITHUB_ENV"
       - name: Build QuadriFlow (MIT, black box)
         if: ${{ contains(inputs.tools, 'quadriflow') }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake libeigen3-dev libboost-dev libomp-dev
+          sudo apt-get install -y -q libeigen3-dev libboost-dev libomp-dev
           git clone -q https://github.com/hjwdzh/QuadriFlow "$RUNNER_TEMP/qf"
           git -C "$RUNNER_TEMP/qf" checkout -q 810b7a0967c35b0dc85b4464e3835e26a756c967   # pinned
           git -C "$RUNNER_TEMP/qf" submodule update -q --init --recursive
           git -C "$RUNNER_TEMP/qf" rev-parse HEAD | sed 's/^/quadriflow /' >> lib_sha.txt
-          cmake -S "$RUNNER_TEMP/qf" -B "$RUNNER_TEMP/qf/build" -DCMAKE_BUILD_TYPE=Release
+          cmake -S "$RUNNER_TEMP/qf" -B "$RUNNER_TEMP/qf/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5   # cmake 4 rejects the old minimum versions of the pinned projects
           cmake --build "$RUNNER_TEMP/qf/build" -j "$(nproc)"
           echo "QUADRIFLOW=$RUNNER_TEMP/qf/build/quadriflow" >> "$GITHUB_ENV"
       - name: Select and fetch the shard's meshes
