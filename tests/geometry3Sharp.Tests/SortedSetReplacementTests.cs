@@ -337,18 +337,18 @@ namespace geometry3Sharp.Tests
         public void GeodesicPath_EpochOverflow_RestartsTheStamps()
         {
             DMesh3 torus = PortableTorus(2, 0.7, 24, 12);
-            int[][] queries = { new[] { 0, 150 }, new[] { 100, 3 }, new[] { 20, 270 } };
+            int[][] queries = { new[] { 0, 150 }, new[] { 100, 3 }, new[] { 150, 13 } };
             ulong[] expected = new ulong[queries.Length];
             for (int q = 0; q < queries.Length; ++q) {
-                var fresh = new MeshGeodesicPath(torus);
+                var fresh = new MeshGeodesicPath(torus) { MaxIterations = 1 };
                 fresh.ComputeThrough(queries[q], false);
                 expected[q] = PathHash(fresh);
             }
-            var gp = new MeshGeodesicPath(torus);
+            var gp = new MeshGeodesicPath(torus) { MaxIterations = 1 };   // one shortening step: the Dijkstra path is not masked by the flip-out
             gp.ComputeThrough(queries[0], false);                    // leaves stamps behind
-            gp.ScratchEpoch = int.MaxValue - 2;                      // the legs after it run through the wrap
+            gp.ScratchEpoch = int.MaxValue - 1;                      // the very next leg wraps, with the stamps of the first leg (epoch 1) still in place
             for (int k = 0; k < 9; ++k) {
-                int q = k % queries.Length;
+                int q = (k + 2) % queries.Length;     // the wrap leg is the one that ends next to the first source: stale distances there are short
                 gp.ComputeThrough(queries[q], false);
                 Assert.Equal(expected[q], PathHash(gp));
             }
