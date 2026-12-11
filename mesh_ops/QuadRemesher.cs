@@ -642,7 +642,7 @@ namespace gs
         /// <summary>
         /// The last run of a closed input whose result does not close (#2535: on 850 closed Thingi10K models the default run closes 14 %, the run on an
         /// isotropic copy 57 %): the extraction links lattice points of the input's vertices, which the long thin triangles of a CAD tessellation or a
-        /// Boolean result break. Runs the stages on RemeshedCopy of the input and takes the run if it succeeds, closes as polygons and as triangles
+        /// Boolean result break. Runs the whole of ComputeCore on RemeshedCopy of the input (its own refined copy and hole fallback included, no further remeshed copy) and takes the run if it succeeds, closes as polygons and as triangles
         /// (judged by openOf), has the Euler characteristic of the input (a remesh that collapses a thin handle changes it: 22 of 486 successes on the
         /// corpus) and covers at least MinOpenCoverage of the input's area (measured on the input, not on the copy); then Positions and the pure-quad repair refer to that copy, the stage times are those of all runs, and RemeshedRun is true.
         /// Returns whether the run was taken; if not, nothing of this instance changes.
@@ -655,13 +655,14 @@ namespace gs
             if (copy == null) return false;
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
-            second.ResetResults();
-            second.ComputeStages();
+            second.RemeshRetry = false;
+            second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
-            double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds; int splits = RefinementSplits;
+            double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds; int splits = RefinementSplits; bool retry = RemeshRetry;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
+            RemeshRetry = retry;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + remeshSeconds;
             RemeshedRun = true;
