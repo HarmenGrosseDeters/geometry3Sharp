@@ -152,7 +152,7 @@ export function setBody(id, kind, mesh) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
     g.setIndex(mesh.indices);
     g.computeVertexNormals();
-    const mat = new THREE.MeshStandardMaterial({ color: kind === 0 ? 0xd9a520 : 0x2f7de1, flatShading: true, roughness: kind === 0 ? 0.35 : 0.1, metalness: kind === 0 ? 0.7 : 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mat = new THREE.MeshStandardMaterial({ color: kind === 0 ? 0xd9a520 : kind === 2 ? 0xe5251b : 0x2f7de1, flatShading: true, roughness: kind === 0 ? 0.35 : 0.1, metalness: kind === 0 ? 0.7 : 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const m = new THREE.Mesh(g, mat);
     m.userData.kind = kind;
     applyXray(m);
@@ -160,6 +160,7 @@ export function setBody(id, kind, mesh) {
     bodies.set(id, m);
 }
 function applyXray(m) {
+    if (m.userData.kind === 2) return;                       // the flagged roofs are drawn on the ceiling, like the ore at a wall
     m.material.transparent = xrayOn;
     m.material.opacity = xrayOn ? 0.55 : 1;
     m.material.depthTest = !xrayOn;
