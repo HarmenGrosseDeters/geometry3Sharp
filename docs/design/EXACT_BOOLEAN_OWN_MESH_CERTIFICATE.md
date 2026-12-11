@@ -115,3 +115,20 @@ Other inputs: a tilted open box with a partner through each case (edge contact, 
   building the partner lists costs more than 10 % of the remaining bound (about 3 s CPU).
 - After step 2 (B2 in `trace_open_winding`): stop if the measured wall gain is below the line set for B2 (10 % of wall, same machine and A/B), or any hash differs
   from master outside the accepted exception set.
+
+### 5.7 Build step 1 measured (2026-12-11): B2 stops at the memory rule
+
+Step 1 recorded, per input triangle with constraint edges, the same-mesh partner triangles of every constraint edge (probe branch, not merged; `RecordEdgePartners`,
+default off). Two variants, Thingi10K union, `--safe-rounding`, GitHub runner, separate processes (peak working set cannot be read from an in-process A/B), output hashes equal.
+
+| Variant | Case | Peak working set master (median, range) | with partner data | Triangulation phase | Pairs |
+|---|---|---|---|---|---|
+| Dictionary per triangle, all partners | 55928 (2 runs) | 4.8-6.0 GB | 6.9 GB (+14 % to +27 %) | +4.4 s wall | |
+| | 1087141 (2 runs) | 6.4 GB | 7.2-7.3 GB (+12-13 %) | +0.04 s | |
+| Flat sorted arrays, same-mesh partners (12 B per pair) | 55928 (5 runs per side, alternating) | 5051 MB (4938-5083) | 6223 MB (5883-6309): **+23 %** | 49.96 s to 50.12 s (+0.16 s) | 7.71M (92 MB, 1.8 % of the peak) |
+| | 1087141 (5 runs per side) | 6374 MB (6285-6422) | 6454 MB (6418-6490): +1.3 % | 0.154 s to 0.161 s | 4564 |
+
+Result against the stop rules of 5.6: the build time is far below the 3 s CPU limit, but on 55928 the peak working set grows by +23 % against the 10 % cap, although
+the partner data itself is 1.8 % of the peak. The growth is therefore not the data but what building and holding it does to the GC heap (per-triangle temporary lists, many
+small long-lived arrays promoted to gen2); a further variant (one global array filled in a counting pass) was not built. Decision: B2 stops here (owner's rule of 2026-12-11).
+The upper bound of 10-16 % of wall (5.1) stays the value of the idea if per-edge partner data ever becomes available for free in the arrangement.
