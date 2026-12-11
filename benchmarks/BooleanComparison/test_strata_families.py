@@ -98,6 +98,40 @@ class FamilyTests(unittest.TestCase):
         self.assertEqual(sum(o["op"] == "boolean-union" for o in ops), 7)
         self.assertEqual(len(ops), 15)
 
+    def test_ours_nary_runs_the_union_chain_as_one_pass_with_the_same_volume(self):
+        rows = self.run_case("nary_k8", ["ours", "ours_nary"])
+        self.assertEqual(sorted(rows), ["ours", "ours_nary"])
+        self.assertEqual(rows["ours_nary"]["final_status"], "ok")
+        self.assertEqual((rows["ours_nary"]["final_passes"], rows["ours"]["final_passes"]), (1, 7))
+        self.assertLess(rows["ours_nary"]["expected_error"], 1e-9)
+        self.assertTrue(rows["ours_nary"]["final_manifold_closed"] and rows["ours_nary"]["final_selfint"] == 0 and rows["ours_nary"]["final_unpaired_edges"] == 0)
+
+    def test_obb_nary_puts_the_one_pass_time_on_the_last_operation_and_refuses_other_requests(self):
+        d = self.cases["nary_k8"]["sequence"]
+        request = json.load(open(os.path.join(d, "request.json")))
+        for o in request["runs"][0]["operations"]:
+            if o["op"] == "load-mesh":
+                o["path"] = os.path.join(d, o["path"])
+        def obb(req, *flags):
+            rq, rs = os.path.join(self.root, "rq.json"), os.path.join(self.root, "rs.json")
+            json.dump(req, open(rq, "w"))
+            subprocess.run(["dotnet", DLL, "obb", "--request", rq, "--result", rs, *flags], capture_output=True)
+            return json.load(open(rs))["runs"][0]
+        chain = obb(request)
+        one = obb(request, "--nary")
+        self.assertEqual((chain["status"], one["status"]), ("success", "success"))
+        unions = [o for o in one["ops"] if "operation_ms" in o]
+        self.assertEqual(len(unions), 7)
+        self.assertTrue(all(o["operation_ms"] == 0.0 for o in unions[:-1]) and unions[-1]["operation_ms"] > 0.0)   # one pass
+        self.assertTrue(all(o["operation_ms"] > 0.0 for o in (x for x in chain["ops"] if "operation_ms" in x)))      # the chain: 7 passes
+        request["runs"][0]["operations"][-1]["op"] = "boolean-difference"                                            # not a plain union chain
+        self.assertEqual(obb(request, "--nary")["status"], "unsupported")
+
+    def test_ours_nary_is_only_a_method_of_the_union_chains(self):
+        # (a chain with differences, and a pair case, have no n-ary form: the method is left out, not a failing row)
+        self.assertEqual(sorted(self.run_case("chain_d5", ["ours", "ours_nary"])), ["ours"])
+        self.assertEqual(sorted(self.run_case("hub_v512_box", ["ours", "ours_nary"])), ["ours"])
+
     def test_a_sequence_case_runs_with_the_default_method_list_of_the_workflow(self):
         # (ours_closed has no sequence form; before, the whole case died on a ValueError and no row of a chain reached the report)
         rows = self.run_case("chain_d5", ["ours", "ours_closed"])
