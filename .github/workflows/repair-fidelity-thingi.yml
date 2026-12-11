@@ -47,7 +47,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: repair-fidelity-thingi
+  group: repair-fidelity-thingi-${{ inputs.ids == '' && 'all' || 'ids' }}   # (a run of chosen models does not wait for a full run)
   cancel-in-progress: false
 
 jobs:
