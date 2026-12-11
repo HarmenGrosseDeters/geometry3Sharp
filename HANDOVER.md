@@ -471,3 +471,8 @@ Lesson: after a stacked PR's base is merged, GitHub retargets the PR but can rep
 ## 2026-12-11 02:05 UTC (night sweep)
 Merged (merged=true verified, full-ci green on the reviewed head, merge-tree clean): #2559 (eeb2659, lignite mine; Harmen approved the csproj gate lines and the pages.yml step), #2561 (5c8fe93, mine section view), #2562 (3af0b83, spreader + mass balance; delta since review: assert, try/finally, doc wording).
 Open: #2560 held for Harmen's csproj/ci_scope OK (final delta review PASS at 1d0f5f0); #2538 held (exact review CHANGES); #2537 waits for the corpus comment (recheck 02:36Z); #2532, #2546 reviewed, full-ci still pending; #2548 no review OK noted.
+
+## 2026-12-11 03:50 UTC (night sweep)
+Merged (merged=true verified, full-ci green on the reviewed head, merge-tree clean): #2532 (c9c4920), #2546 (5e90b28, default off), #2548 (f9ccc2d, n-ary family; reviewed 790134b plus master merge), #2563 (dd05a78, docs freshness; facts checked against merges and issue states).
+Lesson: #2532 had no full-ci label and #2546's label raced its CI run (status text "label full-ci not set", matrix skipped), so both sat pending for hours. Check the status description when full-ci stays pending; set or re-toggle the label (done for both).
+Open: #2537 waits for the corpus comment (not posted at 03:49Z), #2538 held (exact review CHANGES), #2560 held for Harmen's csproj/ci_scope OK.
