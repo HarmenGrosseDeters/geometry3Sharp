@@ -32,6 +32,17 @@
             <label>Position: @sectionPos.ToString("F1") (of @((sectionAxis == 0 ? world.SizeX : world.SizeY).ToString("F0")))
                 <input id="mine-section-pos" type="range" min="1" max="@((sectionAxis == 0 ? world.SizeX : world.SizeY) - 1)" step="0.5" @bind="sectionPos" @bind:event="onchange" @bind:after="SectionChanged" /></label>
         }
+        <h3>Bench plan</h3>
+        <label>Outline
+            <select id="mine-plan-outline" @bind="planOutline">
+                <option value="rectangle">rectangle</option>
+                <option value="l-shape">L shape (reflex corner)</option>
+                <option value="pentagon">pentagon (oblique corners)</option>
+            </select></label>
+        <label>Benches: @planBenches
+            <input id="mine-plan-benches" type="range" min="1" max="4" step="1" @bind="planBenches" @bind:event="onchange" /></label>
+        <button id="mine-plan" disabled="@(!ready || busy)" @onclick="PlanPit">Plan and cut the pit</button>
+        <p class="muted">Each bench floor is the previous outline moved inwards by a berm of 2 plus the batter's foot; its walls are one plane per edge at the same slope (mitered offset), cut as an exact solid into every layer.</p>
         <h3>Spreader</h3>
         <button id="mine-spreader" disabled="@(!ready || busy || sectionOn)" @onclick="RunSpreader">Spreader: dump the haul</button>
         <p class="muted">The conveyor carries the haul to the dump field; the spreader puts one heap after the other (exact union into the spoil) until the haul is used up. Heaps used: @world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows).</p>
@@ -97,6 +108,8 @@
     DotNetObjectReference<MineGame> self;
 
     bool busy;
+    string planOutline = "l-shape";
+    int planBenches = 3;
     double Ratio => world.CoalRemoved > 0 ? world.OverburdenRemoved / world.CoalRemoved : 0;
     static string Pct(double a, double b) => (b > 0 ? Math.Min(100, 100 * a / b) : 0).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
     static string M3(double u3) => (u3 * MineWorld.M3PerUnit3).ToString("N0");
@@ -197,6 +210,20 @@
         await mod.InvokeVoidAsync("setCamera", MineWorld.DumpX0 - 18.0, 16.0, 24.0, 0.0, -0.55);
         message = $"spreader: {placed} heaps placed, stopped: {stopped}";
         StateHasChanged();
+    }
+
+    async Task PlanPit()
+    {
+        var plan = new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline) };
+        MineWorld w = MineWorld.CreatePlannedPit(plan, out string err);
+        if (w == null) { message = "plan refused: " + err; return; }
+        sectionOn = false; sec = null;
+        await mod.InvokeVoidAsync("setLabels", new object[0]);
+        await mod.InvokeVoidAsync("showConveyor", new double[0]);
+        world = w; lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        await SendAll();
+        await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
+        message = $"planned pit: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * MineWorld.UnitMetres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * 100):N0} m2";
     }
 
     async Task Reset()
