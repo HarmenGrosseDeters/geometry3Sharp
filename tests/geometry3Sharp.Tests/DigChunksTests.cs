@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         {
             var w = new ChunkedWorld(8, 8, 8, 4);          // index = (k * 2 + j) * 2 + i
             Assert.Equal(new[] { 0, 2 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 3, 1), new Vector3d(2, 4, 2))));      // touches the plane y = 4
-            Assert.Equal(new[] { 2 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 4, 1), new Vector3d(2, 5, 2))).Where(i => i == 2).ToArray());
+            Assert.Equal(new[] { 0, 2 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 4, 1), new Vector3d(2, 5, 2))));      // flush from the other side: the chunk below is imprinted too
             Assert.Equal(new[] { 0, 4 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 3), new Vector3d(2, 2, 4))));      // touches the plane z = 4
             Assert.Equal(new[] { 0, 4 }, w.Overlapping(new AxisAlignedBox3d(new Vector3d(1, 1, 4), new Vector3d(2, 2, 5))));      // flush from above
         }

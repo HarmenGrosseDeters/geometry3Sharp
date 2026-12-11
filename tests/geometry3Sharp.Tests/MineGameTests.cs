@@ -45,6 +45,18 @@ namespace geometry3Sharp.Tests
         public void HeadingIndex_PicksTheNearestSixtyFourthTurn(double x, double y, double z, int expected)
             => Assert.Equal(expected, MineWorld.HeadingIndex(new Vector3d(x, y, z)));
 
+        static HashSet<(int, int)> ExpectedTouched(MineWorld w, DMesh3 cutter)
+        {
+            var set = new HashSet<(int, int)>();
+            for (int li = 0; li < w.Layers.Count; ++li) {
+                DMesh3 local = new DMesh3(cutter);
+                double z0 = w.Layers[li].Z0;
+                Shapes.Transform(local, v => new Vector3d(v.x, v.y, v.z - z0));
+                foreach (int idx in w.Layers[li].World.Overlapping(local.GetBounds())) set.Add((li, idx));
+            }
+            return set;
+        }
+
         [Fact]
         public void CutAcrossBothLayers_RemovesExactlyTheCutterVolume_SplitByLayer()
         {
@@ -57,6 +69,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(vol / 2, o.Removed["coal"], 9);
             Assert.Equal(vol / 2, o.Removed["overburden"], 9);
             Assert.True(o.VerifyResidual >= 0 && o.VerifyResidual < 1e-9, $"residual {o.VerifyResidual}");
+            Assert.True(o.VerifyResidual > 0, "the residual is the maximum over the chunks (floating point sums: small but not zero here)");
+            Assert.Equal(vol, o.VerifiedVolume, 9);                        // the Intersection volumes were computed, and add up to the cutter
+            Assert.True(o.VerifyMs >= 0);
+            var expectedTouched = ExpectedTouched(new MineWorld(), MineWorld.MakeCutter(new Vector3d(12, 12, 2.5), 0, p, 3.0));
+            Assert.True(expectedTouched.Select(t => t.Item1).Distinct().Count() == 2);
+            Assert.Equal(expectedTouched.Count, o.Touched.Count);
+            Assert.True(expectedTouched.SetEquals(o.Touched));
             Assert.Equal(w.Layers[0].InitialVolume - vol / 2, w.VolumeNow(w.Layers[0]), 9);
             Assert.Equal(w.Layers[1].InitialVolume - vol / 2, w.VolumeNow(w.Layers[1]), 9);
             Assert.Equal(vol / 2, w.Pending, 9);
@@ -73,7 +92,38 @@ namespace geometry3Sharp.Tests
             Assert.True(o.Removed["overburden"] > 1);
             Assert.Equal(coal, w.VolumeNow(w.Layers[1]));
             Assert.Equal(-1.0, o.VerifyResidual);
+            Assert.Equal(0.0, o.VerifiedVolume);
+            Assert.NotEmpty(o.Touched);
             Assert.All(o.Touched, t => Assert.Equal(0, t.layer));
+        }
+
+        [Fact]
+        public void Cut_ReportsAnUnsoundChunk_WhenTheCheckFails()
+        {
+            var w = new MineWorld { SoundCheck = m => false };
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.True(o.Ok);
+            Assert.False(o.Sound);
+            Assert.Equal("chunk not closed or not manifold", o.Status);
+        }
+
+        [Fact]
+        public void Cut_IntoABrokenChunk_IsCountedAsFailed_AndTheChunkStaysTheSame()
+        {
+            var w = new MineWorld();
+            // the cutter at (12, 12, 9.5) reaches the overburden chunks around x, y = 12; open one of them
+            var cutter = MineWorld.MakeCutter(new Vector3d(12, 12, 9.5), 0, new CutParams(), 10.0);
+            DMesh3 local = new DMesh3(cutter);
+            Shapes.Transform(local, v => new Vector3d(v.x, v.y, v.z - w.Layers[0].Z0));
+            int idx = w.Layers[0].World.Overlapping(local.GetBounds()).First();
+            w.Layers[0].World.Chunks[idx].RemoveTriangle(0);
+            int tris = w.Layers[0].World.Chunks[idx].TriangleCount;
+            MineOutcome o = w.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.False(o.Ok);
+            Assert.Equal(1, w.Failed);
+            Assert.Contains("overburden chunk", o.Status);
+            Assert.Equal(tris, w.Layers[0].World.Chunks[idx].TriangleCount);
+            Assert.DoesNotContain((0, idx), o.Touched);
         }
 
         [Fact]

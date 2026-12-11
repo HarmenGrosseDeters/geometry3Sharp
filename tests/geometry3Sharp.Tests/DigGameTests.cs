@@ -134,11 +134,10 @@ namespace geometry3Sharp.Tests
             g.World.Chunks[0].RemoveTriangle(0);
             int tris = g.World.Chunks[0].TriangleCount;
             DigOutcome o = g.Dig(Brush.SphereSmall, new Vector3d(2, 2, 2), Vector3d.AxisZ);
-            if (!o.Ok) {
-                Assert.Equal(1, g.Failed);
-                Assert.Equal(tris, g.World.Chunks[0].TriangleCount);
-                Assert.Contains("chunk 0", o.Status);
-            }
+            Assert.False(o.Ok);                                       // the exact Boolean refuses an open chunk
+            Assert.Equal(1, g.Failed);
+            Assert.Equal(tris, g.World.Chunks[0].TriangleCount);
+            Assert.Contains("chunk 0", o.Status);
         }
 
         [Fact]

@@ -32,6 +32,7 @@ namespace G3Demos.Demos
         public string Status = "ok";
         public long Ms, VerifyMs;
         public Dictionary<string, double> Removed = new Dictionary<string, double>();   // volume per layer, units^3
+        public double VerifiedVolume;                                                    // sum of the Intersection volumes of the verified chunks (0 when not verified)
         public double VerifyResidual;                                                    // max |removed - volume(cutter inside the layer)| over the touched chunks; -1 when not verified
         public List<(int layer, int chunk)> Touched = new List<(int, int)>();
         public bool Sound = true;
@@ -50,6 +51,8 @@ namespace G3Demos.Demos
         public readonly List<MineLayer> Layers = new List<MineLayer>();
         public DMesh3 Spoil;
         public double SizeX, SizeY, TopZ;
+        /// <summary> the soundness check of a touched chunk (replaceable for tests) </summary>
+        public Func<DMesh3, bool> SoundCheck = GameWorld.IsSound;
         public double Pending;                 // overburden removed and not yet dumped, bank volume (units^3)
         public double DumpedBank;              // bank volume of the overburden that went into the spoil
         public double CoalRemoved, OverburdenRemoved;
@@ -151,10 +154,7 @@ namespace G3Demos.Demos
                     double va = Shapes.Volume(eb.Result);
                     removed += vb - va;
                     o.Touched.Add((li, idx));
-                    if (eb.Result.TriangleCount > 0) {                       // a chunk the cutter removed completely is empty, not unsound
-                        MeshCheck chk = MeshCheck.Of(eb.Result, false);
-                        if (!(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite)) o.Sound = false;
-                    }
+                    if (!SoundCheck(eb.Result)) o.Sound = false;
                     foreach (int vid in eb.Result.VertexIndices()) {
                         Vector3d v = eb.Result.GetVertex(vid);
                         for (int a = 0; a < 3; ++a) { Chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); Chain *= 1099511628211UL; }
@@ -163,6 +163,7 @@ namespace G3Demos.Demos
                         var sv = Stopwatch.StartNew();
                         var ib = new ExactMeshBoolean(before, local, ExactMeshBoolean.Operations.Intersection);
                         double vi = ib.Compute() ? Shapes.Volume(ib.Result) : double.NaN;
+                        o.VerifiedVolume += vi;
                         o.VerifyResidual = Math.Max(o.VerifyResidual, double.IsNaN(vi) ? double.PositiveInfinity : Math.Abs((vb - va) - vi));
                         o.VerifyMs += sv.ElapsedMilliseconds;
                     }
