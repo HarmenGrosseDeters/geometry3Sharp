@@ -236,19 +236,52 @@ namespace LigniteDesktop
             Viewport.SetOverlay(rods, boxes);
 
             var sectors = new List<OverlaySector>();
+            var volBoxes = new List<OverlayBox>();
             if (_auto.IsActive) {
                 var autoCol = new Vector3(0.15f, 0.80f, 0.95f);
+                var activeCol = new Vector3(0.95f, 0.35f, 0.15f);
                 foreach (var ex in _auto.Excavators) {
                     if (ex.Stations.Count == 0) continue;
-                    var st = ex.Stations[Math.Clamp(ex.StationIndex, 0, ex.Stations.Count - 1)];
                     var o = ex.Options;
-                    float standZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
                     float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
                     float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
-                    float floor = standZ - deep, window = MathF.Max(2f, high + deep);
-                    sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi,
-                        (float)MiningPlan.InnerRadius(o), (float)MiningPlan.OuterRadius(o),
-                        floor, window, MathF.Tan(o.BatterDeg * MathF.PI / 180f), autoCol));
+                    float window = MathF.Max(2f, high + deep);
+                    float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
+                    float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
+                    // Planned bench excavation envelope across all stations + highlighted active station
+                    int step = Math.Max(1, ex.Stations.Count / 16);
+                    for (int i = 0; i < ex.Stations.Count; i += step) {
+                        var st = ex.Stations[i];
+                        float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB,
+                            i == ex.StationIndex ? activeCol : autoCol));
+                    }
+                    var curSt = ex.Stations[Math.Clamp(ex.StationIndex, 0, ex.Stations.Count - 1)];
+                    float curZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
+                    sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, curZ - deep, window, tanB, activeCol));
+                }
+
+                // Planned dumping zones along each Absetzer Kippstrosse
+                foreach (var (_, _, agent, bench) in _auto.Spreaders) {
+                    if (bench == null || bench.Points.Count < 2) continue;
+                    var dumpCol = agent.Mode == DumpMode.Hochschuettung
+                        ? new Vector3(0.25f, 0.85f, 0.35f)
+                        : new Vector3(0.95f, 0.68f, 0.18f);
+                    float sideSign = agent.DumpToRight ? -1f : 1f;
+                    int segs = Math.Max(4, (int)(bench.LengthM / 60.0));
+                    for (int k = 0; k <= segs; ++k) {
+                        double d = bench.LengthM * ((double)k / segs);
+                        Vector2 p = bench.SamplePointAt(d);
+                        Vector2 ahead = bench.SamplePointAt(Math.Min(bench.LengthM, d + 5.0));
+                        Vector2 dir = ahead - p;
+                        float hdg = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : agent.BswHeading;
+                        float normal = hdg + sideSign * MathF.PI * 0.5f;
+                        Vector2 spPos = p + new Vector2(MathF.Cos(normal), MathF.Sin(normal)) * (float)SpreaderAgent.BridgeLengthM;
+                        float lift = agent.Mode == DumpMode.Hochschuettung ? 8f : -4f;
+                        sectors.Add(new OverlaySector(spPos, normal, agent.SlewHalfArcRad, agent.SlewHalfArcRad,
+                            35f, (float)SpreaderAgent.BoomLengthM + 20f,
+                            _store.SampleHeight(p.X, p.Y) + lift - 10f, 18f, 0.45f, dumpCol));
+                    }
                 }
             } else if (_plan.Count > 0) {
                 var o = ReadOptions();
@@ -267,7 +300,7 @@ namespace LigniteDesktop
                     }
                 }
             }
-            Viewport.SetTransparentVolumes(sectors);
+            Viewport.SetTransparentVolumes(sectors, volBoxes);
         }
 
         void AddLine(List<OverlayRod> rods, IList<Vector2> pts, float w, Vector3 col, float lift)

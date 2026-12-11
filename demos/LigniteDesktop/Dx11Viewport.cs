@@ -512,12 +512,13 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ovIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
-        public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors)
+        public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors, IReadOnlyList<OverlayBox> boxes = null)
         {
             _volVB?.Dispose(); _volIB?.Dispose(); _volVB = null; _volIB = null; _volIdx = 0;
-            if (_device == null || sectors == null || sectors.Count == 0) return;
+            if (_device == null) return;
             var v = new List<VertexPNColor>(); var idx = new List<uint>();
-            foreach (var s in sectors) AddSectorFrustum(v, idx, s);
+            if (sectors != null) foreach (var s in sectors) AddSectorFrustum(v, idx, s);
+            if (boxes != null) foreach (var b in boxes) AddBox(v, idx, b.Center, b.Size, b.Color);
             if (idx.Count == 0) return;
             _volIdx = idx.Count;
             _volVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
