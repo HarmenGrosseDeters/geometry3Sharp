@@ -921,10 +921,11 @@ namespace geometry3Sharp.Tests
         public void NestedPartAsSoup_ResolvedAsSolidNotCavity()
         {
             // a sphere inside a bigger one, given as unwelded triangles: its winding number adds to the outer
-            // sphere's (the input's solid is the outer ball). The repair welds it into a closed sphere, which
-            // the cleanup takes for a cavity (nested in another component); oriented by the input's solid
-            // before the exact resolve, it is an inner shell instead, and the resolve gives the outer ball.
-            // The outer sphere has a small hole, so the input itself is not closed and cannot be resolved
+            // sphere's (the input's solid is the outer ball). The repair welds it into a closed sphere; read by the
+            // nonzero rule (#2609) an outward shell inside another is no cavity, so the repair result is the solid of
+            // the input as it is (before, the cleanup took the inner sphere for a cavity and the exact resolve
+            // had to give the outer ball back). The outer sphere has a small hole, so the input itself is not closed
+            // and cannot be resolved
             DMesh3 m = Sphere(1, Vector3d.Zero);
             m.RemoveTriangle(m.TriangleIndices().First());
             DMesh3 inner = Sphere(0.6, new Vector3d(0.1, 0, 0));
@@ -934,15 +935,15 @@ namespace geometry3Sharp.Tests
             }
             double outer = Volume(Sphere(1, Vector3d.Zero));
             var r = new MeshRobustRepair(m);
-            Assert.True(r.Apply());
-            Assert.True(r.UsedExactResolve, r.FallbackReason + " / " + r.ExactResolveReason);
+            Assert.True(r.Apply(), r.ResultReason);
             Assert.False(r.UsedSolidify);
-            Assert.False(r.UsedInput);      // the repair result was resolved, not the input
-            // the clean result whose volume differs is not resolved as it is (that gives its own solid again), only
-            // oriented by the input: one resolve
-            Assert.Equal(1, r.ExactResolveRoundsUsed);
-            Assert.Equal(outer, Volume(r.Mesh), 6);
+            Assert.False(r.UsedInput);      // the repair result, not the input
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            // the solid of the result is the outer ball (the inner sphere is a part of it, as a wall inside or not at all): the volume it encloses by the
+            // winding number, not the signed sum of the shells
+            double iou = MeshRepairMetrics.VolumeIoU(Sphere(1, Vector3d.Zero), r.Mesh, out double missing, out double extra);
+            Assert.True(iou > 0.99, $"IoU {iou}");
+            Assert.True(Volume(r.Mesh) >= outer - 1e-6);
         }
 
         // thin rotated plates (about a cell thick at resolution 64), overlapping: the solidify leaves

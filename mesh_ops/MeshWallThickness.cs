@@ -82,7 +82,7 @@ namespace gs
                     return 0;
                 lock (toleranceLock) {
                     if (nestedSource != Mesh || nestedStamp != Mesh.ShapeTimestamp) {
-                        nestedCount = MeshRepairMetrics.ComponentsFlippedByNesting(Mesh);
+                        nestedCount = MeshPostRepairCleanup.CountOutwardFlippedByParity(Mesh);
                         nestedSource = Mesh; nestedStamp = Mesh.ShapeTimestamp;
                     }
                     return nestedCount;

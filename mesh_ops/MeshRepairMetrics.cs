@@ -892,6 +892,14 @@ namespace gs
             return VolumeIoU(reading, union, out missing, out extra, samples, seed);
         }
 
+        /// <summary>
+        /// The volume IoU of the two readings of the nesting below which an input counts as ambiguous (#2609, owner decision 2026-12-11): the nonzero
+        /// rule reads the input unless the parity reading (a shell inside another is a cavity) is a different solid by more than half, ie an inner shell
+        /// of more than half of the volume of the one around it (a hollow body whose inner wall has the wrong orientation). A MinVolumeIoU below this
+        /// stands (the check is off for 0)
+        /// </summary>
+        internal const double NestingMinIoU = 0.5;
+
         // is the nesting of mesh ambiguous (#1609): an outward shell inside another (count) and the volume IoU of the parity reading and the plain
         // union below minIoU? For the operations that read their input by WindingContouring.OrientedCopy; minIoU 0 only counts
         internal static bool NestingAmbiguous(DMesh3 mesh, double minIoU, out int count, Func<bool> cancel = null)
@@ -909,7 +917,7 @@ namespace gs
                 return false;
             double iou;
             // (the reading is oriented already)
-            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), minIoU, out iou) == false;
+            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), Math.Min(minIoU, NestingMinIoU), out iou) == false;
         }
 
         /// <summary>

@@ -128,11 +128,11 @@ namespace gs
         }
 
         /// <summary>
-        /// OrientedCopy(m), and the number of closed components it reversed although they are outward by their own volume (#1609, as
-        /// MeshRobustRepair.ComponentsFlippedByNesting counts them): a closed shell inside an odd number of others counts as a cavity
-        /// (MeshPostRepairCleanup.FindInvertedComponents, by parity), so an outward shell inside another (an insert in a housing, a part modelled
-        /// twice) is reversed and the copy is hollow where the plain union of the shells (the nonzero winding number) is solid. 0 for an input without
-        /// such a shell, and so for a real cavity (inward inside outward). Costs one exact volume sign per reversed component more than OrientedCopy(m)
+        /// OrientedCopy(m), and the number of closed components that the nonzero rule orients differently from the parity reading (#1609, #2609, as
+        /// MeshRobustRepair.ComponentsFlippedByNesting counts them): the copy reads the solid as the nonzero winding number of the shells, so an outward
+        /// shell inside another (an insert in a housing, a part modelled twice) is not a cavity and the shells merge, where the parity reading
+        /// (MeshPostRepairCleanup.FindInvertedComponents: a shell inside an odd number of others is a cavity) is hollow there. 0 for an input without
+        /// such a shell, and so for a real cavity (inward inside outward). Costs a second nesting test more than OrientedCopy(m)
         /// </summary>
         public static DMesh3 OrientedCopy(DMesh3 m, out int flippedByNesting)
         {
@@ -140,15 +140,15 @@ namespace gs
         }
 
         /// <summary>
-        /// OrientedCopy(m) using an optional per-Apply FindInvertedComponents cache. unchanged is true iff neither
-        /// FindInvertedComponents nor InsideOutAsAWhole reversed any triangle on the compacted copy.
+        /// OrientedCopy(m) using an optional per-Apply OrientationFlips cache. unchanged is true iff neither
+        /// OrientationFlips nor InsideOutAsAWhole reversed any triangle on the compacted copy.
         /// </summary>
         internal static DMesh3 OrientedCopy(DMesh3 m, MeshPostRepairCleanup.InvertedComponentsCache cache, out bool unchanged)
         {
             DMesh3 copy = new DMesh3(m, true);
             List<int[]> flagged = (cache != null && m.IsCompact)
-                ? MeshPostRepairCleanup.FindInvertedComponents(m, cache)
-                : MeshPostRepairCleanup.FindInvertedComponents(copy, cache);
+                ? MeshPostRepairCleanup.OrientationFlips(m, cache)
+                : MeshPostRepairCleanup.OrientationFlips(copy, cache);
             foreach (int[] comp in flagged)
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
@@ -160,8 +160,9 @@ namespace gs
         }
 
         /// <summary>
-        /// OrientedCopy(m) from the components FindInvertedComponents(m) already returned (m must have no unused triangle ids: its triangle ids are those of
-        /// its compacted copy), so that FindInvertedComponents does not run again. The same mesh as OrientedCopy(m), bit for bit
+        /// OrientedCopy(m) from the components OrientationFlips(m) already returned (m must have no unused triangle ids: its triangle ids are those of
+        /// its compacted copy), so that OrientationFlips does not run again (any list of components to reverse works: the parity reading of the nesting
+        /// is made so). The same mesh as OrientedCopy(m), bit for bit
         /// </summary>
         internal static DMesh3 OrientedCopy(DMesh3 m, List<int[]> flagged)
         {
@@ -326,14 +327,11 @@ namespace gs
 
         static DMesh3 oriented_copy(DMesh3 m, bool count, out int flippedByNesting)
         {
-            flippedByNesting = 0;
             DMesh3 copy = new DMesh3(m, true);
-            foreach (int[] comp in MeshPostRepairCleanup.FindInvertedComponents(copy)) {
-                if (count && MeshPostRepairCleanup.volume_sign(copy, comp) > 0)
-                    ++flippedByNesting;
+            flippedByNesting = count ? MeshPostRepairCleanup.CountFlippedByNesting(copy) : 0;
+            foreach (int[] comp in MeshPostRepairCleanup.OrientationFlips(copy, null))
                 foreach (int tid in comp)
                     copy.ReverseTriOrientation(tid);
-            }
             if (InsideOutAsAWhole(copy))
                 copy.ReverseOrientation(false);
             return copy;

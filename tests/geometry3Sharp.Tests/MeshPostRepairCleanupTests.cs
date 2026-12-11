@@ -403,14 +403,15 @@ namespace geometry3Sharp.Tests
             inverted.ReverseOrientation();
             MeshEditor.Append(mesh, inverted);
             MeshEditor.Append(mesh, Cube(new Vector3d(5, -5, 0), 2));
-            MeshEditor.Append(mesh, Cube(new Vector3d(5.5, -4.5, 0.5), 1));      // a cavity facing outwards
-            var found = MeshPostRepairCleanup.FindInvertedComponents(mesh);
-            Assert.Equal(2, found.Count);
+            MeshEditor.Append(mesh, Cube(new Vector3d(5.5, -4.5, 0.5), 1));      // an outward cube inside another: read as a cavity by parity, merged by the nonzero rule (#2609)
+            Assert.Equal(2, MeshPostRepairCleanup.FindInvertedComponents(mesh).Count);
+            var found = MeshPostRepairCleanup.OrientationFlips(mesh, null);
+            Assert.Single(found);
             Assert.Equal("inside-out components", MeshRobustRepair.NotCleanReason(mesh, false));
 
             var cleanup = new MeshPostRepairCleanup(mesh);
             cleanup.Apply();
-            Assert.Equal(2, cleanup.FlippedComponents);
+            Assert.Equal(1, cleanup.FlippedComponents);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh, false));
         }
 

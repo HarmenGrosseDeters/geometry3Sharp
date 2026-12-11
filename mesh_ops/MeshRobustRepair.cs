@@ -980,8 +980,9 @@ namespace gs
             DMesh3 nestedReading, nestedUnion;
             int nested;
             nesting_references_cached(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
-            if (nested > 0 && nestedReading != null)
-                applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedReading);
+            // (the oriented copy is the nonzero reading: the union of the shells)
+            if (nested > 0 && nestedUnion != null)
+                applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedUnion);
             end_phase("pre_nesting_refs");
             bool ok = apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
@@ -1015,17 +1016,11 @@ namespace gs
                     ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
                     : new MeshRepairMetrics.SolidReference(nestedReading);
                 var unionSolid = unoriented_solid(nestedUnion);
-                if (MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, unionSolid, MinVolumeIoU, out nestingIoU, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false) {
-                    // only a result that follows the cavity reading is refused: a fallback can return the union (the alpha wrap of the input, a resolve of
-                    // it), which is the other reading, chosen and visible in ComponentsFlippedByNesting
-                    var resultSolid = unoriented_solid(Mesh);
-                    double toReading, toUnion;
-                    MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, resultSolid, 1.0, out toReading, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
-                    MeshRepairMetrics.VolumeIoUAtLeast(unionSolid, resultSolid, 1.0, out toUnion, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
-                    if (!(toUnion > toReading)) {
-                        ResultReason = ResultReason == "" ? NestingAmbiguous : NestingAmbiguous + "; " + ResultReason;
-                        ok = false;
-                    }
+                // (the repair follows the nonzero rule, so the union stays: only an input whose two readings differ by more than half of the solid, a
+                // hollow body whose inner wall has the wrong orientation or an insert that fills its housing, is refused, #2609)
+                if (MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, unionSolid, Math.Min(MinVolumeIoU, MeshRepairMetrics.NestingMinIoU), out nestingIoU, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false) {
+                    ResultReason = ResultReason == "" ? NestingAmbiguous : NestingAmbiguous + "; " + ResultReason;
+                    ok = false;
                 }
                 end_phase("nesting");
             }
@@ -4277,7 +4272,7 @@ namespace gs
             string early = not_clean_before_orientation(mesh);
             if (early != "") return early;
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
-            if (MeshPostRepairCleanup.FindInvertedComponents(mesh, cache).Count > 0) return "inside-out components";
+            if (MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
             if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
             return "";
         }
@@ -4323,7 +4318,7 @@ namespace gs
             if (any_bowtie_vertex(mesh)) d |= Defects.Bowties;
             if (has_degenerate_triangles(mesh)) d |= Defects.DegenerateTriangles;
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) d |= Defects.InconsistentOrientation;
-            if (MeshPostRepairCleanup.FindInvertedComponents(mesh).Count > 0) d |= Defects.InsideOutComponents;
+            if (MeshPostRepairCleanup.OrientationFlips(mesh, null).Count > 0) d |= Defects.InsideOutComponents;
             if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) d |= Defects.SelfIntersections;
             return d;
         }
@@ -4409,7 +4404,7 @@ namespace gs
             double areaEps = 1e-12 * scale * scale;
             if (mesh.TriangleIndices().Any(t => mesh.GetTriArea(t) < areaEps)) return "degenerate triangles";
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
-            if (MeshPostRepairCleanup.FindInvertedComponents(mesh, cache).Count > 0) return "inside-out components";
+            if (MeshPostRepairCleanup.OrientationFlips(mesh, cache).Count > 0) return "inside-out components";
             return "";
         }
 

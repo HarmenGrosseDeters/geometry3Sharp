@@ -605,7 +605,7 @@ namespace geometry3Sharp.Tests
             Assert.True(nonCompact.MaxTriangleID == 36 && nonCompact.TriangleCount == 24);
 
             // Warm cache with uncompacted triangle IDs (24..35) on nonCompact.
-            var invCached = MeshPostRepairCleanup.FindInvertedComponents(nonCompact, cache.Inverted);
+            var invCached = MeshPostRepairCleanup.OrientationFlips(nonCompact, cache.Inverted);
             Assert.Single(invCached);
             Assert.All(invCached[0], tid => Assert.True(tid >= 24));
 
@@ -621,14 +621,14 @@ namespace geometry3Sharp.Tests
             DMesh3 autoCached = new DMesh3(nonCompact);
             new MeshAutoRepair(autoCached) { PostRepairCleanup = true, InvertedCache = cache.Inverted }.Apply();
             Assert.Equal(MeshHash(autoUncached), MeshHash(autoCached));
-            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(autoCached, cache.Inverted));
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(autoCached, cache.Inverted));
 
             // 2. M9 direction A: when unchanged == true, copy is seeded in both Inverted and orientedCopies.
             DMesh3 outward = MakeGridBox(Vector3d.Zero, 1.0, 3);
             var cacheA = new MeshRobustRepair.RepairApplyCache();
             DMesh3 copyA = cacheA.GetOrientedCopy(outward);
             int hitsBefore = cacheA.Inverted.Hits;
-            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(copyA, cacheA.Inverted));
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(copyA, cacheA.Inverted));
             Assert.Equal(hitsBefore + 1, cacheA.Inverted.Hits);
             DMesh3 copyA2 = cacheA.GetOrientedCopy(copyA);
             Assert.Equal(1, cacheA.OrientedCopyHits);
@@ -645,7 +645,7 @@ namespace geometry3Sharp.Tests
             var cacheB = new MeshRobustRepair.RepairApplyCache();
             DMesh3 copyB = cacheB.GetOrientedCopy(inwardOpen);
             // InsideOutAsAWhole flipped everything, so smallOutward is now inverted in copyB.
-            var invOnCopyB = MeshPostRepairCleanup.FindInvertedComponents(copyB, cacheB.Inverted);
+            var invOnCopyB = MeshPostRepairCleanup.OrientationFlips(copyB, cacheB.Inverted);
             Assert.Single(invOnCopyB);
             DMesh3 reorientedB = cacheB.GetOrientedCopy(copyB);
             Assert.Equal(MeshHash(WindingContouring.OrientedCopy(copyB)), MeshHash(reorientedB));
@@ -658,25 +658,25 @@ namespace geometry3Sharp.Tests
             DMesh3 box = MakeGridBox(Vector3d.Zero, 1.0, 3);
             var cache = new MeshPostRepairCleanup.InvertedComponentsCache();
 
-            var first = MeshPostRepairCleanup.FindInvertedComponents(box, cache);
+            var first = MeshPostRepairCleanup.OrientationFlips(box, cache);
             Assert.Empty(first);
             Assert.Equal(0, cache.Hits);
             Assert.Equal(1, cache.Misses);
 
-            var second = MeshPostRepairCleanup.FindInvertedComponents(box, cache);
+            var second = MeshPostRepairCleanup.OrientationFlips(box, cache);
             Assert.Empty(second);
             Assert.Equal(1, cache.Hits);
             Assert.Equal(1, cache.Misses);
 
             // Mutate orientation (increments ShapeTimestamp): cache must miss and detect the inverted box.
             box.ReverseOrientation(false);
-            var third = MeshPostRepairCleanup.FindInvertedComponents(box, cache);
+            var third = MeshPostRepairCleanup.OrientationFlips(box, cache);
             Assert.Single(third);
             Assert.Equal(1, cache.Hits);
             Assert.Equal(2, cache.Misses);
 
             // Query again at new ShapeTimestamp: cache hits again.
-            var fourth = MeshPostRepairCleanup.FindInvertedComponents(box, cache);
+            var fourth = MeshPostRepairCleanup.OrientationFlips(box, cache);
             Assert.Single(fourth);
             Assert.Equal(2, cache.Hits);
             Assert.Equal(2, cache.Misses);

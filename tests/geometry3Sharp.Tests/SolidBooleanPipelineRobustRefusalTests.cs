@@ -75,10 +75,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NestingAmbiguous_IsNotUsed_TheRunIsRefusedWithTheReason()
         {
-            // an outer cube around an inner cube oriented outward (read as a cavity: the solid is not the union), plus a separate open box so that the
-            // input needs a repair
+            // an outer cube around an inner cube oriented outward that fills most of it (73 % of the volume: the parity reading, a cavity, is not the
+            // union by more than half, #2609), plus a separate open box so that the input needs a repair
             DMesh3 outer = Box(new Vector3d(1, 1, 1), 1.0);
-            MeshEditor.Append(outer, Box(new Vector3d(1, 1, 1), 0.4));
+            MeshEditor.Append(outer, Box(new Vector3d(1, 1, 1), 0.9));
             DMesh3 open = Box(new Vector3d(5, 1, 1), 0.5);
             open.RemoveTriangle(0);
             MeshEditor.Append(outer, open);

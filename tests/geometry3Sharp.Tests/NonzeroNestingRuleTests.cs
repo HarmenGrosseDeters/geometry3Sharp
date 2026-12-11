@@ -1,0 +1,285 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #2609 (owner decision 2026-12-11): the repair and the operations that orient by WindingContouring.OrientedCopy read the shells of an input by the
+    /// nonzero winding number rule. The solid is where the winding number of the shells as given is not 0; an outward shell inside another outward
+    /// shell, and an inward shell inside an inward one, merge instead of being read as a cavity (parity of nesting). Only an input whose parity reading
+    /// differs from the union by more than half of it (an inner shell of more than half of the volume around it: a hollow body whose inner wall has the
+    /// wrong orientation, the thin-wall models of the Thingi10K corpus) is refused, with ResultReason NestingAmbiguous. The usual cavity (inward inside
+    /// outward) and the cavity of an inverted body are unchanged. The procedural analogues of the corpus groups: a thin-wall hollow body, small identical
+    /// inner shells, shells inside an inside-out body.
+    /// </summary>
+    public class NonzeroNestingRuleTests
+    {
+        static DMesh3 Box(Vector3d c, double h)
+        {
+            var g = new TrivialBox3Generator { Box = new Box3d(c, new Vector3d(h, h, h)), NoSharedVertices = false };
+            g.Generate();
+            return g.MakeDMesh();
+        }
+
+        // the outer cube (half size 1, volume 8, centre (1, 1, 1)) with the given inner cubes (half size, oriented inward or not) and the outer reversed or not
+        static DMesh3 Scene(bool outerInward, params (double half, bool inward, Vector3d at)[] inner)
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
+            if (outerInward)
+                m.ReverseOrientation(false);
+            foreach (var i in inner) {
+                DMesh3 n = Box(i.at, i.half);
+                if (i.inward)
+                    n.ReverseOrientation(false);
+                MeshEditor.Append(m, n);
+            }
+            return m;
+        }
+
+        static (double, bool, Vector3d) In(double half, bool inward = false) { return (half, inward, new Vector3d(1, 1, 1)); }
+
+        static int Flips(DMesh3 m) { return MeshPostRepairCleanup.OrientationFlips(m, null).Count; }
+
+        static double SolidVolume(DMesh3 m)
+        {
+            // the volume of the solid the shells enclose (nonzero winding number), sampled on a grid: the shells overlap, so the signed sum is not it
+            var tree = new DMeshAABBTree3(m, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            int n = 40, inside = 0;
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++)
+                    for (int k = 0; k < n; k++) {
+                        var p = new Vector3d(2.0 * (i + 0.5) / n, 2.0 * (j + 0.5) / n, 2.0 * (k + 0.5) / n);
+                        if (Math.Abs(tree.FastWindingNumber(p)) > 0.5) inside++;
+                    }
+            return 8.0 * inside / (n * n * n);
+        }
+
+        // ---- the rule: which components OrientationFlips reverses (and what the parity reading, FindInvertedComponents, does) ----
+
+        [Fact]
+        public void OutwardInsideOutward_IsNotFlipped_ByTheRule_ButByTheParityReading()
+        {
+            DMesh3 m = Scene(false, In(0.5));
+            Assert.Equal(0, Flips(m));
+            Assert.Single(MeshPostRepairCleanup.FindInvertedComponents(m));
+            Assert.Equal(1, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+        }
+
+        [Fact]
+        public void InwardInsideOutward_IsTheCavity_InBothReadings()
+        {
+            DMesh3 m = Scene(false, In(0.5, true));
+            Assert.Equal(0, Flips(m));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(m));
+            Assert.Equal(0, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+        }
+
+        [Fact]
+        public void InwardInsideInward_BothFlipped_ByTheRule_TheInnerStaysACavityByParity()
+        {
+            // (#2609 decision b: nonzero for both. The outer is inside out by itself; the parity reading reverses it only, so the inner shell is a cavity of it)
+            DMesh3 m = Scene(true, In(0.5, true));
+            Assert.Equal(2, Flips(m));
+            Assert.Single(MeshPostRepairCleanup.FindInvertedComponents(m));
+            Assert.Equal(1, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+            DMesh3 copy = WindingContouring.OrientedCopy(m);
+            Assert.Equal(9.0, Invariance.Volume(copy), 9);        // (both outward: 8 + 1 as a signed sum)
+        }
+
+        [Fact]
+        public void OutwardInsideInward_TheCavityOfAnInvertedBody_IsKept()
+        {
+            // the outer shell is inside out, the inner one outward: where the winding number of the shells is 0 is the cavity of an inverted body: both
+            // reversed, the copy is the hollow solid (8 - 1), in both readings
+            DMesh3 m = Scene(true, In(0.5, false));
+            Assert.Equal(2, Flips(m));
+            DMesh3 copy = WindingContouring.OrientedCopy(m);
+            Assert.Equal(7.0, Invariance.Volume(copy), 9);
+            Assert.Equal(0, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+        }
+
+        [Fact]
+        public void IslandInACavity_IsAKeptSolid()
+        {
+            // outward A, inward B inside it (cavity), outward C inside B (an island): the winding numbers are 1, 0, 1: nothing to reverse
+            DMesh3 m = Scene(false, In(0.7, true), In(0.3, false));
+            Assert.Equal(0, Flips(m));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(m));
+        }
+
+        [Fact]
+        public void TwoOutwardShellsInsideOutward_AreAllMerged()
+        {
+            // depth 2 with the signs (+, +): a union, nothing reversed (the parity reading reverses the innermost: an even depth keeps it, the middle is reversed)
+            DMesh3 m = Scene(false, In(0.7), In(0.3));
+            Assert.Equal(0, Flips(m));
+        }
+
+        [Fact]
+        public void WithoutNesting_TheRuleIsTheParityReading()
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
+            DMesh3 n = Box(new Vector3d(5, 1, 1), 1.0);
+            n.ReverseOrientation(false);
+            MeshEditor.Append(m, n);
+            Assert.Equal(1, Flips(m));
+            Assert.Equal(1, MeshPostRepairCleanup.FindInvertedComponents(m).Count);
+            Assert.Equal(0, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+        }
+
+        // ---- the volume: a thin-wall hollow body is refused, small inner shells merge ----
+
+        static MeshRobustRepair Repair(DMesh3 m) { return Repair(m, out bool ok); }
+
+        static MeshRobustRepair Repair(DMesh3 m, out bool ok)
+        {
+            var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true };
+            ok = r.Apply();
+            return r;
+        }
+
+        public static IEnumerable<object[]> ThinWallInner() { yield return new object[] { 0.9086 }; yield return new object[] { 0.9439 }; yield return new object[] { 0.95 }; }
+
+        [Theory]
+        [MemberData(nameof(ThinWallInner))]
+        public void ThinWall_OutwardInnerShell_AboveHalfOfTheVolume_IsRefused(double inner)
+        {
+            // (the analogue of 61457, 70558 and 87151: an inner shell of 75 %, 84 % and 86 % of the volume around it, a thin gap)
+            DMesh3 m = Scene(false, In(inner));
+            MeshRobustRepair r = Repair(m, out bool ok);
+            Assert.False(ok);
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, r.ResultReason);
+            Assert.Equal(1, r.ComponentsFlippedByNesting);
+            var s = new MeshWindingNumberSolidify(new DMesh3(m)) { GridResolution = 24, Adaptive = true };
+            Assert.False(s.Compute());
+            Assert.Equal(MeshWindingNumberSolidify.NestingAmbiguous, s.ResultReason);
+        }
+
+        [Fact]
+        public void ThinWall_InwardInInward_AboveHalfOfTheVolume_IsRefusedToo()
+        {
+            DMesh3 m = Scene(true, In(0.95, true));
+            Assert.Equal(1, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+            MeshRobustRepair r = Repair(m);
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, r.ResultReason);
+        }
+
+        [Fact]
+        public void JustBelowHalf_Merges_JustAbove_IsRefused()
+        {
+            // the readings' IoU is 1 - (inner / outer): the inner cube of half size 0.79 is 49.3 %, 0.80 is 51.2 %
+            Assert.Equal("", Repair(Scene(false, In(0.79))).ResultReason);
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, Repair(Scene(false, In(0.80))).ResultReason);
+        }
+
+        [Fact]
+        public void SmallIdenticalInnerShells_Merge_AndAreCounted()
+        {
+            // (the analogue of 46647, 46648, 59375 and 72323: an outer shell with six equal small shells inside it, each a fraction of a percent)
+            var inner = new List<(double, bool, Vector3d)>();
+            for (int i = 0; i < 6; i++)
+                inner.Add((0.1, false, new Vector3d(0.4 + 0.24 * i, 1, 1)));
+            DMesh3 m = Scene(false, inner.ToArray());
+            Assert.Equal(0, Flips(m));
+            Assert.Equal(6, MeshRepairMetrics.ComponentsFlippedByNesting(m));
+            MeshRobustRepair r = Repair(m);
+            Assert.Equal("", r.ResultReason);
+            Assert.Equal(6, r.ComponentsFlippedByNesting);
+            Assert.True(r.ResultVolumeIoU >= 0.99, "" + r.ResultVolumeIoU);
+            // the result is the solid cube, not a cube with six voids: the volume of what the result encloses
+            Assert.Equal(8.0, SolidVolume(r.Mesh), 1);
+        }
+
+        [Fact]
+        public void InwardInInward_SmallInnerShell_IsTheUnion()
+        {
+            // (the repro of #2609, both inward: the silent cavity before)
+            DMesh3 m = Scene(true, In(0.5, true));
+            var s = new MeshWindingNumberSolidify(new DMesh3(m)) { GridResolution = 24, Adaptive = true };
+            Assert.True(s.Compute());
+            Assert.Equal(1, s.ComponentsFlippedByNesting);
+            Assert.Equal(8.0, Invariance.Volume(s.Result), 1);
+            MeshRobustRepair r = Repair(m);
+            Assert.Equal("", r.ResultReason);
+            Assert.Equal(8.0, SolidVolume(r.Mesh), 1);
+        }
+
+        [Fact]
+        public void RealCavity_AndTheCavityOfAnInvertedBody_StayHollow()
+        {
+            foreach (DMesh3 m in new[] { Scene(false, In(0.5, true)), Scene(true, In(0.5, false)) }) {
+                var s = new MeshWindingNumberSolidify(new DMesh3(m)) { GridResolution = 24, Adaptive = true };
+                Assert.True(s.Compute());
+                Assert.Equal(0, s.ComponentsFlippedByNesting);
+                Assert.Equal(7.0, Invariance.Volume(s.Result), 1);
+                Assert.Equal(7.0, SolidVolume(Repair(m).Mesh), 1);
+            }
+        }
+
+        [Fact]
+        public void OutwardShellInsideInwardShellOfAnOpenBody_StillTheOpenBodyRule()
+        {
+            // an inward shell inside a nearly closed open outward body stays a cavity of it (the exemption of OpenBodies.Encloses is kept for the rule)
+            DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
+            m.RemoveTriangle(0);
+            DMesh3 n = Box(new Vector3d(1, 1, 1), 0.5);
+            n.ReverseOrientation(false);
+            MeshEditor.Append(m, n);
+            Assert.Equal(0, Flips(m));
+        }
+
+        // ---- invariance, reuse, determinism ----
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Invariance_OfTheRuleAndTheRepair(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            foreach (DMesh3 m in new[] { Scene(false, In(0.5)), Scene(true, In(0.5, true)), Scene(false, In(0.9)), Scene(true, In(0.5, false)) }) {
+                DMesh3 t = Invariance.Transformed(m, sim);
+                Assert.Equal(Flips(m), Flips(t));
+                Assert.Equal(MeshRepairMetrics.ComponentsFlippedByNesting(m), MeshRepairMetrics.ComponentsFlippedByNesting(t));
+                MeshRobustRepair a = Repair(m), b = Repair(t);
+                Assert.Equal(a.ResultReason, b.ResultReason);
+                Assert.Equal(a.ComponentsFlippedByNesting, b.ComponentsFlippedByNesting);
+                if (sim.IsExact && a.Mesh.TriangleCount > 0)
+                    Assert.Equal("", Invariance.Difference(a.Mesh, Invariance.MappedBack(b.Mesh, sim)));
+            }
+        }
+
+        [Fact]
+        public void Repair_Reuse_SameResultTwice()
+        {
+            foreach (DMesh3 m in new[] { Scene(false, In(0.5)), Scene(false, In(0.9)), Scene(true, In(0.5, true)) }) {
+                var r = new MeshRobustRepair(new DMesh3(m));
+                bool a = r.Apply();
+                string reason = r.ResultReason;
+                int n = r.ComponentsFlippedByNesting;
+                r.Mesh = new DMesh3(m);
+                bool b = r.Apply();
+                Assert.Equal(a, b);
+                Assert.Equal(reason, r.ResultReason);
+                Assert.Equal(n, r.ComponentsFlippedByNesting);
+            }
+        }
+
+        [Fact]
+        public void Flips_ParallelEqualsSerial_AndRepeatable()
+        {
+            DMesh3 m = Scene(false, In(0.3), In(0.5), In(0.7, true));
+            var first = MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Length).ToList();
+            Assert.Equal(first, MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Length).ToList());
+            gParallel.SerialOnThisThread = true;
+            try {
+                Assert.Equal(first, MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Length).ToList());
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+    }
+}

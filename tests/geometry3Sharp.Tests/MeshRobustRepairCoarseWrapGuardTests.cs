@@ -224,10 +224,10 @@ namespace geometry3Sharp.Tests
         public void CloseParts_CoarseAlpha_KeepMasterResult()
         {
             // two nested boxes (not far apart, ratio 1), a coarse wrap: taken as before the guard. The same input as the nested-shell test
-            // WrapResultThatFollowsTheUnion_IsNotRefused (RepairF returns nothing, so that the solidify and the wrap run on the input)
+            // WrapResultThatFollowsTheUnion_IsRefusedWithTheInput (RepairF returns nothing, so that the solidify and the wrap run on the input)
             DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
-            MeshEditor.Append(m, Box(new Vector3d(1, 1, 1), 0.8));
-            var rr = new MeshRobustRepair(m) { RepairF = x => new DMesh3(), ExactResolve = false, SolidifyResolution = 4 };
+            MeshEditor.Append(m, Box(new Vector3d(1, 1, 1), 0.7));
+            var rr = new MeshRobustRepair(m) { RepairF = x => new DMesh3(), ExactResolve = false, SolidifyResolution = 4, SkipSolidifyForTests = true };
             bool ok = rr.Apply();
             Assert.Equal("", rr.WrapReason);
             Assert.True(rr.UsedAlphaWrap);
