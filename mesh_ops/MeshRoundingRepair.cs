@@ -916,7 +916,7 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
-            Vector3d centre = gs.MeshRepairMetrics.TriangleBounds(Mesh).Center;
+            Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
@@ -927,6 +927,28 @@ namespace g3
             } finally {
                 VolumeAfter = signed_volume(centre);
             }
+        }
+
+        // the box of all triangles (gs.MeshRepairMetrics.TriangleBounds), per block of triangle ids in parallel and the blocks' boxes
+        // joined in block order: a box is a min and a max per axis, exact in any order, so the box is that of the serial scan
+        internal AxisAlignedBox3d triangle_bounds()
+        {
+            int blocks = triangle_blocks(Mesh);
+            if (blocks <= 1)
+                return gs.MeshRepairMetrics.TriangleBounds(Mesh);
+            var boxes = new AxisAlignedBox3d[blocks];
+            gParallel.ForRange(blocks, (b) => {
+                var box = AxisAlignedBox3d.Empty;
+                int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                for (int tid = b * TriangleBlock; tid < end; ++tid)
+                    if (Mesh.IsTriangle(tid))
+                        box.Contain(Mesh.GetTriBounds(tid));
+                boxes[b] = box;
+            });
+            var all = AxisAlignedBox3d.Empty;
+            for (int b = 0; b < blocks; ++b)
+                all.Contain(boxes[b]);
+            return all;
         }
 
         // the signed volume of the mesh about c (the volume enclosed, for a closed, outward oriented mesh): the terms of
@@ -957,7 +979,7 @@ namespace g3
         internal const int VolumeBlock = 16384;
         // blocks from which they are summed in parallel (tests may lower it: the bits do not depend on it)
         internal int VolumeParallelFrom = DefaultVolumeParallelFrom;
-        internal const int DefaultVolumeParallelFrom = 32;
+        internal const int DefaultVolumeParallelFrom = 2;
 
         // the sum of VolumeArea's terms over the triangle ids [from, to), in id order
         [MethodImpl(JitHints.Optimize)]
@@ -1131,18 +1153,48 @@ namespace g3
                 int localCap = collectLocal ? (cleanUntouchedF != null ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
                 if (localCap > 0)
                     localNonExactTids = new List<int>();
-                foreach (int tid in Mesh.TriangleIndices()) {
-                    Index3i tv = Mesh.GetTriangle(tid);
-                    if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
-                        exactAtStart[tid] = tv;
-                    } else {
-                        exactAtStart[tid] = new Index3i(-1, -1, -1);
-                        if (localNonExactTids != null) {
-                            if (localNonExactTids.Count >= localCap)
-                                localNonExactTids = null;
-                            else
-                                localNonExactTids.Add(tid);
+                // (per block of triangle ids in parallel, each block into its own slots of exactAtStart and its own list of the non-exact
+                // triangles, which are joined in block order, so in triangle order: the same list as one serial scan makes, and none where
+                // there are more than localCap of them. The delegates are lookups in arrays that are not written)
+                int exactBlocks = triangle_blocks(Mesh);
+                var nonExactIn = localNonExactTids != null ? new List<int>[exactBlocks] : null;
+                Action<int> flagBlock = (b) => {
+                    int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                    List<int> mine = null;
+                    for (int tid = b * TriangleBlock; tid < end; ++tid) {
+                        if (Mesh.IsTriangle(tid) == false)
+                            continue;
+                        Index3i tv = Mesh.GetTriangle(tid);
+                        if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
+                            exactAtStart[tid] = tv;
+                        } else {
+                            exactAtStart[tid] = new Index3i(-1, -1, -1);
+                            if (nonExactIn != null && (mine == null || mine.Count <= localCap)) {
+                                if (mine == null) mine = new List<int>();
+                                mine.Add(tid);
+                            }
                         }
+                    }
+                    if (nonExactIn != null)
+                        nonExactIn[b] = mine;
+                };
+                if (exactBlocks <= 1) {
+                    if (exactBlocks == 1)
+                        flagBlock(0);
+                } else {
+                    gParallel.ForRange(exactBlocks, flagBlock);
+                }
+                if (nonExactIn != null) {
+                    int total = 0;
+                    foreach (List<int> l in nonExactIn)
+                        if (l != null)
+                            total += l.Count;
+                    if (total > localCap) {
+                        localNonExactTids = null;
+                    } else {
+                        foreach (List<int> l in nonExactIn)
+                            if (l != null)
+                                localNonExactTids.AddRange(l);
                     }
                 }
             }
