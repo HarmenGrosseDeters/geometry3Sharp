@@ -38,6 +38,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void FromTriangles_OfTheBuiltFloor_GivesTheSameNeighboursAndPaths()
+        {
+            TunnelBore b = Bore(Straight(1, 6));
+            NavMesh built = NavMesh.Build(b.Game.World);
+            NavMesh again = NavMesh.FromTriangles(built.Floor, NavMesh.Cos30, 1.0, 1e-5 * 8 / 16);
+            Assert.Equal(built.Floor.Count, again.Floor.Count);
+            Assert.Equal(built.Area, again.Area);
+            for (int i = 0; i < built.Floor.Count; ++i) Assert.Equal(built.Neighbours[i], again.Neighbours[i]);
+            NavPath a = built.FindPath(new Vector3d(1, 4, 1.5), new Vector3d(6, 4, 1.5), 0.5), c = again.FindPath(new Vector3d(1, 4, 1.5), new Vector3d(6, 4, 1.5), 0.5);
+            Assert.True(a.Found && c.Found);
+            Assert.Equal(a.Points, c.Points);
+            // two separate triangles are not neighbours; a shared vertex joins them, and a vertex within the weld distance counts as shared
+            var t1 = (new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0));
+            var t2 = (new Vector3d(1, 0, 1e-7), new Vector3d(2, 0, 0), new Vector3d(1, 1, 0));
+            var far = (new Vector3d(9, 9, 0), new Vector3d(10, 9, 0), new Vector3d(9, 10, 0));
+            NavMesh m = NavMesh.FromTriangles(new[] { t1, t2, far });
+            Assert.Equal(new[] { 1 }, m.Neighbours[0]);
+            Assert.Empty(m.Neighbours[2]);
+            Assert.False(NavMesh.FromTriangles(new[] { t1, t2 }, weld: 1e-9).Neighbours[0].Count > 0);
+            Assert.False(m.FindPath(new Vector3d(0, 0, 0), new Vector3d(9, 9, 0)).Found);
+        }
+
+        [Fact]
         public void Floor_OfAStraightTunnel_IsTheBottomFacets_WithTheirExactArea()
         {
             TunnelBore b = Bore(Straight(1, 6));

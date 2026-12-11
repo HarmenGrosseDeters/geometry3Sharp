@@ -730,8 +730,7 @@ namespace G3Demos.Demos
     /// NRW), the Hambach pit is 370 m deep and its dimensions come with the bucket-wheel excavator 288 of the public descriptions (220 m long, 46 m wide, wheel 21.6 m,
     /// see <see cref="ExcavatorSpec"/>). Berms (the platforms a machine works and drives on) are 56 m: 1.1 chassis widths rounded up to a quarter unit, an assumption of the model, not a
     /// published figure; the walls lean 0.75 : 1 (the steep runs of 12 to 30 m height over about 40 m in the NRW terrain model profile, read off once, no data in the repository).
-    /// The window keeps the 8 + 2 units height of the demo mine, so the 250 m of the window are one tenth of an everyday pit's width: the stripping ratio of the window is what the
-    /// geometry gives, not the real 6.2 : 1.
+    /// The window keeps the 8 + 2 units height of the demo mine; its stripping ratio is what the geometry gives, not the real 6.2 : 1.
     /// </summary>
     public static class HambachScenario
     {

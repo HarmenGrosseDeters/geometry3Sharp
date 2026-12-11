@@ -461,6 +461,11 @@ namespace geometry3Sharp.Tests
                 Assert.True(x.Wheel < x.Width, x.Name);
                 Assert.True(x.Source.Contains("published") && x.Source.Contains("assumed"), "each preset says what is published and what is assumed");
             }
+            // the assumption factors are pinned: a working bench of 1.8 wheel diameters (38.88 m for the 288) and a berm of 1.1 chassis widths (50.6 m)
+            Assert.Equal(38.88, ExcavatorSpec.Bagger288.MaxBench, 9);
+            Assert.Equal(50.6, ExcavatorSpec.Bagger288.MinBerm, 9);
+            Assert.Equal(21.6 * 1.8, ExcavatorSpec.Bagger288.MaxBench, 9);
+            Assert.Equal(21.6, ExcavatorSpec.Bagger288.Wheel);                   // the text of the source (the infobox says 21 m)
             // a smaller bench caps the height, a larger one is capped at what the machine can work
             ExcavatorSpec b = ExcavatorSpec.Bagger288;
             Assert.Equal(1.5, b.ToCutParams(25, 37.5).Height);
