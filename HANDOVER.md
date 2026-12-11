@@ -457,3 +457,8 @@ Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `
 
 ## 2026-12-11 01:00 Berlin - #2554 merged, tie contract decision
 - #2554 (Option C wired into ConstrainedDelaunayMesh2, #2220) merged at 93373864 (exact review PASS, full-ci green). Owner decision (Harmen, "okay, erstmal akzeptieren"): the extended tie contract (cocircular tie diagonals may differ from before) is accepted for now; canonical ties come as a follow-up PR/issue (#2557, waits for Harmen).
+
+## 2026-12-11 01:05 Berlin - #2521 merged, standing rule on output changes
+- #2521 (MeshMiteredOffset plane distinctness, seed 1017208, G4) merged at 70499281 (verified merged=true): exact delta review PASS (comment 7604658626), full-ci green, owner OK for the output changes ("ja", Harmen 2026-12-11 00:01 Berlin). 1017208 FAIL to PASS; residual SeededSolid(24) Inward in the rotated 1e-3 UTM frame stays on #2363.
+- Standing rule (owner, now in the project instructions): an output change needs no separate owner OK when the exact review passes and it only turns failures into clean successes, or changes already-successful cases that stay clean and pass the oracle, with 2^k frames bit-identical, no new failures and no regressions; report it in the next summary. Everything else stays owner-only.
+- Also merged today: #2554 (verified after one retry; the first merge call returned a GitHub error and I had reported it too early), #2552, #2524. Lesson: always verify merged=true after the merge call before reporting.
