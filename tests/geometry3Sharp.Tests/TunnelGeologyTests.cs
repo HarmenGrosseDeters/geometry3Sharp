@@ -111,6 +111,70 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8 * 8 * 4 - removed, world, 9);
         }
 
+        static DMesh3 OpenTriangle(double x, double y, double z)
+        {
+            var m = new DMesh3();                                            // not a solid: the Boolean refuses it
+            m.AppendTriangle(m.AppendVertex(new Vector3d(x, y, z)), m.AppendVertex(new Vector3d(x + 1, y, z)), m.AppendVertex(new Vector3d(x, y + 1, z)));
+            return m;
+        }
+
+        [Fact]
+        public void GeologyFailure_IsAFailedDig_AndTheBodyIsUnchanged()
+        {
+            var game = new GameWorld(8, 8, 4, 4);
+            game.Geo = new Geology();
+            Inclusion bad = game.Geo.Add(Mineral.Ore, OpenTriangle(2, 2, 2));
+            string before = Shapes.Hash(bad.Mesh);
+            GeologyOutcome go = game.Geo.Apply(Shapes.Sphere(new Vector3d(2.25, 2.25, 2), 0.75, 6));
+            Assert.False(go.Ok);
+            Assert.StartsWith("geology body 0", go.Status);
+            DigOutcome o = game.DigCutter(Shapes.Sphere(new Vector3d(2.25, 2.25, 2), 0.75, 6));
+            Assert.False(o.Ok);
+            Assert.StartsWith("geology body 0", o.Status);
+            Assert.Equal(1, game.Failed);
+            Assert.Equal(before, Shapes.Hash(bad.Mesh));
+            Assert.Equal(0, game.Geo.OreMined);
+        }
+
+        [Fact]
+        public void ChunkFailure_LeavesTheGeologyAlone()
+        {
+            var game = new GameWorld(8, 8, 4, 4);
+            game.Geo = new Geology();
+            Inclusion ore = game.Geo.Add(Mineral.Ore, CubeAt(2, 2, 2, 1));
+            string before = game.Geo.Hash();
+            DigOutcome o = game.DigCutter(OpenTriangle(1.5, 1.5, 2));        // the chunk Boolean refuses an open cutter
+            Assert.False(o.Ok);
+            Assert.DoesNotContain("geology", o.Status);                      // the chunk's failure is reported, the geology was not asked
+            Assert.Equal(1, game.Failed);
+            Assert.Equal(before, game.Geo.Hash());
+            Assert.Equal(ore.Initial, ore.Remaining);
+            Assert.Empty(o.GeoChanged);
+        }
+
+        [Fact]
+        public void Ledger_RockIsIndependentlyTheCutterIntersectedWithTheSolidMinusTheBodies()
+        {
+            var game = new GameWorld(8, 8, 4, 4);
+            game.Geo = new Geology();
+            game.Geo.Add(Mineral.Ore, Geology.Body(new Vector3d(2, 2, 2), 1, 0.75, 0.5, 0.25, 6));
+            game.Geo.Add(Mineral.Water, Geology.Body(new Vector3d(5, 2, 2), 0.5, 0.5, 0.5, 0, 5));
+            foreach (var (x, r) in new[] { (2.0, 0.75), (5.0, 0.5), (3.5, 1.0), (2.5, 0.5) }) {
+                DMesh3 cutter = Shapes.Sphere(new Vector3d(x, 2, 2), r, 6);
+                double Inter(DMesh3 m) { var b = new ExactMeshBoolean(m, cutter, ExactMeshBoolean.Operations.Intersection); return b.Compute() && b.Result.TriangleCount > 0 ? Shapes.Volume(b.Result) : 0; }
+                double solid = game.World.Chunks.Sum(Inter);                            // computed before the dig, by another route
+                double oreIn = game.Geo.Items.Where(i => i.Kind == Mineral.Ore && !i.Empty).Sum(i => Inter(i.Mesh));
+                double waterIn = game.Geo.Items.Where(i => i.Kind == Mineral.Water && !i.Empty).Sum(i => Inter(i.Mesh));
+                DigOutcome o = game.DigCutter(Shapes.Sphere(new Vector3d(x, 2, 2), r, 6));
+                Assert.True(o.Ok, o.Status);
+                Assert.Equal(solid, o.Removed, 9);
+                Assert.Equal(oreIn, o.Ore, 9);
+                Assert.Equal(waterIn, o.Water, 9);
+                Assert.Equal(solid - oreIn - waterIn, o.Rock, 9);
+                Assert.True(o.Ore + o.Water <= o.Removed + 1e-12);
+            }
+        }
+
         [Fact]
         public void Apply_ScalesBitForBit_ByPowersOfTwo()
         {
@@ -140,7 +204,8 @@ namespace geometry3Sharp.Tests
                 Assert.Contains("rings=8 bad=0", r);
                 Assert.Contains("chain=9fdf5710bf365c61 out=dc2ebde7852970cb", r);          // the world does not depend on the geology
                 double Get(string key) => double.Parse(System.Text.RegularExpressions.Regex.Match(r, key + "=([0-9.E+-]+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-                Assert.Equal(Get("removed"), Get("rock") + Get("ore") + Get("water"), 8);
+                Assert.True(Get("ore") + Get("water") <= Get("removed") + 1e-9);
+                Assert.Equal(Get("oreInitial"), Get("ore") + Get("oreLeft"), 8);              // every ore volume is mined or still in the ground
             }
         }
 
