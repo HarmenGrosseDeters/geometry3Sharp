@@ -198,6 +198,18 @@ namespace gs
         /// <summary> of the last Compute(): true if the result is the run on the remeshed copy </summary>
         internal bool RemeshedRun;
 
+        /// <summary>
+        /// Opt-in, off by default (#2535): a closed input that is still refused after the refined copy, the hole fallback and the remeshed copy is run again
+        /// at a finer target, first 0.85 and then 0.7 times TargetEdgeLength (each run with its own fallbacks, no further level), and the first run that
+        /// closes (closed as polygons and triangles, the input's Euler characteristic, covering MinOpenCoverage of its area) is the result, so the
+        /// result then has about 1.4 to 2.1 times as many faces as TargetEdgeLength asks for; <see cref="FinerScale"/> tells which. A result that closes
+        /// without it is unchanged bit for bit. On 850 closed Thingi10K models at 0.04 of the diagonal 453 close without it and 566 with it
+        /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
+        /// </summary>
+        public bool RetryFinerScales = false;
+        /// <summary> of the last Compute(): the factor of TargetEdgeLength the result was made with (1: the target as asked; 0.85 or 0.7: a finer run of RetryFinerScales) </summary>
+        public double FinerScale { get; private set; } = 1;
+
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
 
@@ -340,7 +352,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -438,6 +450,11 @@ namespace gs
             }
             // (the retry on a remeshed copy: only where everything above failed, so a result that closes today is not touched)
             if (RemeshRetry && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryRemeshedRun(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
+            }
+            // (the opt-in last resort: the same input at a finer target)
+            if (RetryFinerScales && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryFinerRun(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
@@ -657,16 +674,45 @@ namespace gs
             second.RemeshRetry = false;
             second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
-            double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds; int splits = RefinementSplits; bool retry = RemeshRetry;
-            foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
-                fi.SetValue(this, fi.GetValue(second));
-            Mesh = caller;
-            RemeshRetry = retry;
-            RefinementSplits = splits;
-            FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + remeshSeconds;
+            Adopt(second, caller, remeshSeconds);
             RemeshedRun = true;
             return true;
         }
+
+        /// <summary>
+        /// Takes the result and the state of a successful second run (all fields of it), keeping this instance's own options and mesh; the stage
+        /// times add up, the refinement time also gets extraSeconds (the remesh before the run)
+        /// </summary>
+        void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
+        {
+            double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
+            bool retry = RemeshRetry, finer = RetryFinerScales;
+            foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                fi.SetValue(this, fi.GetValue(second));
+            Mesh = caller;
+            TargetEdgeLength = edge;
+            RemeshRetry = retry;
+            RetryFinerScales = finer;
+            RefinementSplits = splits;
+            FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
+        }
+
+        /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
+        bool TryFinerRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            foreach (double scale in new[] { 0.85, 0.7 }) {
+                var second = (QuadRemesher)MemberwiseClone();
+                second.TargetEdgeLength = TargetEdgeLength * scale;
+                second.RetryFinerScales = false;     // (no further level)
+                second.ComputeCore();
+                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
+                Adopt(second, caller, 0);
+                FinerScale = scale;
+                return true;
+            }
+            return false;
+        }
+
 
         /// <summary>
         /// Why the run on the remeshed copy is not taken, null if it is: no result, an open result (open: OpenReason of the polygons and their
