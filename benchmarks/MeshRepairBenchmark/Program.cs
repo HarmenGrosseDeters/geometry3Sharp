@@ -205,6 +205,15 @@ class Program
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
                 var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1" };
+                // BENCH_QUAD_WALL=f: the size field from the wall thickness (RemeshSizing.FromWallThickness, fraction f, at least BENCH_QUAD_WALLMIN times the target edge, default 0.25)
+                string wallEnv = Environment.GetEnvironmentVariable("BENCH_QUAD_WALL");
+                if (!string.IsNullOrEmpty(wallEnv)) {
+                    double wf = double.Parse(wallEnv, System.Globalization.CultureInfo.InvariantCulture);
+                    double wmin = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_WALLMIN") ?? "0.25", System.Globalization.CultureInfo.InvariantCulture);
+                    var wsw = Stopwatch.StartNew();
+                    try { qr.SizeFunction = RemeshSizing.FromWallThickness(mesh, wf, wmin * qr.TargetEdgeLength); } catch (Exception ex) { r["wall_error"] = ex.GetType().Name; }
+                    r["wall_frac"] = wf; r["t_wall_ms"] = wsw.ElapsedMilliseconds;
+                }
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
