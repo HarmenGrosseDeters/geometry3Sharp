@@ -20,6 +20,11 @@
         <p class="muted">Connect the start chamber and the goal chamber (radius 0.75, 5 m apart) with as little excavated volume as you can. The score is the exact excavated volume plus 10 m^3 for every water pocket breached; the par is the profile area times the distance. The seed above decides the chambers and the geology.</p>
         <button id="ch-start" @onclick="StartChallenge">Start challenge</button>
         <button id="ch-check" @onclick="CheckConnection" disabled="@(ch == null)">Check connection</button>
+        <h3>Replay, share and export</h3>
+        <p class="muted">A share code "seed-digs" is a whole dig sequence: the same code digs the same world on every device. Export joins the chunks into one solid by exact unions, checks it (closed, manifold, finite) and downloads it as a binary STL.</p>
+        <label>Share code <input id="share-code" type="text" maxlength="12" @bind="shareCode" @bind:event="onchange" /></label>
+        <button id="share-replay" @onclick="ReplayCode">Replay the code</button>
+        <button id="share-export" @onclick="ExportStl">Export STL</button>
         <h3>Stability</h3>
         <p class="muted">The thickness check measures the rock above every ceiling face. Roofs thinner than the limit are flagged red; a collapse cuts the block above the flagged footprint as one exact Boolean.</p>
         <label>Roof limit (m) <input id="stab-limit" type="number" step="0.25" min="0.25" max="6" @bind="stabLimit" /></label>
@@ -78,6 +83,13 @@
                 <tr><td>path</td><td>@navText</td></tr>
             </table>
         </section>
+        <section id="share-status" data-digs="@world.Digs" data-chain="@world.Chain.ToString("x16")" data-hash="@shareHash" data-tris="@exportTris" data-ok="@(exportOk ? "yes" : "no")">
+            <h3>Replay and export</h3>
+            <table>
+                <tr><td>replayed code</td><td>@shareLast</td></tr>
+                <tr><td>export</td><td>@exportText</td></tr>
+            </table>
+        </section>
         <section id="ch-status" data-active="@(ch != null ? "yes" : "no")" data-connected="@(chConnected ? "yes" : "no")" data-excavated="@(ch == null ? "0" : ch.Excavated.ToString("G12"))" data-score="@(ch == null ? "0" : ch.Score.ToString("G12"))">
             <h3>Challenge</h3>
             <table>
@@ -112,6 +124,10 @@
 
     TunnelBore bore;
     string lastRing = "-";
+
+    string shareCode = "7-6", shareLast = "-", shareHash = "", exportText = "-";
+    int exportTris;
+    bool exportOk;
 
     Challenge ch;
     bool chConnected;
@@ -233,11 +249,40 @@
         await mod.InvokeVoidAsync("setBody", 1001, 3, null);
         await mod.InvokeVoidAsync("setCart", null, 2.0);
         navTris = 0; navPoints = 0; navArea = 0; navFound = false; navText = "-";
-        ch = null; chConnected = false; chText = "-";
+        ch = null; chConnected = false; chText = "-"; shareHash = ""; shareLast = "-"; exportText = "-"; exportTris = 0; exportOk = false;
         world = Create(); bore = CreateBore(world); NewGeology(); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
         await mod.InvokeVoidAsync("clearRings");
         await SendAll();
         await SendBodies();
+    }
+
+    async Task ReplayCode()
+    {
+        if (!DigReplay.TryParse(shareCode, out uint rs, out int rd)) { shareLast = $"not a share code (seed-digs, at most {DigReplay.MaxDigs} digs)"; return; }
+        await Reset();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        double v0 = world.World.Chunks.Sum(Shapes.Volume);
+        int bad = DigReplay.Run(world, rs, rd);
+        removedTotal += v0 - world.World.Chunks.Sum(Shapes.Volume);
+        for (int c = 0; c < world.World.Chunks.Length; ++c) await Send(c);
+        foreach (Inclusion inc in world.Geo.Items) await SendBody(inc);
+        drawn = world.VisibleTriangleCount();
+        shareHash = world.WorldHash();
+        shareLast = $"{DigReplay.Format(rs, rd)}: {rd} digs, {bad} not ok, {sw.ElapsedMilliseconds} ms";
+        StateHasChanged();
+    }
+
+    async Task ExportStl()
+    {
+        exportText = "joining the chunks ..."; exportOk = false;
+        StateHasChanged();
+        await Task.Delay(1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        byte[] stl = TunnelExport.Stl(world, out DemoExport.Report r, out DMesh3 solid, out string err);
+        if (stl == null) { exportText = "export failed: " + err; return; }
+        await mod.InvokeVoidAsync("downloadBytes", "tunnel-digger.stl", "model/stl", stl);
+        exportTris = r.Triangles; exportOk = r.Ok;
+        exportText = $"tunnel-digger.stl: {r.Triangles:N0} triangles, closed and manifold, volume {r.Volume:F6} m^3, {stl.Length / 1024:N0} KiB, {sw.ElapsedMilliseconds} ms";
     }
 
     async Task StartChallenge()

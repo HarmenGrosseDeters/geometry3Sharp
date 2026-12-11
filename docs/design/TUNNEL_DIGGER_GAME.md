@@ -105,7 +105,7 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 |---|---|
 | Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope; section 4c, done); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed; section 4c, done) next to a procedural random-mine generator (section 4c, done); recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life; lake and time-lapse of the filling are in section 4c, done). |
 | Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk; section 4g, done); a walkable floor mesh with a minecart (section 4h, done); a challenge mode (connect two points with minimal excavated volume, scored exactly; section 4i, done). |
-| Both | Export of the current state as a watertight STL (the mine side is in section 4c, done: exact joins plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
+| Both | Export of the current state as a watertight STL (the mine side is in section 4c, done: exact joins plus a final soundness check; the tunnel side in section 4j, done); replay and share a dig sequence as a short seed (tunnel side: section 4j, done; mine side: the seeded pit of section 4c). |
 
 ## 4e. Boring machine (roadmap item 1)
 
@@ -150,6 +150,14 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 - **Score (exact):** the excavated volume is the volume the chunks lost since the chambers were dug (sum of exact Boolean results; the per-dig ledger agrees to rounding, about 1e-13), plus 10 m^3 for every water pocket breached. Lower is better. The par is the lower bound for the machine's profile: its exact area times the distance between the chambers' surfaces. Rating by score over par: gold up to 1.25, silver 2, bronze 4, otherwise connected.
 - **Connected:** union-find over everything dug (both chambers and every cutter). Two pieces are joined when their Intersection has volume, or when their Union is one closed manifold solid whose volume is the sum of both (they share a face, like neighbouring rings). Pieces that touch only in an edge or a point are not joined. Exact Booleans and volumes only, so every platform answers alike.
 - **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative challenge '{"Seed":3}'` (connected, excavated 2.89766951692, par 2.76378361548, gold, `out=99ccba6f6d1a0256`) and drives the page to the same volume. Not done: a leaderboard, a time limit, chambers in other shapes.
+
+## 4j. Replay by share code and STL export of the tunnel digger (roadmap item 6)
+
+`Demos/TunnelShare.cs` (`DigReplay`, `TunnelExport`, `ShareScript`, Probe case `tunnelshare`) and a panel in the Tunnel digger tab (share code, replay, export STL). The export reuses `DemoExport` (exact unions, soundness check, binary STL without the library's threaded writer, which never finishes in WebAssembly) from the lignite export.
+
+- **Share code:** "seed-digs" (for example `7-6`, at most 40 digs) is the whole sequence. A small integer generator picks brush, point (on the 1/16 grid, 1 unit from the sides) and axis of every dig, so the same code gives the same world bits in the browser and natively. A longer code continues the shorter one.
+- **Export:** the world's chunks are joined by exact unions into one solid, checked (closed, manifold, finite, positive volume; the volume equals the chunks' sum to about 1e-12) and written as binary STL. An unsound solid is refused with the reason.
+- **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative tunnelshare '{"Seed":7,"Digs":6}'` (chain `7251992c064777d3`, 3436 triangles, 171884 bytes) and drives the page to the same hash and triangle count. Not done: recording the player's own digs into a code (the code replays generated digs only).
 
 ## 5. Decision: AOT (owner 2026-12-10)
 
