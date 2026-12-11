@@ -4,6 +4,8 @@ Question (owner): are there more "small" building blocks like today's wins that 
 
 **Status: read audit only. Nothing here is measured.** The container of this audit has no .NET SDK (the SDK host is not reachable), so no benchmark ran. Gains are estimates, anchored on the one measured number of the same recipe, 3x for #2549. Each item needs a benchmark on a runner before its PR claims a number (CLAUDE.md, performance claims). No library code is changed.
 
+**Update 2026-12-11:** items 1-5 are implemented output-identically in #2555 (merged 2026-12-11, reuses the heap of #2549, new `IdBitSet` in `core/`); the gains in the table stay estimates until a benchmark on a runner measures them.
+
 Master 3aa99c5. Searched: `SortedSet` / `SortedDictionary` as priority queues, `List.Remove/Contains/IndexOf` in loops, `RemoveAt(0)`, all-pairs loops (`j = i + 1`), LINQ in hot loops, `Dictionary` keyed by structs without a hash, repeated full-mesh passes, text "quadratic" / "brute force" in comments.
 
 ## Ranked table
