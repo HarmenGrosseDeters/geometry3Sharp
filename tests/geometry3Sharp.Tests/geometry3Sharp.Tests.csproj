@@ -44,9 +44,13 @@
     <Compile Include="..\..\demos\G3Demos\Demos\TunnelStability.cs" Link="DigDemo\TunnelStability.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\CorridorDemo.cs" Link="DigDemo\CorridorDemo.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelGame.cs" Link="DigDemo\TunnelGame.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true' Or '$(TargetFramework)' != 'net10.0'">
     <Compile Remove="DigChunksTests.cs" />
+    <Compile Remove="CorridorDemoTests.cs" />
+    <Compile Remove="TunnelGameTests.cs" />
     <Compile Remove="DigGameTests.cs" />
     <Compile Remove="MineGameTests.cs" />
     <Compile Remove="TunnelBoringTests.cs" />
