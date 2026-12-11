@@ -72,6 +72,16 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// bench planning: an L-shaped outline with a reflex corner, three benches
+await page.selectOption('#mine-plan-outline', 'l-shape');
+await page.click('#mine-plan');
+try { await page.waitForFunction(() => /planned pit: 3 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 120000 }); }
+catch { problems.push('the bench plan was not applied: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-plan.png') });
+await page.selectOption('#mine-plan-outline', 'rectangle');
+await page.selectOption('#mine-mode', 'cut');
+await click(0.5, 0.55, 'cut in the planned pit');
 // spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
 const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
 await page.click('#mine-spreader');
