@@ -62,6 +62,13 @@ namespace G3Demos.Demos
                 }
                 if (!blocked) walk.Add((t.A, t.B, t.C));
             }
+            return FromTriangles(walk, slopeCos, clearance, tol);
+        }
+
+        /// <summary> The nav mesh of a given set of walkable triangles: neighbours are triangles that share a (welded) vertex. Used by <see cref="Build"/> and by the lignite mine's surface path planning </summary>
+        public static NavMesh FromTriangles(IList<(Vector3d, Vector3d, Vector3d)> walk, double slopeCos = Cos30, double clearance = 0, double weld = 1e-6)
+        {
+            double tol = weld;
             var nav = new NavMesh(slopeCos, clearance, walk.Count);
             nav.Floor.AddRange(walk);
             for (int i = 0; i < walk.Count; ++i) nav.Neighbours[i] = new List<int>();
