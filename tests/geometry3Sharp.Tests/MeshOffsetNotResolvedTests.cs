@@ -294,6 +294,9 @@ namespace geometry3Sharp.Tests
             Assert.True(serial.Compute());
             Assert.Equal(op.Result.TriangleCount, serial.Result.TriangleCount);
             Assert.Equal(Volume(op.Result), Volume(serial.Result));
+            op.Mesh = null;                                                       // a call that stops early reports nothing of the call before
+            Assert.False(op.Compute());
+            Assert.False(op.RetriedAtSuggestedCell);
         }
 
         // invariance over Similarity.All(): the 2^k frames take the same path (retry, status, cell, size of the result)
