@@ -29,10 +29,10 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_ENV = {"A": {"BENCH_QUAD_EDGE": "0.04"}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_QUAD_EDGE": "0.02"},
+CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDGET": "300000"},
               # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
-              "D": {"BENCH_QUAD_EDGE": "0.04", "BENCH_QUAD_RETRY": "0"},
-              "E": {"BENCH_QUAD_EDGE": "0.02", "BENCH_QUAD_RETRY": "0"},
+              "D": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.5"},
+              "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
               # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
               "F": {"BENCH_WRAP_PULL": "1"},
               # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
@@ -89,7 +89,7 @@ def run_one(mesh, cfg, timeout, bench_dir=HERE, repair_mode="wrappipe"):
     check_mode(repair_mode, cfg)
     env = {k: v for k, v in os.environ.items() if k not in UNSET}
     env.update(CONFIG_ENV[cfg])
-    env.update(BENCH_REPAIR="quad" if repair_mode == "robust" else repair_mode, TIMEOUT=str(timeout))   # measurement branch only: robust runs the quad mode
+    env.update(BENCH_REPAIR=repair_mode, TIMEOUT=str(timeout))
     t0 = time.monotonic()
     out = subprocess.run([os.path.join(bench_dir, "run.sh"), mesh], env=env, capture_output=True, text=True).stdout
     wall = time.monotonic() - t0
