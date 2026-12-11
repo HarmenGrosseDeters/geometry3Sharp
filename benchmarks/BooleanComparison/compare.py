@@ -268,6 +268,9 @@ def process(case, methods, timeout):
             for o in request["runs"][0]["operations"]:
                 if o["op"] == "load-mesh":
                     o["path"] = os.path.join(case["sequence"], o["path"])
+            # (ours_closed has no sequence form: the Open Boolean Benchmark protocol runs ours with open inputs allowed, and the sequences are
+            # closed, so ours stands for both; run 48702608172 lost all 7 chain and n-ary cases on a ValueError for it)
+            methods = [m for m in methods if m != "ours_closed"]
             runs = {m: {"final": run_sequence(m, request, d, timeout)} for m in methods}
             return evaluate(d, methods, case, info, runs, ["final"])
         info = place(case, d)
