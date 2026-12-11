@@ -130,6 +130,14 @@ namespace gs
         /// one of 4 million. A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
+        /// <summary>
+        /// When the halvings above end without a decision (NotResolved), the grid is built once more at the suggested cell (a quarter of the last one, 64 times the nodes) if
+        /// that grid fits MaxGridNodes (MaxRefinementNodes does not apply to this last step: it exists to keep the repeated halvings cheap, and this is one grid). The
+        /// answer then is Empty (proven from its nodes), a result of the finer grid, or, if even that grid cannot decide, NotResolved. false: NotResolved at once, as before. RetriedAtSuggestedCell reports the retry.
+        /// </summary>
+        public bool RetryAtSuggestedCell = true;
+        /// <summary> the last grid was the retry at the suggested cell (RetryAtSuggestedCell) </summary>
+        public bool RetriedAtSuggestedCell;
         /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell) </summary>
         public bool RefinementLimited;
         public bool UseParallel = true;
@@ -322,8 +330,17 @@ namespace gs
 
             // the grid is built again at half the cell while nothing is found and a part may still be left between the nodes (see below)
             int refinements = 0, nonManifold = 0;
-            bool retry, selfFree = false;
+            bool retry, selfFree = false, retriedAtSuggested = false;
+            RetriedAtSuggestedCell = false;
             DMesh3 result = null;
+            // does the grid of cell hh stay within MaxGridNodes and the hard limits (the test at the top of the loop, for the retry)
+            Func<double, bool> GridFits = (hh) => {
+                double mg = Math.Max(d, 0) + 2 * hh;
+                Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
+                Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
+                double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
+                return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
+            };
             do {
                 retry = false;
                 // the grid: the box of the input, the offset and two cells, shifted by an odd fraction of a cell
@@ -444,6 +461,16 @@ namespace gs
                     if (refinements < MaxCellRefinements && withinLimits) {
                         ++refinements;
                         h *= 0.5;
+                        UsedCellSize = h * sInv;
+                        if (CancelF()) return fail(Status.Cancelled);
+                        retry = true;
+                        continue;
+                    }
+                    if (RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h)) {
+                        // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes alone
+                        retriedAtSuggested = true; RetriedAtSuggestedCell = true;
+                        refinements = MaxCellRefinements;   // no more halvings from here
+                        h *= 0.25;
                         UsedCellSize = h * sInv;
                         if (CancelF()) return fail(Status.Cancelled);
                         retry = true;

@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
             // seed 300245 at the UTM frame needs three attempts: with two, the second does not resolve (NotResolved on that grid) and the first attempt's
             // Success with SelfIntersectionFree false is the result, not the failure of the last
             DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 2 };
+            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false, MaxAttempts = 2 };
             Assert.True(o.Compute());
             Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
             Assert.NotNull(o.Result);
