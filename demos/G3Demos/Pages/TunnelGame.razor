@@ -1,0 +1,137 @@
+@using G3Demos.Demos
+@using g3
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="game" id="tunnel-game">
+    <aside class="params">
+        <h2>Road tunnel</h2>
+        <p class="muted">A ridge of 32 m by 16 m (two exact flank cuts of the solid block) and a road tunnel through it. The <b>boring machine</b> advances by exact pipe cutters (12-gon, radius 1.5 m, 1 m long, 0.5 m step); the lining follows 1 m behind the face as closed rings. Click the rock to dig a cross passage (sphere, radius 1 m). The excavated volume of every dig is the change of the touched chunk meshes, checked against the Intersection of the cutter with the chunks before the dig. Camera: drag to look, <b>W A S D</b> move, <b>Q / E</b> down / up, <b>Shift</b> fast. 1 unit = 1 m.</p>
+        <button id="tunnel-advance" disabled="@(!ready || busy || world.BrokenThrough)" @onclick="() => Advance(2)">Advance the bore 1 m</button>
+        <button id="tunnel-run" disabled="@(!ready || busy || world.BrokenThrough)" @onclick="RunToBreakthrough">Bore to the far portal</button>
+        <label class="check"><input type="checkbox" id="tunnel-verify" @bind="verify" /> verify each dig (Intersection volume)</label>
+        <button id="tunnel-reset" disabled="@busy" @onclick="Reset">New ridge</button>
+    </aside>
+    <main>
+        <canvas id="dig-view" @ref="canvas"></canvas>
+        <div id="dig-headline" class="headline @(world.Failed == 0 && lastSound ? "good" : "bad")" data-digs="@world.Digs" data-failed="@world.Failed" data-segments="@world.Segments" data-state="@(ready && !busy ? "done" : "busy")">
+            @(ready ? message : "Starting ...")
+        </div>
+    </main>
+    <aside class="status" id="dig-status">
+        <section>
+            <h3>Tunnel</h3>
+            <div class="bars"><div class="bar"><span>face at @world.Progress.ToString("F1") m of @TunnelWorld.SizeX.ToString("F0") m</span><div class="track"><div class="fill dumped" style="width:@Pct(world.Progress, TunnelWorld.SizeX)%"></div></div><small>@(world.BrokenThrough ? "breakthrough" : "driving")</small></div></div>
+            <table>
+                <tr><td>digs / failed</td><td>@world.Digs / @world.Failed</td></tr>
+                <tr><td>excavated, all digs</td><td>@world.Excavated.ToString("N2") m3</td></tr>
+                <tr><td>excavated by the bore</td><td>@world.BoreExcavated.ToString("N2") m3 (@((world.BoreArea * world.Progress).ToString("N2")) m3 for the undisturbed prism)</td></tr>
+                <tr><td>ridge left</td><td>@world.TotalVolume().ToString("N2") m3 of @world.InitialVolume.ToString("N0")</td></tr>
+                <tr><td>lining rings</td><td>@world.Rings.Count</td></tr>
+                <tr class="@(lastVerify < 0 ? "" : lastVerify < 1e-9 ? "good" : "bad")"><td>last dig: volume check residual</td><td>@(lastVerify < 0 ? "not verified" : lastVerify.ToString("E1") + " m3")</td></tr>
+                <tr><td>last dig</td><td>@lastMs ms (+ @lastVerifyMs ms check), @lastTouched chunks</td></tr>
+                <tr class="@(lastSound ? "good" : "bad")"><td>touched chunks closed, manifold</td><td>@lastSound</td></tr>
+                <tr><td>triangles</td><td>@world.World.TriangleCount</td></tr>
+                <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
+            </table>
+        </section>
+    </aside>
+</div>
+
+@code {
+    TunnelWorld world = new TunnelWorld();
+    string message = "";
+    bool verify = true, ready, busy, lastSound = true;
+    double lastVerify = -1;
+    long lastMs, lastVerifyMs;
+    int lastTouched;
+    ElementReference canvas;
+    IJSObjectReference mod;
+    DotNetObjectReference<TunnelGame> self;
+
+    static string Pct(double a, double b) => (b > 0 ? Math.Min(100, 100 * a / b) : 0).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
+        await mod.InvokeAsync<bool>("init", canvas, self, new[] { TunnelWorld.SizeX, TunnelWorld.SizeY, TunnelWorld.SizeZ });
+        await mod.InvokeVoidAsync("setCamera", -14.0, -10.0, 16.0, 0.54, -0.45);
+        await mod.InvokeVoidAsync("setBrush", 1.0);
+        await SendAll();
+        message = "Advance the bore, or click the rock to dig a cross passage.";
+        ready = true;
+        StateHasChanged();
+    }
+
+    async Task SendAll()
+    {
+        await mod.InvokeVoidAsync("clear");
+        for (int i = 0; i < world.World.Chunks.Length; ++i) await Send(i);
+        for (int i = 0; i < world.Rings.Count; ++i) await mod.InvokeVoidAsync("setChunk", 1000 + i, world.RenderRing(i));
+    }
+
+    async Task Send(int idx)
+    {
+        RenderMesh r = world.Render(idx);
+        await mod.InvokeVoidAsync("setChunk", idx, r.indices.Length == 0 ? null : r);
+    }
+
+    async Task Record(TunnelOutcome o)
+    {
+        lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
+        foreach (int idx in o.Touched) await Send(idx);
+    }
+
+    async Task Advance(int segments)
+    {
+        if (busy) return;
+        busy = true;
+        try {
+            for (int i = 0; i < segments && !world.BrokenThrough; ++i) {
+                int rings = world.Rings.Count;
+                TunnelOutcome o = world.Advance(verify);
+                await Record(o);
+                for (int r = rings; r < world.Rings.Count; ++r) await mod.InvokeVoidAsync("setChunk", 1000 + r, world.RenderRing(r));
+                message = o.Ok ? $"face at {world.Progress:F1} m: {o.Removed:F2} m3 in {o.Ms} ms" : "bore failed: " + o.Status;
+                if (!o.Ok) break;
+            }
+            if (world.BrokenThrough) message = "Breakthrough: the tunnel is open at both portals.";
+        } finally { busy = false; }
+        StateHasChanged();
+    }
+
+    async Task RunToBreakthrough()
+    {
+        if (busy) return;
+        while (!world.BrokenThrough && world.Failed == 0) {
+            await Advance(2);
+            StateHasChanged();
+            await Task.Delay(1);
+        }
+    }
+
+    async Task Reset()
+    {
+        world = new TunnelWorld(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        message = "New ridge.";
+        await SendAll();
+    }
+
+    [JSInvokable]
+    public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
+    {
+        if (busy) return;
+        TunnelOutcome o = world.DigSphere(new Vector3d(x, y, z), verify);
+        await Record(o);
+        message = o.Ok ? $"cross passage: {o.Removed:F2} m3 in {o.Ms} ms" : "dig failed: " + o.Status;
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (mod != null) await mod.InvokeVoidAsync("stop"); } catch (Exception) { }
+        self?.Dispose();
+    }
+}

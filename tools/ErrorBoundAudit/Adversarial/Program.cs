@@ -220,7 +220,7 @@ static class Program
     {
         var fp = M("ExactMeshBoolean", "plane_side_filtered");
         var ff = M("ExactMeshBoolean", "front_side_filtered");
-        var fa = M("ExactMeshBoolean", "plane_side_abs");
+        var fa = M("ExactMeshBoolean", "plane_side_abs", 4);
         foreach (var range in new[] { (-30, 30), (-150, -140), (-299, -290), (140, 160) }) {
             long dp = 0, wp = 0, df = 0, wf = 0, da = 0, wa = 0;
             for (int i = 0; i < n; ++i) {
@@ -239,7 +239,7 @@ static class Program
                 if (s != 2) { df++; if (s != (N[0] * (X[0] - G[0]) + N[1] * (X[1] - G[1]) + N[2] * (X[2] - G[2])).Sign) wf++; }
                 double e = Math.Abs(Rnd(range.Item1 - 60, range.Item1 - 40));
                 Dy[] XA = { Within(x.x, e), Within(x.y, e), Within(x.z, e) };
-                s = (int)fa.Invoke(null, new object[] { pa, x, e });
+                s = (int)fa.Invoke(null, new object[] { pa, 0, x, e });
                 if (s != 2) { da++; if (s != (N[0] * XA[0] + N[1] * XA[1] + N[2] * XA[2] - D).Sign) wa++; }
             }
             Report("EB-2 plane_side_filtered " + range, dp, n, wp, double.NaN);

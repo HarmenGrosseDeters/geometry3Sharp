@@ -543,8 +543,8 @@ namespace gs
         /// (cleanness incl. self-intersections), "volume" (VolumeIoU), "exact" (exact resolve incl. its checks;
         /// parts of it in "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume"),
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
-        /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap) and "solidify.finish" (post-processing a solidify that was
-        /// stopped on self-intersections, if the wrap failed). After the stages (#2432): "rest" (from the stages' last phase to their end),
+        /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap), "solidify.finish" (post-processing a solidify that was
+        /// stopped on self-intersections, if the wrap failed) and "clusters" (per-cluster repair in apply_checked_whole, #1930, when it runs). After the stages (#2432): "rest" (from the stages' last phase to their end),
         /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
         /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) when they run, and "frame" (the result scaled back from the
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
@@ -1231,7 +1231,12 @@ namespace gs
                 return ok;
             // (#1930) refused or failed as a whole: the clusters one by one
             List<DMesh3> clusters = MeshRobustRepairClusters.Split(input);
-            return clusters == null ? ok : apply_clusters(clusters, input);
+            if (clusters == null)
+                return ok;
+            end_phase("rest");
+            ok = apply_clusters(clusters, input);
+            end_phase("clusters");
+            return ok;
         }
 
         /// <summary>
@@ -3457,15 +3462,37 @@ namespace gs
             for (int k = 0; k < comps.Count; ++k)
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
+            // (the two conditions are pure functions of the component, so their order does not change the set left out, and the order is a
+            // question of cost. A winding number of the solid is a sum over all its triangles on a soup (direct sum) and over its boundary
+            // edges on an open mesh, 0.6 ms at 167,000 triangles; a closed solid costs a single ray, one with a few holes a few edges. With
+            // many flat components (one query per vertex of each) against such a solid, the face-of-a-solid test goes first, a
+            // nearest-triangle query per boundary vertex: the unwelded soup of a solid has thousands of flat components, each a face of the
+            // solid, which it spares the winding numbers; and the winding numbers of a position are kept, a soup repeats every position
+            // at each triangle that has it. It costs the tree over the input, about 0.25 microseconds a triangle, and a winding number
+            // about 15 nanoseconds a unit of its size w (the triangles, or the boundary edges of the winding cache), so it is chosen where
+            // flat components * w >= 16 * input triangles; the cache is built by the first query anyway. Otherwise the order and the
+            // lazy tree are as before)
+            ExactWindingCache winding = solidTree.GetExactWindingCache();
+            long windingSize = winding.UseDirectSum ? winding.TriangleCount : winding.BoundaryCount;
+            bool faceFirst = flat.Count * windingSize >= 16L * input.TriangleCount;
             DMeshAABBTree3 tree = null;
+            var windingAt = faceFirst ? new Dictionary<(long, long, long), double>() : null;
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
-                if (crosses_solid(input, tris, solidTree) == false)
-                    continue;
-                tree = tree ?? new DMeshAABBTree3(input, true);
-                if (bounds_other_components(input, tris, c, componentOf, tree))
-                    continue;
+                if (faceFirst) {
+                    tree = tree ?? new DMeshAABBTree3(input, true);
+                    if (bounds_other_components(input, tris, c, componentOf, tree))
+                        continue;
+                    if (crosses_solid(input, tris, solidTree, windingAt) == false)
+                        continue;
+                } else {
+                    if (crosses_solid(input, tris, solidTree, null) == false)
+                        continue;
+                    tree = tree ?? new DMeshAABBTree3(input, true);
+                    if (bounds_other_components(input, tris, c, componentOf, tree))
+                        continue;
+                }
                 (leaveOut = leaveOut ?? new List<int>()).AddRange(tris);
             }
             if (leaveOut == null)
@@ -3476,8 +3503,13 @@ namespace gs
             return m;
         }
 
-        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25)
-        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree)
+        // test hook: the winding numbers WithoutFlatSheets evaluated on this thread (one per distinct position of a flat component not spared by
+        // the face-of-a-solid condition)
+        [ThreadStatic] internal static long WindingQueriesOfFlatSheets;
+
+        // whether the component tris has a vertex inside the solid of solidTree (winding number above 0.75) and one outside (below 0.25); the
+        // winding numbers are kept in windingAt by position, if given
+        static bool crosses_solid(DMesh3 input, int[] tris, DMeshAABBTree3 solidTree, Dictionary<(long, long, long), double> windingAt)
         {
             bool inside = false, outside = false;
             var seen = new HashSet<int>();
@@ -3486,7 +3518,16 @@ namespace gs
                 for (int k = 0; k < 3; ++k) {
                     if (seen.Add(tv[k]) == false)
                         continue;
-                    double w = solidTree.WindingNumber(input.GetVertex(tv[k]));
+                    Vector3d p = input.GetVertex(tv[k]);
+                    // (by the bits of the coordinates: -0 and +0 are two positions here; no cache: each position is queried)
+                    var key = (BitConverter.DoubleToInt64Bits(p.x), BitConverter.DoubleToInt64Bits(p.y), BitConverter.DoubleToInt64Bits(p.z));
+                    double w;
+                    if (windingAt == null || windingAt.TryGetValue(key, out w) == false) {
+                        ++WindingQueriesOfFlatSheets;
+                        w = solidTree.WindingNumber(p);
+                        if (windingAt != null)
+                            windingAt[key] = w;
+                    }
                     inside |= w > 0.75;
                     outside |= w < 0.25;
                     if (inside && outside)
@@ -3634,7 +3675,7 @@ namespace gs
                         return 0;
                     solidTree = new DMeshAABBTree3(solid, true);
                 }
-                if (crosses_solid(mesh, tris, solidTree) == false)
+                if (crosses_solid(mesh, tris, solidTree, null) == false)
                     continue;
                 // (a boundary vertex on another open component: a patch of a solid stored apart (two hemispheres, a tube and its end disks),
                 // which the repair stage's weld and crack repair join; the cap would close it on its own)

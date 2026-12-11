@@ -596,5 +596,67 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.OpenInputsWithoutEffect.ToArray(), on.OpenInputsWithoutEffect.ToArray());
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
         }
+
+        [Fact]
+        public void InfiniteCostRimNeighbour_IsNotWalkedAtZeroCost_MatchesOff()
+        {
+            // Kills HM18: replacing `if (double.IsInfinity(cq)) continue;` with `cq = 0` in
+            // cull_finite_g_component lets Dijkstra walk onto a cut rim triangle whose box lies within
+            // near of Y's open rim and falsely cull it in Union and Difference.
+            DMesh3 y = OpenBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 8), 3, openTop: true);
+            var x = new DMesh3();
+            int v0 = x.AppendVertex(new Vector3d(2, 2, 5));
+            int v1 = x.AppendVertex(new Vector3d(2, 2.4, 5));
+            int v2 = x.AppendVertex(new Vector3d(1.6, 2.2, 3.5));
+            int v3 = x.AppendVertex(new Vector3d(4.5, 2.1, 10));
+            x.AppendTriangle(v0, v1, v2);   // deep inside cup
+            x.AppendTriangle(v1, v0, v3);   // shares edge (v0, v1), leans over Y's open rim to outside
+
+            void AddFin(Vector3d p0, Vector3d p1, Vector3d p2)
+            {
+                int a = x.AppendVertex(p0), b = x.AppendVertex(p1), c = x.AppendVertex(p2);
+                x.AppendTriangle(a, b, c);
+            }
+            AddFin(new Vector3d(1.85, 2.15, 4.2), new Vector3d(1.85, 2.25, 4.2), new Vector3d(1.85, 2.2, 5.5));
+            AddFin(new Vector3d(1.7, 2.2, 3.9), new Vector3d(2.2, 2.2, 3.9), new Vector3d(1.9, 2.21, 4.6));
+            AddFin(new Vector3d(4.2, 2.05, 9), new Vector3d(4.2, 2.15, 9), new Vector3d(4.2, 2.1, 9.9));
+            AddFin(new Vector3d(3, 2.1, 7), new Vector3d(3.2, 2.1, 7), new Vector3d(3.1, 2.15, 7.9));
+
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                AssertMatchesOff(x, y, op, $"HM18 {op}", allowEmpty: true);
+                if (op == Ops.Union || op == Ops.Difference) {
+                    ExactMeshBoolean probe = NewOp(x, y, op, cullOpen: true);
+                    Assert.True(probe.Compute(), probe.Error);
+                    Assert.Equal(3, probe.OpenRegionCulled);
+                }
+            }
+        }
+
+        [Fact]
+        public void MaxPieces_ExcludesOpenRegionCulledPieces_SucceedsWhereUnculledExceedsBudget()
+        {
+            ExactMeshBooleanTestsOpenRegionCull.BuildR1Scene(knotInsideB: true, out DMesh3 a, out DMesh3 b);
+            ExactMeshBoolean uncapped = NewOp(a, b, Ops.Union, cullOpen: true);
+            Assert.True(uncapped.Compute(), uncapped.Error);
+
+            const long budget = 707;
+            foreach (bool earlyCheck in new[] { false, true }) {
+                ExactMeshBoolean off = NewOp(a, b, Ops.Union, cullOpen: false);
+                off.MaxPieces = budget;
+                off.EnableEarlyPieceBudgetCheck = earlyCheck;
+                Assert.False(off.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.BudgetExceeded, off.Status);
+
+                ExactMeshBoolean on = NewOp(a, b, Ops.Union, cullOpen: true);
+                on.MaxPieces = budget;
+                on.EnableEarlyPieceBudgetCheck = earlyCheck;
+                Assert.True(on.Compute(), $"early={earlyCheck}: {on.Status} {on.Error}");
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, on.Status);
+                Assert.True(on.OpenRegionCulled > 0);
+                Assert.True(on.Counts["predicted_pieces"] <= budget);
+                ExactMeshBooleanTestsOpenRegionCull.AssertValidOpenResult(on, $"MaxPieces early={earlyCheck}");
+                Assert.Equal("", Invariance.Difference(uncapped.Result, on.Result));
+            }
+        }
     }
 }

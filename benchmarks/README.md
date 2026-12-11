@@ -125,6 +125,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [PointCloudSurfaceBenchmark](PointCloudSurfaceBenchmark/README.md) | `PointCloudSurface` on a Fibonacci sphere: time, grid nodes, winding-number evaluations and a mesh hash; #1842 before/after (every grid node remembered) |
 | [Remesh2Reference](Remesh2Reference/README.md) | Remesh 2.0 step 0 (#2229): `Reducer` / `Remesher` against meshoptimizer and the PMP library (black boxes, built on a runner), judged by one oracle (clean, self-intersections, angles, certified Hausdorff, time) |
 | [UVAtlasBenchmark](UVAtlasBenchmark/README.md) | `UVAtlasGenerator` quality, packing efficiency, and comparison with `xatlas` |
+| [SortedSetReplacementBenchmark](SortedSetReplacementBenchmark/README.md) | end-to-end timing of the sizing field, disc cut, geodesic path and remesher band passes after their `SortedSet`s became heaps and bit arrays |
 | [ArapDeformationBenchmark](ArapDeformationBenchmark/README.md) | `ArapMeshDeformer` convergence and runtime on procedural grids |
 | [ArapDeformationProbe](ArapDeformationProbe/README.md) | Micro-probe for ARAP covariance SVD building blocks |
 | `ArapIncrementalTwist` | Incremental twist stress test for `ArapMeshDeformer` (`Program.cs`) |

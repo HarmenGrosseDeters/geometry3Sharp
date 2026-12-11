@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 
@@ -335,7 +338,7 @@ namespace G3Demos.Demos
         }
 
         /// <summary> simple deterministic O(n^2) ear-clipping triangulator for a CCW simple 2D polygon </summary>
-        static List<Index3i> EarClip(IList<Vector2d> poly)
+        public static List<Index3i> EarClip(IList<Vector2d> poly)
         {
             var idx = Enumerable.Range(0, poly.Count).ToList();
             double area2 = 0;

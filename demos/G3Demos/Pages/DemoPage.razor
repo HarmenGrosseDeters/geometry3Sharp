@@ -15,7 +15,16 @@
         <span class="runtime">@runtimeInfo</span>
     </header>
 
-    <div class="body">
+    @if (tab == "dig-game") {
+        <G3Demos.Pages.DigGame />
+    }
+    @if (tab == "mine-game") {
+        <G3Demos.Pages.MineGame />
+    }
+    @if (tab == "tunnel-game") {
+        <G3Demos.Pages.TunnelGame />
+    }
+    <div class="body" style="@(tab is "dig-game" or "mine-game" or "tunnel-game" ? "display:none" : null)">
         <aside class="params">
             @* Shared client-side upload card (files stay purely in browser memory — zero server/repo storage) *@
             @if (tab is not ("mesh2d" or "terrain")) {
@@ -627,6 +636,24 @@
                 }
             }
 
+            @if (tab == "corridor") {
+                <h2>Road corridor (earthworks)</h2>
+                <p class="muted">A road alignment on procedural terrain: certified cut and fill slopes on both sides (<code>TerrainSlopeDesign</code>), the exact earthwork of the platform (<code>TerrainVolumeDifference</code>), and a level search for a balanced cut and fill.</p>
+                <label class="check"><input type="checkbox" @bind="corp.Balance" @bind:after="Changed" /> balance cut and fill (search the level)</label>
+                @if (!corp.Balance) {
+                    <label>Road level at start (m): @corp.Level.ToString("F1", CultureInfo.InvariantCulture)
+                        <input type="range" min="14" max="28" step="0.5" @bind="corp.Level" @bind:event="onchange" @bind:after="Changed" /></label>
+                }
+                <label>Grade (%): @corp.Grade.ToString("F1", CultureInfo.InvariantCulture)
+                    <input type="range" min="-6" max="6" step="0.5" @bind="corp.Grade" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Half width (m): @corp.HalfWidth.ToString("F1", CultureInfo.InvariantCulture)
+                    <input type="range" min="2" max="8" step="0.5" @bind="corp.HalfWidth" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Cut slope 1 : @corp.CutRatio.ToString("F2", CultureInfo.InvariantCulture)
+                    <input type="range" min="0.5" max="3" step="0.25" @bind="corp.CutRatio" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Fill slope 1 : @corp.FillRatio.ToString("F2", CultureInfo.InvariantCulture)
+                    <input type="range" min="1" max="4" step="0.25" @bind="corp.FillRatio" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
+
             @if (tab == "deform") {
                 <h2>Mesh Deformation</h2>
                 <label>Method
@@ -745,10 +772,14 @@
         ("uv", "UV Atlas"),
         ("mesh2d", "2D & Clipper2"),
         ("terrain", "Terrain & CSF"),
+        ("corridor", "Road corridor"),
         ("deform", "Deformation"),
         ("tolerance-band", "Tolerance bands"),
         ("terrain-offset", "Terrain offset"),
-        ("certified-remesh", "Certified remesh")
+        ("certified-remesh", "Certified remesh"),
+        ("dig-game", "Tunnel digger"),
+        ("mine-game", "Lignite mine"),
+        ("tunnel-game", "Road tunnel")
     };
     string tab = "boolean";
     BooleanParams bp = new BooleanParams();
@@ -763,6 +794,7 @@
     UvParams up = new UvParams();
     Mesh2dParams m2p = new Mesh2dParams();
     TerrainParams terp = new TerrainParams();
+    CorridorParams corp = new CorridorParams();
     DeformParams dp = new DeformParams();
     ToleranceBandParams tbp = new ToleranceBandParams();
     TerrainOffsetParams top = new TerrainOffsetParams();
@@ -889,6 +921,7 @@
     {
         tab = key;
         exportMessage = "";
+        if (key is "dig-game" or "mine-game" or "tunnel-game") return;     // the game page has its own canvas and state (Pages/DigGame.razor)
         if (results.TryGetValue(key, out var r)) {
             result = r; error = null;
             await Show();
@@ -980,6 +1013,7 @@
                     "uv" => UvDemo.Compute(up, uploadedA),
                     "mesh2d" => Mesh2dDemo.Compute(m2p),
                     "terrain" => TerrainDemo.Compute(terp),
+                    "corridor" => CorridorDemo.Compute(corp),
                     "deform" => DeformDemo.Compute(dp, uploadedA),
                     "tolerance-band" => ToleranceBandDemo.Compute(tbp, uploadedA),
                     "terrain-offset" => TerrainOffsetDemo.Compute(top, uploadedA),

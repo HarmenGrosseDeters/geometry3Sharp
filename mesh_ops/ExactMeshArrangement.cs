@@ -305,6 +305,10 @@ namespace g3
         public int SegmentCrossings;        // points where two intersection segments cross inside a triangle
         /// <summary> segment pairs and segment-point pairs examined in the triangles (for tests: about linear in their number) </summary>
         public long CandidateTests;
+        /// <summary> for tests and benchmarks (#2451): edge flips of all face triangulations (a function of the input and the insertion order) </summary>
+        internal long TriangulationFlips;
+        /// <summary> for tests and benchmarks (#2451): point locations of all face triangulations that fell back to the linear search </summary>
+        internal long TriangulationLinearSearches;
         /// <summary> exact stages of the triangulation's Orient and InCircle that the local filter decided (LocalPoints) </summary>
         internal long LocalFilterDecided;
         /// <summary> points converted to local coordinates for that filter (LocalPoints) </summary>
@@ -1556,7 +1560,7 @@ namespace g3
             CulledCount = 0; CullTests = 0; TriangulatedTriangles = 0;
             CandidatePairs = 0; CandidatePairList = null; NeededList = null; NeededExtraList = null;
             Trees = null;
-            CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
+            TriangulationFlips = 0; TriangulationLinearSearches = 0; BrioFaces = 0; CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
             RefreshCounts = null;
             MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
             crossMeshMask = null;
@@ -4526,6 +4530,46 @@ namespace g3
             triangulate_touched(ti, t, scratch, out output, out constraints);
         }
 
+        /// <summary> #2451: faces with more than this many interior points are inserted in BRIO + Hilbert order (below 0: never; for tests and A/B runs) </summary>
+        internal int BrioMinPoints = 64;
+        /// <summary> for tests (#2451): faces whose points were inserted in BRIO + Hilbert order </summary>
+        internal int BrioFaces;
+
+        // The order in which triangulate_touched inserts the points of a face (sorted by ComparePoints, which is monotone along every
+        // line): inserting thousands of nearly collinear points monotonically makes Lawson flips and locate() walks quadratic (#2451).
+        // Above BrioMinPoints: the BRIO + Hilbert order of DelaunayKernel2.InsertionOrder (rounds chosen by a hash of the rank in the
+        // ComparePoints order, each sorted along a Hilbert curve over the coordinate ranks of the points' approximations in the face's
+        // dominant projection). A pure function of the sorted points, so deterministic; any insertion order gives the same
+        // triangulation up to the diagonals of cocircular points, and the constraints are inserted afterwards. Returns pts itself
+        // (the monotone order) for small faces and for approximations that are not finite
+        [MethodImpl(JitHints.Optimize)]
+        internal int[] insertion_order(InputTriangle t, int[] pts)
+        {
+            int m = pts.Length;
+            if (BrioMinPoints < 0 || m <= BrioMinPoints)
+                return pts;
+            Vector3d a = approx[t.Corners[0]], b = approx[t.Corners[1]], c = approx[t.Corners[2]];
+            double nx = Math.Abs((b.y - a.y) * (c.z - a.z) - (b.z - a.z) * (c.y - a.y));
+            double ny = Math.Abs((b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z));
+            double nz = Math.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+            int drop = (nx >= ny && nx >= nz) ? 0 : (ny >= nz ? 1 : 2);
+            var u = new double[m];
+            var v = new double[m];
+            for (int k = 0; k < m; ++k) {
+                Vector3d p = approx[pts[k]];
+                double pu = drop == 0 ? p.y : p.x, pv = drop == 2 ? p.y : p.z;
+                if (!(Math.Abs(pu) < double.MaxValue) || !(Math.Abs(pv) < double.MaxValue))
+                    return pts;
+                u[k] = pu; v[k] = pv;
+            }
+            int[] order = DelaunayKernel2.InsertionOrder(u, v);
+            var result = new int[m];
+            for (int k = 0; k < m; ++k)
+                result[k] = pts[order[k]];
+            System.Threading.Interlocked.Increment(ref BrioFaces);
+            return result;
+        }
+
         // (kept out of triangulate so the hot untouched-triangle fast path stays small)
         [MethodImpl(JitHints.Optimize)]
         void triangulate_touched(int ti, InputTriangle t, TriangulateScratch scratch, out List<OutputTriangle> output, out List<long> constraints)
@@ -4548,8 +4592,9 @@ namespace g3
             LocalPoints local = scratch.Local;
             ExactTriangulation2 tri = scratch.Tri;
             int[] ordered = pts;
-            for (int k = 0; k < ordered.Length; ++k)
-                tri.InsertPoint(ordered[k]);
+            int[] insertion = insertion_order(t, ordered);
+            for (int k = 0; k < insertion.Length; ++k)
+                tri.InsertPoint(insertion[k]);
             tri.EnsureDelaunay();
 
             // segments split at the points on them (the points whose boxes overlap the segment's, from a grid)
@@ -4598,6 +4643,8 @@ namespace g3
                 edgeLines[ti] = edge_planes_to_triangles(edgePlanes, edgeKeys);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
             tri.EnsureDelaunay();
+            System.Threading.Interlocked.Add(ref TriangulationFlips, tri.Flips);
+            System.Threading.Interlocked.Add(ref TriangulationLinearSearches, tri.LinearSearches);
             if (local != null) {
                 System.Threading.Interlocked.Add(ref LocalFilterDecided, local.Decided);
                 System.Threading.Interlocked.Add(ref LocalFilterPoints, local.Count);

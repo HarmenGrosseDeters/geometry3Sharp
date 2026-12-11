@@ -1,0 +1,159 @@
+# Tunnel digger game: design note and dig-latency spike
+
+Status: spike and chunked dig prototype measured 2026-12-10 (section 4a); the gate passed; the game itself is not started. Idea: [ROADMAP.md](../ROADMAP.md) (game example, owner 2026-12-09). Findings it builds on:
+[DOGFOODING_DEMOS_2026-11.md](../research/DOGFOODING_DEMOS_2026-11.md) (WebAssembly speed and bits).
+
+## 1. Idea and purpose
+
+A small first-person or fly-through digger in the browser demo stack (`demos/G3Demos`, Blazor WebAssembly plus three.js). The player digs into a solid block;
+each dig is an exact Boolean difference. The purpose is dogfooding, not a product: an interactive loop of repeated exact Booleans on a growing mesh shows
+accumulated robustness and speed problems that single-shot corpus tests do not, and it measures what the library can do in WebAssembly.
+
+Prior art: games that deform terrain use voxels (Minecraft style, Teardown) or a signed distance field with marching cubes or dual contouring, because a
+dig is a cheap local density edit. Mesh CSG digging is rare. The library has both routes (`MarchingCubes`, `AdaptiveDualContouring`, exact Booleans). This game
+uses the Boolean route on purpose: exact, watertight at every step, no voxel staircase, and the same bits as the desktop.
+
+## 2. Library search (AGENT_WORKFLOW section 3.1)
+
+| Need | Building block | Status |
+|---|---|---|
+| Dig | `ExactMeshBoolean` (Difference), `SolidBooleanPipeline` | covered, measured in section 4 |
+| Lining of a tunnel | `MeshMiteredOffset`, `MeshOffset` | covered, not measured here |
+| Walkable floor (navigation mesh) | `ConstrainedDelaunayMesh2`, `QualityMesh2` on the floor polygon, `Clipper2Polygons` for 2D offsets | covered; the extraction of the floor polygon from the dug mesh is game code |
+| Runtime LOD | `Reducer` (with `MaxDeviation`) | covered, not measured here |
+| Picking a dig point | `DMeshAABBTree3` ray queries (or three.js raycast on the render mesh) | covered |
+| Browser shell | `demos/G3Demos` (viewer.js, OrbitControls, Probe case runner, e2e check) | covered; first-person camera and game loop are missing |
+| Chunked world, tunnel graph, dig tool, walker | none | game code |
+
+## 3. Spike
+
+`demos/G3Demos/Demos/DigSpike.cs`: a block of 13 by 4 by 4 units (12 triangles), then `Digs` Boolean differences with one cutter each, timed per dig, with the
+result of every dig fed into the next. The tunnel cutters use exact rational circles (`Shapes.Circle` through `PrismZ`); the blob spheres come from `Shapes.Sphere` (normalized cube; only correctly rounded square roots, no `Math.Sin` or `Math.Cos`). So native and browser get the same input bits. Two scenes:
+
+- **tunnel:** 48 overlapping pipe segments (12-gon, radius 0.5, length 0.5, step 0.25) along a path that wiggles by dyadic steps; the tunnel ends inside the block.
+- **blobs:** 48 spheres (`Sides` 10 vertices per cube edge) at pseudo-random positions in the block; they overlap, so the surface grows with every dig.
+
+A native host (`demos/DigSpikeNative`, the same source file against the library's netstandard2.0 build) and `demos/G3Demos/e2e/dig-spike.mjs` (headless Chromium
+on a published build) run the same scenes, with the parameters `{"Mode":"tunnel","Engine":"boolean"}` (defaults: 48 digs, 12 sides) and `{"Mode":"blobs","Engine":"boolean","Sides":10}`. Both Blazor builds were published with the .NET 10.0.115 SDK, wasm-tools 10.0.16, on 4 cores. Each number is a single run without warm-up (the first native dig includes the JIT), so small differences (for example p95 79 against 47 ms) are not conclusive; the trends are.
+
+## 4. Results
+
+| Scene (triangles at the end) | Runtime | Median / p95 / max ms per dig | Total ms |
+|---|---|---|---|
+| tunnel (2,322) | native netstandard2.0 on net10.0 | 24 / 79 / 494 (first dig is JIT) | 2,063 |
+| tunnel | browser AOT | 24 / 47 / 48 | 1,263 |
+| tunnel | browser interpreted | 110 / 184 / 223 | 5,516 |
+| blobs (24,438) | native | 79 / 186 / 369 | 4,698 |
+| blobs | browser AOT | 168 / 277 / 293 | 8,087 |
+| blobs | browser interpreted | 656 / 937 / 1,084 | 28,060 |
+
+- **Bits:** the hash chain over the vertex bits of every intermediate result and the final hash are identical in all three runtimes, for both scenes
+  (tunnel `c0a67210f479b818`, blobs `97cc969f1bfeb74c`). All 96 digs succeed; every final mesh is closed, winding-closed and manifold (blobs end with 2 components: a sphere cut off the block).
+- **Latency grows with the whole mesh:** a dig is a Boolean of the entire world against a small cutter, so the cost rises with the world's triangle count
+  (blobs AOT: 11 ms at 12 triangles, about 290 ms at 24k). With the world as one mesh the interactive budget (about 100 to 200 ms per dig) holds up to roughly 2 to 8k triangles in AOT and 1 to 2k interpreted (interpolated from one run each).
+- **AOT is needed:** interpreted is 4 to 5 times slower than AOT here, at 12 MB against 48 MB of download.
+
+## 4a. Chunked dig prototype (step 2 of the plan)
+
+`demos/G3Demos/Demos/DigChunks.cs` (`ChunkedWorld`, engine part, game independent; `DigChunks.Run`, the measurement). The world is a box of 24 by 24 by 8 units split into closed blocks; a dig is one exact difference per chunk whose closed bounds meet the cutter's bounds (a cutter flush with a chunk plane also takes the neighbour, whose face is imprinted so that the seam can be hidden, section 4b). The run first digs 1 sphere per step (radius 0.5, 10 vertices per cube edge) until the world has 50k triangles (all chunks, seam faces included), then measures 24 digs while it grows to about 73k. Every 4th dig is aligned with a chunk plane: a box with a face exactly in the plane (coplanar case) or a sphere centred in it. Run natively with `DigSpikeNative dig-chunks '{"Chunk":4}'`, in the browser with `e2e/dig-chunks-gate.mjs` (pins the native bits).
+
+| Chunk edge (grid) | Native median / p95 / max ms | Browser AOT median / p95 / max ms | Seam digs, AOT median / max |
+|---|---|---|---|
+| 2 (12x12x4) | 24 / 64 / 68 | 40 / 71 / 90 | 45 / 51 |
+| 4 (6x6x2) | 20 / 65 / 77 | 35 / 76 / 137 | 44 / 75 |
+| 8 (3x3x1) | 33 / 96 / 163 | not run | not run |
+| 24 (one mesh) | 155 / 180 / 187 | 727 / 868 / 892 | 727 / 892 |
+
+- **Gate passed:** median 35 ms (chunk 4, at 50k to 73k world triangles) against the limit of 100 ms; the p95 is 82 ms. Chunking is 7 times faster than one mesh natively and 20 times in the browser.
+- **Bits:** the hash chain and the final hash of the chunk 4 and chunk 2 runs are identical native and in the browser. All Booleans succeed, also for the coplanar and the straddling cutters; every chunk is closed, winding-closed and manifold.
+- **Seams:** the tunnel faces in grid planes inside the world (`seamTris`: 6,072 of 73k at chunk 4, 14,724 at chunk 2) are the internal coplanar faces that rendering must hide; the count grows with the chunk count. Chunk 4 is the default for the game.
+- Chunk-4 numbers are those of the flush-aware overlap rule of section 4b; the hashes pinned in `e2e/dig-chunks-gate.mjs` are `dec87480e5fa663d` / `6efc1b2a4628b203`.
+- **A failed chunk Boolean is an error:** `ChunkedWorld.Dig` leaves the chunk unchanged and reports the failure; a game must treat it as an error (show it, count it, never continue silently), as the demos do, because the neighbouring chunks of that dig have already changed and the world would no longer match the player's cut.
+- Not done here: merging chunks across seams (union) and `Reducer` on far chunks (step 4).
+
+## 4b. Playable core (step 3 of the plan)
+
+A new tab "Tunnel digger" in `demos/G3Demos` (`Pages/DigGame.razor`, `wwwroot/js/dig.js`, `Demos/DigGame.cs`). All geometry runs in C# (`GameWorld`: brushes on a 1/16 grid, `ChunkedWorld.Dig`, hash chain, checks of the touched chunks); `dig.js` only draws (three.js, z up), moves the camera (drag, W A S D, Q / E), picks the point under the pointer by a ray against the drawn chunks, and shows a ghost of the brush. A click sends the pick to C#, which digs and replaces the meshes of the touched chunks; one dig per click, so a dig never queues behind another. The world is 16 by 16 by 8 units in 32 chunks; brushes are a sphere of radius 0.5 or 1 and a 12-gon pipe along the dominant view axis; vertex colours show strata bands of one unit (the first sketch of the layers a mining game needs).
+
+- **Hidden seams:** `ChunkedWorld.VisibleTriangles` hides a triangle in an inner grid plane when its centroid lies in a triangle of the neighbour's face in the same plane. A face the neighbour lost (a flush cutter opened it) stays drawn as the cavity wall. This needs the neighbour of a flush cutter to be imprinted too, so `Overlapping` uses closed bounds: a cutter that only touches a chunk face goes through the Boolean for that chunk.
+- **Checks:** the HUD shows digs and failures, the last dig time and chunks touched, the median dig, triangles (all / drawn), whether every touched chunk is closed and manifold, and the hash chain.
+- **Browser check:** `e2e/dig-game.mjs` replays a scripted 24-dig sequence (Probe case `game`; native: `DigSpikeNative game '{"Digs":24}'`) and requires the same bits as native (`chain=94ee8c614753e39e out=28d1cae91ef01686`), then clicks the canvas, requires that each click digs, no dig fails and the touched chunks stay sound. In AOT a click dig takes about 66 ms (median of 4, mostly the first digs with the large cutters at 12k triangles).
+- **Not done:** lining, navigation mesh and LOD (step 4); sky, collision of the camera with the world, saving.
+
+## 4c. Lignite mine demo (mining follow-up)
+
+A second tab "Lignite mine" (`Pages/MineGame.razor`, `Demos/MineGame.cs`) on the same engine and the same `dig.js`. The field is 32 by 32 units (1 unit = 10 m): an overburden layer of 8 units (top soil, loess, sand, grey and brown clay) over a coal seam of 2 units, each its own `ChunkedWorld` in its own frame (z measured from the layer's base, so a layer's chunk planes stay dyadic); the layer interface is two coincident faces of different meshes, drawn front side only. `MineWorld.CreatePit` starts a game with an open pit of four benches (Sohlen): floors 2 units apart, each 3 units narrower, batters of 1 : 2 (a dyadic shift of the corners, so the walls stay planar), a berm of 2 units between benches, and the last floor on top of the seam. The pit's own volume (2,410.7 units^3, checked by a test) is not counted: the balance starts from it. The page draws the strata by height in a shader, the sun with shadows, the ground around the field and a bucket-wheel excavator at the last cut.
+
+- **Cut:** a bucket-wheel cut is one exact solid, an annular sector around a pivot (the exact rational circle, so the same bits everywhere), extruded to the bench height and optionally sheared along the heading by a dyadic factor: the top is shifted over the foot, so the cut leaves a real 3D overhang that no height field can hold. The heading is the nearest 64th turn by dot products (no `Math.Atan2`). The cut is subtracted from every layer it reaches, one Boolean per touched chunk.
+- **Checked volumes:** the removed volume of a layer is the volume change of its touched chunks (the Booleans are exact, the volume sums are floating point). With "verify", each chunk's change is compared with the volume of its Intersection with the cutter, and the check holds to 1e-9 units^3 (the residual is about 1e-13 in the scripted run). Coal and overburden are accounted per layer (m^3 with 1 unit = 10 m; t with 1.3 and 1.8 t per m^3), with the stripping ratio.
+- **Haul and spoil:** removed overburden goes to the haul as bank volume. A dump unions a frustum heap into one spoil mesh and consumes haul by its loose volume divided by the swell (1.25); with too little haul the dump is refused and nothing changes. The overburden balance, initial volume minus the volume now minus (haul plus spoil / swell), is 4e-13 units^3 in the scripted run; the page shows it with a red mark above 1e-9.
+- **Section view:** `MineWorld.Section` cuts the whole mine at a plane (x or y, any half-unit position): an exact Boolean difference with a half-space box on each chunk the plane crosses, chunks wholly behind it are dropped, the world itself is not changed. The cap faces lie exactly in the plane; their area per stratum is the area of each cap triangle clipped to the stratum's height range, shown with labels next to the cap (the strata areas of a pit through its centre equal the analytic bench profile in a test). A plane on a chunk plane keeps the neighbouring chunk's face as the cap.
+- **Conveyor and spreader:** `MineWorld.SpreaderRun` is the end of the conveyor: it puts the haul on a dump field east of the pit (30 heap positions, 5 units apart, so the heaps do not touch and their loose volumes add up), one exact union per heap, until the haul no longer covers the next heap (refused, nothing changes) or the field is full. The page shows the belt from the pit over posts to a boom at the next heap, and bars for dumped against hauled overburden, the stripping ratio against the Hambach figure 6.2 : 1 and the dump field; the balance residual stays below 1e-9 units^3 (a test; about 1e-12 in the browser run).
+- **Bench planning:** `BenchPlan` turns a plan outline (any simple polygon, convex or not; clockwise input is reversed) into a staircase: bench k has its floor at `FloorTop - k * BenchHeight` and its outline is the previous floor outline moved inwards by the berm (2) plus the batter's foot (`Batter * BenchHeight`). The cutter of a bench is a closed solid from its floor to the top whose top outline is the mitered offset of the floor outline by `Batter * height`, so every wall is a plane of one slope, also at reflex corners (the miter uses square roots only, no trigonometry; scaling a plan by 2 scales the cutter bit for bit). A plan is refused when the outline is not simple, a bench no longer fits, or the top outline leaves the 32 by 32 field. Tests check the offset area and the cutter volume against closed forms (`A + L d + d^2 * sum tan(turn / 2)`, integrated over the height) on a right-angled and an oblique polygon, and the removed volume of a planned pit against the exact union of its cutters clipped to the world.
+- **Hambach-inspired scenario:** `HambachScenario` is a kidney-shaped plan with five benches of 30 m (walls 0.75 : 1, berms 10 m) over the seam, at its own scale of 1 unit = 20 m (`MineWorld.Metres`; every m3, t and m2 figure of the page follows it, the geometry is in units and does not change). The numbers come from a W-E and a N-S profile of the Geobasis NRW terrain model (dl-de/zero-2-0), read off once outside the repository (rim about 120 m, profile floor -188 m, steep runs of 12 to 30 m over about 40 m, berms 10 to 30 m) and from public pit figures; the window is a 640 m cut-out, so its stripping ratio is what the geometry gives, not the real 6.2 : 1 (sources: `docs/sources/terrain-analysis-and-spatial.md`). Tests: the scenario builds, the removed volume equals the exact union of its cutters clipped to the world, the last floor is the seam top, the scale changes reported volumes only.
+- **Recultivation lake:** `MineWorld.Lake(h)` fills every void of the mine up to the absolute level `h`: per chunk the water is the exact Boolean difference of the chunk's box below the level and the chunk mesh (chunks wholly below count box volume minus mesh volume, chunks wholly above nothing), so the water volume is the exact void below the level and the surface is the set of the upward horizontal faces at the level (their area is the pit's cross-section there). `LevelForVolume` finds the level for a water volume by bisection (a multiple of 1/256 unit). An enclosed cave fills too: this is a model of the pit filling up, not a hydraulic simulation. The page has a level slider with the exact volume and surface area, a time-lapse button, and the water follows later cuts. Tests: a one-bench pit whose void is the integral of `(16 + (z - z0))^2` (levels below the floor, on a chunk plane, in the seam layer, at the rim), the surface area equals the section, the bisection brackets the target level, and the void of a cut equals the removed volume.
+- **Browser check:** `e2e/mine-game.mjs` replays 8 scripted cuts and 4 dumps (Probe case `mine`, native `DigSpikeNative mine '{"Cuts":8}'`) and requires the same bits as native (`chain=8e30cd085f0641a8 out=e2022ee4316ac626`), then cuts and dumps by pointer clicks and requires sound chunks, a refused empty dump, and residuals below 1e-9.
+- **Not done:** haul trucks and a belt that moves (the haul is a volume), slope stability, a real lignite seam (one flat seam here), a free-form excavator pose (the sector is the wheel's swept volume only).
+
+## 4d. Follow-up roadmap (owner OK 2026-12-11; one PR per feature, each with its own review)
+
+Ideas that use what the library does best (exact Booleans, repair, offsets, remeshing). Order for the lignite demo first, the tunnel digger second.
+
+| Area | Idea |
+|---|---|
+| Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope; section 4c, done); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed; section 4c, done) next to a procedural random-mine generator; recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life; lake and time-lapse of the filling are in section 4c, done). |
+| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
+| Both | Export of the current state as a watertight STL (repair plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
+
+## 4e. Boring machine (roadmap item 1)
+
+`Demos/TunnelBoring.cs` (`TunnelBore`, `TunnelProfile`, `TunnelFrames`, `TunnelSpline`, scripted run `TunnelBoreScript`, Probe case `tbm`) and a panel in the Tunnel digger tab. A convex cutter profile (a 12-gon of radius 0.75 from the exact rational circle) is swept along a Catmull-Rom spline; the spline is resampled by arc length and cut into rings of 1 unit (1 unit = 1 m), two segments each.
+
+- **Frames:** rotation-minimizing frames by double reflection, with only `+ - * /` and correctly rounded square roots, so the bits equal the browser's. The section planes are the miter planes of the neighbouring segments; a path whose bend is too tight for the profile (the miter shifts at the profile radius add up to 0.9 of a segment) is refused with a status, and nothing is dug.
+- **Advance:** one ring is one closed swept solid (a fan cap at each end) and one exact Boolean per touched chunk. Neighbouring rings share their section vertices bit for bit, so a ring starts exactly on the face the previous one ended with (the flush case of 4b). The removed volume is the volume change of the touched chunks and equals the solid's volume in a test (1e-9); rings that cross a chunk plane agree only to the rounding of the chunk results (1e-13 to 1e-7), and the rings at the ends of the default path, which leave the world, remove less than their solid.
+- **Lining:** the shell between the cutter profile and its mitered inward offset (each edge moves by the thickness 0.125, a test measures it), built directly as a closed mesh per ring; the lining stays flush with the wall (up to that rounding at chunk planes). Rings alternate in colour. The page shows the rings, the excavated and the lining volume.
+- **Check:** `e2e/dig-game.mjs` pins the scripted run (`DigSpikeNative tbm '{"Rings":8}'`: `chain=9fdf5710bf365c61 out=dc2ebde7852970cb liningHash=57272e094186f061`) and clicks the advance buttons. Not done: a thrust animation, lining joints and bolts.
+
+## 4f. Ore veins and water pockets (roadmap item 2)
+
+`Demos/TunnelGeology.cs` (`Geology`, `Inclusion`, `GeologyScript`, Probe case `geo`): a seeded set of closed bodies inside the rock, flat sheared ellipsoids (ore veins) and spheres (water pockets), built from the exact-circle sphere with dyadic scale and shear and positions on the 1/16 grid, so the same seed gives the same bits natively and in the browser. A seed is a number; a boring run uses the path to place every second body near it.
+
+- **Exact volume mined:** a dig cuts every body whose bounds meet the cutter with two exact Booleans. The volume of the Intersection is the ore or water taken; the Difference replaces the body. The two volumes add up to the body's volume before, checked to 1e-9 units^3 on every cut; a violation is a failed dig, not a silent one (the bodies before the failing one are already cut, so a ring that fails on geology cannot be completed: a failed dig stops the run). Per dig, rock = removed volume of the chunks minus ore minus water (the bodies are part of the solid); the page shows the ledger, which balances to zero.
+- **Water:** the first cut of a pocket breaches it (counted once); the volume cut is released into the tunnel. No flooding simulation.
+- **Library finding:** in the seed 3 run, `Difference(body, cutter)` returned a closed, manifold mesh whose volume was 9.6e-9 off while Intersection, Union and `Difference(cutter, body)` agreed to 1e-15 (reported to the coordinator for an issue). The cut then takes the remainder as `Difference(body, Intersection)`, which passes the identity; `retries` counts it, and a test witnesses it (update the pin when the library is fixed).
+- **Page:** a seed field, a checkbox that shows the bodies through the rock (gold ore, blue water; otherwise they show where a cut exposes them), and the ledger. Check: `e2e/dig-game.mjs` pins `DigSpikeNative geo '{"Seed":7,"Rings":8}'` (`geoHash=47f8a0b18e31db90`) and the page ledger.
+
+## 5. Decision: AOT (owner 2026-12-10)
+
+The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting the 48 MB download against 12 MB for the interpreted build. `.github/workflows/pages.yml` already publishes the demos AOT-compiled, so no workflow change is needed. The interpreted build stays a measurement baseline only.
+
+## 6. Design (if the game is built)
+
+- **Chunks:** the world is a grid of closed blocks (for example 4 by 4 by 4 units), each its own mesh, so a dig touches only the chunks its cutter overlaps and costs the
+  per-chunk price (the tunnel scene at 1 to 2k triangles: 6 to 48 ms in AOT). Open question for the first game PR: chunk faces. A closed block per chunk keeps every Boolean
+  valid; the visible chunk seams are coplanar internal faces that must be hidden (render only faces not shared with a neighbour) or merged by a union before LOD.
+- **Dig tool:** a fixed set of procedural brushes (sphere, 12-gon pipe segment), dyadic positions, a dig rate limit, and a preview (ghost brush) while the Boolean runs. The
+  Boolean runs in the Blazor thread (single threaded): the UI freezes for the dig time, so digs are queued and one per frame at most.
+- **Lining and LOD:** the lining is `MeshMiteredOffset` of the tunnel wall inward, built after the dig stops; LOD is `Reducer` with `MaxDeviation` on far chunks.
+- **Navigation mesh:** the floor polygon of the tunnel (cut by a plane at walking height) goes to `ConstrainedDelaunayMesh2`; a walker follows a path on it.
+- **Checks shown:** every dig shows status, ms, triangles, `NotCleanReasons` and the hash chain, as the other demos do.
+
+## 7. Risks
+
+| Risk | Note |
+|---|---|
+| Dig latency in the browser | Section 4: whole-world Booleans do not scale; chunking is a must, a coarse preview is likely. A first PR measures chunked digs before any game code. |
+| Bits across platforms | The spike matches native bit for bit in both browser builds. Findings 6 and 16 of the dogfooding study (`Solidify`, `Math.Sin`) show where it can break: game code must not use `Math.Sin` or `Math.Cos` for geometry. |
+| Mesh growth | Repeated digs on one spot add triangles; `Reducer` or a union of chunk pieces must keep a bound. Not measured. |
+| Coplanar chunk seams | Cutters aligned with a chunk face are the hardest Boolean case (exact, but slow); the brush set uses dyadic offsets that avoid it, and a test must dig exactly on a seam. |
+| Scope creep | One procedural level, no assets, no sound; the game is a harness. |
+
+## 8. Plan
+
+1. This note, the spike, the browser check script (this PR).
+2. (done, section 4a) Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved. `demos/DigSpikeNative` is not built by CI and can break when `Core.cs` or `ComplexShapes.cs` change: this step either folds the native host into the e2e check or adds a build line to the linux job (a workflow change, owner decision).
+3. (done, section 4b) Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
+4. Lining, navigation mesh and LOD.
+5. A guide and a compiled example in `docs/examples/` (the dig sequence without the browser).
+
+Size estimate: 6 to 10 sessions and 3 to 5 PRs for a playable prototype. A Unity example (`G3_USING_UNITY`) is a separate follow-up.

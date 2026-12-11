@@ -866,6 +866,16 @@ namespace gs
         /// <summary> (opt-in prototype, #2429) Thread-local default for KeepLocalAboveMaxFraction (benchmarks/tests). </summary>
         [ThreadStatic]
         internal static bool DefaultKeepLocalAboveMaxFraction;
+        /// <summary>
+        /// (opt-in, #2429) When true, if the initial local refinement fits within MaxLocalFraction and a grow
+        /// round pushes it above MaxLocalFraction, keep the local result (and any subsequent non-manifold
+        /// rounds) instead of discarding it and rebuilding globally. A subsequent new refinement level above
+        /// MaxLocalFraction still falls back globally to avoid an 8x fine rebuild. Default false (unchanged).
+        /// </summary>
+        internal bool KeepLocalAfterGrow = DefaultKeepLocalAfterGrow;
+        /// <summary> (opt-in, #2429) Thread-local default for KeepLocalAfterGrow (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static bool DefaultKeepLocalAfterGrow;
         /// <summary> (opt-in prototype, #2429) Thread-local default for StepOneLevelAtATime (benchmarks/tests). </summary>
         [ThreadStatic]
         internal static bool DefaultStepOneLevelAtATime;
@@ -876,6 +886,7 @@ namespace gs
         internal sealed class RefinementStats
         {
             public bool UsedGlobalFallback;
+            public bool KeptLocalAfterGrow;
             public int CoarseSurfaceCells;
             public int InitialRegionSurfaceCells;
             public int FinalRegionSurfaceCells;
@@ -1060,7 +1071,7 @@ namespace gs
             WindingNumberOctree fine = null;
             HashSet<Vector3i> region = new HashSet<Vector3i>();
             int used = 0, log2F = 0, growRounds = 0;
-            bool recordedInitial = false;
+            bool recordedInitial = false, keptAfterGrow = false;
             var timer = new System.Diagnostics.Stopwatch();
             while (true) {
                 bool newLevel = false;
@@ -1097,16 +1108,23 @@ namespace gs
                 }
                 stats.FinalRegionSurfaceCells = inRegion;
                 if (!KeepLocalAboveMaxFraction && inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
-                    tooLarge = true;
-                    foreach (var kv in dc.PhaseMilliseconds)
-                        add_phase(kv.Key, kv.Value);
-                    WindingEvaluations = octree.WindingEvaluations;
-                    WindingNodes = octree.NodeCount;
-                    foreach (WindingNumberOctree fo in fineOctrees) {
-                        WindingEvaluations += fo.WindingEvaluations;
-                        WindingNodes += fo.NodeCount;
+                    if (KeepLocalAfterGrow && !newLevel) {
+                        keptAfterGrow = true;
+                        stats.KeptLocalAfterGrow = true;
+                    } else {
+                        tooLarge = true;
+                        stats.KeptLocalAfterGrow = false;
+                        stats.GrowRounds = growRounds;
+                        foreach (var kv in dc.PhaseMilliseconds)
+                            add_phase(kv.Key, kv.Value);
+                        WindingEvaluations = octree.WindingEvaluations;
+                        WindingNodes = octree.NodeCount;
+                        foreach (WindingNumberOctree fo in fineOctrees) {
+                            WindingEvaluations += fo.WindingEvaluations;
+                            WindingNodes += fo.NodeCount;
+                        }
+                        return null;
                     }
-                    return null;
                 }
                 int F = 1 << log2F;
                 timer.Restart();
@@ -1154,7 +1172,7 @@ namespace gs
                 int inRegion = 0;
                 foreach (Vector3i c in octree.SurfaceCells)
                     if (region.Contains(c)) inRegion++;
-                if (!KeepLocalAboveMaxFraction && inRegion > MaxLocalFraction * octree.SurfaceCells.Count)
+                if (!KeepLocalAboveMaxFraction && !keptAfterGrow && inRegion > MaxLocalFraction * octree.SurfaceCells.Count)
                     break;
                 stats.FinalRegionSurfaceCells = inRegion;
                 int F = 1 << log2F;

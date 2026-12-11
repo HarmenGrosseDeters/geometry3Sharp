@@ -89,6 +89,7 @@ namespace g3
             // Stryker disable once Statement
             last = 0;
             LinearSearches = 0;
+            Flips = 0;
             rng = 0x9E3779B9;
             needDelaunay = false;
             init_outer(c0, c1, c2);
@@ -230,6 +231,8 @@ namespace g3
         int last = 0;
         /// <summary> point locations that fell back to the linear search (for tests: the walk should find almost all) </summary>
         internal int LinearSearches;
+        /// <summary> edge flips (Lawson, constraint insertion, MakeDelaunay) since Reset (for tests and benchmarks: quadratic in the point count for a monotone insertion order of nearly collinear points, #2451) </summary>
+        internal int Flips;
         readonly int[] o = new int[3];
         uint rng = 0x9E3779B9;
 
@@ -320,6 +323,7 @@ namespace g3
             remove_tri(t2);
             add_tri(c, a, d);
             add_tri(d, b, c);
+            Flips++;
             return true;
         }
 

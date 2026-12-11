@@ -12,4 +12,5 @@ Measured performance investigations, profiling studies, and scaling analyses for
 | [EXACT_BOOLEAN_PERFORMANCE.md](EXACT_BOOLEAN_PERFORMANCE.md) | Profiling state and optimization handover for `ExactMeshBoolean` / `ExactMeshArrangement` |
 | [EXTREME_RUNTIME_BOOLEANS.md](EXTREME_RUNTIME_BOOLEANS.md) | Inventory, GC impact, and stage breakdowns for extreme-runtime boolean pairs |
 | [SAFE_ROUNDING_THINGI10K.md](SAFE_ROUNDING_THINGI10K.md) | `MeshRobustRepair` with `SafeRounding` off and on, on the 4476 self-intersecting Thingi10K models of at most 1M triangles, next to Valque and Lazard 2025 |
+| [QUAD_REMESHER_THINGI10K.md](QUAD_REMESHER_THINGI10K.md) | `QuadRemesher` success rate on 850 closed Thingi10K models and the remeshed last run (#2535) |
 | [REMESHER_PHASE2_MEASURED.md](REMESHER_PHASE2_MEASURED.md) | Measured cost and quality impact of `Remesher` quality and self-intersection safeguards (`ApplySafePreset`) |

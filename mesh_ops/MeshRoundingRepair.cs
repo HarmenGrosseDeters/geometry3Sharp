@@ -17,7 +17,7 @@ namespace g3
     /// separation in meshes", CAD 2019), applied after rounding: contract a short edge (length at most
     /// MaxDisplacement times the diagonal; the kept vertex at one of the two ends, which keeps the
     /// coordinates as they are, or at the midpoint), flip an edge (caps), and, beyond the paper, move a single
-    /// vertex by a tiny amount (along the normal of the triangle it intersects or away from the base of a
+    /// vertex by a small amount, within MaxDisplacement (along the normal of the triangle it intersects or away from the base of a
     /// cap), which separates intersections that no contraction can (sheets that come within a rounding unit
     /// of each other), and zip two caps on both sides of an edge whose apexes lie on it (a flip would give two
     /// caps again: both are removed and the neighbouring edges along the segment split at the apexes), and,
@@ -500,6 +500,17 @@ namespace g3
         /// </summary>
         public double VolumeBefore, VolumeAfter;
         /// <summary>
+        /// VolumeAfter - VolumeBefore: the volume of the repaired mesh minus that of the rounded one, 0 when the repair changed nothing. It
+        /// includes minus the volume of the components removed as tiny or thin (RemovedComponentInfos; VolumeAfter is without them), so
+        /// the bound below holds for the moves of the surface only when RemovedComponents is 0. For an open mesh it is not a volume (see
+        /// VolumeBefore), and it is not finite where VolumeBefore is not. The repair moves the surface by up to
+        /// MaxDisplacement of the diagonal (MaxDrift is the farthest it moved), not by "tiny amounts", so the volume of a boolean's result
+        /// differs from that of the exact solid by about this much plus the rounding of the vertices (a few ulps per vertex): on a chain
+        /// of cuts the changes add up (#2571). A caller that needs the volume of the exact solid uses ExactMeshBoolean with SafeRounding = false
+        /// (contacts stay, see Contacts) or ResultExactVertices
+        /// </summary>
+        public double VolumeChange { get { return VolumeAfter - VolumeBefore; } }
+        /// <summary>
         /// with SharedPositionsTouch and the exact points of the vertices known (ExactMeshBoolean): positions where the
         /// rounding put vertices of different exact points, before and after the repair. Unlike vertices of one exact
         /// point (where solids touch), these are contacts the exact solid does not have; the repair separates them by
@@ -748,6 +759,8 @@ namespace g3
         internal long SkippedExactQueries;
         // for tests: the searches of intersecting_pairs in the last Apply (full, incremental, none: the mesh unchanged)
         internal int FullPairSearches, IncrementalPairSearches, UnchangedPairSearches;
+        [ThreadStatic] internal static bool DisableFastFlaggedInvertedOnThisThread;
+        internal int FastFlaggedInvertedCalls;
         /// <summary> minimum vertex degree in the mesh to activate hub-star decomposition in intersecting_pairs_all (#2230 Step 1) </summary>
         internal const int DefaultHubDegree = 64;
         [ThreadStatic] internal static bool DisableHubJoinOnThisThread;
@@ -967,6 +980,7 @@ namespace g3
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
+            FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
             MeasuredBefore = -1;
@@ -6729,6 +6743,8 @@ namespace g3
         internal IEnumerable<List<int>> components_unless_clearly_kept()
         {
             component_labels(Mesh, out int[] compStart, out int[] compTris);
+            lastCompStart = compStart;
+            lastCompTris = compTris;
             var state = new byte[Mesh.MaxTriangleID];
             var stack = new List<int>();
             var walk = new List<int>();
@@ -6747,6 +6763,7 @@ namespace g3
             }
         }
         bool lastClearlyKept;
+        int[] lastCompStart, lastCompTris;
         /// <summary> (tests) every component of ClearlyKeptFrom triangles or more counts as clearly kept: with CheckOnThisThread the loop must throw
         /// on the first one it decides on, or whose keep shortcut does not hold </summary>
         internal bool ClearlyKeptForced;
@@ -6817,7 +6834,7 @@ namespace g3
 
         // the component of seed in the order of connected_components (depth first from it, the neighbours pushed in edge order),
         // into comp; state as there, shared by the walks of one labelling (a walk visits only its own component)
-        static void walk_component(DMesh3 mesh, int seed, byte[] state, List<int> stack, List<int> comp)
+        internal static void walk_component(DMesh3 mesh, int seed, byte[] state, List<int> stack, List<int> comp)
         {
             comp.Clear();
             stack.Add(seed);
@@ -7362,11 +7379,13 @@ namespace g3
             var remove = new List<int[]>();
             var infos = new List<RemovedComponentInfo>();
             var before1216 = new List<int[]>();
+            int before1216Tris = 0, invertedTris = 0;
             List<int[]> inverted = null;
             List<RemovedComponentInfo> invertedInfos = null;
             // (the components by a labelling: a large one that is certainly neither tiny, nor thin, nor of numerically zero volume
             // is passed over without its depth-first walk; every other one is walked as connected_components walks it, in the same
             // order of components: components_unless_clearly_kept)
+            lastCompStart = lastCompTris = null;
             foreach (List<int> comp in components_unless_clearly_kept()) {
                 if (comp == null)
                     continue;
@@ -7428,6 +7447,7 @@ namespace g3
                         int[] ids = comp.ToArray();
                         remove.Add(ids);
                         before1216.Add(ids);
+                        before1216Tris += ids.Length;
                         infos.Add(removed_info(comp.Count, sum, volume, largest, bounds, RemovalReasons.ZeroVolume));
                         continue;
                     }
@@ -7435,6 +7455,7 @@ namespace g3
                         int[] ids = comp.ToArray();
                         if (gs.MeshPostRepairCleanup.volume_sign(Mesh, ids) < 0) {
                             (inverted ?? (inverted = new List<int[]>())).Add(ids);
+                            invertedTris += ids.Length;
                             (invertedInfos ?? (invertedInfos = new List<RemovedComponentInfo>())).Add(removed_info(comp.Count, sum, volume, largest, bounds, RemovalReasons.InsideOutResidue));
                         }
                     }
@@ -7454,6 +7475,7 @@ namespace g3
                 }
                 int[] edited = comp.ToArray();
                 before1216.Add(edited);
+                before1216Tris += edited.Length;
                 // the rule of #1216
                 Before b = before_of(comp);
                 RemovalReasons reason;
@@ -7485,16 +7507,39 @@ namespace g3
                 }
                 infos.Add(info);
             }
+            gs.MeshPostRepairCleanup.FlaggedInvertedEvaluator invEval = null;
+            Func<List<int[]>, List<int[]>, List<int[]>> evalFlagged = (cands, gone) => {
+                if (DisableFastFlaggedInvertedOnThisThread || lastCompStart == null)
+                    return flagged_inverted(cands, gone);
+                if (invEval == null)
+                    invEval = new gs.MeshPostRepairCleanup.FlaggedInvertedEvaluator(Mesh, lastCompStart, lastCompTris);
+                FastFlaggedInvertedCalls++;
+                List<int[]> fast = invEval.Evaluate(cands, gone);
+                if (check) {
+                    List<int[]> reference = flagged_inverted(cands, gone);
+                    bool sameList = reference.Count == fast.Count;
+                    for (int k = 0; sameList && k < reference.Count; ++k)
+                        sameList = reference[k].Length == fast[k].Length && reference[k][0] == fast[k][0];
+                    if (sameList == false)
+                        throw new InvalidOperationException($"MeshRoundingRepair: fast flagged_inverted ({fast.Count}) differs from reference ({reference.Count})");
+                }
+                return fast;
+            };
+            List<int[]> oldFlagged = null;
+            bool oldFlaggedComputed = false;
             // never all of a non-empty mesh whose input was itself thin or tiny (#985, KeepWhenEmptied): the scale is that
             // of the largest component, so a flattened or long thin solid is thin or tiny by its own diagonal. Then nothing
             // is removed (every component stays, so that no cavity is lost) and each is counted as ScaleDisparity: the
             // repair is not clean. Without KeepWhenEmptied a result of thin pieces only goes (the slivers of A - A',
             // owner 2026-11-16). Judged on what the rule before #1216 would remove, so that the result and its verdict are
             // those of before where that rule would have emptied the mesh
-            if (KeepWhenEmptied && before1216.Count > 0) {
+            if (KeepWhenEmptied && before1216.Count > 0 && (DisableFastFlaggedInvertedOnThisThread || before1216Tris + invertedTris >= Mesh.TriangleCount)) {
                 var all = new List<int[]>(before1216);
-                if (inverted != null)
-                    all.AddRange(flagged_inverted(inverted, before1216));
+                if (inverted != null) {
+                    oldFlagged = evalFlagged(inverted, before1216);
+                    oldFlaggedComputed = true;
+                    all.AddRange(oldFlagged);
+                }
                 int triangles = 0;
                 foreach (int[] comp in all)
                     triangles += comp.Length;
@@ -7521,14 +7566,32 @@ namespace g3
                 // depth of what they enclose: a residue goes only if it is inside out both without the components that go
                 // now and without those the rule before #1216 removed, so that nothing goes that stayed before)
                 bool same = remove.Count == before1216.Count;
-                var old = new HashSet<int[]>(same ? new List<int[]>() : flagged_inverted(inverted, before1216));
-                var flaggedInfos = new List<RemovedComponentInfo>();
-                foreach (int[] comp in flagged_inverted(inverted, remove))
-                    if (same || old.Contains(comp)) {
-                        remove.Add(comp);
-                        flaggedInfos.Add(invertedInfos[inverted.IndexOf(comp)]);
+                if (DisableFastFlaggedInvertedOnThisThread) {
+                    HashSet<int[]> old = same ? null : new HashSet<int[]>(flagged_inverted(inverted, before1216));
+                    var flaggedInfos = new List<RemovedComponentInfo>();
+                    foreach (int[] comp in flagged_inverted(inverted, remove))
+                        if (same || old.Contains(comp)) {
+                            remove.Add(comp);
+                            flaggedInfos.Add(invertedInfos[inverted.IndexOf(comp)]);
+                        }
+                    infos.AddRange(flaggedInfos);
+                } else {
+                    List<int[]> flaggedRemove = evalFlagged(inverted, remove);
+                    if (flaggedRemove.Count > 0) {
+                        HashSet<int[]> old = null;
+                        if (same == false) {
+                            List<int[]> flaggedOld = oldFlaggedComputed ? oldFlagged : evalFlagged(flaggedRemove, before1216);
+                            old = new HashSet<int[]>(flaggedOld);
+                        }
+                        var flaggedInfos = new List<RemovedComponentInfo>();
+                        foreach (int[] comp in flaggedRemove)
+                            if (same || old.Contains(comp)) {
+                                remove.Add(comp);
+                                flaggedInfos.Add(invertedInfos[inverted.IndexOf(comp)]);
+                            }
+                        infos.AddRange(flaggedInfos);
                     }
-                infos.AddRange(flaggedInfos);
+                }
             }
             for (int i = 0; i < remove.Count; ++i) {
                 foreach (int t in remove[i])

@@ -190,6 +190,14 @@ namespace gs
         internal double RefinementSeconds;
         /// <summary> test hook: false switches off the fallback of a closed input whose faces do not close up (QuadHoleFill, #2338 option A) </summary>
         internal bool HoleFallback = true;
+        /// <summary>
+        /// test hook: false switches off the last run of a closed input, on an isotropically remeshed copy (RemeshedCopy, Compute()); true (the
+        /// default) runs it only where the input, its refined copy and the hole fallback gave no closed result
+        /// </summary>
+        internal bool RemeshRetry = true;
+        /// <summary> of the last Compute(): true if the result is the run on the remeshed copy </summary>
+        internal bool RemeshedRun;
+
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
 
@@ -269,6 +277,11 @@ namespace gs
         /// input has two triangles (a mesh with one open component is not closed) and the result has no boundary edge, and neither has its
         /// triangulation (DPolyMesh.ToDMesh3), which also skips no face (#2338: a closed polygon mesh with a face folded over an edge of the mesh
         /// does not triangulate closed; its manifoldness is not judged otherwise).
+        /// A closed input that is still refused after that run and after the hole fallback (QuadHoleFill) is run a last time on an isotropically
+        /// remeshed copy (#2535; Remesher, edges of half the target, projected onto the input; the input's triangulation, long thin triangles of a
+        /// CAD tessellation or a decimated mesh, is the usual cause of the refusal): the run is used if it closes as polygons and as triangles, has
+        /// the input's Euler characteristic and covers at least MinOpenCoverage of the input's area; otherwise nothing changes. A result that closed before is not
+        /// touched, bit for bit. Positions and the pure-quad repair then refer to the remeshed copy.
         /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -327,7 +340,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -422,6 +435,11 @@ namespace gs
             if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
                 DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
+            }
+            // (the retry on a remeshed copy: only where everything above failed, so a result that closes today is not touched)
+            if (RemeshRetry && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryRemeshedRun(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
             }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
@@ -618,6 +636,74 @@ namespace gs
                 }
             }
             return m;
+        }
+
+        /// <summary>
+        /// The last run of a closed input whose result does not close (#2535: on 850 closed Thingi10K models the default run closes 14 %, the run on an
+        /// isotropic copy 57 %): the extraction links lattice points of the input's vertices, which the long thin triangles of a CAD tessellation or a
+        /// Boolean result break. Runs the whole of ComputeCore on RemeshedCopy of the input (its own refined copy and hole fallback included, no further remeshed copy) and takes the run if it succeeds, closes as polygons and as triangles
+        /// (judged by openOf), has the Euler characteristic of the input (a remesh that collapses a thin handle changes it: 22 of 486 successes on the
+        /// corpus) and covers at least MinOpenCoverage of the input's area (measured on the input, not on the copy); then Positions and the pure-quad repair refer to that copy, the stage times are those of all runs, and RemeshedRun is true.
+        /// Returns whether the run was taken; if not, nothing of this instance changes.
+        /// </summary>
+        bool TryRemeshedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength);
+            double remeshSeconds = sw.Elapsed.TotalSeconds;
+            if (copy == null) return false;
+            var second = (QuadRemesher)MemberwiseClone();
+            second.Mesh = copy;
+            second.RemeshRetry = false;
+            second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
+            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
+            double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds; int splits = RefinementSplits; bool retry = RemeshRetry;
+            foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                fi.SetValue(this, fi.GetValue(second));
+            Mesh = caller;
+            RemeshRetry = retry;
+            RefinementSplits = splits;
+            FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + remeshSeconds;
+            RemeshedRun = true;
+            return true;
+        }
+
+        /// <summary>
+        /// Why the run on the remeshed copy is not taken, null if it is: no result, an open result (open: OpenReason of the polygons and their
+        /// triangles), the Euler characteristic of the result is not the closed input's (a thin handle lost or a part added), or the faces cover
+        /// less than MinOpenCoverage of the input's area (measured on the input, not on the copy)
+        /// </summary>
+        internal static string RemeshedRefusal(DPolyMesh result, DMesh3 caller, string open)
+        {
+            if (result == null || result.FaceCount == 0) return "no result";
+            if (open != null) return "open: " + open;
+            int euler = PolyMeshMetrics.Compute(result).EulerCharacteristic, expected = caller.VertexCount - caller.EdgeCount + caller.TriangleCount;
+            if (euler != expected) return "Euler characteristic " + euler + " instead of " + expected;
+            Coverage(result, caller, out double cover);
+            if (!CoversEnough(cover)) return "coverage " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+            return null;
+        }
+
+        /// <summary>
+        /// A closed manifold copy of the mesh remeshed to isotropic triangles of edge length maxEdge (Remesher, 20 passes, serial, smoothing 0.5, normal
+        /// flips prevented, projected onto the input: the input the stage 2 gates always had), or null if the mesh is not closed, the copy would
+        /// exceed the size budget of RefinedCopy (4 times the input's triangles plus 250000, estimated at 8 triangles per maxEdge^2 of area) or the
+        /// remeshed copy is not closed. Deterministic (no parallel loop); the same at every 2^k scale up to the scaling, as Compute() runs on the
+        /// normalized copy of the mesh.
+        /// </summary>
+        internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge)
+        {
+            if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
+            double area = 0;
+            foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
+            if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
+            var work = new DMesh3(mesh);
+            var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, EnableParallelSmooth = false, EnableParallelProjection = false };
+            rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+            rem.SetTargetEdgeLength(maxEdge);
+            for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
+            var result = new DMesh3(work, true);
+            return result.TriangleCount > 0 && result.IsClosed() ? result : null;
         }
 
         static bool OnlyDegenerateTriangles(DMesh3 m, int e)
@@ -842,21 +928,21 @@ namespace gs
             int tq = tree.FindNearestTriangle(q);
             if (tp < 0 || tq < 0) return none;
             var prev = new Dictionary<int, int>(); var dist = new Dictionary<int, double>(); var done = new HashSet<int>();
-            var open = new SortedSet<(double, int)>(); dist[tp] = 0; open.Add((0, tp)); prev[tp] = -1;
+            var open = new MeshChartSegmentation.GrowHeap(64); dist[tp] = 0; open.Push(0, tp, 0); prev[tp] = -1;   // (ordered by (distance, triangle), as the SortedSet<(double, int)> it replaces)
             int expanded = 0;
-            while (open.Count > 0) {
-                var (d, t) = open.Min; open.Remove(open.Min);
-                if (!done.Add(t)) continue;
-                if (t == tq) break;
+            double d; int tc, unusedChart;
+            while (open.Pop(out d, out tc, out unusedChart)) {
+                if (!done.Add(tc)) continue;
+                if (tc == tq) break;
                 if (++expanded > SurfaceMaxExpanded) return none;
-                Vector3d ct = mesh.GetTriCentroid(t);
-                Index3i nbs = mesh.GetTriNeighbourTris(t);
+                Vector3d ct = mesh.GetTriCentroid(tc);
+                Index3i nbs = mesh.GetTriNeighbourTris(tc);
                 for (int i = 0; i < 3; ++i) {
                     int nb = nbs[i];
                     if (nb < 0 || done.Contains(nb)) continue;
                     double nd = d + (mesh.GetTriCentroid(nb) - ct).Length;
                     double od;
-                    if (!dist.TryGetValue(nb, out od) || nd < od) { dist[nb] = nd; prev[nb] = t; open.Add((nd, nb)); }
+                    if (!dist.TryGetValue(nb, out od) || nd < od) { dist[nb] = nd; prev[nb] = tc; open.Push(nd, nb, 0); }
                 }
             }
             if (!done.Contains(tq)) return none;

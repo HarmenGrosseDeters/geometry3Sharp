@@ -113,8 +113,21 @@ namespace g3
             V = v;
             H = h;
             TriangleSlots = triangleSlots;
-            mark = new int[Math.Max(4, triangleSlots)];
-            startAt = new int[N + 1];
+        }
+
+        internal void EnsureMark()
+        {
+            int needed = Math.Max(4, V.Length / 3);
+            if (mark == null || mark.Length < needed) {
+                mark = new int[needed];
+                stamp = 0;
+            }
+        }
+
+        void EnsureStartAt()
+        {
+            if (startAt == null || startAt.Length <= N)
+                startAt = new int[N + 1];
         }
 
         internal bool IsGhost(int t) => V[3 * t] == Infinite || V[3 * t + 1] == Infinite || V[3 * t + 2] == Infinite;
@@ -858,6 +871,10 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void Cavity(int t0, int p)
         {
+            EnsureMark();
+            EnsureStartAt();
+            if (stack == null) stack = new int[64];
+            if (cavity == null) cavity = new int[64];
             if (stamp >= int.MaxValue - 2) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
             int st = stamp + 1;
             int rej = st + 1;
@@ -943,7 +960,7 @@ namespace g3
             int capacity = 2 * (V.Length / 3);
             Array.Resize(ref V, 3 * capacity);
             Array.Resize(ref H, 3 * capacity);
-            Array.Resize(ref mark, capacity);
+            if (mark != null) Array.Resize(ref mark, capacity);
         }
 
         // keeps tmp arrays large enough for the cavity boundary
@@ -958,7 +975,7 @@ namespace g3
         internal const int DefaultSmallTieCap = 4096;
         internal int SmallTieCap = DefaultSmallTieCap;
         internal bool LastCanonicalizeUsedSmallTiePath;
-        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] < 0 || mark[t] > stamp) return true; return false; }
+        internal bool HasMarkAboveStampForTests() { if (mark == null) return false; for (int t = 0; t < TriangleSlots; ++t) if (mark[t] < 0 || mark[t] > stamp) return true; return false; }
         internal int StampForTests { get => stamp; set => stamp = value; }
 
         /// <summary>
@@ -1073,6 +1090,7 @@ namespace g3
 
         void CanonicalizeSmallTies(int[] tieEdges, int ties)
         {
+            EnsureMark();
             if (stamp >= int.MaxValue - 1) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
             int st = ++stamp;
             var markArr = mark;
@@ -1130,6 +1148,7 @@ namespace g3
 
         void Fan(int[] parent, int root, int[] members, int from, int to, bool small)
         {
+            EnsureStartAt();
             var V = this.V; var H = this.H; var rep = Representative;
             var markArr = mark;
             var sAt = startAt; var tV = tmpV; var tOut = tmpOut;
@@ -1219,6 +1238,346 @@ namespace g3
             int k = V[i] == Infinite ? 0 : V[i + 1] == Infinite ? 1 : 2;
             int bToInf = i + (k + 2) % 3;
             return H[bToInf] / 3;
+        }
+
+        // ---------------------------------------------------------------- Option C pre-sliced leaf build
+
+        /// <summary>
+        /// Per-worker reusable scratch buffers for Option C leaf ordering and in-place Bowyer-Watson builds.
+        /// Eliminates K-way per-leaf allocations of radix buffers, mark[], and startAt[].
+        /// </summary>
+        internal sealed class LeafScratch
+        {
+            public ulong[] KeysA, KeysB;
+            public int[] IdxA, IdxB;
+            public ushort[] Gx, Gy;
+            public readonly int[] CountBuf = new int[MsdCountBufLength];
+            public readonly int[] OffsetBuf = new int[256];
+            public int[] Mark;
+            public int[] StartAt;
+            public int[] Stack = new int[64];
+            public int[] Cavity = new int[64];
+            public int[] TmpU = new int[64];
+            public int[] TmpV = new int[64];
+            public int[] TmpOut = new int[64];
+            public int Stamp;
+
+            public LeafScratch(int initialMaxLeafPoints)
+            {
+                if (initialMaxLeafPoints > 0) EnsureCapacity(initialMaxLeafPoints);
+            }
+
+            public void EnsureOrderCapacity(int m)
+            {
+                if (KeysA == null || KeysA.Length < m) {
+                    KeysA = new ulong[m];
+                    KeysB = new ulong[m];
+                    IdxA = new int[m];
+                    IdxB = new int[m];
+                    Gx = new ushort[m];
+                    Gy = new ushort[m];
+                }
+            }
+
+            public void EnsureCapacity(int m)
+            {
+                int needMark = Math.Max(4, 2 * m);
+                if (Mark == null) {
+                    Mark = new int[needMark];
+                    Stamp = 0;
+                } else if (Mark.Length < needMark) {
+                    Array.Resize(ref Mark, needMark);
+                }
+                if (StartAt == null || StartAt.Length < m + 1)
+                    StartAt = new int[m + 1];
+            }
+        }
+
+        // Note: on the radix path (m >= RadixThreshold) this returns sc.IdxA directly;
+        // callers must copy or finish reading it before the next call on the same LeafScratch.
+        [MethodImpl(JitHints.Optimize)]
+        internal static int[] InsertionOrderSlice(DelaunayMesh2.CutItem[] items, int lo, int m, LeafScratch sc)
+        {
+            if (m == 0) return new int[0];
+            if (m == 1) return new int[] { 0 };
+            if (m < RadixThreshold) {
+                var x = new double[m];
+                var y = new double[m];
+                for (int i = 0; i < m; ++i) {
+                    x[i] = items[lo + i].X;
+                    y[i] = items[lo + i].Y;
+                }
+                return InsertionOrderSmall(x, y);
+            }
+            sc.EnsureOrderCapacity(m);
+            GridRanksMsdSlice(items, lo, m, true, sc.Gx, sc.KeysA, sc.KeysB, sc.IdxA, sc.IdxB, sc.CountBuf, sc.OffsetBuf);
+            GridRanksMsdSlice(items, lo, m, false, sc.Gy, sc.KeysA, sc.KeysB, sc.IdxA, sc.IdxB, sc.CountBuf, sc.OffsetBuf);
+            return InsertionOrderFromRanks(m, sc.Gx, sc.Gy, sc.KeysA, sc.KeysB, sc.IdxA, sc.IdxB, sc.CountBuf, sc.OffsetBuf);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsdSlice(DelaunayMesh2.CutItem[] items, int lo, int m, bool useX,
+            ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            ulong k0 = DoubleToSortableKey(useX ? items[lo].X : items[lo].Y), diff = 0;
+            kA[0] = k0;
+            if (useX) {
+                for (int i = 1; i < m; ++i) {
+                    ulong k = DoubleToSortableKey(items[lo + i].X);
+                    diff |= (k ^ k0);
+                    kA[i] = k;
+                }
+            } else {
+                for (int i = 1; i < m; ++i) {
+                    ulong k = DoubleToSortableKey(items[lo + i].Y);
+                    diff |= (k ^ k0);
+                    kA[i] = k;
+                }
+            }
+            GridRanksMsdFinish(m, diff, grid, kA, kB, iA, iB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool GhostConflictPts(Vector2d[] pts, int a, int b, Vector2d p)
+        {
+            var pa = pts[a]; var pb = pts[b];
+            int o = ExactPredicates.Orient2d(pa, pb, p);
+            if (o != 0) return o > 0;
+            return pa.x != pb.x ? Between(pa.x, pb.x, p.x) : Between(pa.y, pb.y, p.y);
+        }
+
+        static int LocateSliceByScan(Vector2d[] pts, int[] V, int slotBase, int used, int inf, int p, out int duplicate)
+        {
+            duplicate = -1;
+            var pp = pts[p];
+            int slotEnd = slotBase + used;
+            for (int t = slotBase, b0 = 3 * slotBase; t < slotEnd; ++t, b0 += 3) {
+                int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
+                if (v0 == inf || v1 == inf || v2 == inf) continue;
+                var p0 = pts[v0]; var p1 = pts[v1]; var p2 = pts[v2];
+                if (ExactPredicates.Orient2d(p0, p1, pp) < 0) continue;
+                if (ExactPredicates.Orient2d(p1, p2, pp) < 0) continue;
+                if (ExactPredicates.Orient2d(p2, p0, pp) < 0) continue;
+                if (p0.x == pp.x && p0.y == pp.y) duplicate = v0;
+                else if (p1.x == pp.x && p1.y == pp.y) duplicate = v1;
+                else if (p2.x == pp.x && p2.y == pp.y) duplicate = v2;
+                return t;
+            }
+            for (int t = slotBase, b0 = 3 * slotBase; t < slotEnd; ++t, b0 += 3) {
+                int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
+                bool inConf = v2 == inf ? GhostConflictPts(pts, v0, v1, pp)
+                    : v0 == inf ? GhostConflictPts(pts, v1, v2, pp)
+                    : v1 == inf && GhostConflictPts(pts, v2, v0, pp);
+                if (inConf) return t;
+            }
+            throw new InvalidOperationException("DelaunayKernel2: no triangle in conflict with a point");
+        }
+
+        /// <summary>
+        /// Builds a single Option C leaf of <paramref name="m"/> points stored at <c>flatPts[ptLo..ptLo+m)</c>
+        /// directly into the pre-sliced triangle range <c>[slotBase, slotBase + 2*m)</c> of <paramref name="flatV"/>
+        /// and <paramref name="flatH"/> using spatial vertex indices <c>ptLo..ptLo+m-1</c> and <paramref name="globalInf"/>.
+        /// Produces the exact same slot layout and half-edge twins as building an isolated <see cref="DelaunayKernel2"/>
+        /// and copying into <paramref name="slotBase"/>.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool BuildSliceInPlace(
+            Vector2d[] flatPts, int[] flatInput, int[] flatVertex, int[] flatRep,
+            int ptLo, int m,
+            int[] flatV, int[] flatH, int slotBase, int globalInf,
+            LeafScratch sc, CancellationToken cancellationToken,
+            out int usedSlots, out int anyGhost)
+        {
+            if (m < 3) { usedSlots = 0; anyGhost = -1; return false; }
+
+            int a0 = ptLo, b0v = -1, c0v = -1, ib = -1, ic = -1;
+            var pa0 = flatPts[a0];
+            for (int p = 1; p < m; ++p) {
+                int vp = ptLo + p;
+                var pp = flatPts[vp];
+                if (pp.x != pa0.x || pp.y != pa0.y) { b0v = vp; ib = p; break; }
+            }
+            if (b0v < 0) { usedSlots = 0; anyGhost = -1; return false; }
+            var pb0 = flatPts[b0v];
+            for (int p = ib + 1; p < m; ++p) {
+                int vp = ptLo + p;
+                if (ExactPredicates.Orient2d(pa0, pb0, flatPts[vp]) != 0) { c0v = vp; ic = p; break; }
+            }
+            if (c0v < 0) { usedSlots = 0; anyGhost = -1; return false; }
+            if (ExactPredicates.Orient2d(pa0, pb0, flatPts[c0v]) < 0) { int tmp = b0v; b0v = c0v; c0v = tmp; }
+
+            int he0 = 3 * slotBase;
+            flatV[he0] = a0; flatV[he0 + 1] = b0v; flatV[he0 + 2] = c0v;
+            flatV[he0 + 3] = b0v; flatV[he0 + 4] = a0; flatV[he0 + 5] = globalInf;
+            flatV[he0 + 6] = c0v; flatV[he0 + 7] = b0v; flatV[he0 + 8] = globalInf;
+            flatV[he0 + 9] = a0; flatV[he0 + 10] = c0v; flatV[he0 + 11] = globalInf;
+            flatH[he0] = he0 + 3; flatH[he0 + 3] = he0;
+            flatH[he0 + 1] = he0 + 6; flatH[he0 + 6] = he0 + 1;
+            flatH[he0 + 2] = he0 + 9; flatH[he0 + 9] = he0 + 2;
+            flatH[he0 + 4] = he0 + 11; flatH[he0 + 11] = he0 + 4;
+            flatH[he0 + 5] = he0 + 7; flatH[he0 + 7] = he0 + 5;
+            flatH[he0 + 8] = he0 + 10; flatH[he0 + 10] = he0 + 8;
+
+            int used = 4;
+            flatVertex[a0] = a0; flatVertex[b0v] = b0v; flatVertex[c0v] = c0v;
+            int hint = slotBase;
+            uint ws = 2463534242;
+
+            sc.EnsureCapacity(m);
+            var markArr = sc.Mark;
+            var sAt = sc.StartAt;
+            var stk = sc.Stack;
+            var cav = sc.Cavity;
+            var tU = sc.TmpU;
+            var tV = sc.TmpV;
+            var tOut = sc.TmpOut;
+            int stamp = sc.Stamp;
+
+            try {
+            for (int i = 1; i < m; ++i) {
+                if ((i & 1023) == 0) cancellationToken.ThrowIfCancellationRequested();
+                if (i == ib || i == ic) continue;
+                int p = ptLo + i;
+                var pp = flatPts[p];
+                double px = pp.x, py = pp.y;
+
+                // Locate (identical visibility walk to DelaunayKernel2.Locate)
+                int duplicate = -1;
+                int t0 = hint, entry = -1;
+                int b0 = 3 * t0;
+                int v0 = flatV[b0], v1 = flatV[b0 + 1], v2 = flatV[b0 + 2];
+                long limit = 16L * used + 64;
+                bool located = false;
+                for (long step = 0; step < limit; ++step) {
+                    ws ^= ws << 13; ws ^= ws >> 17; ws ^= ws << 5;
+                    int start = (int)(ws % 3u);
+                    var p0 = flatPts[v0]; var p1 = flatPts[v1]; var p2 = flatPts[v2];
+                    int moved = -1;
+                    if (start == 0) {
+                        if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                        else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                        else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                    } else if (start == 1) {
+                        if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                        else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                        else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                    } else {
+                        if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                        else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                        else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                    }
+                    if (moved < 0) {
+                        if (p0.x == px && p0.y == py) duplicate = v0;
+                        else if (p1.x == px && p1.y == py) duplicate = v1;
+                        else if (p2.x == px && p2.y == py) duplicate = v2;
+                        located = true;
+                        break;
+                    }
+                    entry = flatH[moved];
+                    t0 = (int)((uint)entry / 3u);
+                    b0 = 3 * t0;
+                    v0 = flatV[b0]; v1 = flatV[b0 + 1]; v2 = flatV[b0 + 2];
+                    if ((v0 == globalInf) | (v1 == globalInf) | (v2 == globalInf)) { located = true; break; }
+                }
+                if (!located) t0 = LocateSliceByScan(flatPts, flatV, slotBase, used, globalInf, p, out duplicate);
+
+                if (duplicate >= 0) {
+                    flatVertex[p] = duplicate;
+                    if (flatInput[p] < flatRep[duplicate]) flatRep[duplicate] = flatInput[p];
+                    continue;
+                }
+                flatVertex[p] = p;
+
+                // Cavity (identical DFS and boundary relink to DelaunayKernel2.Cavity)
+                if (stamp >= int.MaxValue - 2) { Array.Clear(markArr, 0, markArr.Length); stamp = 0; }
+                int st = stamp + 1;
+                int rej = st + 1;
+                stamp = rej;
+                int sp = 0, nc = 0, nb = 0;
+                markArr[t0 - slotBase] = st;
+                stk[sp++] = t0;
+                while (sp > 0) {
+                    int t = stk[--sp];
+                    if (nc + 2 >= cav.Length) { Array.Resize(ref cav, 2 * cav.Length); sc.Cavity = cav; }
+                    if (sp + 3 > stk.Length) { Array.Resize(ref stk, 2 * stk.Length); sc.Stack = stk; }
+                    if (nb + 3 > tU.Length) {
+                        int sz = 2 * tU.Length;
+                        Array.Resize(ref tU, sz); Array.Resize(ref tV, sz); Array.Resize(ref tOut, sz);
+                        sc.TmpU = tU; sc.TmpV = tV; sc.TmpOut = tOut;
+                    }
+                    cav[nc++] = t;
+                    int tb0 = 3 * t;
+                    int tv0 = flatV[tb0], tv1 = flatV[tb0 + 1], tv2 = flatV[tb0 + 2];
+                    for (int k = 0; k < 3; ++k) {
+                        int outside = flatH[tb0 + k];
+                        int t2 = (int)((uint)outside / 3u);
+                        int m2Idx = t2 - slotBase;
+                        int m2 = markArr[m2Idx];
+                        if (m2 == st) continue;
+                        if (m2 != rej) {
+                            int i2 = 3 * t2;
+                            int a = flatV[i2], b = flatV[i2 + 1], c = flatV[i2 + 2];
+                            bool inConf;
+                            if ((a == globalInf) | (b == globalInf) | (c == globalInf)) {
+                                inConf = c == globalInf ? GhostConflictPts(flatPts, a, b, pp)
+                                    : a == globalInf ? GhostConflictPts(flatPts, b, c, pp)
+                                    : GhostConflictPts(flatPts, c, a, pp);
+                            } else {
+                                inConf = ExactPredicates.InCircle(flatPts[a], flatPts[b], flatPts[c], pp) > 0;
+                            }
+                            if (inConf) {
+                                markArr[m2Idx] = st;
+                                stk[sp++] = t2;
+                                continue;
+                            }
+                            markArr[m2Idx] = rej;
+                        }
+                        if (k == 0) { tU[nb] = tv0; tV[nb] = tv1; }
+                        else if (k == 1) { tU[nb] = tv1; tV[nb] = tv2; }
+                        else { tU[nb] = tv2; tV[nb] = tv0; }
+                        tOut[nb] = outside;
+                        ++nb;
+                    }
+                }
+                if (nb != nc + 2) throw new InvalidOperationException("DelaunayKernel2: the cavity is not a disk");
+                int newSlot = slotBase + used;
+                cav[nc] = newSlot;
+                cav[nc + 1] = newSlot + 1;
+                int real = -1;
+                for (int j = 0; j < nb; ++j) {
+                    int u = tU[j], v = tV[j], o = tOut[j];
+                    int s = cav[j];
+                    sAt[u == globalInf ? m : (u - ptLo)] = s;
+                    if (u != globalInf && v != globalInf) real = s;
+                    int sb = 3 * s;
+                    flatV[sb] = u; flatV[sb + 1] = v; flatV[sb + 2] = p;
+                    flatH[sb] = o; flatH[o] = sb;
+                }
+                for (int j = 0; j < nb; ++j) {
+                    int s = cav[j];
+                    int v = tV[j];
+                    int e1 = 3 * s + 1;
+                    int e2 = 3 * sAt[v == globalInf ? m : (v - ptLo)] + 2;
+                    flatH[e1] = e2; flatH[e2] = e1;
+                }
+                used += 2;
+                if (real >= 0) hint = real;
+            }
+            } finally {
+                sc.Stamp = stamp;
+            }
+
+            int foundGhost = -1;
+            int endSlot = slotBase + used;
+            for (int s = slotBase, sb = 3 * slotBase; s < endSlot; ++s, sb += 3) {
+                if (flatV[sb] == globalInf || flatV[sb + 1] == globalInf || flatV[sb + 2] == globalInf) {
+                    foundGhost = s;
+                    break;
+                }
+            }
+            usedSlots = used;
+            anyGhost = foundGhost;
+            return true;
         }
     }
 }

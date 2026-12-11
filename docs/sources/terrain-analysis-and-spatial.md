@@ -304,3 +304,12 @@ Academic Software License (not usable), CACE reference code CC BY-NC 4.0 (not us
 | Incompleteness of low-body-order invariants | S. Pozdnyakov, M. Willatt, A. Bartók, C. Ortner, G. Csányi, M. Ceriotti, *Incompleteness of atomic structure representations*, Phys. Rev. Lett. 125, 166001 (2020), [arXiv:2001.11696](https://arxiv.org/abs/2001.11696) |
 | Classic local descriptors | R. Rusu, N. Blodow, M. Beetz, FPFH, ICRA 2009; F. Tombari, S. Salti, L. Di Stefano, SHOT, ECCV 2010; A. Johnson, M. Hebert, spin images, IEEE TPAMI 21(5), 1999; M. Kazhdan, T. Funkhouser, S. Rusinkiewicz, *Rotation invariant spherical harmonic representation of 3D shape descriptors*, SGP 2003; H. Pottmann, J. Wallner, Y.-L. Yang, Y.-K. Lai, S.-M. Hu, *Principal curvatures from the integral invariant viewpoint*, CAGD 24 (2007) |
 | Robust global registration, primitive detection, feature recognition survey | H. Yang, J. Shi, L. Carlone, *TEASER*, IEEE T-RO 37(2), 2021, [arXiv:2001.07715](https://arxiv.org/abs/2001.07715); R. Schnabel, R. Wahl, R. Klein, *Efficient RANSAC for point-cloud shape detection*, CGF 26(2), 2007; J. Han, M. Pratt, W. C. Regli, *Manufacturing feature recognition from solid models: a status report*, IEEE Trans. Robot. Autom. 16(6), 2000 |
+
+## Hambach-inspired mine scenario (demo)
+
+Desk and data study 2026-12-11. No code of any project was read. The scenario in `demos/G3Demos/Demos/MineGame.cs` (`HambachScenario`) is an invention that borrows a few coarse figures; no terrain data and no outline of the real pit is in the repository.
+
+| Part | Source |
+|---|---|
+| Rim height, floor height of a W-E and a N-S profile, bench drops (12 to 30 m), run lengths (about 40 m), mean steep slope (24 degrees including berms), berm widths (10 to 30 m) | Geobasis NRW, Digitales Geländemodell 1 m (GeoTIFF tiles `dgm1_32_<E km>_<N km>_1_nw_2022`), <https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/>, licence Datenlizenz Deutschland - Zero - Version 2.0 (dl-de/zero-2-0, no attribution duty). Read once outside the repository (about 30 tiles along two profiles), reduced to the figures in the scenario's comment, tiles not kept. |
+| Overburden : coal about 6.2 : 1, seam up to 100 m, depth about 300 m below the rim, bucket-wheel excavator dimensions | Public descriptions of the Hambach open-cast mine (Wikipedia "Tagebau Hambach", RWE Power fact sheets); figures only |
