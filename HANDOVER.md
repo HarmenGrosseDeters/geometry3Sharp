@@ -516,3 +516,6 @@ MeshFix (GPL) allowed as build-and-run black box on GitHub-hosted runners: pinne
 
 ## 2026-12-11 15:40 UTC (Claude thread)
 B2 stopped at the 10 % memory rule (Harmen cap 10 %, decided 13:58Z): #2611 (stop record; 55928 +23 % peak, 1087141 +1.3 %, best runs still +16 %) merged. Also merged #2603 (KeepLocalAfterGrow default true), #2608, #2610 (MeshFix black box), #2584 (canonical CDT ties; exact delta PASS at 784eb1d9).
+
+## 2026-12-11 16:20 UTC (Claude thread)
+Harmen approved the new manual workflow boolean-trace.yml (#2614) at 16:09Z via decision card "Yes, merge it" in the profiling thread (verified by reading the thread). Merge the post-review head on green. #2613 (digger/mine design + NavMesh refactor, review PASS, draft) merges after its doc fixes and ready-for-review.
