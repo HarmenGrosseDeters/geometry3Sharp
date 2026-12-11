@@ -84,7 +84,9 @@ jobs:
         if: ${{ contains(inputs.tools, 'instant') }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake xorg-dev libgl1-mesa-dev
+          sudo apt-get install -y -q xorg-dev libgl1-mesa-dev python3-pip
+          python3 -m pip install --user 'cmake<4'   # the bundled glfw of the pinned commit sets cmake policies that cmake 4 removed
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; cmake --version
           git clone -q https://github.com/wjakob/instant-meshes "$RUNNER_TEMP/im"
           git -C "$RUNNER_TEMP/im" checkout -q 7b3160864a2e1025af498c84cfed91cbfb613698   # pinned
           git -C "$RUNNER_TEMP/im" submodule update -q --init --recursive
@@ -96,7 +98,9 @@ jobs:
         if: ${{ contains(inputs.tools, 'quadriflow') }}
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q cmake libeigen3-dev libboost-dev libomp-dev
+          sudo apt-get install -y -q libeigen3-dev libboost-dev libomp-dev python3-pip
+          python3 -m pip install --user 'cmake<4'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.local/bin:$PATH"; cmake --version
           git clone -q https://github.com/hjwdzh/QuadriFlow "$RUNNER_TEMP/qf"
           git -C "$RUNNER_TEMP/qf" checkout -q 810b7a0967c35b0dc85b4464e3835e26a756c967   # pinned
           git -C "$RUNNER_TEMP/qf" submodule update -q --init --recursive
