@@ -169,9 +169,10 @@ namespace geometry3Sharp.Tests
             }
             // pinned: how much L1 decides on this knot (the margin rule, the bound and the search all change it; the
             // results do not depend on it, the verify mode checks each decision). Re-pinned for #2409 open-classification
-            // lever 1 (BoundaryBound BVH in piece_cost -> gradient_bound; before: 3640 decided, 22887 saved; result unchanged).
+            // lever 1 (BoundaryBound BVH in piece_cost -> gradient_bound; before: 3640 decided, 22887 saved; result unchanged), and for
+            // #2451 (BRIO insertion order on faces of more than 64 points: other diagonals of cocircular points; 23921 saved before).
             Assert.Equal(3956, serial.Counts["l1_patch_decided"]);
-            Assert.Equal(23921, serial.Counts["l1_evaluations_saved"]);
+            Assert.Equal(23919, serial.Counts["l1_evaluations_saved"]);
         }
     }
 }

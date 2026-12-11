@@ -330,17 +330,22 @@ namespace gs
         bool dijkstra(int a, int b, List<int> path)
         {
             int N = T.VertexCount;
-            double[] dist = new double[N];
-            int[] pred = new int[N];
-            for (int i = 0; i < N; ++i) { dist[i] = double.MaxValue; pred[i] = int.MinValue; }
-            dist[a] = 0;
-            var heap = new SortedSet<KeyValuePair<double, int>>(new DistComparer());
-            heap.Add(new KeyValuePair<double, int>(0, a));
+            // distances and predecessors live in scratch arrays of the instance, valid where stamp = epoch: a leg costs what it
+            // reaches, not O(N) (the legs of a Bezier curve or a closed path each run one)
+            if (scratchDist == null || scratchDist.Length < N) {
+                scratchDist = new double[N]; scratchPred = new int[N]; scratchStamp = new int[N]; scratchEpoch = 0;
+            }
+            if (++scratchEpoch == int.MaxValue) { Array.Clear(scratchStamp, 0, scratchStamp.Length); scratchEpoch = 1; }
+            double[] dist = scratchDist; int[] pred = scratchPred; int[] stamp = scratchStamp; int epoch = scratchEpoch;
+            dist[a] = 0; stamp[a] = epoch; pred[a] = int.MinValue;
+            // (a lazy-delete binary heap ordered by (distance, vertex index), the order of the SortedSet it replaces: an entry is live
+            // while dist[u] still equals its key, and the distance of a vertex only decreases)
+            var heap = new MeshChartSegmentation.GrowHeap(Math.Max(16, N / 8));
+            heap.Push(0, a, 0);
             var fan = new List<int>(); var cum = new List<double>();
-            while (heap.Count > 0) {
-                var top = heap.Min;
-                heap.Remove(top);
-                int u = top.Value;
+            double key; int u, unused;
+            while (heap.Pop(out key, out u, out unused)) {
+                if (dist[u] != key) continue;
                 if (u == b) break;
                 bool boundary;
                 build_fan(u, fan, cum, out boundary);
@@ -348,28 +353,24 @@ namespace gs
                     int s = (boundary && k == fan.Count - 1) ? ~fan[k] : fan[k];
                     int v = seg_head(s);
                     double d = dist[u] + seg_length(s);
-                    if (d < dist[v]) {
-                        if (dist[v] != double.MaxValue) heap.Remove(new KeyValuePair<double, int>(dist[v], v));
-                        dist[v] = d; pred[v] = s;
-                        heap.Add(new KeyValuePair<double, int>(d, v));
+                    double dv = stamp[v] == epoch ? dist[v] : double.MaxValue;
+                    if (d < dv) {
+                        dist[v] = d; pred[v] = s; stamp[v] = epoch;
+                        heap.Push(d, v, 0);
                     }
                 }
             }
-            if (dist[b] == double.MaxValue) return false;
+            if (stamp[b] != epoch) return false;
             var rev = new List<int>();
             for (int v = b; v != a; v = seg_tail(pred[v])) rev.Add(pred[v]);
             for (int k = rev.Count - 1; k >= 0; --k) path.Add(rev[k]);
             return true;
         }
 
-        class DistComparer : IComparer<KeyValuePair<double, int>>
-        {
-            public int Compare(KeyValuePair<double, int> x, KeyValuePair<double, int> y)
-            {
-                int c = x.Key.CompareTo(y.Key);
-                return c != 0 ? c : x.Value.CompareTo(y.Value);
-            }
-        }
+        // (three arrays of the vertex count stay allocated with the instance)
+        double[] scratchDist; int[] scratchPred, scratchStamp; int scratchEpoch;
+        /// <summary> (tests) the stamp of the last Dijkstra leg; setting it near int.MaxValue reaches the wrap </summary>
+        internal int ScratchEpoch { get { return scratchEpoch; } set { scratchEpoch = value; } }
 
 
         // ---------------------------------------------------------------- FlipOut

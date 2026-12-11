@@ -19,6 +19,7 @@ import statistics as st
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 OPS = ["union", "intersection", "difference"]
+ROW_OPS = OPS + ["final"]        # ("final": the last result of a sequence, the rows of the procedural chains)
 TOL = 1e-7                      # the volume identity tolerance of the thingi-pairs classes (thingi_pairs.TOL)
 
 AXES = {
@@ -44,7 +45,9 @@ FAR, SCALE_MISMATCH, FULL_MANTISSA = 1e3, 1e3, 0.5
 # the placements of thingi-contact / abc-pairs-contact and what they make
 PLACEMENT_CONTACT = {"face-contact": "exact-coplanar", "partial-overlap": "exact-coplanar", "mirror": "exact-coplanar",
                      "ulp-shift": "near-coincident", "ulp-shift-few": "near-coincident"}
-CHAIN_CLASSES = {"abc-chained": "short-chain", "abc-chained-exact": "short-chain"}
+CHAIN_CLASSES = {"abc-chained": "short-chain", "abc-chained-exact": "short-chain",
+                 # the procedural chains (strata_families.py, StrataFamilies.cs): the depth is in the class; 3-5 steps are short, >= 20 deep
+                 "strata-proc-chain-5": "short-chain", "strata-proc-chain-25": "deep-chain", "strata-proc-chain-100": "deep-chain"}
 
 def placement(row):
     """the contact placement of a row of a contact class (thingi-contact: <variant>_pNNNN_...; abc-pairs-contact: cNNNN_<variant>_...)"""
@@ -177,6 +180,13 @@ def tier(row, op):
     if s != "ok":
         return "failed"
     reason = row.get(f"{op}_clean_reason")
+    if op == "final" and reason is None:
+        # (a sequence is evaluated without NotCleanReason: its last result is clean when it is closed, manifold, free of self-intersections,
+        # degenerate and zero-area triangles and unpaired edges, and has the analytic volume; a pinch (touching itself at an edge or a vertex)
+        # is correct and stays clean, as in the binary rows, owner 2026-11-17)
+        bad = (not row.get("final_wclosed") or not row.get("final_manifold_closed") or row.get("final_selfint") or row.get("final_degenerate")
+               or row.get("final_zero_area") or row.get("final_unpaired_edges"))
+        return "broken" if bad or (row.get("expected_error") or 0) > TOL else "clean"
     consistent = all((row.get(k) or 0) <= TOL for k in ("ie_error", "diff_error"))
     if reason == "":
         return "clean"
@@ -308,7 +318,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
     for a, names in AXES.items():
         for n in names:
             ks = [k for k in cases if tags[k][a] == n and ref in by[k]]
-            ops = [tier(by[k][ref], op) for k in ks for op in OPS if f"{op}_status" in by[k][ref]]
+            ops = [tier(by[k][ref], op) for k in ks for op in ROW_OPS if f"{op}_status" in by[k][ref]]
             acc = [t for t in ops if t not in ("rejected", "emptied")]      # (emptied by rule: neither clean nor broken)
             if len(acc) < 3:
                 continue
@@ -333,17 +343,17 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
                 rs = [by[k][m] for k in ks if m in by[k]]
                 if not rs:
                     continue
-                t = [tier(r, op) for r in rs for op in OPS if f"{op}_status" in r]
+                t = [tier(r, op) for r in rs for op in ROW_OPS if f"{op}_status" in r]
                 if not t:
                     continue
                 c = {x: t.count(x) for x in ("rejected", "failed", "clean", "degenerate-only", "emptied", "broken")}
                 acc = len(t) - c["rejected"] - c["emptied"]
                 lo, hi = wilson(c["clean"], acc)
                 err = max((r.get(e) or 0 for r in rs for e in ("ie_error", "diff_error")), default=0)
-                removed = sum((r.get(f"{op}_removed_components") or 0) for r in rs for op in OPS) if m == "ours" else "–"
-                effort = sum(1 for r in rs for op in OPS if ((r.get(f"{op}_rounding") or {}).get("evaluation_limit_reached")
+                removed = sum((r.get(f"{op}_removed_components") or 0) for r in rs for op in ROW_OPS) if m == "ours" else "–"
+                effort = sum(1 for r in rs for op in ROW_OPS if ((r.get(f"{op}_rounding") or {}).get("evaluation_limit_reached")
                                                             or (r.get(f"{op}_rounding") or {}).get("stopped_by_pair_tests"))) if m == "ours" else "–"
-                pinched = sum(1 for r in rs for op in OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "pinches" and tier(r, op) == "clean")
+                pinched = sum(1 for r in rs for op in ROW_OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "pinches" and tier(r, op) == "clean")
                 p(f"| {a} | {n} | {m} | {len(rs)} | {len(t)} | {c['rejected']} | {c['failed']} | {c['clean']} | {c['degenerate-only']} | {c['emptied']} | {c['broken']} | "
                   f"{100 * lo:.0f}-{100 * hi:.0f} % | {err:.1e} | {removed} | {effort} | {pinched} |")
     p()
@@ -360,7 +370,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
             ks = [k for k in cases if tags[k][a] == n and all(m in by[k] for m in methods)]
             if not ks:
                 continue
-            ops = [(k, op) for k in ks for op in OPS if all(f"{op}_status" in by[k][m] for m in methods)]
+            ops = [(k, op) for k in ks for op in ROW_OPS if all(f"{op}_status" in by[k][m] for m in methods)]
             shared = [(k, op) for k, op in ops if all(tier(by[k][m], op) in ("clean", "degenerate-only") for m in methods)]
             for m in methods:
                 ms = [by[k][m].get(f"{op}_ms") or 0 for k, op in shared]

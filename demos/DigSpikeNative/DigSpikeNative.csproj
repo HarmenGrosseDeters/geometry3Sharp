@@ -9,7 +9,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\G3Demos\Demos\DigSpike.cs;..\G3Demos\Demos\Core.cs;..\G3Demos\Demos\ComplexShapes.cs" />
+    <Compile Include="..\G3Demos\Demos\DigSpike.cs;..\G3Demos\Demos\DigChunks.cs;..\G3Demos\Demos\DigGame.cs;..\G3Demos\Demos\Core.cs;..\G3Demos\Demos\ComplexShapes.cs" />
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" SetTargetFramework="TargetFramework=netstandard2.0" />
   </ItemGroup>
 </Project>

@@ -236,3 +236,18 @@ F * 0.2" on them. 250-mesh selection (run 48667859663, Auto): 1201 cone attempts
 (348 s of the 361 s spent on cone attempts; 390 of the discarded reach the 0.2 target and fail on the distortion limits, which no stop can
 help). The tightest accepted attempt (105857) is at 5.0x the bound at 8 cones, 3.5x at 12, 2.7x at 16. Chosen: K = 12, F = 6: 0 accepted
 attempts cut (margin 1.7x), 87 of 525 discarded cut, about 142 s saved (estimate: attempt time * (1 - 12 / cones)).
+
+## Chart growing with a heap (2026-12-10)
+
+`MeshChartSegmentation.Segment` adds charts one at a time and floods the whole mesh after each; the flood used a
+`SortedSet<Tuple<double, int, int>>` and is now a binary heap with the same (cost, triangle, chart) order, so the UVs and
+chart labels are unchanged bit for bit (tests `ChartSegmentationGrowTests`). Procedural proxy of a large Thingi10K case
+(8 spiral tentacles from marching cubes, 38,220 triangles, closed, one component; `Auto`, MaxAreaDistortion 0.25,
+MaxConformalDistortion 1.25; 128 charts, `DistortionLimitExceeded`; linux, net10.0, one thread):
+
+| step | before | after |
+|---|---|---|
+| chart segmentation | 14.6 s | 4.7 s |
+| cone attempt (64 cones, discarded: area distortion 0.37) | 6.7 s | 6.7 s |
+| 128 charts flattened, SLIM and Tutte fallbacks, assembly | 2.2 s | 2.2 s |
+| total | 23.6 s | 14.0 s |

@@ -348,27 +348,23 @@ namespace g3
         static void dijkstra(DMesh3 mesh, double[] cost, int[] roots, double[] dist, int[] parentEdge)
         {
             for (int i = 0; i < dist.Length; ++i) { dist[i] = double.PositiveInfinity; parentEdge[i] = -1; }
-            var heap = new SortedSet<KeyValuePair<double, int>>(Comparer<KeyValuePair<double, int>>.Create((x, y) => {
-                int k = x.Key.CompareTo(y.Key);
-                return k != 0 ? k : x.Value.CompareTo(y.Value);
-            }));
+            // (a lazy-delete binary heap ordered by (distance, vertex id), the order of the SortedSet it replaces: an entry is live while
+            // dist[v] still equals its key, and the distance of a vertex only decreases)
+            var heap = new MeshChartSegmentation.GrowHeap(Math.Max(16, 2 * dist.Length));
             foreach (int r in roots) {
                 dist[r] = 0;
-                heap.Add(new KeyValuePair<double, int>(0, r));
+                heap.Push(0, r, 0);
             }
-            while (heap.Count > 0) {
-                var top = heap.Min;
-                heap.Remove(top);
-                int v = top.Value;
+            double key; int v, unused;
+            while (heap.Pop(out key, out v, out unused)) {
+                if (dist[v] != key) continue;
                 foreach (int eid in mesh.VtxEdgesItr(v)) {
                     int w = mesh.edge_other_v(eid, v);
                     double d = dist[v] + cost[eid];
                     if (d < dist[w]) {
-                        if (!double.IsPositiveInfinity(dist[w]))
-                            heap.Remove(new KeyValuePair<double, int>(dist[w], w));
                         dist[w] = d;
                         parentEdge[w] = eid;
-                        heap.Add(new KeyValuePair<double, int>(d, w));
+                        heap.Push(d, w, 0);
                     }
                 }
             }

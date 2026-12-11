@@ -4,6 +4,7 @@ Prior-art checks, literature surveys, external library comparisons, and explorat
 
 | Study | Topic & Summary |
 |---|---|
+| [SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md](SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md) | Read audit (2026-12-10, not measured) for small speed-up blocks like #2549: ranked table, three `SortedSet` priority queues (`RemeshSizing`, `MeshDiscCut`, `MeshGeodesicPath`) as the next output-identical heap swaps |
 | [DOTNET11_COMPATIBILITY_2026-12.md](DOTNET11_COMPATIBILITY_2026-12.md) | .NET 10/11 determinism probe, ExactPoint3 approximation reproducer and compatibility blockers |
 | [CLIPPER2_PRECISION_ANALYSIS_2026-11.md](CLIPPER2_PRECISION_ANALYSIS_2026-11.md) | Clipper2 vendored-engine fixes (#756, #949) and `#955` grid-resolution / 40-bit vs. 30-bit intersection precision campaign diagnosis with reduced integer reproducers |
 | [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) | Next-phase strategy and conceptual reality check across six 3D exact boolean innovation areas (Verification v2, provenance & multi-material partition, differentiable volumetric CSG, scaling cliffs `#1466`/`#1630`/`abc-chained`, agent-native `SolidBooleanPipeline` remediation + `g3cli`/MCP, and parked `ExactMeshKernel`): prior art, dropped/parked promises, pre-implementation spike matrix, and 3-phase execution order |
