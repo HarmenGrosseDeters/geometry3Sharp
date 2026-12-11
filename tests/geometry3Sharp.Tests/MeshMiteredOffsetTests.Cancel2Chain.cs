@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
                 $"expected Success within MaxPieces=30000, got {op.Status}: {op.Error}");
             Assert.True(op.BooleanPatches < 4000, $"expected < 4000 patches after 2-chain cancellation, got {op.BooleanPatches}");
             AssertCleanClosedValid(op.Result, "box-cyl Outward");
-            Assert.Equal("251FBE10428014BD", MeshSha256(op.Result));
+            Assert.Equal("DFEC00CAD8D30C5C", MeshSha256(op.Result));
         }
 
         [Fact]
@@ -145,8 +145,8 @@ namespace geometry3Sharp.Tests
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "5575E7C85AEEC066"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "251FBE10428014BD"),
+                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "323FA8CAE0FB77D5"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "DFEC00CAD8D30C5C"),
             };
 
             foreach (var c in cases) {
@@ -363,8 +363,8 @@ namespace geometry3Sharp.Tests
         // min-degree removal order, and C1 strictly convex Voronoi corners where unrounded SymDiff <= 8*ulp*area
         // and MiteredOffsetOracle passes).
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "E47436CF4CA7B26A")]
-        [InlineData(1030113, "B69F0992FFFC7F45")]
+        [InlineData(1030101, "414008A0D3C98683")]
+        [InlineData(1030113, "E88D2879AC500A2C")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndPinnedHashes(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);

@@ -97,7 +97,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId,
             Dictionary<long, List<HalfEdgeInc>> edgeInc, double side,
             List<ConvexEdgeInfo> convEdgesAtV, List<(Vector3d n, double rhs)> extraPlanes,
-            double d, double miterLimit, List<byte> outTriKinds)
+            double d, double miterLimit, List<byte> outTriKinds, PatchPlanes pp = null)
         {
             if (convEdgesAtV == null || convEdgesAtV.Count < 3)
                 return false;
@@ -131,12 +131,16 @@ namespace gs
             }
             if (normals.Count < 3)
                 return false;
-            normals.Sort(lex_compare_vec);
+            var normalOrder = new List<(Vector3d n, int patch)>(normals.Count);
+            for (int i = 0; i < normals.Count; ++i) normalOrder.Add((normals[i], normalPatches[i]));
+            normalOrder.Sort((a, b) => lex_compare_vec(a.n, b.n));
+            for (int i = 0; i < normals.Count; ++i) { normals[i] = normalOrder[i].n; normalPatches[i] = normalOrder[i].patch; }
 
             var planes = new List<(Vector3d n, double rhs)>(normals.Count + 4);
             Vector3d normalSum = Vector3d.Zero;
             for (int i = 0; i < normals.Count; ++i) {
-                planes.Add((normals[i], 1.0));
+                // (the per-plane rule: the plane of a patch is its shifted plane, #2363)
+                planes.Add((normals[i], pp != null && pp.Has(normalPatches[i]) ? pp.CornerRhs(vPos, side * normals[i], normalPatches[i], side, d) : 1.0));
                 normalSum += normals[i];
             }
 
@@ -357,9 +361,9 @@ namespace gs
 
             // Reject if any corner bevel/face plane cuts an incident W(e) profile point or if any vertex protrudes over an internal flat edge.
             for (int ei = 0; ei < nonCoplanarEdges.Count; ++ei) {
-                var offsets = nonCoplanarEdges[ei].ce.profileWorkOffsets;
-                for (int p = 1; p < offsets.Length; ++p) {
-                    Vector3d pn = offsets[p] / d;
+                var pts = nonCoplanarEdges[ei].ce.WorkPointsAt(v, vPos);
+                for (int p = 1; p < pts.Length; ++p) {
+                    Vector3d pn = (pts[p] - vPos) / d;
                     for (int pi = 0; pi < planes.Count; ++pi) {
                         if (planes[pi].n.Dot(pn) > planes[pi].rhs + 1e-6)
                             return false;
@@ -383,10 +387,10 @@ namespace gs
             poolWork.Add(vPos);
 
             for (int ei = 0; ei < nonCoplanarEdges.Count; ++ei) {
-                var offsets = nonCoplanarEdges[ei].ce.profileWorkOffsets;
-                for (int p = 1; p < offsets.Length; ++p) {
-                    Vector3d offWork = offsets[p];
-                    Vector3d work = vPos + offWork;
+                var pts = nonCoplanarEdges[ei].ce.WorkPointsAt(v, vPos);
+                for (int p = 1; p < pts.Length; ++p) {
+                    Vector3d work = pts[p];
+                    Vector3d offWork = work - vPos;
                     if (seenKeys.Add(new ExactPosKey(work))) {
                         poolLocal.Add(offWork / d);
                         poolWork.Add(work);
@@ -482,16 +486,16 @@ namespace gs
             var capMatched = new bool[slabCaps.Count];
             var wedgeKeySet = new HashSet<ExactPosKey>();
             for (int ei = 0; ei < nonCoplanarEdges.Count; ++ei) {
-                var offsets = nonCoplanarEdges[ei].ce.profileWorkOffsets;
+                var pts = nonCoplanarEdges[ei].ce.WorkPointsAt(v, vPos);
                 wedgeKeySet.Clear();
-                for (int p = 0; p < offsets.Length; ++p)
-                    wedgeKeySet.Add(new ExactPosKey(vPos + offsets[p]));
-                if (wedgeKeySet.Count != offsets.Length)
+                for (int p = 0; p < pts.Length; ++p)
+                    wedgeKeySet.Add(new ExactPosKey(pts[p]));
+                if (wedgeKeySet.Count != pts.Length)
                     return false;
 
                 int found = -1;
                 for (int ci = 0; ci < slabCaps.Count; ++ci) {
-                    if (capMatched[ci] || slabCaps[ci].vertCount != offsets.Length)
+                    if (capMatched[ci] || slabCaps[ci].vertCount != pts.Length)
                         continue;
                     if (slabCaps[ci].posKeys.SetEquals(wedgeKeySet)) {
                         found = ci;

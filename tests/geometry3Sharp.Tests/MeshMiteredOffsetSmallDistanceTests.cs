@@ -168,10 +168,10 @@ namespace geometry3Sharp.Tests
         // star Inward and sheet DoubleSided keep master hashes bit-for-bit; Outward convex box and star tips are re-pinned
         // for C1 strictly-convex corners (same triangle counts, unrounded SymDiff <= 8*ulp*area, containment oracle passes).
         [Theory]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0x7AC20D0672C05F3AUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x7E90D7AE43E9523BUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0x7206D68DC01854F2UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x05819AA470DEAFCBUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xF1E1E06D5314450AUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x5BD8425EC8B9940BUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0x7D85FD6DA0E9393DUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x4A2261B6B28C7053UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x79C5C24E5BD2E3C5UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0xC71B673A9EB7CC81UL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0x8A5C9665055FC247UL)]
