@@ -186,6 +186,7 @@ static class Profile
                         ["case"] = c, ["op"] = run.Key, ["ok"] = ok, ["status"] = boolean.Status.ToString(),
                         ["cores"] = Environment.ProcessorCount,
                         ["phases_ms"] = boolean.PhaseMilliseconds,
+                        ["rounding_steps_us"] = new Dictionary<string, long>(MeshRoundingRepair.ProbeLast),
                         ["phases_alloc_mb"] = boolean.PhaseAllocatedBytes.ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value / 1048576.0, 1)),
                         ["alloc_mb"] = Math.Round((NetCompat.AllocatedBytes() - alloc0) / 1048576.0, 1),
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,

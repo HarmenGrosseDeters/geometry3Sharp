@@ -908,14 +908,27 @@ namespace g3
             }
         }
 
+        // PROBE (measurement only): step times in microseconds
+        public Dictionary<string, long> StepMicroseconds = new Dictionary<string, long>();
+        public static Dictionary<string, long> ProbeLast = new Dictionary<string, long>();
+        System.Diagnostics.Stopwatch stepWatch = new System.Diagnostics.Stopwatch();
+        void lap(string name)
+        {
+            long us = (long)(stepWatch.Elapsed.TotalMilliseconds * 1000);
+            StepMicroseconds[name] = (StepMicroseconds.TryGetValue(name, out long old) ? old : 0) + us;
+            stepWatch.Restart();
+        }
+
         /// <summary> repair (see class comment); returns IsClean </summary>
         public bool Apply()
         {
+            stepWatch.Restart();
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
             Vector3d centre = gs.MeshRepairMetrics.TriangleBounds(Mesh).Center;
             VolumeBefore = signed_volume(centre);
+            lap("volume_before");
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
             if (RecordComponents)
@@ -923,7 +936,10 @@ namespace g3
             try {
                 return apply();
             } finally {
+                lap("apply_total_tail");
                 VolumeAfter = signed_volume(centre);
+                lap("volume_after");
+                ProbeLast = new Dictionary<string, long>(StepMicroseconds);
             }
         }
 
@@ -1003,6 +1019,7 @@ namespace g3
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
+            lap("pre_init");
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
             for_triangles(Mesh, (t) => {
@@ -1021,6 +1038,7 @@ namespace g3
                 inputBoundary[ev.a] = Mesh.GetVertex(ev.a);
                 inputBoundary[ev.b] = Mesh.GetVertex(ev.b);
             }
+            lap("anchors_boundary");
             changed.Clear();
             SmallestRejectedDrift = double.PositiveInfinity;
             RemainingDefectAt = Vector3d.Zero;
@@ -1082,12 +1100,14 @@ namespace g3
             ExactVertexF = null;
             exactAtStart = null;
             UsedLocalNonExactScan = false;
+            lap("init_misc");
             tree = null;
             if (Mesh.TriangleCount == 0) {
                 InitialIntersections = InitialDegenerate = RemainingIntersections = RemainingDegenerate = 0;
                 return true;
             }
             component_scales();
+            lap("component_scales");
             // a vertex of a triangle that is not finite (NaN or infinite): nothing to repair or to certify; the exact
             // filters would throw an ArgumentException (or an AggregateException of it), so report ScaleNotFinite, as
             // for an extent that overflows (component_scales has set it and the size) (QA 2.0 T1 finding R27)
@@ -1109,6 +1129,7 @@ namespace g3
                 OutsideRange = true;
                 return false;
             }
+            lap("finite_range");
             if (SharedPositionsTouch) {
                 // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
                 atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
@@ -1116,6 +1137,7 @@ namespace g3
                 foreach (int vid in Mesh.VertexIndices())
                     position_add(vid, Mesh.GetVertex(vid));
             }
+            lap("position_map");
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
@@ -1140,8 +1162,10 @@ namespace g3
                     }
                 }
             }
+            lap("exact_flags");
             if (localNonExactTids == null)
                 rebuild_tree();
+            lap("first_tree");
             lastPairs = null;
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
@@ -1162,7 +1186,9 @@ namespace g3
             }
 
             List<Index2i> pairs = localNonExactTids != null ? intersecting_pairs_local(localNonExactTids) : intersecting_pairs();
+            lap("first_search");
             List<int> bad = degenerate_triangles();
+            lap("degenerate");
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
             evaluations = 0;
@@ -1228,6 +1254,7 @@ namespace g3
                     followRuleLocks = false;
                 }
             }
+            lap("repair_passes_etc");
             if (check)
                 check_all_bounds();
             if (RemoveTinyComponents && FixedHard == false && (bad.Count > 0 || touched.Count > 0) && remove_tiny_components(bad, pairs) > 0) {
@@ -1235,6 +1262,7 @@ namespace g3
                 if (pairs.Count > 0)
                     pairs = intersecting_pairs();
             }
+            lap("tiny_components");
             // the last resort: what is still degenerate, by a joint move of two corners
             if (JointSearch && NoJointSearchOnThisThread == false && MaxPasses > 0 && bad.Count > 0 && stopped == false) {
                 // (no check_all_bounds here: the ghosts of the components removed above are not taken off their lists; every edit of the stage is

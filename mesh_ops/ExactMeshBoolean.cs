@@ -1419,6 +1419,7 @@ namespace g3
                 }
                 bool[] fixedV = resultFixed;
                 int[] pointId = resultPointId;
+                clock.Lap("rounding.pre_us_ms");
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
                     PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
