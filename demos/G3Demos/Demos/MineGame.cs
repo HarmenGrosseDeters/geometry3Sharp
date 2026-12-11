@@ -250,6 +250,32 @@ namespace G3Demos.Demos
             return w;
         }
 
+        /// <summary> the node range of the patch of chunk column (pi, pj): the chunk's cells plus one cell into each neighbour (clamped to the grid), so that no patch has a face on a chunk plane </summary>
+        public static (int i0, int j0, int i1, int j1) TerrainPatch(int pi, int pj, int cellsPerChunk, int n)
+            => (Math.Max(0, pi * cellsPerChunk - 1), Math.Max(0, pj * cellsPerChunk - 1), Math.Min(n, (pi + 1) * cellsPerChunk + 1), Math.Min(n, (pj + 1) * cellsPerChunk + 1));
+
+        /// <summary>
+        /// A mine whose ground is a terrain model: the overburden above the terrain is cut away, patch by patch (one patch per chunk column, extended by one cell into its neighbours so that no
+        /// patch has a face on a chunk plane), and the balance starts from this state. Null (and <paramref name="error"/>) when a patch fails.
+        /// </summary>
+        public static MineWorld CreateFromTerrain(MineTerrain t, out string error, int cellsPerChunk = 8)
+        {
+            error = "";
+            var w = new MineWorld(32, 32, 2, 8, 4, t.UnitMetres);
+            int n = MineTerrain.Cells;
+            for (int pj = 0; pj * cellsPerChunk < n; ++pj)
+                for (int pi = 0; pi * cellsPerChunk < n; ++pi) {
+                    var (i0, j0, i1, j1) = TerrainPatch(pi, pj, cellsPerChunk, n);
+                    var o = new MineOutcome();
+                    w.Apply(t.Cutter(i0, j0, i1, j1), false, o, out _, out _);
+                    if (!o.Ok) { error = $"terrain patch {pi},{pj}: {o.Status}"; return null; }
+                }
+            foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
+            w.LastPivot = new Vector3d(16, 16, t.Z[(n / 2) + (n + 1) * (n / 2)]); w.LastHeading = 0; w.LastZ = w.LastPivot.z;
+            w.Failed = 0;
+            return w;
+        }
+
         /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
         public (bool ok, string status, double looseVolume) Dump(Vector3d at, double baseRadius, double topRadius, double height)
         {
@@ -889,6 +915,115 @@ namespace G3Demos.Demos
 
         /// <summary> the spacing of the passes along a route for a cut: a little less than its depth, so that consecutive passes overlap and no ridge is left </summary>
         public static double Spacing(CutParams p) => Math.Max(0.25, 0.8 * (p.Outer - p.Inner));
+    }
+
+    /// <summary> A terrain model cut into a mine: the grid heights of the field (in units, on a 1/2 unit lattice), and what was fitted </summary>
+    public sealed class MineTerrain
+    {
+        public const int Cells = 64;                              // nodes per side minus one: a node every half unit of the 32 unit field
+        public double[] Z = new double[(Cells + 1) * (Cells + 1)];   // height in units of node (i, j) at Z[i + (Cells + 1) * j]
+        public double UnitMetres;
+        public double MinMetres, MaxMetres;                       // the elevation range of the window, metres above sea level
+        public double WindowMetres;                               // the side of the window, metres
+        public double EdgeZ;                                      // mean height of the field's border, units (where the ground around the field starts)
+        public string Info = "";
+
+        public const double ZMin = 2.5, ZMax = 9.75, ZTop = 10.5;   // the terrain stays inside the overburden (the seam is below 2, the field top is 10)
+
+        /// <summary> reads an XYZ ASCII or ESRI ASCII grid (by extension) from a stream; the data stays in memory, nothing is written anywhere </summary>
+        public static HeightGrid Read(System.IO.Stream stream, string fileName, out string error)
+        {
+            error = "";
+            try {
+                using (var reader = new System.IO.StreamReader(stream)) {
+                    bool esri = fileName != null && (fileName.EndsWith(".asc", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".grd", StringComparison.OrdinalIgnoreCase));
+                    HeightGridReadResult r = esri ? HeightGridReader.ReadEsriAscii(reader) : HeightGridReader.ReadXyz(reader);
+                    if (!r.Ok) { error = $"{r.Status}: {r.Message}"; return null; }
+                    return r.Grid;
+                }
+            } catch (System.IO.IOException e) { error = e.Message; return null; }
+        }
+
+        /// <summary>
+        /// Fits a window of the grid to the field. The window is 32 units of <paramref name="unitMetres"/> wide (800 m at 25 m), its south-west corner a fraction (<paramref name="fx"/>,
+        /// <paramref name="fy"/>) of the room that is left in the grid; the height is mapped so that the window's lowest point lies at 2.5 units, and when the relief is more than
+        /// 7.25 units high the unit grows (in steps of 5 m) until it fits. Heights are rounded to 1/16 unit. Null (and <paramref name="error"/>) when the grid is too small or the window has no data.
+        /// </summary>
+        public static MineTerrain Fit(HeightGrid g, double fx, double fy, double unitMetres, out string error)
+        {
+            error = "";
+            if (g == null || g.NX < 2 || g.NY < 2) { error = "the grid is empty"; return null; }
+            double extentX = g.X1 - g.X0, extentY = g.Y1 - g.Y0;
+            double u = unitMetres;
+            for (int round = 0; round < 40; ++round) {
+                double side = 32 * u;
+                if (side > extentX + 1e-9 || side > extentY + 1e-9) { error = $"the grid is {extentX:F0} by {extentY:F0} m, the window needs {side:F0} by {side:F0} m (the relief of the window needs the scale {u:F0} m per unit)"; return null; }
+                double x0 = g.X0 + Math.Max(0, Math.Min(1, fx)) * (extentX - side), y0 = g.Y0 + Math.Max(0, Math.Min(1, fy)) * (extentY - side);
+                var t = new MineTerrain { UnitMetres = u, WindowMetres = side };
+                double lo = double.MaxValue, hi = double.MinValue;
+                var h = new double[(Cells + 1) * (Cells + 1)];
+                for (int j = 0; j <= Cells; ++j)
+                    for (int i = 0; i <= Cells; ++i) {
+                        double e = g.Height(Math.Min(x0 + i * side / Cells, g.X1), Math.Min(y0 + j * side / Cells, g.Y1));
+                        if (double.IsNaN(e)) { error = "the window has no data at some nodes (no-data cells): move the window"; return null; }
+                        h[i + (Cells + 1) * j] = e; lo = Math.Min(lo, e); hi = Math.Max(hi, e);
+                    }
+                double relief = (hi - lo) / u;
+                if (relief > ZMax - ZMin + 1e-9) { u += 5; continue; }
+                for (int k = 0; k < h.Length; ++k) t.Z[k] = Math.Round((ZMin + (h[k] - lo) / u) * 16) / 16;
+                t.MinMetres = lo; t.MaxMetres = hi;
+                double edge = 0; int ne = 0;
+                for (int i = 0; i <= Cells; ++i) { edge += t.Z[i] + t.Z[i + (Cells + 1) * Cells] + t.Z[(Cells + 1) * i] + t.Z[Cells + (Cells + 1) * i]; ne += 4; }
+                t.EdgeZ = edge / ne;
+                t.Info = $"window {side:F0} m, elevations {lo:F0} to {hi:F0} m, relief {hi - lo:F0} m, 1 unit = {u:F0} m";
+                return t;
+            }
+            error = "the relief of the grid does not fit the field";
+            return null;
+        }
+
+        /// <summary> the solid above the terrain over the nodes [i0, i1] x [j0, j1]: the TIN surface (fixed diagonal from (i, j) to (i + 1, j + 1)) as its bottom, a flat top at <see cref="ZTop"/>, vertical walls </summary>
+        public DMesh3 Cutter(int i0, int j0, int i1, int j1)
+        {
+            int w = i1 - i0 + 1, hgt = j1 - j0 + 1, n = (Cells + 1);
+            var m = new DMesh3();
+            int Bot(int i, int j) => 2 * ((i - i0) + w * (j - j0));
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    double x = i * 0.5, y = j * 0.5;
+                    m.AppendVertex(new Vector3d(x, y, Z[i + n * j]));
+                    m.AppendVertex(new Vector3d(x, y, ZTop));
+                }
+            for (int j = j0; j < j1; ++j)
+                for (int i = i0; i < i1; ++i) {
+                    int a = Bot(i, j), b = Bot(i + 1, j), c = Bot(i + 1, j + 1), d = Bot(i, j + 1);
+                    m.AppendTriangle(a, c, b); m.AppendTriangle(a, d, c);                        // the terrain, seen from inside the cutter
+                    m.AppendTriangle(a + 1, b + 1, c + 1); m.AppendTriangle(a + 1, c + 1, d + 1);  // the flat top
+                }
+            void Wall(int pi, int pj, int qi, int qj)
+            {
+                int p = Bot(pi, pj), q = Bot(qi, qj);
+                m.AppendTriangle(p, q, q + 1); m.AppendTriangle(p, q + 1, p + 1);
+            }
+            for (int i = i0; i < i1; ++i) Wall(i, j0, i + 1, j0);
+            for (int j = j0; j < j1; ++j) Wall(i1, j, i1, j + 1);
+            for (int i = i1; i > i0; --i) Wall(i, j1, i - 1, j1);
+            for (int j = j1; j > j0; --j) Wall(i0, j, i0, j - 1);
+            if (Shapes.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        /// <summary> the volume (units^3) of the solid between the terrain TIN and <see cref="ZTop"/> over the whole field, in closed form (the prism volume of every triangle) </summary>
+        public double VolumeAbove()
+        {
+            double v = 0; int n = Cells + 1;
+            for (int j = 0; j < Cells; ++j)
+                for (int i = 0; i < Cells; ++i) {
+                    double a = Z[i + n * j], b = Z[i + 1 + n * j], c = Z[i + 1 + n * (j + 1)], d = Z[i + n * (j + 1)];
+                    v += 0.125 * ((ZTop - a) + (ZTop - b) + (ZTop - c)) / 3 + 0.125 * ((ZTop - a) + (ZTop - c) + (ZTop - d)) / 3;     // a triangle of 0.5 x 0.5 / 2 = 0.125 area
+                }
+            return v;
+        }
     }
 
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>

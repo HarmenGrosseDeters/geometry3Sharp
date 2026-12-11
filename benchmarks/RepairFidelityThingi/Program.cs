@@ -85,6 +85,7 @@ static class Program
             var inv = MeshPostRepairCleanup.FindInvertedComponents(m2);
             row["inverted_components_after_global"] = inv.Count;
             row["inverted_sizes"] = inv.ConvertAll(c => c.Length);
+            row["shells"] = Shells(m2, mesh);
             Emit(row, "probe");
             return 0;
         }
@@ -237,6 +238,73 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    // the closed shells of a mesh (after the repair's orientation steps) and how they nest, numbers only: per shell (the 16 largest by |volume| plus the
+    // negative ones, at most 40) the triangle count, signed volume, area, the smallest shell that contains it (all of 4 sample vertices inside by
+    // winding number), the nesting depth, the volume ratio to that container and the sampled distance to the container's surface relative to sqrt(area)
+    // (near 0 with a ratio near 1: a copy of the container's surface, not a cavity)
+    static List<Dictionary<string, object>> Shells(DMesh3 m, DMesh3 input)
+    {
+        var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+        var sh = new List<(int[] tris, double vol, double area, bool open)>();
+        foreach (var comp in cc.Components) {
+            bool isOpen = false;
+            foreach (int tid in comp.Indices) {
+                Index3i te = m.GetTriEdges(tid);
+                if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) { isOpen = true; break; }
+            }
+            if (isOpen) continue;
+            var va = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex);
+            sh.Add((comp.Indices, va.x, va.y, false));
+        }
+        var order = new List<int>();
+        for (int i = 0; i < sh.Count; i++) order.Add(i);
+        order.Sort((a, b) => Math.Abs(sh[b].vol).CompareTo(Math.Abs(sh[a].vol)));
+        var pick = new List<int>();
+        foreach (int i in order) if (pick.Count < 16) pick.Add(i);
+        foreach (int i in order) if (pick.Count < 40 && sh[i].vol < 0 && !pick.Contains(i)) pick.Add(i);
+        var trees = new List<DMeshAABBTree3>(); var samples = new List<Vector3d[]>();
+        foreach (int i in pick) {
+            var sub = new DSubmesh3(m, sh[i].tris).SubMesh;
+            trees.Add(new DMeshAABBTree3(sub, true));
+            var pts = new Vector3d[4];
+            for (int k = 0; k < 4; k++) { int tid = sh[i].tris[(int)((long)sh[i].tris.Length * k / 4)]; pts[k] = m.GetVertex(m.GetTriangle(tid).a); }
+            samples.Add(pts);
+        }
+        foreach (var t in trees) t.FastWindingNumber(Vector3d.Zero);
+        // the winding number of everything else (open parts included) at the shell's sample vertices: the whole mesh minus the shell's own contribution
+        var whole = new DMeshAABBTree3(m, true); whole.FastWindingNumber(Vector3d.Zero);
+        var res = new List<Dictionary<string, object>>();
+        for (int a = 0; a < pick.Count; a++) {
+            int parent = -1; int depth = 0;
+            for (int b = 0; b < pick.Count; b++) {
+                if (b == a) continue;
+                bool inside = true;
+                foreach (var q in samples[a]) if (Math.Abs(trees[b].FastWindingNumber(q)) < 0.5) { inside = false; break; }
+                if (!inside) continue;
+                ++depth;
+                if (parent < 0 || Math.Abs(sh[pick[b]].vol) < Math.Abs(sh[pick[parent]].vol)) parent = b;
+            }
+            var o = new Dictionary<string, object>();
+            double wr = 0;
+            foreach (var q in samples[a]) wr += whole.FastWindingNumber(q) - trees[a].FastWindingNumber(q);
+            o["w_rest"] = wr / 4;
+            // vol_in indexes the input with the triangle ids of m: valid only in probe mode, where m is `new DMesh3(input)` with the orientation steps applied in
+            // place (the copy and the steps keep the triangle ids); the repaired mesh of a normal run has other ids
+            o["vol_in"] = MeshMeasurements.VolumeArea(input, sh[pick[a]].tris, input.GetVertex).x;
+            o["tris"] = sh[pick[a]].tris.Length; o["vol"] = sh[pick[a]].vol; o["area"] = sh[pick[a]].area; o["depth"] = depth; o["parent"] = parent;
+            if (parent >= 0) {
+                o["vr"] = Math.Abs(sh[pick[a]].vol) / Math.Max(1e-300, Math.Abs(sh[pick[parent]].vol));
+                double dm = double.MaxValue;
+                foreach (var q in samples[a]) { trees[parent].FindNearestTriangle(q, out double d2); dm = Math.Min(dm, d2); }
+                o["dist_rel"] = Math.Sqrt(dm) / Math.Sqrt(Math.Max(1e-300, sh[pick[a]].area));
+            }
+            foreach (string key in new List<string>(o.Keys))   // (NaN and infinities as strings, as Emit does at the top level: JSON has no literal for them)
+                if (o[key] is double dv && (double.IsNaN(dv) || double.IsInfinity(dv))) o[key] = dv.ToString(ci);
+            res.Add(o);
+        }
+        return res;
     }
 
     static List<double> PartVolumes(DMesh3 m)
