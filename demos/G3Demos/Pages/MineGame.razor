@@ -6,7 +6,7 @@
 <div class="game" id="mine-game">
     <aside class="params">
         <h2>Lignite mine</h2>
-        <p class="muted">An overburden layer (brown strata) over a coal seam (black). A bucket-wheel cut is one exact solid: an annular sector of the picked bench height, optionally sheared into an <b>overhang</b>, subtracted from every layer it reaches. Removed volumes are exact (the change of the chunk meshes, checked against the cutter's Intersection). Overburden goes to the haul; <b>Dump</b> places a spoil heap and uses haul by its bank volume (swell 1.25). 1 unit = 10 m. Camera as in the tunnel tab.</p>
+        <p class="muted">An open pit with four benches (Sohlen, floors 2 units apart, sloped batters) cut into an overburden of top soil, loess, sand and clays over a coal seam (black). A bucket-wheel cut is one exact solid: an annular sector of the picked bench height, optionally sheared into an <b>overhang</b>, subtracted from every layer it reaches. Removed volumes are exact (the change of the chunk meshes, checked against the cutter's Intersection). Overburden goes to the haul; <b>Dump</b> places a spoil heap and uses haul by its bank volume (swell 1.25). 1 unit = 10 m. Camera as in the tunnel tab.</p>
         <label>Click does
             <select id="mine-mode" @bind="mode">
                 <option value="cut">cut (bucket wheel)</option>
@@ -50,7 +50,7 @@
 </div>
 
 @code {
-    MineWorld world = new MineWorld();
+    MineWorld world = MineWorld.CreatePit();
     CutParams cp = new CutParams();
     string mode = "cut", message = "";
     bool verify = true, ready, lastSound = true;
@@ -70,8 +70,8 @@
         if (!firstRender) return;
         self = DotNetObjectReference.Create(this);
         mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
-        await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.TopZ }, true);
-        await mod.InvokeVoidAsync("setCamera", -9.0, -9.0, 19.0, 0.785, -0.45);
+        await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.TopZ }, true, "mine");
+        await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
         await mod.InvokeVoidAsync("setBrush", 0.4);
         await SendAll();
         message = "Click the ground or a wall to cut a bench; switch to Dump to place spoil.";
@@ -85,7 +85,10 @@
         for (int li = 0; li < world.Layers.Count; ++li)
             for (int i = 0; i < world.Layers[li].World.Chunks.Length; ++i) await Send(li, i);
         await SendSpoil();
+        await ShowMachine();
     }
+
+    async Task ShowMachine() => await mod.InvokeVoidAsync("showExcavator", world.LastPivot.x, world.LastPivot.y, world.LastZ, world.LastHeading / 64.0);
 
     async Task Send(int layer, int idx)
     {
@@ -97,7 +100,7 @@
 
     async Task Reset()
     {
-        world = new MineWorld(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        world = MineWorld.CreatePit(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
     }
@@ -110,6 +113,7 @@
             MineOutcome o = world.Cut(new Vector3d(x, y, z), new Vector3d(dx, dy, dz), cp, verify);
             lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
             foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
+            await ShowMachine();
             message = $"cut: {o.Status}; overburden {M3(o.Removed["overburden"])} m3, coal {M3(o.Removed["coal"])} m3 in {o.Ms} ms";
         } else {
             var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);

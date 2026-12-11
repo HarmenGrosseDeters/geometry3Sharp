@@ -130,6 +130,55 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BenchCutter_IsAClosedSolid_WithBatteredWalls()
+        {
+            DMesh3 b = MineWorld.BenchCutter(0, 0, 10, 10, 0, 2, 0.5);
+            Assert.True(MeshCheck.Of(b, false).Closed);
+            Assert.Equal((12.0 * 12 * 12 - 10.0 * 10 * 10) / 3, Shapes.Volume(b), 9);        // the width grows from 10 to 12 over the height
+            AxisAlignedBox3d bb = b.GetBounds();
+            Assert.Equal(-1.0, bb.Min.x);
+            Assert.Equal(11.0, bb.Max.y);
+        }
+
+        [Fact]
+        public void Pit_TakesOutTheBenchVolume_AndExposesTheCoalSeam()
+        {
+            MineWorld w = MineWorld.CreatePit();
+            MineLayer ob = w.Layers[0], coal = w.Layers[1];
+            // levels of the benches: half width h0 at the floor, growing by 0.5 per unit of height over 2 units: area (2 h)^2
+            double expected = 0;
+            foreach (double h0 in new[] { 12.0, 9.0, 6.0, 3.0 })
+                expected += 4 * (Math.Pow(h0 + 1, 3) - Math.Pow(h0, 3)) / 1.5;
+            Assert.Equal(32.0 * 32 * 8 - expected, w.VolumeNow(ob), 6);
+            Assert.Equal(32.0 * 32 * 2, w.VolumeNow(coal), 9);                    // the last floor is the top of the seam: no coal removed
+            Assert.Equal(w.VolumeNow(ob), ob.InitialVolume);                      // the balance starts from the pit
+            Assert.Equal(0.0, w.Pending);
+            Assert.Equal(0, w.Cuts);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9, "residual");
+            int empty = 0;
+            foreach (MineLayer l in w.Layers)
+                foreach (DMesh3 c in l.World.Chunks) {
+                    if (c.TriangleCount == 0) { ++empty; continue; }                // a chunk the pit removed completely
+                    MeshCheck chk = MeshCheck.Of(c, false);
+                    Assert.True(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite, $"closed {chk.Closed} winding {chk.WindingClosed} manifold {chk.Manifold} finite {chk.Finite} boundary {chk.BoundaryEdges}");
+                }
+            Assert.True(empty > 0, "the pit empties whole chunks");
+        }
+
+        [Fact]
+        public void CutInThePit_ReachesTheCoal_WithAnExactVolumeCheck()
+        {
+            MineWorld w = MineWorld.CreatePit();
+            // on the lowest floor (z = 2): the cutter spans [1.5, 3.5]... half in the coal below, the rest above it in the pit
+            MineOutcome o = w.Cut(new Vector3d(16, 16, 1.5), new Vector3d(1, 0, 0), new CutParams { Height = 1.5 }, true);
+            Assert.True(o.Ok && o.Sound, o.Status);
+            Assert.True(o.Removed["coal"] > 1);
+            Assert.True(o.VerifyResidual < 1e-9);
+            Assert.True(w.CoalRemoved > 1);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
+        [Fact]
         public void Render_PutsEachLayerInItsOwnFrame_AndColoursCoalBlack()
         {
             var w = new MineWorld();

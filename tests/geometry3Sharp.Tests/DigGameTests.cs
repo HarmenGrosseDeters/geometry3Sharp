@@ -90,6 +90,58 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Dig_IntoABrokenChunk_IsReportedAsFailedOrUnsound_NeverAsOk()
+        {
+            var g = new GameWorld(8, 8, 4, 4);
+            DMesh3 open = g.World.Chunks[0];
+            open.RemoveTriangle(0);                                   // a hole in chunk 0: not a closed solid any more
+            DigOutcome o = g.Dig(Brush.SphereSmall, new Vector3d(2, 2, 2), Vector3d.AxisZ);
+            Assert.False(o.Ok && o.ChunksSound, $"status: {o.Status}");
+            Assert.NotEqual("ok", o.Status);
+            Assert.Equal(1, g.Digs);
+            Assert.Equal(o.Ok ? 0 : 1, g.Failed);                     // a refused Boolean counts as a failed dig
+        }
+
+        [Fact]
+        public void IsSound_RejectsOpenAndNonFiniteMeshes_AndAcceptsEmptyAndClosed()
+        {
+            DMesh3 box = Shapes.Box(Vector3d.Zero, new Vector3d(1, 1, 1), 2);
+            Assert.True(GameWorld.IsSound(box));
+            Assert.True(GameWorld.IsSound(new DMesh3()));
+            DMesh3 open = new DMesh3(box);
+            open.RemoveTriangle(0);
+            Assert.False(GameWorld.IsSound(open));
+            DMesh3 nan = new DMesh3(box);
+            nan.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            Assert.False(GameWorld.IsSound(nan));
+        }
+
+        [Fact]
+        public void Dig_ReportsAnUnsoundChunk_WhenTheCheckFails()
+        {
+            var g = new GameWorld(8, 8, 4, 4) { SoundCheck = m => false };
+            DigOutcome o = g.Dig(Brush.SphereSmall, new Vector3d(2, 2, 2), Vector3d.AxisZ);
+            Assert.True(o.Ok);                                        // the Boolean itself succeeded
+            Assert.False(o.ChunksSound);
+            Assert.Equal("chunk not closed or not manifold", o.Status);
+            Assert.Equal("chunk not closed or not manifold", g.LastStatus);
+        }
+
+        [Fact]
+        public void Dig_FailedBoolean_IsCounted_AndTheChunkStaysTheSame()
+        {
+            var g = new GameWorld(8, 8, 4, 4);
+            g.World.Chunks[0].RemoveTriangle(0);
+            int tris = g.World.Chunks[0].TriangleCount;
+            DigOutcome o = g.Dig(Brush.SphereSmall, new Vector3d(2, 2, 2), Vector3d.AxisZ);
+            if (!o.Ok) {
+                Assert.Equal(1, g.Failed);
+                Assert.Equal(tris, g.World.Chunks[0].TriangleCount);
+                Assert.Contains("chunk 0", o.Status);
+            }
+        }
+
+        [Fact]
         public void Dig_OutsideTheWorld_TouchesNothing_AndKeepsTheWorld()
         {
             var g = new GameWorld();

@@ -44,7 +44,7 @@ if (!(Math.abs(res) < 1e-9) || !(ver < 1e-9)) problems.push(`residuals ${res} ${
 
 await page.click('#tab-mine-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
-await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(12, -6, 16, Math.PI / 2, -0.8); });
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(16, -4, 20, Math.PI / 2, -0.85); });
 async function click(fx, fy, label, expectChange = true) {
     const p = await page.evaluate(async ([a, b]) => { const m = await import('./js/dig.js'); return { pt: m.pickInfo(a, b), s: m.screenPoint(a, b) }; }, [fx, fy]);
     if (!p.pt) { problems.push(`no surface under the pointer (${label})`); return; }

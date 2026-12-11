@@ -33,6 +33,15 @@ namespace G3Demos.Demos
         public string LastStatus = "";
         public long LastMs;
         public readonly List<string> Log = new List<string>();
+        /// <summary> the soundness check of a touched chunk (replaceable for tests) </summary>
+        public Func<DMesh3, bool> SoundCheck = IsSound;
+
+        public static bool IsSound(DMesh3 m)
+        {
+            if (m.TriangleCount == 0) return true;                 // a chunk dug out completely is empty, not unsound
+            MeshCheck chk = MeshCheck.Of(m, false);
+            return chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite;
+        }
 
         public GameWorld(double sx = 16, double sy = 16, double sz = 8, double chunk = 4)
         {
@@ -75,8 +84,7 @@ namespace G3Demos.Demos
             if (failures.Count > 0) { ++Failed; o.Status = failures[0]; }
             foreach (int idx in touched) {
                 DMesh3 m = World.Chunks[idx];
-                MeshCheck chk = MeshCheck.Of(m, false);
-                if (!(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite)) o.ChunksSound = false;
+                if (!SoundCheck(m)) o.ChunksSound = false;
                 foreach (int vid in m.VertexIndices()) {
                     Vector3d v = m.GetVertex(vid);
                     for (int a = 0; a < 3; ++a) { Chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); Chain *= 1099511628211UL; }

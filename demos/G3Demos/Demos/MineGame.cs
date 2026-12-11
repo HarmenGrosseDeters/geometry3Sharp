@@ -106,6 +106,10 @@ namespace G3Demos.Demos
             return m;
         }
 
+        public Vector3d LastPivot = new Vector3d(6, 16, 8);      // where the machine of the last cut stands (for the picture)
+        public int LastHeading;
+        public double LastZ = 8;
+
         public MineOutcome Cut(Vector3d target, Vector3d dir, CutParams p, bool verify)
         {
             int heading = HeadingIndex(dir);
@@ -113,7 +117,22 @@ namespace G3Demos.Demos
             DMesh3 cutter = MakeCutter(target, heading, p, zTop);
             var o = new MineOutcome { VerifyResidual = verify ? 0 : -1 };
             var sw = Stopwatch.StartNew();
-            double ob = 0, coal = 0;
+            Apply(cutter, verify, o, out double ob, out double coal);
+            o.Ms = sw.ElapsedMilliseconds - o.VerifyMs;
+            ++Cuts;
+            CoalRemoved += coal; OverburdenRemoved += ob; Pending += ob;
+            Vector2d h = Shapes.Circle(heading / 64.0);
+            double rMid = (p.Inner + p.Outer) / 2;
+            LastPivot = new Vector3d(GameWorld.Snap(target.x) - rMid * h.x, GameWorld.Snap(target.y) - rMid * h.y, zTop - p.Height);
+            LastHeading = heading; LastZ = zTop - p.Height;
+            if (o.Ok && !o.Sound) o.Status = "chunk not closed or not manifold";
+            return o;
+        }
+
+        /// <summary> subtracts a cutter from every layer it reaches (one Boolean per touched chunk) and returns the removed volume of the overburden and of the coal </summary>
+        void Apply(DMesh3 cutter, bool verify, MineOutcome o, out double ob, out double coal)
+        {
+            ob = 0; coal = 0;
             for (int li = 0; li < Layers.Count; ++li) {
                 MineLayer l = Layers[li];
                 DMesh3 local = new DMesh3(cutter);
@@ -132,8 +151,10 @@ namespace G3Demos.Demos
                     double va = Shapes.Volume(eb.Result);
                     removed += vb - va;
                     o.Touched.Add((li, idx));
-                    MeshCheck chk = MeshCheck.Of(eb.Result, false);
-                    if (!(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite)) o.Sound = false;
+                    if (eb.Result.TriangleCount > 0) {                       // a chunk the cutter removed completely is empty, not unsound
+                        MeshCheck chk = MeshCheck.Of(eb.Result, false);
+                        if (!(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite)) o.Sound = false;
+                    }
                     foreach (int vid in eb.Result.VertexIndices()) {
                         Vector3d v = eb.Result.GetVertex(vid);
                         for (int a = 0; a < 3; ++a) { Chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); Chain *= 1099511628211UL; }
@@ -150,11 +171,36 @@ namespace G3Demos.Demos
                 if (l.Name == "coal") coal = removed; else ob = removed;
                 if (failures.Count > 0) { o.Ok = false; o.Status = failures[0]; ++Failed; }
             }
-            o.Ms = sw.ElapsedMilliseconds - o.VerifyMs;
-            ++Cuts;
-            CoalRemoved += coal; OverburdenRemoved += ob; Pending += ob;
-            if (o.Ok && !o.Sound) o.Status = "chunk not closed or not manifold";
-            return o;
+        }
+
+        /// <summary>
+        /// One bench (Sohle) of an open pit: a rectangle from the floor up to <paramref name="zTop"/>, its walls leaning outwards by <paramref name="batter"/> per unit of height
+        /// (an exact dyadic shift of the corners, so the walls stay planar)
+        /// </summary>
+        public static DMesh3 BenchCutter(double x0, double y0, double x1, double y1, double zFloor, double zTop, double batter)
+        {
+            var poly = new List<Vector2d> { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) };
+            DMesh3 m = ComplexShapes.ExtrudePolygonZ(poly, zFloor, zTop);
+            double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            Shapes.Transform(m, v => new Vector3d(v.x + (v.x > cx ? 1 : -1) * batter * (v.z - zFloor), v.y + (v.y > cy ? 1 : -1) * batter * (v.z - zFloor), v.z));
+            return m;
+        }
+
+        /// <summary>
+        /// A pit with four benches (floors 2 units apart, 3 units narrower per bench, batter 1 : 2, a berm of 2 units between them) in a 32 by 32 unit field;
+        /// the last floor is the top of the coal seam. What the pit took out is not counted: the balance starts from this state.
+        /// </summary>
+        public static MineWorld CreatePit()
+        {
+            var w = new MineWorld(32, 32, 2, 8, 4);
+            for (int k = 1; k <= 4; ++k) {
+                double inset = 3 * (k - 1);
+                DMesh3 bench = BenchCutter(4 + inset, 4 + inset, 28 - inset, 28 - inset, 10 - 2 * k, 11, 0.5);
+                w.Apply(bench, false, new MineOutcome(), out _, out _);
+            }
+            foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
+            w.LastPivot = new Vector3d(7, 16, 8); w.LastHeading = 0; w.LastZ = 8;
+            return w;
         }
 
         /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
