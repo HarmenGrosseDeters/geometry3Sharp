@@ -476,3 +476,7 @@ Open: #2560 held for Harmen's csproj/ci_scope OK (final delta review PASS at 1d0
 Merged (merged=true verified, full-ci green on the reviewed head, merge-tree clean): #2532 (c9c4920), #2546 (5e90b28, default off), #2548 (f9ccc2d, n-ary family; reviewed 790134b plus master merge), #2563 (dd05a78, docs freshness; facts checked against merges and issue states).
 Lesson: #2532 had no full-ci label and #2546's label raced its CI run (status text "label full-ci not set", matrix skipped), so both sat pending for hours. Check the status description when full-ci stays pending; set or re-toggle the label (done for both).
 Open: #2537 waits for the corpus comment (not posted at 03:49Z), #2538 held (exact review CHANGES), #2560 held for Harmen's csproj/ci_scope OK.
+
+## 2026-12-11 04:35 UTC (owner decisions, night)
+Harmen 04:30Z: OK for the #2560 csproj and ci_scope edits (interactive mining game; merge per rule at the final reviewed head 1d0f5f0 once full-ci is green) and OK for the Z3 digest/transcription edit of #2538 (#2538 still waits for its fixes, the exact delta review and his decision on the MaxPieces status change).
+State: #2560 has a conflict with master in geometry3Sharp.Tests.csproj (mergeable_state dirty, no CI runs on 1d0f5f0); the owning thread must merge master, then delta-check, full-ci and merge. Merged since 03:50Z: #2564 (9fde25d, compare.py sequence filter).
