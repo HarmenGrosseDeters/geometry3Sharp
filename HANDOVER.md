@@ -522,3 +522,6 @@ Harmen approved the new manual workflow boolean-trace.yml (#2614) at 16:09Z via 
 
 ## 2026-12-11 18:00 UTC (Claude thread)
 Harmen approved the new manual workflow mesh-offset-thingi.yml (#2617) on the decision card "Approve the new manual workflow mesh-offset-thingi.yml (PR 2617)?", option 0 at 17:25Z (verified in thread cmsg_018bNbzV8ftRhPLKQR46S4rwEY7eXC4NZY9i4P7oYD8taF). I read the workflow: dispatch only, contents read, inputs validated via env, hosted runners. Merge on green of head 07803ef2.
+
+## 2026-12-11 18:30 UTC (Claude thread)
+#2620 (boolean-trace.yml: callers of Array.Copy/SpinWait/Monitor.Enter + CPU split, one script): workflow change approved by Harmen via "okay zu den vorschlägen" 18:04Z to the coordinator list that named it; I read the 3-line workflow diff (no new inputs, uses existing speedscope_callers.py), merge on green of ec80fcff. #2615 (real-data modules workflow + InternalsVisibleTo line): InternalsVisibleTo OK (Harmen 18:04Z); the new workflow needs its own OK (card pending); Sonnet review PASS with notes at d11d4dcc. #2619 PASS with notes (survivors M3, M9 need fixtures). #2616 delta at 644e133f OK, waiting for green full-ci incl. e2e. #2617 mesh-offset-thingi approved on card (17:25Z), waiting for green.
