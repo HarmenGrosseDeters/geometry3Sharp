@@ -95,7 +95,7 @@ jobs:
           git -C "$RUNNER_TEMP/im" checkout -q 7b3160864a2e1025af498c84cfed91cbfb613698   # pinned
           git -C "$RUNNER_TEMP/im" submodule update -q --init --recursive
           git -C "$RUNNER_TEMP/im" rev-parse HEAD | sed 's/^/instant-meshes /' >> lib_sha.txt
-          cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=-fpermissive -Wno-changes-meaning"   # the bundled old TBB does not compile as strict C++ with gcc 13 -DCMAKE_POLICY_VERSION_MINIMUM=3.5   # cmake 4 rejects the old minimum versions of the pinned projects
+          cmake -S "$RUNNER_TEMP/im" -B "$RUNNER_TEMP/im/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS=-fpermissive -Wno-changes-meaning"   # the bundled old TBB does not compile as strict C++ with gcc 13
           cmake --build "$RUNNER_TEMP/im/build" -j "$(nproc)"
           echo "INSTANT_MESHES=$RUNNER_TEMP/im/build/Instant Meshes" >> "$GITHUB_ENV"
       - name: Build QuadriFlow (MIT, black box)
