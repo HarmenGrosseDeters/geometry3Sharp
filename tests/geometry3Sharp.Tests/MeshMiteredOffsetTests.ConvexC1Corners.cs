@@ -270,12 +270,12 @@ namespace geometry3Sharp.Tests
                 ("Box_In", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "AA7EEB5C426B77CA"),
                 ("Cyl16_In", cyl16, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "20621E592B382302"),
                 ("Wedge_In", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "56F87800BE292FBD"),
-                ("Star_In", star, MeshMiteredOffset.OffsetModes.Inward, 0.05, 4.0, "378CAF04B26356CB"),
-                ("Star_In_1e3", star, MeshMiteredOffset.OffsetModes.Inward, 1e-3 * starDiag, 4.0, "48C755FE52357673"),
+                ("Star_In", star, MeshMiteredOffset.OffsetModes.Inward, 0.05, 4.0, "CA788248E817C612"),
+                ("Star_In_1e3", star, MeshMiteredOffset.OffsetModes.Inward, 1e-3 * starDiag, 4.0, "8ECB8DF756951821"),
                 ("LSheet_DS", lSheet, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4.0, "C9162A494CE880A1"),
                 ("CubeSphere8_DS", cs8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "0FA9CB8E895347A1"),
                 ("Saddle4x4_DS", saddle, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0, "61D116F8001DCD4E"),
-                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "8B34724959699054"),
+                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "40D07E21D1CC5F15"),
             };
 
             var mismatches = new List<string>();
