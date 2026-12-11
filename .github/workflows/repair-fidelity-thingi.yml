@@ -68,6 +68,8 @@ jobs:
           MAX_TRIS: ${{ inputs.max_tris }}
           ROUNDING: ${{ inputs.rounding }}
           IDS: ${{ inputs.ids }}
+          MESHFIX: ${{ inputs.meshfix }}
+          PROBE: ${{ inputs.probe }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           BUDGET_S: ${{ inputs.budget_s }}
         run: |
@@ -82,6 +84,9 @@ jobs:
               sys.exit("ids must be a comma list of model ids (at most 200)")
           if e["ROUNDING"] not in ("on", "off"):
               sys.exit("rounding must be on or off")
+          for name in ("MESHFIX", "PROBE"):
+              if e[name] not in ("true", "false"):
+                  sys.exit(f"{name.lower()} must be true or false")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
