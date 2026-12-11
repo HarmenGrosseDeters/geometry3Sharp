@@ -480,3 +480,6 @@ Open: #2537 waits for the corpus comment (not posted at 03:49Z), #2538 held (exa
 ## 2026-12-11 04:35 UTC (owner decisions, night)
 Harmen 04:30Z: OK for the #2560 csproj and ci_scope edits (interactive mining game; merge per rule at the final reviewed head 1d0f5f0 once full-ci is green) and OK for the Z3 digest/transcription edit of #2538 (#2538 still waits for its fixes, the exact delta review and his decision on the MaxPieces status change).
 State: #2560 has a conflict with master in geometry3Sharp.Tests.csproj (mergeable_state dirty, no CI runs on 1d0f5f0); the owning thread must merge master, then delta-check, full-ci and merge. Merged since 03:50Z: #2564 (9fde25d, compare.py sequence filter).
+
+## 2026-12-11 04:45 UTC (owner decision)
+Harmen 04:42Z ("ja"): canonical CDT ties for every N (#2557) go ahead, including re-pinning the 44 hashes and golden rows below 16,384 points (an output change of already-clean cases, owner-approved explicitly). G1 builds it. The PR needs an Opus exact review (hand mutants, oracle, 2^k frames bit-identical) before merge; merge per rule afterwards.
