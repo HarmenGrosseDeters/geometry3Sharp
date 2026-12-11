@@ -20,6 +20,12 @@ class Plan(unittest.TestCase):
         self.assertEqual(len(cs), 4476)
         self.assertTrue(all(c["tris"] <= 1000000 for c in cs))
 
+    def test_ids_select_exactly_those_models_in_order(self):
+        cs = self.cases(ids=["45561", "37989"], shards=1)
+        self.assertEqual([c["id"] for c in cs], ["45561", "37989"])
+        with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
+            self.cases(ids=["1"])
+
     def test_shards_partition(self):
         whole = {c["case"] for c in self.cases()}
         parts = [{c["case"] for c in self.cases(shard=i, shards=7)} for i in range(7)]
@@ -53,6 +59,27 @@ class Summary(unittest.TestCase):
         # one of three above 0.001 and 0.01 and 0.05 differently: 0.002 > 0.001; 0.2 > all three
         self.assertRegex(s, r"\| volume change vs the reference solid[^\n]*\| 2 \(66\.7 %\) \| 1 \(33\.3 %\) \| 1 \(33\.3 %\) \|")
         self.assertIn("| 2 | 100 | 120 | ExactResolve | 2.000e-01 |", s)
+
+class Winding(unittest.TestCase):
+    def test_derived_shares(self):
+        m = [0] * 16
+        m[2 * 4 + 2] = 60      # input one layer, result one layer
+        m[2 * 4 + 1] = 20      # input one layer, result outside (lost)
+        m[1 * 4 + 2] = 20      # input outside, result one layer (added)
+        m[1 * 4 + 1] = 100
+        d = t.wn_derived({"wn_matrix": m})
+        self.assertAlmostEqual(d["wn_lost"], 20 / 80)
+        self.assertAlmostEqual(d["wn_added"], 20 / 80)
+        self.assertAlmostEqual(d["wn_1miou"], 1 - 60 / 100)
+
+    def test_inside_out_input_counts_as_occupied(self):
+        m = [0] * 16
+        m[0 * 4 + 2] = 50      # input inside-out, result one layer: kept
+        self.assertEqual(t.wn_derived({"wn_matrix": m})["wn_lost"], 0)
+
+    def test_no_matrix(self):
+        self.assertIsNone(t.wn_derived({}))
+        self.assertIsNone(t.wn_derived({"wn_matrix": [0] * 16}))
 
 if __name__ == "__main__":
     unittest.main()

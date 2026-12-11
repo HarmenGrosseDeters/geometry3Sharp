@@ -13,6 +13,9 @@
 //   outer_max_in_res = sampled largest distance of the input's OUTER surface to the result (a lower bound of the one-sided Hausdorff distance
 //                 input -> result; interior walls are left out, so a repair that drops them is not counted as lost)
 //   max_res_in, max_in_res, chamfer = the sampled (lower bound) maxima and the mean over both directions
+//   open_edges_in/out, parts_in, inside_out_parts_in = what kind of input it is; far_area_share_1e3/1e2 = share of the result's area (by triangle centroid) farther than
+//                 1e-3 / 1e-2 of the diagonal from the input's surface (hole caps and invented geometry show here)
+//   wn_matrix = 16 counts [input bin * 4 + result bin] of the winding numbers at 20000 points (bins: < -0.5, |w| < 0.5, one layer, >= 1.5)
 //   signed_vol_in / signed_vol_out = the divergence theorem volumes (diagnostics: the input's is not a volume where it intersects itself)
 // verdict: clean (Apply() true and NotCleanReason empty), not clean, failed (Apply() false, the library says no: no fidelity measures),
 // exception, load-failed. A measure that ran out of its budget (budget_s, default 60 per measure) is NaN and its "*_timeout" flag is set.
@@ -55,11 +58,54 @@ static class Program
             row["path"] = repair.ResultPath.ToString();
             row["reason"] = Head(repair.ResultReason);
             row["topology_changed"] = repair.TopologyChanged;
+            // the library's own account of the result: its volume check against the input (RepairVolumeIoU, NaN where not computed), the components it flipped by
+            // nesting, the exact resolve's reason and rounds, thin components removed, whether the input was returned, and the phases (ms) of the pipeline
+            row["repair_iou"] = repair.RepairVolumeIoU;
+            row["flipped_by_nesting"] = repair.ComponentsFlippedByNesting;
+            row["exact_reason"] = Head(repair.ExactResolveReason);
+            row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+            row["thin_removed"] = repair.ThinComponentsRemoved;
+            row["used_input"] = repair.UsedInput;
+            foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
             DMesh3 result = repair.Mesh;
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
+            // diagnostics: what kind of input is this (open edges, parts, inside-out parts) and how much of the result lies away from the input's surface
+            row["open_edges_in"] = CountBoundaryEdges(mesh);
+            row["open_edges_out"] = CountBoundaryEdges(result);
+            var comps = new MeshConnectedComponents(mesh); comps.FindConnectedT();
+            int negParts = 0;
+            foreach (var comp in comps.Components)
+                if (MeshMeasurements.VolumeArea(mesh, comp.Indices, mesh.GetVertex).x < 0) ++negParts;
+            row["parts_in"] = comps.Count;
+            row["inside_out_parts_in"] = negParts;
+            var tree = new DMeshAABBTree3(mesh, true);
+            foreach (double fr in new[] { 1e-3, 1e-2 }) {
+                double area = 0, far = 0, d2cut = fr * diag * fr * diag;
+                foreach (int tid in result.TriangleIndices()) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; result.GetTriVertices(tid, ref a, ref b, ref c);
+                    double ar = Vector3d.Cross(b - a, c - a).Length * 0.5;
+                    area += ar;
+                    tree.FindNearestTriangle((a + b + c) / 3, out double dsq);
+                    if (dsq > d2cut) far += ar;
+                }
+                row["far_area_share_" + (fr == 1e-3 ? "1e3" : "1e2")] = area > 0 ? far / area : 0.0;
+            }
+            // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
+            // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
+            if (mesh.TriangleCount <= 300000) {
+                var inTree = tree; var outTree = new DMeshAABBTree3(result, true);
+                var box = MeshRepairMetrics.TriangleBounds(mesh);
+                var rnd = new Random(1);
+                var wm = new int[16];
+                for (int i = 0; i < 20000; ++i) {
+                    var q = new Vector3d(box.Min.x + rnd.NextDouble() * box.Width, box.Min.y + rnd.NextDouble() * box.Height, box.Min.z + rnd.NextDouble() * box.Depth);
+                    wm[WBin(inTree.FastWindingNumber(q)) * 4 + WBin(outTree.FastWindingNumber(q))]++;
+                }
+                row["wn_matrix"] = wm;
+            }
             row["signed_vol_in"] = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
             row["signed_vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
 
@@ -99,6 +145,15 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    static int WBin(double w) => w < -0.5 ? 0 : w < 0.5 ? 1 : w < 1.5 ? 2 : 3;
+
+    static int CountBoundaryEdges(DMesh3 m)
+    {
+        int n = 0;
+        foreach (int e in m.BoundaryEdgeIndices()) ++n;
+        return n;
     }
 
     static Func<bool> Deadline(double seconds)
