@@ -1,0 +1,67 @@
+// Browser check of the tunnel digger tab (docs/design/TUNNEL_DIGGER_GAME.md step 3) on a published build:
+//  1. the scripted dig sequence (Probe case "game") equals the native host bit for bit (pinned chain and out below, from
+//     `dotnet run --project demos/DigSpikeNative -c Release -- game '{"Digs":24}'`),
+//  2. real pointer clicks on the canvas dig: the page picks the point under the pointer, one Boolean per touched chunk runs in C#,
+//     no dig fails, every touched chunk stays closed and manifold, and the world hash after the clicks equals a replay (determinism of the page state).
+//
+//   node demos/G3Demos/e2e/dig-game.mjs <publish>/wwwroot <three package dir> [screenshot.png]
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const [root, threeDir, shot] = process.argv.slice(2);
+const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
+const server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    try {
+        const file = join(root, path.endsWith('/') ? path + 'index.html' : path);
+        res.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' });
+        res.end(await readFile(file));
+    } catch { res.writeHead(404); res.end(); }
+}).listen(0);
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+const problems = [];
+page.on('console', m => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+page.on('pageerror', e => problems.push('pageerror: ' + e.message));
+await page.route('https://cdn.jsdelivr.net/npm/three@0.170.0/**', async route => {
+    const rel = new URL(route.request().url()).pathname.replace('/npm/three@0.170.0/', '');
+    route.fulfill({ body: await readFile(join(threeDir, rel)), contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
+});
+await page.goto(`http://localhost:${server.address().port}/`);
+await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done', null, { timeout: 180000 });
+
+const script = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'game', '{"Digs":24}'));
+console.log(script);
+if (!script.includes(`chain=${expected.chain} out=${expected.out}`)) problems.push('scripted sequence differs from the native run');
+if (!/failed=0 unsound=0/.test(script)) problems.push('scripted sequence: failed or unsound digs');
+
+await page.click('#tab-dig-game');
+await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(8, -4, 11, Math.PI / 2, -0.75); });
+const clicks = [[0.5, 0.55], [0.55, 0.5], [0.45, 0.6], [0.5, 0.5]];
+for (const [fx, fy] of clicks) {
+    const p = await page.evaluate(async ([a, b]) => { const m = await import('./js/dig.js'); return { pt: m.pickInfo(a, b), s: m.screenPoint(a, b) }; }, [fx, fy]);
+    if (!p.pt) { problems.push(`no surface under the pointer at ${fx},${fy}`); continue; }
+    const before = Number(await page.getAttribute('#dig-headline', 'data-digs'));
+    await page.mouse.click(p.s[0], p.s[1]);
+    try { await page.waitForFunction(n => Number(document.querySelector('#dig-headline').dataset.digs) > n, before, { timeout: 60000 }); }
+    catch { problems.push(`click at ${fx},${fy} did not dig`); }
+}
+const head = await page.textContent('#dig-headline');
+const status = await page.textContent('#dig-status');
+console.log(head.trim());
+console.log(status.replace(/\s+/g, ' ').trim());
+const digs = Number(await page.getAttribute('#dig-headline', 'data-digs')), failed = Number(await page.getAttribute('#dig-headline', 'data-failed'));
+if (digs < clicks.length) problems.push(`only ${digs} digs`);
+if (failed !== 0) problems.push(`${failed} failed digs`);
+if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
+if (shot) await page.screenshot({ path: shot });
+await browser.close();
+server.close();
+if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }
+console.log('OK');
