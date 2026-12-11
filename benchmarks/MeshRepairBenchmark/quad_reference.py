@@ -60,7 +60,7 @@ def cmd_run(args):
             continue
         rows = {}
         if "ours" in tools:
-            rows["ours"] = bench(mesh, {"BENCH_REPAIR": "quad", "BENCH_QUAD_EDGE": str(edge)}, timeout)
+            rows["ours"] = bench(mesh, {"BENCH_REPAIR": "quad", "BENCH_QUAD_EDGE": str(edge), "BENCH_QUAD_FINER": "1", "BENCH_QUAD_THICK": "1"}, timeout)   # TEMPORARY (diagnostic)
         ext = [t for t in tools if t != "ours"]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")

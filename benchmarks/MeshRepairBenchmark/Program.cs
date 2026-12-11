@@ -224,6 +224,7 @@ class Program
                         for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 0; k < fv.Length; ++k) { int u = fv[k], w = fv[(k + 1) % fv.Length]; dir.Add(u * nvv + w); edges.Add(Math.Min(u, w) * nvv + Math.Max(u, w)); } }
                         var next = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
                         foreach (long d in dir) { int u = (int)(d / nvv), w = (int)(d % nvv); if (!dir.Contains(w * nvv + u)) { if (!next.ContainsKey(u)) next[u] = new System.Collections.Generic.List<int>(); next[u].Add(w); } }
+                        var bverts = new System.Collections.Generic.HashSet<int>(next.Keys);
                         var lens = new System.Collections.Generic.List<int>();
                         while (next.Count > 0) {
                             int start = next.Keys.First(), cur = start, n = 0;
@@ -240,6 +241,35 @@ class Program
                         for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 1; k < fv.Length; ++k) { int ra = fnd(fv[0]), rb = fnd(fv[k]); if (ra != rb) uf[ra] = rb; } }
                         var roots = new System.Collections.Generic.HashSet<int>(); foreach (int k in uf.Keys.ToArray()) roots.Add(fnd(k));
                         r["comps"] = roots.Count;
+                        if (Environment.GetEnvironmentVariable("BENCH_QUAD_THICK") == "1") {
+                            // diagnostic (#2535 follow-up): the wall thickness of the input (inscribed spheres) against the target edge, over the area and at the boundary
+                            // vertices of the result (the places where the extraction tore): are the tears where the walls are thinner than a quad?
+                            try {
+                                double edgeLen = rel * mesh.GetBounds().DiagonalLength;
+                                var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                                if (wt.Compute()) {
+                                    double[] tt = wt.TriangleThickness; double ta = 0, a05 = 0, a1 = 0, a2 = 0;
+                                    var all = new System.Collections.Generic.List<double>();
+                                    foreach (int t in mesh.TriangleIndices()) {
+                                        double th = tt[t]; if (double.IsNaN(th)) continue; double ar = mesh.GetTriArea(t); ta += ar; double x = th / edgeLen;
+                                        if (x < 0.5) a05 += ar; if (x < 1) a1 += ar; if (x < 2) a2 += ar; all.Add(x);
+                                    }
+                                    all.Sort();
+                                    r["th_p05"] = all.Count > 0 ? all[all.Count / 20] : double.NaN; r["th_p50"] = all.Count > 0 ? all[all.Count / 2] : double.NaN;
+                                    r["th_area_lt05"] = a05 / ta; r["th_area_lt1"] = a1 / ta; r["th_area_lt2"] = a2 / ta;
+                                    if (bverts.Count > 0) {
+                                        var tree = new DMeshAABBTree3(mesh, true); tree.Build();
+                                        int bn = 0, b1 = 0, b2 = 0; var bx = new System.Collections.Generic.List<double>();
+                                        foreach (int v in bverts) {
+                                            int nt = tree.FindNearestTriangle(qr.Result.GetVertex(v)); if (nt < 0 || double.IsNaN(tt[nt])) continue;
+                                            double x = tt[nt] / edgeLen; bn++; if (x < 1) b1++; if (x < 2) b2++; bx.Add(x);
+                                        }
+                                        bx.Sort();
+                                        r["bnd_n"] = bn; r["bnd_th1"] = bn > 0 ? (double)b1 / bn : double.NaN; r["bnd_th2"] = bn > 0 ? (double)b2 / bn : double.NaN; r["bnd_th_p50"] = bn > 0 ? bx[bn / 2] : double.NaN;
+                                    }
+                                }
+                            } catch (Exception ex) { r["th_error"] = ex.GetType().Name; }
+                        }
                                             }
                     double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
                     Array.Sort(cd); Array.Sort(asp);
