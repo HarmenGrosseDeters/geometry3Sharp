@@ -1125,7 +1125,7 @@ namespace g3
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
                 // (the boolean's rounding too: its exact triangles are the ones ExactVertexF certifies, and the search skips exactly their
                 // pairs, so the local search finds the same pairs, without a tree of all triangles)
-                bool collectLocal = Script == null && (cleanUntouchedF != null || (NoLocalFirstSearchOnThisThread == false && SharedPositionsTouch));
+                bool collectLocal = Script == null && (cleanUntouchedF != null || NoLocalFirstSearchOnThisThread == false);
                 int localCap = collectLocal ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
                 if (localCap > 0)
                     localNonExactTids = new List<int>();
