@@ -1,0 +1,968 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using G3Demos.Demos;
+using Vortice.D3DCompiler;
+using Vortice.Direct3D;
+using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+
+namespace LigniteDesktop
+{
+    public readonly struct OverlayRod
+    {
+        public readonly Vector3 A, B; public readonly float Width; public readonly Vector3 Color;
+        public OverlayRod(Vector3 a, Vector3 b, float width, Vector3 color) { A = a; B = b; Width = width; Color = color; }
+    }
+
+    public readonly struct OverlayBox
+    {
+        public readonly Vector3 Center, Size, Color;
+        public OverlayBox(Vector3 center, Vector3 size, Vector3 color) { Center = center; Size = size; Color = color; }
+    }
+
+    public struct SwingSeg
+    {
+        public float SlewFrom, SlewTo, PitchFrom, PitchTo, Seconds;
+        public bool Cutting;
+    }
+
+    /// <summary>
+    /// Native DirectX 11 Win32 HwndHost viewport: 1 m NRW DGM1 tiles rendered by a GPU clipmap (Texture2DArray R16_UNORM, manual bilinear Load across tile borders),
+    /// the articulated Bagger 288 / 293 in true metres standing tilted on the real ground, route / plan overlay, and time-scaled drive and swing animation.
+    /// </summary>
+    public sealed class Dx11Viewport : HwndHost
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        struct VertexPNColor { public Vector3 Pos; public Vector3 Normal; public Vector3 Color; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct TerrainCB
+        {
+            public Matrix4x4 ViewProj;
+            public Vector4 CamPos;      // xyz = camPos, w = zMin
+            public Vector4 RingOrigin;  // xy = snapped origin, z = stepMetres, w = zMax
+            public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = span
+            public Vector4 SunDir;      // xyz = sun dir, w = fogDist
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MeshCB { public Matrix4x4 WorldViewProj; public Matrix4x4 World; public Vector4 SunDir; }
+
+        const string TerrainHlsl = @"
+cbuffer TerrainCB : register(b0)
+{
+    float4x4 ViewProj;
+    float4 CamPos;
+    float4 RingOrigin;
+    float4 TileMeta;
+    float4 SunDir;
+};
+
+Texture2DArray<float> HeightTiles : register(t0);
+
+struct VSIn { float2 GridPos : POSITION; };
+struct PSIn {
+    float4 Pos : SV_POSITION;
+    float3 WorldPos : TEXCOORD0;
+    float3 Normal : TEXCOORD1;
+};
+
+uint LoadRaw(int2 g)
+{
+    int ts = (int)TileMeta.z;
+    int maxX = (int)TileMeta.x * ts - 1;
+    int maxY = (int)TileMeta.y * ts - 1;
+    g = clamp(g, int2(0, 0), int2(maxX, maxY));
+    int tx = g.x / ts;
+    int ty = g.y / ts;
+    int lx = g.x - tx * ts;
+    int row = ts - 1 - (g.y - ty * ts);
+    return (uint)round(HeightTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * 65535.0);
+}
+
+float LoadH(int2 g)
+{
+    return (float)(LoadRaw(g) >> 1) / 32767.0;   // bit 0 is the flag of cut / spoil ground
+}
+
+float SampleDgm(float2 wp)
+{
+    float2 p = wp - 0.5;
+    int2 i0 = (int2)floor(p);
+    float2 f = p - (float2)i0;
+    float h00 = LoadH(i0);
+    float h10 = LoadH(i0 + int2(1, 0));
+    float h01 = LoadH(i0 + int2(0, 1));
+    float h11 = LoadH(i0 + int2(1, 1));
+    float h = lerp(lerp(h00, h10, f.x), lerp(h01, h11, f.x), f.y);
+    return CamPos.w + h * (RingOrigin.w - CamPos.w);
+}
+
+PSIn VSMain(VSIn input)
+{
+    PSIn o;
+    float2 wp = RingOrigin.xy + input.GridPos * RingOrigin.z;
+    float z = SampleDgm(wp);
+    float d = max(1.0, RingOrigin.z * 0.5);
+    float zl = SampleDgm(wp - float2(d, 0));
+    float zr = SampleDgm(wp + float2(d, 0));
+    float zd = SampleDgm(wp - float2(0, d));
+    float zu = SampleDgm(wp + float2(0, d));
+    float3 n = normalize(float3(zl - zr, zd - zu, 2.0 * d));
+    float bias = RingOrigin.z > 1.5 ? RingOrigin.z * 0.05 : 0.0;   // coarse rings sit slightly below the finer ring that overlaps them
+    o.WorldPos = float3(wp, z);
+    o.Normal = n;
+    o.Pos = mul(float4(wp, z - bias, 1.0), ViewProj);
+    return o;
+}
+
+float3 PitColor(float3 wp, float3 n, bool fresh)
+{
+    // material layers counted in metres below the reference surface (model assumption for the Rhenish overburden: loess, gravel and sand, clays, lignite seam below about 300 m)
+    float depth = TileMeta.w - wp.z;
+    float3 c;
+    if (depth < 25.0 && n.z >= 0.92)
+        c = lerp(float3(0.34, 0.40, 0.21), float3(0.27, 0.34, 0.17), saturate(depth * 0.04));      // fields, grass and woods on the original level and the dumps
+    else if (depth < 0.0)  c = float3(0.50, 0.44, 0.30);                                              // steep dump faces
+    else if (depth < 4.0)  c = float3(0.50, 0.40, 0.26);                                              // top soil
+    else if (depth < 15.0) c = float3(0.78, 0.66, 0.42);                                              // loess
+    else if (depth < 30.0) c = float3(0.88, 0.82, 0.60);                                              // gravel
+    else if (depth < 48.0) c = float3(0.93, 0.89, 0.72);                                              // white sand
+    else if (depth < 62.0) c = float3(0.52, 0.55, 0.58);                                              // grey clay
+    else if (depth < 85.0) c = float3(0.86, 0.79, 0.57);                                              // sand
+    else if (depth < 100.0) c = float3(0.47, 0.35, 0.25);                                             // brown clay
+    else if (depth < 125.0) c = float3(0.90, 0.84, 0.64);                                             // gravel and sand
+    else if (depth < 150.0) c = float3(0.58, 0.58, 0.55);                                             // grey silt
+    else if (depth < 180.0) c = float3(0.88, 0.80, 0.58);                                             // sand
+    else if (depth < 200.0) c = float3(0.42, 0.31, 0.22);                                             // dark clay
+    else if (depth < 235.0) c = float3(0.84, 0.77, 0.56);                                             // sand
+    else if (depth < 260.0) c = float3(0.50, 0.46, 0.40);                                             // grey-brown clay
+    else if (depth < 300.0) c = float3(0.62, 0.50, 0.34);
+    else if (depth < 330.0) c = float3(0.86, 0.78, 0.56);
+    else if (depth < 350.0) c = float3(0.55, 0.56, 0.58);
+    else if (depth < 380.0) c = float3(0.45, 0.34, 0.24);
+    else c = float3(0.075, 0.07, 0.065);
+    float lines = 0.94 + 0.06 * sin(depth * 2.1);
+    float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+    if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
+    return c * lines * (0.94 + 0.12 * grain);
+}
+
+float4 PSMain(PSIn input) : SV_TARGET
+{
+    float3 n = normalize(input.Normal);
+    bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
+    float3 albedo = PitColor(input.WorldPos, n, fresh);
+    float ndl = saturate(dot(n, normalize(SunDir.xyz)));
+    float3 lit = albedo * (0.38 + 0.72 * ndl);
+    float dist = length(input.WorldPos - CamPos.xyz);
+    float fog = saturate((dist - SunDir.w * 0.35) / max(100.0, SunDir.w * 0.65));
+    float3 sky = float3(0.75, 0.83, 0.90);
+    return float4(lerp(lit, sky, fog * 0.85), 1.0);
+}
+";
+
+        const string MeshHlsl = @"
+cbuffer MeshCB : register(b0)
+{
+    float4x4 WorldViewProj;
+    float4x4 World;
+    float4 SunDir;
+};
+
+struct VSIn {
+    float3 Pos : POSITION;
+    float3 Normal : NORMAL;
+    float3 Color : COLOR;
+};
+
+struct PSIn {
+    float4 Pos : SV_POSITION;
+    float3 Normal : TEXCOORD0;
+    float3 Color : TEXCOORD1;
+};
+
+PSIn VSMain(VSIn i)
+{
+    PSIn o;
+    o.Pos = mul(float4(i.Pos, 1.0), WorldViewProj);
+    o.Normal = mul(float4(i.Normal, 0.0), World).xyz;
+    o.Color = i.Color;
+    return o;
+}
+
+float4 PSMain(PSIn i) : SV_TARGET
+{
+    float3 n = normalize(i.Normal);
+    float ndl = saturate(dot(n, normalize(SunDir.xyz)));
+    return float4(i.Color * (0.42 + 0.68 * ndl), 1.0);
+}
+";
+
+        // ---- real machine data (Wikipedia / RWE): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
+        public const float DriveSpeed = 0.12f;          // m/s (about 7 m/min)
+        public const float InPlaceTurnRate = 0.02f;     // rad/s turning the undercarriage on the spot
+        public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
+        public float MinTurnRadius = 60f;
+        public float TimeScale = 40f;
+        public double SimSeconds;
+
+        IntPtr _hwnd;
+        ID3D11Device _device;
+        ID3D11DeviceContext _ctx;
+        IDXGISwapChain1 _swapChain;
+        ID3D11RenderTargetView _rtv;
+        ID3D11DepthStencilView _dsv;
+        ID3D11Texture2D _depthTex;
+
+        ID3D11VertexShader _terrainVS, _meshVS;
+        ID3D11PixelShader _terrainPS, _meshPS;
+        ID3D11InputLayout _terrainLayout, _meshLayout;
+        ID3D11Buffer _terrainCB, _meshCB;
+        ID3D11RasterizerState _rsTerrain, _rsMesh;
+
+        ID3D11Buffer _centerVB, _centerIB, _ringIB;
+        int _centerIndices, _ringIndices;
+
+        ID3D11Texture2D _heightArray;
+        ID3D11ShaderResourceView _heightSRV;
+
+        ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB;
+        int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx;
+        ExcavatorSpec _builtSpec = ExcavatorSpec.Bagger288;
+
+        int _width = 800, _height = 600;
+        DgmTileStore _store;
+
+        // camera (metres, Z-up)
+        public Vector3 Target = new Vector3(5000, 5000, 50);
+        public float OrbitDist = 4500f;
+        public float Yaw = 0.85f, Pitch = -0.62f;
+        public bool FollowExcavator;
+
+        // excavator pose (metres)
+        public double ExcX = 5000, ExcY = 5000, ExcZ = 50;
+        public float ExcYaw, ExcSlew, ExcBoomPitch, ExcWheelSpin, ExcPitch, ExcRoll;
+
+        // drive state
+        TaskCompletionSource<bool> _driveTcs;
+        List<Vector2> _route;
+        int _ri;
+        float? _endHeading;
+        bool _keepSlew;
+        float _driveScale;
+        bool _chase;
+
+        // swing state
+        TaskCompletionSource<bool> _swingTcs;
+        readonly Queue<SwingSeg> _swings = new Queue<SwingSeg>();
+        SwingSeg _cur;
+        float _segT;
+
+        // input state
+        bool _dragging;
+        int _dragBtn, _lastX, _lastY;
+        bool _moved;
+        readonly HashSet<System.Windows.Input.Key> _keys = new HashSet<System.Windows.Input.Key>();
+        readonly Stopwatch _clock = Stopwatch.StartNew();
+        double _lastTime, _fpsTimer;
+        int _fpsFrames;
+        public int CurrentFps { get; private set; }
+
+        public event Action<Vector3> OnTerrainClicked;
+        public event Action<Vector3> OnCursorMoved;
+        public event Action<int> OnFpsUpdated;
+
+        public bool IsBusy => _driveTcs != null || _swingTcs != null;
+
+        protected override HandleRef BuildWindowCore(HandleRef hwndParent)
+        {
+            const int WS_CHILD = 0x40000000, WS_VISIBLE = 0x10000000, SS_NOTIFY = 0x0100;
+            _hwnd = CreateWindowEx(0, "static", "", WS_CHILD | WS_VISIBLE | SS_NOTIFY, 0, 0, _width, _height, hwndParent.Handle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            InitD3D11();
+            CompositionTarget.Rendering += OnRenderFrame;
+            return new HandleRef(this, _hwnd);
+        }
+
+        protected override void DestroyWindowCore(HandleRef hwnd)
+        {
+            CompositionTarget.Rendering -= OnRenderFrame;
+            DisposeD3D11();
+            DestroyWindow(hwnd.Handle);
+        }
+
+        protected override void OnWindowPositionChanged(System.Windows.Rect rcBoundingBox)
+        {
+            base.OnWindowPositionChanged(rcBoundingBox);
+            int w = Math.Max(16, (int)rcBoundingBox.Width);
+            int h = Math.Max(16, (int)rcBoundingBox.Height);
+            if (w != _width || h != _height) ResizeSwapChain(w, h);
+        }
+
+        protected override IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202, WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205;
+            const int WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208, WM_MOUSEMOVE = 0x0200, WM_MOUSEWHEEL = 0x020A;
+            int x = (short)(lParam.ToInt64() & 0xFFFF);
+            int y = (short)((lParam.ToInt64() >> 16) & 0xFFFF);
+
+            switch (msg) {
+                case WM_LBUTTONDOWN:
+                case WM_RBUTTONDOWN:
+                case WM_MBUTTONDOWN:
+                    SetFocus(_hwnd);
+                    _dragging = true;
+                    _dragBtn = msg == WM_LBUTTONDOWN ? 0 : (msg == WM_RBUTTONDOWN ? 2 : 1);
+                    _lastX = x; _lastY = y; _moved = false;
+                    SetCapture(_hwnd);
+                    handled = true;
+                    break;
+                case WM_LBUTTONUP:
+                case WM_RBUTTONUP:
+                case WM_MBUTTONUP:
+                    if (_dragging) {
+                        bool wasClick = !_moved && _dragBtn == 0;
+                        _dragging = false;
+                        ReleaseCapture();
+                        if (wasClick && TryPick(x, y, out Vector3 hit)) OnTerrainClicked?.Invoke(hit);
+                    }
+                    handled = true;
+                    break;
+                case WM_MOUSEMOVE:
+                    if (_dragging) {
+                        int dx = x - _lastX, dy = y - _lastY;
+                        if (Math.Abs(dx) + Math.Abs(dy) > 3) _moved = true;
+                        if (_moved) {
+                            if (_dragBtn == 2 || _dragBtn == 1) {
+                                Vector3 f = LookDir();
+                                Vector3 flat = Vector3.Normalize(new Vector3(f.X, f.Y, 0));
+                                Vector3 right = new Vector3(flat.Y, -flat.X, 0);
+                                float scale = OrbitDist * 0.0018f;
+                                Target -= right * (dx * scale);
+                                Target += flat * (dy * scale);
+                            } else {
+                                Yaw -= dx * 0.006f;
+                                Pitch = Math.Clamp(Pitch - dy * 0.006f, -1.52f, 0.35f);
+                            }
+                            _lastX = x; _lastY = y;
+                        }
+                    } else if (_store != null && TryPick(x, y, out Vector3 hp)) {
+                        OnCursorMoved?.Invoke(hp);
+                    }
+                    handled = true;
+                    break;
+                case WM_MOUSEWHEEL:
+                    int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+                    OrbitDist = Math.Clamp(OrbitDist * MathF.Exp(-delta * 0.001f), 8f, 25000f);
+                    handled = true;
+                    break;
+                case 0x0100: // WM_KEYDOWN
+                case 0x0104:
+                    SetKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)wParam.ToInt64()), true);
+                    handled = true;
+                    break;
+                case 0x0101: // WM_KEYUP
+                case 0x0105:
+                    SetKey(System.Windows.Input.KeyInterop.KeyFromVirtualKey((int)wParam.ToInt64()), false);
+                    handled = true;
+                    break;
+                case 0x0008: // WM_KILLFOCUS
+                    _keys.Clear();
+                    break;
+            }
+            return base.WndProc(hwnd, msg, wParam, lParam, ref handled);
+        }
+
+        public void SetKey(System.Windows.Input.Key k, bool down)
+        {
+            if (down) _keys.Add(k); else _keys.Remove(k);
+            if (down && k == System.Windows.Input.Key.F) FocusExcavator();
+        }
+
+        public void FocusExcavator()
+        {
+            Target = new Vector3((float)ExcX, (float)ExcY, (float)ExcZ + 15f);
+            OrbitDist = 380f;
+            Pitch = -0.55f;
+        }
+
+        public void SetPreset(string name)
+        {
+            if (_store == null) return;
+            float cx = (float)(_store.WidthMetres * 0.5), cy = (float)(_store.HeightMetres * 0.5);
+            float cz = _store.SampleHeight(cx, cy);
+            if (name == "overview") { Target = new Vector3(cx, cy, cz); OrbitDist = (float)(_store.WidthMetres * 0.95); Yaw = 0.85f; Pitch = -0.62f; }
+            else if (name == "top") { Target = new Vector3(cx, cy, cz); OrbitDist = (float)(_store.WidthMetres * 1.05); Yaw = MathF.PI / 2; Pitch = -1.48f; }
+            else if (name == "pit") { Target = new Vector3(cx, cy, cz); OrbitDist = 1800f; Yaw = 0.7f; Pitch = -0.5f; }
+            else if (name == "excavator") FocusExcavator();
+        }
+
+        public void SetTileStore(DgmTileStore store)
+        {
+            _store = store;
+            UploadHeightArray();
+            ExcX = store.WidthMetres * 0.5;
+            ExcY = store.HeightMetres * 0.5;
+            ExcZ = store.SampleHeight(ExcX, ExcY);
+            ExcYaw = 0; ExcSlew = 0; ExcBoomPitch = 0;
+            SetPreset("overview");
+        }
+
+        public void UpdateTileSlices(IReadOnlyList<int> tileIndices)
+        {
+            if (_store == null || _heightArray == null || tileIndices == null) return;
+            foreach (int idx in tileIndices)
+                _ctx.UpdateSubresource(_store.Tiles[idx].AsSpan(), _heightArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+        }
+
+        public void SetExcavatorSpec(ExcavatorSpec spec)
+        {
+            _builtSpec = spec ?? ExcavatorSpec.Bagger288;
+            RebuildExcavatorMeshes();
+        }
+
+        public void PlaceExcavator(double x, double y, float yaw)
+        {
+            AbortMotion();
+            ExcX = x; ExcY = y; ExcYaw = yaw; ExcSlew = 0; ExcBoomPitch = 0;
+        }
+
+        // ------------------------------------------------------------------ motion API (awaited by the mining orchestrator)
+
+        public Task<bool> DriveAlongAsync(IList<Vector2> pts, float? endHeading, bool keepSlew, float timelapseSeconds = 0f)
+        {
+            AbortMotion();
+            _route = new List<Vector2>(pts);
+            if (_route.Count == 0) return Task.FromResult(true);
+            _ri = _route.Count > 1 ? 1 : 0;
+            _endHeading = endHeading;
+            _keepSlew = keepSlew;
+            float len = 0; for (int i = 0; i + 1 < _route.Count; ++i) len += Vector2.Distance(_route[i], _route[i + 1]);
+            _driveScale = timelapseSeconds > 0f && len > 100f ? MathF.Max(TimeScale, len / (DriveSpeed * timelapseSeconds)) : 0f;
+            _chase = _driveScale > 0f;
+            _driveTcs = new TaskCompletionSource<bool>();
+            return _driveTcs.Task;
+        }
+
+        public Task<bool> PlaySwingsAsync(IEnumerable<SwingSeg> segs)
+        {
+            AbortMotion();
+            _swings.Clear();
+            foreach (var s in segs) _swings.Enqueue(s);
+            if (_swings.Count == 0) return Task.FromResult(true);
+            _cur = _swings.Dequeue();
+            _segT = 0;
+            _swingTcs = new TaskCompletionSource<bool>();
+            return _swingTcs.Task;
+        }
+
+        public void AbortMotion()
+        {
+            _chase = false; _driveScale = 0f;
+            var d = _driveTcs; _driveTcs = null;
+            var s = _swingTcs; _swingTcs = null;
+            _swings.Clear();
+            d?.TrySetResult(false);
+            s?.TrySetResult(false);
+        }
+
+        // ------------------------------------------------------------------ overlay (marks, route, planned stands)
+
+        public void SetOverlay(IReadOnlyList<OverlayRod> rods, IReadOnlyList<OverlayBox> boxes)
+        {
+            _ovVB?.Dispose(); _ovIB?.Dispose(); _ovVB = null; _ovIB = null; _ovIdx = 0;
+            if (_device == null) return;
+            var v = new List<VertexPNColor>(); var idx = new List<uint>();
+            if (rods != null) foreach (var r in rods) AddRod(v, idx, r.A, r.B, r.Width, r.Color);
+            if (boxes != null) foreach (var b in boxes) AddBox(v, idx, b.Center, b.Size, b.Color);
+            if (idx.Count == 0) return;
+            _ovIdx = idx.Count;
+            _ovVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _ovIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        // ------------------------------------------------------------------ picking / camera
+
+        bool TryPick(int x, int y, out Vector3 hit)
+        {
+            hit = default;
+            if (_store == null) return false;
+            Vector3 camPos = Target - LookDir() * OrbitDist;
+            GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
+            if (!Matrix4x4.Invert(view * proj, out Matrix4x4 invVP)) return false;
+            float nx = (2f * x / _width) - 1f;
+            float ny = 1f - (2f * y / _height);
+            Vector4 pNear = Vector4.Transform(new Vector4(nx, ny, 0f, 1f), invVP);
+            Vector4 pFar = Vector4.Transform(new Vector4(nx, ny, 1f, 1f), invVP);
+            Vector3 near3 = new Vector3(pNear.X, pNear.Y, pNear.Z) / pNear.W;
+            Vector3 far3 = new Vector3(pFar.X, pFar.Y, pFar.Z) / pFar.W;
+            Vector3 dir = Vector3.Normalize(far3 - near3);
+            return _store.Raycast(camPos, dir, out hit);
+        }
+
+        Vector3 LookDir() => new Vector3(MathF.Cos(Pitch) * MathF.Cos(Yaw), MathF.Cos(Pitch) * MathF.Sin(Yaw), MathF.Sin(Pitch));
+
+        void GetViewProj(Vector3 camPos, out Matrix4x4 view, out Matrix4x4 proj)
+        {
+            view = Matrix4x4.CreateLookAt(camPos, Target, Vector3.UnitZ);
+            float far = MathF.Max(15000f, OrbitDist * 6f);
+            proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, (float)_width / _height, MathF.Max(0.5f, OrbitDist * 0.002f), far);
+        }
+
+        // ------------------------------------------------------------------ D3D11 setup
+
+        void InitD3D11()
+        {
+            D3D11.D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport, new[] { FeatureLevel.Level_11_0 }, out _device, out _, out _ctx);
+            using var dxgiDev = _device.QueryInterface<IDXGIDevice>();
+            using var adapter = dxgiDev.GetAdapter();
+            using var factory = adapter.GetParent<IDXGIFactory2>();
+            var scDesc = new SwapChainDescription1 {
+                Width = (uint)_width, Height = (uint)_height, Format = Format.B8G8R8A8_UNorm,
+                SampleDescription = new SampleDescription(1, 0), BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2, SwapEffect = SwapEffect.FlipDiscard
+            };
+            _swapChain = factory.CreateSwapChainForHwnd(_device, _hwnd, scDesc);
+            CreateRenderTargets();
+
+            var tvs = Compiler.Compile(TerrainHlsl, "VSMain", "terrain.hlsl", "vs_5_0");
+            var tps = Compiler.Compile(TerrainHlsl, "PSMain", "terrain.hlsl", "ps_5_0");
+            _terrainVS = _device.CreateVertexShader(tvs.Span);
+            _terrainPS = _device.CreatePixelShader(tps.Span);
+            _terrainLayout = _device.CreateInputLayout(new[] { new InputElementDescription("POSITION", 0, Format.R32G32_Float, 0, 0) }, tvs.Span);
+
+            var mvs = Compiler.Compile(MeshHlsl, "VSMain", "mesh.hlsl", "vs_5_0");
+            var mps = Compiler.Compile(MeshHlsl, "PSMain", "mesh.hlsl", "ps_5_0");
+            _meshVS = _device.CreateVertexShader(mvs.Span);
+            _meshPS = _device.CreatePixelShader(mps.Span);
+            _meshLayout = _device.CreateInputLayout(new[] {
+                new InputElementDescription("POSITION", 0, Format.R32G32B32_Float, 0, 0),
+                new InputElementDescription("NORMAL", 0, Format.R32G32B32_Float, 12, 0),
+                new InputElementDescription("COLOR", 0, Format.R32G32B32_Float, 24, 0)
+            }, mvs.Span);
+
+            _terrainCB = _device.CreateBuffer((uint)Marshal.SizeOf<TerrainCB>(), BindFlags.ConstantBuffer);
+            _meshCB = _device.CreateBuffer((uint)Marshal.SizeOf<MeshCB>(), BindFlags.ConstantBuffer);
+            _rsTerrain = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
+            _rsMesh = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true });
+
+            BuildClipmapMeshes();
+            RebuildExcavatorMeshes();
+        }
+
+        void BuildClipmapMeshes()
+        {
+            const int N = 128, H = N / 2, HoleIn = N / 4 + 2, HoleOut = 3 * N / 4 - 2;   // the hole is 2 cells smaller than the finer ring: they overlap, no cracks
+            var verts = new Vector2[(N + 1) * (N + 1)];
+            for (int y = 0; y <= N; ++y)
+                for (int x = 0; x <= N; ++x)
+                    verts[y * (N + 1) + x] = new Vector2(x - H, y - H);
+
+            var cIdx = new List<uint>(N * N * 6);
+            var rIdx = new List<uint>(N * N * 6);
+            for (int y = 0; y < N; ++y) {
+                for (int x = 0; x < N; ++x) {
+                    uint i00 = (uint)(y * (N + 1) + x);
+                    uint i10 = i00 + 1, i01 = i00 + (N + 1), i11 = i01 + 1;
+                    cIdx.Add(i00); cIdx.Add(i10); cIdx.Add(i11);
+                    cIdx.Add(i00); cIdx.Add(i11); cIdx.Add(i01);
+                    if (x >= HoleIn && x < HoleOut && y >= HoleIn && y < HoleOut) continue;
+                    rIdx.Add(i00); rIdx.Add(i10); rIdx.Add(i11);
+                    rIdx.Add(i00); rIdx.Add(i11); rIdx.Add(i01);
+                }
+            }
+            _centerIndices = cIdx.Count;
+            _ringIndices = rIdx.Count;
+            _centerVB = _device.CreateBuffer(verts.AsSpan(), BindFlags.VertexBuffer);
+            _centerIB = _device.CreateBuffer(cIdx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+            _ringIB = _device.CreateBuffer(rIdx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        void UploadHeightArray()
+        {
+            _heightSRV?.Dispose();
+            _heightArray?.Dispose();
+            if (_store == null) return;
+            var desc = new Texture2DDescription {
+                Width = DgmTileStore.TileSize, Height = DgmTileStore.TileSize,
+                MipLevels = 1, ArraySize = (uint)_store.Tiles.Length,
+                Format = Format.R16_UNorm, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.ShaderResource, Usage = ResourceUsage.Default
+            };
+            _heightArray = _device.CreateTexture2D(desc);
+            for (int i = 0; i < _store.Tiles.Length; ++i)
+                _ctx.UpdateSubresource(_store.Tiles[i].AsSpan(), _heightArray, (uint)i, (uint)(DgmTileStore.TileSize * 2), 0);
+            _heightSRV = _device.CreateShaderResourceView(_heightArray);
+        }
+
+        static void AddBox(List<VertexPNColor> v, List<uint> idx, Vector3 c, Vector3 s, Vector3 col)
+        {
+            Vector3 h = s * 0.5f;
+            Vector3[] n = { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ };
+            Vector3[][] f = {
+                new[] { new Vector3(h.X,-h.Y,-h.Z), new Vector3(h.X,h.Y,-h.Z), new Vector3(h.X,h.Y,h.Z), new Vector3(h.X,-h.Y,h.Z) },
+                new[] { new Vector3(-h.X,h.Y,-h.Z), new Vector3(-h.X,-h.Y,-h.Z), new Vector3(-h.X,-h.Y,h.Z), new Vector3(-h.X,h.Y,h.Z) },
+                new[] { new Vector3(h.X,h.Y,-h.Z), new Vector3(-h.X,h.Y,-h.Z), new Vector3(-h.X,h.Y,h.Z), new Vector3(h.X,h.Y,h.Z) },
+                new[] { new Vector3(-h.X,-h.Y,-h.Z), new Vector3(h.X,-h.Y,-h.Z), new Vector3(h.X,-h.Y,h.Z), new Vector3(-h.X,-h.Y,h.Z) },
+                new[] { new Vector3(-h.X,-h.Y,h.Z), new Vector3(h.X,-h.Y,h.Z), new Vector3(h.X,h.Y,h.Z), new Vector3(-h.X,h.Y,h.Z) },
+                new[] { new Vector3(-h.X,h.Y,-h.Z), new Vector3(h.X,h.Y,-h.Z), new Vector3(h.X,-h.Y,-h.Z), new Vector3(-h.X,-h.Y,-h.Z) },
+            };
+            for (int i = 0; i < 6; ++i) {
+                uint b = (uint)v.Count;
+                for (int k = 0; k < 4; ++k) v.Add(new VertexPNColor { Pos = c + f[i][k], Normal = n[i], Color = col });
+                idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
+                idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
+            }
+        }
+
+        static void AddRod(List<VertexPNColor> v, List<uint> idx, Vector3 a, Vector3 b, float w, Vector3 col)
+        {
+            Vector3 d = b - a;
+            float len = d.Length();
+            if (len < 1e-4f) return;
+            Vector3 dir = d / len;
+            Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+            Vector3 right = Vector3.Normalize(Vector3.Cross(dir, up));
+            Vector3 nup = Vector3.Cross(right, dir);
+            Vector3 mid = (a + b) * 0.5f;
+            var m = new Matrix4x4(dir.X, dir.Y, dir.Z, 0, right.X, right.Y, right.Z, 0, nup.X, nup.Y, nup.Z, 0, mid.X, mid.Y, mid.Z, 1);
+            var tv = new List<VertexPNColor>(); var ti = new List<uint>();
+            AddBox(tv, ti, Vector3.Zero, new Vector3(len, w, w), col);
+            uint baseV = (uint)v.Count;
+            foreach (var vx in tv) v.Add(new VertexPNColor { Pos = Vector3.Transform(vx.Pos, m), Normal = Vector3.TransformNormal(vx.Normal, m), Color = col });
+            foreach (var ix in ti) idx.Add(baseV + ix);
+        }
+
+        void RebuildExcavatorMeshes()
+        {
+            _underVB?.Dispose(); _underIB?.Dispose();
+            _superVB?.Dispose(); _superIB?.Dispose();
+            _boomVB?.Dispose(); _boomIB?.Dispose();
+            _wheelVB?.Dispose(); _wheelIB?.Dispose();
+
+            var yellow = new Vector3(0.94f, 0.66f, 0.0f);
+            var dark = new Vector3(0.20f, 0.21f, 0.23f);
+            var steel = new Vector3(0.55f, 0.58f, 0.61f);
+            var belt = new Vector3(0.12f, 0.13f, 0.15f);
+            var e = _builtSpec;
+
+            var uv = new List<VertexPNColor>(); var ui = new List<uint>();
+            float track = MathF.Min(3.8f, (float)e.Width / 12f);
+            foreach (float x in new[] { -14f, 0f, 14f }) {
+                for (int k = 0; k < 4; ++k)
+                    AddBox(uv, ui, new Vector3(x, -(float)e.Width / 2f + track / 2f + k * ((float)e.Width - track) / 3f, 2.25f), new Vector3(18, track, 4.5f), dark);
+                AddBox(uv, ui, new Vector3(x, 0, 5.5f), new Vector3(10, (float)e.Width - 2f, 2.5f), steel);
+            }
+            AddBox(uv, ui, new Vector3(0, 0, 7.5f), new Vector3(24, 24, 3.5f), steel);
+            _underIdx = ui.Count;
+            _underVB = _device.CreateBuffer(uv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _underIB = _device.CreateBuffer(ui.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            var sv = new List<VertexPNColor>(); var si = new List<uint>();
+            AddBox(sv, si, new Vector3(-2, 0, 14), new Vector3(42, 26, 13), yellow);
+            AddBox(sv, si, new Vector3(10, 5.5f, 24.5f), new Vector3(14, 10, 8), yellow);
+            AddBox(sv, si, new Vector3(-28, 0, 19), new Vector3(24, 16, 12), dark);
+            var topL = new Vector3(-6, 4.5f, (float)e.Height);
+            var topR = new Vector3(-6, -4.5f, (float)e.Height);
+            AddRod(sv, si, new Vector3(-10, 9, 20), topL, 3.2f, steel);
+            AddRod(sv, si, new Vector3(-10, -9, 20), topR, 3.2f, steel);
+            AddRod(sv, si, topL, topR, 3.0f, steel);
+            AddBox(sv, si, new Vector3(-56, 0, 31), new Vector3(28, 16, 13), dark);
+            AddRod(sv, si, new Vector3(-12, 5, 32), new Vector3(-56, 5, 33), 2.4f, yellow);
+            AddRod(sv, si, new Vector3(-12, -5, 32), new Vector3(-56, -5, 33), 2.4f, yellow);
+            AddRod(sv, si, topL, new Vector3(-56, 5, 36), 0.8f, steel);
+            AddRod(sv, si, topR, new Vector3(-56, -5, 36), 0.8f, steel);
+            float bLen = MathF.Max(45f, (float)e.Length * 0.36f);
+            AddRod(sv, si, new Vector3(-14, 1.5f, 22), new Vector3(-14 - bLen, 1.5f, 14), 1.6f, yellow);
+            AddRod(sv, si, new Vector3(-14, -1.5f, 22), new Vector3(-14 - bLen, -1.5f, 14), 1.6f, yellow);
+            AddRod(sv, si, new Vector3(-14, 0, 22.6f), new Vector3(-14 - bLen, 0, 14.6f), 2.4f, belt);
+            AddBox(sv, si, new Vector3(-14 - bLen, 6.5f, 1.6f), new Vector3(14, 3.2f, 3.2f), dark);
+            AddBox(sv, si, new Vector3(-14 - bLen, -6.5f, 1.6f), new Vector3(14, 3.2f, 3.2f), dark);
+            AddBox(sv, si, new Vector3(-14 - bLen, 0, 11), new Vector3(8, 8, 9), yellow);
+            _superIdx = si.Count;
+            _superVB = _device.CreateBuffer(sv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _superIB = _device.CreateBuffer(si.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            var bv = new List<VertexPNColor>(); var bi = new List<uint>();
+            float hubZ = (float)e.Wheel / 2f + 1f;
+            var relHub = new Vector3((float)e.Reach - 4f, 0, hubZ - 30f);
+            AddRod(bv, bi, new Vector3(0, 2.8f, 0), relHub + new Vector3(0, 2.8f, 0), 2.2f, yellow);
+            AddRod(bv, bi, new Vector3(0, -2.8f, 0), relHub + new Vector3(0, -2.8f, 0), 2.2f, yellow);
+            AddRod(bv, bi, new Vector3(0, 0, -0.5f), relHub + new Vector3(0, 0, -0.5f), 3.2f, belt);
+            _boomIdx = bi.Count;
+            _boomVB = _device.CreateBuffer(bv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _boomIB = _device.CreateBuffer(bi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            var wv = new List<VertexPNColor>(); var wi = new List<uint>();
+            float R = (float)e.Wheel / 2f;
+            AddBox(wv, wi, Vector3.Zero, new Vector3(3.5f, 5.5f, 3.5f), steel);
+            for (int i = 0; i < e.Buckets; ++i) {
+                float a = (float)i / e.Buckets * MathF.PI * 2f;
+                AddBox(wv, wi, new Vector3(MathF.Cos(a) * R, 0, MathF.Sin(a) * R), new Vector3(2.8f, 3.4f, 2.8f), yellow);
+                AddRod(wv, wi, Vector3.Zero, new Vector3(MathF.Cos(a) * (R - 1f), 0, MathF.Sin(a) * (R - 1f)), 1.0f, steel);
+            }
+            _wheelIdx = wi.Count;
+            _wheelVB = _device.CreateBuffer(wv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _wheelIB = _device.CreateBuffer(wi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        // ------------------------------------------------------------------ frame
+
+        void OnRenderFrame(object sender, EventArgs e)
+        {
+            double now = _clock.Elapsed.TotalSeconds;
+            float dt = MathF.Min(0.05f, (float)(now - _lastTime));
+            _lastTime = now;
+            _fpsFrames++;
+            _fpsTimer += dt;
+            if (_fpsTimer >= 0.5) {
+                CurrentFps = (int)Math.Round(_fpsFrames / _fpsTimer);
+                OnFpsUpdated?.Invoke(CurrentFps);
+                _fpsFrames = 0; _fpsTimer = 0;
+            }
+            UpdateCamera(dt);
+            UpdateExcavator(dt);
+            RenderScene();
+        }
+
+        void UpdateCamera(float dt)
+        {
+            float fast = (_keys.Contains(System.Windows.Input.Key.LeftShift) || _keys.Contains(System.Windows.Input.Key.RightShift)) ? 2.5f : 1.0f;
+            float speed = OrbitDist * 0.7f * fast * dt;
+            Vector3 f = LookDir();
+            Vector3 flat = Vector3.Normalize(new Vector3(f.X, f.Y, 0));
+            Vector3 right = new Vector3(flat.Y, -flat.X, 0);
+            if (_keys.Contains(System.Windows.Input.Key.W) || _keys.Contains(System.Windows.Input.Key.Up)) Target += flat * speed;
+            if (_keys.Contains(System.Windows.Input.Key.S) || _keys.Contains(System.Windows.Input.Key.Down)) Target -= flat * speed;
+            if (_keys.Contains(System.Windows.Input.Key.D) || _keys.Contains(System.Windows.Input.Key.Right)) Target += right * speed;
+            if (_keys.Contains(System.Windows.Input.Key.A) || _keys.Contains(System.Windows.Input.Key.Left)) Target -= right * speed;
+            if (_keys.Contains(System.Windows.Input.Key.E)) Target.Z += speed * 0.5f;
+            if (_keys.Contains(System.Windows.Input.Key.Q)) Target.Z -= speed * 0.5f;
+            if (_chase) {   // chase camera of the time-lapse drive: behind and above the machine, turning with its heading
+                float k = 1f - MathF.Exp(-2.5f * dt);
+                Target = Vector3.Lerp(Target, new Vector3((float)ExcX, (float)ExcY, (float)ExcZ + 15f), 1f - MathF.Exp(-6f * dt));
+                OrbitDist += (450f - OrbitDist) * k;
+                Pitch += (-0.38f - Pitch) * k;
+                Yaw += WrapAngle(ExcYaw + 0.6f - Yaw) * k;
+            } else if (FollowExcavator) Target = Vector3.Lerp(Target, new Vector3((float)ExcX, (float)ExcY, (float)ExcZ + 15f), 1f - MathF.Exp(-5f * dt));
+        }
+
+        static float WrapAngle(float a) { while (a > MathF.PI) a -= MathF.PI * 2f; while (a < -MathF.PI) a += MathF.PI * 2f; return a; }
+
+        void UpdateExcavator(float dt)
+        {
+            float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
+            ExcWheelSpin += dt * (_swingTcs != null && _cur.Cutting ? 5f : 1.2f);
+            if (_driveTcs != null) { StepDrive(sdt); SimSeconds += sdt; }
+            else if (_swingTcs != null) { StepSwing(sdt); SimSeconds += sdt; }
+            UpdateTilt(dt);
+        }
+
+        void StepDrive(float sdt)
+        {
+            if (!_keepSlew) {
+                float d = WrapAngle(0 - ExcSlew), st = SlewRate * sdt;
+                ExcSlew = MathF.Abs(d) <= st ? 0 : WrapAngle(ExcSlew + MathF.Sign(d) * st);
+            }
+            ExcBoomPitch += (0 - ExcBoomPitch) * MathF.Min(1f, 0.1f * sdt);
+            Vector2 pos = new Vector2((float)ExcX, (float)ExcY);
+            while (_ri < _route.Count - 1 && Vector2.Distance(pos, _route[_ri]) < 8f) _ri++;
+            Vector2 tgt = _route[_ri];
+            bool last = _ri >= _route.Count - 1;
+            float dist = Vector2.Distance(pos, tgt);
+            if (last && dist < 0.4f) {
+                if (_endHeading.HasValue) {
+                    float e = WrapAngle(_endHeading.Value - ExcYaw), st = InPlaceTurnRate * sdt;
+                    if (MathF.Abs(e) <= st) { ExcYaw = _endHeading.Value; FinishDrive(true); }
+                    else ExcYaw = WrapAngle(ExcYaw + MathF.Sign(e) * st);
+                } else FinishDrive(true);
+                return;
+            }
+            float desired = MathF.Atan2(tgt.Y - pos.Y, tgt.X - pos.X);
+            float err = WrapAngle(desired - ExcYaw);
+            if (MathF.Abs(err) > 0.5f && dist > 1f) {
+                float st = InPlaceTurnRate * sdt;
+                ExcYaw = WrapAngle(ExcYaw + MathF.Sign(err) * MathF.Min(st, MathF.Abs(err)));
+                return;
+            }
+            float step = MathF.Min(dist, DriveSpeed * sdt);
+            float maxTurn = DriveSpeed / MathF.Max(10f, MinTurnRadius) * sdt;
+            ExcYaw = WrapAngle(ExcYaw + Math.Clamp(err, -maxTurn, maxTurn));
+            ExcX += MathF.Cos(ExcYaw) * step;
+            ExcY += MathF.Sin(ExcYaw) * step;
+        }
+
+        void FinishDrive(bool ok) { var t = _driveTcs; _driveTcs = null; _chase = false; _driveScale = 0f; t?.TrySetResult(ok); }
+
+        void StepSwing(float sdt)
+        {
+            _segT += sdt;
+            float u = _cur.Seconds > 1e-3f ? MathF.Min(1f, _segT / _cur.Seconds) : 1f;
+            float e = u * u * (3f - 2f * u);
+            ExcSlew = _cur.SlewFrom + (_cur.SlewTo - _cur.SlewFrom) * e;
+            ExcBoomPitch = _cur.PitchFrom + (_cur.PitchTo - _cur.PitchFrom) * e;
+            if (u >= 1f) {
+                if (_swings.Count > 0) { _cur = _swings.Dequeue(); _segT = 0; }
+                else { var t = _swingTcs; _swingTcs = null; t?.TrySetResult(true); }
+            }
+        }
+
+        void UpdateTilt(float dt)
+        {
+            if (_store == null) return;
+            float c = MathF.Cos(ExcYaw), s = MathF.Sin(ExcYaw);
+            float x = (float)ExcX, y = (float)ExcY;
+            float zf = _store.SampleHeight(x + c * 24, y + s * 24), zb = _store.SampleHeight(x - c * 24, y - s * 24);
+            float zl = _store.SampleHeight(x - s * 20, y + c * 20), zr = _store.SampleHeight(x + s * 20, y - c * 20);
+            float tp = MathF.Atan2(zf - zb, 48f), tr = MathF.Atan2(zl - zr, 40f);
+            float a = 1f - MathF.Exp(-4f * dt);
+            ExcPitch += (tp - ExcPitch) * a;
+            ExcRoll += (tr - ExcRoll) * a;
+            ExcZ = (zf + zb + zl + zr) * 0.25f;
+        }
+
+        void RenderScene()
+        {
+            if (_ctx == null || _rtv == null) return;
+            _ctx.OMSetRenderTargets(_rtv, _dsv);
+            _ctx.RSSetViewport(new Viewport(0, 0, _width, _height, 0f, 1f));
+            _ctx.ClearRenderTargetView(_rtv, new Color4(0.75f, 0.83f, 0.90f, 1.0f));
+            _ctx.ClearDepthStencilView(_dsv, DepthStencilClearFlags.Depth, 1.0f, 0);
+
+            Vector3 camPos = Target - LookDir() * OrbitDist;
+            GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
+            Matrix4x4 vp = view * proj;
+            Vector3 sunDir = Vector3.Normalize(new Vector3(-0.55f, -0.65f, 0.75f));
+
+            if (_store != null && _heightSRV != null) {
+                _ctx.RSSetState(_rsTerrain);
+                _ctx.IASetInputLayout(_terrainLayout);
+                _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+                _ctx.VSSetShader(_terrainVS);
+                _ctx.PSSetShader(_terrainPS);
+                _ctx.VSSetConstantBuffer(0, _terrainCB);
+                _ctx.PSSetConstantBuffer(0, _terrainCB);
+                _ctx.VSSetShaderResource(0, _heightSRV);
+                _ctx.PSSetShaderResource(0, _heightSRV);
+
+                float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
+                var steps = new List<float> { 1f };
+                float st = 1f;
+                while (64f * st < maxExtent && steps.Count < 12) { st *= 2f; steps.Add(st); }
+
+                // coarse to fine: the finer rings overlap the coarse hole by two cells and win the depth test
+                for (int li = steps.Count - 1; li >= 0; --li) {
+                    float step = steps[li];
+                    float snapX = MathF.Round(Target.X / step) * step;
+                    float snapY = MathF.Round(Target.Y / step) * step;
+                    var cb = new TerrainCB {
+                        ViewProj = Matrix4x4.Transpose(vp),
+                        CamPos = new Vector4(camPos, (float)_store.ZMin),
+                        RingOrigin = new Vector4(snapX, snapY, step, (float)_store.ZMax),
+                        TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
+                        SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f)
+                    };
+                    _ctx.UpdateSubresource(cb, _terrainCB);
+                    _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
+                    if (li == 0) {
+                        _ctx.IASetIndexBuffer(_centerIB, Format.R32_UInt, 0);
+                        _ctx.DrawIndexed((uint)_centerIndices, 0, 0);
+                    } else {
+                        _ctx.IASetIndexBuffer(_ringIB, Format.R32_UInt, 0);
+                        _ctx.DrawIndexed((uint)_ringIndices, 0, 0);
+                    }
+                }
+            }
+
+            _ctx.RSSetState(_rsMesh);
+            _ctx.IASetInputLayout(_meshLayout);
+            _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            _ctx.VSSetShader(_meshVS);
+            _ctx.PSSetShader(_meshPS);
+            _ctx.VSSetConstantBuffer(0, _meshCB);
+            _ctx.PSSetConstantBuffer(0, _meshCB);
+
+            // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
+            Matrix4x4 tilt = Matrix4x4.CreateRotationY(-ExcPitch) * Matrix4x4.CreateRotationX(ExcRoll) * Matrix4x4.CreateRotationZ(ExcYaw)
+                * Matrix4x4.CreateTranslation((float)ExcX, (float)ExcY, (float)ExcZ);
+            DrawMesh(_underVB, _underIB, _underIdx, tilt, vp, sunDir);
+            Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(ExcSlew) * tilt;
+            DrawMesh(_superVB, _superIB, _superIdx, superWorld, vp, sunDir);
+            Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ExcBoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+            DrawMesh(_boomVB, _boomIB, _boomIdx, boomWorld, vp, sunDir);
+            float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
+            Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ExcWheelSpin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
+                * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
+            DrawMesh(_wheelVB, _wheelIB, _wheelIdx, wheelWorld, vp, sunDir);
+            if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, sunDir);
+
+            _swapChain.Present(1, PresentFlags.None);
+        }
+
+        void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Vector3 sunDir)
+        {
+            var cb = new MeshCB {
+                WorldViewProj = Matrix4x4.Transpose(world * vp),
+                World = Matrix4x4.Transpose(world),
+                SunDir = new Vector4(sunDir, 0)
+            };
+            _ctx.UpdateSubresource(cb, _meshCB);
+            _ctx.IASetVertexBuffer(0, vb, (uint)Marshal.SizeOf<VertexPNColor>());
+            _ctx.IASetIndexBuffer(ib, Format.R32_UInt, 0);
+            _ctx.DrawIndexed((uint)indexCount, 0, 0);
+        }
+
+        void CreateRenderTargets()
+        {
+            using var back = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+            _rtv = _device.CreateRenderTargetView(back);
+            _depthTex = _device.CreateTexture2D(new Texture2DDescription {
+                Width = (uint)_width, Height = (uint)_height, MipLevels = 1, ArraySize = 1,
+                Format = Format.D32_Float, SampleDescription = new SampleDescription(1, 0), BindFlags = BindFlags.DepthStencil
+            });
+            _dsv = _device.CreateDepthStencilView(_depthTex);
+        }
+
+        void ResizeSwapChain(int w, int h)
+        {
+            if (_swapChain == null) return;
+            _width = w; _height = h;
+            _ctx.OMSetRenderTargets((ID3D11RenderTargetView)null, null);
+            _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();
+            _swapChain.ResizeBuffers(2, (uint)_width, (uint)_height, Format.B8G8R8A8_UNorm, SwapChainFlags.None);
+            CreateRenderTargets();
+        }
+
+        void DisposeD3D11()
+        {
+            _heightSRV?.Dispose(); _heightArray?.Dispose();
+            _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
+            _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
+            _ovVB?.Dispose(); _ovIB?.Dispose();
+            _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
+            _terrainCB?.Dispose(); _meshCB?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose();
+            _terrainLayout?.Dispose(); _meshLayout?.Dispose();
+            _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
+            _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();
+            _swapChain?.Dispose(); _ctx?.Dispose(); _device?.Dispose();
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        static extern IntPtr CreateWindowEx(int exStyle, string cls, string name, int style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
+        [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern IntPtr SetCapture(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);
+    }
+}
+
+

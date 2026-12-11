@@ -1,5 +1,6 @@
 @using G3Demos.Demos
 @using g3
+@using Microsoft.AspNetCore.Components.Forms
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 
@@ -26,7 +27,14 @@
             <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
         <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
         <h3>Path</h3>
-        <p class="muted">Mode "mark a path": click points on the ground. The route between them is planned with the nav mesh's A* over the walkable surface (benches, berms and floors; a machine does not climb a wall, so the points must be on one level) and shown in yellow. <b>Execute</b> sends the excavator along it: it drives from pass to pass and digs the route away with its own cutter (@(((cp.Outer - cp.Inner) * world.Metres).ToString("F0")) m deep per pass, @((cp.Height * world.Metres).ToString("F1")) m high), every pass an exact Boolean.</p>
+        <label>Mining method
+            <select id="mine-mining-method" @bind="miningMethod">
+                <option value="side-right">Strossenbetrieb (side cut, right)</option>
+                <option value="side-left">Strossenbetrieb (side cut, left)</option>
+                <option value="block">Blockbetrieb (overlapping forward)</option>
+                <option value="pilgrim">Pilgerschnitt (2 fwd, 1 back)</option>
+            </select></label>
+        <p class="muted">Mode "mark a path": click points on the ground. The route between them is planned with the nav mesh's A* over the walkable surface (benches, berms and floors; a machine does not climb a wall, so the points must be on one level) and shown in yellow. In <b>Strossenbetrieb</b>, crawlers drive along the route while the boom slews 90° sideways to peel the bench; in <b>Blockbetrieb</b>, wide overlapping sickles advance along the block.</p>
         <button id="mine-path-execute" disabled="@(!ready || busy || sectionOn || route == null || !route.Found)" @onclick="ExecutePath">Execute</button>
         <button id="mine-path-stop" disabled="@(!pathRunning)" @onclick="StopPath">Stop</button>
         <button id="mine-path-undo" disabled="@(busy || marks.Count == 0)" @onclick="UndoMark">Undo point</button>
@@ -60,6 +68,20 @@
         <p class="muted">The seed is the whole mine: the same number gives the same pit on every device (replay and share it).</p>
         <button id="mine-hambach" disabled="@(!ready || busy)" @onclick="LoadHambach">Hambach-inspired scenario</button>
         <p class="muted">A kidney-shaped pit with four benches of 37.5 m and berms of 56 m, 1 unit = 25 m; figures from public pit and machine data and read off the NRW terrain model (DGM 1 m, dl-de/zero-2-0), simplified and alienated.</p>
+        <h3>Real terrain (local only)</h3>
+        <InputFile id="mine-terrain-upload" OnChange="OnTerrainUpload" accept=".tif,.tiff,.xyz,.asc,.txt" disabled="@(!ready || busy)" />
+        @if (!OperatingSystem.IsBrowser()) {
+            <label>NRW Hambach region
+                <select id="mine-nrw-km" @bind="nrwTilesKm" disabled="@(!ready || busy)">
+                    <option value="10">10 x 10 km (100 tiles, ~20 m grid)</option>
+                    <option value="20">20 x 20 km (400 tiles, ~40 m grid)</option>
+                    <option value="6">6 x 6 km (36 tiles, ~12.5 m grid)</option>
+                    <option value="2">2 x 2 km (4 tiles, ~4 m grid)</option>
+                    <option value="1">1 x 1 km (1 tile, 1 m native DGM1)</option>
+                </select></label>
+            <button id="mine-terrain-nrw" disabled="@(!ready || busy)" @onclick="DownloadHambachNrw">Download Hambach DGM1 (@(nrwTilesKm)x@(nrwTilesKm) km)</button>
+        }
+        <p id="mine-terrain-info" class="muted">@terrainInfo</p>
         <h3>Recultivation lake</h3>
         <label>Water level: @((lakeLevel * world.Metres).ToString("F0")) m above the seam base
             <input id="mine-lake-level" type="range" min="0" max="@world.TopZ" step="0.25" @bind="lakeLevel" @bind:event="onchange" @bind:after="LakeChanged" /></label>
@@ -77,6 +99,14 @@
         <button id="mine-reset" @onclick="Reset">New mine</button>
     </aside>
     <main>
+        <div class="cam-bar">
+            <button type="button" id="cam-overview" @onclick="@(() => CamPreset("overview"))">Overview</button>
+            <button type="button" id="cam-excavator" @onclick="@(() => CamPreset("excavator"))">Focus Bagger (F)</button>
+            <button type="button" id="cam-top" @onclick="@(() => CamPreset("top"))">Top-down</button>
+            <button type="button" id="cam-side" @onclick="@(() => CamPreset("side"))">Side</button>
+            <label class="check"><input type="checkbox" id="cam-follow" @bind="followBagger" @bind:after="FollowChanged" /> Follow Bagger</label>
+            <span class="cam-hint">Drag: orbit · Right-drag: pan · Scroll: zoom · WASD/QE: move · F: focus</span>
+        </div>
         <canvas id="dig-view" @ref="canvas"></canvas>
         <div id="dig-headline" class="headline @(world.Failed == 0 && lastSound ? "good" : "bad")" data-digs="@(world.Cuts + world.Dumps)" data-failed="@world.Failed" data-cuts="@world.Cuts" data-dumps="@world.Dumps" data-state="@(ready ? "done" : "busy")">
             @(ready ? message : "Starting ...")
@@ -182,9 +212,12 @@
         StateHasChanged();
     }
 
+    bool isTerrain = false;
+
     async Task SendAll()
     {
         await mod.InvokeVoidAsync("clear");
+        await mod.InvokeVoidAsync("setMineBounds", world.SizeX, world.SizeY, world.TopZ, isTerrain);
         for (int li = 0; li < world.Layers.Count; ++li)
             for (int i = 0; i < world.Layers[li].World.Chunks.Length; ++i) await Send(li, i);
         await SendSpoil();
@@ -194,6 +227,10 @@
     // the machine at the pose of the last cut, at the real size of the Bagger 288 (metres) in the scale of this mine; the wheel sits at the middle radius of the sweep
     object SpecArgs => new { length = spec.Length, width = spec.Width, height = spec.Height, wheel = spec.Wheel, reach = (cp.Inner + cp.Outer) / 2 * world.Metres, buckets = spec.Buckets };
     async Task ShowMachine() => await mod.InvokeVoidAsync("showExcavator", world.LastPivot.x, world.LastPivot.y, world.LastZ, world.LastHeading / 64.0, world.Metres, SpecArgs);
+
+    bool followBagger = false;
+    async Task CamPreset(string preset) { if (mod != null) await mod.InvokeVoidAsync("setCameraPreset", preset); }
+    async Task FollowChanged() { if (mod != null) await mod.InvokeVoidAsync("setFollowExcavator", followBagger); }
 
     async Task Send(int layer, int idx)
     {
@@ -272,13 +309,74 @@
 
     Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), HambachScenario.UnitMetres, $"seed {seed} pit");
 
+    string terrainInfo = "Load a NRW .tif/.tiff (dgm1_tiff), unzipped .xyz (dgm1_xyz), or .asc (AAIGrid) file (min 800 x 800 m).";
+
+    async Task ApplyLoadedTerrain(DgmTerrainLoader.LoadResult res)
+    {
+        terrainInfo = res.Info;
+        if (!res.Ok || res.World == null) { message = "terrain load failed: " + res.Info; return; }
+        sectionOn = false; sec = null; isTerrain = true;
+        await mod.InvokeVoidAsync("setLabels", new object[0]);
+        await mod.InvokeVoidAsync("showConveyor", new double[0]);
+        lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
+        world = res.World; nav = null; await ClearPath();
+        lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        cp = spec.ToCutParams(world.Metres, HambachScenario.Plan().BenchHeight * world.Metres, cp.HalfWidth);
+        await SendAll();
+        await CamPreset("overview");
+        message = $"real terrain loaded: {res.Info}";
+    }
+
+    async Task OnTerrainUpload(InputFileChangeEventArgs e)
+    {
+        if (!ready || busy || e.File == null) return;
+        busy = true;
+        terrainInfo = $"Reading {e.File.Name} ...";
+        StateHasChanged();
+        try {
+            using var stream = e.File.OpenReadStream(64L * 1024 * 1024);
+            var res = await DgmTerrainLoader.LoadAsync(stream, e.File.Name);
+            await ApplyLoadedTerrain(res);
+        } catch (Exception ex) {
+            terrainInfo = "Error: " + ex.Message;
+            message = "terrain load failed: " + ex.Message;
+        } finally {
+            busy = false;
+            StateHasChanged();
+        }
+    }
+
+    int nrwTilesKm = 10;
+
+    async Task DownloadHambachNrw()
+    {
+        if (!ready || busy) return;
+        busy = true;
+        terrainInfo = $"Downloading NRW DGM1 Hambach {nrwTilesKm}x{nrwTilesKm} km ({nrwTilesKm * nrwTilesKm} GeoTIFF tiles) ...";
+        StateHasChanged();
+        try {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            var res = await DgmTerrainLoader.DownloadHambachNrwAsync(http, nrwTilesKm, nrwTilesKm == 1 ? 1.0 : 0, msg => {
+                terrainInfo = msg;
+                InvokeAsync(StateHasChanged);
+            });
+            await ApplyLoadedTerrain(res);
+        } catch (Exception ex) {
+            terrainInfo = "Download error: " + ex.Message;
+            message = "terrain download failed: " + ex.Message;
+        } finally {
+            busy = false;
+            StateHasChanged();
+        }
+    }
+
     Task LoadHambach() => ApplyPlan(HambachScenario.Plan(), HambachScenario.UnitMetres, "Hambach-inspired pit");
 
     async Task ApplyPlan(BenchPlan plan, double unitMetres, string title)
     {
         MineWorld w = MineWorld.CreatePlannedPit(plan, out string err, unitMetres);
         if (w == null) { message = "plan refused: " + err; return; }
-        sectionOn = false; sec = null;
+        sectionOn = false; sec = null; isTerrain = false;
         await mod.InvokeVoidAsync("setLabels", new object[0]);
         await mod.InvokeVoidAsync("showConveyor", new double[0]);
         lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
@@ -346,7 +444,7 @@
         if (marks.Count < 2) { pathInfo = marks.Count == 0 ? "no points marked" : "1 point marked: mark the next one"; await DrawPath(); return; }
         var sw = System.Diagnostics.Stopwatch.StartNew();
         nav ??= MinePath.BuildNav(world);
-        route = MinePath.Plan(nav, marks, MinePath.Spacing(cp));
+        route = MinePath.Plan(nav, marks, MinePath.Spacing(cp) * 0.6);
         pathInfo = route.Found ? $"{marks.Count} points, route {(route.Length * world.Metres):F0} m, {route.Targets.Count} passes ({sw.ElapsedMilliseconds} ms to plan, {nav.Floor.Count} surface faces)" : "no route: " + route.Status;
         message = pathInfo;
         await DrawPath();
@@ -364,7 +462,9 @@
 
     void StopPath() { pathCancel = true; }
 
-    // the machine follows the route: for each pass it drives to its stand (one pivot radius behind the pass centre), then the pass is cut; stops at a failure or on Stop
+    string miningMethod = "side-right";
+
+    // the machine follows the route: Strossenbetrieb (crawlers on route, boom slews 90 deg sideways), Blockbetrieb (overlapping forward), or Pilgerschnitt (2 fwd, 1 back)
     async Task ExecutePath()
     {
         if (busy || route == null || !route.Found) return;
@@ -372,12 +472,36 @@
         MinePathPlan plan = route;
         double ob = 0, coal = 0; int done = 0;
         string end = "done";
+        var order = new List<int>();
+        if (miningMethod == "pilgrim" && plan.Targets.Count > 2) {
+            int idx = 0;
+            while (idx < plan.Targets.Count) {
+                order.Add(idx);
+                if (idx + 1 < plan.Targets.Count) order.Add(idx + 1);
+                if (idx > 0 && idx + 1 < plan.Targets.Count) order.Add(idx); // pilgrim step back to clean toe
+                idx += 2;
+            }
+        } else {
+            for (int i = 0; i < plan.Targets.Count; ++i) order.Add(i);
+        }
+        double rMid = (cp.Inner + cp.Outer) / 2;
         try {
-            for (int i = 0; i < plan.Targets.Count; ++i) {
+            foreach (int i in order) {
                 if (pathCancel) { end = "stopped"; break; }
-                var st = MineWorld.PlanStand(plan.Targets[i], plan.Directions[i], cp);
+                Vector3d d = plan.Directions[i];
+                double len = Math.Sqrt(d.x * d.x + d.y * d.y);
+                Vector3d dn = len > 1e-9 ? new Vector3d(d.x / len, d.y / len, 0) : new Vector3d(1, 0, 0);
+                Vector3d cutDir = miningMethod == "side-left" ? new Vector3d(-dn.y, dn.x, 0)
+                    : miningMethod == "side-right" ? new Vector3d(dn.y, -dn.x, 0)
+                    : dn;
+                Vector3d cutTarget = (miningMethod == "side-left" || miningMethod == "side-right")
+                    ? new Vector3d(plan.Targets[i].x + rMid * cutDir.x, plan.Targets[i].y + rMid * cutDir.y, plan.Targets[i].z)
+                    : plan.Targets[i];
+                var st = MineWorld.PlanStand(cutTarget, cutDir, cp);
                 await mod.InvokeVoidAsync("driveExcavator", st.pivot.x, st.pivot.y, st.z, st.heading / 64.0, world.Metres, SpecArgs);
-                MineOutcome o = world.Cut(plan.Targets[i], plan.Directions[i], cp, verify);
+                if (pathCancel) { end = "stopped"; break; }
+                await mod.InvokeVoidAsync("slewCut", cp.HalfWidth / 64.0 * Math.PI * 2.0, cp.Height * world.Metres, world.Metres * 1.5);
+                MineOutcome o = world.Cut(cutTarget, cutDir, cp, verify);
                 lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
                 foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
                 ob += o.Removed["overburden"]; coal += o.Removed["coal"]; ++done;
@@ -414,6 +538,7 @@
             var target = new Vector3d(x, y, z);
             var stand = MineWorld.PlanStand(target, world.FaceDirection(target, view), cp);
             await mod.InvokeVoidAsync("driveExcavator", stand.pivot.x, stand.pivot.y, stand.z, stand.heading / 64.0, world.Metres, SpecArgs);
+            await mod.InvokeVoidAsync("slewCut", cp.HalfWidth / 64.0 * Math.PI * 2.0, cp.Height * world.Metres, world.Metres * 1.5);
             MineOutcome o = world.Cut(target, world.FaceDirection(target, view), cp, verify);
             lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
             foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
