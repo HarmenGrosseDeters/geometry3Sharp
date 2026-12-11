@@ -486,3 +486,6 @@ Harmen 04:42Z ("ja"): canonical CDT ties for every N (#2557) go ahead, including
 
 ## 2026-12-11 04:50 UTC (owner decision: vertex pool)
 Harmen 04:46Z ("okay, so machen"): option 1 of docs/design/MITERED_VERTEX_POOL_DECISION.md (#2524): the per-plane face rule (one canonical vertex set and triangulation per shifted offset plane; wedge and corner outer faces read it), prototyped first on seeds 1017179 and 1017371 (prism cap and wedge profile, then corner; run both seeds plus the 503 MeshMiteredOffset tests after each step); stop and re-diagnose if the prototype closes neither seed. Output change at mixed/saddle vertices accepted, the 10 Cancel2Chain pins re-pinned, 2^k frames stay bit-identical (hard gate), no API change. Built after #2521 (merged). A new thread builds it; exact review applies where exact code is touched. Open with Harmen: #2538's MaxPieces status change.
+
+## 2026-12-11 04:50 UTC (owner decision: blanket OK for demo csproj lines)
+Harmen 04:47Z ("ok"): blanket OK for same-shape `Compile Include` / `Compile Remove` lines (one per demo file, same pattern as DigChunks.cs) in tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj, with the matching `tools/ci_scope.py` SHARED entry, for all tunnel digger, mine and civil demo PRs. Any other gate-file or workflow edit (including pages.yml steps) stays owner-only.
