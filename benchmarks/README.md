@@ -141,6 +141,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [WallThicknessBenchmark](WallThicknessBenchmark/README.md) | `MeshWallThickness` (Ray, InscribedSphere) time and allocated bytes, and a bare `NextBoxF` against `NextBoxDF` traversal of `DMeshAABBTree3`; before/after the float box conversion stopped allocating |
 | [ExactWindingBenchmark](ExactWindingBenchmark/README.md) | Before/after build, query, and grid timings of `ExactWindingCache` (`DMeshAABBTree3.WindingNumber` & `MeshWindingNumberGrid`) |
 | [FastWindingCacheBenchmark](FastWindingCacheBenchmark/README.md) | Cache build and query timing for `DMeshAABBTree3.FastWindingNumber` |
+| [WindingAgreementThingi](WindingAgreementThingi/README.md) | `FastWindingNumber` (beta 1.5 and 2.0) against the exact `WindingNumber` on seeded Thingi10K samples (clean and self-intersecting): inside/outside mismatch rates by point class and distance to the surface (manual workflow `winding-agreement-thingi.yml`) |
 | [HausdorffBenchmark](HausdorffBenchmark/README.md) | `MeshHausdorffDistance` default vs. certified upper bounds |
 | [CcdBenchmark](CcdBenchmark/README.md) | `ContinuousCollision` and `MeshSweepCollision` throughput and interval-path scaling |
 | [QuadtreeBenchmark](QuadtreeBenchmark/README.md) | `LooseQuadtree2d` / `PointQuadtree2d` / `SegmentQuadtree2d` / `TriangleQuadtree2d` queries |
