@@ -5,7 +5,7 @@ name: Repair fidelity on Thingi10K
 # number solid of the input (also against the solid of its outer faces only, which leaves out interior walls a repair drops on purpose), the certified
 # Hausdorff bound result -> input, the sampled largest distance input (outer surface) -> result, and the chamfer distance. The summary gives the outlier
 # rates per measure and the worst cases (model id, triangles, value; no geometry). Every row is printed to the job log as "row| <json>".
-# No external reference tool runs here (MeshFix is GPL; not used until the owner decides). Manual only (workflow_dispatch, no other trigger): the models are
+# With the input meshfix=true MeshFix (GPL; owner OK 2026-12-11 as a black box on the runners: built and run only, its code is never read or ported) runs on every model too and its result gets the same measures; the summary compares both. Manual only (workflow_dispatch, no other trigger): the models are
 # fetched from huggingface at run time, which a PR-tier test never does; no model is committed and no row holds a mesh. GitHub-hosted runners only,
 # read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
 on:
@@ -29,6 +29,9 @@ on:
       ids:
         description: 'Only these models (comma list of ids of selfint_models.csv, in this order; empty: the sample of count and max_tris)'
         default: ''
+      meshfix:
+        description: 'Also run MeshFix (Attene; GPL, owner OK 2026-12-11: a black box, built and run on the runner only, its code is never read or ported) on every model and measure its result the same way (true or false)'
+        default: 'false'
       probe:
         description: 'Probe the orientation steps of the repair stage on the input instead of running the repair (true or false)'
         default: 'false'
@@ -104,6 +107,21 @@ jobs:
         run: |
           dotnet build benchmarks/RepairFidelityThingi/RepairFidelityThingi.csproj -c Release
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: 'Build MeshFix (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
+        if: ${{ inputs.meshfix == 'true' }}
+        run: |
+          git clone -q https://github.com/MarcoAttene/MeshFix-V2.1 "$RUNNER_TEMP/meshfix"
+          git -C "$RUNNER_TEMP/meshfix" checkout -q ac8c0c990555f26cdad31bf712286b85b20af384   # pinned
+          git -C "$RUNNER_TEMP/meshfix" rev-parse HEAD | sed 's/^/meshfix /' >> lib_sha.txt
+          cd "$RUNNER_TEMP/meshfix"
+          if [ -f CMakeLists.txt ]; then
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build -j "$(nproc)"
+          else
+            make -j "$(nproc)"
+          fi
+          BIN="$(find . -type f -perm -u+x \( -iname 'meshfix' -o -iname 'MeshFix' \) | head -1)"
+          [ -n "$BIN" ] || { echo "MeshFix binary not found after the build"; ls; exit 1; }
+          echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -121,8 +139,9 @@ jobs:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           BUDGET_S: ${{ inputs.budget_s }}
           PROBE: ${{ inputs.probe }}
+          MESHFIX: ${{ inputs.meshfix }}
         run: |
-          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" $([ "$PROBE" = "true" ] && echo --probe)
+          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" $([ "$PROBE" = "true" ] && echo --probe) $([ "$MESHFIX" = "true" ] && echo --meshfix "$MESHFIX_BIN")
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -87,7 +87,7 @@ def load_rows(paths):
                         pass
     return rows
 
-def run(cases, d, out, timeout, budget, tool, probe=False):
+def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     for c in load_cases(cases):
         if c["case"] in done:
@@ -105,6 +105,37 @@ def run(cases, d, out, timeout, budget, tool, probe=False):
         with open(out, "a") as f:
             f.write(json.dumps(r) + "\n")
         print("row| " + json.dumps(r), flush=True)
+        if meshfix and not probe:
+            run_external(c, d, out, timeout, budget, tool, meshfix)
+
+def run_external(c, d, out, timeout, budget, tool, binary):
+    """the external repair (a black box: built and run only) on the same model, then the same measures of its result by `tool compare`; one row, case <case>-meshfix"""
+    src = mesh_path(d, c["id"])
+    dst = os.path.join(d, f"{c['id']}_fixed.off")
+    t0 = time.time()
+    r = {"case": c["case"] + "-meshfix", "id": c["id"], "tool": "meshfix", "mode": c["mode"], "tris_in": c["tris"]}
+    try:
+        p = subprocess.run([binary, src, dst], capture_output=True, text=True, timeout=timeout, cwd=d)
+        r["tool_ms"] = round((time.time() - t0) * 1000)
+        if p.returncode != 0 or not os.path.exists(dst):
+            r.update({"verdict": "tool failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or p.stdout or ""))[-200:]})
+        else:
+            q = subprocess.run(["dotnet", tool, src, "compare", dst, str(budget), "meshfix"], capture_output=True, text=True, timeout=timeout)
+            got = [json.loads(l) for l in q.stdout.splitlines() if l.startswith("{")]
+            if got:
+                keep = {k: r[k] for k in ("case", "tool_ms", "mode")}
+                r.update(got[0]); r.update(keep)
+            else:
+                r.update({"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (q.stderr or ""))[-200:]})
+    except subprocess.TimeoutExpired:
+        r.update({"verdict": "timeout", "timeout_s": timeout})
+    finally:
+        if os.path.exists(dst):
+            os.remove(dst)
+    r["wall_s"] = round(time.time() - t0, 1)
+    with open(out, "a") as f:
+        f.write(json.dumps(r) + "\n")
+    print("row| " + json.dumps(r), flush=True)
 
 def num(r, k):
     v = r.get(k)
@@ -151,10 +182,52 @@ METRICS = [
 ]
 
 def summary(paths):
-    seen, rs = set(), []
+    seen, rs, ext = set(), [], []
     for r in load_rows(paths):
         if r.get("case") not in seen:
-            seen.add(r.get("case")); rs.append(r)
+            seen.add(r.get("case")); (ext if r.get("tool") else rs).append(r)
+    summary_repair(rs)
+    if ext:
+        summary_external(rs, ext)
+    return 0
+
+def summary_external(rs, ext):
+    """the external tool's results (black box) on the same models: verdicts, the measures of the same table, and a pairwise comparison with our repair"""
+    ours = {r["id"]: r for r in rs}
+    print(f"\n## {ext[0]['tool']} on the same models ({len(ext)} cases)\n")
+    print("verdicts: " + ", ".join(f"{k} {n}" for k, n in Counter(r["verdict"] for r in ext).most_common()) + "\n")
+    ms = [r for r in ext if r["verdict"] in ("clean", "not clean") and r.get("fm_ok") is not None]
+    for r in ms:
+        r.update(wn_derived(r) or {})
+    print("| measure | n | median | p95 | p99 | max | > t1 | > t2 | > t3 | thresholds |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for name, key, f, th in METRICS:
+        a = [f(v) if f else v for r in ms for v in [num(r, key)] if v is not None]
+        print(f"| {name} | {len(a)} | {pct(a, .5):.2e} | {pct(a, .95):.2e} | {pct(a, .99):.2e} | {max(a, default=float('nan')):.2e} | "
+              + " | ".join(f"{sum(1 for x in a if x > t)} ({100 * sum(1 for x in a if x > t) / max(1, len(a)):.1f} %)" for t in th) + " |")
+    both = [(ours[r["id"]], r) for r in ms if r["id"] in ours and ours[r["id"]]["verdict"] == "clean" and ours[r["id"]].get("fm_ok") is not None]
+    for a, b in both:
+        a.update(wn_derived(a) or {})
+    print(f"\nPaired on {len(both)} models where both tools returned a measured result (a margin of 0.01 counts as equal; smaller 1 - IoU of the winding number occupied spaces is closer to the input):\n")
+    for key, name in (("wn_1miou", "winding number 1 - IoU"), ("vol_iou", "volume IoU (higher is closer)"), ("hd_res_in", "Hausdorff result -> input (closed inputs)")):
+        w = l = t = 0
+        for a, b in both:
+            if key == "hd_res_in" and a.get("open_edges_in") != 0:
+                continue
+            x, y = num(a, key), num(b, key)
+            if x is None or y is None:
+                continue
+            x, y = (-x, -y) if key == "vol_iou" else (x, y)   # (smaller is closer in all three)
+            m = 0.01 if key != "hd_res_in" else 1e-4
+            if x < y - m: w += 1
+            elif y < x - m: l += 1
+            else: t += 1
+        print(f"- {name}: ours closer {w}, {ext[0]['tool']} closer {l}, equal {t}")
+    bad = [r for r in ext if r["verdict"] not in ("clean",)]
+    if bad:
+        print(f"\n{len(bad)} cases without a measured clean result: " + ", ".join(sorted({f"{r['id']} ({r['verdict']})" for r in bad[:40]})))
+
+def summary_repair(rs):
     print(f"## Repair fidelity on Thingi10K self-intersecting models ({len(rs)} cases)\n")
     c = Counter(r["verdict"] for r in rs)
     print("verdicts: " + ", ".join(f"{k} {n}" for k, n in sorted(c.items(), key=lambda t: -t[1])) + "\n")
@@ -222,7 +295,7 @@ def main():
     p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
-    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--probe", action="store_true")
+    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--probe", action="store_true"); p.add_argument("--meshfix", default="")
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "RepairFidelityThingi.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
@@ -231,7 +304,7 @@ def main():
             sys.exit("shard must be in [0, shards)")
         plan(a.out, a.count, a.max_tris, a.mode, a.shard, a.shards, [x for x in a.ids.split(',') if x])
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.probe)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.probe, a.meshfix or None)
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":
