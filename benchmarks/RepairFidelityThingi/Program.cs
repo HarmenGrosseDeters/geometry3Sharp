@@ -14,6 +14,10 @@
 //   outer_max_in_res = sampled largest distance of the input's OUTER surface to the result (a lower bound of the one-sided Hausdorff distance
 //                 input -> result; interior walls are left out, so a repair that drops them is not counted as lost)
 //   max_res_in, max_in_res, chamfer = the sampled (lower bound) maxima and the mean over both directions
+//   inconsistent_edges_in / ref_oriented = the input has edges whose two triangles disagree in orientation; its reference for the volume and winding measures is then its
+//                 consistently oriented copy (the repair's own reading), not the raw input, whose winding number is not a solid
+//   inconsistent_edges_in, ref_oriented: the input has edges whose two triangles disagree in orientation; the reference of the volume and winding measures is then its
+//                 consistently oriented copy (the repair's own reading), not the raw input, whose winding number is not a solid
 //   open_edges_in/out, parts_in, inside_out_parts_in = what kind of input it is; far_area_share_1e3/1e2 = share of the result's area (by triangle centroid) farther than
 //                 1e-3 / 1e-2 of the diagonal from the input's surface (hole caps and invented geometry show here)
 //   wn_matrix = 16 counts [input bin * 4 + result bin] of the winding numbers at 20000 points (bins: < -0.5, |w| < 0.5, one layer, >= 1.5)
@@ -103,8 +107,23 @@ static class Program
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
-    static void Measure(Dictionary<string, object> row, DMesh3 mesh, DMesh3 result, double diag, double budget)
+    static void Measure(Dictionary<string, object> row, DMesh3 mesh0, DMesh3 result, double diag, double budget)
     {
+        // the reference: an input whose triangles disagree in orientation along some edges has no winding number solid (patches of opposite orientation make the
+        // winding number non-integer and the signed volume a sum of both signs); the repair reads it as the one consistent orientation of the surface (up to the
+        // global sign, and a closed orientable component has just two), so that is the reference here (OrientComponents, then outward by the signed volume).
+        // Without such edges the input itself is the reference
+        int inconsistent = MeshRepairMetrics.InconsistentlyOrientedEdges(mesh0);
+        row["inconsistent_edges_in"] = inconsistent;
+        DMesh3 mesh = mesh0;
+        if (inconsistent > 0) {
+            mesh = new DMesh3(mesh0);
+            new MeshRepairOrientation(mesh).OrientComponents();
+            row["inconsistent_edges_after_orient"] = MeshRepairMetrics.InconsistentlyOrientedEdges(mesh);
+            if (mesh.IsClosed() && MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x < 0)
+                mesh.ReverseOrientation(false);
+            row["ref_oriented"] = true;
+        }
         // diagnostics: what kind of input is this (open edges, parts, inside-out parts) and how much of the result lies away from the input's surface
         row["open_edges_in"] = CountBoundaryEdges(mesh);
         row["open_edges_out"] = CountBoundaryEdges(result);

@@ -16,6 +16,8 @@ One process is one model and prints one JSON row. Measures (volumes are shares o
 | `signed_vol_in/out` | divergence theorem volumes (diagnostic: the input's is not a volume where it intersects itself) |
 | `verdict` | `clean`, `not clean`, `failed` (`Apply()` false, no measures), `exception`, `load-failed`, `timeout`, `process failed` |
 
+An input whose triangles disagree in orientation along some edges (about 80 on the models 51317 to 51326) has no winding number solid: its volume and winding measures use its consistently oriented copy (`inconsistent_edges_in`, `ref_oriented`), which is also how the repair reads it; on the raw input they report a repair of such a model as a different solid (a sphere with a flipped patch shows it: signed volume 1.3 against 4.16, IoU 0.585 on the raw reference, 1 on the oriented one). `--probe` prints the orientation steps of the repair stage on the input; `--meshfix BIN` (workflow input `meshfix`) runs MeshFix (GPL, owner OK 2026-12-11: a black box, built and run on the runner, its code never read or ported) on every model and measures its result the same way, with a paired comparison in the summary.
+
 The thresholds of the summary (volume 0.1 / 1 / 5 %, distance 1e-4 / 1e-3 / 1e-2 of the diagonal) are reporting bins, not pass criteria. The measures that need sampling have a
 budget per case (`--budget`, default 60 s); a measure over it is left out of the rates and counted. No external repair tool runs yet: MeshFix is GPL, so it needs an owner decision first.
 
