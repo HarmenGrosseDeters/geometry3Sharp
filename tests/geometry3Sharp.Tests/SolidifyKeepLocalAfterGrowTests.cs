@@ -113,43 +113,47 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultOff_IsFalse_AndMatchesMasterPinnedOutputAcrossSimilarityAll()
+        public void DefaultOn_IsTrueOnEveryThread_MatchesKeptLocalPins_AndOptOutMatchesPre2546GlobalPins()
         {
-            Assert.False(WindingContouring.DefaultKeepLocalAfterGrow);
+            Assert.True(WindingContouring.DefaultKeepLocalAfterGrow);
+            bool workerDefault = System.Threading.Tasks.Task.Run(() => WindingContouring.DefaultKeepLocalAfterGrow).GetAwaiter().GetResult();
+            Assert.True(workerDefault);
 
             DMesh3 scene = MakeGrowOverflowScene();
             const double coarse = 0.4;
+
+            // Default (true): keeps local after grow and matches Similarity.All() 2^k bit-identical
             double cDef = coarse;
             var wcDef = new WindingContouring(new[] { scene }, null, 1.5, false) { LocalRefinement = true };
-            Assert.False(wcDef.KeepLocalAfterGrow);
+            Assert.True(wcDef.KeepLocalAfterGrow);
 
             DMesh3 mDef = wcDef.ContourRefined(ref cDef, maxLevels: 2, minEdges: 1);
             var sDef = WindingContouring.LastRefinementStats;
             Assert.NotNull(sDef);
-            Assert.False(sDef.KeptLocalAfterGrow);
-            Assert.True(sDef.UsedGlobalFallback);
+            Assert.True(sDef.KeptLocalAfterGrow);
+            Assert.False(sDef.UsedGlobalFallback);
             AssertCleanSolid(mDef);
-            // Pinned directly against origin/master (pre-KeepLocalAfterGrow)
             Assert.Equal(0.1, cDef, 12);
-            Assert.Equal(3507, mDef.VertexCount);
-            Assert.Equal(7002, mDef.TriangleCount);
-            Assert.Equal(0x50C4A27350B59038UL, MeshHash(mDef));
+            Assert.Equal(2901, mDef.VertexCount);
+            Assert.Equal(5790, mDef.TriangleCount);
+            Assert.Equal(0x7266F5BE92F3D4DDUL, MeshHash(mDef));
 
-            // Solidify across all Similarity.All() frames must match origin/master pin and stay exact 2^k bit-identical
-            var baseSol = new MeshWindingNumberSolidify(scene) {
+            var solDef = new MeshWindingNumberSolidify(scene) {
                 Adaptive = true,
                 CellSize = coarse,
                 MaxRefineLevels = 2,
                 MinRefineEdges = 1
             };
-            Assert.True(baseSol.Compute());
-            DMesh3 baseOut = baseSol.Result;
-            AssertCleanSolid(baseOut);
-            ulong refHash = MeshHash(baseOut);
-            Assert.Equal(0.1, baseSol.UsedCellSize, 12);
-            Assert.Equal(366, baseOut.VertexCount);
-            Assert.Equal(720, baseOut.TriangleCount);
-            Assert.Equal(0x33B1B3955F39FEB9UL, refHash);
+            Assert.True(solDef.Compute());
+            DMesh3 solOut = solDef.Result;
+            AssertCleanSolid(solOut);
+            var solStats = WindingContouring.LastRefinementStats;
+            Assert.True(solStats.KeptLocalAfterGrow);
+            Assert.False(solStats.UsedGlobalFallback);
+            Assert.Equal(0.1, solDef.UsedCellSize, 12);
+            Assert.Equal(300, solOut.VertexCount);
+            Assert.Equal(588, solOut.TriangleCount);
+            Assert.Equal(0x0EC22F1D56752DB7UL, MeshHash(solOut));
 
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 xInput = Invariance.Transformed(scene, sim);
@@ -162,8 +166,46 @@ namespace geometry3Sharp.Tests
                 Assert.True(xSol.Compute());
                 AssertCleanSolid(xSol.Result);
                 if (sim.IsExact)
-                    Assert.Equal("", Invariance.Difference(baseOut, Invariance.MappedBack(xSol.Result, sim)));
+                    Assert.Equal("", Invariance.Difference(solOut, Invariance.MappedBack(xSol.Result, sim)));
             }
+
+            // Explicit opt-out restores the pre-#2546 global-fallback pins
+            double cOff = coarse;
+            var wcOff = new WindingContouring(new[] { scene }, null, 1.5, false) {
+                LocalRefinement = true,
+                KeepLocalAfterGrow = false
+            };
+            DMesh3 mOff = wcOff.ContourRefined(ref cOff, maxLevels: 2, minEdges: 1);
+            var sOff = WindingContouring.LastRefinementStats;
+            Assert.NotNull(sOff);
+            Assert.False(sOff.KeptLocalAfterGrow);
+            Assert.True(sOff.UsedGlobalFallback);
+            AssertCleanSolid(mOff);
+            Assert.Equal(0.1, cOff, 12);
+            Assert.Equal(3507, mOff.VertexCount);
+            Assert.Equal(7002, mOff.TriangleCount);
+            Assert.Equal(0x50C4A27350B59038UL, MeshHash(mOff));
+
+            bool prev = WindingContouring.DefaultKeepLocalAfterGrow;
+            try {
+                WindingContouring.DefaultKeepLocalAfterGrow = false;
+                var offSol = new MeshWindingNumberSolidify(scene) {
+                    Adaptive = true,
+                    CellSize = coarse,
+                    MaxRefineLevels = 2,
+                    MinRefineEdges = 1
+                };
+                Assert.True(offSol.Compute());
+                DMesh3 offOut = offSol.Result;
+                AssertCleanSolid(offOut);
+                Assert.Equal(0.1, offSol.UsedCellSize, 12);
+                Assert.Equal(366, offOut.VertexCount);
+                Assert.Equal(720, offOut.TriangleCount);
+                Assert.Equal(0x33B1B3955F39FEB9UL, MeshHash(offOut));
+            } finally {
+                WindingContouring.DefaultKeepLocalAfterGrow = prev;
+            }
+            Assert.True(WindingContouring.DefaultKeepLocalAfterGrow);
         }
 
         [Fact]
@@ -327,7 +369,7 @@ namespace geometry3Sharp.Tests
             } finally {
                 WindingContouring.DefaultKeepLocalAfterGrow = prev;
             }
-            Assert.False(WindingContouring.DefaultKeepLocalAfterGrow);
+            Assert.True(WindingContouring.DefaultKeepLocalAfterGrow);
 
             // Reuse: second call with KeepLocalAfterGrow = false must clear KeptLocalAfterGrow
             var wc = new WindingContouring(new[] { scene }, null, 1.5, false) {
