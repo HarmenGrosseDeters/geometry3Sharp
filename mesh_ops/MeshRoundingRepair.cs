@@ -17,7 +17,7 @@ namespace g3
     /// separation in meshes", CAD 2019), applied after rounding: contract a short edge (length at most
     /// MaxDisplacement times the diagonal; the kept vertex at one of the two ends, which keeps the
     /// coordinates as they are, or at the midpoint), flip an edge (caps), and, beyond the paper, move a single
-    /// vertex by a tiny amount (along the normal of the triangle it intersects or away from the base of a
+    /// vertex by a small amount, within MaxDisplacement (along the normal of the triangle it intersects or away from the base of a
     /// cap), which separates intersections that no contraction can (sheets that come within a rounding unit
     /// of each other), and zip two caps on both sides of an edge whose apexes lie on it (a flip would give two
     /// caps again: both are removed and the neighbouring edges along the segment split at the apexes), and,
@@ -499,6 +499,15 @@ namespace g3
         /// (docs/research/ROUNDING_THIN_VOLUME_2026-11.md)
         /// </summary>
         public double VolumeBefore, VolumeAfter;
+        /// <summary>
+        /// VolumeAfter - VolumeBefore: the volume the repair added to the result (the volume of the repaired mesh minus that of the rounded
+        /// one, without the components removed as tiny or thin), 0 when it changed nothing. The repair moves the surface by up to
+        /// MaxDisplacement of the diagonal (MaxDrift is the farthest it moved), not by "tiny amounts", so the volume of a boolean's result
+        /// differs from that of the exact solid by about this much plus the rounding of the vertices (a few ulps per vertex): on a chain
+        /// of cuts the changes add up (#2571). A caller that needs the volume of the exact solid uses ExactMeshBoolean with SafeRounding = false
+        /// (contacts stay, see Contacts) or ResultExactVertices
+        /// </summary>
+        public double VolumeChange { get { return VolumeAfter - VolumeBefore; } }
         /// <summary>
         /// with SharedPositionsTouch and the exact points of the vertices known (ExactMeshBoolean): positions where the
         /// rounding put vertices of different exact points, before and after the repair. Unlike vertices of one exact
