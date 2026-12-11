@@ -104,7 +104,7 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 | Area | Idea |
 |---|---|
 | Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope; section 4c, done); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed; section 4c, done) next to a procedural random-mine generator (section 4c, done); recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life; lake and time-lapse of the filling are in section 4c, done). |
-| Both | Export of the current state as a watertight STL (repair plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
+| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined (section 4f, done); stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk; section 4g, done); a walkable floor mesh with a minecart (section 4h, done); a challenge mode (connect two points with minimal excavated volume, scored exactly). |
 | Both | Export of the current state as a watertight STL (the mine side is in section 4c, done: exact joins plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
 
 `Demos/TunnelBoring.cs` (`TunnelBore`, `TunnelProfile`, `TunnelFrames`, `TunnelSpline`, scripted run `TunnelBoreScript`, Probe case `tbm`) and a panel in the Tunnel digger tab. A convex cutter profile (a 12-gon of radius 0.75 from the exact rational circle) is swept along a Catmull-Rom spline; the spline is resampled by arc length and cut into rings of 1 unit (1 unit = 1 m), two segments each.
@@ -131,6 +131,14 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 - **Roofs:** flagged faces whose plan bounding boxes touch form one overhang; its block is the footprint (outward to 1/16) from just below its lowest ceiling point up to the roof's upper surface. Stacked roofs over one footprint fall together.
 - **Collapse:** the block is cut like a dig (one exact Boolean per touched chunk, ore and water cut too); the rubble is the Intersection of the chunk before with the block, and its volume equals what the world lost (1e-9). `CollapseAll` re-checks after each fall (at most 6). Rubble is not drawn, and there is no rock fall animation.
 - **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative stab '{"Depth":0.5}'` (a tunnel whose crown is 0.5 below the surface) and drives the panel on a fresh world with 5 rings (limit 2 flags nothing, limit 4 flags and collapses the roof).
+
+## 4h. Walkable floor and minecart (roadmap item 4)
+
+`Demos/TunnelNav.cs` (`NavMesh`, `NavPath`, `Minecart`, `NavScript`, Probe case `nav`) and a panel in the Tunnel digger tab (show floor, send minecart).
+
+- **Floor from the cut surface:** the surface of section 4g without the world's outer faces; a triangle is floor when it looks up with a slope of at most 30 degrees (z component of the unit normal at least cos 30) and the next face above is at least 1 m away (head room). The plan named a 2D floor polygon and `ConstrainedDelaunayMesh2`; the cut surface is already a triangle mesh with the true heights (a tunnel over a tunnel, a ramp), so it is used as it is.
+- **Path:** triangles that share a vertex (welded within the plane tolerance) are neighbours; the path is A* over the centroids (ties by triangle index, so the result is deterministic), resampled every 0.5 m. Two tunnels that do not meet are reported as "the floor is not connected". `Minecart` rides the polyline at a constant speed and turns round at the ends; the page animates the same ping-pong.
+- **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative nav '{"Rings":8}'` (101 floor triangles, area 5.61105979603, path hash `cbc999ceb171218a`) and sends the cart on the 5 ring tunnel (it moves). Not done: collision of the player's camera with the floor, a walking character.
 
 ## 5. Decision: AOT (owner 2026-12-10)
 

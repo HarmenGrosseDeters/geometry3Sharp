@@ -19,6 +19,8 @@ const tbm = { chain: '9fdf5710bf365c61', out: 'dc2ebde7852970cb', lining: '57272
 const geo = { line: 'rock=10.5572137107 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0', hash: '47f8a0b18e31db90' };
 // stability: `DigSpikeNative stab '{"Depth":0.5}'`
 const stab = { line: 'fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6e03fbec8c710e18 out=20161458088770f8' };
+// floor and minecart: `DigSpikeNative nav '{"Rings":8}'`
+const nav = { line: 'floorTris=101 area=5.61105979603 found=True nodes=19 points=16 length=7.14257275833 cart=(5.545669358,10.00471219,3.348033822) pathHash=cbc999ceb171218a out=dc2ebde7852970cb' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
@@ -62,6 +64,10 @@ console.log(stabScript);
 if (!stabScript.includes(stab.line)) problems.push('stability run differs from the native run');
 if (!/bad=0 flagged=1 minThick=\S+ collapses=1 notOk=0/.test(stabScript)) problems.push('stability run: flags or collapse differ');
 
+const navScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'nav', '{"Rings":8}'));
+console.log(navScript);
+if (!navScript.includes(nav.line)) problems.push('navigation run differs from the native run');
+
 await page.click('#tab-dig-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
 await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(8, -4, 11, Math.PI / 2, -0.75); });
@@ -82,6 +88,14 @@ await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.
 if (await page.getAttribute('#tbm-status', 'data-failed') !== '0') problems.push('a ring failed');
 const nRings = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.ringCount(); });
 if (nRings !== 5) problems.push(`${nRings} lining rings drawn, expected 5`);
+// floor and minecart on the 5 ring tunnel: the floor is built, a path is found and the cart moves
+await page.click('#nav-cart');
+await page.waitForFunction(() => document.querySelector('#nav-status')?.dataset.found === 'yes', null, { timeout: 120000 });
+const c0 = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.cartInfo(); });
+await page.waitForTimeout(1500);
+const c1 = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.cartInfo(); });
+if (!c0 || !c1 || Math.abs(c1.s - c0.s) < 0.1) problems.push('the minecart does not move');
+if (Number(await page.getAttribute('#nav-status', 'data-floor')) < 20) problems.push('floor too small');
 const nBodies = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.bodyCount(); });
 if (nBodies < 8) problems.push(`${nBodies} geology bodies drawn`);
 const ledger = (await page.textContent('#geo-status')).replace(/\s+/g, ' ');
