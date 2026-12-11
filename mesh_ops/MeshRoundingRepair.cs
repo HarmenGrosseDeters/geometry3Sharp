@@ -500,8 +500,10 @@ namespace g3
         /// </summary>
         public double VolumeBefore, VolumeAfter;
         /// <summary>
-        /// VolumeAfter - VolumeBefore: the volume the repair added to the result (the volume of the repaired mesh minus that of the rounded
-        /// one, without the components removed as tiny or thin), 0 when it changed nothing. The repair moves the surface by up to
+        /// VolumeAfter - VolumeBefore: the volume of the repaired mesh minus that of the rounded one, 0 when the repair changed nothing. It
+        /// includes minus the volume of the components removed as tiny or thin (RemovedComponentInfos; VolumeAfter is without them), so
+        /// the bound below holds for the moves of the surface only when RemovedComponents is 0. For an open mesh it is not a volume (see
+        /// VolumeBefore), and it is not finite where VolumeBefore is not. The repair moves the surface by up to
         /// MaxDisplacement of the diagonal (MaxDrift is the farthest it moved), not by "tiny amounts", so the volume of a boolean's result
         /// differs from that of the exact solid by about this much plus the rounding of the vertices (a few ulps per vertex): on a chain
         /// of cuts the changes add up (#2571). A caller that needs the volume of the exact solid uses ExactMeshBoolean with SafeRounding = false
