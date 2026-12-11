@@ -32,7 +32,7 @@ on:
         description: 'Timeout per case in seconds (30 to 900)'
         default: '300'
       only_shards:
-        description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone'
+        description: 'Run only these shards of the plan (comma separated indices below shards, e.g. 8,9,10; empty: all); the models of a shard do not depend on the others, so a lost shard can be re-run alone, with the same count, max_tris, fractions, modes and shards as the original dispatch (otherwise the shards hold other models)'
         default: ''
 
 permissions:
