@@ -13,8 +13,13 @@ namespace geometry3Sharp.Tests
     /// against DisableOnThisThread, CheckOnThisThread audit of BoxApart-pruned pairs, determinism (serial vs parallel
     /// vs reverse serial), and unchanged near() / effort budgeting on budget-capped runs.
     /// </summary>
-    public class MeshRoundingRepairTestsTighterBV
+    public class MeshRoundingRepairTestsTighterBV : IDisposable
     {
+        // (these tests drive the full pair search of the boolean path's rounding: the local first search, which takes such small
+        // meshes now, is off, so that they keep covering the hub, partition and axes paths; RoundingLocalFirstSearchTests covers the local one)
+        public MeshRoundingRepairTestsTighterBV() { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = false; }
+
         static string Print(DMesh3 m) => RoundingDirtyTreeTests.Print(m);
 
         [Fact]

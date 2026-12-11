@@ -2,7 +2,8 @@
 // of the bounding box diagonal); the case prints exactly one JSON row. The row holds ids, sizes, verdicts, counts and times, never a coordinate
 // or a mesh. The driver is thingi_sdf_offset.py (README.md), which reuses the planning, fetching and running of ../MeshMiteredOffsetThingi.
 //
-//   MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S]
+//   MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--band-tol F]
+//   --band-tol F  (a test hook) BandTolerance = F * |Distance| instead of half a cell: F small makes a case band-uncertified, for the diag_* fields
 //
 // verdict:
 //   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle), SelfIntersectionFree and BandCertified
@@ -12,6 +13,7 @@
 //   refused       any other status (Failed, GridTooLarge, NotResolved, Cancelled, InvalidParameters)
 //   error         an exception
 //   load-failed   the file did not load
+// For a band-uncertified defect the row also holds diag_* fields (the sampled true band error and the feature kinds of its worst points; BandDiagnostics, #2623).
 // For a refused-input case a second column is run: the input repaired by MeshRobustRepair, then MeshOffset again (fields rep_*).
 // For an ok case the MeshMiteredOffset result of the same case is computed afterwards (a budget in seconds, fields ref_*) and the
 // symmetric Hausdorff distance between both results is reported as a fraction of the offset distance (hd_over_d, certified upper bound). The two
@@ -30,6 +32,7 @@ using gs;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    static double bandTolOverD = 0;
 
     static int Main(string[] args)
     {
@@ -58,6 +61,8 @@ static class Program
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
         try {
+            int bt = Array.IndexOf(args, "--band-tol");
+            if (bt >= 0 && bt + 1 < args.Length) bandTolOverD = double.Parse(args[bt + 1], ci);     // (a test hook: a tight tolerance makes a band-uncertified case)
             MeshOffset op = RunOffset(mesh, outward ? d : -d, row, "");
             string v = (string)row["verdict_raw"];
             row.Remove("verdict_raw");
@@ -102,6 +107,7 @@ static class Program
     {
         var sw = Stopwatch.StartNew();
         var op = new MeshOffset(new DMesh3(input), signedDistance);
+        if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
         bool ok = op.Compute();
         row[p + "ms"] = sw.ElapsedMilliseconds;
         var st = op.ResultStatus;
@@ -134,12 +140,71 @@ static class Program
             if (!string.IsNullOrEmpty(notClean)) { defects.Add("not-clean"); row[p + "not_clean"] = Head(notClean); }
             if (!op.SelfIntersectionFree) defects.Add("intersecting");
             if (!op.BandCertified) defects.Add("band-uncertified");
-            if (defects.Count > 0) { verdict = "defect"; row[p + "defects"] = string.Join(",", defects); }
+            if (defects.Count > 0) {
+                verdict = "defect"; row[p + "defects"] = string.Join(",", defects);
+                if (p == "" && !op.BandCertified) BandDiagnostics(input, op, signedDistance, row);
+            }
             else verdict = "ok";
         }
         row[p + "verdict_raw"] = verdict;
         if (p != "") row[p + "verdict"] = verdict;
         return op;
+    }
+
+    // #2623: is a band-uncertified result really off by more than the tolerance, or is the certificate loose? The true error |sd(x) - Distance| / |Distance| at
+    // up to 300000 sampled points of the result (a triangle's centroid and two other barycentric points; exact nearest distance, sign from the parity test),
+    // its largest value, the share above the tolerance (half a cell), and the kind of input feature nearest to the worst points (coordinate-free). (A recompute with a deeper
+    // MaxBandSplitDepth was dropped: it took several times the offset itself and changed nothing, #2623.)
+    static void BandDiagnostics(DMesh3 input, MeshOffset op, double signedDistance, Dictionary<string, object> row)
+    {
+        double dd = Math.Abs(signedDistance), tol = (op.BandTolerance > 0 ? op.BandTolerance : 0.5 * op.UsedCellSize) / dd;
+        DMesh3 res = op.Result;
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        int step = Math.Max(1, res.TriangleCount / 100000);
+        var errs = new List<(double err, Vector3d pt)>();
+        var bary = new[] { new Vector3d(1 / 3.0, 1 / 3.0, 1 / 3.0), new Vector3d(0.6, 0.2, 0.2), new Vector3d(0.15, 0.15, 0.7) };
+        int k = 0;
+        foreach (int t in res.TriangleIndices()) {
+            if ((k++) % step != 0) continue;
+            Triangle3d tri = new Triangle3d(); res.GetTriVertices(t, ref tri.V0, ref tri.V1, ref tri.V2);
+            foreach (var b in bary) {
+                Vector3d q = b.x * tri.V0 + b.y * tri.V1 + b.z * tri.V2;
+                tree.FindNearestTriangle(q, out double dsq);
+                double sd = Math.Sqrt(dsq) * (tree.IsInside(q) ? -1 : 1);
+                errs.Add((Math.Abs(sd - signedDistance) / dd, q));
+            }
+        }
+        errs.Sort((a, b) => b.err.CompareTo(a.err));
+        row["diag_samples"] = errs.Count;
+        row["diag_tol_over_d"] = tol;
+        row["diag_max_err_over_d"] = errs.Count > 0 ? errs[0].err : 0.0;
+        row["diag_p999_err_over_d"] = errs.Count > 0 ? errs[errs.Count / 1000].err : 0.0;
+        row["diag_above_tol"] = errs.FindAll(e => e.err > tol).Count;
+        row["diag_above_2tol"] = errs.FindAll(e => e.err > 2 * tol).Count;
+        var kinds = new List<string>();
+        for (int i = 0; i < Math.Min(8, errs.Count); ++i) {
+            Vector3d q = errs[i].pt;
+            int tid = tree.FindNearestTriangle(q);
+            Triangle3d it = new Triangle3d(); input.GetTriVertices(tid, ref it.V0, ref it.V1, ref it.V2);
+            Vector3d bc = new DistPoint3Triangle3(q, it).Compute().TriangleBaryCoords;
+            double eps = 1e-7;
+            int zeros = (bc.x < eps ? 1 : 0) + (bc.y < eps ? 1 : 0) + (bc.z < eps ? 1 : 0);
+            string kind = zeros == 0 ? "F" : zeros == 1 ? "E " + EdgeKind(input, input.GetTriEdge(tid, bc.x < eps ? 0 : bc.y < eps ? 1 : 2)) : "V";
+            kinds.Add($"{errs[i].err:F3} {kind} {(tree.IsInside(q) ? "inside" : "outside")}");
+        }
+        row["diag_worst"] = kinds;
+    }
+
+    // "convex 90" / "concave 90" / "flat" / "open": the dihedral angle of an input edge, as seen from outside the solid
+    static string EdgeKind(DMesh3 m, int eid)
+    {
+        Index2i et = m.GetEdgeT(eid);
+        if (et.b == DMesh3.InvalidID) return "open";
+        Vector3d n1 = m.GetTriNormal(et.a), n2 = m.GetTriNormal(et.b);
+        double ang = Math.Acos(Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2)))) * 180 / Math.PI;
+        Index2i ov = m.GetEdgeOpposingV(eid);
+        bool convex = (m.GetVertex(ov.b) - m.GetVertex(m.GetEdgeV(eid).a)).Dot(n1) < 0;
+        return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
     }
 
     // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)

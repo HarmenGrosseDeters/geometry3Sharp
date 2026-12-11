@@ -269,7 +269,7 @@ static class Program
             var sub = new DSubmesh3(m, sh[i].tris).SubMesh;
             trees.Add(new DMeshAABBTree3(sub, true));
             var pts = new Vector3d[4];
-            for (int k = 0; k < 4; k++) { int vid = sh[i].tris[(int)((long)sh[i].tris.Length * k / 4)]; pts[k] = m.GetVertex(m.GetTriangle(vid).a); }
+            for (int k = 0; k < 4; k++) { int tid = sh[i].tris[(int)((long)sh[i].tris.Length * k / 4)]; pts[k] = m.GetVertex(m.GetTriangle(tid).a); }
             samples.Add(pts);
         }
         foreach (var t in trees) t.FastWindingNumber(Vector3d.Zero);
@@ -290,6 +290,8 @@ static class Program
             double wr = 0;
             foreach (var q in samples[a]) wr += whole.FastWindingNumber(q) - trees[a].FastWindingNumber(q);
             o["w_rest"] = wr / 4;
+            // vol_in indexes the input with the triangle ids of m: valid only in probe mode, where m is `new DMesh3(input)` with the orientation steps applied in
+            // place (the copy and the steps keep the triangle ids); the repaired mesh of a normal run has other ids
             o["vol_in"] = MeshMeasurements.VolumeArea(input, sh[pick[a]].tris, input.GetVertex).x;
             o["tris"] = sh[pick[a]].tris.Length; o["vol"] = sh[pick[a]].vol; o["area"] = sh[pick[a]].area; o["depth"] = depth; o["parent"] = parent;
             if (parent >= 0) {
@@ -298,6 +300,8 @@ static class Program
                 foreach (var q in samples[a]) { trees[parent].FindNearestTriangle(q, out double d2); dm = Math.Min(dm, d2); }
                 o["dist_rel"] = Math.Sqrt(dm) / Math.Sqrt(Math.Max(1e-300, sh[pick[a]].area));
             }
+            foreach (string key in new List<string>(o.Keys))   // (NaN and infinities as strings, as Emit does at the top level: JSON has no literal for them)
+                if (o[key] is double dv && (double.IsNaN(dv) || double.IsInfinity(dv))) o[key] = dv.ToString(ci);
             res.Add(o);
         }
         return res;

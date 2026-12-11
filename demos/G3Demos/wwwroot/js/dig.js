@@ -307,6 +307,12 @@ vec3 strata(float z, vec2 xy) {
     };
 }
 
+let apronMesh = null;
+// the ground around the field starts at the height of the field's border (a terrain mine has no flat top)
+export function setApronZ(z) { if (apronMesh) apronMesh.position.z = z; }
+// the real-terrain option is offered only when the page runs on this computer
+export function isLocalHost() { const h = location.hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1'; }
+
 function buildMineScene(size) {
     scene.background = new THREE.Color(0xbfd3e6);
     scene.fog = new THREE.Fog(0xbfd3e6, 70, 190);
@@ -318,6 +324,7 @@ function buildMineScene(size) {
     apron.position.set(cx, cy, size[2]);
     apron.receiveShadow = true;
     scene.add(apron);
+    apronMesh = apron;
     const sun = scene.children.find(o => o.isDirectionalLight);
     sun.position.set(cx - 22, cy - 28, 24);
     sun.target.position.set(cx, cy, size[2] / 2);
