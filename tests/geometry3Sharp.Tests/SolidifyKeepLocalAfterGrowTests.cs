@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -10,9 +10,10 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Tests for WindingContouring.KeepLocalAfterGrow / DefaultKeepLocalAfterGrow (#2429):
     ///   - off by default and bit-identical to master across Similarity.All() and solidify tests,
-    ///   - when on, if InitialRegionSurfaceCells &lt;= MaxLocalFraction * CoarseSurfaceCells and a grow
-    ///     round pushes the region above MaxLocalFraction, keeps the local result instead of falling back globally,
-    ///   - if InitialRegionSurfaceCells &gt; MaxLocalFraction * CoarseSurfaceCells, still falls back globally bit-identically,
+    ///   - when on, if local refinement starts within MaxLocalFraction and a grow round pushes the region
+    ///     above MaxLocalFraction, keeps the local result (and subsequent non-manifold rounds) instead of
+    ///     falling back globally,
+    ///   - a subsequent new refinement level above MaxLocalFraction still falls back globally,
     ///   - clean Similarity.All(), thread-static default reset, reuse, and mid-flight cancellation recovery.
     /// </summary>
     public class SolidifyKeepLocalAfterGrowTests
@@ -23,7 +24,7 @@ namespace geometry3Sharp.Tests
         static readonly Quaterniond OffAxis =
             Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 23.0);
 
-        static DMesh3 AddBox(Vector3d min, Vector3d max)
+        internal static DMesh3 AddBox(Vector3d min, Vector3d max)
         {
             return new TrivialBox3Generator() {
                 Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)),
@@ -33,7 +34,7 @@ namespace geometry3Sharp.Tests
 
         // Two close thin slabs with a sub-cell gap rotated off-axis so grow rounds trigger on fine borders,
         // paired with a pedestal sized so InitialLocalFraction <= 0.5 and grown FinalLocalFraction > 0.5.
-        static DMesh3 MakeGrowOverflowScene(double cell = 0.4)
+        internal static DMesh3 MakeGrowOverflowScene(double cell = 0.4)
         {
             DMesh3 input = AddBox(new Vector3d(0.4, -0.55, -0.55), new Vector3d(1.6, 0.55, 0.55));
             MeshEditor.Append(input, AddBox(new Vector3d(2.0, -0.8, -0.8), new Vector3d(3.4, 0.0, 0.8)));
@@ -55,7 +56,29 @@ namespace geometry3Sharp.Tests
             return input;
         }
 
-        static ulong MeshHash(DMesh3 m)
+        // Scene for StepOneLevelAtATime=true, cell=0.4, maxLevels=2 where:
+        // - coarse (cell=0.4) sees one wider gap (0.28) resolved at F=2 (initFrac <= MaxLocalFraction),
+        // - grow round expands into ImposedCell (4,3,6) containing a thin wall (0.12 >= MinFixableWidth=0.10)
+        //   aligned strictly inside the coarse cell interior so coarse F=1 misses it while F=2 detects it,
+        //   causing level 2 (newLevel=true) above the cap.
+        static DMesh3 MakeNewLevelAfterGrowOverflowScene()
+        {
+            double cell = 0.4;
+            DMesh3 input = AddBox(new Vector3d(0.4, -0.55, -0.55), new Vector3d(1.6, 0.55, 0.55));
+            MeshEditor.Append(input, AddBox(new Vector3d(2.0, -0.8, -0.8), new Vector3d(3.4, 0.0, 0.8)));
+            MeshEditor.Append(input, AddBox(new Vector3d(2.0, 0.70 * cell, -0.8), new Vector3d(3.4, 0.8 + 0.70 * cell, 0.8)));
+            MeshTransforms.Rotate(input, Vector3d.Zero, OffAxis);
+
+            AxisAlignedBox3d b = WindingNumberOctree.Bounds(new[] { input });
+            Vector3d origin = b.Min - new Vector3d(2.1371, 2.2713, 2.3891) * cell;
+            Vector3d cellBase = origin + new Vector3d(4, 3, 6) * cell;
+            MeshEditor.Append(input, AddBox(
+                cellBase + new Vector3d(0.04, 0.04, 0.04),
+                cellBase + new Vector3d(0.36, 0.36, 0.16)));
+            return input;
+        }
+
+        internal static ulong MeshHash(DMesh3 m)
         {
             const ulong offset = 14695981039346656037UL;
             const ulong prime = 1099511628211UL;
@@ -78,7 +101,7 @@ namespace geometry3Sharp.Tests
             return h;
         }
 
-        static void AssertCleanSolid(DMesh3 m)
+        internal static void AssertCleanSolid(DMesh3 m)
         {
             Assert.NotNull(m);
             Assert.True(m.TriangleCount > 0, "Result mesh must be non-empty");
@@ -90,28 +113,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultOff_IsFalse_AndPreservesMasterBitIdenticalAcrossSimilarityAll()
+        public void DefaultOff_IsFalse_AndMatchesMasterPinnedOutputAcrossSimilarityAll()
         {
             Assert.False(WindingContouring.DefaultKeepLocalAfterGrow);
 
             DMesh3 scene = MakeGrowOverflowScene();
             const double coarse = 0.4;
-            double cDef = coarse, cExplicitOff = coarse;
+            double cDef = coarse;
             var wcDef = new WindingContouring(new[] { scene }, null, 1.5, false) { LocalRefinement = true };
-            var wcOff = new WindingContouring(new[] { scene }, null, 1.5, false) { LocalRefinement = true, KeepLocalAfterGrow = false };
             Assert.False(wcDef.KeepLocalAfterGrow);
 
             DMesh3 mDef = wcDef.ContourRefined(ref cDef, maxLevels: 2, minEdges: 1);
             var sDef = WindingContouring.LastRefinementStats;
-            DMesh3 mOff = wcOff.ContourRefined(ref cExplicitOff, maxLevels: 2, minEdges: 1);
             Assert.NotNull(sDef);
             Assert.False(sDef.KeptLocalAfterGrow);
-            Assert.Equal(cDef, cExplicitOff);
-            Assert.Equal("", Invariance.Difference(mDef, mOff));
+            Assert.True(sDef.UsedGlobalFallback);
             AssertCleanSolid(mDef);
-            o.WriteLine($"DefaultOff grow scene: init={sDef.InitialLocalFraction:F4} final={sDef.FinalLocalFraction:F4} usedGlobal={sDef.UsedGlobalFallback} factor={sDef.RefineFactor}");
+            // Pinned directly against origin/master (pre-KeepLocalAfterGrow)
+            Assert.Equal(0.1, cDef, 12);
+            Assert.Equal(3507, mDef.VertexCount);
+            Assert.Equal(7002, mDef.TriangleCount);
+            Assert.Equal(0x50C4A27350B59038UL, MeshHash(mDef));
 
-            // Solidify across all Similarity.All() frames must remain deterministic and exact 2^k bit-identical when off
+            // Solidify across all Similarity.All() frames must match origin/master pin and stay exact 2^k bit-identical
             var baseSol = new MeshWindingNumberSolidify(scene) {
                 Adaptive = true,
                 CellSize = coarse,
@@ -122,15 +146,10 @@ namespace geometry3Sharp.Tests
             DMesh3 baseOut = baseSol.Result;
             AssertCleanSolid(baseOut);
             ulong refHash = MeshHash(baseOut);
-
-            var repeatSol = new MeshWindingNumberSolidify(new DMesh3(scene)) {
-                Adaptive = true,
-                CellSize = coarse,
-                MaxRefineLevels = 2,
-                MinRefineEdges = 1
-            };
-            Assert.True(repeatSol.Compute());
-            Assert.Equal(refHash, MeshHash(repeatSol.Result));
+            Assert.Equal(0.1, baseSol.UsedCellSize, 12);
+            Assert.Equal(366, baseOut.VertexCount);
+            Assert.Equal(720, baseOut.TriangleCount);
+            Assert.Equal(0x33B1B3955F39FEB9UL, refHash);
 
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 xInput = Invariance.Transformed(scene, sim);
@@ -239,6 +258,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void NewLevelAfterKeptGrow_StillFallsBackGlobally()
+        {
+            DMesh3 scene = MakeNewLevelAfterGrowOverflowScene();
+            const double coarse = 0.4;
+
+            double cOn = coarse;
+            var wcOn = new WindingContouring(new[] { scene }, null, 1.5, false) {
+                LocalRefinement = true,
+                StepOneLevelAtATime = true,
+                KeepLocalAfterGrow = true
+            };
+            DMesh3 mOn = wcOn.ContourRefined(ref cOn, maxLevels: 2, minEdges: 1);
+            var sOn = WindingContouring.LastRefinementStats;
+            o.WriteLine($"NewLevelAfterKeptGrow: init={sOn.InitialLocalFraction:F4} final={sOn.FinalLocalFraction:F4} growRounds={sOn.GrowRounds} usedGlobal={sOn.UsedGlobalFallback} kept={sOn.KeptLocalAfterGrow} factor={wcOn.RefineFactor}");
+            AssertCleanSolid(mOn);
+            Assert.True(sOn.GrowRounds >= 1, $"Expected grow round before level-2 overflow, got growRounds={sOn.GrowRounds}");
+            Assert.True(sOn.InitialRegionSurfaceCells <= wcOn.MaxLocalFraction * sOn.CoarseSurfaceCells);
+            Assert.True(sOn.FinalRegionSurfaceCells > wcOn.MaxLocalFraction * sOn.CoarseSurfaceCells);
+            Assert.True(sOn.UsedGlobalFallback, "Expected newLevel above MaxLocalFraction after a kept grow to fall back globally");
+            Assert.False(sOn.KeptLocalAfterGrow);
+        }
+
+        [Fact]
         public void ThreadDefault_SimilarityAll_ReuseAndCancel_WorkCleanly()
         {
             DMesh3 scene = MakeGrowOverflowScene();
@@ -326,6 +368,43 @@ namespace geometry3Sharp.Tests
             AssertCleanSolid(mRec);
             Assert.Equal(c1, cRec);
             Assert.Equal("", Invariance.Difference(m1, mRec));
+        }
+    }
+
+    [Collection("DualContouringDiagnostics")]
+    public class SolidifyKeepLocalAfterGrowNonManifoldTests
+    {
+        [Fact]
+        public void NonManifoldRound_AfterKeptGrow_ContinuesRefining()
+        {
+            DMesh3 scene = SolidifyKeepLocalAfterGrowTests.MakeGrowOverflowScene();
+            const double coarse = 0.4;
+            Action<DualContouring> prev = DualContouring.GenerateFinished;
+            bool injected = false;
+            DualContouring.GenerateFinished = dc => {
+                if (!injected && dc.CandidateCells != null && dc.CandidateCells.Any()) {
+                    injected = true;
+                    // Pick the candidate cell with minimum x (on the pedestal far from the gap, outside region)
+                    Vector3i target = dc.CandidateCells.OrderBy(c => c.x).ThenBy(c => c.y).ThenBy(c => c.z).First();
+                    dc.NonManifoldCells.Add(target);
+                }
+            };
+            try {
+                var wc = new WindingContouring(new[] { scene }, null, 1.5, false) {
+                    LocalRefinement = true,
+                    KeepLocalAfterGrow = true
+                };
+                double c = coarse;
+                DMesh3 m = wc.ContourRefined(ref c, maxLevels: 2, minEdges: 1);
+                var stats = WindingContouring.LastRefinementStats;
+                Assert.True(injected);
+                SolidifyKeepLocalAfterGrowTests.AssertCleanSolid(m);
+                Assert.True(stats.KeptLocalAfterGrow);
+                Assert.False(stats.UsedGlobalFallback);
+                Assert.Equal(1, wc.NonManifoldRefinements);
+            } finally {
+                DualContouring.GenerateFinished = prev;
+            }
         }
     }
 }

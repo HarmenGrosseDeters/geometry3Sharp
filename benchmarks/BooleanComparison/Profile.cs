@@ -16,6 +16,8 @@
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
 //                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
+//     --footprint-counts                     count the candidates the footprint dropped and passed (a shared counter on each step, so
+//                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
 //                                            open-operand classification on the Antipodal path everywhere; T5 option A)
 //     --ab <switch>                          in-process A/B of one switch: every repeat runs the case twice, side A (switch off) and side B
@@ -40,8 +42,9 @@ static class Profile
 {
     // the switches that --ab can flip: name -> how to set it on an instance (true = side B). A lever that wants an A/B adds a line.
     static readonly Dictionary<string, Action<ExactMeshBoolean, bool>> AbSwitches = new Dictionary<string, Action<ExactMeshBoolean, bool>> {
-        ["safe-rounding"] = (b, on) => b.SafeRounding = on,
-        ["keep-local-after-grow"] = (b, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
+        ["safe-rounding"] = (b, on) => { if (b != null) b.SafeRounding = on; },
+        ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
+        ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
     };
 
     public static int Run(string[] args)
@@ -50,6 +53,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        bool footprintCounts = false;
         string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -60,6 +64,7 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
+            else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -75,20 +80,16 @@ static class Profile
             TriangleBoxTree.ParallelBuildFrom = treeParallelFrom;
         bool prevKeepLocalAfterGrow = WindingContouring.DefaultKeepLocalAfterGrow;
         try {
-        // warm-up (JIT), as in `run`
-        DMesh3 w1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 6 }.Generate().MakeDMesh();
-        DMesh3 w2 = new DMesh3(w1);
-        MeshTransforms.Translate(w2, new Vector3d(0.3, 0.2, 0.1));
-        for (int k = 0; k < 3; ++k)
-            foreach (var o in opOf.Values)
-                foreach (bool side in ab == null ? new[] { false } : new[] { false, true }) {
-                    var wb = new ExactMeshBoolean(w1, w2, o) { AllowOpenMeshes = true, ComputeExactVertices = exact, SafeRounding = safe };
-                    if (ab != null)
-                        AbSwitches[ab](wb, side);
-                    wb.Compute();
-                }
-
+        bool warmedBoolean = false, warmedRepair = false;
         foreach (string c in cases) {
+            if (c.StartsWith("repair:")) {
+                RunRepairCase(c, safe, ab, repeat, median, ref warmedRepair);
+                continue;
+            }
+            if (!warmedBoolean) {
+                warm_boolean(opOf.Values, ab, exact, safe);
+                warmedBoolean = true;
+            }
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
@@ -147,6 +148,7 @@ static class Profile
                     var boolean = run.Value();
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
+                    boolean.CountFootprint = footprintCounts;
                     if (ab != null)
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
@@ -189,6 +191,7 @@ static class Profile
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
                             ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
                         ["counts"] = boolean.Counts,
+                        ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
                     if (boolean.Rounding != null) {
@@ -222,6 +225,120 @@ static class Profile
         return 0;
         } finally {
             WindingContouring.DefaultKeepLocalAfterGrow = prevKeepLocalAfterGrow;
+        }
+    }
+
+    static void warm_boolean(IEnumerable<ExactMeshBoolean.Operations> ops, string ab, bool exact, bool safe)
+    {
+        DMesh3 w1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 6 }.Generate().MakeDMesh();
+        DMesh3 w2 = new DMesh3(w1);
+        MeshTransforms.Translate(w2, new Vector3d(0.3, 0.2, 0.1));
+        for (int k = 0; k < 3; ++k)
+            foreach (var o in ops)
+                foreach (bool side in ab == null ? new[] { false } : new[] { false, true }) {
+                    var wb = new ExactMeshBoolean(w1, w2, o) { AllowOpenMeshes = true, ComputeExactVertices = exact, SafeRounding = safe };
+                    if (ab != null)
+                        AbSwitches[ab](wb, side);
+                    wb.Compute();
+                }
+    }
+
+    static void RunRepairCase(string c, bool safe, string ab, int repeat, bool median, ref bool warmedRepair)
+    {
+        string path = c.Substring("repair:".Length);
+        DMesh3 input = Program.Load(path);
+        if (input == null) {
+            Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
+            return;
+        }
+        if (!warmedRepair) {
+            DMesh3 g1 = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            DMesh3 g2 = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), Vector3d.One), NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(g1, g2);
+            foreach (bool side in ab == null ? new[] { false } : new[] { false, true }) {
+                if (ab != null) AbSwitches[ab](null, side);
+                var wr = new MeshRobustRepair(new DMesh3(g1)) { ExactResolve = false, SolidifyResolution = 12, SafeRounding = safe };
+                wr.Apply();
+            }
+            warmedRepair = true;
+        }
+
+        int sides = ab == null ? 1 : 2;
+        var timesS = new List<long>[sides];
+        var bestS = new Dictionary<string, object>[sides];
+        var bestMsS = new long[sides];
+        var hashesS = new HashSet<string>[sides];
+        var everyRunS = new List<KeyValuePair<long, Dictionary<string, object>>>[sides];
+        for (int sd = 0; sd < sides; ++sd) {
+            timesS[sd] = new List<long>(); bestMsS[sd] = long.MaxValue; hashesS[sd] = new HashSet<string>();
+            everyRunS[sd] = new List<KeyValuePair<long, Dictionary<string, object>>>();
+        }
+        for (int r = 0; r < repeat; ++r)
+        for (int sk = 0; sk < sides; ++sk) {
+            int sd = (r % 2 == 0) ? sk : sides - 1 - sk;
+            var times = timesS[sd]; var hashes = hashesS[sd]; var everyRun = everyRunS[sd];
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            int gc0 = GC.CollectionCount(0), gc1 = GC.CollectionCount(1), gc2 = GC.CollectionCount(2);
+            TimeSpan pause0 = NetCompat.GcPause();
+            long alloc0 = NetCompat.AllocatedBytes();
+            if (ab != null)
+                AbSwitches[ab](null, sd == 1);
+            WindingContouring.LastRefinementStats = null;
+            var repair = new MeshRobustRepair(new DMesh3(input)) {
+                SafeRounding = ab == "safe-rounding" ? (sd == 1) : safe
+            };
+            var sw = Stopwatch.StartNew();
+            bool ok = repair.Apply();
+            long ms = sw.ElapsedMilliseconds;
+            times.Add(ms);
+            string hash = repair.Mesh != null ? Hash(repair.Mesh) : "-";
+            hashes.Add(hash);
+            if (median == false && ms >= bestMsS[sd])
+                continue;
+            bestMsS[sd] = Math.Min(bestMsS[sd], ms);
+            var stats = WindingContouring.LastRefinementStats;
+            var counts = new Dictionary<string, object>();
+            if (stats != null) {
+                counts["used_global"] = stats.UsedGlobalFallback;
+                counts["kept_local_after_grow"] = stats.KeptLocalAfterGrow;
+                counts["init_local_frac"] = stats.InitialLocalFraction;
+                counts["final_local_frac"] = stats.FinalLocalFraction;
+                counts["grow_rounds"] = stats.GrowRounds;
+                counts["refine_factor"] = stats.RefineFactor;
+            }
+            var best = new Dictionary<string, object> {
+                ["case"] = Path.GetFileNameWithoutExtension(path),
+                ["op"] = "repair",
+                ["ok"] = ok,
+                ["path"] = repair.ResultPath.ToString(),
+                ["reason"] = repair.ResultReason,
+                ["cores"] = Environment.ProcessorCount,
+                ["phases_ms"] = new Dictionary<string, long>(repair.PhaseMilliseconds),
+                ["alloc_mb"] = Math.Round((NetCompat.AllocatedBytes() - alloc0) / 1048576.0, 1),
+                ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
+                    ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
+                ["counts"] = counts,
+                ["triangles"] = repair.Mesh != null ? repair.Mesh.TriangleCount : -1,
+            };
+            everyRun.Add(new KeyValuePair<long, Dictionary<string, object>>(ms, best));
+            bestS[sd] = best;
+        }
+        for (int sd = 0; sd < sides; ++sd) {
+            var best = bestS[sd];
+            if (best == null)
+                continue;
+            if (median)
+                best = everyRunS[sd].OrderBy(kv => kv.Key).ElementAt(everyRunS[sd].Count / 2).Value;
+            best["ms"] = timesS[sd];
+            best["hash"] = string.Join(" ", hashesS[sd]);
+            best["deterministic"] = hashesS[sd].Count == 1;
+            if (ab != null) {
+                best["ab"] = ab;
+                best["side"] = sd == 0 ? "A" : "B";
+            }
+            Console.WriteLine(JsonSerializer.Serialize(best));
         }
     }
 

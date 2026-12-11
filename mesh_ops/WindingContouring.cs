@@ -867,9 +867,10 @@ namespace gs
         [ThreadStatic]
         internal static bool DefaultKeepLocalAboveMaxFraction;
         /// <summary>
-        /// (opt-in, #2429) When true, if the initial local refinement fraction is at or below MaxLocalFraction
-        /// and a subsequent grow round pushes it above MaxLocalFraction, keep the local result instead of
-        /// discarding it and rebuilding globally. Default false (unchanged).
+        /// (opt-in, #2429) When true, if the initial local refinement fits within MaxLocalFraction and a grow
+        /// round pushes it above MaxLocalFraction, keep the local result (and any subsequent non-manifold
+        /// rounds) instead of discarding it and rebuilding globally. A subsequent new refinement level above
+        /// MaxLocalFraction still falls back globally to avoid an 8x fine rebuild. Default false (unchanged).
         /// </summary>
         internal bool KeepLocalAfterGrow = DefaultKeepLocalAfterGrow;
         /// <summary> (opt-in, #2429) Thread-local default for KeepLocalAfterGrow (benchmarks/tests). </summary>
@@ -1106,23 +1107,24 @@ namespace gs
                     recordedInitial = true;
                 }
                 stats.FinalRegionSurfaceCells = inRegion;
-                if (KeepLocalAfterGrow && !newLevel
-                    && stats.InitialRegionSurfaceCells <= MaxLocalFraction * octree.SurfaceCells.Count
-                    && inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
-                    keptAfterGrow = true;
-                    stats.KeptLocalAfterGrow = true;
-                }
-                if (!KeepLocalAboveMaxFraction && !keptAfterGrow && inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
-                    tooLarge = true;
-                    foreach (var kv in dc.PhaseMilliseconds)
-                        add_phase(kv.Key, kv.Value);
-                    WindingEvaluations = octree.WindingEvaluations;
-                    WindingNodes = octree.NodeCount;
-                    foreach (WindingNumberOctree fo in fineOctrees) {
-                        WindingEvaluations += fo.WindingEvaluations;
-                        WindingNodes += fo.NodeCount;
+                if (!KeepLocalAboveMaxFraction && inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
+                    if (KeepLocalAfterGrow && !newLevel) {
+                        keptAfterGrow = true;
+                        stats.KeptLocalAfterGrow = true;
+                    } else {
+                        tooLarge = true;
+                        stats.KeptLocalAfterGrow = false;
+                        stats.GrowRounds = growRounds;
+                        foreach (var kv in dc.PhaseMilliseconds)
+                            add_phase(kv.Key, kv.Value);
+                        WindingEvaluations = octree.WindingEvaluations;
+                        WindingNodes = octree.NodeCount;
+                        foreach (WindingNumberOctree fo in fineOctrees) {
+                            WindingEvaluations += fo.WindingEvaluations;
+                            WindingNodes += fo.NodeCount;
+                        }
+                        return null;
                     }
-                    return null;
                 }
                 int F = 1 << log2F;
                 timer.Restart();
