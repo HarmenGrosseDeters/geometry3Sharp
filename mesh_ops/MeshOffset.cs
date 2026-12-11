@@ -633,7 +633,7 @@ namespace gs
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
-                    d, tol, maxDepth, default(SignWitness), out ok);
+                    d, tol, maxDepth, default(SignWitness), -1, out ok);
                 bad[ti] = !ok;
             };
             if (parallel) {
@@ -698,8 +698,9 @@ namespace gs
         // bound of |sd - d| on the sub-triangle with barycentric corners l0, l1, l2 of (v0, v1, v2); ok if it is <= tol.
         // parent: mesh-free ball witness B(parent.C, parent.ULo) disjoint from input, allowing sign reuse when LengthUpper(c, parent.C) < parent.ULo.
         static double triangle_deviation(BandQueryState st, DMeshAABBTree3 tree, Vector3d v0, Vector3d v1, Vector3d v2,
-            Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, out bool ok)
+            Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, int tighten, out bool ok)
         {
+            BandEvaluationsForTests++;
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
@@ -726,23 +727,43 @@ namespace gs
             ExactInterval R = ExactInterval.Of(r), D = ExactInterval.Of(d);
             double dev = Math.Max((ExactInterval.Of(sHi) + R - D).Hi, (D - ExactInterval.Of(sLo) + R).Hi);
             if (double.IsNaN(dev)) dev = double.PositiveInfinity;
-            // stop where the bound holds, at the depth limit, or where the centre alone (r = 0) is already beyond the
-            // tolerance: splitting cannot bring the bound below it there
+            // stop where the bound holds or at the depth limit. Where the centre alone (r = 0) is already beyond the tolerance the sub-triangle
+            // cannot be certified by splitting (in practice), but its bound dev = centre + r would then be inflated by the radius r of the
+            // sub-triangle at which it stopped, and BandDeviation (the maximum) would report that, not how far the surface is off (#2623: 0.22-0.32 d
+            // reported for a measured 0.12-0.17 d). So such a sub-triangle is split TightenDepth more levels for the number only: the bound is the
+            // smaller of its own and the largest of its children's (both are proven upper bounds, so is the minimum), and ok is whether that
+            // bound is within the tolerance (it can be, where the lower distance bound at the centre was loose and the children's are not).
+            // tighten: -1 outside this mode, else the levels left.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
-            if (dev <= tol || depth == 0 || !(centre <= tol)) {
+            if (dev <= tol || depth == 0 || (tighten == 0)) {
                 ok = dev <= tol;
                 return dev;
             }
+            int childTighten = tighten;
+            if (tighten > 0) childTighten = tighten - 1;
+            else if (!(centre <= tol)) childTighten = TightenDepth - 1;
             Vector3d m01 = 0.5 * (l0 + l1), m12 = 0.5 * (l1 + l2), m20 = 0.5 * (l2 + l0);   // exact: halves of dyadic numbers
             SignWitness next = (signOut != 0) ? new SignWitness(c, uLoOut, signOut) : parent;
             bool o0, o1, o2, o3;
-            double e0 = triangle_deviation(st, tree, v0, v1, v2, l0, m01, m20, d, tol, depth - 1, next, out o0);
-            double e1 = triangle_deviation(st, tree, v0, v1, v2, m01, l1, m12, d, tol, depth - 1, next, out o1);
-            double e2 = triangle_deviation(st, tree, v0, v1, v2, m20, m12, l2, d, tol, depth - 1, next, out o2);
-            double e3 = triangle_deviation(st, tree, v0, v1, v2, m01, m12, m20, d, tol, depth - 1, next, out o3);
+            double e0 = triangle_deviation(st, tree, v0, v1, v2, l0, m01, m20, d, tol, depth - 1, next, childTighten, out o0);
+            double e1 = triangle_deviation(st, tree, v0, v1, v2, m01, l1, m12, d, tol, depth - 1, next, childTighten, out o1);
+            double e2 = triangle_deviation(st, tree, v0, v1, v2, m20, m12, l2, d, tol, depth - 1, next, childTighten, out o2);
+            double e3 = triangle_deviation(st, tree, v0, v1, v2, m01, m12, m20, d, tol, depth - 1, next, childTighten, out o3);
+            double children = Math.Max(Math.Max(e0, e1), Math.Max(e2, e3));
+            if (childTighten != tighten) {     // (this sub-triangle is in the tightening, or enters it: its bound is the better of the two)
+                double best = Math.Min(dev, children);
+                ok = best <= tol;
+                return best;
+            }
             ok = o0 && o1 && o2 && o3;
-            return Math.Max(Math.Max(e0, e1), Math.Max(e2, e3));
+            return children;
         }
+
+        /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long BandEvaluationsForTests;
+
+        /// <summary> levels a sub-triangle whose centre alone is beyond the tolerance is split further, for a tight BandDeviation only (see triangle_deviation) </summary>
+        const int TightenDepth = 3;
 
         /// <summary>
         /// Proven bounds sLo &lt;= sd(c) &lt;= sHi of the signed distance from c to the closed mesh (tree over it): the distance to an
