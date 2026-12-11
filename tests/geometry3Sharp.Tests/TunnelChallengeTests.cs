@@ -25,6 +25,56 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Joined_RefusedBooleanIsNotJoined()
+        {
+            var open = new DMesh3();
+            open.AppendVertex(new Vector3d(-0.5, 0, 0)); open.AppendVertex(new Vector3d(0.5, 0, 0)); open.AppendVertex(new Vector3d(0, 0.5, 0));
+            open.AppendTriangle(0, 1, 2);
+            DMesh3 box = UnitBox(0, 0, 0);
+            Assert.False(Connectivity.Joined(open, box));
+            Assert.False(Connectivity.Joined(box, open));
+        }
+
+        [Fact]
+        public void OverlapJoined_NeedsTrianglesAndPositiveVolume()
+        {
+            Assert.True(Connectivity.OverlapJoined(12, 0.5));
+            Assert.False(Connectivity.OverlapJoined(12, 0));       // triangles without volume: a sheet or a seam
+            Assert.False(Connectivity.OverlapJoined(12, -0.5));
+            Assert.False(Connectivity.OverlapJoined(0, 0.5));
+            Assert.False(Connectivity.OverlapJoined(0, 0));
+        }
+
+        [Fact]
+        public void SolidJoined_NeedsEveryCondition()
+        {
+            Assert.True(Connectivity.SolidJoined(true, true, 1, 16, 16));
+            Assert.False(Connectivity.SolidJoined(false, true, 1, 16, 16));
+            Assert.False(Connectivity.SolidJoined(true, false, 1, 16, 16));
+            Assert.False(Connectivity.SolidJoined(true, true, 2, 16, 16));      // two shells: edge or corner contact
+            Assert.False(Connectivity.SolidJoined(true, true, 0, 16, 16));
+            Assert.False(Connectivity.SolidJoined(true, true, 1, 15.5, 16));    // volume lost: an overlap, not a face
+            Assert.False(Connectivity.SolidJoined(true, true, 1, 16.5, 16));
+            Assert.False(Connectivity.SolidJoined(true, true, 1, 16 + 1e-6, 16));   // tolerance is relative 1e-9, not looser
+            Assert.True(Connectivity.SolidJoined(true, true, 1, 16 + 1e-10, 16));
+            Assert.True(Connectivity.SolidJoined(true, true, 1, 1e-3 + 1e-10, 1e-3));   // small solids: absolute floor of 1e-9
+            Assert.False(Connectivity.SolidJoined(true, true, 1, 1e-3 + 1e-8, 1e-3));
+        }
+
+        [Fact]
+        public void Rate_HasTheBandsAtTheirEdges()
+        {
+            Assert.Equal("gold", Challenge.Rate(0.5));
+            Assert.Equal("gold", Challenge.Rate(1.25));
+            Assert.Equal("silver", Challenge.Rate(1.2500001));
+            Assert.Equal("silver", Challenge.Rate(2));
+            Assert.Equal("bronze", Challenge.Rate(2.0000001));
+            Assert.Equal("bronze", Challenge.Rate(4));
+            Assert.Equal("connected", Challenge.Rate(4.0000001));
+            Assert.Equal("connected", Challenge.Rate(100));
+        }
+
+        [Fact]
         public void Components_AreTheSameForEveryExactScale()
         {
             DMesh3[] pieces = { UnitBox(0, 0, 0), UnitBox(2, 0, 0), UnitBox(4, 2, 0), UnitBox(6, 0, 0), UnitBox(4, 4, 0) };
