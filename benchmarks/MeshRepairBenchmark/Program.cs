@@ -130,11 +130,79 @@ class Program
             r["load_ms"] = sw.ElapsedMilliseconds;
             var swStats = Stopwatch.StartNew();
             bool volumeProbeOnly = Environment.GetEnvironmentVariable("BENCH_VOLUME_PROBE_ONLY") == "1";
-            if (volumeProbeOnly)
+            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad")
                 r["before_tris"] = mesh.TriangleCount;
             else
                 Stats(mesh, r, "before");
             r["stats_before_ms"] = swStats.ElapsedMilliseconds;
+            if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad") {
+                // quad: QuadRemesher (#2535) at a target edge of BENCH_QUAD_EDGE (default 0.04) times the bounding box diagonal, default options; BENCH_QUAD_PURE=1: PureQuads,
+                // BENCH_QUAD_CREASE=1: PreserveCreases, BENCH_QUAD_PREREMESH=1: the input remeshed first as the retry does (forced, not only after a refusal),
+                // BENCH_QUAD_RETRY=0: without the retry on a remeshed copy of Compute(); one row per mesh: status, closedness, quality, holes of an open result
+                stage = "quad";
+                double rel = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") ?? "0.04", System.Globalization.CultureInfo.InvariantCulture);
+                r["repair_mode"] = "quad"; r["quad_edge_rel"] = rel;
+                r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
+                r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
+                r["in_closed"] = mesh.IsClosed();
+                DMesh3 qin = mesh;
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_PREREMESH") == "1") {
+                    // the input the library's quad gates always get: isotropic Remesher passes at half the target edge, projected onto the source
+                    var rsw = Stopwatch.StartNew();
+                    qin = new DMesh3(mesh);
+                    double h = 0.5 * rel * mesh.GetBounds().DiagonalLength;
+                    var rem = new Remesher(qin) { SmoothSpeedT = 0.5, PreventNormalFlips = true };
+                    rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+                    rem.SetTargetEdgeLength(h);
+                    for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
+                    qin = new DMesh3(qin, true);
+                    r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
+                }
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0" };
+                var qsw = Stopwatch.StartNew();
+                try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
+                r["t_total_ms"] = qsw.ElapsedMilliseconds;
+                r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
+                r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
+                r["q_remeshed"] = qr.RemeshedRun; r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
+                if (qr.Result != null && qr.Result.FaceCount > 0) {
+                    var pm = PolyMeshMetrics.Compute(qr.Result);
+                    r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
+                    r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
+                    r["manifold"] = pm.IsManifold;
+                    // holes of the result: boundary loops (a directed edge without its reverse), their lengths, and the Euler characteristic of the surface with every hole capped by a disk
+                    {
+                        var dir = new System.Collections.Generic.HashSet<long>(); long nvv = qr.Result.VertexCount + 1;
+                        var edges = new System.Collections.Generic.HashSet<long>();
+                        for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 0; k < fv.Length; ++k) { int u = fv[k], w = fv[(k + 1) % fv.Length]; dir.Add(u * nvv + w); edges.Add(Math.Min(u, w) * nvv + Math.Max(u, w)); } }
+                        var next = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
+                        foreach (long d in dir) { int u = (int)(d / nvv), w = (int)(d % nvv); if (!dir.Contains(w * nvv + u)) { if (!next.ContainsKey(u)) next[u] = new System.Collections.Generic.List<int>(); next[u].Add(w); } }
+                        var lens = new System.Collections.Generic.List<int>();
+                        while (next.Count > 0) {
+                            int start = next.Keys.First(), cur = start, n = 0;
+                            while (next.TryGetValue(cur, out var lst) && lst.Count > 0) { int w = lst[lst.Count - 1]; lst.RemoveAt(lst.Count - 1); if (lst.Count == 0) next.Remove(cur); n++; cur = w; if (cur == start && (!next.ContainsKey(cur))) break; if (n > 100000) break; }
+                            lens.Add(n);
+                        }
+                        lens.Sort();
+                        int usedV = 0; { var seen = new System.Collections.Generic.HashSet<int>(); for (int f = 0; f < qr.Result.FaceCount; ++f) foreach (int v in qr.Result.GetFace(f)) seen.Add(v); usedV = seen.Count; }
+                        r["holes"] = lens.Count; r["hole_lens"] = string.Join(",", lens.Take(40));
+                        r["hole_edges"] = lens.Sum();
+                        r["capped_euler"] = usedV - edges.Count + qr.Result.FaceCount + lens.Count;
+                        var uf = new System.Collections.Generic.Dictionary<int, int>();
+                        Func<int, int> fnd = null; fnd = x => { if (!uf.TryGetValue(x, out int px)) { uf[x] = x; return x; } if (px == x) return x; int rt = fnd(px); uf[x] = rt; return rt; };
+                        for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 1; k < fv.Length; ++k) { int ra = fnd(fv[0]), rb = fnd(fv[k]); if (ra != rb) uf[ra] = rb; } }
+                        var roots = new System.Collections.Generic.HashSet<int>(); foreach (int k in uf.Keys.ToArray()) roots.Add(fnd(k));
+                        r["comps"] = roots.Count;
+                                            }
+                    double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
+                    Array.Sort(cd); Array.Sort(asp);
+                    r["corner_p50"] = PolyMeshMetrics.Percentile(cd, 0.5); r["corner_p95"] = PolyMeshMetrics.Percentile(cd, 0.95); r["aspect_p95"] = PolyMeshMetrics.Percentile(asp, 0.95);
+                }
+                r["status"] = "ok";
+                Emit(r);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "analysis") {
                 // analysis building blocks on the input instead of a repair (AnalysisBench.cs)
                 stage = "analysis";
