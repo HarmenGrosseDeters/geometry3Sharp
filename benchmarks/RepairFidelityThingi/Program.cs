@@ -85,7 +85,7 @@ static class Program
             var inv = MeshPostRepairCleanup.FindInvertedComponents(m2);
             row["inverted_components_after_global"] = inv.Count;
             row["inverted_sizes"] = inv.ConvertAll(c => c.Length);
-            row["shells"] = Shells(m2);
+            row["shells"] = Shells(m2, mesh);
             Emit(row, "probe");
             return 0;
         }
@@ -244,7 +244,7 @@ static class Program
     // negative ones, at most 40) the triangle count, signed volume, area, the smallest shell that contains it (all of 4 sample vertices inside by
     // winding number), the nesting depth, the volume ratio to that container and the sampled distance to the container's surface relative to sqrt(area)
     // (near 0 with a ratio near 1: a copy of the container's surface, not a cavity)
-    static List<Dictionary<string, object>> Shells(DMesh3 m)
+    static List<Dictionary<string, object>> Shells(DMesh3 m, DMesh3 input)
     {
         var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
         var sh = new List<(int[] tris, double vol, double area, bool open)>();
@@ -273,6 +273,8 @@ static class Program
             samples.Add(pts);
         }
         foreach (var t in trees) t.FastWindingNumber(Vector3d.Zero);
+        // the winding number of everything else (open parts included) at the shell's sample vertices: the whole mesh minus the shell's own contribution
+        var whole = new DMeshAABBTree3(m, true); whole.FastWindingNumber(Vector3d.Zero);
         var res = new List<Dictionary<string, object>>();
         for (int a = 0; a < pick.Count; a++) {
             int parent = -1; int depth = 0;
@@ -285,6 +287,10 @@ static class Program
                 if (parent < 0 || Math.Abs(sh[pick[b]].vol) < Math.Abs(sh[pick[parent]].vol)) parent = b;
             }
             var o = new Dictionary<string, object>();
+            double wr = 0;
+            foreach (var q in samples[a]) wr += whole.FastWindingNumber(q) - trees[a].FastWindingNumber(q);
+            o["w_rest"] = wr / 4;
+            o["vol_in"] = MeshMeasurements.VolumeArea(input, sh[pick[a]].tris, input.GetVertex).x;
             o["tris"] = sh[pick[a]].tris.Length; o["vol"] = sh[pick[a]].vol; o["area"] = sh[pick[a]].area; o["depth"] = depth; o["parent"] = parent;
             if (parent >= 0) {
                 o["vr"] = Math.Abs(sh[pick[a]].vol) / Math.Max(1e-300, Math.Abs(sh[pick[parent]].vol));
