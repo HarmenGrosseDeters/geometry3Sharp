@@ -90,7 +90,9 @@ namespace g3
     /// MeshRoundingRepair.InitialFalseContacts) and RoundingClean requires that none is left. Degenerate (zero-area) input
     /// triangles are dropped. The rounding of new vertices can create tiny self-intersections, and intersection
     /// points that nearly coincide give degenerate slivers: SafeRounding repairs both after the rounding
-    /// (MeshRoundingRepair, verified with exact predicates on the doubles), ComputeExactVertices gives the
+    /// (MeshRoundingRepair, verified with exact predicates on the doubles; it moves the surface by up to RoundingMaxDisplacement
+    /// of the diagonal, and the volume of the result changes with it by up to that distance times the area: Rounding.VolumeChange
+    /// reports the change), ComputeExactVertices gives the
     /// exact rational coordinates of the vertices instead.
     /// New vertices that lie exactly inside a flat region of the result or on a straight edge between two flat
     /// regions (eg the crossings of the edges of overlapping coplanar faces) are removed and the regions
@@ -608,8 +610,8 @@ namespace g3
         /// coordinate system; Result's coordinates are these rounded to the nearest double, except the vertices that split
         /// edges where solids touch: their entries are the exact midpoints of the edges, their coordinates the midpoints
         /// of the rounded ends (which can differ from the rounded exact midpoint by an ulp). With SafeRounding (the default)
-        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices by tiny
-        /// amounts, so that their entries no longer round to Result's coordinates. Set SafeRounding = false where the
+        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices (by at most
+        /// RoundingMaxDisplacement of the diagonal, see Rounding.VolumeChange for the volume), so that their entries no longer round to Result's coordinates. Set SafeRounding = false where the
         /// rounded exact coordinates are needed.
         /// </summary>
         public ExactPoint3[] ResultExactVertices;
