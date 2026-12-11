@@ -45,6 +45,7 @@ static class Profile
         ["safe-rounding"] = (b, on) => { if (b != null) b.SafeRounding = on; },
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
+        ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
     };
 
     public static int Run(string[] args)

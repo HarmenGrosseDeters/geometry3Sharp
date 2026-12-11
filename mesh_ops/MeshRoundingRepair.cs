@@ -753,6 +753,8 @@ namespace g3
         internal Func<int, bool> CleanUntouchedVertexF = null;
         // for tests: true iff the last Apply() ran the local non-exact initial scan instead of building a full-mesh BVH
         internal bool UsedLocalNonExactScan { get; private set; }
+        // for tests and the A/B of the benchmark: the local first search only with CleanUntouchedVertexF, as before the boolean path used it
+        [ThreadStatic] internal static bool NoLocalFirstSearchOnThisThread;
         // per triangle id: its vertices at the start if it is such a triangle (else -1), cleared by mark_dirty
         Index3i[] exactAtStart;
         // for tests: the triangles whose queries the last full searches skipped
@@ -1121,7 +1123,9 @@ namespace g3
             List<int> localNonExactTids = null;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
-                bool collectLocal = cleanUntouchedF != null && Script == null;
+                // (the boolean's rounding too: its exact triangles are the ones ExactVertexF certifies, and the search skips exactly their
+                // pairs, so the local search finds the same pairs, without a tree of all triangles)
+                bool collectLocal = Script == null && (cleanUntouchedF != null || (NoLocalFirstSearchOnThisThread == false && SharedPositionsTouch));
                 int localCap = collectLocal ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
                 if (localCap > 0)
                     localNonExactTids = new List<int>();
