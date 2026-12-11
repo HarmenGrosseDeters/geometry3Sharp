@@ -23,6 +23,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_FALLBACK_MONOMIALS.md](EXACT_FALLBACK_MONOMIALS.md) | **Test-coupled:** Stack-allocated monomial kernels for exact double predicates at any exponent |
 | [MITERED_SHELL_CELLS.md](MITERED_SHELL_CELLS.md) | Mitered offset: disjoint shell cells instead of overlapping prisms; counting prototype (3.6x to 6.1x fewer pieces on convex inputs), exact shared walls, where the partition applies (#2040) |
 | [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md) | Holistic strategy & architectural review of `MeshMiteredOffset`: full issue & nightly failure inventory, per-stage fixed-corpus measurements, literature check, ranked root causes, alternatives, and ordered work packages (no library code) |
+| [MITERED_VERTEX_POOL_DECISION.md](MITERED_VERTEX_POOL_DECISION.md) | Decision note for the owner: shared vertex pool of `MeshMiteredOffset` (why the nightly seeds `1017179` and `1017371` fail, four options with prior art, effect on output and API, recommendation) |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |

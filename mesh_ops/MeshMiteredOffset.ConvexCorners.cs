@@ -92,7 +92,7 @@ namespace gs
         /// unsnapped slab vertices (unsnapSlab == 0). Fails closed to false without touching dst on any guard miss so
         /// the caller falls back cleanly to emit_vertex_corner_clipped.
         /// </summary>
-        static bool try_emit_c1_convex_corner(
+        internal static bool try_emit_c1_convex_corner(
             DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId,
             Dictionary<long, List<HalfEdgeInc>> edgeInc, double side,
@@ -105,19 +105,29 @@ namespace gs
             Vector3d vPos = workVerts[v];
 
             // 1. Canonicalized, lex-sorted unique face normals {n_i . q <= 1} so permutation/rotation invariance holds bit-for-bit.
-            var rawNormals = new List<Vector3d>(umbrella.Count);
-            for (int i = 0; i < umbrella.Count; ++i)
-                rawNormals.Add(side * faceNormals[umbrella[i]]);
-            rawNormals.Sort(lex_compare_vec);
+            var rawNormals = new List<(Vector3d n, int patch)>(umbrella.Count);
+            for (int i = 0; i < umbrella.Count; ++i) {
+                int tid = umbrella[i];
+                rawNormals.Add((side * faceNormals[tid], patchId[tid]));
+            }
+            rawNormals.Sort((a, b) => {
+                int c = lex_compare_vec(a.n, b.n);
+                return c != 0 ? c : a.patch.CompareTo(b.patch);
+            });
 
             var normals = new List<Vector3d>(rawNormals.Count);
+            var normalPatches = new List<int>(rawNormals.Count);
             for (int i = 0; i < rawNormals.Count; ++i) {
-                Vector3d n = rawNormals[i];
+                Vector3d n = rawNormals[i].n;
+                int pid = rawNormals[i].patch;
                 bool dup = false;
                 for (int j = 0; j < normals.Count; ++j) {
-                    if (normals[j].Dot(n) > CoplanarDotThreshold) { dup = true; break; }
+                    if (is_same_offset_plane(normalPatches[j], normals[j], pid, n)) { dup = true; break; }
                 }
-                if (!dup) normals.Add(n);
+                if (!dup) {
+                    normals.Add(n);
+                    normalPatches.Add(pid);
+                }
             }
             if (normals.Count < 3)
                 return false;
@@ -175,7 +185,7 @@ namespace gs
                     minEdgeLenNorm = lenNorm;
                 rawAllEdgeDirs.Add(dir);
 
-                if (patchId[e0.tri] == patchId[e1.tri]) {
+                if (is_same_offset_plane(patchId[e0.tri], faceNormals[e0.tri], patchId[e1.tri], faceNormals[e1.tri])) {
                     internalFlatDirs.Add(dir);
                     continue;
                 }
