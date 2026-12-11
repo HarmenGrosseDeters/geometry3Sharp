@@ -35,7 +35,7 @@
         <p id="mine-path-info" class="muted">@pathInfo</p>
         @if (isLocal) {
             <h3>Real terrain (local only)</h3>
-            <p class="muted">Cuts the mine into a terrain model from a file on this computer: an XYZ ASCII grid (Geobasis NRW DGM 1 m, licence dl-de/zero-2-0) or an ESRI ASCII grid. The file is read into the browser's memory only, never uploaded and never stored; this option is offered only when the page runs on localhost, not on the published demo. A window of 32 units (800 m, more for tall relief) is cut out and the ground is the terrain.</p>
+            <p class="muted">Cuts the mine into a terrain model from a file on this computer: an XYZ ASCII grid (Geobasis NRW DGM 1 m, licence dl-de/zero-2-0) or an ESRI ASCII grid. The file is read into the browser's memory only, never uploaded and never stored (files up to 120 MB, several DGM1 tiles); this option is offered only when the page runs on localhost, not on the published demo. A window of 32 units (800 m, more for tall relief) is cut out and the ground is the terrain.</p>
             <InputFile id="mine-terrain-file" OnChange="TerrainFileChosen" accept=".xyz,.txt,.asc,.grd,.csv" />
             <label>Window east: @((int)(terrainFx * 100)) %
                 <input id="mine-terrain-fx" type="range" min="0" max="1" step="0.05" @bind="terrainFx" @bind:event="onchange" /></label>
@@ -203,6 +203,7 @@
     async Task SendAll()
     {
         await mod.InvokeVoidAsync("clear");
+        await mod.InvokeVoidAsync("setApronZ", world.TopZ);             // a terrain mine moves the ground around the field; every other mine has it at the field top
         for (int li = 0; li < world.Layers.Count; ++li)
             for (int i = 0; i < world.Layers[li].World.Chunks.Length; ++i) await Send(li, i);
         await SendSpoil();
@@ -358,7 +359,7 @@
         await SendAll();
     }
 
-    // the terrain file is read into memory (at most 300 MB), parsed by the library's height grid readers; nothing leaves the browser
+    // the terrain file is read into memory (at most 120 MB: the browser holds the bytes and the parsed grid, so a larger file may run out of WebAssembly memory), parsed by the library's height grid readers; nothing leaves the browser
     async Task TerrainFileChosen(InputFileChangeEventArgs e)
     {
         terrainGrid = null;
@@ -367,7 +368,7 @@
         await Task.Delay(1);
         try {
             using var ms = new System.IO.MemoryStream();
-            await using (var f = e.File.OpenReadStream(300L * 1024 * 1024)) await f.CopyToAsync(ms);
+            await using (var f = e.File.OpenReadStream(120L * 1024 * 1024)) await f.CopyToAsync(ms);
             ms.Position = 0;
             terrainGrid = MineTerrain.Read(ms, e.File.Name, out string err);
             terrainInfo = terrainGrid == null ? "could not read the file: " + err : $"{e.File.Name}: {terrainGrid.NX} x {terrainGrid.NY} nodes, cell {terrainGrid.CellSize:F2} m, {(terrainGrid.X1 - terrainGrid.X0):F0} x {(terrainGrid.Y1 - terrainGrid.Y0):F0} m";

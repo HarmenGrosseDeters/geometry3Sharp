@@ -1097,5 +1097,68 @@ namespace geometry3Sharp.Tests
             Assert.True(o.Removed["overburden"] > 0);
             Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
         }
+
+        [Fact]
+        public void Terrain_Fit_PlacesTheWindowByTheFractions_RowsAndColumnsTheRightWayRound()
+        {
+            // an asymmetric grid: the height rises by 0.02 m per column and 0.1 m per row (1000 m, 1 m cells)
+            int n = 1001;
+            var z = new double[n * n];
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) z[i + n * j] = 100 + 0.02 * i + 0.1 * j;
+            var g = new HeightGrid(z, n, n, 350000, 5640000, 1.0);
+            MineTerrain t = MineTerrain.Fit(g, 0.25, 0.75, 25, out string err);
+            Assert.True(t != null, err);
+            double x0 = g.X0 + 0.25 * (1000 - 800), y0 = g.Y0 + 0.75 * (1000 - 800);
+            double lo = g.Height(x0, y0);                                        // the lowest point is the south-west corner of the window
+            foreach (var (a, b) in new[] { (0, 0), (64, 0), (0, 64), (64, 64), (10, 40) }) {
+                double e = g.Height(x0 + a * 800.0 / 64, y0 + b * 800.0 / 64);
+                Assert.Equal(Math.Round((MineTerrain.ZMin + (e - lo) / 25) * 16) / 16, t.Z[a + 65 * b]);
+            }
+            Assert.True(t.Z[64 + 65 * 0] < t.Z[0 + 65 * 64], "the rows rise faster than the columns");
+            Assert.Equal(lo, t.MinMetres, 9);
+        }
+
+        [Fact]
+        public void Terrain_Read_EsriAsciiFile_GivesTheSameHeightsAsTheGrid()
+        {
+            HeightGrid g = SyntheticGrid(21, 50.0);
+            var sw = new System.IO.StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+            HeightGridWriter.WriteEsriAscii(sw, g);
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(sw.ToString());
+            HeightGrid back = MineTerrain.Read(new System.IO.MemoryStream(bytes), "tile.ASC", out string err);   // the extension decides, and not by case
+            Assert.True(back != null, err);
+            Assert.Equal(g.NX, back.NX); Assert.Equal(g.NY, back.NY);
+            for (int j = 0; j < g.NY; j += 5) for (int i = 0; i < g.NX; i += 5) Assert.Equal(g[i, j], back[i, j], 6);
+            // the same bytes under an .xyz name are not an XYZ file
+            Assert.Null(MineTerrain.Read(new System.IO.MemoryStream(bytes), "tile.xyz", out err));
+        }
+
+        [Fact]
+        public void Terrain_Fit_GrowsTheUnitInStepsOfFive_ToTheSmallestFit()
+        {
+            HeightGrid g = SyntheticGrid();
+            MineTerrain t = MineTerrain.Fit(g, 0.5, 0.5, 5, out string err);
+            Assert.True(t != null, err);
+            Assert.Equal(0.0, t.UnitMetres % 5);
+            // the unit before it (5 m less) did not fit: a window of 32 * (u - 5) m has more than 7.25 (u - 5) m of relief
+            double u = t.UnitMetres - 5;
+            Assert.True(u >= 5);
+            MineTerrain smaller = MineTerrain.Fit(g, 0.5, 0.5, u, out err);
+            Assert.True(smaller == null || smaller.UnitMetres > u, "a smaller unit would have fitted");
+            Assert.True(t.Z.Max() <= MineTerrain.ZMax && t.Z.Min() == MineTerrain.ZMin);
+            // exact units for known reliefs (the synthetic hill scaled in height; the unit grows 5 m at a time from the start value): flat enough 5, then 15, then 20 (a step of 10 would give 25)
+            double Unit(double amp) { HeightGrid h = SyntheticGrid(); for (int k = 0; k < h.Z.Length; ++k) h.Z[k] = 100 + (h.Z[k] - 100) * amp; return MineTerrain.Fit(h, 0.5, 0.5, 5, out _).UnitMetres; }
+            Assert.Equal(5.0, Unit(0.5));
+            Assert.Equal(15.0, Unit(1.0));
+            Assert.Equal(20.0, Unit(1.6));
+        }
+
+        [Fact]
+        public void TerrainPatch_ExtendsByOneCellIntoTheNeighbours_AndStopsAtTheGrid()
+        {
+            Assert.Equal((0, 0, 9, 9), MineWorld.TerrainPatch(0, 0, 8, 64));       // no cell before the first chunk
+            Assert.Equal((7, 15, 17, 25), MineWorld.TerrainPatch(1, 2, 8, 64));     // a cell on every side
+            Assert.Equal((55, 55, 64, 64), MineWorld.TerrainPatch(7, 7, 8, 64));    // no node after the last
+        }
     }
 }

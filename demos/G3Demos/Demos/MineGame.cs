@@ -250,6 +250,10 @@ namespace G3Demos.Demos
             return w;
         }
 
+        /// <summary> the node range of the patch of chunk column (pi, pj): the chunk's cells plus one cell into each neighbour (clamped to the grid), so that no patch has a face on a chunk plane </summary>
+        public static (int i0, int j0, int i1, int j1) TerrainPatch(int pi, int pj, int cellsPerChunk, int n)
+            => (Math.Max(0, pi * cellsPerChunk - 1), Math.Max(0, pj * cellsPerChunk - 1), Math.Min(n, (pi + 1) * cellsPerChunk + 1), Math.Min(n, (pj + 1) * cellsPerChunk + 1));
+
         /// <summary>
         /// A mine whose ground is a terrain model: the overburden above the terrain is cut away, patch by patch (one patch per chunk column, extended by one cell into its neighbours so that no
         /// patch has a face on a chunk plane), and the balance starts from this state. Null (and <paramref name="error"/>) when a patch fails.
@@ -261,8 +265,7 @@ namespace G3Demos.Demos
             int n = MineTerrain.Cells;
             for (int pj = 0; pj * cellsPerChunk < n; ++pj)
                 for (int pi = 0; pi * cellsPerChunk < n; ++pi) {
-                    int i0 = Math.Max(0, pi * cellsPerChunk - 1), j0 = Math.Max(0, pj * cellsPerChunk - 1);
-                    int i1 = Math.Min(n, (pi + 1) * cellsPerChunk + 1), j1 = Math.Min(n, (pj + 1) * cellsPerChunk + 1);
+                    var (i0, j0, i1, j1) = TerrainPatch(pi, pj, cellsPerChunk, n);
                     var o = new MineOutcome();
                     w.Apply(t.Cutter(i0, j0, i1, j1), false, o, out _, out _);
                     if (!o.Ok) { error = $"terrain patch {pi},{pj}: {o.Status}"; return null; }
