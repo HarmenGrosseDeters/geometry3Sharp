@@ -113,6 +113,7 @@ static class Program
         var st = op.ResultStatus;
         row[p + "status"] = st.ToString();
         row[p + "cell"] = op.UsedCellSize;
+        if (p == "") row["dense_nodes"] = DenseNodes(input, signedDistance);
         foreach (var kv in op.PhaseMilliseconds) row[p + "ms_" + kv.Key.Replace('.', '_').Replace(' ', '_')] = kv.Value;
         string verdict;
         if (st == MeshOffset.Status.Empty) verdict = "empty";
@@ -120,6 +121,7 @@ static class Program
         else if (st != MeshOffset.Status.Success || op.Result == null) {
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
+            if (p == "" && st == MeshOffset.Status.GridTooLarge) LipschitzProbe(input, signedDistance, row);
             if (op.SuggestedCellSize > 0) row[p + "suggested_cell_over_used"] = op.SuggestedCellSize / op.UsedCellSize;
         } else {
             DMesh3 res = op.Result;
@@ -208,6 +210,79 @@ static class Program
     }
 
     // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
+    // the nodes of the dense grid of MeshOffset (default cell d / 4, its margin and shift; MeshOffset.compute_once): what it would allocate
+    static double DenseNodes(DMesh3 input, double signedDistance)
+    {
+        double ad = Math.Abs(signedDistance), h = 0.25 * ad, margin = Math.Max(signedDistance, 0) + 2 * h;
+        AxisAlignedBox3d box = input.CachedBounds;
+        Vector3d shift = new Vector3d(0.1371, 0.2713, 0.3891);
+        double n = 1;
+        for (int a = 0; a < 3; ++a) {
+            double origin = box.Min[a] - margin - h * shift[a], far = box.Max[a] + margin;
+            n *= Math.Ceiling((far - origin) / h) + 1;
+        }
+        return n;
+    }
+
+    // #2624, the design note docs/design/MESH_OFFSET_NARROW_BAND.md: how many cells survive hierarchical Lipschitz pruning of F = d - sd (1-Lipschitz: a cell of
+    // half-diagonal R can hold a zero only if |d - u| <= R or |d + u| <= R, u the unsigned distance at its centre, so no sign is needed). From a coarse grid of
+    // the dense grid's lattice (cell h 2^K, at most about 32 cells per axis), every surviving cell is split in 8, down to the cell h. Rows: the cells that
+    // survive at each level and the evaluations (one nearest-triangle query per centre) in all, the finest cells against the dense nodes, and the time.
+    static void LipschitzProbe(DMesh3 input, double signedDistance, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        double ad = Math.Abs(signedDistance), h = 0.25 * ad, margin = Math.Max(signedDistance, 0) + 2 * h;
+        AxisAlignedBox3d box = input.CachedBounds;
+        Vector3d shift = new Vector3d(0.1371, 0.2713, 0.3891);
+        var origin = new Vector3d(); var n = new int[3];
+        int maxN = 0;
+        for (int a = 0; a < 3; ++a) {
+            origin[a] = box.Min[a] - margin - h * shift[a];
+            n[a] = (int)Math.Ceiling((box.Max[a] + margin - origin[a]) / h);       // cells per axis
+            maxN = Math.Max(maxN, n[a]);
+        }
+        int K = 0;
+        while ((maxN >> K) > 32) ++K;
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        // level L: cells of size h 2^L; start at L = K with all cells of the lattice that cover the box
+        var cur = new List<(int, int, int)>();
+        int[] m = new int[3];
+        for (int a = 0; a < 3; ++a) m[a] = ((n[a] - 1) >> K) + 1;
+        for (int i = 0; i < m[0]; ++i) for (int j = 0; j < m[1]; ++j) for (int l = 0; l < m[2]; ++l) cur.Add((i, j, l));
+        long evals = 0;
+        var perLevel = new List<long>();
+        for (int L = K; L >= 0; --L) {
+            double size = h * (1L << L), R = Math.Sqrt(3.0) / 2 * size * (1 + 1e-9) + 1e-12 * ad;
+            double cap = ad + 2 * R;
+            var keep = new bool[cur.Count];
+            var curL = cur; int Lc = L;
+            System.Threading.Tasks.Parallel.For(0, curL.Count, idx => {
+                var (i, j, l) = curL[idx];
+                var c = new Vector3d(origin.x + size * (i + 0.5), origin.y + size * (j + 0.5), origin.z + size * (l + 0.5));
+                int t = tree.FindNearestTriangle(c, out double dsq, cap);
+                double u = t == DMesh3.InvalidID ? cap : Math.Min(Math.Sqrt(dsq), cap);
+                keep[idx] = Math.Abs(signedDistance - u) <= R || Math.Abs(signedDistance + u) <= R;
+            });
+            evals += cur.Count;
+            var next = new List<(int, int, int)>();
+            for (int q = 0; q < cur.Count; ++q) {
+                if (!keep[q]) continue;
+                var (i, j, l) = cur[q];
+                if (L == 0) { next.Add((i, j, l)); continue; }
+                for (int o = 0; o < 8; ++o) next.Add((2 * i + (o & 1), 2 * j + ((o >> 1) & 1), 2 * l + ((o >> 2) & 1)));
+            }
+            perLevel.Add(next.Count == 0 ? 0 : (L == 0 ? next.Count : next.Count / 8));
+            cur = next;
+            if (cur.Count == 0) break;
+        }
+        row["lip_levels"] = K + 1;
+        row["lip_coarse_cells"] = (long)m[0] * m[1] * m[2];
+        row["lip_survivors_per_level"] = perLevel;          // coarse to fine
+        row["lip_finest_cells"] = perLevel.Count > 0 ? perLevel[perLevel.Count - 1] : 0L;
+        row["lip_evaluations"] = evals;
+        row["lip_ms"] = sw.ElapsedMilliseconds;
+    }
+
     static int CountDegenerate(DMesh3 m)
     {
         double diag = m.CachedBounds.DiagonalLength;
