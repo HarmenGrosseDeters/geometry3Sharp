@@ -43,7 +43,7 @@ namespace G3Demos.Demos
     public static class CorridorDemo
     {
         // the alignment: the centre line in plan (m), the terrain is 120 m by 120 m around the origin
-        static readonly double[,] Centre = { { -50, -12 }, { -15, -8 }, { 15, 6 }, { 50, 10 } };
+        public static readonly double[,] Centre = { { -50, -12 }, { -15, -8 }, { 15, 6 }, { 50, 10 } };
 
         // polynomial terrain only (no Math.Sin / Math.Cos: the same bits in the browser)
         public static double TerrainZ(double x, double y)
@@ -136,9 +136,9 @@ namespace G3Demos.Demos
         }
 
         /// <summary> Bisect the level for Net == 0 (net grows with the level: a higher road needs more fill). Returns the last successful outcome </summary>
-        public static CorridorOutcome Balance(CorridorParams p, DMesh3 terrain, out int evaluations, double lo = 14, double hi = 28, double relTol = 0.01, int maxIter = 14)
+        public static CorridorOutcome Balance(CorridorParams p, DMesh3 terrain, out int evaluations, out bool converged, double lo = 14, double hi = 28, double relTol = 0.01, int maxIter = 14)
         {
-            evaluations = 0;
+            evaluations = 0; converged = false;
             CorridorOutcome best = null;
             for (int it = 0; it < maxIter; ++it) {
                 double mid = (lo + hi) / 2;
@@ -147,7 +147,7 @@ namespace G3Demos.Demos
                 if (!o.Ok) return best ?? o;
                 best = o;
                 double scale = Math.Max(o.Cut + o.Fill, 1e-12);
-                if (Math.Abs(o.Net) <= relTol * scale) break;
+                if (Math.Abs(o.Net) <= relTol * scale) { converged = true; break; }
                 if (o.Net > 0) hi = mid; else lo = mid;
             }
             return best;
@@ -159,7 +159,8 @@ namespace G3Demos.Demos
             var sw = Stopwatch.StartNew();
             DMesh3 terrain = BuildTerrain();
             int evals = 1;
-            CorridorOutcome o = p.Balance ? Balance(p, terrain, out evals) : Evaluate(p, p.Level, terrain);
+            bool converged = true;
+            CorridorOutcome o = p.Balance ? Balance(p, terrain, out evals, out converged) : Evaluate(p, p.Level, terrain);
             long ms = sw.ElapsedMilliseconds;
 
             var g = new StatusGroup("TerrainSlopeDesign corridor (open toes, certified slopes)")
@@ -198,8 +199,13 @@ namespace G3Demos.Demos
             res.ExportMesh = o.Design.Composite;
             res.InputHash = $"corridor:{p.Level:F2}:{p.Grade:F2}:{p.HalfWidth:F2}:{p.CutRatio:F2}:{p.FillRatio:F2}:{p.Balance}";
             res.OutputHash = $"{o.Level:G10}:{o.Cut:G8}:{o.Fill:G8}";
+            if (p.Balance && !converged)
+                g.Check("balance found (net within 1 % of cut + fill)", false, "yes", $"no: net {MeshCheck.F(o.Net)} m^3 after {evals} designs (no root in the level range, or a design failed)");
             res.Headline = $"Corridor: cut {o.Cut:F0} m^3, fill {o.Fill:F0} m^3, net {o.Net:F0} m^3 at level {o.Level:F2} m, {ms} ms";
-            res.HeadlineState = RowState.Good;
+            if (p.Balance && !converged) {
+                res.Headline = "Balance NOT found: " + res.Headline;
+                res.HeadlineState = RowState.Warn;
+            } else res.HeadlineState = RowState.Good;
             return res;
         }
 

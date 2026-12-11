@@ -73,11 +73,79 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BalanceFindsCutEqualsFill()
         {
-            CorridorOutcome o = CorridorDemo.Balance(new CorridorParams(), Terrain, out int evals);
+            CorridorOutcome o = CorridorDemo.Balance(new CorridorParams(), Terrain, out int evals, out bool converged);
+            Assert.True(converged);
             Assert.True(o.Ok, o.Message);
             Assert.True(evals <= 14, $"{evals} evaluations");
             Assert.True(Math.Abs(o.Net) <= 0.01 * (o.Cut + o.Fill), $"net {o.Net} of {o.Cut + o.Fill}");
             Assert.InRange(o.Level, 14, 28);
+        }
+
+        [Fact]
+        public void TotalsAddSlopesAndPlatformAndMatchAnIndependentDifference()
+        {
+            CorridorOutcome o = CorridorDemo.Evaluate(new CorridorParams(), 20, Terrain);
+            Assert.True(o.Ok, o.Message);
+            var vp = new TerrainVolumeDifference(Terrain, o.Strip);
+            Assert.True(vp.Compute());
+            Assert.True(vp.CutVolume > 100 && vp.FillVolume > 1, $"platform cut {vp.CutVolume} fill {vp.FillVolume}");
+            Assert.Equal(o.CompositeCut + vp.CutVolume, o.Cut, 6);
+            Assert.Equal(o.CompositeFill + vp.FillVolume, o.Fill, 6);
+            Assert.Equal(o.Fill - o.Cut, o.Net, 9);
+        }
+
+        [Fact]
+        public void AlignmentHasTheGradeAndTheWidth()
+        {
+            var p = new CorridorParams { Grade = 3, HalfWidth = 5 };
+            CorridorOutcome o = CorridorDemo.Evaluate(p, 20, Terrain);
+            Assert.True(o.Ok, o.Message);
+            int m = o.Left.Count;
+            for (int k = 0; k < m; ++k) {
+                Vector3d l = o.Left[k], r = o.Right[k];
+                Assert.Equal(2 * p.HalfWidth, l.Distance(r), 9);
+                Assert.Equal(CorridorDemo.Centre[k, 0], (l.x + r.x) / 2, 9);
+                Assert.Equal(CorridorDemo.Centre[k, 1], (l.y + r.y) / 2, 9);
+                Assert.Equal(l.z, r.z, 12);
+                Assert.Equal(20 + p.Grade / 100 * o.Station[k], l.z, 9);
+            }
+            Assert.True(o.Station[m - 1] > 100);
+        }
+
+        [Fact]
+        public void ComputeFollowsTheBalanceSwitch()
+        {
+            DemoResult fixedLevel = CorridorDemo.Compute(new CorridorParams { Level = 20 });
+            DemoResult balanced = CorridorDemo.Compute(new CorridorParams { Level = 20, Balance = true });
+            Assert.NotEqual(fixedLevel.OutputHash, balanced.OutputHash);
+            Assert.Equal(RowState.Good, balanced.HeadlineState);
+            StatusRow net(DemoResult r) => r.Groups.SelectMany(g => g.Rows).First(w => w.Name.StartsWith("net:"));
+            Assert.Equal(RowState.Good, net(balanced).State);       // within 1 % of cut + fill
+            Assert.NotEqual(RowState.Good, net(fixedLevel).State);
+        }
+
+        [Fact]
+        public void ABalanceThatIsNotFoundIsNotReportedGood()
+        {
+            // no level in [14, 28] balances this design (net about -5200 m^3 at the end of the search)
+            DemoResult r = CorridorDemo.Compute(new CorridorParams { Balance = true, Grade = -6, CutRatio = 0.5, FillRatio = 4 });
+            Assert.NotEqual(RowState.Good, r.HeadlineState);
+            Assert.Contains("NOT found", r.Headline);
+            Assert.Contains(r.Groups.SelectMany(g => g.Rows), w => w.State == RowState.Bad && w.Name.StartsWith("balance found"));
+        }
+
+        [Fact]
+        public void AnUncertifiableOrFarOffDesignIsReportedConsistently()
+        {
+            CorridorParams p = new CorridorParams { Level = 60, Grade = 6 };
+            CorridorOutcome o = CorridorDemo.Evaluate(p, p.Level, Terrain);
+            DemoResult r = CorridorDemo.Compute(p);
+            if (o.Ok) Assert.Equal(RowState.Good, r.HeadlineState);
+            else {
+                Assert.False(string.IsNullOrEmpty(o.Message));
+                Assert.Equal(RowState.Bad, r.HeadlineState);
+                Assert.Contains(o.Message, r.Headline);
+            }
         }
 
         [Fact]
