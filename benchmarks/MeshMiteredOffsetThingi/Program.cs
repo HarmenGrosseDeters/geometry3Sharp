@@ -35,7 +35,7 @@ static class Program
             return 1;
         }
         double frac = double.Parse(args[2], ci);
-        double miter = args.Length > 3 ? double.Parse(args[3], ci) : 4.0;
+        double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = mode.ToString(), ["fraction"] = frac, ["miter_limit"] = miter };
 
         DMesh3 mesh = Load(args[0]);
@@ -74,7 +74,13 @@ static class Program
             row["distance_violations"] = rep.SurfaceDistanceViolations;
             row["min_surface_dist_over_d"] = rep.MinObservedSurfaceDist / d;
             row["max_surface_dist_over_d"] = rep.MaxObservedSurfaceDist / d;
-            if (!rep.Passed) { row["oracle"] = Head(rep.FailureSummary); Emit(row, "oracle-fail"); return 0; }
+            if (Array.IndexOf(args, "--diag") >= 0) row["diag_test"] = NotchDiagnostics(mesh, res, d, 2.0);      // (exercises the diagnostics on a passing case)
+            if (!rep.Passed) {
+                row["oracle"] = Head(rep.FailureSummary);
+                row["notches"] = NotchDiagnostics(mesh, res, d);
+                Emit(row, "oracle-fail");
+                return 0;
+            }
             Emit(row, "ok");
         }
         catch (Exception e) {
@@ -82,6 +88,74 @@ static class Program
             Emit(row, "error");
         }
         return 0;
+    }
+
+    // Where the result is closer than 0.98 d to the input: one coordinate-free line per vertex (worst first, at most 12): the deficit
+    // 1 - dist/d, the kind of input feature the vertex is nearest to (F face interior, E edge, V vertex) with its dihedral angles (convex
+    // or concave, degrees), the number of input triangles within 1.5 d and of distinct normal directions among them (5 degrees). Used to find
+    // the corner type of a notch and to build a procedural repro; no coordinate, id of the model only in the row.
+    static List<string> NotchDiagnostics(DMesh3 input, DMesh3 result, double d, double below = 0.98)
+    {
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        var found = new List<(double dist, int vid)>();
+        foreach (int vid in result.VertexIndices()) {
+            tree.FindNearestTriangle(result.GetVertex(vid), out double dsq);
+            if (Math.Sqrt(dsq) < below * d) found.Add((Math.Sqrt(dsq), vid));
+        }
+        found.Sort((a, b) => a.dist.CompareTo(b.dist));
+        var lines = new List<string>();
+        foreach (var (dist, vid) in found) {
+            if (lines.Count >= 12) break;
+            Vector3d p = result.GetVertex(vid);
+            int tid = tree.FindNearestTriangle(p);
+            Triangle3d tri = new Triangle3d(); input.GetTriVertices(tid, ref tri.V0, ref tri.V1, ref tri.V2);
+            var dp = new DistPoint3Triangle3(p, tri).Compute();
+            Vector3d b = dp.TriangleBaryCoords;
+            double eps = 1e-7;
+            int zeros = (b.x < eps ? 1 : 0) + (b.y < eps ? 1 : 0) + (b.z < eps ? 1 : 0);
+            string kind;
+            if (zeros == 0) kind = "F";
+            else if (zeros == 1) kind = "E " + EdgeAngle(input, tid, b.x < eps ? 0 : b.y < eps ? 1 : 2);
+            else {
+                Index3i tv = input.GetTriangle(tid);
+                int iv = b.x >= eps ? tv.a : b.y >= eps ? tv.b : tv.c;
+                var angles = new List<string>();
+                foreach (int eid in input.VtxEdgesItr(iv)) {
+                    Index2i et = input.GetEdgeT(eid);
+                    if (et.b == DMesh3.InvalidID) { angles.Add("open"); continue; }
+                    angles.Add(EdgeAngleOfEdge(input, eid));
+                }
+                kind = "V val=" + angles.Count + " [" + string.Join(" ", angles) + "]";
+            }
+            int near = 0; var normals = new List<Vector3d>();
+            foreach (int t in input.TriangleIndices()) {
+                input.GetTriVertices(t, ref tri.V0, ref tri.V1, ref tri.V2);
+                if (new DistPoint3Triangle3(p, tri).Get() > 1.5 * d) continue;
+                near++;
+                Vector3d n = input.GetTriNormal(t);
+                bool dup = false;
+                foreach (var m in normals) if (n.Dot(m) > Math.Cos(5 * Math.PI / 180)) { dup = true; break; }
+                if (!dup) normals.Add(n);
+            }
+            lines.Add($"deficit={1 - dist / d:F4} {kind} near_tris={near} directions={normals.Count} res_valence={result.GetVtxEdgeCount(vid)}");
+        }
+        return lines;
+    }
+
+    static string EdgeAngle(DMesh3 m, int tid, int localEdge)
+        => EdgeAngleOfEdge(m, m.GetTriEdge(tid, localEdge));
+
+    // signed dihedral of an edge in degrees: "convex 90" (the solid's outside angle), "concave 90", "flat"
+    static string EdgeAngleOfEdge(DMesh3 m, int eid)
+    {
+        Index2i et = m.GetEdgeT(eid);
+        if (et.b == DMesh3.InvalidID) return "open";
+        Vector3d n1 = m.GetTriNormal(et.a), n2 = m.GetTriNormal(et.b);
+        double ang = Math.Acos(Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2)))) * 180 / Math.PI;
+        Index2i ov = m.GetEdgeOpposingV(eid);
+        Vector3d p0 = m.GetVertex(m.GetEdgeV(eid).a);
+        bool convex = (m.GetVertex(ov.b) - p0).Dot(n1) < 0;
+        return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)
