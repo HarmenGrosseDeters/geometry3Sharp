@@ -396,6 +396,52 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void HambachScenario_BuildsAPitAtItsOwnScale_AndRemovesTheVolumeOfItsBenches()
+        {
+            MineWorld w = HambachScenario.Create(out string err);
+            Assert.True(w != null, err);
+            Assert.Equal("", err);
+            Assert.Equal(20.0, w.Metres);
+            Assert.Equal(8000.0, w.M3Per);                                       // 1 unit = 20 m
+            Assert.Equal(10.0, MineWorld.UnitMetres);                            // the default scale of the other mines is untouched
+            BenchPlan plan = HambachScenario.Plan();
+            Assert.True(plan.Build());
+            Assert.Equal(5, plan.Floors.Count);
+            Assert.Equal(2.0, plan.FloorZ(4));                                   // the last floor is the top of the seam
+            var plain = new MineWorld(32, 32, 2, 8, 4);
+            double full = plain.Layers.Sum(l => l.InitialVolume), left = w.Layers.Sum(l => l.World.Chunks.Sum(c => Shapes.Volume(c)));
+            DMesh3 union = plan.Cutter(0);
+            for (int k = 1; k < 5; ++k) {
+                var u = new ExactMeshBoolean(union, plan.Cutter(k), ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute());
+                union = u.Result;
+            }
+            var inter = new ExactMeshBoolean(union, Shapes.Box(new Vector3d(16, 16, 5), new Vector3d(16, 16, 5), 2), ExactMeshBoolean.Operations.Intersection);
+            Assert.True(inter.Compute());
+            Assert.Equal(Shapes.Volume(inter.Result), full - left, 7);
+            Assert.True(full - left > 100, "the pit is a real hole");
+            foreach (MineLayer l in w.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Scale_OfAMine_ChangesTheReportedVolumesOnly()
+        {
+            var a = new MineWorld(24, 24, 2, 8, 4);
+            var b = new MineWorld(24, 24, 2, 8, 4, 20);
+            Assert.Equal(a.Hash(), b.Hash());                                    // the geometry is in units
+            a.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            b.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.Equal(a.Hash(), b.Hash());
+            Assert.Equal(a.OverburdenRemoved, b.OverburdenRemoved);
+            Assert.Equal(a.M3Per * 8, b.M3Per);
+            var r10 = new MineWorld(24, 24, 2, 8, 4).Dump(new Vector3d(4, 4, 10), 2, 1, 1.5);
+            var r20 = new MineWorld(24, 24, 2, 8, 4, 20).Dump(new Vector3d(4, 4, 10), 2, 1, 1.5);
+            double Need(string st) { var m = System.Text.RegularExpressions.Regex.Match(st, @"heap needs ([\d,]+) m3"); return double.Parse(m.Groups[1].Value.Replace(",", ""), System.Globalization.CultureInfo.InvariantCulture); }
+            Assert.Equal(8.0, Need(r20.status) / Need(r10.status), 2);           // the same heap, reported in m3 of the larger unit
+        }
+
+        [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {
             DMesh3 f = MineWorld.Frustum(1, 2, 3, 2, 1, 1.5, 12);
