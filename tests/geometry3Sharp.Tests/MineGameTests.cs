@@ -155,6 +155,81 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
         }
 
+        static MineWorld WorldWithHaul(int cuts)
+        {
+            var w = new MineWorld();
+            for (int i = 0; i < cuts; ++i) w.Cut(new Vector3d(8 + 4 * (i % 4), 8 + 5 * (i / 4), 9.5), new Vector3d(1, 0, 0), new CutParams { Shear = 0.5 }, false);
+            return w;
+        }
+
+        [Fact]
+        public void Spreader_PlacesDisjointHeaps_UntilTheHaulIsUsed_AndTheBalanceCloses()
+        {
+            MineWorld w = WorldWithHaul(6);
+            double haul = w.Pending;
+            var r = w.SpreaderRun(1000);
+            Assert.True(r.Placed >= 2, "the haul feeds several heaps");
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Equal(r.Placed, w.HeapsPlaced);
+            Assert.Equal(r.Placed, w.Dumps);
+            Assert.Equal(Shapes.Volume(w.Spoil), r.Loose, 9);                         // the heaps do not touch: the loose volumes add up
+            double heapBank = Shapes.Volume(MineWorld.Frustum(0, 0, 10, 2, 1, 1.5, 12)) / MineWorld.Swell;
+            Assert.True(w.Pending < heapBank + 1e-9, "less than one more heap is left");
+            Assert.Equal(haul - r.Placed * heapBank, w.Pending, 9);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+            Assert.True(MeshCheck.Of(w.Spoil, false).Closed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_StopsAtTheRequestedCount_AndContinuesAtTheNextPosition()
+        {
+            MineWorld w = WorldWithHaul(6);
+            var a = w.SpreaderRun(1);
+            Assert.Equal(1, a.Placed);
+            Assert.Equal("requested heaps placed", a.Stopped);
+            var b = w.SpreaderRun(1);
+            Assert.Equal(1, b.Placed);
+            Assert.Equal(2, w.HeapsPlaced);
+            Vector3d p0 = MineWorld.HeapPosition(0), p1 = MineWorld.HeapPosition(1);
+            Assert.Equal(MineWorld.DumpPitch, p1.x - p0.x);
+            Assert.Equal(p0.y, p1.y);
+            AxisAlignedBox3d bb = w.Spoil.GetBounds();
+            Assert.True(bb.Min.x >= p0.x - 2 - 1e-9 && bb.Max.x <= p1.x + 2 + 1e-9);   // two heaps of base radius 2 at the first two positions
+            Assert.Equal(p0.z, bb.Min.z);
+        }
+
+        [Fact]
+        public void Spreader_WithoutHaul_PlacesNothing_AndChangesNothing()
+        {
+            var w = new MineWorld();
+            var r = w.SpreaderRun(5);
+            Assert.Equal(0, r.Placed);
+            Assert.Contains("not enough hauled material", r.Stopped);
+            Assert.Null(w.Spoil);
+            Assert.Equal(0, w.HeapsPlaced);
+        }
+
+        [Fact]
+        public void Spreader_StopsWhenTheDumpFieldIsFull()
+        {
+            var w = new MineWorld();
+            w.Pending = 1e6;
+            var r = w.SpreaderRun(1000);
+            Assert.Equal(MineWorld.DumpColumns * MineWorld.DumpRows, r.Placed);
+            Assert.Equal("the dump field is full", r.Stopped);
+            Assert.Equal(0, w.SpreaderRun(1).Placed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Spreader_IsDeterministic()
+        {
+            MineWorld a = WorldWithHaul(6), b = WorldWithHaul(6);
+            a.SpreaderRun(1000); b.SpreaderRun(1000);
+            Assert.Equal(a.Hash(), b.Hash());
+        }
+
         [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {
