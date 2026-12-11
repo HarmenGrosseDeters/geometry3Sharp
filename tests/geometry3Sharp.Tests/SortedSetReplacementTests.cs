@@ -189,9 +189,9 @@ namespace geometry3Sharp.Tests
 
         // ------------------------------------------------------------------ MeshGeodesicPath
 
-        static ulong HashPath(DMesh3 m, int[] waypoints, bool closed)
+        static ulong HashPath(DMesh3 m, int[] waypoints, bool closed, int maxIterations = 0)
         {
-            var gp = new MeshGeodesicPath(m);
+            var gp = new MeshGeodesicPath(m) { MaxIterations = maxIterations };
             var status = gp.ComputeThrough(waypoints, closed);
             ulong h = H(Seed(), (ulong)status);
             h = H(h, Bits(gp.Length)); h = H(h, Bits(gp.InitialLength));
@@ -261,6 +261,138 @@ namespace geometry3Sharp.Tests
             var bt = new DMeshAABBTree3(big, true);
             var far0 = new Vector3d(0.01, 0.01, 0); var far1 = new Vector3d(0.99, 0.99, 0);
             Assert.True(double.IsNaN(QuadRemesher.SurfaceVector(big, bt, bt.FindNearestTriangle(far0), far0, far1, 1000).x));
+        }
+
+
+        // ------------------------------------------------------------------ tie-sensitive fixtures
+        // flat grids with coordinates i / 2^k: many exactly equal distances, so the pop order among equal keys (by id) decides the tree
+        // (the parent edge of a cut, the predecessor of a path, the triangle chain of a surface vector). The sizing field is
+        // order-independent (its values are minima), so it has no tie fixture.
+
+        [Fact]
+        public void Ties_DiscCut_FlatGrid()
+        {
+            Assert.Equal(11172268705234358720UL, HashCut(BumpyGrid(9, 0), 0));
+            Assert.Equal(17803474192250387984UL, HashCut(BumpyGrid(17, 0), 0));
+        }
+
+        [Fact]
+        public void Ties_GeodesicPath_FlatGrid()
+        {
+            DMesh3 g = BumpyGrid(9, 0);
+            Assert.Equal(30776511122904383UL, HashPath(g, new[] { 0, 80 }, false));
+            Assert.Equal(11421913623889325363UL, HashPath(g, new[] { 4, 76 }, false));
+            Assert.Equal(5599735438999774665UL, HashPath(g, new[] { 9, 71, 40 }, true));
+        }
+
+        static DMesh3 FlatGrid(int n)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) m.AppendVertex(new Vector3d(i / (double)(n - 1), j / (double)(n - 1), 0));
+            for (int j = 0; j + 1 < n; ++j)
+                for (int i = 0; i + 1 < n; ++i) {
+                    int a = j * n + i, b = a + 1, c = a + n + 1, d = a + n;
+                    if (((i + j) & 1) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); } else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            return m;
+        }
+
+        [Fact]
+        public void Ties_SurfaceVector_FlatGrid()
+        {
+            DMesh3 g = FlatGrid(9);
+            var tree = new DMeshAABBTree3(g, true);
+            var p = new Vector3d(0.5, 0.5, 0);
+            int tp = tree.FindNearestTriangle(p);
+            ulong h = Seed();
+            foreach (int t in new[] { 0, 5, 20, 33, 47, 60, 90, 127 }) {
+                Vector3d q = g.GetTriCentroid(t);
+                h = H(h, HashSurfaceVector(g, tp, p, q, 100));
+            }
+            Assert.Equal(16848285968406807869UL, h);
+        }
+
+        /// <summary>
+        /// near SurfaceMaxExpanded (400): the search for these triangles finishes within the cap only if the stale duplicate entries
+        /// of finished triangles are not counted as expansions (without the done check they are, and the result is NaN)
+        /// </summary>
+        [Fact]
+        public void SurfaceVector_StaleDuplicates_DoNotCountAgainstTheExpansionCap()
+        {
+            DMesh3 g = FlatGrid(21);
+            var tree = new DMeshAABBTree3(g, true);
+            var p = new Vector3d(0.52, 0.5, 0);
+            int tp = tree.FindNearestTriangle(p);
+            ulong h = Seed();
+            foreach (int t in new[] { 61, 97, 98 }) {
+                Vector3d q = g.GetTriCentroid(t);
+                Vector2d v = QuadRemesher.SurfaceVector(g, tree, tp, p, q, 1000);
+                Assert.False(double.IsNaN(v.x), "triangle " + t);
+                h = H(H(h, Bits(v.x)), Bits(v.y));
+            }
+            Assert.Equal(10945629779370465170UL, h);
+        }
+
+        [Fact]
+        public void GeodesicPath_EpochOverflow_RestartsTheStamps()
+        {
+            DMesh3 torus = PortableTorus(2, 0.7, 24, 12);
+            int[][] queries = { new[] { 0, 150 }, new[] { 100, 3 }, new[] { 20, 270 } };
+            ulong[] expected = new ulong[queries.Length];
+            for (int q = 0; q < queries.Length; ++q) {
+                var fresh = new MeshGeodesicPath(torus);
+                fresh.ComputeThrough(queries[q], false);
+                expected[q] = PathHash(fresh);
+            }
+            var gp = new MeshGeodesicPath(torus);
+            gp.ComputeThrough(queries[0], false);                    // leaves stamps behind
+            gp.ScratchEpoch = int.MaxValue - 2;                      // the legs after it run through the wrap
+            for (int k = 0; k < 9; ++k) {
+                int q = k % queries.Length;
+                gp.ComputeThrough(queries[q], false);
+                Assert.Equal(expected[q], PathHash(gp));
+            }
+            Assert.True(gp.ScratchEpoch < 100);
+        }
+
+        // a closed box (every side n x n squares, coordinates k / n: many equal distances); the corners are the vertices of largest defect
+        static DMesh3 PortableBox(int n)
+        {
+            var m = new DMesh3();
+            var map = new Dictionary<(int, int, int), int>();
+            int V(int x, int y, int z) { int id; if (!map.TryGetValue((x, y, z), out id)) { id = m.AppendVertex(new Vector3d((double)x / n, (double)y / n, (double)z / n)); map[(x, y, z)] = id; } return id; }
+            void Quad(int a, int b, int c, int d, bool flip) { if (flip) { m.AppendTriangle(a, c, b); m.AppendTriangle(a, d, c); } else { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); } }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    Quad(V(i, j, 0), V(i, j + 1, 0), V(i + 1, j + 1, 0), V(i + 1, j, 0), false);
+                    Quad(V(i, j, n), V(i + 1, j, n), V(i + 1, j + 1, n), V(i, j + 1, n), false);
+                    Quad(V(i, 0, j), V(i + 1, 0, j), V(i + 1, 0, j + 1), V(i, 0, j + 1), false);
+                    Quad(V(i, n, j), V(i, n, j + 1), V(i + 1, n, j + 1), V(i + 1, n, j), false);
+                    Quad(V(0, i, j), V(0, i, j + 1), V(0, i + 1, j + 1), V(0, i + 1, j), false);
+                    Quad(V(n, i, j), V(n, i + 1, j), V(n, i + 1, j + 1), V(n, i, j + 1), false);
+                }
+            return m;
+        }
+
+        [Fact]
+        public void Ties_Box_DiscCut()
+        {
+            ulong h = Seed();
+            h = H(h, HashCut(PortableBox(3), 0));
+            h = H(h, HashCut(PortableBox(4), 0));
+            h = H(h, HashCut(PortableBox(5), 1));
+            Assert.Equal(8058381005281370190UL, h);
+        }
+
+        [Fact]
+        public void Ties_Box_GeodesicPath()
+        {
+            DMesh3 b = PortableBox(4);
+            ulong h = Seed();
+            int nv = b.MaxVertexID;
+            for (int u = 0; u < nv; u += 7)
+                for (int v = u + 5; v < nv; v += 11) { h = H(h, HashPath(b, new[] { u, v }, false)); h = H(h, HashPath(b, new[] { u, v }, false, 1)); }
+            Assert.Equal(13324461979289117976UL, h);
         }
 
         // ------------------------------------------------------------------ Remesher dirty / revert sets

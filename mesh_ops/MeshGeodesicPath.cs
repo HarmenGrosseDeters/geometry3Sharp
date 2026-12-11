@@ -367,7 +367,10 @@ namespace gs
             return true;
         }
 
+        // (three arrays of the vertex count stay allocated with the instance)
         double[] scratchDist; int[] scratchPred, scratchStamp; int scratchEpoch;
+        /// <summary> (tests) the stamp of the last Dijkstra leg; setting it near int.MaxValue reaches the wrap </summary>
+        internal int ScratchEpoch { get { return scratchEpoch; } set { scratchEpoch = value; } }
 
 
         // ---------------------------------------------------------------- FlipOut
