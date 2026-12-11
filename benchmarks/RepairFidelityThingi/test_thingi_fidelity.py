@@ -60,6 +60,53 @@ class Summary(unittest.TestCase):
         self.assertRegex(s, r"\| volume change vs the reference solid[^\n]*\| 2 \(66\.7 %\) \| 1 \(33\.3 %\) \| 1 \(33\.3 %\) \|")
         self.assertIn("| 2 | 100 | 120 | ExactResolve | 2.000e-01 |", s)
 
+class External(unittest.TestCase):
+    def test_external_section_pairs_with_ours(self):
+        base = {"fm_ok": True, "hd_ok": True, "open_edges_in": 0, "path": "Repair", "tris_in": 10, "tris_out": 10,
+                "wn_matrix": [0, 0, 0, 0, 0, 100, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0], "vol_iou": 1.0, "hd_res_in": 1e-7}
+        worse = dict(base, wn_matrix=[0, 0, 0, 0, 0, 100, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0], vol_iou=0.5)   # the external result lost the one-layer space
+        rows = [dict(base, case="1-on", id="1", verdict="clean"), dict(worse, case="1-on-meshfix", id="1", verdict="clean", tool="meshfix"),
+                {"case": "2-on-meshfix", "id": "2", "verdict": "tool failed", "tool": "meshfix"}]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                for r in rows: f.write(json.dumps(r) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("## meshfix on the same models (2 cases)", s)
+        self.assertIn("tool failed 1", s)
+        self.assertIn("winding number 1 - IoU: ours closer 1, meshfix closer 0, equal 0", s)
+        self.assertIn("volume IoU (higher is closer): ours closer 1", s)
+
+class Nesting(unittest.TestCase):
+    def test_classes(self):
+        c = t.nest_class
+        self.assertEqual(c({"verdict": "failed", "reason": "nesting ambiguous: inner shells taken as cavities"}), "refused")
+        base = {"verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 2, "inside_out_parts_out": 1}
+        self.assertEqual(c(base), "inward_cavity")
+        self.assertEqual(c(dict(base, closed_pos_parts_in=1)), "mixed_cavity")
+        self.assertIsNone(c(dict(base, inside_out_parts_out=0)))
+        self.assertEqual(c(dict(base, inside_out_parts_out=0, flipped_by_nesting=1)), "outward_union")
+        self.assertIsNone(c({"verdict": "failed", "reason": "scale disparity"}))
+        self.assertIsNone(c({"verdict": "clean"}))     # (rows of an older run have no part counts)
+
+    def test_summary_counts_them(self):
+        rows = [{"case": "1-on", "id": "1", "verdict": "failed", "reason": "nesting ambiguous: x", "tris_in": 5},
+                {"case": "2-on", "id": "2", "verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 3, "inside_out_parts_out": 2, "tris_in": 5, "fm_ok": True},
+                {"case": "3-on", "id": "3", "verdict": "clean", "closed_pos_parts_in": 0, "closed_neg_parts_in": 2, "inside_out_parts_out": 1, "tris_in": 5, "fm_ok": True}]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                for r in rows: f.write(json.dumps(r) + "\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                t.summary([p])
+        s = out.getvalue()
+        self.assertIn("silently read as a cavity (#2609) | 2 | 2, 3 |", s)
+        self.assertIn("refused (\"nesting ambiguous\") | 1 | 1 |", s)
+
 class Winding(unittest.TestCase):
     def test_derived_shares(self):
         m = [0] * 16

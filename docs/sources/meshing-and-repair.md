@@ -47,6 +47,8 @@ The [branching-tube study](../research/BRANCHING_TUBE_GENUS_STUDY.md) takes the 
 
 Implemented from the papers, no code read or taken over. CGAL's `triangulate_hole` (GPL) and MeshFix (GPL) were not opened.
 
+MeshFix (Attene, GPL) is used as a black box only, for the comparison of `benchmarks/RepairFidelityThingi` (owner OK 2026-12-11, workflow input `meshfix` of `.github/workflows/repair-fidelity-thingi.yml`): the pinned commit `ac8c0c990555f26cdad31bf712286b85b20af384` is built on a GitHub-hosted runner and run on the same Thingi10K models; its binary and output meshes are not distributed or committed, no source of it is read, copied or ported (the claim above stands: the code was not opened), and only its public README is read for the usage and the default (the largest component is kept, the others are dropped as noise).
+
 | Part | Source |
 |---|---|
 | Triangulation of a boundary loop by dynamic programming over the sub-polygons V[i..j], O(n^3) | G. Barequet, M. Sharir, *Filling Gaps in the Boundary of a Polyhedron*, Computer Aided Geometric Design 12(2), 1995 |
