@@ -30,7 +30,7 @@ def cls(r):
 
 def mitered_class(r):
     v = r["verdict"]
-    return "ok" if v in OK else ("timeout" if v == "timeout" else "wrong" if v in base.WRONG else "refused" if v in base.REFUSED else v)
+    return "ok" if v in OK else ("timeout" if v == "timeout" else "wrong" if v in base.WRONG else "refused" if v in base.REFUSED else "broken")
 
 def summary(paths, mitered=()):
     rs, seen = [], set()
@@ -53,7 +53,7 @@ def summary(paths, mitered=()):
         den = max(1, len(x) - c["empty"])
         ms = [r["ms"] for r in x if "ms" in r]
         tr = [r["res_tris"] for r in x if "res_tris" in r]
-        bd = [r["band_deviation_over_d"] for r in x if "band_deviation_over_d" in r]
+        bd = [r["band_deviation_over_d"] for r in x if r.get("band_deviation_over_d") is not None]      # (null: not finite)
         p = lambda n: f"{100 * n / den:.1f}"
         print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {c['defect']} | {c['refused-input']} | {c['refused']} | {brk} | "
               f"{p(c['ok'])} | {p(c['defect'])} | {p(c['refused-input'])} | {p(c['refused'])} | {p(brk)} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} | {pct(tr, .5):.0f} | {pct(bd, .5):.3f} |")
@@ -73,7 +73,7 @@ def summary(paths, mitered=()):
         print("|---|---|---|")
         for (s, v), n in sorted(Counter((r.get("status", "-"), (r.get("rep_verdict", "-") + (" / " + r["rep_status"] if r.get("rep_status") and r.get("rep_verdict") != "ok" else ""))) for r in refin).items(), key=lambda t: -t[1]):
             print(f"| {s} | {v} | {n} |")
-    hd = [(r, r["hd_over_d"]) for r in rs if "hd_over_d" in r]
+    hd = [(r, r["hd_over_d"]) for r in rs if r.get("hd_over_d") is not None]
     refst = Counter(r["ref_status"] for r in rs if "ref_status" in r)
     if refst:
         print("\n### Against MeshMiteredOffset (computed in the same process, 60 s budget, miter limit 4)\n")

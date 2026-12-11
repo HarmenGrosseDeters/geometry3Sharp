@@ -13,7 +13,7 @@
 //   error         an exception
 //   load-failed   the file did not load
 // For a refused-input case a second column is run: the input repaired by MeshRobustRepair, then MeshOffset again (fields rep_*).
-// For an Outward or Inward Success the MeshMiteredOffset result of the same case is computed afterwards (a budget in seconds, fields ref_*) and the
+// For an ok case the MeshMiteredOffset result of the same case is computed afterwards (a budget in seconds, fields ref_*) and the
 // symmetric Hausdorff distance between both results is reported as a fraction of the offset distance (hd_over_d, certified upper bound). The two
 // differ by design at convex corners (the offset surface is round, the mitered one has miter points), so this is a comparison, not an error.
 using System;
@@ -199,6 +199,9 @@ static class Program
     static void Emit(Dictionary<string, object> row, string verdict)
     {
         row["verdict"] = verdict;
+        // System.Text.Json throws on NaN and infinity (eg BandDeviation of an uncertified result): such a value is written as null
+        foreach (var k in new List<string>(row.Keys))
+            if (row[k] is double x && !double.IsFinite(x)) row[k] = null;
         Console.WriteLine(JsonSerializer.Serialize(row));
         Console.Out.Flush();
     }

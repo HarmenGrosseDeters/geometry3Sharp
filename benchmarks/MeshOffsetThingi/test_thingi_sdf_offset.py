@@ -32,9 +32,10 @@ class Summary(unittest.TestCase):
             row(4, "refused-input", status="InsideOut", rep_verdict="refused", rep_status="Failed"),
             row(5, "refused", status="NotResolved"),
             row(6, "timeout"), row(7, "empty", status="Empty"),
+            row(8, "defect", status="Success", defects="band-uncertified", band_deviation_over_d=None, hd_over_d=None),   # (non-finite values are null)
         ])
-        self.assertIn("(7 cases, 7 models)", s)
-        self.assertIn("| Outward | 0.02 | 7 | 1 | 1 | 1 | 2 | 1 | 1 | 16.7 | 16.7 | 33.3 | 16.7 | 16.7 |", s)     # rates over the 6 cases that are not empty
+        self.assertIn("(8 cases, 8 models)", s)
+        self.assertIn("| Outward | 0.02 | 8 | 1 | 1 | 2 | 2 | 1 | 1 | 14.3 | 28.6 | 28.6 | 14.3 | 14.3 |", s)     # rates over the 6 cases that are not empty
         self.assertIn("defect / intersecting,band-uncertified", s)
         self.assertIn("| InsideOut | refused / Failed | 1 |", s)
         self.assertIn("| InvalidInput | ok | 1 |", s)
