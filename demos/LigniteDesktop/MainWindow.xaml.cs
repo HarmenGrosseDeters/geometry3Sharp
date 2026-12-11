@@ -41,6 +41,15 @@ namespace LigniteDesktop
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
             UpdateMethodInfo();
+            Loaded += MainWindow_Loaded;
+        }
+
+        async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+        {
+            int? bestKm = DgmTileStore.FindLargestCachedKm();
+            if (!bestKm.HasValue) return;
+            RegionCombo.SelectedIndex = bestKm.Value == 20 ? 2 : bestKm.Value == 10 ? 1 : 0;
+            await LoadRegionAsync(bestKm.Value);
         }
 
         // ------------------------------------------------------------------ helpers
@@ -116,10 +125,15 @@ namespace LigniteDesktop
 
         async void LoadNrw_Click(object sender, RoutedEventArgs e)
         {
+            int km = int.Parse(((ComboBoxItem)RegionCombo.SelectedItem).Tag.ToString());
+            await LoadRegionAsync(km);
+        }
+
+        async Task LoadRegionAsync(int km)
+        {
             if (_loading || _running) return;
             _loading = true;
             LoadNrwBtn.IsEnabled = false;
-            int km = int.Parse(((ComboBoxItem)RegionCombo.SelectedItem).Tag.ToString());
             try {
                 _store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
                 Viewport.SetTileStore(_store);

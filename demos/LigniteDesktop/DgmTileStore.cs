@@ -295,6 +295,16 @@ namespace LigniteDesktop
             return new List<int>(touched);
         }
 
+        public static int? FindLargestCachedKm()
+        {
+            string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_dgm1");
+            foreach (int km in new[] { 20, 10, 6 }) {
+                if (File.Exists(Path.Combine(cacheDir, $"hambach_{km}km_packed_v2.g3dgm")))
+                    return km;
+            }
+            return null;
+        }
+
         public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null)
         {
             int e0 = 324 - tilesKm / 2, n0 = 5642 - tilesKm / 2;
