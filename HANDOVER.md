@@ -519,3 +519,6 @@ B2 stopped at the 10 % memory rule (Harmen cap 10 %, decided 13:58Z): #2611 (sto
 
 ## 2026-12-11 16:20 UTC (Claude thread)
 Harmen approved the new manual workflow boolean-trace.yml (#2614) at 16:09Z via decision card "Yes, merge it" in the profiling thread (verified by reading the thread). Merge the post-review head on green. #2613 (digger/mine design + NavMesh refactor, review PASS, draft) merges after its doc fixes and ready-for-review.
+
+## 2026-12-11 18:00 UTC (Claude thread)
+Harmen approved the new manual workflow mesh-offset-thingi.yml (#2617) on the decision card "Approve the new manual workflow mesh-offset-thingi.yml (PR 2617)?", option 0 at 17:25Z (verified in thread cmsg_018bNbzV8ftRhPLKQR46S4rwEY7eXC4NZY9i4P7oYD8taF). I read the workflow: dispatch only, contents read, inputs validated via env, hosted runners. Merge on green of head 07803ef2.
