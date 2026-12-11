@@ -47,7 +47,9 @@ namespace G3Demos.Demos
     /// </summary>
     public sealed class MineWorld
     {
-        public const double UnitMetres = 10, Swell = 1.25, M3PerUnit3 = UnitMetres * UnitMetres * UnitMetres;
+        public const double UnitMetres = 10, Swell = 1.25, M3PerUnit3 = UnitMetres * UnitMetres * UnitMetres;      // the defaults: 1 unit = 10 m
+        public double Metres = UnitMetres;                                  // metres per unit of this mine (a scenario may use another scale)
+        public double M3Per => Metres * Metres * Metres;
         public readonly List<MineLayer> Layers = new List<MineLayer>();
         public DMesh3 Spoil;
         public double SizeX, SizeY, TopZ;
@@ -59,8 +61,9 @@ namespace G3Demos.Demos
         public int Cuts, Dumps, Failed;
         public ulong Chain = 14695981039346656037UL;
 
-        public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4)
+        public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4, double unitMetres = UnitMetres)
         {
+            Metres = unitMetres;
             SizeX = sx; SizeY = sy; TopZ = seamHeight + coverHeight;
             Layers.Add(new MineLayer {
                 Name = "overburden", World = new ChunkedWorld(sx, sy, coverHeight, chunk), Z0 = seamHeight, Density = 1.8,
@@ -205,11 +208,11 @@ namespace G3Demos.Demos
         }
 
         /// <summary> A pit from a bench plan (see <see cref="BenchPlan"/>) in a 32 by 32 unit field: every bench cutter is applied to all layers; the balance starts from this state </summary>
-        public static MineWorld CreatePlannedPit(BenchPlan plan, out string error)
+        public static MineWorld CreatePlannedPit(BenchPlan plan, out string error, double unitMetres = UnitMetres)
         {
             error = "";
             if (!plan.Build()) { error = plan.Error; return null; }
-            var w = new MineWorld(32, 32, 2, 8, 4);
+            var w = new MineWorld(32, 32, 2, 8, 4, unitMetres);
             for (int k = 0; k < plan.Benches; ++k) {
                 DMesh3 c = plan.Cutter(k);
                 AxisAlignedBox3d bb = c.GetBounds();
@@ -237,7 +240,7 @@ namespace G3Demos.Demos
             }
             double loose = Shapes.Volume(next) - (Spoil == null ? 0 : Shapes.Volume(Spoil));
             double bank = loose / Swell;
-            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3PerUnit3:N0} m3 bank, haul has {Pending * M3PerUnit3:N0} m3", loose);
+            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3Per:N0} m3 bank, haul has {Pending * M3Per:N0} m3", loose);
             Spoil = next;
             Pending -= bank; DumpedBank += bank; ++Dumps;
             return (true, "ok", loose);
@@ -588,6 +591,30 @@ namespace G3Demos.Demos
             double L = (a1 - a2) / 2, C = (a1 + a2) / 2;
             return A * h + L * b * h * h / 2 + C * b * b * h * h * h / 3;
         }
+    }
+
+    /// <summary>
+    /// A Hambach-inspired scenario, simplified and alienated: a kidney-shaped outline with five large benches over a seam, 1 unit = 20 m (a 640 m window).
+    /// The figures come from a W-E and a N-S height profile of the Geobasis NRW terrain model (DGM 1 m, licence dl-de/zero-2-0; read off once, no data in the repo):
+    /// the rim at about 120 m above sea level, the floor of the profile at -188 m (the public maximum is about -299 m), steep runs of 12 to 30 m height
+    /// over about 40 m (a mean slope of 24 degrees including the berms), berms of 10 to 30 m; plus the public figures overburden : coal about 6.2 : 1 and a
+    /// seam up to 100 m. The window keeps the 8 + 2 units height of the demo mine, so the benches are 30 m high with walls of 0.75 : 1 (steeper than the profile's
+    /// mean, which also counts the berms and the haul roads) and berms of 10 m, and the stripping ratio of the window is what the geometry gives, not 6.2.
+    /// </summary>
+    public static class HambachScenario
+    {
+        public const double UnitMetres = 20;
+        public const string Source = "Geobasis NRW DGM 1 m (dl-de/zero-2-0), read off as coarse figures only; public figures: overburden : coal about 6.2 : 1, seam up to 100 m, depth about 300 m";
+
+        public static BenchPlan Plan() => new BenchPlan {
+            Benches = 5, FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 0.5,
+            Outline = new List<Vector2d> {
+                new Vector2d(6, 6), new Vector2d(16, 4), new Vector2d(26, 6), new Vector2d(29, 14), new Vector2d(26, 24),
+                new Vector2d(16, 22), new Vector2d(6, 25), new Vector2d(4, 15)
+            },
+        };
+
+        public static MineWorld Create(out string error) => MineWorld.CreatePlannedPit(Plan(), out error, UnitMetres);
     }
 
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
