@@ -22,7 +22,7 @@
         <button id="ch-check" @onclick="CheckConnection" disabled="@(ch == null)">Check connection</button>
         <h3>Replay, share and export</h3>
         <p class="muted">A share code "seed-digs" is a whole dig sequence: the same code digs the same world on every device. Export joins the chunks into one solid by exact unions, checks it (closed, manifold, finite) and downloads it as a binary STL.</p>
-        <label>Share code <input id="share-code" type="text" maxlength="12" @bind="shareCode" @bind:event="onchange" /></label>
+        <label>Share code <input id="share-code" type="text" maxlength="13" @bind="shareCode" @bind:event="onchange" /></label>
         <button id="share-replay" @onclick="ReplayCode">Replay the code</button>
         <button id="share-export" @onclick="ExportStl">Export STL</button>
         <h3>Stability</h3>

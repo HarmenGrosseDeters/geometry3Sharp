@@ -19,6 +19,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("7-6", DigReplay.Format(7, 6));
             Assert.True(DigReplay.TryParse(" 7-6 ", out uint s, out int d)); Assert.Equal(7u, s); Assert.Equal(6, d);
             Assert.True(DigReplay.TryParse("0-0", out _, out _));
+            Assert.True(DigReplay.TryParse("4294967295-" + DigReplay.MaxDigs, out _, out _));      // the longest code has 13 characters (the page field takes 13)
+            Assert.Equal(13, DigReplay.Format(uint.MaxValue, DigReplay.MaxDigs).Length);
             Assert.True(DigReplay.TryParse("5-" + DigReplay.MaxDigs, out _, out _));
             foreach (string bad in new[] { null, "", "7", "7-", "-6", "7-6-1", "a-b", "7--6", "7-" + (DigReplay.MaxDigs + 1), "-7-6", "7-+6" })
                 Assert.False(DigReplay.TryParse(bad, out _, out _), bad ?? "null");
