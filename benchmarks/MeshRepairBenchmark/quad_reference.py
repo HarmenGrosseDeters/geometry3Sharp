@@ -28,8 +28,9 @@ def bench(mesh, env_extra, timeout):
 
 def tool_cmd(tool, src, dst, faces, edge):
     if tool == "instant":
-        # -d: deterministic, -f: target face count, -o: batch mode (no GUI)
-        return [os.environ["INSTANT_MESHES"], src, "-o", dst, "-f", str(faces), "-d"]
+        # -d: deterministic, -f: target face count, -o: batch mode (no GUI). The pinned build writes about 4.05 times the quads it is asked for
+        # (200 -> 808, 800 -> 3314, 3200 -> 13028 on a sphere, measured), so it gets a quarter of the target; the report shows faces / target
+        return [os.environ["INSTANT_MESHES"], src, "-o", dst, "-f", str(max(2, int(round(faces / 4.0)))), "-d"]
     if tool == "quadriflow":
         return [os.environ["QUADRIFLOW"], "-i", src, "-o", dst, "-f", str(faces)]
     raise ValueError("unknown tool " + tool)
@@ -124,14 +125,15 @@ def table(rows, key):
     groups = {}
     for r in rows:
         groups.setdefault(key(r), []).append(r)
-    out = ["| group | models | success | quad share (median) | irregular/vertex | corner p95 | aspect p95 | time s (median) |", "|---|---|---|---|---|---|---|---|"]
+    out = ["| group | models | success | faces / target (median) | quad share (median) | irregular/vertex | corner p95 | aspect p95 | time s (median) |", "|---|---|---|---|---|---|---|---|---|"]
     for g in sorted(groups):
         rs = groups[g]
         ok = [r for r in rs if r.get("q_status") == "Success"]
         qs = [r["quads"] / r["faces"] for r in ok if r.get("faces")]
+        ft = [r["faces"] / r["target_faces"] for r in ok if r.get("faces") and r.get("target_faces")]
         ir = [r["irregular"] / r["verts"] for r in ok if r.get("verts")]
-        out.append("| %s | %d | %d (%.1f %%) | %s | %s | %s | %s | %s |" % (
-            g, len(rs), len(ok), 100.0 * len(ok) / len(rs), med(qs), med(ir), med([r.get("corner_p95") for r in ok]),
+        out.append("| %s | %d | %d (%.1f %%) | %s | %s | %s | %s | %s | %s |" % (
+            g, len(rs), len(ok), 100.0 * len(ok) / len(rs), med(ft), med(qs), med(ir), med([r.get("corner_p95") for r in ok]),
             med([r.get("aspect_p95") for r in ok]), med([r.get("t_total_ms", 0) / 1000.0 for r in rs])))
     return "\n".join(out)
 
