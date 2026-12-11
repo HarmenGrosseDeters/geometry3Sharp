@@ -19,6 +19,7 @@
 # accepted input), crash (abnormal termination), timeout.
 # Tool locations: environment variables CGAL_BOOL, CHERCHI_BOOL, MANIFOLD_PYTHON, GEOGRAM_BOOL (see README.md). Method ours runs
 # ExactMeshBoolean with AllowOpenMeshes (as the benchmark always has), ours_closed with the library default (open inputs refused).
+# ours_nary (union chains, the n-ary family, only): the same chain as ONE n-ary ExactMeshBoolean union (one arrangement, obb --nary).
 # The imprint methods (README.md, "Imprint: ExactMeshImprint against MeshMeshCut"): exact_imprint and float_cut run the operations
 # a_by_b and b_by_a (the curves of B cut into A, and of A into B), exact_union and float_union the operation union; the tool reports
 # the checks of the result itself (BooleanComparison imprint), so eval is not run for them. A thrown exception is the status
@@ -132,20 +133,22 @@ def run_one(method, op, d, timeout):
 KINDS = {"boolean-union": "union", "boolean-intersection": "intersection", "boolean-difference": "difference"}
 
 def run_sequence(method, request, d, timeout):
-    """Runs all operations; writes <method>_final.(off|obj) to d. ours and manifold run the request in memory
+    """Runs all operations; writes <method>_final.(off|obj) to d. ours, ours_nary and manifold run the request in memory
     (Open Boolean Benchmark runners), CGAL and Geogram the list format of cgal_bool seq in memory, Cherchi et al. one process per
     boolean."""
     ops = request["runs"][0]["operations"]
     final = os.path.join(d, f"{method}_final")
     t0 = time.perf_counter()
-    if method in ("ours", "manifold"):
+    if method in ("ours", "ours_nary", "manifold"):
         req = json.loads(json.dumps(request))
         outdir = os.path.join(d, method + "_out")
         os.makedirs(outdir)
         req["runs"][0]["out_dir"] = outdir
         rq, rs = os.path.join(d, method + "_request.json"), os.path.join(d, method + "_result.json")
         json.dump(req, open(rq, "w"))
-        cmd = (tool + ["obb"] if method == "ours" else manifold + ["obb"]) + ["--request", rq, "--result", rs, "--write-last-only"]
+        cmd = (tool + ["obb"] if method.startswith("ours") else manifold + ["obb"]) + ["--request", rq, "--result", rs, "--write-last-only"]
+        if method == "ours_nary":
+            cmd.append("--nary")   # the union chain as one n-ary ExactMeshBoolean union (one arrangement)
         p, wall = execute(cmd, timeout)
         res = {"done": 0}
         if p is None:
@@ -159,6 +162,7 @@ def run_sequence(method, request, d, timeout):
             run = json.load(open(rs))["runs"][0]
             res["done"] = sum(1 for o in run["ops"] if "operation_ms" in o and o["status"] == "success")
             res["ms"] = round(sum(o.get("operation_ms", 0) for o in run["ops"]))
+            res["passes"] = sum(1 for o in run["ops"] if o.get("operation_ms", 0) > 0)   # the arrangements run: one per boolean, one for ours_nary
             res["ok"] = run["status"] == "success"
             res["error"] = next((o.get("error") or o["status"] for o in run["ops"] if o["status"] != "success"), None)
             # protocol status: invalid_input = the input is refused, crash = exception or abnormal end
@@ -270,9 +274,12 @@ def process(case, methods, timeout):
                     o["path"] = os.path.join(case["sequence"], o["path"])
             # (ours_closed has no sequence form: the Open Boolean Benchmark protocol runs ours with open inputs allowed, and the sequences are
             # closed, so ours stands for both; run 48702608172 lost all 7 chain and n-ary cases on a ValueError for it)
-            methods = [m for m in methods if m != "ours_closed"]
+            # (ours_nary is a method of the union chains only: the n-ary family, not the chain family with its differences)
+            union_chain = all(o["op"] in ("load-mesh", "boolean-union") for o in request["runs"][0]["operations"])
+            methods = [m for m in methods if m != "ours_closed" and (m != "ours_nary" or union_chain)]
             runs = {m: {"final": run_sequence(m, request, d, timeout)} for m in methods}
             return evaluate(d, methods, case, info, runs, ["final"])
+        methods = [m for m in methods if m != "ours_nary"]   # (a method of the union chains only)
         info = place(case, d)
         info["features"] = pair_features(d)
         runs = {m: {op: run_one(m, op, d, timeout) for op in ops_of(m)} for m in methods}
