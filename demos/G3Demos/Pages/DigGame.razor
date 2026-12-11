@@ -13,7 +13,15 @@
                 <option value="@Brush.SphereLarge">sphere, radius 1</option>
                 <option value="@Brush.Pipe">pipe segment (12-gon, along the view axis)</option>
             </select></label>
+        <label>Seed of the ore and water <input id="dig-seed" type="number" min="0" max="999999" @bind="seed" /></label>
+        <label><input id="dig-xray" type="checkbox" @bind="xray" @bind:after="XrayChanged" /> Show ore (gold) and water (blue) through the rock</label>
         <button id="dig-reset" @onclick="Reset">New world</button>
+        <h3>Stability</h3>
+        <p class="muted">The thickness check measures the rock above every ceiling face. Roofs thinner than the limit are flagged red; a collapse cuts the block above the flagged footprint as one exact Boolean.</p>
+        <label>Roof limit (m) <input id="stab-limit" type="number" step="0.25" min="0.25" max="6" @bind="stabLimit" /></label>
+        <label><input id="stab-auto" type="checkbox" @bind="stabAuto" /> collapse flagged roofs after every dig</label>
+        <button id="stab-check" @onclick="CheckRoofs">Check roofs</button>
+        <button id="stab-collapse" @onclick="CollapseRoofs" disabled="@(roofs.Count == 0)">Collapse flagged</button>
         <h3>Boring machine</h3>
         <p class="muted">A 12-gon cutter (radius 0.75) sweeps along a spline from the west face; each advance digs one ring (1 m) and builds its lining (0.125 thick, the profile offset inward). Rings alternate in colour.</p>
         <button id="tbm-advance" @onclick="() => Advance(1)" disabled="@(!bore.Valid || bore.Advanced >= bore.Rings)">Advance one ring</button>
@@ -35,6 +43,24 @@
                 <tr><td>triangles (all / drawn)</td><td>@world.World.TriangleCount / @drawn</td></tr>
                 <tr class="@(lastSound ? "good" : "bad")"><td>touched chunks closed, manifold</td><td>@lastSound</td></tr>
                 <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
+            </table>
+        </section>
+        <section id="geo-status" data-ore="@world.Geo.OreMined.ToString("G12")" data-water="@world.Geo.WaterReleased.ToString("G12")" data-breaches="@world.Geo.Breaches">
+            <h3>Geology (seed @seed)</h3>
+            <table>
+                <tr><td>bodies</td><td>@world.Geo.Items.Count(i => i.Kind == Mineral.Ore) veins, @world.Geo.Items.Count(i => i.Kind == Mineral.Water) pockets</td></tr>
+                <tr><td>ore mined</td><td>@world.Geo.OreMined.ToString("F6") of @world.Geo.OreInitial.ToString("F3") m^3</td></tr>
+                <tr><td>rock mined</td><td>@world.RockMined.ToString("F6") m^3</td></tr>
+                <tr class="@(world.Geo.Breaches == 0 ? "" : "bad")"><td>water released</td><td>@world.Geo.WaterReleased.ToString("F6") m^3 (@world.Geo.Breaches pockets breached)</td></tr>
+                <tr><td>ledger (rock + ore + water - removed)</td><td>@((world.RockMined + world.Geo.OreMined + world.Geo.WaterReleased - removedTotal).ToString("E1")) m^3</td></tr>
+            </table>
+        </section>
+        <section id="stab-status" data-flagged="@roofs.Count" data-collapses="@collapses" data-fell="@fell.ToString("G12")">
+            <h3>Stability</h3>
+            <table>
+                <tr class="@(roofs.Count == 0 ? "" : "bad")"><td>flagged roofs</td><td>@roofs.Count (thinnest @(roofs.Count == 0 ? "-" : roofs.Min(r => r.MinThickness).ToString("F3")) m)</td></tr>
+                <tr><td>collapses / rock fallen</td><td>@collapses / @fell.ToString("F6") m^3</td></tr>
+                <tr><td>last check</td><td>@stabLast</td></tr>
             </table>
         </section>
         <section id="tbm-status" data-rings="@bore.Advanced" data-failed="@bore.Failed">
@@ -62,9 +88,20 @@
     TunnelBore bore;
     string lastRing = "-";
 
+    double stabLimit = 1.0;
+    bool stabAuto;
+    List<Overhang> roofs = new List<Overhang>();
+    int collapses;
+    double fell;
+    string stabLast = "-";
+    uint seed = 7;
+    bool xray;
+    double removedTotal;
+
     static GameWorld Create() => new GameWorld(16, 16, 8, 4);
     static TunnelBore CreateBore(GameWorld w) => new TunnelBore(w, TunnelBoreScript.DefaultPath, TunnelProfile.Regular(12, 0.75), 0.125);
-    protected override void OnInitialized() { bore = CreateBore(world); }
+    void NewGeology() { world.Geo = Geology.Generate(seed, world.SizeX, world.SizeY, world.SizeZ, 6, 4, bore.Frames.P); removedTotal = 0; }
+    protected override void OnInitialized() { bore = CreateBore(world); NewGeology(); }
 
     string Median() => times.Count == 0 ? "-" : times.OrderBy(t => t).ElementAt(times.Count / 2).ToString();
 
@@ -75,6 +112,7 @@
         mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
         await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.SizeZ });
         await SendAll();
+        await SendBodies();
         await BrushChanged();
         ready = true;
         StateHasChanged();
@@ -85,6 +123,43 @@
         drawn = 0;
         for (int i = 0; i < world.World.Chunks.Length; ++i) await Send(i);
     }
+
+    async Task CheckRoofs()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        roofs = Stability.Find(world.World, stabLimit);
+        stabLast = $"{roofs.Count} roofs below {stabLimit} m, {sw.ElapsedMilliseconds} ms";
+        await mod.InvokeVoidAsync("setBody", 1000, 2, roofs.Count == 0 ? null : Stability.RenderFlags(roofs));
+    }
+
+    async Task CollapseRoofs()
+    {
+        if (roofs.Count == 0) return;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int n = 0;
+        foreach (CollapseOutcome c in Stability.CollapseAll(world, stabLimit)) {
+            ++n;
+            if (!c.Ok) { stabLast = "collapse failed: " + c.Status; lastSound = false; break; }
+            ++collapses; fell += c.Volume; removedTotal += c.Volume;
+            foreach (int idx in c.Touched) await Send(idx);
+            foreach (int id in c.GeoChanged) await SendBody(world.Geo.Items[id]);
+        }
+        stabLast = $"{n} collapses, {sw.ElapsedMilliseconds} ms";
+        drawn = world.VisibleTriangleCount();
+        await CheckRoofs();
+        StateHasChanged();
+    }
+
+    async Task SendBodies()
+    {
+        await mod.InvokeVoidAsync("clearBodies");
+        foreach (Inclusion inc in world.Geo.Items) await SendBody(inc);
+        await mod.InvokeVoidAsync("setXray", xray);
+    }
+
+    async Task SendBody(Inclusion inc) => await mod.InvokeVoidAsync("setBody", inc.Id, inc.Kind == Mineral.Ore ? 0 : 1, inc.Empty ? null : world.Geo.Render(inc.Id));
+
+    async Task XrayChanged() => await mod.InvokeVoidAsync("setXray", xray);
 
     async Task Send(int idx)
     {
@@ -97,9 +172,12 @@
 
     async Task Reset()
     {
-        world = Create(); bore = CreateBore(world); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
+        roofs = new List<Overhang>(); collapses = 0; fell = 0; stabLast = "-";
+        await mod.InvokeVoidAsync("setBody", 1000, 2, null);
+        world = Create(); bore = CreateBore(world); NewGeology(); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
         await mod.InvokeVoidAsync("clearRings");
         await SendAll();
+        await SendBodies();
     }
 
     async Task Advance(int n)
@@ -110,11 +188,14 @@
             times.Add(o.Ms);
             lastSound = o.Ok && o.ChunksSound;
             lastTouched = o.Touched;
+            removedTotal += o.Removed;
             if (!o.Ok) break;
+            foreach (int id in o.GeoChanged) await SendBody(world.Geo.Items[id]);
             for (int c = 0; c < world.World.Chunks.Length; ++c) await Send(c);
             await mod.InvokeVoidAsync("setRing", o.Ring, bore.RenderLining(o.Ring));
         }
         drawn = world.VisibleTriangleCount();
+        if (stabAuto) { await CheckRoofs(); await CollapseRoofs(); }
         StateHasChanged();
     }
 
@@ -123,9 +204,12 @@
     {
         DigOutcome o = world.Dig(brush, new Vector3d(x, y, z), new Vector3d(dx, dy, dz));
         times.Add(o.Ms);
+        removedTotal += o.Removed;
+        foreach (int id in o.GeoChanged) await SendBody(world.Geo.Items[id]);
         lastTouched = o.Touched.Count; lastSound = o.Ok && o.ChunksSound;
         foreach (int idx in o.Touched) await Send(idx);
         drawn = world.VisibleTriangleCount();
+        if (stabAuto) { await CheckRoofs(); await CollapseRoofs(); }
         StateHasChanged();
     }
 

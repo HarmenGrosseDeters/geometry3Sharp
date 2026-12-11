@@ -104,10 +104,8 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 | Area | Idea |
 |---|---|
 | Lignite | Section view with labelled strata and exact areas (section 4c, done); mass balance with a conveyor-fed spoil dump built by exact union (section 4c, done); bench planning (a 2D outline, benches as offset rings with a constant slope; section 4c, done); a Hambach-inspired scenario from coarse figures and the NRW terrain model (dl-de/zero-2-0, no data file committed; section 4c, done) next to a procedural random-mine generator (section 4c, done); recultivation (a lake whose level follows from the exact volume, a time-lapse of the mine's life; lake and time-lapse of the filling are in section 4c, done). |
-| Tunnel | A boring machine sweeping a cutter profile along a spline, with the lining as an offset shell and a ring every metre (section 4e, done); procedural ore veins and water pockets with the exact volume mined; stability (a thickness check flags thin overhangs, which collapse as a Boolean chunk); a walkable floor mesh with a minecart; a challenge mode (connect two points with minimal excavated volume, scored exactly). |
+| Both | Export of the current state as a watertight STL (repair plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
 | Both | Export of the current state as a watertight STL (the mine side is in section 4c, done: exact joins plus a final soundness check); replay and share a dig sequence as a short seed (everything is deterministic). |
-
-## 4e. Boring machine (roadmap item 1)
 
 `Demos/TunnelBoring.cs` (`TunnelBore`, `TunnelProfile`, `TunnelFrames`, `TunnelSpline`, scripted run `TunnelBoreScript`, Probe case `tbm`) and a panel in the Tunnel digger tab. A convex cutter profile (a 12-gon of radius 0.75 from the exact rational circle) is swept along a Catmull-Rom spline; the spline is resampled by arc length and cut into rings of 1 unit (1 unit = 1 m), two segments each.
 
@@ -115,6 +113,24 @@ Ideas that use what the library does best (exact Booleans, repair, offsets, reme
 - **Advance:** one ring is one closed swept solid (a fan cap at each end) and one exact Boolean per touched chunk. Neighbouring rings share their section vertices bit for bit, so a ring starts exactly on the face the previous one ended with (the flush case of 4b). The removed volume is the volume change of the touched chunks and equals the solid's volume in a test (1e-9); rings that cross a chunk plane agree only to the rounding of the chunk results (1e-13 to 1e-7), and the rings at the ends of the default path, which leave the world, remove less than their solid.
 - **Lining:** the shell between the cutter profile and its mitered inward offset (each edge moves by the thickness 0.125, a test measures it), built directly as a closed mesh per ring; the lining stays flush with the wall (up to that rounding at chunk planes). Rings alternate in colour. The page shows the rings, the excavated and the lining volume.
 - **Check:** `e2e/dig-game.mjs` pins the scripted run (`DigSpikeNative tbm '{"Rings":8}'`: `chain=9fdf5710bf365c61 out=dc2ebde7852970cb liningHash=57272e094186f061`) and clicks the advance buttons. Not done: a thrust animation, lining joints and bolts.
+
+## 4f. Ore veins and water pockets (roadmap item 2)
+
+`Demos/TunnelGeology.cs` (`Geology`, `Inclusion`, `GeologyScript`, Probe case `geo`): a seeded set of closed bodies inside the rock, flat sheared ellipsoids (ore veins) and spheres (water pockets), built from the exact-circle sphere with dyadic scale and shear and positions on the 1/16 grid, so the same seed gives the same bits natively and in the browser. A seed is a number; a boring run uses the path to place every second body near it.
+
+- **Exact volume mined:** a dig cuts every body whose bounds meet the cutter with two exact Booleans. The volume of the Intersection is the ore or water taken; the Difference replaces the body. The two volumes add up to the body's volume before, checked to 1e-9 units^3 on every cut; a violation is a failed dig, not a silent one (the bodies before the failing one are already cut, so a ring that fails on geology cannot be completed: a failed dig stops the run). Per dig, rock = removed volume of the chunks minus ore minus water (the bodies are part of the solid); the page shows the ledger, which balances to zero.
+- **Water:** the first cut of a pocket breaches it (counted once); the volume cut is released into the tunnel. No flooding simulation.
+- **Library finding:** in the seed 3 run, `Difference(body, cutter)` returned a closed, manifold mesh whose volume was 9.6e-9 off while Intersection, Union and `Difference(cutter, body)` agreed to 1e-15 (reported to the coordinator for an issue). The cut then takes the remainder as `Difference(body, Intersection)`, which passes the identity; `retries` counts it, and a test witnesses it (update the pin when the library is fixed).
+- **Page:** a seed field, a checkbox that shows the bodies through the rock (gold ore, blue water; otherwise they show where a cut exposes them), and the ledger. Check: `e2e/dig-game.mjs` pins `DigSpikeNative geo '{"Seed":7,"Rings":8}'` (`geoHash=47f8a0b18e31db90`) and the page ledger.
+
+## 4g. Stability: thin roofs collapse (roadmap item 3)
+
+`Demos/TunnelStability.cs` (`Stability.Find`, `Collapse`, `CollapseAll`, `StabilityScript`, Probe case `stab`) and a panel in the Tunnel digger tab (roof limit, check, collapse, auto-collapse after every dig).
+
+- **Thickness check:** for every ceiling face of the drawn surface (it looks down, steeper than 60 degrees from the wall) the vertical distance up to the next face of the surface is the roof thickness; it uses only `+ - * /`, so flags are the same bits in the browser. The surface is every triangle of every chunk except the interface between two solid chunks: a triangle in an inner grid plane is hidden where the neighbour's faces in that plane cover it, and only the uncovered part stays (so the roof of a cavity flush with a chunk plane, an untouched big face of the chunk above, counts; `ChunkedWorld.VisibleTriangles` hides it by its centroid). Vertices count as in a plane within 2^-20 of a 16 unit world (9.5e-7): Booleans with skew cutters leave vertices up to 3.8e-7 off a plane (axis-parallel cuts round exactly and leave none). Slivers and the world's bottom face are dropped. The check is O(ceilings x faces).
+- **Roofs:** flagged faces whose plan bounding boxes touch form one overhang; its block is the footprint (outward to 1/16) from just below its lowest ceiling point up to the roof's upper surface. Stacked roofs over one footprint fall together.
+- **Collapse:** the block is cut like a dig (one exact Boolean per touched chunk, ore and water cut too); the rubble is the Intersection of the chunk before with the block, and its volume equals what the world lost (1e-9). `CollapseAll` re-checks after each fall (at most 6). Rubble is not drawn, and there is no rock fall animation.
+- **Check:** `e2e/dig-game.mjs` pins `DigSpikeNative stab '{"Depth":0.5}'` (a tunnel whose crown is 0.5 below the surface) and drives the panel on a fresh world with 5 rings (limit 2 flags nothing, limit 4 flags and collapses the roof).
 
 ## 5. Decision: AOT (owner 2026-12-10)
 

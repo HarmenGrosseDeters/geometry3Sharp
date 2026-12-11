@@ -15,6 +15,10 @@ const { chromium } = require('playwright');
 const [root, threeDir, shot] = process.argv.slice(2);
 // tunnel boring machine: `dotnet run --project demos/DigSpikeNative -c Release -- tbm '{"Rings":8}'`
 const tbm = { chain: '9fdf5710bf365c61', out: 'dc2ebde7852970cb', lining: '57272e094186f061', removed: '12.5685986936', liningVol: '4.2453961182' };
+// geology (ore veins, water pockets): `DigSpikeNative geo '{"Seed":7,"Rings":8}'`
+const geo = { line: 'rock=10.5572137107 ore=0.863693037659 water=1.14769194519 breaches=1 retries=0', hash: '47f8a0b18e31db90' };
+// stability: `DigSpikeNative stab '{"Depth":0.5}'`
+const stab = { line: 'fell=25.0817334942 worldDelta=25.0817334942 left=0 chain=6e03fbec8c710e18 out=20161458088770f8' };
 const expected = { chain: '94ee8c614753e39e', out: '28d1cae91ef01686' };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
 const server = createServer(async (req, res) => {
@@ -48,6 +52,16 @@ if (!tbmScript.includes(`chain=${tbm.chain} out=${tbm.out} liningHash=${tbm.lini
 if (!tbmScript.includes(`removed=${tbm.removed} lining=${tbm.liningVol}`)) problems.push('boring machine volumes differ from the native run');
 if (!/failed=0 unsound=0/.test(tbmScript)) problems.push('boring machine: failed or unsound rings');
 
+const geoScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'geo', '{"Seed":7,"Rings":8}'));
+console.log(geoScript);
+if (!geoScript.includes(geo.line) || !geoScript.includes(`geoHash=${geo.hash}`)) problems.push('geology run differs from the native run');
+if (!/rings=8 bad=0/.test(geoScript)) problems.push('geology run: bad rings');
+
+const stabScript = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'stab', '{"Depth":0.5}'));
+console.log(stabScript);
+if (!stabScript.includes(stab.line)) problems.push('stability run differs from the native run');
+if (!/bad=0 flagged=1 minThick=\S+ collapses=1 notOk=0/.test(stabScript)) problems.push('stability run: flags or collapse differ');
+
 await page.click('#tab-dig-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
 await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(8, -4, 11, Math.PI / 2, -0.75); });
@@ -68,6 +82,12 @@ await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.
 if (await page.getAttribute('#tbm-status', 'data-failed') !== '0') problems.push('a ring failed');
 const nRings = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.ringCount(); });
 if (nRings !== 5) problems.push(`${nRings} lining rings drawn, expected 5`);
+const nBodies = await page.evaluate(async () => { const m = await import('./js/dig.js'); return m.bodyCount(); });
+if (nBodies < 8) problems.push(`${nBodies} geology bodies drawn`);
+const ledger = (await page.textContent('#geo-status')).replace(/\s+/g, ' ');
+console.log(ledger);
+const led = /ledger \(rock \+ ore \+ water - removed\)\s*(-?[0-9.]+E[+-]\d+)/.exec(ledger);
+if (!led || Math.abs(Number(led[1])) > 1e-9) problems.push('geology ledger does not balance: ' + (led ? led[1] : ledger));
 const head = await page.textContent('#dig-headline');
 const status = await page.textContent('#dig-status');
 console.log(head.trim());
@@ -76,6 +96,21 @@ const digs = Number(await page.getAttribute('#dig-headline', 'data-digs')), fail
 if (digs < clicks.length) problems.push(`only ${digs} digs`);
 if (failed !== 0) problems.push(`${failed} failed digs`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
+// stability on a fresh world with 5 rings: the tunnel is deep (z 4.5 of 8), so a limit of 2 flags nothing; a limit of 4 flags its roof, and collapsing opens it to the sky
+await page.click('#dig-reset');
+await page.click('#tbm-advance');
+await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.rings === '1', null, { timeout: 60000 });
+await page.click('#tbm-bore');
+await page.waitForFunction(() => document.querySelector('#tbm-status')?.dataset.rings === '5', null, { timeout: 120000 });
+await page.fill('#stab-limit', '2'); await page.click('#stab-check');
+await page.waitForFunction(() => document.querySelector('#stab-status')?.dataset.flagged !== undefined, null, { timeout: 60000 });
+if (await page.getAttribute('#stab-status', 'data-flagged') !== '0') problems.push('a deep roof was flagged at limit 2');
+await page.fill('#stab-limit', '4'); await page.click('#stab-check');
+await page.waitForFunction(() => Number(document.querySelector('#stab-status')?.dataset.flagged) > 0, null, { timeout: 60000 });
+await page.click('#stab-collapse');
+await page.waitForFunction(() => Number(document.querySelector('#stab-status')?.dataset.collapses) > 0, null, { timeout: 120000 });
+if (await page.getAttribute('#stab-status', 'data-flagged') !== '0') problems.push('roofs left flagged after the collapse');
+
 if (shot) await page.screenshot({ path: shot });
 await browser.close();
 server.close();

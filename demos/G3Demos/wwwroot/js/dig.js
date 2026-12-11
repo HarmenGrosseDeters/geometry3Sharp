@@ -141,6 +141,36 @@ export function setRing(idx, mesh) {
 export function clearRings() { for (const m of rings.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } rings.clear(); }
 export function ringCount() { return rings.size; }
 
+// ore veins (gold) and water pockets (blue) inside the rock; they sit on the rock's cut wall, so they are pulled toward the camera (polygon offset), and 'x-ray' draws them through the rock
+const bodies = new Map();
+let xrayOn = false;
+export function setBody(id, kind, mesh) {
+    const old = bodies.get(id);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); bodies.delete(id); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: kind === 0 ? 0xd9a520 : kind === 2 ? 0xe5251b : 0x2f7de1, flatShading: true, roughness: kind === 0 ? 0.35 : 0.1, metalness: kind === 0 ? 0.7 : 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const m = new THREE.Mesh(g, mat);
+    m.userData.kind = kind;
+    applyXray(m);
+    scene.add(m);
+    bodies.set(id, m);
+}
+function applyXray(m) {
+    if (m.userData.kind === 2) return;                       // the flagged roofs are drawn on the ceiling, like the ore at a wall
+    m.material.transparent = xrayOn;
+    m.material.opacity = xrayOn ? 0.55 : 1;
+    m.material.depthTest = !xrayOn;
+    m.renderOrder = xrayOn ? 10 : 0;
+    m.material.needsUpdate = true;
+}
+export function setXray(on) { xrayOn = on; for (const m of bodies.values()) applyXray(m); }
+export function clearBodies() { for (const m of bodies.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } bodies.clear(); }
+export function bodyCount() { return bodies.size; }
+
 // the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
 let waterMesh = null;
 export function setWater(mesh) {

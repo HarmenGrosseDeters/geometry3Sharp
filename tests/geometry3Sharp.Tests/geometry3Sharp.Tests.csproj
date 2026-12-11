@@ -40,6 +40,8 @@
     <Compile Include="..\..\demos\G3Demos\Demos\DigGame.cs" Link="DigDemo\DigGame.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\MineGame.cs" Link="DigDemo\MineGame.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\TunnelBoring.cs" Link="DigDemo\TunnelBoring.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelGeology.cs" Link="DigDemo\TunnelGeology.cs" />
+    <Compile Include="..\..\demos\G3Demos\Demos\TunnelStability.cs" Link="DigDemo\TunnelStability.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\CorridorDemo.cs" Link="DigDemo\CorridorDemo.cs" />
@@ -52,6 +54,8 @@
     <Compile Remove="DigGameTests.cs" />
     <Compile Remove="MineGameTests.cs" />
     <Compile Remove="TunnelBoringTests.cs" />
+    <Compile Remove="TunnelGeologyTests.cs" />
+    <Compile Remove="TunnelStabilityTests.cs" />
   </ItemGroup>
 
   <!-- the examples of docs/OPERATIONS.md are compiled into the tests and run by DocExamplesTests -->
