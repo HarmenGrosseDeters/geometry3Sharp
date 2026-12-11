@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
                 foreach (bool creases in new[] { false, true }) {
                     string what = job.Name + (creases ? " creases" : "");
                     System.Threading.Interlocked.Increment(ref runs);
-                    var on = new QuadRemesher(m) { TargetEdgeLength = t, PreserveCreases = creases };
+                    var on = new QuadRemesher(m) { TargetEdgeLength = t, PreserveCreases = creases, RemeshRetry = false };
                     on.Compute();
                     if (on.FallbackFaces == 0) {
                         // (the fallback did not replace Result: the run is the run without it, bit for bit)
@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
                         continue;
                     }
                     System.Threading.Interlocked.Increment(ref refusedBefore);
-                    var off = new QuadRemesher(m) { TargetEdgeLength = t, PreserveCreases = creases, HoleFallback = false };
+                    var off = new QuadRemesher(m) { TargetEdgeLength = t, PreserveCreases = creases, HoleFallback = false, RemeshRetry = false };
                     off.Compute();
                     if (off.Status == QuadRemeshStatus.Success) { failures.Add(what + ": the fallback changed a result that closes without it"); continue; }
                     if (on.Status != QuadRemeshStatus.Success) { failures.Add(what + ": the fallback made faces but the run is " + on.Status); continue; }

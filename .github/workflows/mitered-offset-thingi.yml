@@ -1,0 +1,148 @@
+name: MeshMiteredOffset on Thingi10K
+
+# MeshMiteredOffset on real closed solids (benchmarks/MeshMiteredOffsetThingi): Outward and Inward at a few distances (fractions of the bounding box
+# diagonal) on a seeded sample of the clean Thingi10K models (benchmarks/BooleanComparison/thingi-pairs/clean_models.csv). Each case is judged by
+# MiteredOffsetOracle (sampled containment and surface distance) and by the cleanliness checks of the oracle tests (closed, finite,
+# MeshRobustRepair.NotCleanReason with self-intersections). The summary gives the rates of wrong results, refusals and breakage by mode and distance,
+# the failure classes, and one row per failing case (model id, triangles, mode, fraction, class, ms; no geometry).
+# Manual only (workflow_dispatch, no other trigger): the models are fetched from huggingface at run time, which a PR-tier test never does; no model is
+# committed and no row holds a mesh. GitHub-hosted runners only, read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      count:
+        description: 'Models (1 to 2000) of the clean list in the seeded order; every model runs with each mode and fraction'
+        default: '300'
+      shards:
+        description: 'Number of shards (1 to 16)'
+        default: '6'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 100000)'
+        default: '20000'
+      fractions:
+        description: 'Distances as fractions of the bounding box diagonal, comma separated, each in (0, 0.5]'
+        default: '0.005,0.02,0.05'
+      modes:
+        description: 'Comma list of Outward, Inward'
+        default: 'Outward,Inward'
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900)'
+        default: '300'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: mitered-offset-thingi
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          FRACTIONS: ${{ inputs.fractions }}
+          MODES: ${{ inputs.modes }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 1, 2000); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 100000); num("TIMEOUT_S", 30, 900)
+          if not re.fullmatch(r"0\.[0-9]{1,6}(,0\.[0-9]{1,6})*", e["FRACTIONS"]) or any(not 0 < float(x) <= 0.5 for x in e["FRACTIONS"].split(",")):
+              sys.exit("fractions must be comma separated numbers in (0, 0.5]")
+          if e["MODES"] not in ("Outward", "Inward", "Outward,Inward", "Inward,Outward"):
+              sys.exit("modes must be Outward, Inward or Outward,Inward")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/MeshMiteredOffsetThingi/MeshMiteredOffsetThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          FRACTIONS: ${{ inputs.fractions }}
+          MODES: ${{ inputs.modes }}
+        run: |
+          S=benchmarks/MeshMiteredOffsetThingi/thingi_offset.py
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

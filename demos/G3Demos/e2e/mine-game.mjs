@@ -42,6 +42,9 @@ if (!/failed=0 unsound=0/.test(script)) problems.push('scripted sequence: failed
 const res = Number((script.match(/balanceResidual=(\S+)/) || [])[1]), ver = Number((script.match(/verifyResidual=(\S+)/) || [])[1]);
 if (!(Math.abs(res) < 1e-9) || !(ver < 1e-9)) problems.push(`residuals ${res} ${ver}`);
 
+const seedLine = await page.evaluate(() => DotNet.invokeMethod('G3Demos', 'RunCase', 'seedpit', '{"Seed":42}'));
+console.log(seedLine);
+if (!seedLine.includes('seedpit seed=42 corners=10 benches=2 failed=0 out=4ef3882260463026')) problems.push('the seed pit differs from the native run');
 await page.click('#tab-mine-game');
 await page.waitForSelector('#dig-headline[data-state="done"]', { timeout: 60000 });
 await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(16, -4, 20, Math.PI / 2, -0.85); });
@@ -72,6 +75,32 @@ if (cuts < 3) problems.push(`only ${cuts} cuts`);
 if (failed !== 0) problems.push(`${failed} failures`);
 if (/touched chunks closed, manifold\s*False/.test(status)) problems.push('a touched chunk is not closed or not manifold');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(status)) problems.push('a residual above 1e-9');
+// STL export: the mine as one watertight solid; the file is 84 + 50 * triangles bytes
+const [download] = await Promise.all([page.waitForEvent('download', { timeout: 180000 }), page.click('#mine-export')]);
+const stlPath = await download.path();
+const { statSync, readFileSync } = await import('node:fs');
+const stlBytes = readFileSync(stlPath);
+const stlTris = stlBytes.readUInt32LE(80);
+console.log(`stl: ${download.suggestedFilename()} ${stlBytes.length} bytes, ${stlTris} triangles`);
+if (stlBytes.length !== 84 + 50 * stlTris || stlTris < 12) problems.push('the exported STL has the wrong size');
+await page.waitForSelector('#mine-export-info', { timeout: 30000 });
+if (!/closed and manifold/.test(await page.textContent('#mine-export-info'))) problems.push('the export did not report a sound solid');
+// a pit from a seed
+await page.fill('#mine-seed', '7');
+await page.dispatchEvent('#mine-seed', 'change');
+await page.click('#mine-random');
+try { await page.waitForFunction(() => /seed 7 pit: \d benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 120000 }); }
+catch { problems.push('the seed pit was not loaded: ' + (await page.textContent('#dig-headline')).trim()); }
+// bench planning: an L-shaped outline with a reflex corner, three benches
+await page.selectOption('#mine-plan-outline', 'l-shape');
+await page.click('#mine-plan');
+try { await page.waitForFunction(() => /planned pit: 3 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 120000 }); }
+catch { problems.push('the bench plan was not applied: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-plan.png') });
+await page.selectOption('#mine-plan-outline', 'rectangle');
+await page.selectOption('#mine-mode', 'cut');
+await click(0.5, 0.55, 'cut in the planned pit');
 // spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
 const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
 await page.click('#mine-spreader');
@@ -86,6 +115,20 @@ if (!(await page.$('#mine-bars .bar'))) problems.push('no mass balance bars');
 const st2 = (await page.textContent('#dig-status')).replace(/\s+/g, ' ');
 if (/residual[^|]*?(?:[1-9]\.\dE-0[0-8](?!\d))/.test(st2)) problems.push('a residual above 1e-9 after the spreader');
 if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-spreader.png') });
+// recultivation lake: fill the planned pit step by step; the exact water volume grows, the surface area is the pit's section at the level
+await page.fill('#mine-lake-level', '6');
+await page.dispatchEvent('#mine-lake-level', 'change');
+try { await page.waitForSelector('#mine-lake-info', { timeout: 120000 }); }
+catch { problems.push('no lake info after setting a level'); }
+const lakeInfo = (await page.textContent('#mine-lake-info')) || '';
+console.log('lake: ' + lakeInfo.trim());
+const lakeM3 = Number((lakeInfo.match(/= ([\d,]+) m3/) || [])[1]?.replace(/,/g, ''));
+if (!(lakeM3 > 0)) problems.push('the lake holds no water at level 6: ' + lakeInfo);
+await page.evaluate(async () => { const m = await import('./js/dig.js'); m.setCamera(-6, -9, 22, 0.9, -0.5); });
+await page.waitForTimeout(500);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-lake.png') });
+await page.fill('#mine-lake-level', '0');
+await page.dispatchEvent('#mine-lake-level', 'change');
 // section view: an exact cut through the mine; the strata areas must add up to the cap area, and cutting is disabled while it is on
 await page.check('#mine-section');
 await page.waitForSelector('#mine-section-table', { timeout: 180000 });
@@ -96,6 +139,16 @@ console.log('section rows: ' + JSON.stringify(rows));
 if (!(total > 0) || Math.abs(bands.reduce((a, b) => a + b, 0) - total) > 6) problems.push(`strata areas ${bands} do not add up to ${total}`);
 await page.waitForTimeout(800);
 if (shot) await page.screenshot({ path: shot });
+// the Hambach-inspired scenario: its own scale (1 unit = 20 m), five benches, nothing failed
+await page.click('#mine-hambach');
+try { await page.waitForFunction(() => /Hambach-inspired pit: 5 benches/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 180000 }); }
+catch { problems.push('the Hambach scenario was not loaded: ' + (await page.textContent('#dig-headline')).trim()); }
+console.log((await page.textContent('#dig-headline')).trim());
+if (!/1 unit = 20 m/.test(await page.textContent('#dig-status'))) problems.push('the status does not show the 20 m scale');
+if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the Hambach scenario');
+await page.waitForTimeout(800);
+if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-hambach.png') });
+
 await browser.close();
 server.close();
 if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }

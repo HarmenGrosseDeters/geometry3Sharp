@@ -281,6 +281,26 @@ namespace gs
             return nA.x == nB.x && nA.y == nB.y && nA.z == nB.z;
         }
 
+        /// <summary>
+        /// Classifies the dihedral orientation across a non-coplanar manifold edge (pa -&gt; pb) separating
+        /// triangles (pa, pb, pc0) with canonical normal n0 and (pb, pa, pc1) with canonical normal n1.
+        /// Matches ExactPredicates.Orient3d(pa, pb, pc0, pc1)'s sign convention (&lt; 0: convex on +n / reflex on -n;
+        /// &gt; 0: reflex on +n / convex on -n; 0: coplanar side walls).
+        /// For same-hemisphere faces (n0 . n1 &gt; 0), evaluates exact -Orient3d(0, pb - pa, n0, n1) so edge
+        /// classification agrees with the canonical normals that Stage 1 actually extrudes in append_prism even
+        /// when canonicalize_coplanar_normals flips a near-0° dihedral across a split-patch seam (#2363).
+        /// Leaves &gt;= 90° creases, exact 180° razor folds (n0 . n1 &lt; -0.5), and thin blades (#2062) on exact raw
+        /// Orient3d(pa, pb, pc0, pc1). Intra-patch flatOrient checks (where is_same_offset_plane is true) stay on
+        /// raw Orient3d to keep the #2510 DentBox guard active.
+        /// </summary>
+        internal static int manifold_edge_orient(
+            Vector3d pa, Vector3d pb, Vector3d pc0, Vector3d pc1, Vector3d n0, Vector3d n1)
+        {
+            if (n0.Dot(n1) > 0.0)
+                return -ExactPredicates.Orient3d(Vector3d.Zero, pb - pa, n0, n1);
+            return ExactPredicates.Orient3d(pa, pb, pc0, pc1);
+        }
+
         bool is_cancelled()
         {
             return Cancellation.IsCancellationRequested;
@@ -889,7 +909,7 @@ namespace gs
                     continue;
 
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
-                int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
+                int orient = manifold_edge_orient(pa, pb, pc0, pc1, faceNormal[e0.tri], faceNormal[e1.tri]);
 
                 if (orient == 0) {
                     // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
