@@ -173,28 +173,19 @@ namespace LigniteDesktop
             // Order mining bench candidates by elevation diversity (upper overburden -> mid -> deep coal)
             bool hasExcZone = excZone != null && excZone.Count >= 3;
             bool hasDumpZone = dumpZone != null && dumpZone.Count >= 3;
-            var filteredBenches = hasExcZone
-                ? benchCandidates.Where(c => PointInPolygon(c.pos, excZone)).ToList()
-                : benchCandidates;
-            if (hasExcZone && filteredBenches.Count == 0) {
-                // If polygon has gentle slopes, sample grid points inside the polygon as bench seeds
-                for (float y = margin; y <= store.HeightMetres - margin; y += step)
-                    for (float x = margin; x <= store.WidthMetres - margin; x += step) {
-                        var p = new Vector2(x, y);
-                        if (PointInPolygon(p, excZone))
-                            filteredBenches.Add((p, store.SampleHeight(x, y), 25f, Vector2.UnitX));
-                    }
+            var filteredBenches = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
+            if (hasExcZone) {
+                SamplePolygonGrid(store, excZone, 25f, filteredBenches);
+            } else {
+                filteredBenches.AddRange(benchCandidates);
             }
-            var filteredDumps = hasDumpZone
-                ? dumpCandidates.Where(d => PointInPolygon(d.pos, dumpZone)).ToList()
-                : dumpCandidates;
-            if (hasDumpZone && filteredDumps.Count == 0) {
-                for (float y = margin; y <= store.HeightMetres - margin; y += step)
-                    for (float x = margin; x <= store.WidthMetres - margin; x += step) {
-                        var p = new Vector2(x, y);
-                        if (PointInPolygon(p, dumpZone))
-                            filteredDumps.Add((p, store.SampleHeight(x, y), 5f));
-                    }
+            var filteredDumps = new List<(Vector2 pos, float z, float slopeDeg)>();
+            if (hasDumpZone) {
+                var tmp = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
+                SamplePolygonGrid(store, dumpZone, 25f, tmp);
+                foreach (var t in tmp) filteredDumps.Add((t.pos, t.z, t.slopeDeg));
+            } else {
+                filteredDumps.AddRange(dumpCandidates);
             }
 
             filteredBenches.Sort((a, b) => b.slopeDeg.CompareTo(a.slopeDeg));
@@ -207,77 +198,107 @@ namespace LigniteDesktop
                 minZ + 30f
             };
 
-            for (int i = 0; i < excavatorCount; ++i) {
-                float targetZ = targetBands[i % targetBands.Length];
-                Vector2 seed = new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
-                float bestScore = float.MinValue;
-                foreach (var c in filteredBenches) {
-                    if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < (hasExcZone ? 260f : 650f))) continue;
-                    float score = c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
-                    if (score > bestScore) { bestScore = score; seed = c.pos; }
+            if (hasExcZone && filteredBenches.Count > 0) {
+                // Partition the user's excavation polygon into excavatorCount strips along its major axis
+                var (polyCenter, majorAxis, minorAxis, halfMaj, _) = PolygonFrame(excZone);
+                float minSep = Math.Max(40f, (2f * halfMaj) / Math.Max(1, excavatorCount * 2));
+                for (int i = 0; i < excavatorCount; ++i) {
+                    float t = excavatorCount == 1 ? 0f : -0.7f + 1.4f * i / (excavatorCount - 1);
+                    Vector2 stripCenter = polyCenter + majorAxis * (t * halfMaj);
+                    Vector2 seed = filteredBenches.OrderBy(c => Vector2.DistanceSquared(c.pos, stripCenter)).First().pos;
+                    Vector2 p0 = ClipRayToPolygon(seed, -majorAxis, excZone, 180f);
+                    Vector2 p1 = ClipRayToPolygon(seed, majorAxis, excZone, 180f);
+                    if (Vector2.Distance(p0, p1) < 30f) {
+                        p0 = ClipRayToPolygon(seed, -minorAxis, excZone, 180f);
+                        p1 = ClipRayToPolygon(seed, minorAxis, excZone, 180f);
+                    }
+                    var line = new List<Vector2> { p0, p1 };
+                    Vector2 dir = p1 - p0;
+                    Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
+                    Vector2 mid = 0.5f * (p0 + p1);
+                    bool faceRight = store.SampleHeight(mid.X + right.X * 50f, mid.Y + right.Y * 50f)
+                                  >= store.SampleHeight(mid.X - right.X * 50f, mid.Y - right.Y * 50f);
+                    chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
                 }
-                var line = TraceContourLine(store, seed, hasExcZone ? 320f : 450f, 80f);
-                if (hasExcZone) {
-                    line = line.Where(p => PointInPolygon(p, excZone)).ToList();
-                    if (line.Count < 2) line = new List<Vector2> { seed, seed + new Vector2(180f, 0f) };
+            } else {
+                for (int i = 0; i < excavatorCount; ++i) {
+                    float targetZ = targetBands[i % targetBands.Length];
+                    Vector2 seed = new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
+                    float bestScore = float.MinValue;
+                    foreach (var c in filteredBenches) {
+                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < 650f)) continue;
+                        float score = c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
+                        if (score > bestScore) { bestScore = score; seed = c.pos; }
+                    }
+                    var line = TraceContourLine(store, seed, 450f, 80f);
+                    Vector2 dir = line[line.Count - 1] - line[0];
+                    Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
+                    Vector2 mid = line[line.Count / 2];
+                    bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
+                                  >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
+                    chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
                 }
-                // Determine which side of the line is higher (the mining face)
-                Vector2 dir = line[line.Count - 1] - line[0];
-                Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
-                Vector2 mid = line[line.Count / 2];
-                bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
-                              >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
-                chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
             }
 
-            // Pick contour-aligned dump benches on the Innenkippe:
-            // - Tiefschuettung (j == 0): flat bench crest overlooking a deep pit void (>= 12 m drop toward pitFloor)
-            // - Hochschuettung (j > 0): broad flat upper Hauptkippe terrace (<= 10 m elevation change across boom reach)
+            // Pick contour-aligned dump benches on the Innenkippe or strictly inside dumpZone
             var chosenDumps = new List<(List<Vector2> line, bool recultivate, bool dumpRight)>();
-            for (int j = 0; j < spreaderCount; ++j) {
-                bool recult = spreaderCount > 1 && j == spreaderCount - 1;
-                Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
-                float bestScore = float.MinValue;
-                foreach (var d in filteredDumps) {
-                    if (!hasDumpZone && chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < 700f)) continue;
-                    if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < (hasDumpZone ? 260f : 600f))) continue;
-                    float distPit = Vector2.Distance(d.pos, pitFloor);
-                    if (!hasDumpZone && distPit < 150f) continue;
-                    Vector2 toPit = distPit > 10f ? Vector2.Normalize(pitFloor - d.pos) : Vector2.UnitY;
-                    float zAhead = store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
-                    float dropTowardPit = d.z - zAhead;
+            if (hasDumpZone && filteredDumps.Count > 0) {
+                var (polyCenter, majorAxis, minorAxis, halfMaj, halfMin) = PolygonFrame(dumpZone);
+                for (int j = 0; j < spreaderCount; ++j) {
+                    bool recult = spreaderCount > 1 && j == spreaderCount - 1;
+                    float t = spreaderCount == 1 ? 0f : -0.65f + 1.3f * j / (spreaderCount - 1);
+                    Vector2 stripCenter = polyCenter + minorAxis * (t * MathF.Min(halfMin, 140f));
+                    Vector2 seed = filteredDumps.OrderBy(d => Vector2.DistanceSquared(d.pos, stripCenter)).First().pos;
+                    Vector2 p0 = ClipRayToPolygon(seed, -majorAxis, dumpZone, 220f);
+                    Vector2 p1 = ClipRayToPolygon(seed, majorAxis, dumpZone, 220f);
+                    var straightLine = new List<Vector2> { p0, p1 };
+                    Vector2 segDir = p1 - p0;
+                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                    Vector2 midDump = 0.5f * (p0 + p1);
+                    // Orient boom into the interior of dumpZone (or downhill if both are inside)
+                    bool rIn = PointInPolygon(midDump + rightSide * 75f, dumpZone);
+                    bool lIn = PointInPolygon(midDump - rightSide * 75f, dumpZone);
+                    bool dumpRight = rIn != lIn ? rIn : (store.SampleHeight(midDump.X + rightSide.X * 90f, midDump.Y + rightSide.Y * 90f)
+                                                       <= store.SampleHeight(midDump.X - rightSide.X * 90f, midDump.Y - rightSide.Y * 90f));
+                    chosenDumps.Add((straightLine, recult, dumpRight));
+                }
+            } else {
+                for (int j = 0; j < spreaderCount; ++j) {
+                    bool recult = spreaderCount > 1 && j == spreaderCount - 1;
+                    Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
+                    float bestScore = float.MinValue;
+                    foreach (var d in filteredDumps) {
+                        if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < 700f)) continue;
+                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < 600f)) continue;
+                        float distPit = Vector2.Distance(d.pos, pitFloor);
+                        if (distPit < 150f) continue;
+                        Vector2 toPit = Vector2.Normalize(pitFloor - d.pos);
+                        float zAhead = store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
+                        float dropTowardPit = d.z - zAhead;
 
-                    float score;
-                    if (hasDumpZone) {
-                        score = -d.slopeDeg * 3f + (recult ? 0f : dropTowardPit * 1.5f);
-                    } else if (recult) {
-                        // Broad flat upper Hauptkippe plateau away from steep cliffs
-                        if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
-                        score = -d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
-                    } else {
-                        // Vorkippe crest overlooking the deep pit void
-                        if (dropTowardPit < 8f) continue;
-                        score = MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
+                        float score;
+                        if (recult) {
+                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
+                            score = -d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
+                        } else {
+                            if (dropTowardPit < 8f) continue;
+                            score = MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
+                        }
+                        if (score > bestScore) { bestScore = score; seed = d.pos; }
                     }
-                    if (score > bestScore) { bestScore = score; seed = d.pos; }
-                }
 
-                // Trace a level contour along the dump bench, then keep a dead-straight flight (or 2 straight flights)
-                var contour = TraceContourLine(store, seed, hasDumpZone ? 320f : 440f, 90f);
-                if (hasDumpZone) {
-                    contour = contour.Where(p => PointInPolygon(p, dumpZone)).ToList();
-                    if (contour.Count < 2) contour = new List<Vector2> { seed, seed + new Vector2(220f, 0f) };
+                    var contour = TraceContourLine(store, seed, 440f, 110f);
+                    var straightLine = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    Vector2 segDir = straightLine[1] - straightLine[0];
+                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                    Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
+                    float zR = store.SampleHeight(midDump.X + rightSide.X * 110f, midDump.Y + rightSide.Y * 110f);
+                    float zL = store.SampleHeight(midDump.X - rightSide.X * 110f, midDump.Y - rightSide.Y * 110f);
+                    bool dumpRight = recult
+                        ? MathF.Abs(zR - store.SampleHeight(midDump.X, midDump.Y)) <= MathF.Abs(zL - store.SampleHeight(midDump.X, midDump.Y))
+                        : zR <= zL;
+                    chosenDumps.Add((straightLine, recult, dumpRight));
                 }
-                var straightLine = new List<Vector2> { contour[0], contour[contour.Count - 1] };
-                Vector2 segDir = straightLine[1] - straightLine[0];
-                Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
-                Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
-                float zR = store.SampleHeight(midDump.X + rightSide.X * 110f, midDump.Y + rightSide.Y * 110f);
-                float zL = store.SampleHeight(midDump.X - rightSide.X * 110f, midDump.Y - rightSide.Y * 110f);
-                bool dumpRight = recult
-                    ? MathF.Abs(zR - store.SampleHeight(midDump.X, midDump.Y)) <= MathF.Abs(zL - store.SampleHeight(midDump.X, midDump.Y))
-                    : zR <= zL; // cast toward the lower pit void
-                chosenDumps.Add((straightLine, recult, dumpRight));
             }
 
             // 2. Build multi-branch conveyor network anchored at the SW Drehpunkt (Bandverteiler + Kohlebunker on the outer rim)
@@ -340,6 +361,59 @@ namespace LigniteDesktop
             IsActive = true;
             string modeStr = (hasExcZone || hasDumpZone) ? "Halbautomatik" : "Auto-Betrieb";
             return $"{modeStr} aktiv: {Excavators.Count} Bagger · {Spreaders.Count} Absetzer · Bandverteiler -> Kohle/Kippe.";
+        }
+
+        static void SamplePolygonGrid(DgmTileStore store, IReadOnlyList<Vector2> poly, float step, List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)> dst)
+        {
+            float minX = poly.Min(p => p.X), maxX = poly.Max(p => p.X);
+            float minY = poly.Min(p => p.Y), maxY = poly.Max(p => p.Y);
+            for (float y = minY; y <= maxY; y += step) {
+                for (float x = minX; x <= maxX; x += step) {
+                    var p = new Vector2(x, y);
+                    if (!PointInPolygon(p, poly)) continue;
+                    float z = store.SampleHeight(x, y);
+                    float gx = (store.SampleHeight(x + 15f, y) - store.SampleHeight(x - 15f, y)) / 30f;
+                    float gy = (store.SampleHeight(x, y + 15f) - store.SampleHeight(x, y - 15f)) / 30f;
+                    var grad = new Vector2(gx, gy);
+                    dst.Add((p, z, MathF.Atan(grad.Length()) * 180f / MathF.PI, grad));
+                }
+            }
+            if (dst.Count == 0) {
+                var c = new Vector2(poly.Average(p => p.X), poly.Average(p => p.Y));
+                dst.Add((c, store.SampleHeight(c.X, c.Y), 10f, Vector2.UnitX));
+            }
+        }
+
+        static (Vector2 center, Vector2 major, Vector2 minor, float halfMaj, float halfMin) PolygonFrame(IReadOnlyList<Vector2> poly)
+        {
+            var center = new Vector2(poly.Average(p => p.X), poly.Average(p => p.Y));
+            Vector2 bestEdge = poly[1] - poly[0];
+            float bestLen = bestEdge.LengthSquared();
+            for (int i = 0; i < poly.Count; ++i) {
+                Vector2 e = poly[(i + 1) % poly.Count] - poly[i];
+                if (e.LengthSquared() > bestLen) { bestLen = e.LengthSquared(); bestEdge = e; }
+            }
+            Vector2 major = bestLen > 1e-4f ? Vector2.Normalize(bestEdge) : Vector2.UnitX;
+            Vector2 minor = new Vector2(-major.Y, major.X);
+            float minU = float.MaxValue, maxU = float.MinValue, minV = float.MaxValue, maxV = float.MinValue;
+            foreach (var p in poly) {
+                Vector2 d = p - center;
+                float u = Vector2.Dot(d, major), v = Vector2.Dot(d, minor);
+                minU = MathF.Min(minU, u); maxU = MathF.Max(maxU, u);
+                minV = MathF.Min(minV, v); maxV = MathF.Max(maxV, v);
+            }
+            return (center, major, minor, MathF.Max(40f, 0.5f * (maxU - minU)), MathF.Max(40f, 0.5f * (maxV - minV)));
+        }
+
+        static Vector2 ClipRayToPolygon(Vector2 origin, Vector2 dir, IReadOnlyList<Vector2> poly, float maxLen)
+        {
+            Vector2 lastInside = origin;
+            for (float d = 15f; d <= maxLen; d += 15f) {
+                Vector2 p = origin + dir * d;
+                if (!PointInPolygon(p, poly)) break;
+                lastInside = p;
+            }
+            return lastInside;
         }
 
         public static bool PointInPolygon(Vector2 p, IReadOnlyList<Vector2> poly)
