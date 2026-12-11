@@ -40,6 +40,8 @@ namespace G3Demos.Demos
         public Func<DMesh3, bool> SoundCheck = IsSound;
         /// <summary> optional ore veins and water pockets (TunnelGeology.cs); every dig cuts them and fills the ledger of the outcome </summary>
         public Geology Geo;
+        /// <summary> optional log of every successful cutter (the challenge mode needs them for the exact connectivity check) </summary>
+        public List<DMesh3> CutterLog;
         public double RockMined;                                 // ledger of the digs so far (with a geology the rock is what is neither ore nor water)
 
         public static bool IsSound(DMesh3 m)
@@ -111,6 +113,7 @@ namespace G3Demos.Demos
                 o.Ore = go.Ore; o.Water = go.Water; o.GeoChanged = go.Changed; o.NewlyBreached = go.NewlyBreached;
                 if (!go.Ok) { o.Ok = false; ++Failed; o.Status = go.Status; }
             }
+            if (CutterLog != null && o.Ok) CutterLog.Add(cutter);
             o.Rock = o.Removed - o.Ore - o.Water;
             RockMined += o.Rock;
             o.Triangles = World.TriangleCount;

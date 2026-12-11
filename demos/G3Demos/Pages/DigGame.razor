@@ -16,6 +16,10 @@
         <label>Seed of the ore and water <input id="dig-seed" type="number" min="0" max="999999" @bind="seed" /></label>
         <label><input id="dig-xray" type="checkbox" @bind="xray" @bind:after="XrayChanged" /> Show ore (gold) and water (blue) through the rock</label>
         <button id="dig-reset" @onclick="Reset">New world</button>
+        <h3>Challenge</h3>
+        <p class="muted">Connect the start chamber and the goal chamber (radius 0.75, 5 m apart) with as little excavated volume as you can. The score is the exact excavated volume plus 10 m^3 for every water pocket breached; the par is the profile area times the distance. The seed above decides the chambers and the geology.</p>
+        <button id="ch-start" @onclick="StartChallenge">Start challenge</button>
+        <button id="ch-check" @onclick="CheckConnection" disabled="@(ch == null)">Check connection</button>
         <h3>Stability</h3>
         <p class="muted">The thickness check measures the rock above every ceiling face. Roofs thinner than the limit are flagged red; a collapse cuts the block above the flagged footprint as one exact Boolean.</p>
         <label>Roof limit (m) <input id="stab-limit" type="number" step="0.25" min="0.25" max="6" @bind="stabLimit" /></label>
@@ -74,6 +78,16 @@
                 <tr><td>path</td><td>@navText</td></tr>
             </table>
         </section>
+        <section id="ch-status" data-active="@(ch != null ? "yes" : "no")" data-connected="@(chConnected ? "yes" : "no")" data-excavated="@(ch == null ? "0" : ch.Excavated.ToString("G12"))" data-score="@(ch == null ? "0" : ch.Score.ToString("G12"))">
+            <h3>Challenge</h3>
+            <table>
+                <tr><td>start / goal</td><td>@(ch == null ? "-" : $"({ch.Start.x:F2}, {ch.Start.y:F2}, {ch.Start.z:F2}) / ({ch.Goal.x:F2}, {ch.Goal.y:F2}, {ch.Goal.z:F2})")</td></tr>
+                <tr><td>excavated / par</td><td>@(ch == null ? "-" : $"{ch.Excavated:F6} / {ch.Par:F6} m^3")</td></tr>
+                <tr><td>breaches / penalty</td><td>@(ch == null ? "-" : $"{ch.Breaches} / {ch.Penalty:F0} m^3")</td></tr>
+                <tr class="@(chConnected ? "good" : "")"><td>score</td><td>@(ch == null ? "-" : ch.Score.ToString("F6"))</td></tr>
+                <tr><td>connected / rating</td><td>@chText</td></tr>
+            </table>
+        </section>
         <section id="tbm-status" data-rings="@bore.Advanced" data-failed="@bore.Failed">
             <h3>Boring machine</h3>
             <table>
@@ -98,6 +112,10 @@
 
     TunnelBore bore;
     string lastRing = "-";
+
+    Challenge ch;
+    bool chConnected;
+    string chText = "-";
 
     int navTris, navPoints;
     double navArea;
@@ -215,16 +233,37 @@
         await mod.InvokeVoidAsync("setBody", 1001, 3, null);
         await mod.InvokeVoidAsync("setCart", null, 2.0);
         navTris = 0; navPoints = 0; navArea = 0; navFound = false; navText = "-";
+        ch = null; chConnected = false; chText = "-";
         world = Create(); bore = CreateBore(world); NewGeology(); lastRing = "-"; times.Clear(); lastTouched = 0; lastSound = true;
         await mod.InvokeVoidAsync("clearRings");
         await SendAll();
         await SendBodies();
     }
 
+    async Task StartChallenge()
+    {
+        await Reset();
+        ch = new Challenge(seed, 5);
+        world = ch.Game; bore = ch.NewBore(); removedTotal = ch.Baseline;
+        await mod.InvokeVoidAsync("clearBodies");
+        await SendAll();
+        await SendBodies();
+        chText = "not connected";
+        StateHasChanged();
+    }
+
+    async Task CheckConnection()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        chConnected = ch.Connected();
+        chText = $"{ch.Rating(chConnected)} ({sw.ElapsedMilliseconds} ms)";
+        await Task.CompletedTask;
+    }
+
     async Task Advance(int n)
     {
         for (int i = 0; i < n && bore.Advanced < bore.Rings; ++i) {
-            RingOutcome o = bore.Advance();
+            RingOutcome o = ch != null ? ch.Advance(bore) : bore.Advance();
             lastRing = $"{o.Status}, {o.Ms} ms, {o.Touched} chunks, {o.Removed:F6} m^3";
             times.Add(o.Ms);
             lastSound = o.Ok && o.ChunksSound;
@@ -243,7 +282,7 @@
     [JSInvokable]
     public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
     {
-        DigOutcome o = world.Dig(brush, new Vector3d(x, y, z), new Vector3d(dx, dy, dz));
+        DigOutcome o = ch != null ? ch.Dig(brush, new Vector3d(x, y, z), new Vector3d(dx, dy, dz)) : world.Dig(brush, new Vector3d(x, y, z), new Vector3d(dx, dy, dz));
         times.Add(o.Ms);
         removedTotal += o.Removed;
         foreach (int id in o.GeoChanged) await SendBody(world.Geo.Items[id]);
