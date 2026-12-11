@@ -631,6 +631,26 @@ namespace G3Demos.Demos
             }
         }
 
+        /// <summary>
+        /// A procedural pit from a seed (the same seed gives the same plan on every platform: an integer generator, the exact rational circle, coordinates snapped to 1/16): a
+        /// star-shaped outline of 7 to 10 corners around the middle of the field with radii of 10 to 13 units, and 2 to 3 benches. Star-shaped polygons are simple, and the radii
+        /// keep every bench (inset 3 per step) and the leaning walls inside the 32 by 32 field. The seed is all that is needed to replay and share the mine.
+        /// </summary>
+        public static BenchPlan FromSeed(uint seed)
+        {
+            uint rng = seed * 2654435761u + 12345u;
+            uint Next() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+            for (int i = 0; i < 4; ++i) Next();
+            int n = 7 + (int)(Next() % 4);
+            var plan = new BenchPlan { Benches = 2 + (int)(Next() % 2) };
+            for (int i = 0; i < n; ++i) {
+                double r = 10 + (Next() % 49) / 16.0;                           // 10 .. 13.0
+                Vector2d c = Shapes.Circle((double)i / n) * r;
+                plan.Outline.Add(new Vector2d(Math.Round((16 + c.x) * 16) / 16, Math.Round((16 + c.y) * 16) / 16));
+            }
+            return plan;
+        }
+
         public double FloorZ(int k) => FloorTop - k * BenchHeight;
 
         /// <summary> the cutter of bench k: a closed solid from its floor up to <see cref="Top"/>, walls leaning outwards at the batter </summary>
@@ -693,6 +713,18 @@ namespace G3Demos.Demos
     /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
     public static class MineScript
     {
+        public sealed class SeedParams { public uint Seed = 42; }
+
+        /// <summary> the pit of a seed (BenchPlan.FromSeed): for the native host and the browser check, one hash line </summary>
+        public static string RunSeed(string json)
+        {
+            var p = System.Text.Json.JsonSerializer.Deserialize<SeedParams>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new SeedParams();
+            BenchPlan plan = BenchPlan.FromSeed(p.Seed);
+            MineWorld w = MineWorld.CreatePlannedPit(plan, out string err);
+            if (w == null) return $"seedpit seed={p.Seed} FAILED {err}";
+            return $"seedpit seed={p.Seed} corners={plan.Outline.Count} benches={plan.Benches} failed={w.Failed} out={w.Hash()}";
+        }
+
         public sealed class Params { public int Cuts = 8; public bool Verify = true; }
 
         public static string Run(string json)

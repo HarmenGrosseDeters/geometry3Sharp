@@ -32,6 +32,7 @@ namespace G3Demos.Demos
                     case "nav": return NavScript.Run(json);
                     case "challenge": return ChallengeScript.Run(json);
                     case "mine": return MineScript.Run(json);
+                    case "seedpit": return MineScript.RunSeed(json);
                     case "tunnel": return TunnelScript.Run(json);
                     case "boolean": r = BooleanDemo.Compute(JsonSerializer.Deserialize<BooleanParams>(json, options)); break;
                     case "repair": r = RepairDemo.Compute(JsonSerializer.Deserialize<RepairParams>(json, options)); break;

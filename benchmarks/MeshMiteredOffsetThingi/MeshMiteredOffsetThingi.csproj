@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <!-- the oracle (tests/geometry3Sharp.Tests/Harness/MiteredOffsetOracle.cs) and the cleanliness checks live in the test project -->
+    <ProjectReference Include="..\..\tests\geometry3Sharp.Tests\geometry3Sharp.Tests.csproj" />
+  </ItemGroup>
+
+</Project>
