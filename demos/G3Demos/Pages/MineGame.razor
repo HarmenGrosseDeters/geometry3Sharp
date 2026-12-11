@@ -32,6 +32,34 @@
             <label>Position: @sectionPos.ToString("F1") (of @((sectionAxis == 0 ? world.SizeX : world.SizeY).ToString("F0")))
                 <input id="mine-section-pos" type="range" min="1" max="@((sectionAxis == 0 ? world.SizeX : world.SizeY) - 1)" step="0.5" @bind="sectionPos" @bind:event="onchange" @bind:after="SectionChanged" /></label>
         }
+        <h3>Bench plan</h3>
+        <label>Outline
+            <select id="mine-plan-outline" @bind="planOutline">
+                <option value="rectangle">rectangle</option>
+                <option value="l-shape">L shape (reflex corner)</option>
+                <option value="pentagon">pentagon (oblique corners)</option>
+            </select></label>
+        <label>Benches: @planBenches
+            <input id="mine-plan-benches" type="range" min="1" max="4" step="1" @bind="planBenches" @bind:event="onchange" /></label>
+        <button id="mine-plan" disabled="@(!ready || busy)" @onclick="PlanPit">Plan and cut the pit</button>
+        <p class="muted">Each bench floor is the previous outline moved inwards by a berm of 2 plus the batter's foot; its walls are one plane per edge at the same slope (mitered offset), cut as an exact solid into every layer.</p>
+        <label>Random mine, seed
+            <input id="mine-seed" type="number" min="1" max="999999" @bind="seed" @bind:event="onchange" /></label>
+        <button id="mine-random" disabled="@(!ready || busy)" @onclick="LoadSeed">Random mine from the seed</button>
+        <p class="muted">The seed is the whole mine: the same number gives the same pit on every device (replay and share it).</p>
+        <button id="mine-hambach" disabled="@(!ready || busy)" @onclick="LoadHambach">Hambach-inspired scenario</button>
+        <p class="muted">A kidney-shaped pit with five large benches (30 m high) over a seam, 1 unit = 20 m; figures read off the public NRW terrain model (DGM 1 m, dl-de/zero-2-0) and public pit data, simplified and alienated.</p>
+        <h3>Recultivation lake</h3>
+        <label>Water level: @((lakeLevel * world.Metres).ToString("F0")) m above the seam base
+            <input id="mine-lake-level" type="range" min="0" max="@world.TopZ" step="0.25" @bind="lakeLevel" @bind:event="onchange" @bind:after="LakeChanged" /></label>
+        <button id="mine-lake-fill" disabled="@(!ready || busy || sectionOn)" @onclick="FillLake">Fill the pit (time-lapse)</button>
+        @if (lake != null) {
+            <p id="mine-lake-info" class="muted">@lake.Volume.ToString("F3") units3 = @((lake.Volume * world.M3Per).ToString("N0")) m3 of water, surface @((lake.SurfaceArea * world.Metres * world.Metres).ToString("N0")) m2 (@lake.Ms ms)</p>
+        }
+        <h3>Export</h3>
+        <label class="check"><input type="checkbox" id="mine-export-spoil" @bind="exportSpoil" /> include the spoil heaps</label>
+        <button id="mine-export" disabled="@(!ready || busy)" @onclick="ExportStl">Export the mine as STL</button>
+        @if (exportInfo != "") { <p id="mine-export-info" class="muted">@exportInfo</p> }
         <h3>Spreader</h3>
         <button id="mine-spreader" disabled="@(!ready || busy || sectionOn)" @onclick="RunSpreader">Spreader: dump the haul</button>
         <p class="muted">The conveyor carries the haul to the dump field; the spreader puts one heap after the other (exact union into the spoil) until the haul is used up. Heaps used: @world.HeapsPlaced of @(MineWorld.DumpColumns * MineWorld.DumpRows).</p>
@@ -45,7 +73,7 @@
     </main>
     <aside class="status" id="dig-status">
         <section>
-            <h3>Mass balance (1 unit = 10 m)</h3>
+            <h3>Mass balance (1 unit = @world.Metres.ToString("F0") m)</h3>
             <div id="mine-bars" class="bars">
                 <div class="bar"><span>overburden removed</span><div class="track"><div class="fill dumped" style="width:@Pct(world.DumpedBank, world.OverburdenRemoved)%"></div><div class="fill hauled" style="width:@Pct(world.Pending, world.OverburdenRemoved)%"></div></div><small>dumped @M3(world.DumpedBank) | on the belt @M3(world.Pending) m3</small></div>
                 <div class="bar"><span>stripping ratio (target 6.2 : 1)</span><div class="track"><div class="fill ratio" style="width:@Pct(Ratio, 12)%"></div></div><small>@(world.CoalRemoved > 0 ? Ratio.ToString("F2") + " : 1" : "no coal yet")</small></div>
@@ -67,13 +95,13 @@
         </section>
         @if (sectionOn && sec != null) {
             <section id="mine-section-table">
-                <h3>Section area per stratum (m2, 1 unit = 10 m)</h3>
+                <h3>Section area per stratum (m2, 1 unit = @world.Metres.ToString("F0") m)</h3>
                 <table>
                     @for (int k = 0; k < MineWorld.Strata.Length; ++k) {
                         var st = MineWorld.Strata[k];
-                        <tr><td>@st.name (z @((st.z0 * MineWorld.UnitMetres).ToString("F0")) to @((st.z1 * MineWorld.UnitMetres).ToString("F0")) m)</td><td>@((sec.BandArea[k] * MineWorld.UnitMetres * MineWorld.UnitMetres).ToString("N0"))</td></tr>
+                        <tr><td>@st.name (z @((st.z0 * world.Metres).ToString("F0")) to @((st.z1 * world.Metres).ToString("F0")) m)</td><td>@((sec.BandArea[k] * world.Metres * world.Metres).ToString("N0"))</td></tr>
                     }
-                    <tr class="@(sec.Ok ? "good" : "bad")"><td>total cap area in the plane</td><td>@((sec.Area * MineWorld.UnitMetres * MineWorld.UnitMetres).ToString("N0")) (@sec.Ms ms)</td></tr>
+                    <tr class="@(sec.Ok ? "good" : "bad")"><td>total cap area in the plane</td><td>@((sec.Area * world.Metres * world.Metres).ToString("N0")) (@sec.Ms ms)</td></tr>
                 </table>
             </section>
         }
@@ -97,10 +125,17 @@
     DotNetObjectReference<MineGame> self;
 
     bool busy;
+    bool exportSpoil = true;
+    string exportInfo = "";
+    uint seed = 42;
+    double lakeLevel;
+    MineWorld.LakeResult lake;
+    string planOutline = "l-shape";
+    int planBenches = 3;
     double Ratio => world.CoalRemoved > 0 ? world.OverburdenRemoved / world.CoalRemoved : 0;
     static string Pct(double a, double b) => (b > 0 ? Math.Min(100, 100 * a / b) : 0).ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
-    static string M3(double u3) => (u3 * MineWorld.M3PerUnit3).ToString("N0");
-    string T(double u3, int layer) => (u3 * MineWorld.M3PerUnit3 * world.Layers[layer].Density).ToString("N0");
+    string M3(double u3) => (u3 * world.M3Per).ToString("N0");
+    string T(double u3, int layer) => (u3 * world.M3Per * world.Layers[layer].Density).ToString("N0");
     double SpoilVolume => world.Spoil == null ? 0 : Shapes.Volume(world.Spoil);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -142,12 +177,14 @@
             sec = null;
             await mod.InvokeVoidAsync("setLabels", new object[0]);
             await SendAll();
+            if (lakeLevel > 0) await LakeChanged();
             message = "Section view off.";
             return;
         }
         int axis = sectionAxis;
         double extent = axis == 0 ? world.SizeX : world.SizeY;
         sectionPos = Math.Max(1, Math.Min(extent - 1, Math.Round(sectionPos * 2) / 2));
+        await mod.InvokeVoidAsync("setWater", null);                       // the section shows the ground, not the water
         sec = world.Section(axis, sectionPos);
         foreach (var (l, c, mesh) in sec.Chunks) await mod.InvokeVoidAsync("setChunk", l * 1000 + c, mesh != null && mesh.indices.Length > 0 ? mesh : null);
         await mod.InvokeVoidAsync("setChunk", 9000, sec.Spoil);
@@ -156,7 +193,7 @@
         double side = axis == 0 ? -4.5 : world.SizeX + 4.5;                 // to the right of the cap, as seen from the camera below
         for (int k = 0; k < MineWorld.Strata.Length; ++k) {
             var st = MineWorld.Strata[k];
-            double a = sec.BandArea[k] * MineWorld.UnitMetres * MineWorld.UnitMetres;
+            double a = sec.BandArea[k] * world.Metres * world.Metres;
             var col = st.color; string hex = $"#{(int)(col.r * 255):x2}{(int)(col.g * 255):x2}{(int)(col.b * 255):x2}";
             double zMid = k == 0 ? (st.z0 + st.z1) / 2 + 0.6 : (st.z0 + st.z1) / 2;       // the top soil is thin: lift its label
             labels.Add(new { x = axis == 0 ? sectionPos : side, y = axis == 0 ? side : sectionPos, z = zMid, text = $"{st.name}  {a:N0} m2", color = hex });
@@ -164,7 +201,7 @@
         await mod.InvokeVoidAsync("setLabels", labels);
         if (axis == 0) await mod.InvokeVoidAsync("setCamera", sectionPos - 36.0, world.SizeY / 2, 6.0, 0.0, 0.0);
         else await mod.InvokeVoidAsync("setCamera", world.SizeX / 2, sectionPos - 36.0, 6.0, Math.PI / 2, 0.0);
-        message = sec.Ok ? $"section at {(axis == 0 ? "x" : "y")} = {sectionPos:F1}: cap area {(sec.Area * 100):N0} m2 in {sec.Ms} ms" : "section failed: " + sec.Status;
+        message = sec.Ok ? $"section at {(axis == 0 ? "x" : "y")} = {sectionPos:F1}: cap area {(sec.Area * world.Metres * world.Metres):N0} m2 in {sec.Ms} ms" : "section failed: " + sec.Status;
     }
 
     // the conveyor: from the pit crest over the field to the dump field, then the boom of the spreader to the next heap
@@ -199,11 +236,73 @@
         StateHasChanged();
     }
 
+    Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline) }, MineWorld.UnitMetres, "planned pit");
+
+    Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), MineWorld.UnitMetres, $"seed {seed} pit");
+
+    Task LoadHambach() => ApplyPlan(HambachScenario.Plan(), HambachScenario.UnitMetres, "Hambach-inspired pit");
+
+    async Task ApplyPlan(BenchPlan plan, double unitMetres, string title)
+    {
+        MineWorld w = MineWorld.CreatePlannedPit(plan, out string err, unitMetres);
+        if (w == null) { message = "plan refused: " + err; return; }
+        sectionOn = false; sec = null;
+        await mod.InvokeVoidAsync("setLabels", new object[0]);
+        await mod.InvokeVoidAsync("showConveyor", new double[0]);
+        lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
+        world = w; lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        await SendAll();
+        await mod.InvokeVoidAsync("setCamera", -6.0, -9.0, 22.0, 0.9, -0.5);
+        message = $"{title}: {plan.Benches} benches, floors at {string.Join(", ", Enumerable.Range(0, plan.Benches).Select(k => (plan.FloorZ(k) * world.Metres).ToString("F0") + " m"))}, first floor {(BenchPlan.SignedArea(plan.Floors[0]) * world.Metres * world.Metres):N0} m2";
+    }
+
+    // the whole mine as one watertight solid (exact unions of the chunks and layers), checked, then written as a binary STL
+    async Task ExportStl()
+    {
+        if (busy) return;
+        busy = true;
+        exportInfo = "joining the chunks ...";
+        StateHasChanged();
+        await Task.Delay(1);
+        try {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            DMesh3 solid = world.ExportSolid(exportSpoil, out string err);
+            byte[] bytes = solid == null ? null : DemoExport.ToBinaryStl(solid, out var rep, out err);
+            if (bytes == null) { exportInfo = "export failed: " + err; message = exportInfo; return; }
+            await mod.InvokeVoidAsync("downloadBytes", "lignite-mine.stl", "model/stl", bytes);
+            var r = DemoExport.Check(solid);
+            exportInfo = $"lignite-mine.stl: {r.Triangles:N0} triangles, closed and manifold, volume {r.Volume * world.M3Per:N0} m3, {bytes.Length / 1024:N0} KiB, {sw.ElapsedMilliseconds} ms";
+            message = "exported " + exportInfo;
+        } finally { busy = false; }
+    }
+
+    async Task LakeChanged()
+    {
+        lake = lakeLevel > 0 ? world.Lake(lakeLevel) : null;
+        await mod.InvokeVoidAsync("setWater", lake?.Surface);
+        message = lake == null ? "no water" : lake.Ok ? $"lake at {lakeLevel * world.Metres:F0} m: {lake.Volume * world.M3Per:N0} m3, surface {lake.SurfaceArea * world.Metres * world.Metres:N0} m2" : "lake failed: " + lake.Status;
+        StateHasChanged();
+    }
+
+    async Task FillLake()
+    {
+        if (busy) return;
+        busy = true;
+        try {
+            for (double h = 0.5; h <= world.TopZ; h += 0.5) {
+                lakeLevel = h;
+                await LakeChanged();
+                await Task.Delay(1);
+            }
+        } finally { busy = false; }
+    }
+
     async Task Reset()
     {
         sectionOn = false; sec = null;
         await mod.InvokeVoidAsync("setLabels", new object[0]);
         await mod.InvokeVoidAsync("showConveyor", new double[0]);
+        lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
         world = MineWorld.CreatePit(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
@@ -223,8 +322,9 @@
         } else {
             var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);
             if (d.ok) await SendSpoil();
-            message = d.ok ? $"dump: heap of {d.looseVolume * MineWorld.M3PerUnit3:N0} m3 loose" : "dump refused: " + d.status;
+            message = d.ok ? $"dump: heap of {d.looseVolume * world.M3Per:N0} m3 loose" : "dump refused: " + d.status;
         }
+        if (lakeLevel > 0 && mode == "cut") await LakeChanged();                   // the water follows the new void
         StateHasChanged();
     }
 

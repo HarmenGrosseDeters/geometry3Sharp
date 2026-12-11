@@ -354,7 +354,7 @@ namespace gs
                             edgesOk = false;
                             break;
                         }
-                        int orient = ExactPredicates.Orient3d(vPos, workVerts[w], workVerts[cycW[(i + 1) % k]], workVerts[cycW[(i - 1 + k) % k]]);
+                        int orient = manifold_edge_orient(vPos, workVerts[w], workVerts[cycW[(i + 1) % k]], workVerts[cycW[(i - 1 + k) % k]], nCurr, nPrev);
                         if (orient < 0 && doPos) {
                             var prof = new List<Vector3d>(4) { Vector3d.Zero, dWork * nCurr, miterVec, dWork * nPrev };
                             List<(Vector3d n, Vector3d origin, double offset, int patch)> cp = null;
@@ -445,7 +445,7 @@ namespace gs
                 if (!(data.IsCoreFace[t0] || data.IsCoreFace[t1])) continue;
                 bool isFlat = is_same_offset_plane(patchId[t0], faceNormal[t0], patchId[t1], faceNormal[t1])
                     || (inc[0].u == inc[1].v && inc[0].v == inc[1].u
-                        && ExactPredicates.Orient3d(workVerts[inc[0].u], workVerts[inc[0].v], workVerts[inc[0].opp], workVerts[inc[1].opp]) == 0);
+                        && manifold_edge_orient(workVerts[inc[0].u], workVerts[inc[0].v], workVerts[inc[0].opp], workVerts[inc[1].opp], faceNormal[t0], faceNormal[t1]) == 0);
                 if (!isFlat) continue;
                 if (flatAdj[t0] == null) flatAdj[t0] = new List<int>(2);
                 if (flatAdj[t1] == null) flatAdj[t1] = new List<int>(2);
@@ -539,7 +539,9 @@ namespace gs
                     edgeType[i] = 0;
                     continue;
                 }
-                int o = ExactPredicates.Orient3d(vPos, verts[cycW[i]], verts[cycW[(i + 1) % k]], verts[cycW[(i - 1 + k) % k]]);
+                int o = manifold_edge_orient(
+                    vPos, verts[cycW[i]], verts[cycW[(i + 1) % k]], verts[cycW[(i - 1 + k) % k]],
+                    fn[fCurr], fn[fPrev]);
                 if (o < 0) edgeType[i] = +1;
                 else if (o > 0) edgeType[i] = -1;
                 else edgeType[i] = 0;

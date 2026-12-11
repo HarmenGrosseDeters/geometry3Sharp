@@ -91,6 +91,7 @@ export function init(canvas, ref, size, front = false, style = '') {
             if (keys.has('KeyE')) pos.z += speed;
             if (keys.has('KeyQ')) pos.z -= speed;
             if (wheel) wheel.rotation.y += dt * 0.9;
+            updateCart(dt);
             applyCamera();
             updateGhost();
             renderer.render(scene, camera);
@@ -121,6 +122,117 @@ export function setChunk(idx, mesh) {
     m.castShadow = m.receiveShadow = mineStyle;
     scene.add(m);
     chunks.set(idx, m);
+}
+
+// segment lining rings of the boring machine (not pickable: a click goes to the wall behind them)
+const rings = new Map();
+export function setRing(idx, mesh) {
+    const old = rings.get(idx);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); rings.delete(idx); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, metalness: 0.2, side: THREE.DoubleSide }));
+    scene.add(m);
+    rings.set(idx, m);
+}
+export function clearRings() { for (const m of rings.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } rings.clear(); }
+export function ringCount() { return rings.size; }
+
+// ore veins (gold) and water pockets (blue) inside the rock; they sit on the rock's cut wall, so they are pulled toward the camera (polygon offset), and 'x-ray' draws them through the rock
+const bodies = new Map();
+let xrayOn = false;
+export function setBody(id, kind, mesh) {
+    const old = bodies.get(id);
+    if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); bodies.delete(id); }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: kind === 0 ? 0xd9a520 : kind === 2 ? 0xe5251b : kind === 3 ? 0x2fbf5b : 0x2f7de1, flatShading: true, roughness: kind === 0 ? 0.35 : 0.1, metalness: kind === 0 ? 0.7 : 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const m = new THREE.Mesh(g, mat);
+    m.userData.kind = kind;
+    applyXray(m);
+    scene.add(m);
+    bodies.set(id, m);
+}
+function applyXray(m) {
+    if (m.userData.kind >= 2) return;                       // the flagged roofs are drawn on the ceiling, like the ore at a wall
+    m.material.transparent = xrayOn;
+    m.material.opacity = xrayOn ? 0.55 : 1;
+    m.material.depthTest = !xrayOn;
+    m.renderOrder = xrayOn ? 10 : 0;
+    m.material.needsUpdate = true;
+}
+export function setXray(on) { xrayOn = on; for (const m of bodies.values()) applyXray(m); }
+export function clearBodies() { for (const m of bodies.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } bodies.clear(); }
+export function bodyCount() { return bodies.size; }
+
+// the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
+let waterMesh = null;
+export function setWater(mesh) {
+    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh.material.dispose(); waterMesh = null; }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({ color: 0x2a6cb0, transparent: true, opacity: 0.72, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+    waterMesh = new THREE.Mesh(g, mat);
+    waterMesh.receiveShadow = true;
+    scene.add(waterMesh);
+}
+
+// the minecart: a path [x, y, z, x, y, z, ...] (or null to remove it), ridden back and forth at `speed` units per second (the same ping-pong as Minecart in C#); the box turns to the heading and sits on the rails
+let cart = null, cartPath = null, cartCum = null, cartS = 0, cartDir = 1, cartSpeed = 2;
+export function setCart(pts, speed) {
+    if (cart) { scene.remove(cart); cart.geometry.dispose(); cart.material.dispose(); cart = null; }
+    cartPath = null;
+    if (!pts || pts.length < 6) return;
+    cartPath = []; cartCum = [0];
+    for (let i = 0; i < pts.length; i += 3) {
+        const v = new THREE.Vector3(pts[i], pts[i + 1], pts[i + 2]);
+        if (cartPath.length) cartCum.push(cartCum[cartCum.length - 1] + v.distanceTo(cartPath[cartPath.length - 1]));
+        cartPath.push(v);
+    }
+    cartS = 0; cartDir = 1; cartSpeed = speed || 2;
+    cart = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.22), new THREE.MeshStandardMaterial({ color: 0xff9f1a, roughness: 0.5 }));
+    scene.add(cart);
+}
+function updateCart(dt) {
+    if (!cart || !cartPath) return;
+    const len = cartCum[cartCum.length - 1];
+    let d = cartSpeed * dt;
+    while (d > 0) {
+        const room = cartDir > 0 ? len - cartS : cartS;
+        if (d < room) { cartS += cartDir * d; d = 0; } else { cartS = cartDir > 0 ? len : 0; d -= room; cartDir = -cartDir; if (room === 0 && d === 0) break; }
+    }
+    let k = 0;
+    while (k < cartCum.length - 2 && cartCum[k + 1] <= cartS) ++k;
+    const a = cartPath[k], b = cartPath[k + 1], seg = cartCum[k + 1] - cartCum[k];
+    const t = seg > 0 ? (cartS - cartCum[k]) / seg : 0;
+    cart.position.lerpVectors(a, b, t);
+    cart.position.z += 0.16;
+    const h = b.clone().sub(a).multiplyScalar(cartDir);
+    cart.rotation.z = Math.atan2(h.y, h.x);
+}
+export function cartInfo() { return cart ? { s: cartS, dir: cartDir, x: cart.position.x, y: cart.position.y, z: cart.position.z } : null; }
+
+// a file for the user: the bytes arrive as a base64 string-free byte array from .NET
+export function downloadBytes(filename, mime, bytes) {
+    const blob = new Blob([bytes], { type: mime || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function setBrush(radius) { brushRadius = radius; }

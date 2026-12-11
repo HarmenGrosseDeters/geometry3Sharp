@@ -1,0 +1,154 @@
+name: Repair fidelity on Thingi10K
+
+# MeshRobustRepair on the self-intersecting Thingi10K models (benchmarks/BooleanComparison/thingi-pairs/selfint_models.csv, 4476 up to 1M triangles):
+# is the clean result still the right solid? Per model (benchmarks/RepairFidelityThingi): the net volume change and the volume IoU against the winding
+# number solid of the input (also against the solid of its outer faces only, which leaves out interior walls a repair drops on purpose), the certified
+# Hausdorff bound result -> input, the sampled largest distance input (outer surface) -> result, and the chamfer distance. The summary gives the outlier
+# rates per measure and the worst cases (model id, triangles, value; no geometry). Every row is printed to the job log as "row| <json>".
+# No external reference tool runs here (MeshFix is GPL; not used until the owner decides). Manual only (workflow_dispatch, no other trigger): the models are
+# fetched from huggingface at run time, which a PR-tier test never does; no model is committed and no row holds a mesh. GitHub-hosted runners only,
+# read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      count:
+        description: 'Models of the self-intersecting list in the seeded order (0: all up to max_tris; 4476 at 1M triangles)'
+        default: '0'
+      shards:
+        description: 'Number of shards (1 to 64); the models go round robin over them in the seeded order'
+        default: '40'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000)'
+        default: '1000000'
+      rounding:
+        description: 'MeshRobustRepair.SafeRounding (the default of the library is on)'
+        default: 'on'
+      ids:
+        description: 'Only these models (comma list of ids of selfint_models.csv, in this order; empty: the sample of count and max_tris)'
+        default: ''
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900; the repair and the measures)'
+        default: '300'
+      budget_s:
+        description: 'Seconds per sampled measure inside a case (5 to 300); a measure over it is left out of the rates'
+        default: '60'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: repair-fidelity-thingi
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          ROUNDING: ${{ inputs.rounding }}
+          IDS: ${{ inputs.ids }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
+          if e["ROUNDING"] not in ("on", "off"):
+              sys.exit("rounding must be on or off")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/RepairFidelityThingi/RepairFidelityThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          ROUNDING: ${{ inputs.rounding }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          S=benchmarks/RepairFidelityThingi/thingi_fidelity.py
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --mode "$ROUNDING" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases (every row is printed to the log)
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+        run: |
+          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log)
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

@@ -1,0 +1,199 @@
+# MeshMiteredOffset on Thingi10K, judged by MiteredOffsetOracle (driver of Program.cs). Nothing of the data is part of the
+# repository: the models are fetched at run time into a directory outside it, and the rows hold ids, sizes, verdicts and times only.
+#
+#   python3 thingi_offset.py plan <cases.jsonl> [--count N] [--max-tris T] [--min-tris T] [--fractions f1,f2,..] [--modes Outward,Inward]
+#           [--ids 'a b'] [--shard I --shards K]
+#           N models of the clean list (benchmarks/BooleanComparison/thingi-pairs/clean_models.csv: closed, manifold, no degenerate
+#           faces, no self-intersections) in a SplitMix64 order (seed 20261211, a prefix does not depend on N), the shard I of K
+#           (round robin), each with every mode and every fraction of the bounding box diagonal (default 0.005,0.02,0.05; 1 case = 1 process)
+#   python3 thingi_offset.py fetch <dir> <cases.jsonl>       the models of the cases -> <dir>/meshes (huggingface)
+#   python3 thingi_offset.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool MeshMiteredOffsetThingi.dll]
+#           one process per case; resumes (cases in out.jsonl are skipped); a case over the timeout gets the verdict "timeout"
+#   python3 thingi_offset.py summary <out.jsonl|job.log>...  (a job log: its "row| <json>" lines, so a shard that lost its runner still counts) failure rates by mode and fraction, failure classes, one row per failing case
+import argparse, json, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
+import thingi_pairs as tp
+from collections import Counter, defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SEED = 20261211
+MODES = ("Outward", "Inward")
+FRACTIONS = "0.005,0.02,0.05"
+OK = ("ok", "empty")                       # empty: an Inward inset that consumed the solid (a correct answer, Compute() is true)
+WRONG = ("oracle-fail", "not-clean")       # a Success whose result is wrong
+REFUSED = ("refused",)                     # a status other than Success / Empty (Failed, BudgetExceeded, ...): the library says no
+BROKEN = ("error", "load-failed", "timeout", "process failed")
+
+def seeded(ids, seed):
+    pool = sorted(ids, key=int)
+    rng = tp.SplitMix64(seed)
+    for i in range(len(pool) - 1, 0, -1):
+        j = rng.below(i + 1)
+        pool[i], pool[j] = pool[j], pool[i]
+    return pool
+
+def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()):
+    tris = {k: n for k, n in tp.read_clean()}
+    if ids:         # (named models: not restricted by the size limits; models outside the clean list get 0 triangles in the plan)
+        pool = list(dict.fromkeys(ids))
+        tris = {k: tris.get(k, 0) for k in pool}
+    else:
+        pool = [k for k in seeded([k for k in tris if min_tris <= tris[k] <= max_tris], SEED)][:count]
+    cases = []
+    for k in pool[shard::shards]:
+        for m in modes:
+            for f in fractions:
+                cases.append({"case": f"{k}-{m}-{f}", "id": k, "mode": m, "fraction": f, "tris": tris[k]})
+    with open(out, "w") as w:
+        for c in cases:
+            w.write(json.dumps(c) + "\n")
+    print(len(cases), "cases,", len({c["id"] for c in cases}), "models")
+
+def load_cases(p):
+    with open(p) as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+def outside_repository(d):
+    d, r = os.path.realpath(d), os.path.realpath(ROOT)
+    try:
+        return os.path.commonpath([d, r]) != r
+    except ValueError:
+        return True
+
+def fetch(d, cases):
+    if not outside_repository(d):
+        sys.exit(f"fetch: {d} is inside the repository {ROOT}; use a directory outside it (models are never committed)")
+    os.makedirs(d, exist_ok=True)
+    files = tp.file_list(d)
+    ids = sorted({c["id"] for c in load_cases(cases)}, key=int)
+    with tp.ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda k: tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", os.path.join(d, "meshes", os.path.basename(files[k]))), ids))
+    print(len(ids), "models fetched")
+
+def mesh_path(d, k):
+    m = os.path.join(d, "meshes")
+    for n in os.listdir(m):
+        if n.split(".")[0] == k:
+            return os.path.join(m, n)
+    raise FileNotFoundError(k)
+
+ROW_PREFIX = "row| "
+
+def load_rows(paths):
+    """the rows of rows.jsonl files, and of job logs: a line with "row| <json>" (after any prefix such as a timestamp)"""
+    rows = []
+    for p in paths:
+        with open(p, errors="replace") as f:
+            for l in f:
+                i = l.find(ROW_PREFIX)
+                try:
+                    if i >= 0:
+                        rows.append(json.loads(l[i + len(ROW_PREFIX):]))
+                    elif l.startswith("{"):
+                        rows.append(json.loads(l))
+                except ValueError:
+                    pass        # (a line cut by a killed job)
+    return rows
+
+def run(cases, d, out, timeout, tool):
+    done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
+    for c in load_cases(cases):
+        if c["case"] in done:
+            continue
+        t0 = time.time()
+        try:
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])], capture_output=True, text=True, timeout=timeout)
+            got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+            if p.returncode != 0 or not got:
+                got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or "")[-300:])}]
+        except subprocess.TimeoutExpired:
+            got = [{"verdict": "timeout", "timeout_s": timeout}]
+        for r in got[:1]:
+            r.update({"case": c["case"], "id": c["id"], "mode": c["mode"], "fraction": c["fraction"], "tris": r.get("tris", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+            with open(out, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            print(c["case"], r["verdict"], r.get("status", ""), f'{r["wall_s"]}s', flush=True)
+            print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)     # (the row in the job log: a runner that is shut down loses its files, not its log)
+
+def cls(r):
+    """the failure class: the verdict and the status or the message with its numbers masked"""
+    v = r["verdict"]
+    msg = r.get("oracle") or r.get("not_clean") or r.get("error") or ""
+    msg = re.sub(r"[-+]?\d+(\.\d+)?([eE][-+]?\d+)?", "#", msg)[:90]
+    return f"{v} / {r.get('status', '-')} / {msg}" if msg else f"{v} / {r.get('status', '-')}"
+
+def pct(a, q):
+    a = sorted(a)
+    return a[min(len(a) - 1, int(q * len(a)))] if a else float("nan")
+
+def summary(paths):
+    rs = load_rows(paths)
+    seen, uniq = set(), []
+    for r in rs:
+        if r["case"] not in seen:
+            seen.add(r["case"]); uniq.append(r)
+    rs = uniq
+    print(f"## MeshMiteredOffset on Thingi10K ({len(rs)} cases, {len({r['id'] for r in rs})} models)\n")
+    print("A case is a model, a mode and a distance (a fraction of the bounding box diagonal). `wrong` = Success whose result is not clean or fails the oracle; "
+          "`refused` = a status other than Success or Empty (the library says no); `broken` = exception, load failure, timeout. "
+          "Rates are over the cases that are not `empty` (an Inward inset that consumed the solid).\n")
+    print("| mode | fraction | cases | ok | empty | wrong | refused | broken | wrong % | refused % | broken % | median ms | p95 ms |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    g = defaultdict(list)
+    for r in rs:
+        g[(r["mode"], float(r["fraction"]))].append(r)
+    for (m, f), x in sorted(g.items()):
+        c = Counter(r["verdict"] for r in x)
+        n = lambda vs: sum(c[v] for v in vs)
+        den = max(1, len(x) - c["empty"])
+        ms = [r["ms"] for r in x if "ms" in r]
+        print(f"| {m} | {f} | {len(x)} | {c['ok']} | {c['empty']} | {n(WRONG)} | {n(REFUSED)} | {n(BROKEN)} | "
+              f"{100 * n(WRONG) / den:.1f} | {100 * n(REFUSED) / den:.1f} | {100 * n(BROKEN) / den:.1f} | {pct(ms, .5):.0f} | {pct(ms, .95):.0f} |")
+    unknown = [r for r in rs if r["verdict"] not in OK + WRONG + REFUSED + BROKEN]
+    if unknown:
+        print(f"\n{len(unknown)} rows with an unknown verdict: {Counter(r['verdict'] for r in unknown)}")
+    bad = [r for r in rs if r["verdict"] not in OK]
+    print("\n### Failure classes\n")
+    print("| mode | class | cases |")
+    print("|---|---|---|")
+    for (m, k), n in sorted(Counter((r["mode"], cls(r)) for r in bad).items(), key=lambda t: (t[0][0], -t[1])):
+        print(f"| {m} | {k} | {n} |")
+    print("\n### Failing cases (one row per case: model id, triangles, mode, fraction, class, ms)\n")
+    print("| id | tris | mode | fraction | class | ms |")
+    print("|---|---|---|---|---|---|")
+    for r in sorted(bad, key=lambda r: (int(r["id"]), r["mode"], float(r["fraction"]))):
+        print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {cls(r)} | {r.get('ms', '')} |")
+    return 0
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--count", type=int, default=300); p.add_argument("--max-tris", type=int, default=20000)
+    p.add_argument("--min-tris", type=int, default=12); p.add_argument("--fractions", default=FRACTIONS); p.add_argument("--modes", default=",".join(MODES))
+    p.add_argument("--ids", default="", help="space separated model ids: exactly these models (count and the size limits are ignored)")
+    p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
+    p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=300)
+    p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "MeshMiteredOffsetThingi.dll"))
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    a = ap.parse_args()
+    if a.cmd == "plan":
+        fr = [x for x in a.fractions.split(",") if x]
+        modes = [x for x in a.modes.split(",") if x]
+        if not fr or any(not 0 < float(x) <= 0.5 for x in fr):
+            sys.exit("fractions must be numbers in (0, 0.5]")
+        if not modes or any(m not in MODES for m in modes):
+            sys.exit("modes must be Outward and/or Inward")
+        if not 0 <= a.shard < a.shards:
+            sys.exit("shard must be in [0, shards)")
+        ids = a.ids.split()
+        if any(not x.isdigit() for x in ids):
+            sys.exit("ids must be numbers separated by spaces")
+        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids)
+    elif a.cmd == "fetch": fetch(a.dir, a.cases)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool)
+    else: sys.exit(summary(a.paths))
+
+if __name__ == "__main__":
+    main()

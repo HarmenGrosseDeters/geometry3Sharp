@@ -1,0 +1,192 @@
+// Repair fidelity on real data: MeshRobustRepair on one self-intersecting Thingi10K model, then how far the result is from the input.
+// One process = one case (mesh); one JSON row on stdout (ids, sizes, verdicts, ratios; never a coordinate or a mesh). The driver is
+// thingi_fidelity.py (README.md).
+//
+//   RepairFidelityThingi <mesh> [on|off] [budget_s]
+//
+// The measures, all relative to the input's bounding box diagonal (distances) or to the reference solid (volumes). The reference solid is the winding
+// number solid of the input with inside-out parts oriented as MeshFidelityMetrics reads it:
+//   vol_change  = VolumeExtra - VolumeMissing (net volume change of the result against the reference solid), vol_missing, vol_extra, vol_iou
+//   outer_*     = the same against the solid of the input's outer faces only (interior walls and double layers dropped by design)
+//   hd_res_in   = certified upper bound of the one-sided Hausdorff distance result -> input (the result must lie on the input's surface, up to the
+//                 rounding and the cleanups; a large value is geometry the repair invented), over diag
+//   outer_max_in_res = sampled largest distance of the input's OUTER surface to the result (a lower bound of the one-sided Hausdorff distance
+//                 input -> result; interior walls are left out, so a repair that drops them is not counted as lost)
+//   max_res_in, max_in_res, chamfer = the sampled (lower bound) maxima and the mean over both directions
+//   open_edges_in/out, parts_in, inside_out_parts_in = what kind of input it is; far_area_share_1e3/1e2 = share of the result's area (by triangle centroid) farther than
+//                 1e-3 / 1e-2 of the diagonal from the input's surface (hole caps and invented geometry show here)
+//   wn_matrix = 16 counts [input bin * 4 + result bin] of the winding numbers at 20000 points (bins: < -0.5, |w| < 0.5, one layer, >= 1.5)
+//   signed_vol_in / signed_vol_out = the divergence theorem volumes (diagnostics: the input's is not a volume where it intersects itself)
+// verdict: clean (Apply() true and NotCleanReason empty), not clean, failed (Apply() false, the library says no: no fidelity measures),
+// exception, load-failed. A measure that ran out of its budget (budget_s, default 60 per measure) is NaN and its "*_timeout" flag is set.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using g3;
+using gs;
+
+static class Program
+{
+    static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = ci;
+        CultureInfo.CurrentCulture = ci;
+        if (args.Length < 1 || args.Length > 3 || (args.Length > 1 && args[1] != "on" && args[1] != "off")) {
+            Console.Error.WriteLine("usage: RepairFidelityThingi <mesh> [on|off] [budget_s]");
+            return 1;
+        }
+        string id = Path.GetFileNameWithoutExtension(args[0]);
+        bool rounding = args.Length < 2 || args[1] == "on";
+        double budget = args.Length > 2 ? double.Parse(args[2], ci) : 60;
+        var row = new Dictionary<string, object> { ["id"] = id, ["rounding"] = rounding ? "on" : "off" };
+        DMesh3 mesh = Load(args[0]);
+        if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
+        double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+        row["tris_in"] = mesh.TriangleCount;
+        row["diag"] = diag;
+        try {
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            var sw = Stopwatch.StartNew();
+            bool ok = repair.Apply();
+            row["apply_ms"] = sw.ElapsedMilliseconds;
+            row["apply"] = ok;
+            row["path"] = repair.ResultPath.ToString();
+            row["reason"] = Head(repair.ResultReason);
+            row["topology_changed"] = repair.TopologyChanged;
+            // the library's own account of the result: its volume check against the input (RepairVolumeIoU, NaN where not computed), the components it flipped by
+            // nesting, the exact resolve's reason and rounds, thin components removed, whether the input was returned, and the phases (ms) of the pipeline
+            row["repair_iou"] = repair.RepairVolumeIoU;
+            row["flipped_by_nesting"] = repair.ComponentsFlippedByNesting;
+            row["exact_reason"] = Head(repair.ExactResolveReason);
+            row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+            row["thin_removed"] = repair.ThinComponentsRemoved;
+            row["used_input"] = repair.UsedInput;
+            foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            DMesh3 result = repair.Mesh;
+            row["tris_out"] = result?.TriangleCount ?? 0;
+            string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
+            if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
+            if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
+            // diagnostics: what kind of input is this (open edges, parts, inside-out parts) and how much of the result lies away from the input's surface
+            row["open_edges_in"] = CountBoundaryEdges(mesh);
+            row["open_edges_out"] = CountBoundaryEdges(result);
+            var comps = new MeshConnectedComponents(mesh); comps.FindConnectedT();
+            int negParts = 0;
+            foreach (var comp in comps.Components)
+                if (MeshMeasurements.VolumeArea(mesh, comp.Indices, mesh.GetVertex).x < 0) ++negParts;
+            row["parts_in"] = comps.Count;
+            row["inside_out_parts_in"] = negParts;
+            var tree = new DMeshAABBTree3(mesh, true);
+            foreach (double fr in new[] { 1e-3, 1e-2 }) {
+                double area = 0, far = 0, d2cut = fr * diag * fr * diag;
+                foreach (int tid in result.TriangleIndices()) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; result.GetTriVertices(tid, ref a, ref b, ref c);
+                    double ar = Vector3d.Cross(b - a, c - a).Length * 0.5;
+                    area += ar;
+                    tree.FindNearestTriangle((a + b + c) / 3, out double dsq);
+                    if (dsq > d2cut) far += ar;
+                }
+                row["far_area_share_" + (fr == 1e-3 ? "1e3" : "1e2")] = area > 0 ? far / area : 0.0;
+            }
+            // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
+            // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
+            if (mesh.TriangleCount <= 300000) {
+                var inTree = tree; var outTree = new DMeshAABBTree3(result, true);
+                var box = MeshRepairMetrics.TriangleBounds(mesh);
+                var rnd = new Random(1);
+                var wm = new int[16];
+                for (int i = 0; i < 20000; ++i) {
+                    var q = new Vector3d(box.Min.x + rnd.NextDouble() * box.Width, box.Min.y + rnd.NextDouble() * box.Height, box.Min.z + rnd.NextDouble() * box.Depth);
+                    wm[WBin(inTree.FastWindingNumber(q)) * 4 + WBin(outTree.FastWindingNumber(q))]++;
+                }
+                row["wn_matrix"] = wm;
+            }
+            row["signed_vol_in"] = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
+            row["signed_vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
+
+            // sampled measures (MeshFidelityMetrics) against the input
+            var fm = new MeshFidelityMetrics(mesh, result) {   // (the volume measures orient the reference themselves)
+                SurfaceSamples = 20000, VolumeSamples = 100000, Curvature = false, OuterSurface = true,
+                RelativeThresholds = new[] { 0.001, 0.01 }, CancelF = Deadline(budget)
+            };
+            var sw2 = Stopwatch.StartNew();
+            bool fmOk = fm.Compute();
+            row["fm_ms"] = sw2.ElapsedMilliseconds;
+            row["fm_ok"] = fmOk;
+            if (fmOk) {
+                row["vol_iou"] = fm.VolumeIoU; row["vol_missing"] = fm.VolumeMissing; row["vol_extra"] = fm.VolumeExtra;
+                row["vol_change"] = fm.VolumeExtra - fm.VolumeMissing;
+                row["outer_vol_iou"] = fm.OuterVolumeIoU; row["outer_vol_missing"] = fm.OuterVolumeMissing; row["outer_vol_extra"] = fm.OuterVolumeExtra;
+                row["outer_vol_change"] = fm.OuterVolumeExtra - fm.OuterVolumeMissing;
+                row["outer_share"] = fm.OuterShare;
+                row["max_res_in"] = fm.MaxDistanceMeshToReference; row["max_in_res"] = fm.MaxDistanceReferenceToMesh;
+                row["outer_max_in_res"] = fm.OuterMaxDistanceReferenceToMesh;
+                row["chamfer"] = fm.Chamfer;
+                row["recall_001"] = fm.Recall[0]; row["precision_001"] = fm.Precision[0];
+                row["outer_recall_001"] = fm.OuterRecall != null ? fm.OuterRecall[0] : double.NaN;
+            } else row["fm_timeout"] = true;
+
+            // certified one-sided Hausdorff distance result -> input
+            var hd = new MeshHausdorffDistance(result, mesh) { Symmetric = false, RelativeTolerance = 1e-6, MaxSubdivisions = 2000000, CancelF = Deadline(budget) };
+            var sw3 = Stopwatch.StartNew();
+            bool hdOk = hd.Compute();
+            row["hd_ms"] = sw3.ElapsedMilliseconds;
+            row["hd_ok"] = hdOk;
+            row["hd_converged"] = hd.Converged;
+            if (hdOk) { row["hd_res_in"] = hd.UpperBound / diag; row["hd_res_in_lo"] = hd.LowerBound / diag; } else row["hd_timeout"] = true;
+            Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+        }
+        return 0;
+    }
+
+    static int WBin(double w) => w < -0.5 ? 0 : w < 0.5 ? 1 : w < 1.5 ? 2 : 3;
+
+    static int CountBoundaryEdges(DMesh3 m)
+    {
+        int n = 0;
+        foreach (int e in m.BoundaryEdgeIndices()) ++n;
+        return n;
+    }
+
+    static Func<bool> Deadline(double seconds)
+    {
+        var sw = Stopwatch.StartNew();
+        return () => sw.Elapsed.TotalSeconds > seconds;
+    }
+
+    static string Head(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        int nl = s.IndexOfAny(new[] { '\r', '\n' });
+        if (nl >= 0) s = s.Substring(0, nl);
+        return s.Length > 160 ? s.Substring(0, 160) : s;
+    }
+
+    static void Emit(Dictionary<string, object> row, string verdict)
+    {
+        row["verdict"] = verdict;
+        var o = new Dictionary<string, object>();
+        foreach (var kv in row)   // (NaN and infinities as strings: JSON has no literal for them)
+            o[kv.Key] = kv.Value is double d && (double.IsNaN(d) || double.IsInfinity(d)) ? (object)d.ToString(ci) : kv.Value;
+        Console.WriteLine(JsonSerializer.Serialize(o));
+        Console.Out.Flush();
+    }
+
+    static DMesh3 Load(string file)
+    {
+        var builder = new DMesh3Builder();
+        IOReadResult rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
+        if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+        DMesh3 a = builder.Meshes[0];
+        for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
+        return a;
+    }
+}

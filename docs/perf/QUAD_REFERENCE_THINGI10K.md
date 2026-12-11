@@ -1,0 +1,33 @@
+# QuadRemesher against Instant Meshes and QuadriFlow on Thingi10K (#2535)
+
+The same 850 closed Thingi10K models as [QUAD_REMESHER_THINGI10K.md](QUAD_REMESHER_THINGI10K.md) (ids in `benchmarks/MeshRepairBenchmark/cases/quad_thingi_list850.txt`), target 0.04 of the bounding box diagonal. Run 48783364581 of `.github/workflows/quad-reference.yml` (GitHub-hosted runners, 12 shards; driver `benchmarks/MeshRepairBenchmark/quad_reference.py`; rows on the data branch `runs/quad-reference`).
+
+## Method
+
+- Tools: `QuadRemesher` (the library, default options, with the retry of #2576), Instant Meshes (BSD-3 plus the Enhancements clause, commit `7b31608`) and QuadriFlow (MIT, commit `810b7a0`), built from their public repositories at the pinned commits and run as black boxes ([sources](../sources/meshing-and-repair.md)). No source of them is read or ported; no binary or mesh is committed.
+- Input and target: the input as OBJ; the target is `area / edge²` quads. The pinned Instant Meshes writes about 4.05 times the quads it is asked for: measured on a sphere of 5,120 triangles with a local build of the pinned commit (gcc 13, cmake below 4; `-f` 200 gives 808, 800 gives 3314, 3200 gives 13028), three points of one model, so a rule of thumb rather than a calibration. It gets a quarter of the target; the median faces / target of 0.99 over the corpus shows that this matched the density. The column faces / target shows the density reached.
+- Judge: the same code for every tool (`BENCH_REPAIR=quadeval`). Success means closed, manifold and the input's Euler characteristic. This is stricter than "a mesh came out": a result of the wrong genus is a failure.
+- Memory: every tool process is capped at 6 GiB. Time is the wall time of the tool process (ours: `Compute()` only), on a GitHub-hosted runner shared by one shard at a time; compare orders of magnitude only.
+
+## Result
+
+| Tool | Success | Genus 0 | Genus 1 | Genus 2-3 | Genus 4+ | Quad share | Irregular / vertex | Corner dev. p95 | Aspect p95 | Faces / target | Median time |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| QuadriFlow | 597 (70.2 %) | 94.2 % | 80.8 % | 60.8 % | 24.2 % | 100 % | 0.064 | 28.9° | 1.96 | 0.93 | 1.2 s |
+| QuadRemesher | 453 (53.3 %) | 75.1 % | 59.9 % | 44.3 % | 14.2 % | 86 % | 0.145 | 22.0° | 1.54 | not recorded | 3.5 s |
+| Instant Meshes | 188 (22.1 %) | 37.8 % | 22.6 % | 8.2 % | 0.9 % | 100 % | 0.082 | 25.8° | 1.79 | 0.99 | 0.23 s |
+
+Quality columns are medians over the successful models of each tool. The time of QuadRemesher is `Compute()` only (input already loaded); the time of the other two is the whole tool process including reading and writing the OBJ, so the rows are not a like-for-like timing.
+
+- QuadRemesher closes 14 models that QuadriFlow does not; QuadriFlow closes 158 that QuadRemesher does not (71 genus 0, 42 genus 1, 21 genus 2-3, 24 genus 4+; 76 under 10k triangles). 611 of 850 are closed by at least one of the two.
+- Failures of QuadRemesher are all refusals (`NoFaces`: the extracted faces do not close up). It never returns an open or wrong-genus mesh as a success.
+- The reference tools fail silently, with a mesh that is not usable under the judge. Instant Meshes: 589 open or non-manifold and of a wrong Euler characteristic, 36 open or non-manifold, 34 closed but of a wrong genus, 3 without output. QuadriFlow: 160 open or non-manifold and of a wrong Euler characteristic, 71 closed but of a wrong genus, 21 open or non-manifold, 1 abort (`SIGABRT`).
+- Each tool's quality medians are over its own successes, which are different sets of models. On the 439 models that both QuadRemesher and QuadriFlow close the picture is the same: QuadRemesher has the better shaped quads (corner deviation 21.9° against 28.5°, aspect 1.54 against 1.90), but fewer of them (86 % quads against 100 %) and more irregular vertices (0.145 against 0.062 per vertex).
+
+## What follows
+
+- The gap to QuadriFlow is largest on genus 0 (75 % against 94 %) and in the tail of high genus (14 % against 24 %), not in the size class (all classes lie within a few points of the totals).
+- The strict judge penalizes the reference tools for a changed genus (71 QuadriFlow results are closed and manifold but of another genus); under a judge of "closed and manifold" QuadriFlow would score higher. The comparison is meant for a library that promises the input's topology.
+- Paper ideas that could explain the gap (not measured here): QuadriFlow solves the integer offsets as a network flow with a repair step that guarantees a closed quad mesh from the field it gets (Huang et al., 2018); QuadRemesher has the same flow in `PureQuads`, which is opt-in and closed 3.8 % at 0.04 on this corpus (92 % `BudgetExceeded`), so the default path lacks the repair that closes the genus 0 cases. The candidate lever is a cheaper closing step on the default path.
+
+Reproduce: dispatch `quad-reference.yml` (inputs `shards`, `mesh_range`, `tools`, `edge`); `mesh_range 0:20` is a smoke run.

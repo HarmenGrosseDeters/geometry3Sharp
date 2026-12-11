@@ -233,6 +233,354 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.Hash(), b.Hash());
         }
 
+        static BenchPlan LShape(int benches = 3) => new BenchPlan {
+            Benches = benches,
+            Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(30, 4), new Vector2d(30, 20), new Vector2d(20, 20), new Vector2d(20, 30), new Vector2d(4, 30) },
+        };
+
+        [Fact]
+        public void BenchPlan_OffsetOfARectangle_MovesEveryEdge_AndTheAreaFollowsTheClosedForm()
+        {
+            var rect = new List<Vector2d> { new Vector2d(2, 3), new Vector2d(10, 3), new Vector2d(10, 7), new Vector2d(2, 7) };
+            var o = BenchPlan.Offset(rect, 0.5);
+            Assert.Equal(new[] { new Vector2d(1.5, 2.5), new Vector2d(10.5, 2.5), new Vector2d(10.5, 7.5), new Vector2d(1.5, 7.5) }, o);
+            var l = LShape().Outline;                                          // a polygon with a reflex corner
+            foreach (double d in new[] { -1.0, 0.25, 1.5 })
+                Assert.Equal(BenchPlan.OffsetArea(l, d), BenchPlan.SignedArea(BenchPlan.Offset(l, d)), 9);
+        }
+
+        [Fact]
+        public void BenchPlan_WithObliqueCorners_FollowsTheClosedForms()
+        {
+            // a pentagon with acute, obtuse and reflex corners: the miter length depends on the corner angle
+            var plan = new BenchPlan { Benches = 2, Outline = new List<Vector2d> { new Vector2d(6, 6), new Vector2d(26, 8), new Vector2d(18, 16), new Vector2d(26, 26), new Vector2d(8, 24) } };
+            Assert.True(plan.Build());
+            foreach (double d in new[] { -1.0, 0.5, 1.5 })
+                Assert.Equal(BenchPlan.OffsetArea(plan.Outline, d), BenchPlan.SignedArea(BenchPlan.Offset(plan.Outline, d)), 9);
+            for (int k = 0; k < 2; ++k) {
+                DMesh3 c = plan.Cutter(k);
+                Assert.True(MeshCheck.Of(c, false).Closed);
+                Assert.Equal(plan.CutterVolume(k), Shapes.Volume(c), 8);
+            }
+        }
+
+        [Fact]
+        public void BenchPlan_RefusesBadOutlines_AndOutlinesTooSmallForTheBenches()
+        {
+            var bow = new BenchPlan { Outline = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(8, 8), new Vector2d(8, 0), new Vector2d(0, 8) } };
+            Assert.False(bow.Build());
+            Assert.Contains("simple", bow.Error);
+            var touch = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(4, 0), new Vector2d(0, 8) } };
+            Assert.False(touch.Build());
+            var thin = new BenchPlan { Benches = 2, Outline = new List<Vector2d> { new Vector2d(10, 10), new Vector2d(16, 10), new Vector2d(16, 30), new Vector2d(10, 30) } };   // the second bench has no width left (inset 3 on both sides)
+            Assert.False(thin.Build());
+            Assert.Contains("does not fit", thin.Error);
+            var small = LShape(10);
+            Assert.False(small.Build());
+            Assert.Contains("does not fit", small.Error);
+            Assert.Empty(small.Floors);
+            var cw = LShape(2);
+            cw.Outline.Reverse();                                              // clockwise input is accepted
+            Assert.True(cw.Build());
+            Assert.True(BenchPlan.SignedArea(cw.Floors[0]) > 0);
+        }
+
+        [Fact]
+        public void BenchPlan_RefusesAnOutlineWhoseTopWouldFoldOver_RepeatedVerticesAndSpikes()
+        {
+            // a U shape with a slot 2 wide: the batter (0.5 per unit over 3 units) moves each slot wall 1.5 outwards, so the slot closes at the top
+            var u = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(24, 4), new Vector2d(24, 24), new Vector2d(15, 24), new Vector2d(15, 12), new Vector2d(13, 12), new Vector2d(13, 24), new Vector2d(4, 24) } };
+            Assert.False(u.Build());
+            Assert.Contains("run into each other", u.Error);
+            Assert.Empty(u.Floors);
+            u.Outline[3] = new Vector2d(18, 24); u.Outline[4] = new Vector2d(18, 12); u.Outline[5] = new Vector2d(10, 12); u.Outline[6] = new Vector2d(10, 24);      // the same U with a slot 8 wide is fine
+            Assert.True(u.Build(), u.Error);
+            Assert.True(MeshCheck.Of(u.Cutter(0), false).Closed);
+            var dup = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(20, 4), new Vector2d(20, 4), new Vector2d(20, 20), new Vector2d(4, 20) } };
+            Assert.False(dup.Build());                                                    // a repeated vertex
+            Assert.Contains("not a simple polygon", dup.Error);
+            Assert.Null(BenchPlan.Offset(dup.Outline, 1));                                // and the offset refuses it too
+            var spike = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(24, 4), new Vector2d(24, 20), new Vector2d(14.02, 20), new Vector2d(14, 30), new Vector2d(13.98, 20), new Vector2d(4, 20) } };
+            Assert.True(BenchPlan.IsSimple(spike.Outline));
+            Assert.Null(BenchPlan.Offset(spike.Outline, 1));                              // the miter at the tip is unbounded
+            Assert.False(spike.Build());
+            Assert.Contains("spike", spike.Error);
+        }
+
+        [Fact]
+        public void BenchPlan_Cutters_AreClosedSolids_OfTheClosedFormVolume()
+        {
+            BenchPlan plan = LShape(3);
+            Assert.True(plan.Build());
+            Assert.Equal(3, plan.Floors.Count);
+            for (int k = 0; k < 3; ++k) {
+                DMesh3 c = plan.Cutter(k);
+                MeshCheck chk = MeshCheck.Of(c, false);
+                Assert.True(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite);
+                Assert.Equal(plan.CutterVolume(k), Shapes.Volume(c), 8);
+                Assert.Equal(plan.FloorZ(k), c.GetBounds().Min.z);
+                Assert.Equal(plan.Top, c.GetBounds().Max.z);
+            }
+            Assert.True(BenchPlan.SignedArea(plan.Floors[1]) < BenchPlan.SignedArea(plan.Floors[0]));
+        }
+
+        [Fact]
+        public void BenchPlan_OfARectangle_GivesTheBenchesOfTheFixedPit()
+        {
+            var plan = new BenchPlan { Benches = 4, Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(28, 4), new Vector2d(28, 28), new Vector2d(4, 28) } };
+            Assert.True(plan.Build());
+            for (int k = 0; k < 4; ++k) {
+                // the same rectangle as CreatePit's BenchCutter would take for floor k, inset by 3 per bench (berm 2 + batter 0.5 * height 2)
+                double inset = 3 * k;
+                DMesh3 fixedBench = MineWorld.BenchCutter(4 + inset, 4 + inset, 28 - inset, 28 - inset, plan.FloorZ(k), 11, 0.5);
+                DMesh3 planned = plan.Cutter(k);
+                Assert.Equal(Shapes.Volume(fixedBench), Shapes.Volume(planned), 9);
+                Assert.Equal(fixedBench.GetBounds().Min, planned.GetBounds().Min);
+                Assert.Equal(fixedBench.GetBounds().Max, planned.GetBounds().Max);
+            }
+        }
+
+        [Fact]
+        public void PlannedPit_RemovesTheVolumeOfTheUnionOfTheCutters_AndTheMineStaysSound()
+        {
+            BenchPlan plan = LShape(3);
+            MineWorld w = MineWorld.CreatePlannedPit(plan, out string err);
+            Assert.NotNull(w);
+            Assert.Equal("", err);
+            double before = w.Layers.Sum(l => l.World.Chunks.Sum(c => Shapes.Volume(c)));
+            // the cutters were applied before the balance start, so rebuild the plain mine for the removed volume
+            var plain = new MineWorld(32, 32, 2, 8, 4);
+            double full = plain.Layers.Sum(l => l.InitialVolume);
+            DMesh3 union = plan.Cutter(0);
+            for (int k = 1; k < 3; ++k) {
+                var u = new ExactMeshBoolean(union, plan.Cutter(k), ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute());
+                union = u.Result;
+            }
+            var box = Shapes.Box(new Vector3d(16, 16, 5), new Vector3d(16, 16, 5), 2);
+            var inter = new ExactMeshBoolean(union, box, ExactMeshBoolean.Operations.Intersection);
+            Assert.True(inter.Compute());
+            Assert.Equal(Shapes.Volume(inter.Result), full - before, 8);
+            foreach (MineLayer l in w.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.Equal(0, w.Failed);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+            var r = w.Cut(new Vector3d(10, 10, 6), new Vector3d(1, 0, 0), new CutParams(), true);   // the planned pit can be mined on
+            Assert.True(r.Ok && r.Sound);
+        }
+
+        [Theory]
+        [InlineData(1, 8, 20, 20, "x min")]       // the top outline (floor outline plus 1.5) leaves the field on one side only
+        [InlineData(8, 1, 20, 20, "y min")]
+        [InlineData(8, 8, 31, 20, "x max")]
+        [InlineData(8, 8, 20, 31, "y max")]
+        public void PlannedPit_RefusesAPlanOutsideTheField_OnEverySide(double x0, double y0, double x1, double y1, string side)
+        {
+            var plan = new BenchPlan { Benches = 1, Outline = new List<Vector2d> { new Vector2d(x0, y0), new Vector2d(x1, y0), new Vector2d(x1, y1), new Vector2d(x0, y1) } };
+            Assert.Null(MineWorld.CreatePlannedPit(plan, out string err));
+            Assert.Contains("leaves the 32 by 32 field", err);
+        }
+
+        [Fact]
+        public void BenchPlan_ScalingThePlanByTwo_ScalesTheCutterBitForBit()
+        {
+            BenchPlan a = LShape(3), b = LShape(3);
+            for (int i = 0; i < b.Outline.Count; ++i) b.Outline[i] *= 2;
+            b.FloorTop *= 2; b.BenchHeight *= 2; b.Top *= 2; b.Berm *= 2;
+            Assert.True(a.Build()); Assert.True(b.Build());
+            for (int k = 0; k < 3; ++k) {
+                DMesh3 ca = a.Cutter(k), cb = b.Cutter(k);
+                Assert.Equal(ca.VertexCount, cb.VertexCount);
+                for (int v = 0; v < ca.VertexCount; ++v) Assert.Equal(ca.GetVertex(v) * 2, cb.GetVertex(v));
+                Assert.Equal(ca.TriangleCount, cb.TriangleCount);
+            }
+        }
+
+        [Fact]
+        public void HambachScenario_BuildsAPitAtItsOwnScale_AndRemovesTheVolumeOfItsBenches()
+        {
+            MineWorld w = HambachScenario.Create(out string err);
+            Assert.True(w != null, err);
+            Assert.Equal("", err);
+            Assert.Equal(20.0, w.Metres);
+            Assert.Equal(8000.0, w.M3Per);                                       // 1 unit = 20 m
+            Assert.Equal(10.0, MineWorld.UnitMetres);                            // the default scale of the other mines is untouched
+            BenchPlan plan = HambachScenario.Plan();
+            Assert.True(plan.Build());
+            Assert.Equal(5, plan.Floors.Count);
+            Assert.Equal(2.0, plan.FloorZ(4));                                   // the last floor is the top of the seam
+            var plain = new MineWorld(32, 32, 2, 8, 4);
+            double full = plain.Layers.Sum(l => l.InitialVolume), left = w.Layers.Sum(l => l.World.Chunks.Sum(c => Shapes.Volume(c)));
+            DMesh3 union = plan.Cutter(0);
+            for (int k = 1; k < 5; ++k) {
+                var u = new ExactMeshBoolean(union, plan.Cutter(k), ExactMeshBoolean.Operations.Union);
+                Assert.True(u.Compute());
+                union = u.Result;
+            }
+            var inter = new ExactMeshBoolean(union, Shapes.Box(new Vector3d(16, 16, 5), new Vector3d(16, 16, 5), 2), ExactMeshBoolean.Operations.Intersection);
+            Assert.True(inter.Compute());
+            Assert.Equal(Shapes.Volume(inter.Result), full - left, 7);
+            Assert.True(full - left > 100, "the pit is a real hole");
+            foreach (MineLayer l in w.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.Equal(0, w.Failed);
+        }
+
+        [Fact]
+        public void Scale_OfAMine_ChangesTheReportedVolumesOnly()
+        {
+            var a = new MineWorld(24, 24, 2, 8, 4);
+            var b = new MineWorld(24, 24, 2, 8, 4, 20);
+            Assert.Equal(a.Hash(), b.Hash());                                    // the geometry is in units
+            a.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            b.Cut(new Vector3d(12, 12, 9.5), new Vector3d(1, 0, 0), new CutParams(), false);
+            Assert.Equal(a.Hash(), b.Hash());
+            Assert.Equal(a.OverburdenRemoved, b.OverburdenRemoved);
+            Assert.Equal(a.M3Per * 8, b.M3Per);
+            var r10 = new MineWorld(24, 24, 2, 8, 4).Dump(new Vector3d(4, 4, 10), 2, 1, 1.5);
+            var r20 = new MineWorld(24, 24, 2, 8, 4, 20).Dump(new Vector3d(4, 4, 10), 2, 1, 1.5);
+            double Need(string st) { var m = System.Text.RegularExpressions.Regex.Match(st, @"heap needs ([\d,]+) m3"); return double.Parse(m.Groups[1].Value.Replace(",", ""), System.Globalization.CultureInfo.InvariantCulture); }
+            Assert.Equal(8.0, Need(r20.status) / Need(r10.status), 2);           // the same heap, reported in m3 of the larger unit
+        }
+
+        // a pit of one bench with a 16 by 16 floor at height z0 and walls leaning out by 0.5 per unit of height: the void below level h is the integral of (16 + (z - z0))^2
+        static MineWorld OneBenchPit(double floorZ) =>
+            MineWorld.CreatePlannedPit(new BenchPlan { Benches = 1, FloorTop = floorZ, Outline = new List<Vector2d> { new Vector2d(8, 8), new Vector2d(24, 8), new Vector2d(24, 24), new Vector2d(8, 24) } }, out _);
+        static double PitVoid(double floorZ, double h) { double u = Math.Max(0, h - floorZ); return (Math.Pow(16 + u, 3) - 16 * 16 * 16) / 3; }
+
+        [Theory]
+        [InlineData(4.0, 3.0)]        // below the floor: no water
+        [InlineData(4.0, 4.0)]
+        [InlineData(4.0, 5.5)]
+        [InlineData(4.0, 6.0)]        // exactly on a chunk plane of the overburden
+        [InlineData(4.0, 6.0625)]
+        [InlineData(4.0, 7.25)]
+        [InlineData(4.0, 10.0)]       // up to the rim of the world
+        [InlineData(1.0, 1.5)]        // a floor in the coal seam: both layers hold water
+        [InlineData(1.0, 2.0)]        // the layer boundary
+        [InlineData(1.0, 3.25)]
+        [InlineData(1.0, 10.0)]
+        public void Lake_HoldsTheExactVoidBelowTheLevel_AndItsSurfaceIsTheSectionOfThePit(double floorZ, double h)
+        {
+            MineWorld w = OneBenchPit(floorZ);
+            Assert.NotNull(w);
+            MineWorld.LakeResult r = w.Lake(h);
+            Assert.True(r.Ok, r.Status);
+            Assert.Equal(PitVoid(floorZ, h), r.Volume, 8);
+            double side = 16 + Math.Max(0, h - floorZ);
+            Assert.Equal(h > floorZ ? side * side : 0.0, r.SurfaceArea, 8);
+            if (h > floorZ) {
+                Assert.NotNull(r.Surface);
+                double area = 0;
+                for (int t = 0; t < r.Surface.indices.Length; t += 3) {
+                    var p = new Vector3d[3];
+                    for (int c = 0; c < 3; ++c) { int v = r.Surface.indices[t + c]; p[c] = new Vector3d(r.Surface.positions[3 * v], r.Surface.positions[3 * v + 1], r.Surface.positions[3 * v + 2]); Assert.Equal((float)h, (float)p[c].z); }
+                    area += (p[1] - p[0]).Cross(p[2] - p[0]).z / 2;
+                }
+                Assert.Equal(side * side, area, 3);                              // float positions: the sum of the drawn triangles
+            } else Assert.Null(r.Surface);
+        }
+
+        [Fact]
+        public void Lake_OfAnUntouchedWorld_IsEmpty_AndTheLevelForAVolumeIsMonotone()
+        {
+            Assert.Equal(0.0, new MineWorld().Lake(7).Volume, 12);
+            MineWorld w = OneBenchPit(4);
+            double v1 = w.Lake(5, false).Volume, v2 = w.Lake(6.5, false).Volume, v3 = w.Lake(9, false).Volume;
+            Assert.True(v1 < v2 && v2 < v3);
+            double target = PitVoid(4, 5.5), res = 1.0 / 256;
+            double level = w.LevelForVolume(target, res);
+            Assert.InRange(level, 5.5 - res, 5.5 + res);
+            Assert.True(w.Lake(level, false).Volume >= target);
+            Assert.True(w.Lake(level - res, false).Volume < target);
+            Assert.Equal(w.TopZ, w.LevelForVolume(1e9));                          // more water than the pit holds: to the rim
+        }
+
+        [Fact]
+        public void Lake_AfterACut_HoldsTheCutsVoidAndTheMassBalanceStillCloses()
+        {
+            var w = new MineWorld();
+            w.Cut(new Vector3d(12, 12, 6), new Vector3d(1, 0, 0), new CutParams(), false);
+            double removedBelow = w.Lake(10, false).Volume;                        // the void below the top = everything the cut removed
+            Assert.Equal(w.OverburdenRemoved + w.CoalRemoved, removedBelow, 8);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
+        [Fact]
+        public void Cuts_WithNonDyadicCutters_LeaveEveryChunkPlaneVertexExactlyOnItsPlane()
+        {
+            // the seam hiding (ChunkedWorld.VisibleTriangles) compares plane coordinates exactly: a vertex that the Booleans leave a few ulps off a chunk plane would draw
+            // interface faces between solid chunks. The exact Boolean rounds an implicit point on an axis-parallel plane to that plane's coordinate, so none is off:
+            // checked on bucket-wheel cuts with arbitrary headings (exact rational circle points, not dyadic), shears and a pit
+            MineWorld w = MineWorld.CreatePit();
+            var cp = new CutParams { Shear = 0.5 };
+            w.Cut(new Vector3d(16, 5.496615921399451, 7.842385563425473), new Vector3d(0, 0.6155828413644737, -0.7880721828726357), cp, false);
+            w.Cut(new Vector3d(14.8, 8.43, 5.85), new Vector3d(-0.06357319694897268, 0.6586481177292746, -0.7497606989175752), cp, false);
+            w.Cut(new Vector3d(12.3, 12.7, 7.2), new Vector3d(0.9, 0.3, 0), new CutParams { Shear = 0.25 }, false);
+            int onPlane = 0;
+            foreach (MineLayer l in w.Layers) {
+                ChunkedWorld cw = l.World;
+                foreach (DMesh3 m in cw.Chunks) foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    var v = new[] { m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c) };
+                    for (int axis = 0; axis < 3; ++axis) {
+                        double step = axis == 0 ? cw.Cx : axis == 1 ? cw.Cy : cw.Cz;
+                        double c = Math.Round(v[0][axis] / step) * step;
+                        double d = Math.Max(Math.Abs(v[0][axis] - c), Math.Max(Math.Abs(v[1][axis] - c), Math.Abs(v[2][axis] - c)));
+                        Assert.True(d == 0 || d >= 1e-5, $"a triangle {d:E2} off a chunk plane");        // a face lies on its plane or is nowhere near one
+                        if (d == 0) ++onPlane;
+                    }
+                }
+            }
+            Assert.True(onPlane > 1000, "the check looked at faces on chunk planes");
+        }
+
+        [Fact]
+        public void SeedPit_OfSeed42_IsPinnedToTheBitsOfTheBrowserCheck()
+        {
+            // the same line as `DigSpikeNative seedpit '{"Seed":42}'` and the browser (e2e/mine-game.mjs): the seed mixing, the warm-up and every
+            // later step of the generator, the planner and the exact cuts change this hash
+            Assert.Equal("seedpit seed=42 corners=10 benches=2 failed=0 out=4ef3882260463026", MineScript.RunSeed("{\"Seed\":42}"));
+            Assert.NotEqual(MineScript.RunSeed("{\"Seed\":42}"), MineScript.RunSeed("{\"Seed\":43}"));
+        }
+
+        [Fact]
+        public void BenchPlan_FromSeed_AlwaysBuilds_IsDeterministic_AndVaries()
+        {
+            var shapes = new HashSet<string>(); var corners = new HashSet<int>(); var bench = new HashSet<int>();
+            double rMin = 99, rMax = 0;
+            for (uint seed = 1; seed <= 60; ++seed) {
+                BenchPlan a = BenchPlan.FromSeed(seed), b = BenchPlan.FromSeed(seed);
+                Assert.True(a.Build(), $"seed {seed}: {a.Error}");
+                Assert.InRange(a.Benches, 2, 3);
+                Assert.InRange(a.Outline.Count, 7, 10);
+                Assert.Equal(a.Outline, b.Outline);                                 // the same seed, the same plan
+                Assert.Equal(a.Benches, b.Benches);
+                foreach (Vector2d v in a.Outline) { Assert.Equal(v.x, Math.Round(v.x * 16) / 16); Assert.InRange(v.x, 2, 30); Assert.InRange(v.y, 2, 30); }
+                corners.Add(a.Outline.Count); bench.Add(a.Benches);
+                foreach (Vector2d v in a.Outline) { double r = Math.Sqrt((v.x - 16) * (v.x - 16) + (v.y - 16) * (v.y - 16)); rMin = Math.Min(rMin, r); rMax = Math.Max(rMax, r); }
+                shapes.Add(string.Join(";", a.Outline.Select(v => $"{v.x},{v.y}")) + "|" + a.Benches);
+            }
+            Assert.True(shapes.Count >= 55, "the seeds give different pits");
+            Assert.Equal(new[] { 7, 8, 9, 10 }, corners.OrderBy(x => x).ToArray());
+            Assert.Equal(new[] { 2, 3 }, bench.OrderBy(x => x).ToArray());
+            Assert.InRange(rMin, 9.9, 10.5);                                       // the radii use their whole range 10 .. 13
+            Assert.InRange(rMax, 12.5, 13.1);
+        }
+
+        [Theory]
+        [InlineData(1u)]
+        [InlineData(7u)]
+        [InlineData(42u)]
+        public void PlannedPit_OfASeed_IsSound_AndTheSameSeedGivesTheSameBits(uint seed)
+        {
+            MineWorld a = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed), out string err), b = MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed), out _);
+            Assert.True(a != null, err);
+            Assert.Equal(a.Hash(), b.Hash());
+            Assert.Equal(0, a.Failed);
+            foreach (MineLayer l in a.Layers) foreach (DMesh3 c in l.World.Chunks) if (c.TriangleCount > 0) Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.True(a.Layers.Sum(l => l.InitialVolume) < new MineWorld(32, 32, 2, 8, 4).Layers.Sum(l => l.InitialVolume) - 50, "the pit removed ground");
+            Assert.NotEqual(a.Hash(), MineWorld.CreatePlannedPit(BenchPlan.FromSeed(seed + 1), out _).Hash());
+        }
+
         [Fact]
         public void Frustum_HasTheClosedFormVolume()
         {

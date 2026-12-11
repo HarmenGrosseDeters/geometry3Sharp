@@ -35,6 +35,9 @@ namespace geometry3Sharp.Tests
         {
             if (ConvexC1CornersField != null)
                 ConvexC1CornersField.SetValue(op, enabled);
+            // the #2345 legacy-corner reproducers need the offsets as they were before the per-plane face rule (#2363), which no longer self-intersects on attempt 0 there
+            if (!enabled)
+                op.PerPlaneFacesEnabled = false;
         }
 
         /// <summary>

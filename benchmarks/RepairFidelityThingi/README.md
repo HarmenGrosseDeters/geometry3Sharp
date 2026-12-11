@@ -1,0 +1,32 @@
+# RepairFidelityThingi
+
+`MeshRobustRepair` on the self-intersecting Thingi10K models (`benchmarks/BooleanComparison/thingi-pairs/selfint_models.csv`; 4476 of them have at most 1M
+triangles): the repair returns a clean mesh, but is it still the right solid? Nothing of the data is committed; the models are fetched from huggingface at run
+time into a directory outside the repository, and the rows hold ids, sizes, verdicts and ratios, never a mesh or a coordinate. Every row is also printed to the job
+log as `row| <json>`; `summary` reads rows files and saved job logs.
+
+One process is one model and prints one JSON row. Measures (volumes are shares of the reference solid, distances shares of the input's bounding box diagonal):
+
+| field | meaning |
+|---|---|
+| `vol_change`, `vol_missing`, `vol_extra`, `vol_iou` | the result against the winding number solid of the input (inside-out parts oriented), `MeshFidelityMetrics`; `vol_change` = extra - missing |
+| `outer_vol_*` | the same against the solid of the input's outer faces only (interior walls and double layers dropped, which a repair does on purpose) |
+| `hd_res_in` | certified upper bound of the one-sided Hausdorff distance result -> input (`MeshHausdorffDistance`): geometry the repair invented; computed to a tolerance of 1e-6 of the diagonal, far below the smallest reporting bin (1e-4), so an exact repair bins as 0 |
+| `outer_max_in_res`, `max_in_res`, `max_res_in`, `chamfer` | sampled (lower bound) largest distances input (outer surface / all faces) -> result, result -> input, and the mean over both |
+| `signed_vol_in/out` | divergence theorem volumes (diagnostic: the input's is not a volume where it intersects itself) |
+| `verdict` | `clean`, `not clean`, `failed` (`Apply()` false, no measures), `exception`, `load-failed`, `timeout`, `process failed` |
+
+The thresholds of the summary (volume 0.1 / 1 / 5 %, distance 1e-4 / 1e-3 / 1e-2 of the diagonal) are reporting bins, not pass criteria. The measures that need sampling have a
+budget per case (`--budget`, default 60 s); a measure over it is left out of the rates and counted. No external repair tool runs yet: MeshFix is GPL, so it needs an owner decision first.
+
+```
+dotnet build benchmarks/RepairFidelityThingi/RepairFidelityThingi.csproj -c Release
+S=benchmarks/RepairFidelityThingi/thingi_fidelity.py
+python3 $S plan cases.jsonl --count 50 --shard 0 --shards 4       # --max-tris 1000000 --mode on|off; count 0 = all
+python3 $S fetch ~/thingi-data cases.jsonl
+python3 $S run cases.jsonl ~/thingi-data rows.jsonl --timeout 300
+python3 $S summary rows.jsonl
+python3 benchmarks/RepairFidelityThingi/test_thingi_fidelity.py   # planning and summary, no network
+```
+
+On GitHub the workflow `repair-fidelity-thingi.yml` (manual only, read-only token, GitHub-hosted, 40 shards by default) runs the shards and writes the summary to the step summary and the log.

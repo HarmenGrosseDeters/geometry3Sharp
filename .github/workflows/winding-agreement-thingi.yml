@@ -1,0 +1,146 @@
+name: FastWindingNumber vs exact winding on Thingi10K
+
+# FastWindingNumber (beta 1.5 as MeshWindingNumberSolidify, and the default 2.0) against the exact DMeshAABBTree3.WindingNumber on a seeded sample of
+# Thingi10K models (benchmarks/WindingAgreementThingi): uniform points, points next to the surface (1e-5 .. 5e-2 diagonals) and nodes of the
+# Solidify lattice next to the surface. The summary gives the rate of wrong inside/outside decisions (fast > 0.5 differs from exact > 0.5) by point class and
+# distance to the surface, clear mismatches (|exact - 0.5| >= 0.25) apart, and the worst models (id, triangles, counts; no geometry).
+# Every row is printed into the job log ("row| {json}") as well as uploaded, so a killed shard keeps its rows; `thingi_winding.py summary job.log` reads them.
+# Manual only (workflow_dispatch, no other trigger): the models are fetched from huggingface at run time, which a PR-tier test never does; no model is
+# committed and no row holds a mesh. GitHub-hosted runners only, read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      sets:
+        description: 'Model lists, comma separated: clean (closed, manifold solids) and/or selfint (self-intersecting models)'
+        default: 'clean,selfint'
+      count:
+        description: 'Models per set (1 to 3000) in the seeded order'
+        default: '300'
+      shards:
+        description: 'Number of shards (1 to 32), many small ones'
+        default: '12'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000)'
+        default: '100000'
+      points:
+        description: 'Query points per class (uniform, near, grid) and model (10 to 5000)'
+        default: '600'
+      timeout_s:
+        description: 'Timeout per model in seconds (30 to 900); the model stops sampling at half of it and reports what it has'
+        default: '240'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: winding-agreement-thingi
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          SETS: ${{ inputs.sets }}
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          POINTS: ${{ inputs.points }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 1, 3000); num("SHARDS", 1, 32); num("MAX_TRIS", 12, 1000000); num("POINTS", 10, 5000); num("TIMEOUT_S", 30, 900)
+          if e["SETS"] not in ("clean", "selfint", "clean,selfint", "selfint,clean"):
+              sys.exit("sets must be clean, selfint or clean,selfint")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/WindingAgreementThingi/WindingAgreementThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          SETS: ${{ inputs.sets }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          POINTS: ${{ inputs.points }}
+        run: |
+          S=benchmarks/WindingAgreementThingi/thingi_winding.py
+          python3 -I $S plan cases.jsonl --sets "$SETS" --count "$COUNT" --max-tris "$MAX_TRIS" --points "$POINTS" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 -I benchmarks/WindingAgreementThingi/thingi_winding.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/WindingAgreementThingi/thingi_winding.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

@@ -8,15 +8,15 @@ ANCHORS = [
     ('if (EnableEarlyPieceBudgetCheck && MaxPieces > 0', 'int before = PointCount;',
      '856856e7b7f083f550e833420fd3696df2fb94cb69c7e8cff94e6c6cd7a2445b'),
     ('bool is_ghost_segment(Segment s)', 'int[] touched_points(InputTriangle t)',
-     '43fd1c6716acd0cdca31d771607ce53122c3e72a9340ee8e474c675bbb095ec1'),
+     '245f71f1ab641e2cd1dc45104446d28274049392053d5e786189d730fee4f3c8'),
     ('int[] touched_points(InputTriangle t)', 'int predicted_pieces(int ti)',
      'f8db47c2a83bd6da6f21c1e65ca8f2d6642881eea730a38b1d7990cfb781c6e4'),
     ('int predicted_pieces(int ti)', 'void build_points()',
-     '445f53f6220b65efe32cc42b50be54b02869e2b4aaabd24a27fcf7053ac56462'),
+     '0df59a3ad2162a6fc1ac4727af5a41127de956f9f1881a78a9e7347c3f041fe9'),
     ('void prepare_triangle(int ti, PrepareScratch scratch)', 'void triangulate(int ti',
-     '1f3d7ffa00284d6b2666c57b471cc4089c8e2b88fd1db47b45942b98b0ceb299'),
+     '6a62249a9fe62e61c4ac17e7a0cd9e95502ba48465c5bb0b72ccbf919989a5af'),
     ('void intersect(int ti, int ui)', '// Devillers and Guigue (2002), the proper case',
-     '7bf4bc8a880da6f0a83693b1e9f60866fd69b36a51f216a76e04b552b828c3c3'),
+     'ad19508af35934558a383db3d94d2b2462e62463f470461d95147ec7591c693f'),
     ('bool clip_into(InputTriangle t, int p, int q, int line)', '// r (on the line p-q)',
      '89fe0c25f6ba3a34ce1b9b82c0c240a57fa7e71b4b00dbaa94575f177d61f8f8'),
 ]
@@ -131,6 +131,27 @@ def run(timeout_ms=8000):
          rc_partition + [extra_corner_drop >= 0, extra_corner_drop <= known_rc],
          1 + (known_rc - extra_corner_drop) > pieces, 'unsat'),
     ]
+    # R1 post-intersection open-region culling (#2409, #2538):
+    # - intersect() records crossMeshMask[ti] |= 1UL << U.Mesh when T.Mesh != U.Mesh (point/segment/coplanar counts unchanged).
+    # - prepare_triangle() skips when PostCulled != null && PostCulled[ti] (matching triangulate() returning no pieces).
+    # - endpoint_budget_lower_bound() and predicted_pieces() both test is_culled(ti) = Culled[ti] || (PostCulled != null && PostCulled[ti]),
+    #   so a post-culled triangle contributes 0 identically to both the lower bound and the predicted/exact piece count.
+    post_culled = z3.Bool('post_culled')
+    eff_lower = z3.If(post_culled, 0, 1 + known_rc)
+    eff_pieces = z3.If(post_culled, 0, pieces)
+    checks.extend([
+        ('post_culled_lower_bound_never_exceeds_post_culled_pieces',
+         rc_partition, eff_lower > eff_pieces, 'unsat'),
+        ('post_culled_budget_exclusion_stays_sound',
+         rc_partition + [0 <= prior_lower, prior_lower <= prior_exact, 0 <= later_exact,
+                         prior_lower + eff_lower > limit],
+         prior_exact + eff_pieces + later_exact <= limit, 'unsat'),
+        ('post_culled_can_succeed_under_budget_where_unculled_exceeds',
+         rc_partition + [0 <= prior_exact, 0 <= later_exact, post_culled,
+                         prior_exact + later_exact <= limit,
+                         prior_exact + pieces + later_exact > limit],
+         prior_exact + eff_pieces + later_exact <= limit, 'sat'),
+    ])
     return report([check_expr(*row, timeout_ms, 'QF_LIA') for row in checks] + geometry_obligations(timeout_ms))
 
 

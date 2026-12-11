@@ -210,6 +210,54 @@ namespace geometry3Sharp.Tests
             Assert.IsType<InvalidOperationException>(e.InnerException);
         }
 
+        sealed class ThreadRecordingStream : MemoryStream
+        {
+            readonly HashSet<int> threads;
+            public ThreadRecordingStream(HashSet<int> t) { threads = t; }
+            public override void Write(byte[] buffer, int offset, int count) { lock (threads) threads.Add(System.Threading.Thread.CurrentThread.ManagedThreadId); base.Write(buffer, offset, count); }
+#if NET
+            public override void Write(ReadOnlySpan<byte> buffer) { lock (threads) threads.Add(System.Threading.Thread.CurrentThread.ManagedThreadId); base.Write(buffer); }
+#endif
+        }
+
+        [Fact]
+        public void ParallelStream_NoThreads_MatchesRunAndKeepsOrder()
+        {
+            var a = new List<int>(); var b = new List<int>();
+            var s1 = new ParallelStream<int, int>() { ProducerF = (i) => i * 3, ConsumerF = (i) => a.Add(i) };
+            var s2 = new ParallelStream<int, int>() { ProducerF = (i) => i * 3, ConsumerF = (i) => b.Add(i) };
+            s1.Run(Enumerable.Range(0, 1000));
+            s2.Run_NoThreads(Enumerable.Range(0, 1000));
+            Assert.Equal(b, a);
+            Assert.Equal(Enumerable.Range(0, 1000).Select(i => i * 3), b);
+        }
+
+        [Fact]
+        public void STLWriter_Binary_RunsOnTheCallingThread_AndBytesAreStable()
+        {
+            // the writer must not start threads (a single-threaded WebAssembly runtime hangs on them)
+            int callerId = System.Threading.Thread.CurrentThread.ManagedThreadId;
+            var seen = new HashSet<int>();
+            var big = new DMesh3();
+            for (int i = 0; i < 200; ++i) {
+                int v0 = big.AppendVertex(new Vector3d(i, 0, 0)), v1 = big.AppendVertex(new Vector3d(i + 1, 0, 0)), v2 = big.AppendVertex(new Vector3d(i, 1, 0.5));
+                big.AppendTriangle(v0, v1, v2);
+            }
+            byte[] bytes;
+            using (var ms = new ThreadRecordingStream(seen)) {
+                var w = new BinaryWriter(ms);
+                var opts = WriteOptions.Defaults;
+                Assert.Equal(IOCode.Ok, new STLWriter().Write(w, new List<WriteMesh> { new WriteMesh(big) }, opts).code);
+                w.Flush();
+                bytes = ms.ToArray();
+            }
+            Assert.Equal(84 + 50 * 200, bytes.Length);
+            Assert.Equal(new[] { callerId }, seen.ToArray());
+            // first triangle: a=(0,0,0) b=(1,0,0) c=(0,1,0.5); floats at offset 84+12
+            Assert.Equal(1.0f, BitConverter.ToSingle(bytes, 84 + 12 + 12));
+            Assert.Equal(0.5f, BitConverter.ToSingle(bytes, 84 + 12 + 24 + 8));
+        }
+
         [Fact]
         public void STLWriter_Binary_StreamErrorIsReported()
         {

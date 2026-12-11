@@ -90,7 +90,9 @@ namespace g3
     /// MeshRoundingRepair.InitialFalseContacts) and RoundingClean requires that none is left. Degenerate (zero-area) input
     /// triangles are dropped. The rounding of new vertices can create tiny self-intersections, and intersection
     /// points that nearly coincide give degenerate slivers: SafeRounding repairs both after the rounding
-    /// (MeshRoundingRepair, verified with exact predicates on the doubles), ComputeExactVertices gives the
+    /// (MeshRoundingRepair, verified with exact predicates on the doubles; it moves the surface by up to RoundingMaxDisplacement
+    /// of the diagonal, and the volume of the result changes with it by up to that distance times the area: Rounding.VolumeChange
+    /// reports the change), ComputeExactVertices gives the
     /// exact rational coordinates of the vertices instead.
     /// New vertices that lie exactly inside a flat region of the result or on a straight edge between two flat
     /// regions (eg the crossings of the edges of overlapping coplanar faces) are removed and the regions
@@ -299,6 +301,8 @@ namespace g3
         /// budget: the largest number of pieces (triangles of the arrangement, Counts["pieces"]) that Compute() takes on;
         /// with more, it stops before the triangulation with Status BudgetExceeded. By default, the count is computed
         /// exactly after preparing the intersection crossings. 0 (the default): no limit.
+        /// Pieces of open-input regions culled early before triangulation (#2409 R1) are excluded from MaxPieces,
+        /// Counts["predicted_pieces"], and Counts["piece_lower_bound"] (since they are neither prepared nor built).
         /// The time of the classification grows with the pieces: for open input meshes, a winding number per piece and
         /// open mesh, most of them carried from a neighbouring piece.
         /// </summary>
@@ -608,8 +612,8 @@ namespace g3
         /// coordinate system; Result's coordinates are these rounded to the nearest double, except the vertices that split
         /// edges where solids touch: their entries are the exact midpoints of the edges, their coordinates the midpoints
         /// of the rounded ends (which can differ from the rounded exact midpoint by an ulp). With SafeRounding (the default)
-        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices by tiny
-        /// amounts, so that their entries no longer round to Result's coordinates. Set SafeRounding = false where the
+        /// the entries are those before the repair, for the vertex ids that remain: the repair moves some vertices (by at most
+        /// RoundingMaxDisplacement of the diagonal, see Rounding.VolumeChange for the volume), so that their entries no longer round to Result's coordinates. Set SafeRounding = false where the
         /// rounded exact coordinates are needed.
         /// </summary>
         public ExactPoint3[] ResultExactVertices;
@@ -788,6 +792,19 @@ namespace g3
         internal long TracedMismatches;
         /// <summary> tests (VerifyTracedOpenWinding): per differing threshold, the direct value's distance to the nearest half-integer </summary>
         internal List<double> TracedMismatchMargins;
+        /// <summary>
+        /// #2409 R1: early classification and culling of connected open-input regions that have finite Biot-Savart
+        /// gradient bound against every open partner they discard on. Output is identical wherever master's evaluation
+        /// of the culled pieces is certified (with the rim-branch exception where master might fall back to WideBound
+        /// or FastWinding for a piece of a culled triangle).
+        /// </summary>
+        internal bool CullOpenRegions = true;
+        internal int OpenRegionCulled;
+        internal int OpenRegionCullEvaluations;
+        internal bool R1FallbackTriggered;
+        bool antipodalPrepared;
+        bool[] r1CulledBy;
+        bool r1FallbackNoCull;
         /// <summary> #2409 (lever 3, tests): number of patch_winding evaluations executed in classify </summary>
         internal long PatchWindingEvaluated;
         // for tests: triangles per batch of the arrangement's candidate pair search
@@ -1101,6 +1118,12 @@ namespace g3
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
+            OpenRegionCulled = 0;
+            OpenRegionCullEvaluations = 0;
+            if (r1FallbackNoCull == false)
+                R1FallbackTriggered = false;
+            antipodalPrepared = false;
+            r1CulledBy = null;
             PatchWindingEvaluated = 0;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
@@ -1206,6 +1229,10 @@ namespace g3
                 arr.PrecomputedSelfPairs = forwarded;
             }
             arr.EnableEarlyPieceBudgetCheck = EnableEarlyPieceBudgetCheck;
+            if (should_cull_open_regions(inputs, sheet)) {
+                arr.TrackCrossMeshTouch = true;
+                arr.PostIntersectionCuller = this;
+            }
             // (the built-in Difference and Intersection only: a WindingPredicate may keep points outside the first mesh;
             // the first mesh closed, so that the exact ray decides inside and outside)
             // (Difference: inside the first mesh; Intersection: inside every mesh, so against each closed one, in mesh order)
@@ -1241,6 +1268,8 @@ namespace g3
             Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
+            Counts["r1_open_culled"] = arr.PostCulledCount;
+            Counts["r1_open_evals"] = OpenRegionCullEvaluations;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
             Counts["points"] = arr.PointCount;
             Counts["merged_points"] = arr.MergedPoints;
@@ -1269,6 +1298,25 @@ namespace g3
             if (SheetReason != SheetRefusal.None) {
                 Result = null;
                 return fail(BooleanStatus.SheetRefused, SheetError);
+            }
+            // (#2409 R1) OpenInputsWithoutEffect exactness fallback: if R1 culled an input region of X via w_Y > 0.5
+            // (so keep == false without seeing Y's effect on X), and Y had no other piece where its winding changed a
+            // kept/dropped decision, re-run without R1 so OpenInputsWithoutEffect matches master identically.
+            if (Cancellation.IsCancellationRequested == false && arr.PostCulledCount > 0 && r1CulledBy != null
+                && classifiedWithoutEffect != null && classifiedWithoutEffect.Count > 0 && r1FallbackNoCull == false) {
+                bool conflict = false;
+                foreach (int m in classifiedWithoutEffect)
+                    if (m >= 0 && m < r1CulledBy.Length && r1CulledBy[m])
+                        conflict = true;
+                if (conflict) {
+                    R1FallbackTriggered = true;
+                    r1FallbackNoCull = true;
+                    try {
+                        return Compute();
+                    } finally {
+                        r1FallbackNoCull = false;
+                    }
+                }
             }
             // (#1587: before the certificate takes the classification, so a failed run keeps none)
             if (Cancellation.IsCancellationRequested == false) {
@@ -2073,6 +2121,11 @@ namespace g3
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
+            OpenRegionCulled = 0;
+            OpenRegionCullEvaluations = 0;
+            R1FallbackTriggered = false;
+            antipodalPrepared = false;
+            r1CulledBy = null;
             return fail(BooleanStatus.Cancelled, "cancelled");
         }
 
@@ -2345,29 +2398,7 @@ namespace g3
             }
             // the open meshes with few boundary segments and triangles are evaluated by the Antipodal Method (its segments and the box
             // the exact ray needs, computed here: the parallel evaluation only reads), the others by fast winding numbers
-            OpenBoundarySegments = new int[nm];
-            for (int m = 0; m < nm; ++m) {
-                OpenBoundarySegments[m] = -1;
-                if (ExactWinding[m] || (sheetRole != null && sheetRole[m]))
-                    continue;
-                if (arr.Meshes[m].TriangleCount >= AntipodalMaxTriangles) {
-                    OpenBoundarySegments[m] = -2;
-                    continue;
-                }
-                Vector3d[] segments = BoundarySegments(arr.Meshes[m]);
-                OpenBoundarySegments[m] = segments.Length / 2;
-                if (segments.Length / 2 < AntipodalMaxBoundarySegments) {
-                    antipodalSegments[m] = antipodal_grid(segments);
-                    antipodalExact[m] = antipodal_exact(segments);
-                    antipodalFar[m] = far_points(m, 64);
-                    antipodalFar[m].Segments = antipodalFar[m].Shift > 0 ? antipodal_grid(segments, antipodalFar[m].Shift) : antipodalSegments[m];
-                    if (AntipodalHierarchical && segments.Length / 2 >= AntipodalTreeMinSegments)
-                        antipodalFar[m].Tree = AntipodalTree.Build(antipodalFar[m].Segments);
-                    // (#1587: the fast-winding tree of the rim's branch, built on first use; the dictionary is filled here,
-                    // serially, and only read by the parallel evaluation)
-                    antipodalWindingTrees[m] = new TreeSlot();
-                }
-            }
+            prepare_antipodal_meshes();
             // the fast-winding trees of the other open meshes, concurrently (each is independent, built from its own
             // mesh; the dictionary is filled serially afterwards, in mesh order)
             var built = new DMeshAABBTree3[openMeshes.Count];
@@ -3679,6 +3710,720 @@ namespace g3
             // is at most r (1 - u)^-3 <= r (1 + 3.0001u); fl(r f) >= r f (1 - u) needs f >= 1 + 4.0002u: k = 6 (n = 3, c = 3;
             // and 4 eps for the subnormal part, as above). Before: (1 + 1e-15))
             return length > 0 || count > 0 ? r * Factor(6) + 4 * double.Epsilon : r;
+        }
+
+        void prepare_antipodal_meshes()
+        {
+            if (antipodalPrepared)
+                return;
+            antipodalPrepared = true;
+            int nm = arr.Meshes.Count;
+            OpenBoundarySegments = new int[nm];
+            for (int m = 0; m < nm; ++m) {
+                OpenBoundarySegments[m] = -1;
+                if (ExactWinding[m] || (sheetRole != null && sheetRole[m]))
+                    continue;
+                if (arr.Meshes[m].TriangleCount >= AntipodalMaxTriangles) {
+                    OpenBoundarySegments[m] = -2;
+                    continue;
+                }
+                Vector3d[] segments = BoundarySegments(arr.Meshes[m]);
+                OpenBoundarySegments[m] = segments.Length / 2;
+                if (segments.Length / 2 < AntipodalMaxBoundarySegments) {
+                    antipodalSegments[m] = antipodal_grid(segments);
+                    antipodalExact[m] = antipodal_exact(segments);
+                    antipodalFar[m] = far_points(m, 64);
+                    antipodalFar[m].Segments = antipodalFar[m].Shift > 0 ? antipodal_grid(segments, antipodalFar[m].Shift) : antipodalSegments[m];
+                    if (AntipodalHierarchical && segments.Length / 2 >= AntipodalTreeMinSegments)
+                        antipodalFar[m].Tree = AntipodalTree.Build(antipodalFar[m].Segments);
+                    // (#1587: the fast-winding tree of the rim's branch, built on first use; the dictionary is filled here,
+                    // serially, and only read by the parallel evaluation)
+                    antipodalWindingTrees[m] = new TreeSlot();
+                }
+            }
+        }
+
+        bool should_cull_open_regions(List<DMesh3> inputs, bool[] sheet)
+        {
+            if (r1FallbackNoCull || CullOpenRegions == false || WindingPredicate is not null || sheet != null)
+                return false;
+            if (inputs.Count < 2 || inputs.Count > 64)
+                return false;
+            if (Operation != Operations.Union && Operation != Operations.Difference && Operation != Operations.Intersection)
+                return false;
+            if (UnresolvedByFastWinding == false)
+                return false;
+            if (RecordCertificate || RetainClassification)
+                return false;
+            int openCount = 0;
+            bool hasAntipodalCandidate = false;
+            for (int m = 0; m < inputs.Count; ++m) {
+                if (ExactWinding[m])
+                    continue;
+                openCount++;
+                if (inputs[m].TriangleCount < AntipodalMaxTriangles)
+                    hasAntipodalCandidate = true;
+            }
+            if (openCount < 2 || hasAntipodalCandidate == false)
+                return false;
+            if (Operation == Operations.Difference) {
+                // Difference(A \ B): an open mesh X != 0 can only be discarded by Y == 0 (if Y == 0 is open and Antipodal);
+                // X == 0 can be discarded by any open Antipodal Y > 0.
+                if (ExactWinding[0] == false && inputs[0].TriangleCount < AntipodalMaxTriangles)
+                    return true;
+                if (ExactWinding[0])
+                    return false;
+                for (int m = 1; m < inputs.Count; ++m)
+                    if (ExactWinding[m] == false && inputs[m].TriangleCount < AntipodalMaxTriangles)
+                        return true;
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// #2409 R1: early classification and culling of connected regions of input triangles of an open mesh X
+        /// with no intersection/touch with another Antipodal open mesh Y and finite Biot-Savart gradient bound G_Y,
+        /// before merge.crossings and triangulation.
+        /// Soundness lemma:
+        /// - Every triangle ti in the region has TouchesMesh(ti, Y) == false and is not on an active cross-mesh
+        ///   coplanar plane, so closed_tri(ti) is disjoint from Y's surface; every arrangement piece q of ti
+        ///   lies inside closed_tri(ti), and its box in triCost contains all exact corners of ti, hence ti itself.
+        /// - A certified Antipodal seed evaluation at the exact centroid of ti0 gives w0 (bound e0 &lt;= 1e-6, neither
+        ///   snapped nor undecided), with margin = |w0 - half| - e0 - 2e-6 &gt; 0 and threshold_generalized(w0)
+        ///   discarding X under Operation (Union: w_Y &gt; 0.5; Intersection: w_Y &lt; 0.5; Difference: X==0 &amp; w_Y&gt;0.5,
+        ///   or X&gt;0 &amp; w_0&lt;0.5).
+        /// - Dijkstra accumulates conservative hop bounds next = (a + cp + cq) * (1 + 1e-15) >= a + cp + cq over
+        ///   edges of X (where triCost = gradient_bound(box(t), bbY) * piece_diameter(t)). Where c0 &lt; margin on ti0
+        ///   or acc(t) &lt; margin on reached t, every point x in t satisfies |w_Y(x) - w0| &lt;= acc &lt; margin, so
+        ///   |w_Y(x) - half| &gt; 2e-6; direct Antipodal evaluation (1e-6) agrees on every sub-piece (rim-branch
+        ///   exception as in L1/L2 where direct evaluation falls back to WideBound or FastWinding).
+        /// - Un-cull fixpoint preserves coplanar stacks identically (Rule A) and non-manifold edges of valence &gt;= 3
+        ///   in join_pieces / safeSurfaceEdges (Rule B) identically to master.
+        /// </summary>
+        bool r1_pair_discards_positive(int x, int y, out bool discardIfPos)
+        {
+            discardIfPos = false;
+            if (y == x || ExactWinding[y] || arr.Meshes[y].TriangleCount >= AntipodalMaxTriangles)
+                return false;
+            if (Operation == Operations.Union) {
+                discardIfPos = true;
+                return true;
+            }
+            if (Operation == Operations.Intersection) {
+                discardIfPos = false;
+                return true;
+            }
+            if (Operation == Operations.Difference) {
+                if (x == 0 && y > 0) {
+                    discardIfPos = true;
+                    return true;
+                }
+                if (x > 0 && y == 0) {
+                    discardIfPos = false;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        internal void PostIntersectionCullOpen()
+        {
+            int nm = arr.Meshes.Count;
+            bool hasActive = arr.HasActiveCoplanarPlanes;
+            bool anyEligibleCut = false;
+            for (int x = 0; x < nm && anyEligibleCut == false; ++x) {
+                if (ExactWinding[x])
+                    continue;
+                List<int> mtris = arr.MeshTriangles[x];
+                int nx = mtris.Count;
+                if (nx == 0)
+                    continue;
+                bool hasCandidateY = false;
+                for (int y = 0; y < nm; ++y) {
+                    bool dummyPos;
+                    if (r1_pair_discards_positive(x, y, out dummyPos)) {
+                        hasCandidateY = true;
+                        break;
+                    }
+                }
+                if (hasCandidateY == false)
+                    continue;
+                for (int k = 0; k < nx; ++k) {
+                    int ti = mtris[k];
+                    var t = arr.Triangles[ti];
+                    if ((t.Segments.Count == 0 && t.Points.Count == 0)
+                        || t.Degenerate || arr.Culled[ti]
+                        || (hasActive && arr.IsOnActiveCoplanarPlane(ti)))
+                        continue;
+                    for (int y = 0; y < nm; ++y) {
+                        bool dummyPos;
+                        if (r1_pair_discards_positive(x, y, out dummyPos) && arr.TouchesMesh(ti, y) == false) {
+                            anyEligibleCut = true;
+                            break;
+                        }
+                    }
+                    if (anyEligibleCut)
+                        break;
+                }
+            }
+            if (anyEligibleCut == false)
+                return;
+
+            prepare_antipodal_meshes();
+            if (antipodalSegments.Count == 0)
+                return;
+            int nTris = arr.Triangles.Count;
+            var bbCache = new BoundaryBound[nm];
+            var culledByPositive = new int[nTris];
+            for (int ti = 0; ti < nTris; ++ti)
+                culledByPositive[ti] = -1;
+
+            var nmGroups = new List<int[]>();
+            var triToNmEdges = new Dictionary<int, List<int>>();
+            var triCostBuf = new double[6];
+            var heapNode = new List<int>();
+            var heapKey = new List<double>();
+            var dijkVisited = new List<int>();
+            var stack = new List<int>();
+            var comp = new List<int>();
+            var cutTris = new List<int>();
+
+            var candidatesY = new List<int>();
+            var candidatesPos = new List<bool>();
+
+            for (int x = 0; x < nm; ++x) {
+                if (ExactWinding[x])
+                    continue;
+                List<int> mtris = arr.MeshTriangles[x];
+                int nx = mtris.Count;
+                if (nx == 0)
+                    continue;
+                candidatesY.Clear();
+                candidatesPos.Clear();
+                for (int y = 0; y < nm; ++y) {
+                    bool discardIfPos;
+                    if (antipodalSegments.ContainsKey(y) && r1_pair_discards_positive(x, y, out discardIfPos)) {
+                        candidatesY.Add(y);
+                        candidatesPos.Add(discardIfPos);
+                    }
+                }
+                if (candidatesY.Count == 0)
+                    continue;
+
+                bool anyCulledInMesh = false;
+                for (int cy = 0; cy < candidatesY.Count; ++cy) {
+                    int y = candidatesY[cy];
+                    bool discardIfPos = candidatesPos[cy];
+                    cutTris.Clear();
+                    for (int k = 0; k < nx; ++k) {
+                        int ti = mtris[k];
+                        var t = arr.Triangles[ti];
+                        if ((t.Segments.Count == 0 && t.Points.Count == 0)
+                            || t.Degenerate || arr.Culled[ti] || arr.PostCulled[ti]
+                            || arr.TouchesMesh(ti, y) || (hasActive && arr.IsOnActiveCoplanarPlane(ti)))
+                            continue;
+                        cutTris.Add(ti);
+                    }
+                    int nCut = cutTris.Count;
+                    if (nCut == 0)
+                        continue;
+
+                    int[] adjStart, adj;
+                    build_cut_edge_adjacency(cutTris, out adjStart, out adj);
+                    var triCost = new double[nCut];
+                    var acc = new double[nCut];
+                    var inQueueOrComp = new bool[nCut];
+
+                    BoundaryBound bbY = bbCache[y] ?? (bbCache[y] = boundary_bound(antipodalSegments[y]));
+                    Vector3d[] segsY = antipodalSegments[y];
+
+                    for (int k = 0; k < nCut; ++k) {
+                        acc[k] = double.PositiveInfinity;
+                        inQueueOrComp[k] = false;
+                        int ti = cutTris[k];
+                        Index3i c = arr.Triangles[ti].Corners;
+                        Vector3d pa = arr.Approx(c.a), pb = arr.Approx(c.b), pc = arr.Approx(c.c);
+                        double err = arr.ApproxError(c.a) + arr.ApproxError(c.b) + arr.ApproxError(c.c);
+                        for (int q = 0; q < 3; ++q) {
+                            triCostBuf[q] = MathUtil.MinExact(pa[q], MathUtil.MinExact(pb[q], pc[q])) - err;
+                            triCostBuf[q + 3] = MathUtil.MaxExact(pa[q], MathUtil.MaxExact(pb[q], pc[q])) + err;
+                        }
+                        double diam = piece_diameter(pa, pb, pc, err);
+                        double cost = gradient_bound(triCostBuf, 0, bbY) * diam;
+                        triCost[k] = cost < double.PositiveInfinity ? cost : double.PositiveInfinity;
+                    }
+
+                    for (int root = 0; root < nCut; ++root) {
+                        if (inQueueOrComp[root] || double.IsInfinity(triCost[root]))
+                            continue;
+                        comp.Clear();
+                        stack.Clear();
+                        inQueueOrComp[root] = true;
+                        stack.Add(root);
+                        while (stack.Count > 0) {
+                            int cur = stack[stack.Count - 1];
+                            stack.RemoveAt(stack.Count - 1);
+                            comp.Add(cur);
+                            for (int e = adjStart[cur]; e < adjStart[cur + 1]; ++e) {
+                                int nb = adj[e];
+                                if (inQueueOrComp[nb] == false && double.IsInfinity(triCost[nb]) == false) {
+                                    inQueueOrComp[nb] = true;
+                                    stack.Add(nb);
+                                }
+                            }
+                        }
+                        if (comp.Count > 1)
+                            ExactMeshArrangement.MergeSortInts(comp, new int[comp.Count], 0, comp.Count);
+                        cull_finite_g_component(cutTris, comp, adjStart, adj, triCost, y, discardIfPos,
+                            segsY, culledByPositive, acc, dijkVisited, heapNode, heapKey);
+                    }
+                    anyCulledInMesh = true;
+                }
+
+                if (anyCulledInMesh)
+                    collect_culled_nonmanifold_groups(mtris, nmGroups, triToNmEdges);
+            }
+
+            // Un-cull fixpoint: Rule A (coplanar stack integrity) + Rule B (non-manifold valence >= 3 seam edge integrity).
+            uncull_fixpoint(nTris, nmGroups, triToNmEdges);
+
+            int culledCount = 0;
+            for (int ti = 0; ti < nTris; ++ti) {
+                if (arr.PostCulled[ti]) {
+                    culledCount++;
+                    int by = culledByPositive[ti];
+                    if (by >= 0) {
+                        if (r1CulledBy == null)
+                            r1CulledBy = new bool[nm];
+                        r1CulledBy[by] = true;
+                    }
+                }
+            }
+            arr.PostCulledCount = culledCount;
+            OpenRegionCulled = culledCount;
+        }
+
+        void collect_culled_nonmanifold_groups(List<int> mtris, List<int[]> nmGroups,
+            Dictionary<int, List<int>> triToNmEdges)
+        {
+            int nx = mtris.Count;
+            Dictionary<long, int> edgeToGroup = null;
+            List<List<int>> edgeGroups = null;
+            for (int k = 0; k < nx; ++k) {
+                int ti = mtris[k];
+                if (arr.PostCulled[ti] == false)
+                    continue;
+                if (edgeToGroup == null) {
+                    edgeToGroup = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                    edgeGroups = new List<List<int>>();
+                }
+                Index3i c = arr.Triangles[ti].Corners;
+                int c0 = arr.Canonical(c.a), c1 = arr.Canonical(c.b), c2 = arr.Canonical(c.c);
+                register_culled_edge(c0, c1, edgeToGroup, edgeGroups);
+                register_culled_edge(c1, c2, edgeToGroup, edgeGroups);
+                register_culled_edge(c2, c0, edgeToGroup, edgeGroups);
+            }
+            if (edgeGroups == null || edgeGroups.Count == 0)
+                return;
+            for (int k = 0; k < nx; ++k) {
+                int ti = mtris[k];
+                var t = arr.Triangles[ti];
+                if (t.Degenerate || arr.Culled[ti])
+                    continue;
+                Index3i c = t.Corners;
+                int c0 = arr.Canonical(c.a), c1 = arr.Canonical(c.b), c2 = arr.Canonical(c.c);
+                add_tri_to_edge_group(c0, c1, ti, edgeToGroup, edgeGroups);
+                add_tri_to_edge_group(c1, c2, ti, edgeToGroup, edgeGroups);
+                add_tri_to_edge_group(c2, c0, ti, edgeToGroup, edgeGroups);
+            }
+            for (int gid = 0; gid < edgeGroups.Count; ++gid) {
+                List<int> list = edgeGroups[gid];
+                if (list.Count < 3)
+                    continue;
+                var grp = new int[list.Count];
+                int eid = nmGroups.Count;
+                for (int i = 0; i < list.Count; ++i) {
+                    int gti = list[i];
+                    grp[i] = gti;
+                    List<int> eids;
+                    if (triToNmEdges.TryGetValue(gti, out eids) == false)
+                        triToNmEdges[gti] = eids = new List<int>(2);
+                    eids.Add(eid);
+                }
+                nmGroups.Add(grp);
+            }
+        }
+
+        static void register_culled_edge(int u, int v, Dictionary<long, int> edgeToGroup, List<List<int>> edgeGroups)
+        {
+            if (u == v)
+                return;
+            long ek = ExactMeshArrangement.EdgeKey(u, v);
+            int gid;
+            if (edgeToGroup.TryGetValue(ek, out gid) == false) {
+                edgeToGroup[ek] = edgeGroups.Count;
+                edgeGroups.Add(new List<int>(3));
+            }
+        }
+
+        static void add_tri_to_edge_group(int u, int v, int ti, Dictionary<long, int> edgeToGroup, List<List<int>> edgeGroups)
+        {
+            if (u == v)
+                return;
+            int gid;
+            if (edgeToGroup.TryGetValue(ExactMeshArrangement.EdgeKey(u, v), out gid))
+                edgeGroups[gid].Add(ti);
+        }
+
+        void build_cut_edge_adjacency(List<int> cutTris, out int[] start, out int[] adj)
+        {
+            int nx = cutTris.Count;
+            var edgeKeys = new long[3 * nx];
+            var edgeLocal = new int[3 * nx];
+            int ne = 0;
+            for (int k = 0; k < nx; ++k) {
+                int ti = cutTris[k];
+                Index3i c = arr.Triangles[ti].Corners;
+                int c0 = arr.Canonical(c.a), c1 = arr.Canonical(c.b), c2 = arr.Canonical(c.c);
+                if (c0 != c1) { edgeKeys[ne] = ExactMeshArrangement.EdgeKey(c0, c1); edgeLocal[ne++] = k; }
+                if (c1 != c2) { edgeKeys[ne] = ExactMeshArrangement.EdgeKey(c1, c2); edgeLocal[ne++] = k; }
+                if (c2 != c0) { edgeKeys[ne] = ExactMeshArrangement.EdgeKey(c2, c0); edgeLocal[ne++] = k; }
+            }
+            if (ne > 1)
+                r1_sort_edges(edgeKeys, edgeLocal, ne);
+
+            var deg = new int[nx];
+            for (int g0 = 0, g1; g0 < ne; g0 = g1) {
+                g1 = g0 + 1;
+                while (g1 < ne && edgeKeys[g1] == edgeKeys[g0])
+                    g1++;
+                int d = g1 - g0;
+                if (d < 2)
+                    continue;
+                if (d == 2) {
+                    deg[edgeLocal[g0]]++;
+                    deg[edgeLocal[g0 + 1]]++;
+                } else if (d <= 8) {
+                    for (int g = g0; g < g1; ++g)
+                        deg[edgeLocal[g]] += d - 1;
+                } else {
+                    deg[edgeLocal[g0]] += d - 1;
+                    for (int g = g0 + 1; g < g1; ++g)
+                        deg[edgeLocal[g]]++;
+                }
+            }
+
+            start = new int[nx + 1];
+            for (int k = 0; k < nx; ++k)
+                start[k + 1] = start[k] + deg[k];
+            adj = new int[start[nx]];
+            var fill = new int[nx];
+            for (int g0 = 0, g1; g0 < ne; g0 = g1) {
+                g1 = g0 + 1;
+                while (g1 < ne && edgeKeys[g1] == edgeKeys[g0])
+                    g1++;
+                int d = g1 - g0;
+                if (d < 2)
+                    continue;
+                if (d == 2) {
+                    int u = edgeLocal[g0], v = edgeLocal[g0 + 1];
+                    adj[start[u] + fill[u]++] = v;
+                    adj[start[v] + fill[v]++] = u;
+                } else if (d <= 8) {
+                    for (int a = g0; a < g1; ++a) {
+                        int u = edgeLocal[a];
+                        for (int b = a + 1; b < g1; ++b) {
+                            int v = edgeLocal[b];
+                            adj[start[u] + fill[u]++] = v;
+                            adj[start[v] + fill[v]++] = u;
+                        }
+                    }
+                } else {
+                    int u = edgeLocal[g0];
+                    for (int g = g0 + 1; g < g1; ++g) {
+                        int v = edgeLocal[g];
+                        adj[start[u] + fill[u]++] = v;
+                        adj[start[v] + fill[v]++] = u;
+                    }
+                }
+            }
+        }
+
+        static void r1_sort_edges(long[] keys, int[] vals, int count)
+        {
+            // Iterative bottom-up merge sort (analyzer-clean, deterministic O(n log n)).
+            var tmpK = new long[count];
+            var tmpV = new int[count];
+            for (int width = 1; width < count; width <<= 1) {
+                for (int lo = 0; lo < count; lo += 2 * width) {
+                    int mid = Math.Min(lo + width, count);
+                    int hi = Math.Min(lo + 2 * width, count);
+                    int i = lo, j = mid, k = lo;
+                    while (i < mid && j < hi) {
+                        if (keys[i] <= keys[j]) {
+                            tmpK[k] = keys[i]; tmpV[k++] = vals[i++];
+                        } else {
+                            tmpK[k] = keys[j]; tmpV[k++] = vals[j++];
+                        }
+                    }
+                    while (i < mid) { tmpK[k] = keys[i]; tmpV[k++] = vals[i++]; }
+                    while (j < hi) { tmpK[k] = keys[j]; tmpV[k++] = vals[j++]; }
+                    for (int p = lo; p < hi; ++p) { keys[p] = tmpK[p]; vals[p] = tmpV[p]; }
+                }
+            }
+        }
+
+        void cull_finite_g_component(List<int> mtris, List<int> comp, int[] adjStart, int[] adj,
+            double[] triCost, int meshY, bool discardIfPos, Vector3d[] segsY, int[] culledByPositive,
+            double[] acc, List<int> dijkVisited, List<int> heapNode, List<double> heapKey)
+        {
+            const int MaxSeedsPerRegion = 64;
+            const int MaxKeptSeedsPerRegion = 4;
+            int nComp = comp.Count;
+            var done = new bool[nComp];
+            var compIndex = new Dictionary<int, int>(nComp);
+            for (int idx = 0; idx < nComp; ++idx)
+                compIndex[comp[idx]] = idx;
+
+            int seeds = 0, keptSeeds = 0, cursor = 0;
+            while (seeds < MaxSeedsPerRegion) {
+                while (cursor < nComp && done[cursor])
+                    cursor++;
+                if (cursor >= nComp)
+                    break;
+                done[cursor] = true;
+                seeds++;
+                int rootLocal = comp[cursor];
+                int rootTi = mtris[rootLocal];
+
+                double bound;
+                double w0 = antipodal_input_winding(rootTi, meshY, segsY, out bound);
+                if (bound < 0) {
+                    if (++keptSeeds >= MaxKeptSeedsPerRegion)
+                        break;
+                    continue;
+                }
+                double margin = Math.Abs(w0 - (Math.Floor(w0) + 0.5)) - bound - 2e-6;
+                bool discards = (threshold_generalized(w0) > 0) == discardIfPos;
+                if (!(margin > 0)) {
+                    if (discards == false && ++keptSeeds >= MaxKeptSeedsPerRegion)
+                        break;
+                    continue;
+                }
+
+                double c0 = triCost[rootLocal];
+                if (discards && c0 < margin) {
+                    arr.PostCulled[rootTi] = true;
+                    if (discardIfPos)
+                        culledByPositive[rootTi] = meshY;
+                }
+
+                dijkVisited.Clear();
+                heapNode.Clear();
+                heapKey.Clear();
+                acc[rootLocal] = 0;
+                dijkVisited.Add(rootLocal);
+                r1_heap_push(heapNode, heapKey, 0, rootLocal);
+
+                while (heapNode.Count > 0) {
+                    double a; int pLocal;
+                    r1_heap_pop(heapNode, heapKey, out a, out pLocal);
+                    if (acc[pLocal] < a)
+                        continue;
+                    int ci;
+                    if (compIndex.TryGetValue(pLocal, out ci))
+                        done[ci] = true;
+                    if (discards && pLocal != rootLocal) {
+                        int pTi = mtris[pLocal];
+                        arr.PostCulled[pTi] = true;
+                        if (discardIfPos)
+                            culledByPositive[pTi] = meshY;
+                    }
+                    double cp = triCost[pLocal];
+                    for (int e = adjStart[pLocal]; e < adjStart[pLocal + 1]; ++e) {
+                        int qLocal = adj[e];
+                        double cq = triCost[qLocal];
+                        if (double.IsInfinity(cq))
+                            continue;
+                        // Conservative Dijkstra step bound: (a + cp + cq) has at most 2 additions (<= (1 + 2.0001u) exact sum),
+                        // and multiplying by (1 + 1e-15) >= (1 + 1e-15)(1 - u) / (1 + 2.0001u) > 1 strictly bounds exact accumulation.
+                        double next = (a + cp + cq) * (1.0 + 1e-15);
+                        if (!(next < margin))
+                            continue;
+                        if (acc[qLocal] <= next)
+                            continue;
+                        if (double.IsInfinity(acc[qLocal]))
+                            dijkVisited.Add(qLocal);
+                        acc[qLocal] = next;
+                        r1_heap_push(heapNode, heapKey, next, qLocal);
+                    }
+                }
+                for (int k = 0; k < dijkVisited.Count; ++k)
+                    acc[dijkVisited[k]] = double.PositiveInfinity;
+
+                if (discards == false && ++keptSeeds >= MaxKeptSeedsPerRegion)
+                    break;
+            }
+        }
+
+        static void r1_heap_push(List<int> nodes, List<double> keys, double key, int node)
+        {
+            nodes.Add(node);
+            keys.Add(key);
+            int c = nodes.Count - 1;
+            while (c > 0) {
+                int up = (c - 1) >> 1;
+                if (!(keys[c] < keys[up] || (keys[c] == keys[up] && nodes[c] < nodes[up])))
+                    break;
+                int tn = nodes[c]; nodes[c] = nodes[up]; nodes[up] = tn;
+                double tk = keys[c]; keys[c] = keys[up]; keys[up] = tk;
+                c = up;
+            }
+        }
+
+        static void r1_heap_pop(List<int> nodes, List<double> keys, out double key, out int node)
+        {
+            key = keys[0];
+            node = nodes[0];
+            int last = nodes.Count - 1;
+            nodes[0] = nodes[last];
+            keys[0] = keys[last];
+            nodes.RemoveAt(last);
+            keys.RemoveAt(last);
+            int count = nodes.Count;
+            int c = 0;
+            while (true) {
+                int l = (c << 1) + 1, r = l + 1, m = c;
+                if (l < count && (keys[l] < keys[m] || (keys[l] == keys[m] && nodes[l] < nodes[m]))) m = l;
+                if (r < count && (keys[r] < keys[m] || (keys[r] == keys[m] && nodes[r] < nodes[m]))) m = r;
+                if (m == c)
+                    break;
+                int tn = nodes[c]; nodes[c] = nodes[m]; nodes[m] = tn;
+                double tk = keys[c]; keys[c] = keys[m]; keys[m] = tk;
+                c = m;
+            }
+        }
+
+        void uncull_fixpoint(int nTris, List<int[]> nmGroups, Dictionary<int, List<int>> triToNmEdges)
+        {
+            var queue = new Queue<int>();
+            // Rule A: coplanar stack integrity — if any unculled non-degenerate triangle shares a Coplanar link with
+            // a PostCulled triangle ti, un-cull ti so every unculled piece keeps the exact same coplanar stack.
+            for (int ti = 0; ti < nTris; ++ti) {
+                if (arr.PostCulled[ti] == false)
+                    continue;
+                List<int> cop = arr.Triangles[ti].Coplanar;
+                for (int k = 0; k < cop.Count; ++k) {
+                    int u = cop[k];
+                    if (arr.Culled[u] == false && arr.Triangles[u].Degenerate == false && arr.PostCulled[u] == false) {
+                        arr.PostCulled[ti] = false;
+                        queue.Enqueue(ti);
+                        break;
+                    }
+                }
+            }
+            // Rule B: non-manifold edge integrity (valence >= 3) — do not let culling drop an edge from >= 3 pieces
+            // down to 2 pieces, which would wrongly trigger join_pieces / safeSurfaceEdges across the non-manifold seam.
+            for (int eid = 0; eid < nmGroups.Count; ++eid) {
+                int[] grp = nmGroups[eid];
+                int unculled = 0, culled = 0;
+                for (int k = 0; k < grp.Length; ++k) {
+                    if (arr.PostCulled[grp[k]]) culled++;
+                    else unculled++;
+                }
+                if (unculled >= 2 && culled > 0) {
+                    for (int k = 0; k < grp.Length; ++k) {
+                        int ti = grp[k];
+                        if (arr.PostCulled[ti]) {
+                            arr.PostCulled[ti] = false;
+                            queue.Enqueue(ti);
+                        }
+                    }
+                }
+            }
+            while (queue.Count > 0) {
+                int v = queue.Dequeue();
+                List<int> cop = arr.Triangles[v].Coplanar;
+                for (int k = 0; k < cop.Count; ++k) {
+                    int u = cop[k];
+                    if (arr.PostCulled[u]) {
+                        arr.PostCulled[u] = false;
+                        queue.Enqueue(u);
+                    }
+                }
+                List<int> eids;
+                if (triToNmEdges.TryGetValue(v, out eids)) {
+                    for (int j = 0; j < eids.Count; ++j) {
+                        int[] grp = nmGroups[eids[j]];
+                        int unculled = 0, culled = 0;
+                        for (int k = 0; k < grp.Length; ++k) {
+                            if (arr.PostCulled[grp[k]]) culled++;
+                            else unculled++;
+                        }
+                        if (unculled >= 2 && culled > 0) {
+                            for (int k = 0; k < grp.Length; ++k) {
+                                int ti = grp[k];
+                                if (arr.PostCulled[ti]) {
+                                    arr.PostCulled[ti] = false;
+                                    queue.Enqueue(ti);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        double antipodal_input_winding(int ti, int mesh, Vector3d[] segments, out double usedBound)
+        {
+            OpenRegionCullEvaluations++;
+            usedBound = -1;
+            var t = arr.Triangles[ti];
+            ExactPoint3 a = arr.Exact(t.Corners[0]), b = arr.Exact(t.Corners[1]), c = arr.Exact(t.Corners[2]);
+            BigInteger wbc = b.W * c.W, wac = a.W * c.W, wab = a.W * b.W;
+            ExactPoint3 cp = ExactPoint3.CreateUnreduced(
+                a.X * wbc + b.X * wac + c.X * wab,
+                a.Y * wbc + b.Y * wac + c.Y * wab,
+                a.Z * wbc + b.Z * wac + c.Z * wab,
+                3 * a.W * wbc);
+            var center = new Center(cp);
+            center.Input = arr.ToInputVector(cp);
+            FarPoints far = antipodalFar[mesh];
+            Vector3d p = center.GridDouble(far.Shift);
+            double pm = Math.Abs(p.x) + Math.Abs(p.y) + Math.Abs(p.z);
+            if (far.Shift > 0)
+                segments = far.Segments;
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                int j;
+                int chi = front_crossings(-(ti + 2), mesh, arr.Trees[mesh], null, null, center, false, far, out j, 200 * attempt, sourceTriangle: ti);
+                Vector3d x1 = -(far.Scaled[j] - p).Normalized;
+                if (far.Tree != null) {
+                    double wh, bh, fb;
+                    if (antipodal_tree_value(p, pm, x1, chi, far.Segments, far.Tree, AntipodalTheta, 0, 0, out wh, out bh, out fb) == 0 && tree_decides(wh, bh, fb)) {
+                        usedBound = bh;
+                        return wh;
+                    }
+                }
+                double w, bound;
+                int status = antipodal_value(p, pm, x1, chi, segments, out w, out bound);
+                if (status == 1)
+                    break;
+                if (status == 0) {
+                    double snapped = snap_half(w, bound);
+                    if (snapped != w)
+                        break;
+                    usedBound = bound;
+                    return w;
+                }
+                if (attempt == 0 && AntipodalEarlyExit && far.Tree == null) {
+                    bool wideImpossible;
+                    double minBound = antipodal_min_bound(p, pm, segments, out wideImpossible);
+                    if (wideImpossible || minBound > 1e-6)
+                        break;
+                }
+            }
+            return 0.5;
         }
 
         // open_winding with L1: the open meshes decided for piece i's patch take the patch's value, the first piece of a
