@@ -58,6 +58,12 @@ is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced,
 models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids only; the models are fetched at run time on GitHub-hosted runners, never committed). Results and the method:
 [docs/perf/QUAD_REMESHER_THINGI10K.md](../../docs/perf/QUAD_REMESHER_THINGI10K.md).
 
+### Reference comparison (`quad_reference.py`, `quad-reference.yml`)
+
+`.github/workflows/quad-reference.yml` (manual, GitHub-hosted runners) runs `QuadRemesher` and the black-box binaries of Instant Meshes and QuadriFlow on the same 850 models, with the target `area / edge²` quads and
+`BENCH_REPAIR=quadprep` (writes the input as OBJ) and `BENCH_REPAIR=quadeval` (judges a polygon OBJ: closed, manifold, the input's Euler characteristic) so that one judge decides for every tool. `mesh_range 0:20` is the smoke run.
+Rows go to the data branch `runs/quad-reference`; `python3 quad_reference.py report <dir>` prints success, quad share, irregular vertices, corner and aspect percentiles and time by size class and genus.
+
 ## Quality metrics
 Each metric is counted before and after the repair:
 
