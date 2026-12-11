@@ -147,11 +147,6 @@ let xrayOn = false;
 export function setBody(id, kind, mesh) {
     const old = bodies.get(id);
     if (old) { scene.remove(old); old.geometry.dispose(); old.material.dispose(); bodies.delete(id); }
-
-// the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
-let waterMesh = null;
-export function setWater(mesh) {
-    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh.material.dispose(); waterMesh = null; }
     if (!mesh || mesh.indices.length === 0) return;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
@@ -175,6 +170,15 @@ export function setXray(on) { xrayOn = on; for (const m of bodies.values()) appl
 export function clearBodies() { for (const m of bodies.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } bodies.clear(); }
 export function bodyCount() { return bodies.size; }
 
+// the water surface of the lake: { positions, indices, colors } or null; not part of the pick targets
+let waterMesh = null;
+export function setWater(mesh) {
+    if (waterMesh) { scene.remove(waterMesh); waterMesh.geometry.dispose(); waterMesh.material.dispose(); waterMesh = null; }
+    if (!mesh || mesh.indices.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+    g.setIndex(mesh.indices);
+    g.computeVertexNormals();
     const mat = new THREE.MeshStandardMaterial({ color: 0x2a6cb0, transparent: true, opacity: 0.72, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
     waterMesh = new THREE.Mesh(g, mat);
     waterMesh.receiveShadow = true;
