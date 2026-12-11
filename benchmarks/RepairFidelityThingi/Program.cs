@@ -58,6 +58,15 @@ static class Program
             row["path"] = repair.ResultPath.ToString();
             row["reason"] = Head(repair.ResultReason);
             row["topology_changed"] = repair.TopologyChanged;
+            // the library's own account of the result: its volume check against the input (RepairVolumeIoU, NaN where not computed), the components it flipped by
+            // nesting, the exact resolve's reason and rounds, thin components removed, whether the input was returned, and the phases (ms) of the pipeline
+            row["repair_iou"] = repair.RepairVolumeIoU;
+            row["flipped_by_nesting"] = repair.ComponentsFlippedByNesting;
+            row["exact_reason"] = Head(repair.ExactResolveReason);
+            row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+            row["thin_removed"] = repair.ThinComponentsRemoved;
+            row["used_input"] = repair.UsedInput;
+            foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
             DMesh3 result = repair.Mesh;
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);

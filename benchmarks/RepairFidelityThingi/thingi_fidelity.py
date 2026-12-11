@@ -115,6 +115,21 @@ def num(r, k):
             return None
     return v if isinstance(v, (int, float)) and not math.isnan(v) else None
 
+def wn_derived(r):
+    """from the winding number matrix (wn_matrix, 16 counts [input bin * 4 + result bin], bins: w < -0.5, |w| < 0.5, one layer, >= 1.5): the sign-agnostic occupied space of the
+    input and of the result (a bin other than |w| < 0.5), the share of it that is lost, the share of the result's that is added, and 1 - IoU of the two. These do not depend on how
+    the sampled volume reference orients an input whose signed volume is dominated by inside-out or open parts. None without a matrix or an empty input"""
+    m = r.get("wn_matrix")
+    if not m or len(m) != 16:
+        return None
+    occ = (0, 2, 3)
+    a = sum(m[i * 4 + j] for i in occ for j in range(4))            # input occupied
+    b = sum(m[i * 4 + j] for i in range(4) for j in occ)            # result occupied
+    both = sum(m[i * 4 + j] for i in occ for j in occ)
+    if a == 0 or a + b - both == 0:
+        return None
+    return {"wn_lost": 1 - both / a, "wn_added": (1 - both / b) if b else 0.0, "wn_1miou": 1 - both / (a + b - both)}
+
 def pct(a, q):
     a = sorted(a)
     return a[min(len(a) - 1, int(q * len(a)))] if a else float("nan")
@@ -130,6 +145,9 @@ METRICS = [
     ("sampled input -> result, outer surface only, max / diagonal", "outer_max_in_res", None, (1e-4, 1e-3, 1e-2)),
     ("sampled input -> result, all faces, max / diagonal (interior walls count)", "max_in_res", None, (1e-3, 1e-2, 1e-1)),
     ("chamfer (mean both directions) / diagonal", "chamfer", None, (1e-4, 1e-3, 1e-2)),
+    ("winding number occupied space lost (|w| >= 0.5 of the input, sign-agnostic, 20000 points)", "wn_lost", None, (0.01, 0.05, 0.2)),
+    ("winding number occupied space added (result's occupied space the input lacks)", "wn_added", None, (0.01, 0.05, 0.2)),
+    ("winding number 1 - IoU of the occupied spaces", "wn_1miou", None, (0.01, 0.05, 0.2)),
 ]
 
 def summary(paths):
@@ -141,6 +159,8 @@ def summary(paths):
     c = Counter(r["verdict"] for r in rs)
     print("verdicts: " + ", ".join(f"{k} {n}" for k, n in sorted(c.items(), key=lambda t: -t[1])) + "\n")
     ms = [r for r in rs if r["verdict"] in ("clean", "not clean") and r.get("fm_ok") is not None]
+    for r in ms:
+        r.update(wn_derived(r) or {})
     print(f"{len(ms)} cases were measured (Apply() true with a result). Paths: " +
           ", ".join(f"{k} {n}" for k, n in Counter(r.get("path", "?") for r in ms).most_common()) + "\n")
     to = {k: sum(1 for r in ms if r.get(k)) for k in ("fm_timeout", "hd_timeout")}
@@ -167,7 +187,7 @@ def summary(paths):
         print("| closed inputs | n | median | p95 | p99 | max | > t1 | > t2 | > t3 |")
         print("|---|---|---|---|---|---|---|---|---|")
         for name, key, f, th in METRICS:
-            if key not in ("hd_res_in", "vol_change", "vol_iou"):
+            if key not in ("hd_res_in", "vol_change", "vol_iou", "wn_1miou"):
                 continue
             a = [f(v) if f else v for r in closed for v in [num(r, key)] if v is not None]
             print(f"| {name} | {len(a)} | {pct(a, .5):.2e} | {pct(a, .95):.2e} | {pct(a, .99):.2e} | {max(a, default=float('nan')):.2e} | "
