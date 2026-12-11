@@ -1,0 +1,161 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace LigniteDesktop
+{
+    public enum DumpMode
+    {
+        Tiefschuettung,  // low dump below track level into the pit floor
+        Hochschuettung,  // high dump above track level (recultivation / dams)
+        Schwenkbetrieb   // continuous slewing arc block dump along BSW rail
+    }
+
+    /// <summary>
+    /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer, e.g. RWE 755/756)
+    /// coupled to a 4-crawler belt tripper car (Bandschleifenwagen / BSW) on the dump bench conveyor.
+    /// </summary>
+    public sealed class SpreaderAgent
+    {
+        public const double SwellFactor = 1.25;
+        public const double BoomLengthM = 100.0;
+        public const double BridgeLengthM = 45.0;
+        public const double CrestSetbackM = 28.0;
+        public const double ReposeAngleDeg = 35.0;
+
+        public DumpMode Mode { get; set; } = DumpMode.Tiefschuettung;
+        public double TargetLiftM { get; set; } = -12.0;
+        public float SlewHalfArcRad { get; set; } = 50f * MathF.PI / 180f;
+        public float SlewRateRadPerSec { get; set; } = 0.045f;
+        public bool DumpToRight { get; set; } = true;
+
+        public double BswDistanceM { get; private set; }
+        public Vector2 BswPos { get; private set; }
+        public double BswZ { get; private set; }
+        public float BswHeading { get; private set; }
+
+        public Vector2 Pos { get; private set; }
+        public double Z { get; private set; }
+        public float Yaw { get; private set; }
+        public float BoomSlew { get; private set; }
+        public float BoomPitch { get; private set; }
+        public int SlewDirection { get; private set; } = 1;
+
+        public double PendingBankM3 { get; private set; }
+        public double DumpedBankM3 { get; private set; }
+        public double DumpedLooseM3 { get; private set; }
+
+        public Vector2 DischargeTip => new Vector2(
+            Pos.X + (float)(BoomLengthM * Math.Cos(Yaw + BoomSlew)),
+            Pos.Y + (float)(BoomLengthM * Math.Sin(Yaw + BoomSlew)));
+
+        public void ResetToConveyor(DgmTileStore store, ConveyorSegment dumpBench)
+        {
+            PendingBankM3 = 0;
+            DumpedBankM3 = 0;
+            DumpedLooseM3 = 0;
+            BswDistanceM = 40.0;
+            BoomSlew = 0f;
+            SlewDirection = 1;
+            SyncPoseFromBsw(store, dumpBench);
+        }
+
+        public void SyncPoseFromBsw(DgmTileStore store, ConveyorSegment dumpBench)
+        {
+            if (dumpBench == null || dumpBench.Points.Count < 2) return;
+            BswDistanceM = Math.Clamp(BswDistanceM, 0.0, dumpBench.LengthM);
+            BswPos = dumpBench.SamplePointAt(BswDistanceM);
+            Vector2 ahead = dumpBench.SamplePointAt(Math.Min(dumpBench.LengthM, BswDistanceM + 5.0));
+            Vector2 behind = dumpBench.SamplePointAt(Math.Max(0.0, BswDistanceM - 5.0));
+            Vector2 dir = ahead - behind;
+            BswHeading = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : 0f;
+
+            // Spreader stands offset from the BSW rail by BridgeLengthM on the dump side
+            float sideSign = DumpToRight ? -1f : 1f;
+            float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
+            Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            Yaw = dumpNormal;
+
+            if (store != null) {
+                BswPos = new Vector2(
+                    Math.Clamp(BswPos.X, 20f, (float)store.WidthMetres - 20f),
+                    Math.Clamp(BswPos.Y, 20f, (float)store.HeightMetres - 20f));
+                Pos = new Vector2(
+                    Math.Clamp(Pos.X, (float)CrestSetbackM, (float)store.WidthMetres - (float)CrestSetbackM),
+                    Math.Clamp(Pos.Y, (float)CrestSetbackM, (float)store.HeightMetres - (float)CrestSetbackM));
+                BswZ = store.SampleHeight(BswPos.X, BswPos.Y);
+                Z = store.SampleHeight(Pos.X, Pos.Y);
+            }
+
+            BoomPitch = Mode == DumpMode.Hochschuettung ? 0.22f : -0.10f;
+        }
+
+        public void ReceiveOverburden(int materialClass, double bankVolumeM3)
+        {
+            if (materialClass == 3 || bankVolumeM3 <= 0) return;
+            PendingBankM3 += bankVolumeM3;
+        }
+
+        public void Step(double simDt, DgmTileStore store, ConveyorSegment dumpBench, out List<int> touchedTiles, bool flushAll = false)
+        {
+            touchedTiles = new List<int>();
+            if (store == null || dumpBench == null) return;
+            SyncPoseFromBsw(store, dumpBench);
+
+            bool hasWork = PendingBankM3 > 0.01;
+            if (hasWork && simDt > 0) {
+                if (Mode == DumpMode.Schwenkbetrieb || Mode == DumpMode.Tiefschuettung || Mode == DumpMode.Hochschuettung) {
+                    float rate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.55f;
+                    BoomSlew += SlewDirection * rate * (float)simDt;
+                    if (BoomSlew >= SlewHalfArcRad) {
+                        BoomSlew = SlewHalfArcRad;
+                        SlewDirection = -1;
+                        AdvanceBsw(dumpBench, 18.0);
+                    } else if (BoomSlew <= -SlewHalfArcRad) {
+                        BoomSlew = -SlewHalfArcRad;
+                        SlewDirection = 1;
+                        AdvanceBsw(dumpBench, 18.0);
+                    }
+                }
+            }
+
+            double minBatch = flushAll ? 1.0 : 40.0;
+            if (PendingBankM3 >= minBatch) {
+                double dumpBank = PendingBankM3;
+                PendingBankM3 = 0;
+                double looseVol = dumpBank * SwellFactor;
+
+                Vector2 tip = DischargeTip;
+                double tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
+                double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
+
+                // In Tiefschuettung, check target elevation relative to BswZ; if filled, advance BSW along bench
+                double tipZ = store.SampleHeight(tipX, tipY);
+                double targetZ = Mode == DumpMode.Hochschuettung
+                    ? BswZ + Math.Max(4.0, Math.Abs(TargetLiftM))
+                    : BswZ + Math.Min(-2.0, TargetLiftM);
+
+                if (tipZ >= targetZ) {
+                    AdvanceBsw(dumpBench, 22.0);
+                    SyncPoseFromBsw(store, dumpBench);
+                    tip = DischargeTip;
+                    tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
+                    tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
+                }
+
+                double tanRepose = Math.Tan(ReposeAngleDeg * Math.PI / 180.0);
+                touchedTiles = store.DumpHeap(tipX, tipY, looseVol, tanRepose, out _);
+                DumpedBankM3 += dumpBank;
+                DumpedLooseM3 += looseVol;
+            }
+        }
+
+        void AdvanceBsw(ConveyorSegment dumpBench, double stepM)
+        {
+            if (dumpBench == null || dumpBench.LengthM <= 40.0) return;
+            BswDistanceM += stepM;
+            if (BswDistanceM > dumpBench.LengthM - 20.0)
+                BswDistanceM = 20.0;
+        }
+    }
+}

@@ -42,6 +42,7 @@
                         <RadioButton x:Name="ModeDrive" Content="Fahren – Bagger zum Punkt fahren (ohne Schnitt, folgt dem Gelände)" IsChecked="True" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeSingle" Content="Einzelschnitt – ein Block an diesem Punkt" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModePath" Content="Pfad markieren – Böschungslinie setzen, dann Ausführen" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeDump" Content="Kippstrosse setzen – Punkte für Absetzer-Bandlinie setzen" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
 
@@ -102,6 +103,28 @@
                         <CheckBox x:Name="BothCheck" Content="in beide Schwenkrichtungen schneiden" IsChecked="True" Click="Param_Changed" />
                         <CheckBox x:Name="DumpCheck" Content="Abraum hinter dem Bagger verkippen (sichtbarer Haufen)" IsChecked="True" />
                         <CheckBox x:Name="PendelCheck" Content="Scheiben pendeln (Rückweg schneidet die nächste Scheibe)" IsChecked="True" Click="Param_Changed" />
+                    </StackPanel>
+                </Expander>
+
+                <Expander Header="Bandanlage &amp; Absetzer" IsExpanded="True">
+                    <StackPanel>
+                        <CheckBox x:Name="ConveyorEnabledCheck" Content="Bandtransport (7,5 m/s) &amp; Absetzer aktiv" IsChecked="True" Click="ConveyorParam_Changed" />
+                        <TextBlock Text="Verkippungsart (Absetzer)" FontWeight="SemiBold" Margin="0,4,0,2" />
+                        <ComboBox x:Name="DumpModeCombo" SelectedIndex="0" SelectionChanged="ConveyorParam_Changed">
+                            <ComboBoxItem Content="Tiefschüttung (unter Planum in die Grube)" />
+                            <ComboBoxItem Content="Hochschüttung (über Planum / Rekultivierung)" />
+                            <ComboBoxItem Content="Schwenkbetrieb (Fächerkippe entlang BSW)" />
+                        </ComboBox>
+                        <TextBlock Text="{Binding Value, ElementName=DumpLiftSlider, StringFormat='Zielniveau relativ zum BSW-Planum: {0:F0} m'}" />
+                        <Slider x:Name="DumpLiftSlider" Minimum="-25" Maximum="25" Value="-12" ValueChanged="ConveyorParam_Changed" />
+                        <TextBlock Text="{Binding Value, ElementName=DumpArcSlider, StringFormat='Absetzer-Schwenkwinkel: ±{0:F0}°'}" />
+                        <Slider x:Name="DumpArcSlider" Minimum="15" Maximum="85" Value="50" ValueChanged="ConveyorParam_Changed" />
+                        <CheckBox x:Name="DumpSideCheck" Content="Abwurf rechts von der Kippstrosse" IsChecked="True" Click="ConveyorParam_Changed" />
+                        <WrapPanel Margin="0,4,0,0">
+                            <Button Content="Bandrücken (+30 m)" Click="ShiftConveyor_Click" />
+                            <Button Content="Kippstrosse löschen" Click="ClearDump_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="ConveyorStatusText" Text="Bandnetz wird beim Laden initialisiert." FontSize="10.5" Foreground="#475569" />
                     </StackPanel>
                 </Expander>
 

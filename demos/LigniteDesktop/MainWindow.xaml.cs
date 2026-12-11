@@ -12,18 +12,21 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path }
+        enum Mode { Drive, Single, Path, Dump }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
         Mode _mode = Mode.Drive;
         readonly List<Vector2> _marks = new List<Vector2>();
+        readonly List<Vector2> _dumpMarks = new List<Vector2>();
         List<MiningPass> _plan = new List<MiningPass>();
         List<Vector2> _driveRoute;
+        readonly ConveyorNetwork _conveyor = new ConveyorNetwork();
+        readonly SpreaderAgent _spreader = new SpreaderAgent();
+        double _overlayTimer;
         bool _init, _running, _cancel, _loading;
         Vector3? _lastCursor;
         int _lastFps;
-        double _removedTotal;
 
         public MainWindow()
         {
@@ -32,6 +35,7 @@ namespace LigniteDesktop
             Viewport.OnTerrainClicked += Viewport_OnTerrainClicked;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
             Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
+            Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.TimeScale = (float)TimeSlider.Value;
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
@@ -54,7 +58,12 @@ namespace LigniteDesktop
             double overburden = r[0] + r[1] + r[2] + r[4], coal = r[3];
             sb.AppendLine($"{"gesamt",-21}{total,11:N0}");
             sb.AppendLine($"Abraum : Kohle = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1");
-            sb.Append($"Kippe (lose): {_store.SpoilLooseM3:N0} m³");
+            sb.AppendLine($"Kippe (lose): {_store.SpoilLooseM3:N0} m³");
+            if (ConveyorEnabledCheck?.IsChecked == true) {
+                sb.AppendLine($"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)");
+                sb.AppendLine($"Kohle -> Kraftwerk: {_conveyor.CoalDeliveredBankM3:N0} m³");
+                sb.Append($"Absetzer verkippt: {_spreader.DumpedLooseM3:N0} m³ lose");
+            }
             return sb.ToString();
         }
 
@@ -106,7 +115,8 @@ namespace LigniteDesktop
                 _store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
-                _marks.Clear(); _plan.Clear(); _driveRoute = null;
+                _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+                RebuildDumpConveyor();
                 RefreshOverlay();
                 Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
                 UpdateTelemetry();
@@ -130,6 +140,11 @@ namespace LigniteDesktop
                 case Mode.Path:
                     _marks.Add(p);
                     RebuildPlan();
+                    break;
+                case Mode.Dump:
+                    _dumpMarks.Add(p);
+                    RebuildDumpConveyor();
+                    RefreshOverlay();
                     break;
             }
         }
@@ -214,6 +229,8 @@ namespace LigniteDesktop
                 for (int i = 0; i < piv.Count; i += every)
                     boxes.Add(new OverlayBox(P3(piv[i], 6f), new Vector3(6, 6, 12), new Vector3(0.4f, 0.7f, 1f)));
             }
+            if (ConveyorEnabledCheck?.IsChecked == true)
+                AppendConveyorAndSpreaderOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
         }
 
@@ -296,10 +313,15 @@ namespace LigniteDesktop
             double high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
             double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
             double floor = standZ - deep, window = Math.Max(2.0, high + deep);
+            double[] before = (double[])_store.RemovedByClass.Clone();
             var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.InnerRadius(o), MiningPlan.OuterRadius(o),
                 floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
             var all = new HashSet<int>(touched);
-            if (DumpCheck.IsChecked == true && removed > 50) {
+            if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
+                double[] delta = new double[before.Length];
+                for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
+                _conveyor.EnqueueCut(delta);
+            } else if (DumpCheck.IsChecked == true && removed > 50) {
                 // loose material (swell 1.25) piled behind the machine, opposite to the face
                 double bx = Viewport.ExcX - Math.Cos(st.Axis) * 95.0, by = Viewport.ExcY - Math.Sin(st.Axis) * 95.0;
                 foreach (int t in _store.DumpHeap(bx, by, removed * 1.25, Math.Tan(35.0 * Math.PI / 180.0), out _)) all.Add(t);
@@ -356,12 +378,156 @@ namespace LigniteDesktop
         void Mode_Changed(object sender, RoutedEventArgs e)
         {
             if (!_init) return;
-            _mode = ModeSingle.IsChecked == true ? Mode.Single : ModePath.IsChecked == true ? Mode.Path : Mode.Drive;
+            _mode = ModeSingle.IsChecked == true ? Mode.Single : ModePath.IsChecked == true ? Mode.Path : ModeDump.IsChecked == true ? Mode.Dump : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
                 Mode.Single => "Einzelschnitt: Klick auf die Böschung – der Bagger stellt sich parallel auf, schwenkt und schneidet einen Block.",
+                Mode.Dump => "Kippstrosse setzen: Punkte entlang der Kippenseite setzen (ab 2 Punkten entsteht das Kippstrossenband).",
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
+        }
+
+        // ------------------------------------------------------------------ conveyor & spreader
+
+        void Viewport_OnFrameTick(float sdt)
+        {
+            if (_store == null || ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
+            _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
+            _conveyor.Step(sdt, _spreader);
+            _spreader.Step(sdt, _store, _conveyor.DumpBenchSegment, out var dumpedTiles);
+            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+
+            if (dumpedTiles.Count > 0) {
+                Viewport.UpdateTileSlices(dumpedTiles);
+                UpdateTelemetry();
+            }
+
+            _overlayTimer += sdt;
+            bool activeFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
+            if ((activeFlow && _overlayTimer >= 0.08) || _overlayTimer >= 0.5) {
+                _overlayTimer = 0;
+                RefreshOverlay();
+                if (activeFlow) UpdateTelemetry();
+            }
+        }
+
+        void RebuildDumpConveyor()
+        {
+            if (_store == null) return;
+            var exc = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
+            _conveyor.BuildTopology(_store, exc, _dumpMarks);
+            ApplySpreaderParams();
+            _spreader.ResetToConveyor(_store, _conveyor.DumpBenchSegment);
+            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+            UpdateConveyorStatus();
+        }
+
+        void ApplySpreaderParams()
+        {
+            if (DumpModeCombo == null) return;
+            _spreader.Mode = (DumpMode)Math.Clamp(DumpModeCombo.SelectedIndex, 0, 2);
+            _spreader.TargetLiftM = DumpLiftSlider.Value;
+            _spreader.SlewHalfArcRad = (float)DumpArcSlider.Value * MathF.PI / 180f;
+            _spreader.DumpToRight = DumpSideCheck.IsChecked == true;
+        }
+
+        void UpdateConveyorStatus()
+        {
+            if (ConveyorStatusText == null) return;
+            string modeName = _spreader.Mode switch {
+                DumpMode.Tiefschuettung => "Tiefschüttung",
+                DumpMode.Hochschuettung => "Hochschüttung",
+                _ => "Schwenkbetrieb"
+            };
+            string custom = _dumpMarks.Count >= 2 ? $"{_dumpMarks.Count} Kipp-Punkte" : "Standard-Innenkippe";
+            ConveyorStatusText.Text = $"Absetzer: {modeName} ({custom}) · Kohleband -> Kraftwerk";
+        }
+
+        void AppendConveyorAndSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
+        {
+            if (_conveyor.Segments.Count == 0) return;
+            var beltSteel = new Vector3(0.45f, 0.48f, 0.52f);
+            var shiftBelt = new Vector3(0.25f, 0.72f, 0.85f);
+            var coalBelt = new Vector3(0.18f, 0.18f, 0.22f);
+
+            foreach (var seg in _conveyor.Segments) {
+                var col = seg.IsCoalBranch ? coalBelt : seg.IsShiftable ? shiftBelt : beltSteel;
+                AddLine(rods, seg.Points, 2.4f, col, 2.2f);
+                foreach (var pkt in seg.Packets) {
+                    Vector2 p = seg.SamplePointAt(pkt.DistanceM);
+                    var pCol = pkt.MaterialClass == 3 ? new Vector3(0.08f, 0.08f, 0.10f) : new Vector3(0.85f, 0.62f, 0.22f);
+                    boxes.Add(new OverlayBox(P3(p, 4.5f), new Vector3(5.5f, 5.5f, 3.5f), pCol));
+                }
+            }
+
+            // Bandverteiler (transfer & distribution tower)
+            if (_conveyor.Bandverteiler != null) {
+                var bv = _conveyor.Bandverteiler.Position;
+                boxes.Add(new OverlayBox(P3(bv, 10f), new Vector3(16f, 16f, 20f), new Vector3(0.95f, 0.55f, 0.12f)));
+                boxes.Add(new OverlayBox(P3(bv, 22f), new Vector3(10f, 10f, 6f), new Vector3(0.22f, 0.25f, 0.30f)));
+            }
+
+            // Coal bunker / power plant feed
+            if (_conveyor.CoalBunker != null) {
+                var cb = _conveyor.CoalBunker.Position;
+                boxes.Add(new OverlayBox(P3(cb, 12f), new Vector3(36f, 22f, 24f), new Vector3(0.14f, 0.14f, 0.17f)));
+                boxes.Add(new OverlayBox(P3(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
+            }
+
+            // Bandschleifenwagen (BSW) on the dump bench conveyor
+            Vector2 bsw = _spreader.BswPos;
+            boxes.Add(new OverlayBox(P3(bsw, 4f), new Vector3(14f, 10f, 8f), new Vector3(0.2f, 0.65f, 0.9f)));
+            rods.Add(new OverlayRod(P3(bsw, 4f), P3(bsw + new Vector2(MathF.Cos(_spreader.BswHeading), MathF.Sin(_spreader.BswHeading)) * 18f, 11f), 2.2f, new Vector3(0.95f, 0.72f, 0.12f)));
+
+            // Articulated Absetzer (3-belt spreader, ~100 m discharge boom)
+            Vector2 sp = _spreader.Pos;
+            Vector3 spBase = P3(sp, 6f);
+            boxes.Add(new OverlayBox(spBase, new Vector3(24f, 18f, 8f), new Vector3(0.30f, 0.32f, 0.36f))); // crawlers
+            boxes.Add(new OverlayBox(P3(sp, 14f), new Vector3(18f, 14f, 10f), new Vector3(0.92f, 0.68f, 0.08f))); // superstructure
+            Vector2 cw = sp - new Vector2(MathF.Cos(_spreader.Yaw + _spreader.BoomSlew), MathF.Sin(_spreader.Yaw + _spreader.BoomSlew)) * 22f;
+            boxes.Add(new OverlayBox(P3(cw, 16f), new Vector3(12f, 10f, 8f), new Vector3(0.20f, 0.22f, 0.25f))); // counterweight
+
+            // A-frame mast + discharge boom + hoist cables
+            Vector3 mastTop = P3(sp, 46f);
+            rods.Add(new OverlayRod(P3(sp, 16f), mastTop, 2.0f, new Vector3(0.65f, 0.68f, 0.72f)));
+            Vector2 tip = _spreader.DischargeTip;
+            float tipLift = 16f + (float)SpreaderAgent.BoomLengthM * MathF.Sin(_spreader.BoomPitch);
+            Vector3 tip3 = P3(tip, Math.Max(8f, tipLift));
+            rods.Add(new OverlayRod(P3(sp, 16f), tip3, 3.0f, new Vector3(0.95f, 0.72f, 0.10f)));
+            rods.Add(new OverlayRod(mastTop, tip3, 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
+            rods.Add(new OverlayRod(mastTop, P3(cw, 19f), 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
+            boxes.Add(new OverlayBox(tip3, new Vector3(5f, 5f, 5f), new Vector3(0.9f, 0.25f, 0.15f)));
+        }
+
+        void ConveyorParam_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            ApplySpreaderParams();
+            if (_store != null) {
+                _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
+                _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+                UpdateConveyorStatus();
+                RefreshOverlay();
+            }
+        }
+
+        void ShiftConveyor_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null || _running) return;
+            float offset = DumpSideCheck.IsChecked == true ? -30f : 30f;
+            _conveyor.ShiftDumpConveyor(_store, offset);
+            _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
+            _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+            RefreshOverlay();
+            Say("Kippstrossenband um 30 m gerückt (Bandrücken).");
+        }
+
+        void ClearDump_Click(object sender, RoutedEventArgs e)
+        {
+            if (_running) return;
+            _dumpMarks.Clear();
+            RebuildDumpConveyor();
+            RefreshOverlay();
         }
 
         void Param_Changed(object sender, RoutedEventArgs e)

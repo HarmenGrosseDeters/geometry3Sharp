@@ -214,6 +214,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
         public double SimSeconds;
+        public event Action<float> OnFrameTick;
 
         IntPtr _hwnd;
         ID3D11Device _device;
@@ -730,6 +731,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
             UpdateCamera(dt);
             UpdateExcavator(dt);
+            float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
+            OnFrameTick?.Invoke(sdt);
             RenderScene();
         }
 

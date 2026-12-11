@@ -30,6 +30,21 @@ namespace LigniteDesktop
         };
 
         public int TilesX { get; private set; }
+
+        public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0)
+        {
+            ushort q = (ushort)(Math.Clamp((int)Math.Round((flatZ - zMin) / (zMax - zMin) * 32767.0), 0, 32767) << 1);
+            var tile = new ushort[TileSize * TileSize];
+            Array.Fill(tile, q);
+            return new DgmTileStore {
+                TilesX = 1,
+                TilesY = 1,
+                ZMin = zMin,
+                ZMax = zMax,
+                Tiles = new[] { tile },
+                _zRef = flatZ
+            };
+        }
         public int TilesY { get; private set; }
         public double WidthMetres => TilesX * (double)TileSize;
         public double HeightMetres => TilesY * (double)TileSize;
