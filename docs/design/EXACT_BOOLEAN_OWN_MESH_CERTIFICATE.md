@@ -111,7 +111,7 @@ Other inputs: a tilted open box with a partner through each case (edge contact, 
 
 ### 5.6 Stop rules (measured, 55928 on a runner, `--safe-rounding`, in-process A/B, two runs)
 
-- After build step 1 (partner data only, no use): stop if the peak working set grows by more than **X %** (X: the owner's number, placeholder, for example 10 %), or if
+- After build step 1 (partner data only, no use): stop if the peak working set grows by more than **10 %** (owner 2026-12-11), or if
   building the partner lists costs more than 10 % of the remaining bound (about 3 s CPU).
 - After step 2 (B2 in `trace_open_winding`): stop if the measured wall gain is below the line set for B2 (10 % of wall, same machine and A/B), or any hash differs
   from master outside the accepted exception set.
