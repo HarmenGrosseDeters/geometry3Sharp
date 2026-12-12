@@ -225,5 +225,65 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, m.SeepageInM3);
             Assert.True(m.WellPumpedM3 > 0 && m.WellEnergyKWh > 0 && m.MaxDrawdownM > 0);
         }
+
+        [Fact]
+        public void WellPumpAssignment_ControlsWellRateAndRespectsEnabledFlag()
+        {
+            var w = new PlanWater();
+            w.Wells.Add(new WaterWell { Name = "W1", X = 400, Y = 400, QM3PerH = 300 });
+            w.Wells.Add(new WaterWell { Name = "W2", X = 600, Y = 400, QM3PerH = 250 });
+            Assert.Equal(300.0, MineWater.EffectiveWellRateM3PerH(w, 0));
+            Assert.Equal(250.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+
+            w.Pumps.Add(new WaterPump { Name = "P1", CapacityM3PerH = 500, Enabled = true, WellIndex = 0 });
+            w.Pumps.Add(new WaterPump { Name = "P2", CapacityM3PerH = 200, Enabled = true, WellIndex = 0 });
+            w.Pumps.Add(new WaterPump { Name = "P3", CapacityM3PerH = 900, Enabled = false, WellIndex = 1 });
+            Assert.Equal(700.0, MineWater.EffectiveWellRateM3PerH(w, 0));
+            Assert.Equal(0.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+
+            w.Pumps[2].Enabled = true;
+            Assert.Equal(900.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+        }
+
+        [Fact]
+        public void PumpEnergy_MatchesFlowTimesHeadDividedByEfficiency_TotalAndPerWell()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var w = new PlanWater { HorizonDays = 10, PumpEfficiency = 0.5, WellLossM = 5.0 };
+            w.Wells.Add(new WaterWell { Name = "W1", X = 500, Y = 500, DepthM = 120, ScreenTopM = 40, ScreenBottomM = 110, QM3PerH = 200, StartDay = 0 });
+            w.Pumps.Add(new WaterPump { Name = "PW1", CapacityM3PerH = 400, Enabled = true, WellIndex = 0 });
+
+            var m = MineWater.EvaluateLive(flat, w, out _);
+            Assert.Single(m.PerWell);
+            var pw = m.PerWell[0];
+            Assert.Equal(400.0, pw.EffectiveQM3PerH);
+            Assert.Equal(400.0 * 24.0 * 10.0, pw.PumpedM3, 6);
+            double expectedEnergy = MineWater.ComputeEnergyKWh(pw.PumpedM3, pw.MeanHeadM, 0.5);
+            Assert.Equal(expectedEnergy, pw.EnergyKWh, 6);
+            Assert.Equal(m.WellEnergyKWh, pw.EnergyKWh, 6);
+            Assert.Equal(m.TotalEnergyKWh, m.WellEnergyKWh + m.SumpEnergyKWh, 6);
+        }
+
+        [Fact]
+        public void WellDepthScreenAndPumpAssignment_RoundTripJson_AndValidateRanges()
+        {
+            var p = Plan(new PlanWater());
+            p.Water.Wells.Add(new WaterWell { Name = "North-1", X = 320, Y = 540, DepthM = 140, ScreenTopM = 55, ScreenBottomM = 130, QM3PerH = 450, StartDay = -30 });
+            p.Water.Pumps.Add(new WaterPump { Name = "Sub-1", CapacityM3PerH = 600, Enabled = false, WellIndex = 0 });
+
+            var round = MinePlan.FromJson(p.ToJson());
+            Assert.Single(round.Water.Wells);
+            Assert.Equal("North-1", round.Water.Wells[0].Name);
+            Assert.Equal(140, round.Water.Wells[0].DepthM);
+            Assert.Equal(55, round.Water.Wells[0].ScreenTopM);
+            Assert.Equal(130, round.Water.Wells[0].ScreenBottomM);
+            Assert.Single(round.Water.Pumps);
+            Assert.Equal("Sub-1", round.Water.Pumps[0].Name);
+            Assert.False(round.Water.Pumps[0].Enabled);
+            Assert.Equal(0, round.Water.Pumps[0].WellIndex);
+
+            Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"wells\": [{\"x\": 1, \"y\": 1, \"depthM\": 50, \"screenTopM\": 40, \"screenBottomM\": 60}]}}"));
+            Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"pumps\": [{\"capacityM3PerH\": 500, \"wellIndex\": 0}]}}"));
+        }
     }
 }

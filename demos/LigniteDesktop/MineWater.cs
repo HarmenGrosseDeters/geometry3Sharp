@@ -9,9 +9,16 @@ namespace LigniteDesktop
 
     public sealed class WaterWell
     {
+        /// <summary> optional display name (e.g. W1) </summary>
+        public string Name { get; set; } = "";
         /// <summary> terrain coordinates in metres (like the path marks) </summary>
         public double X { get; set; }
         public double Y { get; set; }
+        /// <summary> total bore depth below surface in metres </summary>
+        public double DepthM { get; set; } = 120.0;
+        /// <summary> top and bottom of the perforated screen interval below surface in metres </summary>
+        public double ScreenTopM { get; set; } = 40.0;
+        public double ScreenBottomM { get; set; } = 110.0;
         /// <summary> pumping rate in m3 per hour (assumed; the public sources give district totals only) </summary>
         public double QM3PerH { get; set; } = 300.0;
         /// <summary> day on which the well starts to pump (wells are sunk 5 to 10 years before the pit reaches the aquifer; a negative start means "already pumping") </summary>
@@ -20,8 +27,14 @@ namespace LigniteDesktop
 
     public sealed class WaterPump
     {
+        /// <summary> optional display name </summary>
+        public string Name { get; set; } = "";
         /// <summary> capacity in m3 per hour, a flat limit (no pump curve) </summary>
         public double CapacityM3PerH { get; set; } = 800.0;
+        /// <summary> pump on/off state </summary>
+        public bool Enabled { get; set; } = true;
+        /// <summary> -1 = pit sump pump; >= 0 = assigned to Wells[WellIndex] </summary>
+        public int WellIndex { get; set; } = -1;
     }
 
     public sealed class WaterStorm
@@ -70,8 +83,16 @@ namespace LigniteDesktop
             foreach (var w in Wells) {
                 if (w == null) throw new System.IO.InvalidDataException("water.wells: null entry");
                 Range("wells.x", w.X, -1e7, 1e7); Range("wells.y", w.Y, -1e7, 1e7); Range("wells.qM3PerH", w.QM3PerH, 0, 20000); Range("wells.startDay", w.StartDay, -36500, 36500);
+                Range("wells.depthM", w.DepthM, 1, 1000); Range("wells.screenTopM", w.ScreenTopM, 0, 1000); Range("wells.screenBottomM", w.ScreenBottomM, 0, 1000);
+                if (w.ScreenTopM > w.ScreenBottomM || w.ScreenBottomM > w.DepthM)
+                    throw new System.IO.InvalidDataException("water.wells: screenTop <= screenBottom <= depth");
             }
-            foreach (var p in Pumps) { if (p == null) throw new System.IO.InvalidDataException("water.pumps: null entry"); Range("pumps.capacityM3PerH", p.CapacityM3PerH, 0, 20000); }
+            foreach (var p in Pumps) {
+                if (p == null) throw new System.IO.InvalidDataException("water.pumps: null entry");
+                Range("pumps.capacityM3PerH", p.CapacityM3PerH, 0, 20000);
+                if (p.WellIndex < -1 || p.WellIndex >= Wells.Count)
+                    throw new System.IO.InvalidDataException($"water.pumps.wellIndex must be -1..{Wells.Count - 1}");
+            }
             foreach (var s in Storms) { if (s == null) throw new System.IO.InvalidDataException("water.storms: null entry"); Range("storms.mm", s.Mm, 0, 500); }
             HorizonDays = Math.Clamp(HorizonDays, 1, 3650);
             Range("kMps", KMps, 1e-9, 1e-1); Range("thicknessM", ThicknessM, 1, 1000); Range("storativity", Storativity, 1e-6, 0.5); Range("waterTableDepthM", WaterTableDepthM, 0, 200);
@@ -121,7 +142,21 @@ namespace LigniteDesktop
         public double ToProcessM3 { get; set; }
         /// <summary> residual groundwater head behind the slope at the end over the pit depth (0..1): a coarse indicator for pore pressure, not a stability calculation </summary>
         public double SlopeRiskIndex { get; set; }
+        public List<WellLiveMetrics> PerWell { get; set; } = new List<WellLiveMetrics>();
         public string Note { get; set; } = "";
+    }
+
+    public sealed class WellLiveMetrics
+    {
+        public int Index { get; set; }
+        public string Name { get; set; } = "";
+        public double EffectiveQM3PerH { get; set; }
+        public double PumpedM3 { get; set; }
+        public double EnergyKWh { get; set; }
+        public double MeanHeadM { get; set; }
+        public double DepthM { get; set; }
+        public double ScreenTopM { get; set; }
+        public double ScreenBottomM { get; set; }
     }
 
     public static class MineWater
@@ -155,6 +190,35 @@ namespace LigniteDesktop
             return q / (4.0 * Math.PI * transmissivity) * WellFunction(u);
         }
 
+        /// <summary>
+        /// Effective pumping rate of well <paramref name="wellIndex"/> in m3/h: if one or more pumps are assigned to this well,
+        /// sums the capacities of the enabled assigned pumps; otherwise falls back to <see cref="WaterWell.QM3PerH"/> for JSON compatibility.
+        /// </summary>
+        public static double EffectiveWellRateM3PerH(PlanWater w, int wellIndex)
+        {
+            if (w == null || wellIndex < 0 || wellIndex >= w.Wells.Count) return 0.0;
+            bool hasAssigned = false;
+            double sum = 0.0;
+            foreach (var p in w.Pumps) {
+                if (p.WellIndex == wellIndex) {
+                    hasAssigned = true;
+                    if (p.Enabled) sum += p.CapacityM3PerH;
+                }
+            }
+            return hasAssigned ? sum : w.Wells[wellIndex].QM3PerH;
+        }
+
+        /// <summary> hydraulic energy in kWh: rho * g * head * volume / (efficiency * 3.6e6) </summary>
+        public static double ComputeEnergyKWh(double volumeM3, double headM, double efficiency)
+        {
+            if (volumeM3 <= 0.0 || headM <= 0.0 || efficiency <= 0.0) return 0.0;
+            return Rho * G * headM * volumeM3 / (efficiency * 3.6e6);
+        }
+
+        /// <summary> live evaluation against the current terrain state (no separate pre-excavation reference needed) </summary>
+        public static WaterMetrics EvaluateLive(DgmTileStore terrain, PlanWater w, out List<float[]> contour)
+            => Evaluate(terrain, terrain, w, out contour);
+
         /// <summary> drawdown at a point on a day: the wells superposed in list order, capped by the aquifer thickness </summary>
         public static double Drawdown(PlanWater w, double x, double y, double day, int skipWell = -1)
         {
@@ -162,8 +226,9 @@ namespace LigniteDesktop
             for (int i = 0; i < w.Wells.Count; ++i) {
                 if (i == skipWell) continue;
                 var k = w.Wells[i];
+                double qH = EffectiveWellRateM3PerH(w, i);
                 double dx = x - k.X, dy = y - k.Y;
-                s += Theis(k.QM3PerH / 3600.0, Math.Sqrt(dx * dx + dy * dy), (day - k.StartDay) * 86400.0, T, w.Storativity);
+                s += Theis(qH / 3600.0, Math.Sqrt(dx * dx + dy * dy), (day - k.StartDay) * 86400.0, T, w.Storativity);
             }
             return Math.Min(s, w.ThicknessM);
         }
@@ -272,19 +337,38 @@ namespace LigniteDesktop
             // wells: pumped volume and energy (the lift is the water table depth plus the drawdown at the well plus the riser losses)
             for (int i = 0; i < w.Wells.Count; ++i) {
                 var k = w.Wells[i];
+                double qH = EffectiveWellRateM3PerH(w, i);
+                double wVol = 0.0, wEnergy = 0.0, headSum = 0.0;
+                int activeDays = 0;
                 for (int day = 1; day <= w.HorizonDays; ++day) {
                     if (day <= k.StartDay) continue;
-                    double vol = k.QM3PerH * 24.0;
-                    double sw = Math.Min(w.ThicknessM, Theis(k.QM3PerH / 3600.0, WellRadiusM, (day - k.StartDay) * 86400.0, T, w.Storativity) + Drawdown(w, k.X, k.Y, day, i));
+                    double vol = qH * 24.0;
+                    double sw = Math.Min(w.ThicknessM, Theis(qH / 3600.0, WellRadiusM, (day - k.StartDay) * 86400.0, T, w.Storativity) + Drawdown(w, k.X, k.Y, day, i));
                     double lift = w.WaterTableDepthM + sw + w.WellLossM;
+                    double kwh = ComputeEnergyKWh(vol, lift, w.PumpEfficiency);
+                    wVol += vol;
+                    wEnergy += kwh;
+                    headSum += lift;
+                    ++activeDays;
                     m.WellPumpedM3 += vol;
-                    m.WellEnergyKWh += Rho * G * lift * vol / (w.PumpEfficiency * 3.6e6);
+                    m.WellEnergyKWh += kwh;
                 }
+                m.PerWell.Add(new WellLiveMetrics {
+                    Index = i,
+                    Name = string.IsNullOrWhiteSpace(k.Name) ? $"W{i + 1}" : k.Name,
+                    EffectiveQM3PerH = qH,
+                    PumpedM3 = wVol,
+                    EnergyKWh = wEnergy,
+                    MeanHeadM = activeDays > 0 ? headSum / activeDays : 0.0,
+                    DepthM = k.DepthM,
+                    ScreenTopM = k.ScreenTopM,
+                    ScreenBottomM = k.ScreenBottomM
+                });
             }
 
             var pit = FindPit(before, after, w);
             double capDay = 0.0;
-            foreach (var p in w.Pumps) capDay += p.CapacityM3PerH * 24.0;
+            foreach (var p in w.Pumps) if (p.WellIndex < 0 && p.Enabled) capDay += p.CapacityM3PerH * 24.0;
             m.SumpPumpCapacityM3PerDay = capDay;
             if (pit != null) {
                 m.PitFootprintM2 = pit.FootprintM2; m.PitVoidM3 = pit.VoidM3; m.SumpFloorZ = pit.FloorZ; m.RimZ = pit.RimZ;
