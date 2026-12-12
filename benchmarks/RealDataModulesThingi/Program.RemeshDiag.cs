@@ -20,6 +20,48 @@ static partial class Program
         public int Pass; public int PeakDegenerate;
         public bool TrackSi; public int FirstSiPass = -1; public string FirstSiStage = "";
         Stopwatch w = new Stopwatch();
+        // the operations that left more degenerate triangles around the edge than were there before: op | context | kind of the new triangle -> (operations, triangles)
+        public bool TrackOps; public Dictionary<string, int> Events = new Dictionary<string, int>();
+        public Dictionary<string, int> OpCounts = new Dictionary<string, int>();
+        bool Deg(int t) { return mesh.GetTriArea(t) < areaEps; }
+        int DegAround(int v) { int n = 0; foreach (int t in mesh.VtxTrianglesItr(v)) if (Deg(t)) n++; return n; }
+        string Ctx(int edgeID, int a, int b)
+        {
+            if (constraints == null) return "free";
+            var ec = constraints.GetEdgeConstraint(edgeID); var va = constraints.GetVertexConstraint(a); var vb = constraints.GetVertexConstraint(b);
+            string e = (ec.CanFlip && ec.CanCollapse && ec.CanSplit) ? "e0" : "e1";
+            string Vk(VertexConstraint v) => v.Fixed ? "F" : (v.Target != null ? "T" : "-");
+            return e + Vk(va) + Vk(vb);
+        }
+        int lastNew; string lastCtxKey;
+        void Note(string op, string ctx, int added, int tri) { if (added > 0) { string k = op + "|" + ctx; Events[k] = (Events.TryGetValue(k, out int x) ? x : 0) + 1; Events[k + "|tris"] = (Events.TryGetValue(k + "|tris", out int y) ? y : 0) + added; } OpCounts[op] = (OpCounts.TryGetValue(op, out int z) ? z : 0) + 1; }
+        int opBefore; string opCtx; int opA, opB, opEdge;
+        protected override ProcessResult ProcessEdge(int edgeID)
+        {
+            if (!TrackOps || !mesh.IsEdge(edgeID)) return base.ProcessEdge(edgeID);
+            Index2i ev = mesh.GetEdgeV(edgeID); opA = ev.a; opB = ev.b; opEdge = edgeID;
+            opCtx = Ctx(edgeID, opA, opB);
+            Index2i et = mesh.GetEdgeT(edgeID);
+            int before = DegAround(opA) + DegAround(opB);   // (the triangles on the edge twice: both sides count the same way after)
+            opBefore = before;
+            ProcessResult res = base.ProcessEdge(edgeID);
+            if (res == ProcessResult.Ok_Flipped) {
+                int after = DegAround(opA) + DegAround(opB); Note("flip", opCtx, Math.Max(0, after - before), 0);
+            }
+            return res;
+        }
+        protected override void OnEdgeSplit(int edgeID, int va, int vb, DMesh3.EdgeSplitInfo splitInfo)
+        {
+            base.OnEdgeSplit(edgeID, va, vb, splitInfo);
+            if (!TrackOps) return;
+            int after = DegAround(splitInfo.vNew); Note("split", opCtx, Math.Max(0, after - opBefore), 0);
+        }
+        protected override void OnEdgeCollapse(int edgeID, int va, int vb, DMesh3.EdgeCollapseInfo collapseInfo)
+        {
+            base.OnEdgeCollapse(edgeID, va, vb, collapseInfo);
+            if (!TrackOps) return;
+            int after = DegAround(va); Note("collapse", opCtx, Math.Max(0, after - opBefore), 0);
+        }
         public int CountDegenerate() { int n = 0; foreach (int t in mesh.TriangleIndices()) if (mesh.GetTriArea(t) < areaEps) n++; return n; }
         void Begin() { w.Restart(); }
         void End(int stage, string name)
@@ -82,6 +124,7 @@ static partial class Program
             var r = new DiagRemesher(m, diag) { SmoothSpeedT = 0.5 };
             if (c.off != "project") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             if (c.off != "feat") MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.TrackOps = c.name == "d" || c.name == "q";
             r.TrackSi = c.name == "d" || c.name == "q" || c.name == "nf";
             if (c.off == "normalflips") r.PreventNormalFlips = true;
             r.MinTriangleQuality = c.q; r.PreventSelfIntersections = c.si;
@@ -101,6 +144,7 @@ static partial class Program
             row[n + "_si_rejected"] = r.SelfIntersectionsRejected; row[n + "_inv_rejected"] = r.InvertingPassesRejected;
             DegenerateShape(m, diag, target, n);
             // the checks of NotCleanReason one at a time (the degenerate ones above are the limit 1e-12 diag^2)
+            if (r.TrackOps) { foreach (var kv in r.Events) row[n + "_ev_" + kv.Key] = kv.Value; foreach (var kv in r.OpCounts) row[n + "_ops_" + kv.Key] = kv.Value; }
             row[n + "_si_pairs"] = MeshRepairMetrics.SelfIntersectionsAtMost(m, 100000);
             if (r.TrackSi) { row[n + "_first_si_pass"] = r.FirstSiPass; row[n + "_first_si_stage"] = r.FirstSiStage; }
             var d = MeshRobustRepair.FindDefects(m, true);
