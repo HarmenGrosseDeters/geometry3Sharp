@@ -389,6 +389,8 @@ namespace geometry3Sharp.Tests
             var b = new MeshRobustRepair(m); Assert.True(b.Apply(), b.ResultReason);
             double va = MeshMeasurements.VolumeArea(a.Mesh, a.Mesh.TriangleIndices(), a.Mesh.GetVertex).x, vb = MeshMeasurements.VolumeArea(b.Mesh, b.Mesh.TriangleIndices(), b.Mesh.GetVertex).x;
             Assert.Equal(va, vb, 6);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Mesh));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Mesh));
             Assert.True(va < 1000 - 4, $"the cavity is kept: volume {va}");
         }
 
@@ -417,6 +419,81 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ACavityTouchingOneOfTwoOverlappingBodies_KeepsItsOrientation_InEveryFrame(string name)
+        {
+            // an inward cube touching the wall of one outward body from inside, and inside a second, overlapping outward body: the winding number around it is 2, the
+            // rule would reverse it and merge it, but it meets the first body, so it keeps its orientation (a cavity, found on corpus models 42322 and 1017013)
+            DMesh3 m = Box(Vector3d.Zero, 5.0);
+            MeshEditor.Append(m, Box(new Vector3d(3, 0, 0), 6.0));
+            DMesh3 cav = Box(new Vector3d(4, 0, 0), 1.0);
+            cav.ReverseOrientation(false);
+            MeshEditor.Append(m, cav);
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
+        }
+
+        static DMesh3 Cuboids(params (Vector3d c, double half, bool inward)[] parts)
+        {
+            DMesh3 m = new DMesh3();
+            foreach (var part in parts) {
+                DMesh3 b = Box(part.c, part.half);
+                if (part.inward) b.ReverseOrientation(false);
+                MeshEditor.Append(m, b);
+            }
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TwoShellsThatAreEachMostlyInsideTheOther_AreCrossing_TheSameForTheMirror(string name)
+        {
+            // an outward cube of half size 3 at x = 1.9 and an inward one at x = 2.4: each holds most of the other's surface, so neither encloses the other: they stand
+            // alone, and the mirror (the orientations swapped) gives the mirror result, not a difference in one and a union in the other
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 a = Cuboids((new Vector3d(1.9, 0.3, 0), 3.0, false), (new Vector3d(2.4, 0.1, 0), 3.0, true));
+            DMesh3 b = Cuboids((new Vector3d(1.9, 0.3, 0), 3.0, true), (new Vector3d(2.4, 0.1, 0), 3.0, false));
+            var fa = MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(a, sim), null);
+            var fb = MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(b, sim), null);
+            // each stands alone: the inward one is the one that is reversed (the first box has the triangles 0..11)
+            Assert.Equal(1, fa.Count);
+            Assert.Equal(1, fb.Count);
+            Assert.True(fa[0].All(t => t >= 12), "the inward second box is reversed");
+            Assert.True(fb[0].All(t => t < 12), "the inward first box is reversed");
+        }
+
+        [Fact]
+        public void TwoShellsThatAreEachMostlyInsideTheOther_RepairToTheSameVolume_InBothOrientations_AndAreNotRefused()
+        {
+            DMesh3 a = Cuboids((new Vector3d(1.9, 0.3, 0), 3.0, false), (new Vector3d(2.4, 0.1, 0), 3.0, true));
+            DMesh3 b = Cuboids((new Vector3d(1.9, 0.3, 0), 3.0, true), (new Vector3d(2.4, 0.1, 0), 3.0, false));
+            var ra = new MeshRobustRepair(a); Assert.True(ra.Apply(), ra.ResultReason);
+            var rb = new MeshRobustRepair(b); Assert.True(rb.Apply(), rb.ResultReason);
+            double va = MeshMeasurements.VolumeArea(ra.Mesh, ra.Mesh.TriangleIndices(), ra.Mesh.GetVertex).x, vb = MeshMeasurements.VolumeArea(rb.Mesh, rb.Mesh.TriangleIndices(), rb.Mesh.GetVertex).x;
+            Assert.Equal(va, vb, 6);
+            // (the union: 2 * 216 - 5.5 * 5.8 * 6)
+            Assert.Equal(432 - 5.5 * 5.8 * 6, va, 2);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(ra.Mesh));
+        }
+
+        [Theory]
+        [InlineData(40)]
+        [InlineData(160)]
+        public void ABodyWithManyCavities_BuildsOneTree_NotOnePerCavity(int n)
+        {
+            // work bound: the cavities are inside the body and each one's box lies in it, but the body's overlap list holds them all: no tree is built for a cavity
+            // (its box cannot hold half of the body's surface), and the surface test is made last, so the number of trees does not grow with n
+            DMesh3 m = Box(Vector3d.Zero, 50.0);
+            for (int k = 0; k < n; ++k) {
+                DMesh3 c = Box(new Vector3d(-45 + 90.0 * (k % 20) / 20, -45 + 90.0 * ((k / 20) % 20) / 20, -40 + 5.0 * (k / 400)), 0.5);
+                c.ReverseOrientation(false);
+                MeshEditor.Append(m, c);
+            }
+            MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+            Assert.True(MeshPostRepairCleanup.ContainerTreesBuilt <= 2, $"{MeshPostRepairCleanup.ContainerTreesBuilt} trees for {n} cavities");
         }
 
         [Theory]
