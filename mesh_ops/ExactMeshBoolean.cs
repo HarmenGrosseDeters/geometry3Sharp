@@ -579,10 +579,10 @@ namespace g3
         /// <summary>
         /// with StrictRounding: a rounding whose only blemish is removed components that their coordinates resolve (Rounding.RemovedResolvable) is
         /// accepted where each of them was no thicker than this (and no thicker than Rounding.MaxLength, the bound of the rounding's drift):
-        /// thickness 2 |V| / A before the edits, RemovedComponentInfo.Thickness. The volume lost is then at most this thickness times half the area of
-        /// what was removed (a tetrahedron of 1e-8 of the diagonal between near-coincident offset faces). Any other defect still fails. 0 (default)
+        /// thickness 2 |V| / A before the edits, RemovedComponentInfo.MeasuredThickness, with a positive area; a component that was not measured before the edits is never accepted. The volume lost is then at most this thickness times half the area of
+        /// what was removed (a tetrahedron between near-coincident offset faces). Any other defect still fails. 0 (default)
         /// accepts nothing. The accepted removals are counted in Counts["rounding_accepted_removed"], AcceptedRemovedVolume holds their summed
-        /// volume, and RoundingClean stays true (owner 2026-12-12, #2642; MeshMiteredOffset sets 1e-6 of its distance).
+        /// volume, and RoundingClean stays true (owner 2026-12-12, #2642; MeshMiteredOffset sets 1e-5 of its distance in its last run).
         /// </summary>
         public double AcceptThinRemovedThickness = 0;
         /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedThickness accepted, else 0 </summary>
@@ -1072,6 +1072,8 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             Rounding = null;
+            roundingAcceptedThin = false;
+            AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
             RoundingProvenance = null;
@@ -1465,8 +1467,6 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
-                roundingAcceptedThin = false;
-                AcceptedRemovedVolume = 0;
                 if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;

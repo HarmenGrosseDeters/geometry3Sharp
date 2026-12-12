@@ -79,6 +79,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void WithoutStrictRounding_NothingIsAccepted()
+        {
+            var op = new ExactMeshBoolean(Big(), Cube(Thin), Ops.Union) { StrictRounding = false, AcceptThinRemovedThickness = OkBound };
+            Assert.True(op.Compute());
+            Assert.Equal(0, op.AcceptedRemovedVolume);
+            Assert.False(op.RoundingClean);
+        }
+
+        [Fact]
         public void Accepted_ButThickerThanTheRoundingBound_StillRefuses()
         {
             // the given thickness (1.0) would take it; MaxLength of a rounding with 1e-9 of the diagonal (1.8e-6) does not
@@ -104,7 +113,8 @@ namespace geometry3Sharp.Tests
         }
 
         static MeshRoundingRepair.RemovedComponentInfo Info(bool resolvable, double thickness, double volume) => new MeshRoundingRepair.RemovedComponentInfo {
-            Triangles = 4, Reason = MeshRoundingRepair.RemovalReasons.VolumeChanged, Thickness = thickness, Volume = volume, Resolvable = resolvable };
+            Triangles = 4, Reason = MeshRoundingRepair.RemovalReasons.VolumeChanged, Thickness = thickness, Volume = volume, Resolvable = resolvable,
+            MeasuredArea = 1, MeasuredVolume = volume, MeasuredThickness = thickness, MeasuredBefore = true };
 
         /// <summary>
         /// the rule alone: accepted only where a removed component that is resolvable is the only blocker and each is within MaxLength; each other term
@@ -131,6 +141,14 @@ namespace geometry3Sharp.Tests
                 blockers[k](r);
                 Assert.False(r.OnlyThinRemovedBlocks(1e-3, out _), "blocker " + k);
             }
+            // a thickness of exactly the bound is accepted; no area (or NaN), or a component not measured before the edits, is not
+            foreach (Action<MeshRoundingRepair.RemovedComponentInfo> bad in new Action<MeshRoundingRepair.RemovedComponentInfo>[] {
+                i => i.MeasuredArea = 0, i => i.MeasuredArea = double.NaN, i => i.MeasuredThickness = double.NaN, i => i.MeasuredBefore = false }) {
+                MeshRoundingRepair r = make();
+                bad(r.RemovedComponentInfos[2]);
+                Assert.False(r.OnlyThinRemovedBlocks(1e-3, out _));
+            }
+            Assert.True(make().OnlyThinRemovedBlocks(0, out _));    // (thickness 0 and a bound of 0: within it)
             // one resolvable component thicker than the bound (MaxLength of a repair that has not run is 0)
             MeshRoundingRepair thick = make();
             thick.RemovedComponentInfos.Add(Info(true, 1e-9, 1e-12));
