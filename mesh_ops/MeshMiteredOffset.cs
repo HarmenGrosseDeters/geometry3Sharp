@@ -376,6 +376,7 @@ namespace gs
             AcceptThinRuns = 1;
             string refusal = Error;
             bool accepted = attempt();
+            if (!accepted && Error != null) Error = Error + " [diag thin bound " + lastThinBound.ToString("G4", System.Globalization.CultureInfo.InvariantCulture) + "]";
             if (accepted && Status == OffsetStatus.Empty) {
                 // an empty Inward result of this run may be a result that lost its solid to a removal: not verified, so the refusal stands
                 Result = null;
@@ -400,10 +401,12 @@ namespace gs
         internal bool ForceNotSliversForTests;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
+        double lastThinBound;
         double accept_thin_bound(double dWork)
         {
             double b = acceptThinRun && SafeRounding ? AcceptThinFraction * dWork : 0;
             AcceptThinSeenForTests?.Add(b);
+            lastThinBound = b;
             return b;
         }
 
