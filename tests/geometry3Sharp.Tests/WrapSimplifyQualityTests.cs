@@ -76,7 +76,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = new TrivialRectGenerator() { Width = 1, Height = 1, IndicesMap = new Index2i(1, 3) }.Generate().MakeDMesh();
             m = new DMesh3(m);
-            var r = new Remesher(m);
+            var r = new Remesher(m) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(0.1);
             for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
             // the interior vertex nearest the centre, moved next to its nearest interior neighbour

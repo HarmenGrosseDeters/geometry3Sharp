@@ -18,7 +18,7 @@ namespace g3.Examples
             // remesh a copy (the boundary stays where it is), then decimate it without self-intersections
             var mesh = new DMesh3(source);
             mesh.DiscardVertexUVs();
-            var remesher = new Remesher(mesh);
+            var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
             remesher.SetTargetEdgeLength(edgeLength);
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(source));
             MeshConstraintUtil.FixAllBoundaryEdges(remesher);

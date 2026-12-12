@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double target, Func<Vector3d, double> field, bool parallel = true, bool prevent = false, bool pro = false)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5; r.MinTriangleQuality = 0.2; r.PreventSelfIntersections = prevent;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
@@ -73,7 +73,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsNull()
         {
-            Assert.Null(new Remesher(new DMesh3()).TargetEdgeLengthF);
+            Assert.Null(new Remesher(new DMesh3()) { MinTriangleQuality = 0 }.TargetEdgeLengthF);
         }
 
         static DMesh3 Square()

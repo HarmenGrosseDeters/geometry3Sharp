@@ -95,7 +95,7 @@ static void RunPasses(bool motion, bool guard)
     var moving = Torus(radius, 48, 24);
     CheckTorus(moving);
     var surface = new RingSurface { Major = radius };
-    var remesher = new Remesher(moving) { EnableParallelSmooth = false, EnableParallelProjection = false };
+    var remesher = new Remesher(moving) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
     remesher.PreventSelfIntersections = guard;
     remesher.PreventNormalFlips = guard && Guard.Normal;
     remesher.SetProjectionTarget(surface);
@@ -152,7 +152,7 @@ static void CompareAcceptance(double warp, string policy, bool report = true)
                 if (connectivity && policy == "smooth-only") continue;
                 // Each proposal starts from the same clean moved mesh; rejection is lossless.
                 var trial = new DMesh3(moved);
-                var remesher = new Remesher(trial) {
+                var remesher = new Remesher(trial) { MinTriangleQuality = 0,
                     PreventSelfIntersections = true, PreventNormalFlips = Guard.Normal,
                     EnableParallelSmooth = false, EnableParallelProjection = false,
                     EnableFlips = connectivity, EnableSplits = connectivity, EnableCollapses = connectivity
@@ -207,7 +207,7 @@ static void CompareModel(DMesh3 input)
     foreach (bool features in new[] { false, true }) {
         foreach (bool full in new[] { false, true }) {
             var candidate = new DMesh3(input);
-            var pass = new Remesher(candidate) {
+            var pass = new Remesher(candidate) { MinTriangleQuality = 0,
                 EnableFlips = full, EnableSplits = full, EnableCollapses = full,
                 PreventSelfIntersections = true, PreventNormalFlips = Guard.Normal,
                 EnableParallelSmooth = false, EnableParallelProjection = false

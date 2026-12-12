@@ -824,7 +824,7 @@ namespace gs
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             rem.SetTargetEdgeLength(maxEdge);
             for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();

@@ -109,7 +109,7 @@ static class Program
         } else {
             // the settings of `g3cli remesh` (as benchmarks/ReducerRemesherBaseline): 20 passes, smoothing 0.5, projection onto the input,
             // boundary loops and 30 degree creases kept (corner angle at its default, the crease angle)
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = si };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, PreventSelfIntersections = si };
             if (variant.Split('+').Contains("safe")) r.ApplySafePreset();
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);      // (corner angle: the default, the crease angle, as the baseline benchmark)
@@ -341,7 +341,7 @@ static class Program
         var times = new List<double>();
         for (int i = 0; i < reps + 1; ++i) {
             var m = new DMesh3(input);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             ApplyVariant(r, variant);
             if (!variant.Contains("project_off")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
             var r = new Remesher(Sphere());
             Assert.True(r.RejectInvertingPasses);
             Assert.False(r.PreventNormalFlips);
-            Assert.Equal(0.0, r.MinTriangleQuality);
+            Assert.Equal(0.2, r.MinTriangleQuality);
             Assert.False(r.PreventSelfIntersections);
             Assert.Equal(0.0, r.MaxDeviation);
             Assert.False(r.EnableSmoothInPlace);
@@ -63,7 +63,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = ReducerIssueCasesTests.DoubleCone(16, 3);
             Assert.True(m.IsBowtieVertex(0));
-            var r = new Remesher(m);
+            var r = new Remesher(m) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(0.15);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, creaseAngle: 40);
             Assert.True(r.Constraints.GetVertexConstraint(0).Fixed);
@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
                 Assert.Contains(line, guide);
             {   // isotropic remeshing
                 DMesh3 mesh = Sphere(8);
-                var remesher = new Remesher(mesh);
+                var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
                 remesher.SetTargetEdgeLength(0.5);
                 remesher.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, creaseAngle: 40);

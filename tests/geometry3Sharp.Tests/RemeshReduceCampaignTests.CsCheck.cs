@@ -294,7 +294,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(Scene s, DMesh3 input, bool parallel)
         {
             DMesh3 m = new DMesh3(input);
-            var rem = new Remesher(m) { EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
+            var rem = new Remesher(m) { MinTriangleQuality = 0, EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
             rem.SetTargetEdgeLength(s.LengthFactor * MeanEdge(input));
             for (int k = 0; k < 3; ++k) rem.BasicRemeshPass();
             return m;

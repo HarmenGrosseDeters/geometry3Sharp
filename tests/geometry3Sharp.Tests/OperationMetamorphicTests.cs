@@ -80,7 +80,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 original = Solid(name), m = new DMesh3(original);
             double v0 = BooleanOracle.Volume(original), a0 = Invariance.Area(original);
-            var r = new Remesher(m) { PreventSelfIntersections = true };
+            var r = new Remesher(m) { MinTriangleQuality = 0, PreventSelfIntersections = true };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(original));
             r.SetTargetEdgeLength(0.15);
             for (int i = 0; i < 10; ++i) r.BasicRemeshPass();

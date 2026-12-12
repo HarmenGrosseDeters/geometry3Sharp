@@ -266,7 +266,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 input = Invariance.Transformed(baseMesh, s);
                 DMesh3 m = new DMesh3(input);
                 double maxDev = 0.02 * baseDiag * s.Scale;
-                var rem = new Remesher(m) {
+                var rem = new Remesher(m) { MinTriangleQuality = 0,
                     PreventSelfIntersections = true,
                     PreventNormalFlips = true,
                     MaxDeviation = maxDev
@@ -443,7 +443,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 moved = Invariance.Transformed(mesh, sim);
                 DMesh3 remOut = new DMesh3(moved);
                 double maxDev = 0.025 * diag * sim.Scale;
-                var rem = new Remesher(remOut) { PreventSelfIntersections = true, PreventNormalFlips = true, MaxDeviation = maxDev };
+                var rem = new Remesher(remOut) { MinTriangleQuality = 0, PreventSelfIntersections = true, PreventNormalFlips = true, MaxDeviation = maxDev };
                 rem.SetTargetEdgeLength(0.16 * diag * sim.Scale);
                 rem.SetProjectionTarget(MeshProjectionTarget.Auto(moved));
                 for (int pass = 0; pass < 4; ++pass) rem.BasicRemeshPass();

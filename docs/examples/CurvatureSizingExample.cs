@@ -20,7 +20,7 @@ namespace g3.Examples
             DMesh3 input = new DMesh3(mesh);
             Func<Vector3d, double> curvature = RemeshSizing.FromCurvature(input, maxDeviation * input.CachedBounds.DiagonalLength);
             Func<Vector3d, double> wall = walls ? RemeshSizing.FromWallThickness(input) : null;
-            var remesher = new Remesher(mesh);
+            var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
             // NaN (no value: flat, or no wall) leaves the global target; the smaller of the two otherwise
             remesher.TargetEdgeLengthF = wall == null ? curvature : (p => Min(curvature(p), wall(p)));
             remesher.SetTargetEdgeLength(targetEdgeLength);

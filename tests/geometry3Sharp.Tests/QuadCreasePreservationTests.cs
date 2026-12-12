@@ -116,7 +116,7 @@ namespace geometry3Sharp.Tests
             // them at 12, 13, 14, 17, 18 and 20 (coverage 90 to 95 %), with the options since #1441 it misses them at all
             // of these (90.0 % at 15), without the options the shapes meet them at 14 and 20 and miss them at 15
             // (sharp-cylinder) and 16 (gear). Issue #1452.
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             r.SetTargetEdgeLength(h);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

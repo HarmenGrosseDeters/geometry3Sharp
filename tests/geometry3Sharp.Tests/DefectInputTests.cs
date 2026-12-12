@@ -403,7 +403,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Cases))]
         public void Remesher_DefectInput(string name) => Check(name, m => {
             bool inconsistent = Inconsistent(m);
-            var r = new Remesher(m);
+            var r = new Remesher(m) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(MeanEdgeLength(m));
             for (int k = 0; k < 3; ++k)
                 r.BasicRemeshPass();

@@ -44,7 +44,7 @@ namespace geometry3Sharp.Tests
         /// <summary> the plain Remesher of RemeshExample, projected onto a copy of the input; boundary edges fixed if asked </summary>
         public static void Remesh(DMesh3 m, double edgeLength, int passes, bool fixBoundary)
         {
-            var r = new Remesher(m);
+            var r = new Remesher(m) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(edgeLength);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));
             if (fixBoundary) MeshConstraintUtil.FixAllBoundaryEdges(r);

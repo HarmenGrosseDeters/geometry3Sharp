@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool pin, bool parallel = true, bool pro = false)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
@@ -191,11 +191,11 @@ namespace geometry3Sharp.Tests
             // vertices per edge is a cube, 90 degrees at each of its 8 corners, so all are pinned above the threshold
             // (no creases here: a bare remesher, whose constraints are created)
             DMesh3 cube = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 2 }.Generate().MakeDMesh();
-            var r = new Remesher(new DMesh3(cube));
+            var r = new Remesher(new DMesh3(cube)) { MinTriangleQuality = 0 };
             Assert.Null(r.Constraints);
             Assert.Equal(8, MeshConstraintUtil.PinSharpVertices(r));
             Assert.NotNull(r.Constraints);
-            Assert.Equal(0, MeshConstraintUtil.PinSharpVertices(new Remesher(new DMesh3(cube)), 91));
+            Assert.Equal(0, MeshConstraintUtil.PinSharpVertices(new Remesher(new DMesh3(cube)) { MinTriangleQuality = 0 }, 91));
         }
 
         [Theory]

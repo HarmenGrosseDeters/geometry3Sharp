@@ -135,8 +135,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = NoisySphere(130, 1);     // ~100k vertices
             DMesh3 serial = new DMesh3(input), parallel = new DMesh3(input);
-            var rs = new Remesher(serial) { EnableParallelSmooth = false };
-            var rp = new Remesher(parallel) { EnableParallelSmooth = true };
+            var rs = new Remesher(serial) { MinTriangleQuality = 0, EnableParallelSmooth = false };
+            var rp = new Remesher(parallel) { MinTriangleQuality = 0, EnableParallelSmooth = true };
             SmoothOnly(rs); SmoothOnly(rp);
             for (int pass = 0; pass < 5; ++pass) {
                 rs.BasicRemeshPass();
@@ -153,8 +153,8 @@ namespace geometry3Sharp.Tests
             DMesh3 input = NoisySphere(60, 2);
             DMesh3 target = Sphere(24);
             DMesh3 serial = new DMesh3(input), parallel = new DMesh3(input);
-            var rs = new RemesherPro(serial) { EnableParallelSmooth = false, EnableParallelProjection = false };
-            var rp = new RemesherPro(parallel) { EnableParallelSmooth = true, EnableParallelProjection = true };
+            var rs = new RemesherPro(serial) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rp = new RemesherPro(parallel) { MinTriangleQuality = 0, EnableParallelSmooth = true, EnableParallelProjection = true };
             foreach (RemesherPro r in new[] { rs, rp }) {
                 SmoothOnly(r);
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(target));
@@ -188,7 +188,7 @@ namespace geometry3Sharp.Tests
             DMesh3 Run(bool parallel)
             {
                 DMesh3 mesh = new DMesh3(input);
-                var r = new RemesherPro(mesh) { EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+                var r = new RemesherPro(mesh) { MinTriangleQuality = 0, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(target));
                 r.SetTargetEdgeLength(0.6 * edge);
                 int handoversBefore = gParallel.SmallLoopHandovers;
@@ -246,7 +246,7 @@ namespace geometry3Sharp.Tests
             var failures = new List<string>();
             for (int run = 0; run < 4; ++run) {
                 DMesh3 mesh = new DMesh3(input);
-                var r = new RemesherPro(mesh) { UseFaceAlignedProjection = true };
+                var r = new RemesherPro(mesh) { MinTriangleQuality = 0, UseFaceAlignedProjection = true };
                 SmoothOnly(r);
                 r.SmoothSpeedT = 0;
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(target));
