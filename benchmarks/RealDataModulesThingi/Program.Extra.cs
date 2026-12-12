@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Numerics;
 using g3;
 using g3.Clipper2;
 using gs;
@@ -226,7 +227,8 @@ static partial class Program
         for (int t = 0; t < T.Count; ++t) {
             var tri = T[t];
             double o = Orient(V[tri.a], V[tri.b], V[tri.c], out double err);
-            if (Math.Abs(o) <= err) ++degenerate; else if (o < 0) ++neg; else ++pos;
+            if (Math.Abs(o) <= err) o = ExactOrient(V[tri.a], V[tri.b], V[tri.c]);
+            if (o == 0) ++degenerate; else if (o < 0) ++neg; else ++pos;
             edgeTri[(tri.a, tri.b)] = t; edgeTri[(tri.b, tri.c)] = t; edgeTri[(tri.c, tri.a)] = t;
         }
         bad = Math.Min(neg, pos);     // all one orientation is a convention; a mix is the defect
@@ -243,8 +245,31 @@ static partial class Program
             double ic = InCircle(V[a], V[b], V[c], V[d], out double ierr);
             double o = Orient(V[a], V[b], V[c], out double _);
             double signed = o > 0 ? ic : -ic;
-            if (signed > ierr) ++nonDelaunay;
+            if (Math.Abs(ic) <= ierr) signed = ExactInCircle(V[a], V[b], V[c], V[d]) * (ExactOrient(V[a], V[b], V[c]) > 0 ? 1 : -1);
+            if (signed > 0) ++nonDelaunay;
         }
+    }
+
+    // exact signs: every double is an integer times 2^-1074, so the determinants are exact over BigInteger
+    static BigInteger Big(double x)
+    {
+        long bits = BitConverter.DoubleToInt64Bits(x);
+        int exp = (int)((bits >> 52) & 0x7FF); long man = bits & 0xFFFFFFFFFFFFFL;
+        if (exp == 0) exp = 1; else man |= 1L << 52;
+        BigInteger v = new BigInteger(man) << (exp - 1);      // x = v * 2^-1074
+        return bits < 0 ? -v : v;
+    }
+    static double ExactOrient(Vector2d a, Vector2d b, Vector2d c)
+    {
+        BigInteger ax = Big(a.x), ay = Big(a.y), bx = Big(b.x), by = Big(b.y), cx = Big(c.x), cy = Big(c.y);
+        return (double)(((ax - cx) * (by - cy) - (ay - cy) * (bx - cx)).Sign);
+    }
+    static double ExactInCircle(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+    {
+        BigInteger dx = Big(d.x), dy = Big(d.y);
+        BigInteger adx = Big(a.x) - dx, ady = Big(a.y) - dy, bdx = Big(b.x) - dx, bdy = Big(b.y) - dy, cdx = Big(c.x) - dx, cdy = Big(c.y) - dy;
+        BigInteger det = (adx * adx + ady * ady) * (bdx * cdy - cdx * bdy) + (bdx * bdx + bdy * bdy) * (cdx * ady - adx * cdy) + (cdx * cdx + cdy * cdy) * (adx * bdy - bdx * ady);
+        return (double)det.Sign;
     }
 
     const double Eps = 1.1102230246251565e-16;
