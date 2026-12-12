@@ -66,6 +66,7 @@ static class Program
             MeshOffset op = RunOffset(mesh, outward ? d : -d, row, "");
             string v = (string)row["verdict_raw"];
             row.Remove("verdict_raw");
+            if (Array.IndexOf(args, "--mc-probe") >= 0 && !outward) MultiCrossingProbe(mesh, op.UsedCellSize > 0 ? op.UsedCellSize : d, d, row);   // (a test hook: the probe on any Inward case)
             if (v == "refused-input") {
                 // second column: repair, then offset
                 try {
@@ -113,6 +114,7 @@ static class Program
         var st = op.ResultStatus;
         row[p + "status"] = st.ToString();
         row[p + "cell"] = op.UsedCellSize;
+        if (p == "") row["dense_nodes"] = DenseNodes(input, signedDistance);
         foreach (var kv in op.PhaseMilliseconds) row[p + "ms_" + kv.Key.Replace('.', '_').Replace(' ', '_')] = kv.Value;
         string verdict;
         if (st == MeshOffset.Status.Empty) verdict = "empty";
@@ -120,7 +122,9 @@ static class Program
         else if (st != MeshOffset.Status.Success || op.Result == null) {
             verdict = "refused";
             row[p + "non_manifold_tris"] = op.NonManifoldTriangles;
+            if (p == "" && st == MeshOffset.Status.GridTooLarge) LipschitzProbe(input, signedDistance, row);
             if (op.SuggestedCellSize > 0) row[p + "suggested_cell_over_used"] = op.SuggestedCellSize / op.UsedCellSize;
+            if (p == "" && st == MeshOffset.Status.NotResolved && signedDistance < 0) { MultiCrossingProbe(input, op.UsedCellSize, -signedDistance, row); RetryAtSuggested(input, signedDistance, op.SuggestedCellSize, row); }
         } else {
             DMesh3 res = op.Result;
             double dd = Math.Abs(signedDistance);
@@ -195,6 +199,84 @@ static class Program
         row["diag_worst"] = kinds;
     }
 
+    // A thin-part probe for NotResolved Inward cases (design question: would a contourer that keeps several crossings per grid edge, as Subgrid Marching
+    // Tetrahedra does, see the part?). On a regular grid of cell h spanning the bounds, f = sd + d (sd < 0 inside) is the inset surface. An edge can hold two
+    // crossings only if both end nodes have |f| <= h (f is 1-Lipschitz). For such edges f is sampled at 17 points: "hidden" edges have end nodes of equal sign
+    // and at least two sign changes inside (invisible to marching/dual contouring on that grid), "multi" edges have at least two sign changes in all.
+    // Counts only, per cell size h (the used cell and a quarter of it); coordinate-free.
+    static void MultiCrossingProbe(DMesh3 input, double usedCell, double d, Dictionary<string, object> row)
+    {
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        AxisAlignedBox3d bb = input.CachedBounds;
+        var sw = Stopwatch.StartNew();
+        foreach (double div in new[] { 1.0, 4.0 }) {
+            double h = usedCell / div;
+            string k = div == 1.0 ? "mc1_" : "mc4_";
+            double dx = Math.Ceiling(bb.Width / h) + 1, dy = Math.Ceiling(bb.Height / h) + 1, dz = Math.Ceiling(bb.Depth / h) + 1;
+            double nodesD = dx * dy * dz;                                   // in double: the int casts below are only reached after the size check
+            row[k + "nodes"] = nodesD < 9e18 ? (object)(long)nodesD : null;
+            if (!(nodesD <= 6000000) || sw.Elapsed.TotalSeconds > 150) { row[k + "skipped"] = true; continue; }
+            int nx = (int)dx, ny = (int)dy, nz = (int)dz;
+            long nodes = (long)nx * ny * nz;
+            Func<double, double, double, double> f = (x, y, z) => {
+                var q = new Vector3d(x, y, z);
+                tree.FindNearestTriangle(q, out double dsq);
+                return (tree.IsInside(q) ? -Math.Sqrt(dsq) : Math.Sqrt(dsq)) + d;
+            };
+            var fv = new float[nx * ny * nz];
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) for (int l = 0; l < nz; ++l)
+                fv[(i * ny + j) * nz + l] = (float)f(bb.Min.x + i * h, bb.Min.y + j * h, bb.Min.z + l * h);
+            long cand = 0, multi = 0, hidden = 0, nodeNeg = 0, signEdges = 0;
+            foreach (float v in fv) if (v < 0) ++nodeNeg;
+            for (int i = 0; i < nx; ++i) for (int j = 0; j < ny; ++j) for (int l = 0; l < nz; ++l) {
+                float a = fv[(i * ny + j) * nz + l];
+                for (int axis = 0; axis < 3; ++axis) {
+                    int i2 = i + (axis == 0 ? 1 : 0), j2 = j + (axis == 1 ? 1 : 0), l2 = l + (axis == 2 ? 1 : 0);
+                    if (i2 >= nx || j2 >= ny || l2 >= nz) continue;
+                    float b = fv[(i2 * ny + j2) * nz + l2];
+                    if ((a < 0) != (b < 0)) ++signEdges;
+                    if (Math.Abs(a) > h || Math.Abs(b) > h) continue;
+                    ++cand;
+                    int changes = 0; bool prevNeg = a < 0;
+                    for (int s = 1; s <= 16; ++s) {
+                        double t = s / 16.0;
+                        double fx = s == 16 ? b : f(bb.Min.x + (i + t * (i2 - i)) * h, bb.Min.y + (j + t * (j2 - j)) * h, bb.Min.z + (l + t * (l2 - l)) * h);
+                        bool neg = fx < 0;
+                        if (neg != prevNeg) ++changes;
+                        prevNeg = neg;
+                    }
+                    if (changes >= 2) { ++multi; if ((a < 0) == (b < 0)) ++hidden; }
+                }
+            }
+            row[k + "nodes_inside_inset"] = nodeNeg;     // nodes with f < 0, ie farther than d inside the part
+            row[k + "sign_edges"] = signEdges;
+            row[k + "candidate_edges"] = cand;
+            row[k + "multi_edges"] = multi;
+            row[k + "hidden_edges"] = hidden;
+        }
+        row["mc_ms"] = sw.ElapsedMilliseconds;
+    }
+
+    // #2625: the NotResolved case again at the suggested cell with the node limits raised (to the hard cap of 2^28 nodes): Empty, a result (thin part found) or still
+    // NotResolved / GridTooLarge. Fields rt_*; the result's size and the band verdict only, no geometry.
+    static void RetryAtSuggested(DMesh3 input, double signedDistance, double cell, Dictionary<string, object> row)
+    {
+        if (!(cell > 0)) return;
+        var sw = Stopwatch.StartNew();
+        try {
+            var op = new MeshOffset(new DMesh3(input), signedDistance) { CellSize = cell, MaxGridNodes = 250000000, MaxRefinementNodes = 250000000 };
+            op.Compute();
+            row["rt_ms"] = sw.ElapsedMilliseconds;
+            row["rt_status"] = op.ResultStatus.ToString();
+            row["rt_cell"] = op.UsedCellSize;
+            if (op.Result != null) {
+                row["rt_tris"] = op.Result.TriangleCount;
+                row["rt_closed"] = op.Result.IsClosed();
+                row["rt_band_certified"] = op.BandCertified;
+            }
+        } catch (Exception e) { row["rt_status"] = "error"; row["rt_error"] = Head(e.GetType().Name + ": " + e.Message); }
+    }
+
     // "convex 90" / "concave 90" / "flat" / "open": the dihedral angle of an input edge, as seen from outside the solid
     static string EdgeKind(DMesh3 m, int eid)
     {
@@ -205,6 +287,83 @@ static class Program
         Index2i ov = m.GetEdgeOpposingV(eid);
         bool convex = (m.GetVertex(ov.b) - m.GetVertex(m.GetEdgeV(eid).a)).Dot(n1) < 0;
         return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
+    }
+
+    // The grid constants below are copies of MeshOffset.compute_once (default cell d / 4 = RelativeCellSize, margin = offset outward plus two cells, grid shift
+    // of a fraction of a cell per axis so that no node sits on a symmetry plane); they must follow it, the benchmark cannot read the private values.
+    // the nodes of the dense grid of MeshOffset (default cell d / 4, its margin and shift; MeshOffset.compute_once): what it would allocate
+    static double DenseNodes(DMesh3 input, double signedDistance)
+    {
+        double ad = Math.Abs(signedDistance), h = 0.25 * ad, margin = Math.Max(signedDistance, 0) + 2 * h;
+        AxisAlignedBox3d box = input.CachedBounds;
+        Vector3d shift = new Vector3d(0.1371, 0.2713, 0.3891);
+        double n = 1;
+        for (int a = 0; a < 3; ++a) {
+            double origin = box.Min[a] - margin - h * shift[a], far = box.Max[a] + margin;
+            n *= Math.Ceiling((far - origin) / h) + 1;
+        }
+        return n;
+    }
+
+    // #2624 (the narrow-band design is described there): how many cells survive hierarchical Lipschitz pruning of F = d - sd (1-Lipschitz: a cell of
+    // half-diagonal R can hold a zero only if |d - u| <= R or |d + u| <= R, u the unsigned distance at its centre, so no sign is needed). From a coarse grid of
+    // the dense grid's lattice (cell h 2^K, at most about 32 cells per axis), every surviving cell is split in 8, down to the cell h. Rows: the cells that
+    // survive at each level and the evaluations (one nearest-triangle query per centre) in all, the finest cells against the dense nodes, and the time.
+    static void LipschitzProbe(DMesh3 input, double signedDistance, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        double ad = Math.Abs(signedDistance), h = 0.25 * ad, margin = Math.Max(signedDistance, 0) + 2 * h;
+        AxisAlignedBox3d box = input.CachedBounds;
+        Vector3d shift = new Vector3d(0.1371, 0.2713, 0.3891);
+        var origin = new Vector3d(); var n = new int[3];
+        int maxN = 0;
+        for (int a = 0; a < 3; ++a) {
+            origin[a] = box.Min[a] - margin - h * shift[a];
+            double cells = Math.Ceiling((box.Max[a] + margin - origin[a]) / h);   // cells per axis
+            if (!(cells >= 1 && cells < 1e6)) { row["lip_skipped"] = "axis size"; return; }   // guard the int cast (also NaN)
+            n[a] = (int)cells;
+            maxN = Math.Max(maxN, n[a]);
+        }
+        int K = 0;
+        while ((maxN >> K) > 32) ++K;
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        // level L: cells of size h 2^L; start at L = K with all cells of the lattice that cover the box
+        var cur = new List<(int, int, int)>();
+        int[] m = new int[3];
+        for (int a = 0; a < 3; ++a) m[a] = ((n[a] - 1) >> K) + 1;
+        for (int i = 0; i < m[0]; ++i) for (int j = 0; j < m[1]; ++j) for (int l = 0; l < m[2]; ++l) cur.Add((i, j, l));
+        long evals = 0;
+        var perLevel = new List<long>();
+        for (int L = K; L >= 0; --L) {
+            double size = h * (1L << L), R = Math.Sqrt(3.0) / 2 * size * (1 + 1e-9) + 1e-12 * ad;
+            double cap = ad + 2 * R;
+            var keep = new bool[cur.Count];
+            var curL = cur; int Lc = L;
+            System.Threading.Tasks.Parallel.For(0, curL.Count, idx => {
+                var (i, j, l) = curL[idx];
+                var c = new Vector3d(origin.x + size * (i + 0.5), origin.y + size * (j + 0.5), origin.z + size * (l + 0.5));
+                int t = tree.FindNearestTriangle(c, out double dsq, cap);
+                double u = t == DMesh3.InvalidID ? cap : Math.Min(Math.Sqrt(dsq), cap);
+                keep[idx] = Math.Abs(signedDistance - u) <= R || Math.Abs(signedDistance + u) <= R;
+            });
+            evals += cur.Count;
+            var next = new List<(int, int, int)>();
+            for (int q = 0; q < cur.Count; ++q) {
+                if (!keep[q]) continue;
+                var (i, j, l) = cur[q];
+                if (L == 0) { next.Add((i, j, l)); continue; }
+                for (int o = 0; o < 8; ++o) next.Add((2 * i + (o & 1), 2 * j + ((o >> 1) & 1), 2 * l + ((o >> 2) & 1)));
+            }
+            perLevel.Add(next.Count == 0 ? 0 : (L == 0 ? next.Count : next.Count / 8));
+            cur = next;
+            if (cur.Count == 0) break;
+        }
+        row["lip_levels"] = K + 1;
+        row["lip_coarse_cells"] = (long)m[0] * m[1] * m[2];
+        row["lip_survivors_per_level"] = perLevel;          // coarse to fine
+        row["lip_finest_cells"] = perLevel.Count > 0 ? perLevel[perLevel.Count - 1] : 0L;
+        row["lip_evaluations"] = evals;
+        row["lip_ms"] = sw.ElapsedMilliseconds;
     }
 
     // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
