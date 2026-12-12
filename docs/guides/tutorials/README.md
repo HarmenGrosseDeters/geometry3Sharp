@@ -1,0 +1,21 @@
+# "Then and Now" Tutorials
+
+The "Then and Now" series revisits the topics introduced in the original [Gradientspace geometry3Sharp tutorials](../upstream-history-and-tutorials.md) (written for `geometry3Sharp 1.0.324`) and runs the exact same procedural inputs through both the classic 1.0.324 API route and the modern routes added in this fork.
+
+Every tutorial here uses original prose, links back to the original blog post, and backs its claims with a compiled, test-verified C# example under [docs/examples/](../../examples/) checked by `DocExamplesTests`.
+
+---
+
+## Tutorials
+
+| # | Topic | Classic (then) vs. fork (now) | Compiled Example | Original Post |
+|---|---|---|---|---|
+| 1 | [Mesh Creation, File I/O, and Spatial Queries](01-mesh-creation-and-queries.md) | `DMesh3` checks vs. `NotCleanReason`; direct binary `.stl` vs. double PLY/GLB/3MF/ASCII STL at UTM; `DMeshAABBTree3` + `MeshBatchQueries` | [Tutorial01MeshCreationAndQueriesExample.cs](../../examples/Tutorial01MeshCreationAndQueriesExample.cs) | [Basic Mesh Creation (2017)](http://www.gradientspace.com/tutorials/2017/7/20/basic-mesh-creation-with-g3sharp) |
+
+---
+
+## Related Indexes
+
+- [Operations Guide & Master Index](../../OPERATIONS.md) — full task-to-class table and compiled examples.
+- [Upstream History, Tutorials, and Unity Interop](../upstream-history-and-tutorials.md) — links to all eight original 2017–2018 Gradientspace posts.
+- [Changes for Users of geometry3Sharp 1.0.324](../../UPSTREAM_CHANGES.md) — detailed list of behavior, precision, and determinism changes.
