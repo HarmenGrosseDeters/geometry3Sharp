@@ -214,6 +214,30 @@ namespace geometry3Sharp.Tests
             Assert.True(anyColorDiff);
         }
 
+        [Fact]
+        public void MineLifecycle_SequencingSubsidenceAndLakeRefill_ConservesVolumeAndRisesMonotonically()
+        {
+            var terrain = PitTerrain();
+            var w = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
+            w.Wells.Add(new WaterWell { Name = "W1", X = 400, Y = 500, QM3PerH = 400, StartDay = -365 });
+
+            var rep = MineLifecycleEvaluator.Evaluate(terrain, w, null, new MineLifecycleOptions {
+                Periods = 8, PeriodDays = 180, LakeRecoveryYears = 25, RiverFeedM3PerYear = 5_000_000.0
+            });
+
+            Assert.Equal(8, rep.Periods.Count);
+            Assert.Equal(rep.TotalCoalTonnes, rep.Periods.Sum(p => p.CoalTonnes), 6);
+            Assert.Equal(rep.TotalOverburdenM3, rep.Periods.Sum(p => p.OverburdenM3), 6);
+            Assert.True(rep.Periods[^1].CumulativeCoalTonnes >= rep.Periods[0].CumulativeCoalTonnes);
+            Assert.True(rep.PeakSubsidenceM > 0.0 && rep.MeanSubsidenceM >= 0.0 && rep.PeakSubsidenceM >= rep.MeanSubsidenceM);
+
+            Assert.Equal(25, rep.LakeSteps.Count);
+            for (int i = 1; i < rep.LakeSteps.Count; ++i)
+                Assert.True(rep.LakeSteps[i].LakeLevelZ >= rep.LakeSteps[i - 1].LakeLevelZ - 1e-9);
+            Assert.InRange(rep.EquilibriumLakeZ, rep.PitFloorZ, rep.PitRimZ + 1e-6);
+            Assert.True(rep.FinalLakeVolumeM3 > 0.0);
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }

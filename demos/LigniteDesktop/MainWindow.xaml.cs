@@ -154,9 +154,9 @@ namespace LigniteDesktop
                 Viewport.SetExcavatorSpec(_spec);
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
-                _lastTransientResult = null; _lastSlopeReport = null;
+                _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-                _qualityModel = null; UpdateQualityUi(null);
+                _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
                 SyncWaterUi();
@@ -929,7 +929,45 @@ namespace LigniteDesktop
                         throughputM3PerHour = _conveyor.CurrentThroughputM3PerHour,
                         removedByClass = _store?.RemovedByClass,
                         autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3 }),
-                        autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, s.agent.DumpedLooseM3 })
+                        autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, s.agent.DumpedLooseM3 }),
+                        water = _water == null ? null : new {
+                            wells = _water.Wells.Count,
+                            pumps = _water.Pumps.Count,
+                            _water.PumpEfficiency,
+                            _water.HorizonDays,
+                            pitWaterLevelZ = _lastDarcyResult?.PitWaterLevelZ ?? _lastWaterMetrics?.WaterLevelEndZ,
+                            totalEnergyKWh = _lastWaterMetrics?.TotalEnergyKWh,
+                            wellPumpedM3 = _lastWaterMetrics?.WellPumpedM3
+                        },
+                        darcy = _lastDarcyResult == null ? null : new {
+                            _lastDarcyResult.Converged,
+                            tetCount = _lastDarcyResult.Mesh?.Tets.Count ?? 0,
+                            _lastDarcyResult.PitWaterLevelZ,
+                            _lastDarcyResult.TotalSeepageM3PerDay,
+                            _lastDarcyResult.TotalWellSinkM3PerDay,
+                            _lastDarcyResult.MaxDrawdownM
+                        },
+                        qualityModel = _qualityModel == null ? null : new {
+                            _qualityModel.Seed,
+                            boreholes = _qualityModel.Boreholes.Count,
+                            _qualityModel.WholeTotalTonnes,
+                            _qualityModel.RemainingTotalTonnes
+                        },
+                        slopeStability = _lastSlopeReport == null ? null : new {
+                            _lastSlopeReport.Disclaimer,
+                            situation = _lastSlopeReport.Situation.ToString(),
+                            pumpedBishopFs = _lastSlopeReport.PumpedLem.BishopFs,
+                            unpumpedBishopFs = _lastSlopeReport.UnpumpedLem.BishopFs,
+                            _lastSlopeReport.DeltaFsFromPumping,
+                            pumpedFemSsr = _lastSlopeReport.PumpedFemSsr.StrengthReductionFactor
+                        },
+                        lifecycle = _lastLifecycleReport == null ? null : new {
+                            _lastLifecycleReport.TotalCoalTonnes,
+                            _lastLifecycleReport.OverallStrippingRatio,
+                            _lastLifecycleReport.PeakSubsidenceM,
+                            _lastLifecycleReport.EquilibriumLakeZ,
+                            _lastLifecycleReport.YearsTo95PctFill
+                        }
                     };
                     return new McpToolResult { Text = JsonSerializer.Serialize(state) };
                 }
@@ -1044,6 +1082,11 @@ namespace LigniteDesktop
                         })
                     };
                 }
+
+                case "set_water_well": return ExecuteSetWaterWellTool(args);
+                case "set_water_pump": return ExecuteSetWaterPumpTool(args);
+                case "set_section_overlay": return ExecuteSetSectionOverlayTool(args);
+                case "evaluate_mine_lifecycle": return ExecuteEvaluateLifecycleTool(args);
 
                 default:
                     return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };

@@ -247,6 +247,43 @@ namespace LigniteDesktop
                 Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section also the water balance of the pit, well and pump volumes and energy, drawdown and the 1 m permit line, which is drawn on the terrain). Same plan, same terrain, same result.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
                 Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
+                Tool("set_water_well", "Add, update, move, or delete an individual dewatering well without replacing the full mine plan JSON.",
+                    Schema(new JsonObject {
+                        ["action"] = new JsonObject { ["type"] = "string", ["default"] = "add" },
+                        ["index"] = new JsonObject { ["type"] = "integer" },
+                        ["name"] = new JsonObject { ["type"] = "string" },
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["depthM"] = new JsonObject { ["type"] = "number" },
+                        ["screenTopM"] = new JsonObject { ["type"] = "number" },
+                        ["screenBottomM"] = new JsonObject { ["type"] = "number" },
+                        ["qM3PerH"] = new JsonObject { ["type"] = "number" },
+                        ["startDay"] = new JsonObject { ["type"] = "number" }
+                    }, "action")),
+                Tool("set_water_pump", "Add, update, or delete an individual pump and assign its capacity and on/off state to a well (-1 for pit sump).",
+                    Schema(new JsonObject {
+                        ["action"] = new JsonObject { ["type"] = "string", ["default"] = "add" },
+                        ["index"] = new JsonObject { ["type"] = "integer" },
+                        ["name"] = new JsonObject { ["type"] = "string" },
+                        ["capacityM3PerH"] = new JsonObject { ["type"] = "number" },
+                        ["enabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["wellIndex"] = new JsonObject { ["type"] = "integer" }
+                    }, "action")),
+                Tool("set_section_overlay", "Toggle the vertical geological section curtain and choose quality field/position without rebuilding the tet mesh.",
+                    Schema(new JsonObject {
+                        ["show"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["field"] = new JsonObject { ["type"] = "string" },
+                        ["alongY"] = new JsonObject { ["type"] = "boolean" },
+                        ["posPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
+                    })),
+                Tool("evaluate_mine_lifecycle", "Evaluate multi-period extraction sequencing & stripping ratio, groundwater-drawdown subsidence, and post-mining pit lake refilling.",
+                    Schema(new JsonObject {
+                        ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 60, ["default"] = 10 },
+                        ["periodDays"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3650, ["default"] = 180 },
+                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 40 },
+                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
+                        ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
+                    })),
                 Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level.",
                     Schema(new JsonObject {
                         ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
