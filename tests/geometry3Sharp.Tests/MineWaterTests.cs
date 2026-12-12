@@ -420,5 +420,64 @@ namespace geometry3Sharp.Tests
             Assert.NotEmpty(r1.DrawdownMapSurface.Indices);
             Assert.All(r1.WaterTableSurface.Positions, p => Assert.True(double.IsFinite(p.Z)));
         }
+
+        [Fact]
+        public void DarcyTransient_1DColumn_MonotonicallyApproachesSteadyAnalyticSolution()
+        {
+            double L = 100.0, W = 20.0, H = 20.0, K = 1e-3, Ss = 1e-4, h0 = 100.0, hL = 60.0;
+            var mesh = BuildColumnTetMesh(10, 2, 2, L, W, H);
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+            }
+
+            var steady = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out _);
+            var hInit = Enumerable.Repeat(h0, mesh.Vertices.Count).ToArray();
+
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead,
+                _ => new double[mesh.Vertices.Count], null, null, 86400.0 * 5.0, 10, 1, 0.05,
+                out _, out _, out bool conv);
+
+            Assert.True(conv);
+            double prevErr = double.PositiveInfinity;
+            for (int s = 0; s < hist.Length; ++s) {
+                double l2 = 0.0;
+                for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                    double d = hist[s][i] - steady[i];
+                    l2 += d * d;
+                }
+                Assert.True(l2 < prevErr + 1e-12);
+                prevErr = l2;
+            }
+            Assert.True(prevErr < 1.0);
+        }
+
+        [Fact]
+        public void DarcyTransient_PumpCurveAndDelayedWells_ShowProgressiveDrawdown()
+        {
+            double q0 = 500.0;
+            Assert.Equal(500.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 0.0, 250.0), 9);
+            Assert.Equal(0.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 300.0, 250.0), 9);
+            Assert.Equal(375.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 125.0, 250.0), 6);
+
+            var terrain = PitTerrain();
+            var water = Water(2, pumpCapacityM3PerH: 8000.0);
+            water.WaterTableDepthM = 15.0;
+            water.Wells[0].StartDay = 0; water.Wells[0].X = 420; water.Wells[0].Y = 500;
+            water.Wells[1].StartDay = 100; water.Wells[1].X = 580; water.Wells[1].Y = 500;
+
+            var tRes = DarcyGroundwater.SolveTransientForTerrain(terrain, water, new DarcyTransientOptions {
+                TotalDays = 200, TimeSteps = 4, TargetTets = 800, DomainGridN = 10
+            });
+            Assert.True(tRes.Converged);
+            Assert.Equal(4, tRes.Steps.Count);
+            Assert.True(tRes.Steps[^1].TotalWellSinkM3PerDay > tRes.Steps[0].TotalWellSinkM3PerDay);
+            Assert.True(tRes.Steps[^1].MaxDrawdownM >= tRes.Steps[0].MaxDrawdownM);
+            Assert.NotEmpty(tRes.WaterTableSurface.Indices);
+        }
     }
 }

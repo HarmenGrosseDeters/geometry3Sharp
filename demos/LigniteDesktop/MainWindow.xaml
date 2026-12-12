@@ -236,6 +236,7 @@
                         <WrapPanel>
                             <Button x:Name="EvaluateWaterBtn" Content="Evaluate water" Style="{StaticResource PrimaryBtn}" Click="EvaluateWater_Click" />
                             <Button x:Name="SolveDarcyBtn" Content="Solve Darcy 3D" Style="{StaticResource PrimaryBtn}" Click="SolveDarcy_Click" />
+                            <Button x:Name="SolveTransientBtn" Content="Solve Transient" Style="{StaticResource PrimaryBtn}" Click="SolveTransientDarcy_Click" />
                             <Button Content="Clear overlay" Click="ClearWater_Click" />
                         </WrapPanel>
                         <Grid Margin="0,4,0,4">
@@ -256,6 +257,8 @@
                         <WrapPanel>
                             <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
                             <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
+                            <CheckBox x:Name="TransientFaultCheck" Content="Erftsprung fault barrier" IsChecked="True" />
+                            <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
                         </WrapPanel>
                         <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
                         <TextBlock x:Name="DarcyMetricsText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#7DD3FC" />

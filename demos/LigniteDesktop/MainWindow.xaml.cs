@@ -897,6 +897,9 @@ namespace LigniteDesktop
             if (name == "solve_groundwater_darcy") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
             }
+            if (name == "solve_groundwater_transient") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteTransientDarcyMcpToolAsync(args));
+            }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }

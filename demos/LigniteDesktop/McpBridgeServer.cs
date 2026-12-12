@@ -255,6 +255,18 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
+                Tool("solve_groundwater_transient", "Solve transient 3D Darcy flow (backward Euler + lumped storage + Erftsprung fault barrier + recharge + pump curve + time-dependent well starts).",
+                    Schema(new JsonObject {
+                        ["totalDays"] = new JsonObject { ["type"] = "number", ["default"] = 365 },
+                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 2, ["maximum"] = 60, ["default"] = 12 },
+                        ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
+                        ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
+                        ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["useFaultBarrier"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
                 Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report tonnes by quality class, and overlay the field on the section view.",
                     Schema(new JsonObject {
                         ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },
