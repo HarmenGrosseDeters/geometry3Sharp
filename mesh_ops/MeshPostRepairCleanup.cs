@@ -614,16 +614,35 @@ namespace gs
         /// orientation (they are never returned).
         /// Cost: the nesting is tested only for components whose box lies inside another one's (found by a sweep,
         /// so many components side by side are cheap), with a winding number tree per enclosing component; the
-        /// surfaces only for a component that would be returned, against the components its samples lie in (so a
-        /// correctly oriented mesh pays nothing for them).
+        /// surfaces for a component that would be returned (FindInvertedComponents) or, by the nonzero rule, for every
+        /// component and container its samples lie in.
         /// </summary>
         public static List<int[]> FindInvertedComponents(DMesh3 mesh)
         {
-            return FindInvertedComponents(mesh, null);
+            return find_inverted(mesh, null, false);
         }
 
-        internal static List<int[]> FindInvertedComponents(DMesh3 mesh, InvertedComponentsCache cache)
+        /// <summary>
+        /// The closed components to reverse so that the orientation of the mesh follows the nonzero winding number rule (#2609, owner decision
+        /// 2026-12-11): the solid is where the winding number of the shells as given is not 0, a shell is a boundary of the solid exactly where that
+        /// differs between its inside and outside, and every shell is oriented outward from the solid (or, where it is no boundary because the
+        /// solid is on both sides, outward like the shell around it, so that overlapping and nested shells merge). With c the sum of the signs of the
+        /// closed components that enclose a component (by the nesting test of FindInvertedComponents, and the sign of the exact volume): an
+        /// inside-out component is reversed unless c is 1 (a cavity of an outward shell), an outward one is reversed only for c = -1 (a cavity of
+        /// an inverted body). So an outward shell inside another is not a cavity (FindInvertedComponents, by parity, flags it: the inner shell of
+        /// a part modelled twice, an insert in a housing), and an inward shell inside an inward one is merged, not read as a cavity. The same as
+        /// FindInvertedComponents where no shell lies inside another, and for the usual cavities (inward inside outward). The open bodies and the
+        /// shells whose surfaces meet are handled as there. With the per-Apply cache (it holds the result of this rule)
+        /// </summary>
+        internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
+            return find_inverted(mesh, cache, true);
+        }
+
+        static List<int[]> find_inverted(DMesh3 mesh, InvertedComponentsCache cache, bool nonzero)
+        {
+            if (nonzero == false)
+                cache = null;
             if (cache != null && cache.TryGet(mesh, out InvertedComponentsCache.Entry hit))
                 return new List<int[]>(hit.Inverted);
             if (cache != null)
@@ -654,7 +673,8 @@ namespace gs
             // cannot decide: a sliver far from the centre, whose volume is below the rounding of the sum, is not taken as
             // inside out by a rounded sign; one of volume exactly zero is not inside out); the floating-point volumes
             // stay for the magnitudes (sample depth, open bodies)
-            var inverted = closed.Select(c => volume_sign(mesh, c) < 0).ToList();
+            var signs = closed.Select(c => volume_sign(mesh, c)).ToList();
+            var inverted = signs.Select(sg => sg < 0).ToList();
             if (closed.Count == 1) {
                 if (inverted[0] && openBodies.Encloses(closed[0], vols[0], volAreas[0].y) == false)
                     result.Add(closed[0]);
@@ -677,6 +697,7 @@ namespace gs
                 // 0 and 1 by rounding, so the result would depend on the unit or the position of the mesh
                 List<Vector3d> samples = null;
                 List<int> nestedIn = null;
+                double depth_i = Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / volAreas[i].y);
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
                     if (trees[j] == null) {
@@ -684,17 +705,42 @@ namespace gs
                         trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
                     }
                     if (samples == null)
-                        samples = interior_samples(mesh, closed[i], inverted[i],
-                            Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / volAreas[i].y));
+                        samples = interior_samples(mesh, closed[i], inverted[i], depth_i);
                     // a few samples vote, so one sample near a thin feature or another component does not decide
                     int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
+                    // (the nonzero rule: a container whose surface meets this component, with some of its samples inside, is crossed or dented by it. One of
+                    // the same orientation: two overlapping parts, neither encloses the other, this one stands alone. One of the other orientation: a
+                    // cavity whose wall is dented through or touched if most of the component's surface lies inside it, else a part that crosses the wall.
+                    // The share is measured on many points (the nine samples are few and their choice depends on the frame, where the share is about half))
+                    if (votes > 0 && nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
+                        if (signs[j] != signs[i] && mostly_inside(mesh, closed[i], inverted[i], trees[j], depth_i, votes, samples.Count))
+                            (nestedIn ?? (nestedIn = new List<int>())).Add(j);
+                        continue;
+                    }
                     if (2 * votes > samples.Count)
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                 }
-                bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;
+                if (nonzero) {
+                    // (the sum of the signs of the enclosing shells: the winding number around the component as given; a component of volume 0 has no inside)
+                    int around = 0;
+                    if (nestedIn != null)
+                        foreach (int j in nestedIn)
+                            around += signs[j];
+                    bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
+                    if (flag == false)
+                        continue;
+                    // (a component that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
+                    // test for every component whose box overlaps, so that the result does not depend on the frame; only for a component to be flagged)
+                    if (meets_from_inside(mesh, closed, inverted, signs, boxes, containers[i], i, subs, trees, depth_i, samples ?? interior_samples(mesh, closed[i], inverted[i], depth_i)))
+                        continue;
+                } else {
+                    bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;
+                    if (inverted[i] == cavity)
+                        continue;
+                }
                 // an inside-out shell that the closed components leave flagged may be the cavity of a nearly
                 // closed open body: only that can take the flag back (never set one)
-                if (inverted[i] == cavity || (inverted[i] && openBodies.Encloses(closed[i], vols[i], volAreas[i].y)))
+                if (inverted[i] && openBodies.Encloses(closed[i], vols[i], volAreas[i].y))
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
@@ -1038,8 +1084,8 @@ namespace gs
 
         /// <summary>
         /// The closed components of mesh with a nonzero exact volume that no odd number of nearly closed open components encloses (a cavity of an open
-        /// shell, a solid inside one: OpenBodies.Encloses, |winding number| above 0.75), as a compacted mesh, each reversed where FindInvertedComponents
-        /// flags it (outward unless a cavity of closed components by parity), with no global reversal; null if none is left. Their reading uses
+        /// shell, a solid inside one: OpenBodies.Encloses, |winding number| above 0.75), as a compacted mesh, each reversed where OrientationFlips
+        /// flags it (outward unless a cavity of closed components by the nonzero rule), with no global reversal; null if none is left. Their reading uses
         /// their own volumes and the closed components around them, not the orientation of the whole. Does not modify mesh. The reference of
         /// the volume checks where the oriented copy encloses nothing (#1932).
         /// </summary>
@@ -1076,9 +1122,9 @@ namespace gs
             }
             if (keep.Count == 0)
                 return null;
-            // (ids kept, so the components that FindInvertedComponents(mesh) returns apply to the copy)
+            // (ids kept, so the components that OrientationFlips(mesh) returns apply to the copy)
             var copy = new DMesh3(mesh, false, MeshComponents.None);
-            foreach (int[] comp in FindInvertedComponents(mesh))
+            foreach (int[] comp in OrientationFlips(mesh, null))
                 foreach (int tid in comp)
                     if (keep.Contains(tid))
                         copy.ReverseTriOrientation(tid);
@@ -1134,10 +1180,21 @@ namespace gs
         }
 
         /// <summary>
-        /// The count of NestingReadings without the copies of the two readings: the flagged components of FindInvertedComponents that are outward by
-        /// their own volume. 0 without a possible nesting (MayHaveNestedShells)
+        /// The count of NestingReadings without the copies of the two readings: the closed components that the nonzero rule (OrientationFlips) and the
+        /// parity reading (FindInvertedComponents) treat differently. 0 without a possible nesting (MayHaveNestedShells)
         /// </summary>
         internal static int CountFlippedByNesting(DMesh3 b)
+        {
+            if (b.TriangleCount == 0 || MayHaveNestedShells(b) == false)
+                return 0;
+            return nesting_difference(b, null, out _, out _, out _);
+        }
+
+        /// <summary>
+        /// The flagged components of FindInvertedComponents (the parity reading) that are outward by their own volume: the outward shells it takes for
+        /// cavities. For MeshWallThickness, which reads the nesting by parity. 0 without a possible nesting (MayHaveNestedShells)
+        /// </summary>
+        internal static int CountOutwardFlippedByParity(DMesh3 b)
         {
             if (b.TriangleCount == 0 || MayHaveNestedShells(b) == false)
                 return 0;
@@ -1148,52 +1205,74 @@ namespace gs
             return count;
         }
 
+        // the components that differ between the nonzero rule and the parity reading (flagged by one only), with both lists
+        // outward: the components of the parity reading only that are outward by their own volume: the outward shells inside outward ones that the
+        // parity reading takes for cavities (the only nesting that NestingAmbiguous refuses, #2609)
+        static int nesting_difference(DMesh3 b, InvertedComponentsCache cache, out List<int[]> byRule, out List<int[]> byParity, out int outward)
+        {
+            outward = 0;
+            byRule = OrientationFlips(b, cache);
+            byParity = find_inverted(b, null, false);
+            var rule = new HashSet<int>();
+            foreach (int[] c in byRule)
+                rule.Add(c[0]);
+            int count = 0, both = 0;
+            foreach (int[] c in byParity) {
+                if (rule.Contains(c[0]))
+                    ++both;
+                else {
+                    ++count;
+                    if (volume_sign(b, c) > 0)
+                        ++outward;
+                }
+            }
+            return count + byRule.Count - both;
+        }
+
         /// <summary>
-        /// The two readings of the nesting of mesh (#1566, #1609): reading is WindingContouring.OrientedCopy(mesh) (a closed shell inside an odd number of
-        /// others counts as a cavity and is reversed, FindInvertedComponents), union the plain union of the shells (a component that is outward by its own
-        /// volume is not reversed for lying inside another; the nonzero winding number), count the components that differ (flagged although outward by their
-        /// own volume). Both null and 0 if there is none (no shell can lie inside another, MayHaveNestedShells, or no flagged component is outward)
+        /// The two readings of the nesting of mesh (#1566, #1609, #2609): union is WindingContouring.OrientedCopy(mesh), the nonzero winding number rule
+        /// (OrientationFlips: an outward shell inside another is not a cavity, the shells merge), reading the parity reading (a closed shell inside an
+        /// odd number of others counts as a cavity and is reversed, FindInvertedComponents). count is the number of components the two treat
+        /// differently. Both null and 0 if there is none (no shell can lie inside another, MayHaveNestedShells, or the two flag the same components)
         /// </summary>
         internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count)
         {
-            NestingReadingsCached(b, out reading, out union, out count, null);
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out _, null);
+        }
+
+        internal static void NestingReadingsWithOutward(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, out int outward)
+        {
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out outward, null);
         }
 
         internal static void NestingReadingsCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, InvertedComponentsCache cache)
         {
+            NestingReadingsOutwardCached(b, out reading, out union, out count, out _, cache);
+        }
+
+        /// <summary> NestingReadingsCached with outward: how many of the differing components are outward shells inside outward ones (the parity reading takes them for cavities, the nonzero rule merges them) </summary>
+        internal static void NestingReadingsOutwardCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, out int outward, InvertedComponentsCache cache)
+        {
             reading = union = null;
             count = 0;
+            outward = 0;
             if (b.TriangleCount == 0)
                 return;
-            // (a shell can only be taken for a cavity inside another: no closed shell whose box lies in another's, no flip)
+            // (a shell can only be taken for a cavity inside another: no closed shell whose box lies in another's, no difference)
             if (MayHaveNestedShells(b) == false)
                 return;
-            var flagged = FindInvertedComponents(b, cache);
-            if (flagged.Count == 0)
-                return;
-            DMesh3 plain = new DMesh3(b, true);
-            foreach (int[] comp in flagged) {
-                bool outward = volume_sign(b, comp) > 0;
-                if (outward)
-                    ++count;
-                foreach (int tid in comp) {
-                    if (outward == false)
-                        plain.ReverseTriOrientation(tid);
-                }
-            }
+            // (a mesh with unused triangle ids: the lists are those of its compacted copy, which the oriented copies are made from)
+            DMesh3 m = b.TriangleCount == b.MaxTriangleID ? b : new DMesh3(b, true);
+            count = nesting_difference(m, ReferenceEquals(m, b) ? cache : null, out List<int[]> byRule, out List<int[]> byParity, out outward);
             if (count == 0)
                 return;
-            // (from the flagged components already found; a mesh with unused triangle ids has other ids in its compacted copy)
-            reading = b.TriangleCount == b.MaxTriangleID ? WindingContouring.OrientedCopy(b, flagged) : WindingContouring.OrientedCopy(b);
-            Vector3d c = plain.CachedBounds.Center;
-            if (MeshMeasurements.VolumeArea(plain, plain.TriangleIndices(), (vid) => plain.GetVertex(vid) - c).x < 0)
-                plain.ReverseOrientation(false);
-            union = plain;
+            union = WindingContouring.OrientedCopy(m, byRule);
+            reading = WindingContouring.OrientedCopy(m, byParity);
         }
 
         /// <summary>
         /// false if no closed component has its box inside the box of another closed component: then no shell lies inside another, and
-        /// FindInvertedComponents flags only the components that are inside out by their own volume. Cheap (components, boxes, a sweep), no exact volume
+        /// the nonzero rule and the parity reading flag the same components (the ones that are inside out by their own volume). Cheap (components, boxes, a sweep), no exact volume
         /// </summary>
         internal static bool MayHaveNestedShells(DMesh3 mesh)
         {
@@ -1265,6 +1344,51 @@ namespace gs
                 }
             }
             return ExactPredicates.VolumeSign(xyz.ToArray(), corners);
+        }
+
+        // does component i meet a component j whose box overlaps its box without containing it (so that j is not among the enclosing candidates, which
+        // are found by the boxes and so by the frame) and holds most of its surface: a cavity that pokes out of j through its wall
+        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, List<bool> inverted, List<int> signs, List<AxisAlignedBox3d> boxes, List<int> candidates, int i,
+            DSubmesh3[] subs, DMeshAABBTree3[] trees, double depth_i, List<Vector3d> samples)
+        {
+            for (int j = 0; j < closed.Count; ++j) {
+                if (j == i || candidates.Contains(j) || signs[j] == signs[i] || boxes[j].Intersects(boxes[i]) == false)
+                    continue;
+                if (trees[j] == null) {
+                    subs[j] = new DSubmesh3(mesh, closed[j]);
+                    trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
+                }
+                int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
+                if (votes > 0 && surfaces_meet(mesh, closed[i], subs[j], trees[j]) && mostly_inside(mesh, closed[i], inverted[i], trees[j], depth_i, votes, samples.Count))
+                    return true;
+            }
+            return false;
+        }
+
+        // the share of the surface of the component tris (by area, on up to 256 triangles spread over it) that lies inside the closed component of tree: a point
+        // inside the component, at the depth of the samples (at most a quarter of the triangle's size), stands for each triangle
+        static double inside_share(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, double depth)
+        {
+            int n = Math.Min(256, tris.Length);
+            double inside = 0, total = 0;
+            for (int k = 0; k < n; ++k) {
+                Vector3d nrm, c; double area;
+                mesh.GetTriInfo(tris[(int)((long)k * tris.Length / n)], out nrm, out area, out c);
+                if (!(area > 0) || nrm.IsNormalized == false)
+                    continue;
+                total += area;
+                Vector3d p = c + (inverted ? 1 : -1) * Math.Min(depth, 0.25 * Math.Sqrt(area)) * nrm;
+                if (Math.Abs(tree.FastWindingNumber(p)) > 0.5)
+                    inside += area;
+            }
+            return total > 0 ? inside / total : double.NaN;
+        }
+
+        // most of the surface of the component inside the closed component of tree (by area, above a half by more than the rounding of the sum, so that an exact tie, which a frame may break either way, is not nested; where no triangle has an area to measure, by the vote of the samples)
+        static bool mostly_inside(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, double depth, int votes, int samples)
+        {
+            double share = inside_share(mesh, tris, inverted, tree, depth);
+            return double.IsNaN(share) ? 2 * votes > samples : share > 0.5 + 1e-6;
         }
 
         // do the triangles tris of mesh meet (exactly: intersect or touch, beyond the vertices they share) a triangle
@@ -1410,7 +1534,7 @@ namespace gs
 
         static int fix_inverted_components(DMesh3 mesh, InvertedComponentsCache cache)
         {
-            var inverted = FindInvertedComponents(mesh, cache);
+            var inverted = OrientationFlips(mesh, cache);
             foreach (var c in inverted)
                 foreach (int tid in c)
                     mesh.ReverseTriOrientation(tid);

@@ -22,10 +22,10 @@ namespace gs
     /// Features smaller than CellSize are lost in both cases.
     ///
     /// Behaviour: the input mesh is not modified (an oriented copy is used, with inside-out parts flipped so
-    /// inverted inputs still give their solid; WindingContouring.OrientedCopy reads the nesting of closed shells by parity: a shell inside an
-    /// odd number of others is a cavity, so an outward shell inside another, eg an insert in a housing, is reversed too and hollow in the result;
-    /// ComponentsFlippedByNesting counts them and MinVolumeIoU refuses an input where the two readings differ, #1609).
-    /// The mirrored case is a limit of the parity reading: an insert in a housing with both shells inside-out (inward) is not seen, because only the housing is flagged by FindInvertedComponents (the count is 0, the reading is the hollow one and nothing is refused; the same limit as MeshRobustRepair, #1566). Compute() writes a new mesh to Result; the input triangulation
+    /// inverted inputs still give their solid; WindingContouring.OrientedCopy reads the nesting of closed shells by the nonzero rule, #2609: the solid is where the winding number
+    /// is not 0, so an outward shell inside another, eg an insert in a housing, merges and an inward shell inside an outward one is a cavity;
+    /// ComponentsFlippedByNesting counts the shells that the parity reading would reverse differently and MinVolumeIoU refuses an input where the two readings differ by more than half, #1609).
+    /// Compute() writes a new mesh to Result; the input triangulation
     /// and attributes are not kept. Cost grows with the resolution: a full grid for Adaptive = false, about
     /// the surface area in cells for Adaptive = true (much cheaper at fine resolutions).
     ///
@@ -49,13 +49,12 @@ namespace gs
         public int GridResolution = 128;
 
         /// <summary>
-        /// The input's solid is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by parity: a shell inside an odd
-        /// number of others is a cavity and is reversed (#1609). If the input has outward shells inside others (ComponentsFlippedByNesting above 0) and the
-        /// solid of that reading differs in volume from the plain union of the input's shells (the nonzero winding number) by more than 1 - MinVolumeIoU,
-        /// Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
+        /// The input's solid is its oriented copy (WindingContouring.OrientedCopy), which reads the nesting of closed shells by the nonzero rule (#2609). If the parity reading differs
+        /// (ComponentsFlippedByNesting above 0) in volume from it by more than 1 - MinVolumeIoU (and more than half: the bound is min(MinVolumeIoU, 0.5)) and an
+        /// outward shell lies inside an outward one, Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
         /// would be hollow where the union is solid); below that difference it only reports the count. 0 or less: no refusal (the count is still
-        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without a nested outward shell is not affected. Above 1 every input with
-        /// a nested outward shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal
+        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one merges and
+        /// is never refused). Above 1 every input with such a shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal
         /// </summary>
         public double MinVolumeIoU = 0.99;
 
@@ -78,7 +77,7 @@ namespace gs
         /// ResultReason of a Compute() that is false because the input has outward shells inside others (ComponentsFlippedByNesting above 0) that the
         /// oriented copy takes for cavities, and its solid differs from the plain union of the input's shells by more than 1 - MinVolumeIoU
         /// </summary>
-        public const string NestingAmbiguous = "nesting ambiguous: inner shells taken as cavities";
+        public const string NestingAmbiguous = "nesting ambiguous: an outward inner shell fills more than half of the shell around it";
 
         /// <summary>
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)

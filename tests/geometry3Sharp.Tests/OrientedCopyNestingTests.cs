@@ -10,12 +10,13 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #1609 (sibling of #1566): WindingContouring.OrientedCopy reverses a closed shell inside an odd number of others (parity), also when it is outward
-    /// by its own volume (an insert in a housing). MeshWindingNumberSolidify, MeshWindingNumberBoolean, the metrics reference and MeshWallThickness
-    /// then saw it as a cavity and the result was hollow (volume 7.936 / 7.000 / 3.904 for an inner cube of half size 0.2 / 0.5 / 0.8 in a cube
-    /// of volume 8), with Compute() true and nothing reported. Now the shells are counted (ComponentsFlippedByNesting) and Compute() is false with
-    /// ResultReason NestingAmbiguous where the plain union of the shells differs by more than 1 - MinVolumeIoU. A real cavity (inner cube inward) is
-    /// unchanged. The new public members are read by reflection, so that this file compiles against the base branch's library (the tests fail there).
+    /// #1609 (sibling of #1566), decided by the owner in #2609 (2026-12-11): WindingContouring.OrientedCopy used to reverse a closed shell inside an odd
+    /// number of others (parity), also when it is outward by its own volume (an insert in a housing): MeshWindingNumberSolidify,
+    /// MeshWindingNumberBoolean and the metrics reference saw it as a cavity and the result was hollow (volume 7.936 / 7.000 / 3.904 for an inner cube of
+    /// half size 0.2 / 0.5 / 0.8 in a cube of volume 8). Now the orientation follows the nonzero winding number (the shells merge: volume 8), the shells
+    /// that the two readings treat differently are counted (ComponentsFlippedByNesting), and Compute() is false with ResultReason NestingAmbiguous only
+    /// where the parity reading differs from the union by more than half of it (the inner cube of half size 0.8, 51 % of the volume). A real cavity (inner
+    /// cube inward) is unchanged. The new public members are read by reflection, so that this file compiles against the base branch's library (the tests fail there).
     /// </summary>
     public class OrientedCopyNestingTests
     {
@@ -130,9 +131,9 @@ namespace geometry3Sharp.Tests
             object[] args = { input, 0 };
             DMesh3 copy = (DMesh3)m.Invoke(null, args);
             Assert.Equal(1, (int)args[1]);
-            // the same copy as OrientedCopy(m): hollow, volume 8 - inner
+            // the same copy as OrientedCopy(m): the union of the shells, volume 8 (the inner cube keeps its orientation, no cavity)
             Assert.Equal("", Invariance.Difference(WindingContouring.OrientedCopy(input), copy));
-            Assert.Equal(8 - Math.Pow(2 * inner, 3), Invariance.Volume(copy), 9);
+            Assert.Equal(8.0, Invariance.Volume(copy) - Math.Pow(2 * inner, 3), 9);
         }
 
         [Theory]
@@ -192,25 +193,25 @@ namespace geometry3Sharp.Tests
             double innerVolume = Math.Pow(2 * inner, 3);
             output.WriteLine(inner + ": reason='" + Reason(s) + "' flipped " + Get<int>(s, "ComponentsFlippedByNesting") + " result " + (s.Result == null ? "null" : "" + Invariance.Volume(s.Result)));
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNesting"));
-            if (innerVolume / 8 > 0.01) {
+            if (innerVolume / 8 > 0.5) {
                 Assert.Null(s.Result);
                 Assert.Equal(AmbiguousText(typeof(MeshWindingNumberSolidify)), Reason(s));
             } else {
-                // below the tolerance (0.2: 0.8 %): reported by the count only, the result is the hollow one
+                // up to half of the volume (0.2: 0.8 %, 0.5: 12.5 %): the shells merge, the result is the solid union (#2609)
                 Assert.NotNull(s.Result);
                 Assert.Equal("", Reason(s));
-                Assert.Equal(8 - innerVolume, Invariance.Volume(s.Result), 1);
+                Assert.Equal(8.0, Invariance.Volume(s.Result), 1);
             }
         }
 
         [Fact]
-        public void Solidify_OutwardInnerShell_WithoutTheGate_IsHollow_ButCounted()
+        public void Solidify_OutwardInnerShell_WithoutTheGate_IsTheUnion_AndCounted()
         {
             MeshWindingNumberSolidify s = Solidify(Nested(0.5, false), 0);
             Assert.NotNull(s.Result);
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNesting"));
             Assert.Equal("", Reason(s));
-            Assert.Equal(7.0, Invariance.Volume(s.Result), 1);
+            Assert.Equal(8.0, Invariance.Volume(s.Result), 1);
         }
 
         [Theory]
@@ -268,7 +269,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Solidify_ReuseAfterTheInputChanged_ReadsTheNewInput()
         {
-            var s = new MeshWindingNumberSolidify(Nested(0.5, false)) { GridResolution = 24, Adaptive = true };
+            var s = new MeshWindingNumberSolidify(Nested(0.8, false)) { GridResolution = 24, Adaptive = true };
             Assert.False(s.Compute());
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNesting"));
             s.Mesh = Nested(0.5, true);
@@ -304,20 +305,20 @@ namespace geometry3Sharp.Tests
             double innerVolume = Math.Pow(2 * inner, 3);
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNestingA"));
             Assert.Equal(0, Get<int>(s, "ComponentsFlippedByNestingB"));
-            if (innerVolume / 8 > 0.01) {
+            if (innerVolume / 8 > 0.5) {
                 Assert.False(s.Result != null);
                 Assert.Equal(AmbiguousText(typeof(MeshWindingNumberBoolean)), Reason(s));
             } else {
                 Assert.NotNull(s.Result);
                 Assert.Equal("", Reason(s));
-                Assert.Equal(9 - innerVolume, Invariance.Volume(s.Result), 1);
+                Assert.Equal(9.0, Invariance.Volume(s.Result), 1);
             }
         }
 
         [Fact]
         public void Boolean_NestedSecondInput_IsReportedAsB()
         {
-            MeshWindingNumberBoolean s = Boolean(Far(), Nested(0.5, false));
+            MeshWindingNumberBoolean s = Boolean(Far(), Nested(0.8, false));
             Assert.Equal(0, Get<int>(s, "ComponentsFlippedByNestingA"));
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNestingB"));
             Assert.Null(s.Result);
@@ -325,13 +326,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Boolean_OutwardInnerShell_WithoutTheGate_IsHollow_ButCounted()
+        public void Boolean_OutwardInnerShell_WithoutTheGate_IsTheUnion_AndCounted()
         {
             MeshWindingNumberBoolean s = Boolean(Nested(0.5, false), Far(), MeshWindingNumberBoolean.Operations.Union, 0);
             Assert.NotNull(s.Result);
             Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNestingA"));
             Assert.Equal("", Reason(s));
-            Assert.Equal(8.0, Invariance.Volume(s.Result), 1);      // the hollow outer cube (7) and the far cube (1)
+            Assert.Equal(9.0, Invariance.Volume(s.Result), 1);      // the outer cube (8, the inner one merges) and the far cube (1)
         }
 
         [Theory]
@@ -407,7 +408,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NestingCheck_ParallelEqualsSerial_AndRepeatable()
         {
-            DMesh3 input = Nested(0.5, false);
+            DMesh3 input = Nested(0.8, false);
             int c0;
             double p = Readings(input, out c0);
             double again = Readings(input, out c0);
@@ -441,12 +442,14 @@ namespace geometry3Sharp.Tests
             double iou = Readings(input, out count);
             Assert.Equal(1, count);
             Assert.InRange(iou, 0.85, 0.90);        // hollow 7 against solid 8
-            // the existing reading is the parity one: a result that is the hollow solid has IoU 1, the plain union (what the shells enclose) does not
-            DMesh3 hollow = WindingContouring.OrientedCopy(input);
-            double missing, extra;
-            Assert.Equal(1.0, MeshRepairMetrics.VolumeIoU(input, hollow, out missing, out extra), 3);
+            // the reading of the metrics is the nonzero one (#2609): the plain union has IoU 1, the hollow solid (the parity reading) does not
             DMesh3 solid = Box(new Vector3d(1, 1, 1), 1.0);
-            Assert.InRange(MeshRepairMetrics.VolumeIoU(input, solid, out missing, out extra), 0.85, 0.90);
+            double missing, extra;
+            Assert.Equal(1.0, MeshRepairMetrics.VolumeIoU(input, solid, out missing, out extra), 3);
+            Assert.Equal(9.0, Invariance.Volume(WindingContouring.OrientedCopy(input)), 9);       // (signed sum: both shells outward)
+            MeshPostRepairCleanup.NestingReadings(input, out DMesh3 parity, out DMesh3 union, out int c);
+            Assert.Equal(7.0, Invariance.Volume(parity), 9);
+            Assert.InRange(MeshRepairMetrics.VolumeIoU(input, parity, out missing, out extra), 0.85, 0.90);
         }
 
         [Fact]
@@ -487,28 +490,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Reason(b));
         }
 
-        // the mirrored case, a limit of the parity reading (as MeshRobustRepair, #1566): an insert in a housing with both shells inside-out. Only the
-        // housing is flagged (it is inside out by itself), the insert is a cavity in the housing's parity: count 0, the hollow reading, no refusal
+        // the mirrored case (as MeshRobustRepair, #1566): an insert in a housing with both shells inside-out. The parity reading flags only the housing
+        // (it is inside out by itself), the insert is a cavity in its parity; the nonzero rule reverses both and merges them (#2609): count 1, the union
+        // (the insert is an eighth of the volume: no refusal)
         [Fact]
-        public void BothShellsInsideOut_IsNotSeen_CountZero_NoRefusal()
+        public void BothShellsInsideOut_IsMerged_CountOne_NoRefusal()
         {
             DMesh3 m = Box(new Vector3d(1, 1, 1), 1.0);
             m.ReverseOrientation(false);
             DMesh3 n = Box(new Vector3d(1, 1, 1), 0.5);
             n.ReverseOrientation(false);
             MeshEditor.Append(m, n);
-            Assert.Equal(0, StaticInt(typeof(MeshRepairMetrics), "ComponentsFlippedByNesting", m));
+            Assert.Equal(1, StaticInt(typeof(MeshRepairMetrics), "ComponentsFlippedByNesting", m));
             object[] args = { m, 0 };
-            typeof(WindingContouring).GetMethod("OrientedCopy", new[] { typeof(DMesh3), typeof(int).MakeByRefType() }).Invoke(null, args);
-            Assert.Equal(0, (int)args[1]);
+            DMesh3 copy = (DMesh3)typeof(WindingContouring).GetMethod("OrientedCopy", new[] { typeof(DMesh3), typeof(int).MakeByRefType() }).Invoke(null, args);
+            Assert.Equal(1, (int)args[1]);
+            Assert.Equal(9.0, Invariance.Volume(copy), 9);
             MeshWindingNumberSolidify s = Solidify(m);
-            Assert.Equal(0, Get<int>(s, "ComponentsFlippedByNesting"));
+            Assert.Equal(1, Get<int>(s, "ComponentsFlippedByNesting"));
             Assert.Equal("", Reason(s));
             Assert.NotNull(s.Result);
+            Assert.Equal(8.0, Invariance.Volume(s.Result), 1);
+            // (MeshWallThickness reads the parity: only the housing is reversed there, the count of outward shells taken for cavities is 0)
             Assert.Equal(0, Get<int>(new MeshWallThickness(m), "ComponentsFlippedByNesting"));
         }
 
-        // the reading the check judges is the same mesh as OrientedCopy(input), bit for bit (it is built from the components already found)
+        // the union reading is the same mesh as OrientedCopy(input), bit for bit (it is built from the components already found)
         [Theory]
         [InlineData(0.2, false)]
         [InlineData(0.5, false)]
@@ -530,7 +537,10 @@ namespace geometry3Sharp.Tests
             m.Invoke(null, args);
             Assert.Equal(1, (int)args[3]);
             var reading = (DMesh3)args[1];
-            Assert.Equal("", Invariance.Difference(WindingContouring.OrientedCopy(input), reading));
+            var union = (DMesh3)args[2];
+            // the union is OrientedCopy(input) bit for bit (built from the components already found), the reading is the parity one: hollow
+            Assert.Equal("", Invariance.Difference(WindingContouring.OrientedCopy(input), union));
+            Assert.Equal(8 + Math.Pow(2 * inner, 3), Invariance.Volume(union), 9);
             Assert.Equal(8 - Math.Pow(2 * inner, 3), Invariance.Volume(reading), 9);
         }
 
@@ -540,7 +550,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Box(new Vector3d(0.75, 0.75, 0.75), 0.75);
             if (nested) {
-                DMesh3 n = Box(new Vector3d(0.75, 0.75, 0.75), 0.375);
+                DMesh3 n = Box(new Vector3d(0.75, 0.75, 0.75), 0.6);       // (51 % of the volume: ambiguous, #2609)
                 if (inward) n.ReverseOrientation(false);
                 MeshEditor.Append(m, n);
             }

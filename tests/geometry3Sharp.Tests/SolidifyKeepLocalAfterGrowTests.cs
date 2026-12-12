@@ -72,9 +72,12 @@ namespace geometry3Sharp.Tests
             AxisAlignedBox3d b = WindingNumberOctree.Bounds(new[] { input });
             Vector3d origin = b.Min - new Vector3d(2.1371, 2.2713, 2.3891) * cell;
             Vector3d cellBase = origin + new Vector3d(4, 3, 6) * cell;
-            MeshEditor.Append(input, AddBox(
+            // the box lies inside a slab: reversed it is a thin void (a cavity by the nonzero rule, #2609; an outward box there would merge with the slab)
+            DMesh3 wall = AddBox(
                 cellBase + new Vector3d(0.04, 0.04, 0.04),
-                cellBase + new Vector3d(0.36, 0.36, 0.16)));
+                cellBase + new Vector3d(0.36, 0.36, 0.16));
+            wall.ReverseOrientation(false);
+            MeshEditor.Append(input, wall);
             return input;
         }
 

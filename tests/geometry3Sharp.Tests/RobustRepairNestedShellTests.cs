@@ -11,8 +11,10 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #1566: a closed shell oriented outward inside another outward shell was read as a cavity (parity of nesting), the volume reference got the same
-    /// flip, so the result was hollow with Apply() true and both IoUs 1. Now the flip is reported (ComponentsFlippedByNesting) and Apply() is false with
-    /// ResultReason NestingAmbiguous where the plain union of the shells differs by more than 1 - MinVolumeIoU. A real cavity (inner shell inward) is
+    /// flip, so the result was hollow with Apply() true and both IoUs 1. #2609 (owner, 2026-12-11): the repair now reads the shells by the nonzero rule
+    /// (they merge into the union) and reports the shells the two readings treat differently (ComponentsFlippedByNesting); Apply() is false with
+    /// ResultReason NestingAmbiguous only where the parity reading (a cavity) differs from the union by more than half of it (an inner shell of more than
+    /// half of the volume: a hollow body whose inner wall has the wrong orientation). A real cavity (inner shell inward) is
     /// unchanged. The new public members are read by reflection, so that this file compiles against the base branch's library (the tests fail there).
     /// </summary>
     public class RobustRepairNestedShellTests
@@ -68,13 +70,14 @@ namespace geometry3Sharp.Tests
             double innerVolume = Math.Pow(2 * inner, 3), v = Invariance.Volume(r.Mesh);
             output.WriteLine(inner + ": reason='" + r.ResultReason + "' volume " + v + " flipped " + Flipped(r));
             Assert.Equal(1, Flipped(r));
-            if (innerVolume / 8 > 0.01) {
-                // the cavity reading differs from the union of the shells by more than 1 - MinVolumeIoU: not accepted silently
+            if (innerVolume / 8 > 0.5) {
+                // the cavity reading differs from the union of the shells by more than half of it: not accepted silently
                 Assert.StartsWith(AmbiguousText(), r.ResultReason);
             } else {
-                // below the tolerance of the volume check (0.2: 0.1 %): reported by the count only, the result is the hollow one
+                // up to half of the volume: the shells merge (the nonzero rule), counted only; the result is the solid, not the hollow one
                 Assert.Equal("", r.ResultReason);
-                Assert.Equal(8 - innerVolume, v, 6);
+                Assert.True(v > 8 - 1e-6 || Math.Abs(v - 8) < 1e-6 || v > 8 - innerVolume + 1e-6, "volume " + v);
+                Assert.True(r.ResultVolumeIoU >= 0.99, "" + r.ResultVolumeIoU);
             }
         }
 
@@ -161,12 +164,15 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0.5)]
         [InlineData(0.8)]
-        public void FlippedSoupOfNestedCubes_OutwardInner_IsAmbiguous(double inner)
+        public void FlippedSoupOfNestedCubes_OutwardInner_IsAmbiguousOnlyAboveHalf(double inner)
         {
-            // the weld and the orientation of #1548 recover the outward shells, and #1566 sees their nesting
+            // the weld and the orientation of #1548 recover the outward shells, and #1566 sees their nesting: merged up to half of the volume
             MeshRobustRepair r = Run(FlippedSoup(Nested(inner, false)));
             Assert.Equal(1, Flipped(r));
-            Assert.StartsWith(AmbiguousText(), r.ResultReason);
+            if (inner > 0.7)
+                Assert.StartsWith(AmbiguousText(), r.ResultReason);
+            else
+                Assert.DoesNotContain(AmbiguousText(), r.ResultReason);      // (the soup has its own reasons, not the nesting)
         }
 
         [Theory]
@@ -180,28 +186,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8 - Math.Pow(2 * inner, 3), Invariance.Volume(r.Mesh), 6);
         }
 
-        // a fallback that returns the other reading: the alpha wrap of the input is solid (the union of the shells), so it is no result "taken as cavity"
-        // and is not refused, whatever the two readings differ by (found by review; Apply() used to be false here with the wrap in Mesh)
+        // the input is ambiguous (#2609: the inner shell is 51 % of the volume), so it is refused by every path, also where the result is the solid union
+        // (the alpha wrap of the input), which the nonzero rule reads as the shells do; the result stays in Mesh
         [Fact]
-        public void WrapResultThatFollowsTheUnion_IsNotRefused()
+        public void WrapResultThatFollowsTheUnion_IsRefusedWithTheInput()
         {
             var r = new MeshRobustRepair(Nested(0.8, false)) { RepairF = x => new DMesh3(), ExactResolve = false, SolidifyResolution = 4 };
             bool ok = r.Apply();
             Assert.Equal(1, Flipped(r));
-            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, r.ResultPath);
-            Assert.True(Invariance.Volume(r.Mesh) > 8, "volume " + Invariance.Volume(r.Mesh));      // (solid: no cavity of volume 4.096)
-            Assert.True(ok, r.ResultReason);
-            Assert.Equal("", r.ResultReason);
+            Assert.Contains(r.ResultPath, new[] { MeshRobustRepair.ResultPaths.AlphaWrap, MeshRobustRepair.ResultPaths.Solidify });
+            Assert.True(Invariance.Volume(r.Mesh) > 7.9, "volume " + Invariance.Volume(r.Mesh));      // (solid: no cavity of volume 4.096)
+            Assert.False(ok);
+            Assert.StartsWith(AmbiguousText(), r.ResultReason);
         }
 
-        // the same input where the result is the cavity reading: refused, by every path
         [Fact]
-        public void FallbackResultThatFollowsTheCavity_IsRefused()
+        public void FallbackResult_OfAnAmbiguousInput_IsRefused_AndSolid()
         {
             var r = new MeshRobustRepair(Nested(0.8, false)) { RepairF = x => new DMesh3(), ExactResolve = false, SolidifyResolution = 64 };
             Assert.False(r.Apply());
             Assert.StartsWith(AmbiguousText(), r.ResultReason);
-            Assert.Equal(3.904, Invariance.Volume(r.Mesh), 3);
+            Assert.Equal(8.0, Invariance.Volume(r.Mesh), 1);
         }
     }
 }

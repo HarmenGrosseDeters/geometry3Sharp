@@ -455,7 +455,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 NestedCubesAndSphere()
         {
             DMesh3 scene = MeshRobustRepairCoarseWrapGuardTests.Box(new Vector3d(150, 0, 0), 1.0);
-            MeshEditor.Append(scene, MeshRobustRepairCoarseWrapGuardTests.Box(new Vector3d(150, 0, 0), 0.4));
+            MeshEditor.Append(scene, MeshRobustRepairCoarseWrapGuardTests.Box(new Vector3d(150, 0, 0), 0.9));       // (73 % of the volume: ambiguous by the nonzero rule, #2609)
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 12 }.Generate().MakeDMesh();
             sphere.RemoveTriangle(5, true, false);
             MeshEditor.Append(scene, sphere);
@@ -465,7 +465,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AClusterThatFails_TheWholeOutcomeIsKept()
         {
-            // an outer cube around an inner cube oriented outward (alone: NestingAmbiguous, Apply() false) far from an open sphere: the whole is
+            // an outer cube around an inner cube oriented outward that fills most of it (alone: NestingAmbiguous, Apply() false) far from an open sphere: the whole is
             // refused, the nested cubes fail on their own, so the outcome of the whole stays, the same as without the per-cluster repair
             DMesh3 scene = NestedCubesAndSphere();
             Func<bool, MeshRobustRepair> run = (off) => {
