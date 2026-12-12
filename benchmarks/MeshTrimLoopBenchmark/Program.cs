@@ -103,7 +103,7 @@ namespace MeshTrimLoopBenchmark
             borderTris.SelectVertexOneRings(loopVerts);
             borderTris.ExpandToOneRingNeighbours(2);
 
-            var remesh = new RegionRemesher(mesh, borderTris.ToArray());
+            var remesh = new RegionRemesher(mesh, borderTris.ToArray()) { MinTriangleQuality = 0 };
             remesh.Region.MapVerticesToSubmesh(loopVerts);
             MeshQueries.EdgeLengthStatsFromEdges(mesh, loops[0].Edges, out _, out _, out double avge);
 

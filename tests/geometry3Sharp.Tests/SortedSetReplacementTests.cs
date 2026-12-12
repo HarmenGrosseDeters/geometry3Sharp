@@ -400,7 +400,7 @@ namespace geometry3Sharp.Tests
         static ulong HashRemesh(bool safePreset, double band, bool parallel, out int deviationRejected, out int intersectionsRejected)
         {
             DMesh3 m = PortableCylinder(24, 6);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
             if (safePreset) r.ApplySafePreset(); else r.PreventSelfIntersections = true;
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(0.12);
@@ -440,7 +440,7 @@ namespace geometry3Sharp.Tests
         static ulong HashPlates(double band, bool parallel, out int intersectionsRejected, out int deviationRejected)
         {
             DMesh3 m = TwoPlates(0.05, 0.06);
-            var r = new Remesher(m) { SmoothSpeedT = 1.0, PreventSelfIntersections = true, MaxDeviation = band, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 1.0, PreventSelfIntersections = true, MaxDeviation = band, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
             r.SetTargetEdgeLength(0.08);
             for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
             intersectionsRejected = r.SelfIntersectionsRejected; deviationRejected = r.DeviationRejected;

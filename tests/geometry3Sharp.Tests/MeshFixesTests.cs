@@ -380,7 +380,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 mesh = Grid(3);
             var loop = new MeshBoundaryLoops(mesh)[0];
-            var r = new Remesher(mesh);
+            var r = new Remesher(mesh) { MinTriangleQuality = 0 };
             MeshConstraintUtil.ConstrainVtxLoopTo(r, loop.Vertices, new DCurveProjectionTarget(loop.ToCurve()), 42);
             EdgeConstraint ec = r.Constraints.GetEdgeConstraint(loop.Edges[0]);
             Assert.Equal(42, ec.TrackingSetID);
@@ -396,7 +396,7 @@ namespace geometry3Sharp.Tests
                 cons.SetOrUpdateVertexConstraint(vid, new VertexConstraint(true, 0));
             foreach (int eid in mesh.EdgeIndices())         // vertex constraints are only inherited along constrained edges
                 cons.SetOrUpdateEdgeConstraint(eid, new EdgeConstraint(EdgeRefineFlags.NoFlip));
-            var r = new Remesher(mesh) { EnableFlips = false, EnableCollapses = false, EnableSmoothing = false };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableFlips = false, EnableCollapses = false, EnableSmoothing = false };
             r.SetExternalConstraints(cons);
             r.SetTargetEdgeLength(1.0);
             r.BasicRemeshPass();

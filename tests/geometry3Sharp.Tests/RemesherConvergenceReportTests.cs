@@ -38,7 +38,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher Setup(DMesh3 mesh, DMesh3 input, bool safe)
         {
-            var r = new Remesher(mesh);
+            var r = new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(TargetFraction * input.GetBounds().DiagonalLength);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 40);

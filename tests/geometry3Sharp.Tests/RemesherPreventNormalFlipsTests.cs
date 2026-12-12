@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher Setup(DMesh3 mesh, DMesh3 input, double fraction, Stage stage, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SetTargetEdgeLength(fraction * input.GetBounds().DiagonalLength);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 40);
@@ -226,7 +226,7 @@ namespace geometry3Sharp.Tests
         // only the centre may move; no edge operation
         static Remesher MoveOnly(DMesh3 mesh, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.EnableCollapses = r.EnableFlips = r.EnableSplits = false;
             r.MinEdgeLength = 1e-6; r.MaxEdgeLength = 10;
             r.PreventNormalFlips = true;
@@ -332,7 +332,7 @@ namespace geometry3Sharp.Tests
                 Vector3d mid = 0.5 * (pv + pw), dir = (pw - pv).Normalized, side = new Vector3d(-dir.y, dir.x, 0);
                 int o0 = mesh.AppendVertex(mid - 0.4 * side + new Vector3d(0, 0, -0.5)), o1 = mesh.AppendVertex(mid + 0.4 * side + new Vector3d(0, 0, -0.5)), o2 = mesh.AppendVertex(mid + new Vector3d(0, 0, 0.5));
                 mesh.AppendTriangle(o0, o1, o2);
-                Remesher r2 = new Remesher(mesh);
+                Remesher r2 = new Remesher(mesh) { MinTriangleQuality = 0 };
                 r2.EnableCollapses = r2.EnableFlips = r2.EnableSplits = false; r2.EnableSmoothing = false;
                 r2.MinEdgeLength = 1e-6; r2.MaxEdgeLength = 100;
                 r2.PreventNormalFlips = true; r2.PreventSelfIntersections = true;

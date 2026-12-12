@@ -493,7 +493,7 @@ namespace g3cli.Tests
             var g = new CappedCylinderGenerator { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 2.0f, Slices = 24, NoSharedVertices = false };
             g.Generate();
             DMesh3 cyl = g.MakeDMesh();
-            var r = new Remesher(cyl) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(cyl) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(cyl)));
             r.SetTargetEdgeLength(0.2);
             for (int k = 0; k < 5; ++k) r.BasicRemeshPass();

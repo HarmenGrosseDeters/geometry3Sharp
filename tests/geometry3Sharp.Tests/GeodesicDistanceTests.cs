@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
 
             // irregular triangulation of a disc of radius 5, sources in the middle, off center and on the boundary
             DMesh3 disc = new TrivialDiscGenerator() { Radius = 5, Slices = 64 }.Generate().MakeDMesh();
-            var remesher = new Remesher(disc);
+            var remesher = new Remesher(disc) { MinTriangleQuality = 0 };
             remesher.SetTargetEdgeLength(0.25);
             MeshConstraintUtil.PreserveBoundaryLoops(remesher);
             for (int k = 0; k < 30; ++k)

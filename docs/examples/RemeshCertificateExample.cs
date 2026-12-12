@@ -15,7 +15,7 @@ namespace g3.Examples
         {
             DMesh3 input = new DMesh3(mesh);
             double maxDeviation = band * input.CachedBounds.DiagonalLength;
-            var remesher = new Remesher(mesh) { MaxDeviation = maxDeviation };     // the reference: the mesh at the first pass
+            var remesher = new Remesher(mesh) { MinTriangleQuality = 0, MaxDeviation = maxDeviation };     // the reference: the mesh at the first pass
             remesher.SetTargetEdgeLength(targetEdgeLength);
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, 30);

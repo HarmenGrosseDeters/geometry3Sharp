@@ -359,7 +359,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Sphere(12, Vector3d.Zero), b = Sphere(12, new Vector3d(0.6, 0.3, 0.2));
             Func<string> boolean = () => Bits(ExactMeshBoolean.Union(new[] { a, b }));
             Func<string> reducer = () => { var m = Sphere(24, Vector3d.Zero); new Reducer(m).ReduceToTriangleCount(400); return Bits(m); };
-            Func<string> remesher = () => { var m = Sphere(16, Vector3d.Zero); var r = new Remesher(m); r.SetTargetEdgeLength(0.15); for (int k = 0; k < 3; ++k) r.BasicRemeshPass(); return Bits(m); };
+            Func<string> remesher = () => { var m = Sphere(16, Vector3d.Zero); var r = new Remesher(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(0.15); for (int k = 0; k < 3; ++k) r.BasicRemeshPass(); return Bits(m); };
             foreach (Func<string> f in new[] { boolean, reducer, remesher }) {
                 string serial = Serial(f);
                 for (int run = 0; run < 3; ++run)

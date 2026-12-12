@@ -246,7 +246,7 @@ namespace geometry3Sharp.Tests
 
         static void RemeshOnce(DMesh3 m, double s)
         {
-            var rm = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var rm = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             rm.SetTargetEdgeLength(1.3 * s);
             for (int i = 0; i < 3; i++) rm.BasicRemeshPass();
         }

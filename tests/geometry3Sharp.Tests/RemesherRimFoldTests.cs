@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool parallel = true, bool pro = false, double pinAngle = 0)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
@@ -313,7 +313,7 @@ namespace geometry3Sharp.Tests
         {
             var (input, edge) = Case("cone24_x0.3");
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = 0.2;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));

@@ -38,7 +38,7 @@ static class Program
         mc.Generate();
         DMesh3 m = mc.Mesh;
         DMesh3 src = new DMesh3(m);
-        var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+        var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
         r.SetProjectionTarget(MeshProjectionTarget.Auto(src));
         r.SetTargetEdgeLength(h);
         for (int k = 0; k < 20; ++k) r.BasicRemeshPass();

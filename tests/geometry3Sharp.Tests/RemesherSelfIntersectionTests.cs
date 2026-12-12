@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool prevent, bool parallel = true, bool pro = false, Remesher[] used = null)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.PreventSelfIntersections = prevent;
@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOff()
         {
-            Assert.False(new Remesher(new DMesh3()).PreventSelfIntersections);
+            Assert.False(new Remesher(new DMesh3()) { MinTriangleQuality = 0 }.PreventSelfIntersections);
         }
 
         // cases of benchmarks/RemeshQualityBenchmark with self-intersecting pairs in the result: name, input, target / mean edge, quality
@@ -140,7 +140,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Gear(24, 0.2, 3);
             foreach (bool prevent in new[] { true, false }) {
                 DMesh3 mesh = new DMesh3(input);
-                var r = new Remesher(mesh) { EnableSmoothing = false, PreventSelfIntersections = prevent };
+                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSmoothing = false, PreventSelfIntersections = prevent };
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                 r.SetTargetEdgeLength(2 * MeanEdge(input));
                 r.BasicRemeshPass();

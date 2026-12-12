@@ -1848,7 +1848,7 @@ namespace gs
             RemeshedTerrain = new DSubmesh3(refined, keep).SubMesh;
             // (MeasureAlongSurface: the same band before the remeshing, connected to the sources and bowtie-free)
             DMesh3 measureBand = MeasureAlongSurface ? new DSubmesh3(refined, keep).SubMesh : null;
-            var remesher = new Remesher(RemeshedTerrain);
+            var remesher = new Remesher(RemeshedTerrain) { MinTriangleQuality = 0 };
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, FeatureAngle);
             remesher.SetTargetEdgeLength(h);
             remesher.SmoothSpeedT = 0.5;

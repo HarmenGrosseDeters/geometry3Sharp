@@ -393,7 +393,7 @@ namespace geometry3Sharp.Tests
             DMesh3 cyl = Cylinder(new Vector3d(0, 0, 0.5), 0.5, 1.5, 24);
             DMesh3 input = ExactMeshBoolean.Union(new[] { box, cyl });
             Assert.True(input.IsClosed());
-            var refine = new Remesher(input) { EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
+            var refine = new Remesher(input) { MinTriangleQuality = 0, EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
             refine.MaxEdgeLength = 0.1;
             refine.MinEdgeLength = 0;
             for (int k = 0; k < 6; ++k) refine.BasicRemeshPass();

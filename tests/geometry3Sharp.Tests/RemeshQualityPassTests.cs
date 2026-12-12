@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remeshed(DMesh3 input, double target, int passes = 10, double featureAngle = 30)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, featureAngle);
             r.SetTargetEdgeLength(target);

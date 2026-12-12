@@ -18,7 +18,7 @@ namespace geometry3Sharp.Tests
             double edge = Extent(m) * (0.05 + 0.1 * rng.NextDouble());
             bool closed = IsClosedMesh(m);
             var work = new DMesh3(m);
-            var r = new Remesher(work);
+            var r = new Remesher(work) { MinTriangleQuality = 0 };
             r.ApplySafePreset();
             r.SetTargetEdgeLength(edge);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));

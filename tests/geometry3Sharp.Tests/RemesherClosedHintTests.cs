@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         // collapses and smoothing allocate for their own reasons), serial: bytes per edge
         static double BytesPerEdgeOfFlipPass(DMesh3 mesh)
         {
-            var r = new Remesher(mesh) { EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, EnableParallelSmooth = false, RejectInvertingPasses = false /* (copies the mesh per pass) */ };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, EnableParallelSmooth = false, RejectInvertingPasses = false /* (copies the mesh per pass) */ };
             r.SetTargetEdgeLength(1.2 * MeanEdge(mesh));
             r.BasicRemeshPass();        // (warm-up)
             int edges = mesh.EdgeCount;
@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Run(DMesh3 input, bool precompute, bool pro)
         {
             DMesh3 m = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+            Remesher r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
             r.EnableParallelSmooth = false; r.EnableParallelProjection = false; r.SmoothSpeedT = 0.5;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryLoops(r);
@@ -197,7 +197,7 @@ namespace geometry3Sharp.Tests
                 foreach (int tid in m.TriangleIndices().Where(t => t % 11 == 0).ToArray())
                     m.RemoveTriangle(tid);
             RandomValences(m);
-            var r = new Remesher(m) { EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, RejectInvertingPasses = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, EnableSplits = false, EnableCollapses = false, EnableSmoothing = false, RejectInvertingPasses = false };
             r.SetTargetEdgeLength(1.2 * MeanEdge(m));
             for (int k = 0; k < 3; ++k)
                 r.BasicRemeshPass();
@@ -219,7 +219,7 @@ namespace geometry3Sharp.Tests
             DMesh3 Go(bool precomputeAfterEdit)
             {
                 DMesh3 m = Sphere(24);
-                var r = new Remesher(m) { EnableParallelSmooth = false, SmoothSpeedT = 0.5 };
+                var r = new Remesher(m) { MinTriangleQuality = 0, EnableParallelSmooth = false, SmoothSpeedT = 0.5 };
                 r.SetTargetEdgeLength(0.8 * MeanEdge(m));
                 r.Precompute();         // closed
                 r.BasicRemeshPass();

@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double edge, double minQuality, bool parallel = true, bool pro = false)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
@@ -67,9 +67,38 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Default_IsOff()
+        public void Default_Is0Point2_AsTheCli()
         {
-            Assert.Equal(0, new Remesher(new DMesh3()).MinTriangleQuality);
+            // owner 2026-12-12 (#2664): the default was 0 in 1.0.324; 0 stays valid as an explicit "off"
+            Assert.Equal(0.2, new Remesher(new DMesh3()).MinTriangleQuality);
+            Assert.Equal(0.2, Remesher.DefaultMinTriangleQuality);
+            Assert.Equal(0.2, new RemesherPro(new DMesh3()).MinTriangleQuality);
+        }
+
+        // #2664: on real meshes the unguarded collapses next to crease vertices left degenerate triangles in 75 % of the results. The procedural
+        // equivalent: a box of 24 vertices per edge remeshed at 2.5 times its mean edge (the CLI recipe) leaves one with MinTriangleQuality 0
+        // and none with the default
+        [Fact]
+        public void DefaultQuality_LeavesNoDegenerateTriangle_WhereZeroDoes()
+        {
+            var gen = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)), EdgeVertices = 24 };
+            gen.Generate();
+            DMesh3 input = gen.MakeDMesh();
+            double mean = 0; int ne = 0;
+            foreach (int e in input.EdgeIndices()) { mean += input.GetEdgePoint(e, 0).Distance(input.GetEdgePoint(e, 1)); ++ne; }
+            double target = 2.5 * mean / ne;
+            Func<double?, DMesh3> run = q => {
+                DMesh3 m = new DMesh3(input);
+                var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = false, EnableParallelProjection = false };
+                if (q.HasValue) r.MinTriangleQuality = q.Value;
+                r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                r.SetTargetEdgeLength(target);
+                for (int k = 0; k < 10; ++k) r.BasicRemeshPass();
+                return m;
+            };
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(run(null), true));              // the default
+            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(run(0), true));  // the old default
         }
 
         [Trait("Category", "Slow")]
@@ -254,7 +283,7 @@ namespace geometry3Sharp.Tests
             int mid = m.AppendVertex(new Vector3d(1, 0, 0)), c = m.AppendVertex(new Vector3d(1, 1, 0));
             m.AppendTriangle(a, b, c);
             m.AppendTriangle(b, a, mid);
-            var r = new Remesher(m) {
+            var r = new Remesher(m) { 
                 MinTriangleQuality = 0.2, EnableFlips = false, EnableCollapses = false, EnableSmoothing = false
             };
             r.SetTargetEdgeLength(1.2);       // MaxEdgeLength 1.6 < |AB| = 2
@@ -282,7 +311,7 @@ namespace geometry3Sharp.Tests
             int p2 = plane.AppendVertex(new Vector3d(1, 5, 5)), p3 = plane.AppendVertex(new Vector3d(1, -5, 5));
             plane.AppendTriangle(p0, p1, p2);
             plane.AppendTriangle(p0, p2, p3);
-            Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+            Remesher r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
             r.MinTriangleQuality = 0.2;
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             MeshConstraintUtil.FixAllBoundaryEdges(r);
@@ -503,7 +532,7 @@ namespace geometry3Sharp.Tests
             int a = target.AppendVertex(new Vector3d(0.4, -0.6, 0)), b = target.AppendVertex(new Vector3d(0.6, -0.6, 0));
             int c = target.AppendVertex(new Vector3d(0.5, -0.4, 0));
             target.AppendTriangle(a, b, c);
-            Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+            Remesher r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
             r.MinTriangleQuality = 0.2;
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             MeshConstraintUtil.FixAllBoundaryEdges(r);

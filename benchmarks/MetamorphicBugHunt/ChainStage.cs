@@ -78,7 +78,7 @@ namespace MetamorphicBugHunt
         {
             string tag = n + (prevent ? " remesh(prevent)" : " remesh");
             var m = new DMesh3(input);
-            var rm = new Remesher(m) { PreventSelfIntersections = prevent };
+            var rm = new Remesher(m) { MinTriangleQuality = 0, PreventSelfIntersections = prevent };
             rm.SetTargetEdgeLength(diag / 25);
             rm.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             try {

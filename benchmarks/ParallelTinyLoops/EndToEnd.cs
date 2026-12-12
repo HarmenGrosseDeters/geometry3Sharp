@@ -47,10 +47,10 @@ static class EndToEnd
                 var m = new DMesh3(big); var r = new Reducer(m); r.ReduceToTriangleCount(20000); } });
             DMesh3 mid = Bumpy(60);         // ~43k triangles
             cases.Add(new Case { Name = "Remesher", Detail = mid.TriangleCount + " tris, 5 passes, target edge 0.05", Reps = 5, Run = () => {
-                var m = new DMesh3(mid); var r = new Remesher(m); r.SetTargetEdgeLength(0.05); r.SmoothSpeedT = 0.5;
+                var m = new DMesh3(mid); var r = new Remesher(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(0.05); r.SmoothSpeedT = 0.5;
                 for (int i = 0; i < 5; ++i) r.BasicRemeshPass(); } });
             cases.Add(new Case { Name = "RemesherPro", Detail = mid.TriangleCount + " tris, 5 passes, target edge 0.05", Reps = 5, Run = () => {
-                var m = new DMesh3(mid); var r = new RemesherPro(m); r.SetTargetEdgeLength(0.05); r.SmoothSpeedT = 0.5;
+                var m = new DMesh3(mid); var r = new RemesherPro(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(0.05); r.SmoothSpeedT = 0.5;
                 for (int i = 0; i < 5; ++i) r.BasicRemeshPass(); } });
             DMesh3 sa = Sphere(40), sb = Sphere(40);
             MeshTransforms.Translate(sb, new Vector3d(0.6, 0.3, 0.2));
@@ -75,7 +75,7 @@ static class EndToEnd
             DMesh3 small = Sphere(6);
             cases.Add(new Case { Name = "Remesher small", Detail = small.TriangleCount + " tris, 12 remeshes x 3 passes", Reps = 5, Run = () => {
                 for (int k = 0; k < 12; ++k) {
-                    var m = new DMesh3(small); var r = new Remesher(m); r.SetTargetEdgeLength(0.2);
+                    var m = new DMesh3(small); var r = new Remesher(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(0.2);
                     for (int i = 0; i < 3; ++i) r.BasicRemeshPass();
                 } } });
             cases.Add(new Case { Name = "Reducer small", Detail = "Sphere(12), 20 x -> 100 tris", Reps = 5, Run = () => {

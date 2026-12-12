@@ -38,7 +38,7 @@ namespace geometry3Sharp.Tests
             ext.Extrude();
             m = new DMesh3(m, true);
             DMesh3 src = new DMesh3(m);
-            var rem = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var rem = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             rem.SetTargetEdgeLength(0.5 * Target);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, 30);

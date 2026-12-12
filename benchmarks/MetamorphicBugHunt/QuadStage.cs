@@ -50,7 +50,7 @@ namespace MetamorphicBugHunt
 
         static DMesh3 Remeshed(DMesh3 m, double edge)
         {
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableSmoothing = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, EnableSmoothing = false };
             r.SetTargetEdgeLength(edge);
             MeshConstraintUtil.FixAllBoundaryEdges(r);
             r.SetExternalConstraints(new MeshConstraints());
