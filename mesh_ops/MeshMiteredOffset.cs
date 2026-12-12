@@ -3219,6 +3219,14 @@ namespace gs
                             Vector3d corr = ((d1 - g * d2) / det) * n1 + ((d2 - g * d1) / det) * n2;
                             if (e == 0) ptsA[2] = pa + profile[2] + corr; else ptsB[2] = pb + profile[2] + corr;
                         }
+                        // (#2607) the cross-section with the moved apex must keep the orientation of the unshifted one at both ends. Where the two patches meet at a shallow angle
+                        // and their shifts differ by more than d (1 - cos angle), the apex that is moved onto both shifted planes lies far beyond the two face points and the section is
+                        // a bowtie: its inverted triangles stay in the union as a sheet pinched against the offset surface (Success with self-intersections). Then the apex keeps its
+                        // miter position (it is off the shifted planes by at most the shift; the face points stay on them, shared with the prism caps)
+                        if (!wedge_section_not_inverted(ptsA, ptsB, pa, pb, profile)) {
+                            ptsA[2] = pa + profile[2];
+                            ptsB[2] = pb + profile[2];
+                        }
                     }
                 }
                 if (ends != null && (book == null || !book.Collecting)) { ends.IdA = idA; ends.IdB = idB; ends.AtA = ptsA; ends.AtB = ptsB; }
@@ -3302,6 +3310,23 @@ namespace gs
             Vector3d mid = vSum / (2.0 * k);
             if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
                 nonPositivePolyhedron = true;
+            return true;
+        }
+
+        /// <summary>
+        /// (#2607) false when a fan triangle of the wedge cross-section [apex, face 1, ..., face 2] at either end has the opposite orientation of the unshifted section
+        /// (pa/pb + profile; the exact orientation test, a zero is not an inversion). The unshifted section is strictly oriented: emit_edge_wedge checked that before.
+        /// A zero cannot matter: it means the moved apex lies on the ray of a face point and on that point's shifted plane, so it is the face point itself, and the degenerate section is not inverted.
+        /// </summary>
+        static bool wedge_section_not_inverted(Vector3d[] ptsA, Vector3d[] ptsB, Vector3d pa, Vector3d pb, List<Vector3d> profile)
+        {
+            int k = profile.Count;
+            int firstSign = ExactPredicates.Orient3d(pa + profile[0], pa + profile[1], pa + profile[2], pb + profile[0]);
+            for (int i = 1; i < k - 1; ++i) {
+                if (ExactPredicates.Orient3d(ptsA[0], ptsA[i], ptsA[i + 1], ptsB[0]) == -firstSign
+                    || ExactPredicates.Orient3d(ptsB[0], ptsB[i + 1], ptsB[i], ptsA[0]) == -firstSign)
+                    return false;
+            }
             return true;
         }
 
