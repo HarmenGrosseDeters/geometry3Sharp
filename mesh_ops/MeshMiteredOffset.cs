@@ -1261,6 +1261,7 @@ namespace gs
                     booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                         RoundingMaxDisplacement = roundingMaxDisp,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
@@ -1320,6 +1321,7 @@ namespace gs
                         booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                             RoundingMaxDisplacement = roundingMaxDisp,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
@@ -1335,6 +1337,7 @@ namespace gs
                         booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                             RoundingMaxDisplacement = roundingMaxDisp,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
@@ -1355,6 +1358,7 @@ namespace gs
                 booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
@@ -1373,6 +1377,7 @@ namespace gs
                 booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
@@ -1488,6 +1493,7 @@ namespace gs
             var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
+                        AcceptThinRemovedComponents = SafeRounding,
                 RoundingMaxDisplacement = roundingMaxDisp,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,

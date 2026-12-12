@@ -576,6 +576,18 @@ namespace g3
         /// (see RoundingUlpFactor), input vertices may move within the bound like the others.
         /// </summary>
         public bool StrictRounding = false;
+        /// <summary>
+        /// with StrictRounding: a rounding whose only blemish is removed components that their coordinates resolve (Rounding.RemovedResolvable) is
+        /// accepted where each of them was no thicker than the bound of the rounding's drift (Rounding.MaxLength; thickness 2 |V| / A before the
+        /// edits, RemovedComponentInfo.Thickness). The rounding may move the surface by that bound anyway, so such a sliver (the volume it loses is
+        /// at most MaxLength times half its area; a tetrahedron of 1e-8 of the diagonal between near-coincident offset faces) is within what the
+        /// bound allows. Any other defect still fails. The accepted removals are counted in Counts["rounding_accepted_removed"] and
+        /// AcceptedRemovedVolume holds their summed volume; RoundingClean stays true. Off by default (owner 2026-12-12, #2642).
+        /// </summary>
+        public bool AcceptThinRemovedComponents = false;
+        /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedComponents accepted, else 0 </summary>
+        public double AcceptedRemovedVolume;
+        bool roundingAcceptedThin;
         /// <summary> the repair run by SafeRounding (its counts), or null </summary>
         public MeshRoundingRepair Rounding;
         /// <summary>
@@ -593,7 +605,7 @@ namespace g3
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
         /// </summary>
-        public bool RoundingClean { get { return Rounding != null && Rounding.IsClean; } }
+        public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
         /// <summary>
         /// positions in Result where two or more vertices lie: where the solid touches itself (at a point, or along an edge
@@ -1453,7 +1465,14 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
-                if (StrictRounding && Rounding.IsClean == false) {
+                roundingAcceptedThin = false;
+                AcceptedRemovedVolume = 0;
+                if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedComponents && Rounding.OnlyThinRemovedBlocks(out double acceptedVolume)) {
+                    roundingAcceptedThin = true;
+                    AcceptedRemovedVolume = acceptedVolume;
+                    Counts["rounding_accepted_removed"] = Rounding.RemovedResolvable;
+                }
+                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false) {
                     // (the head names a removed component that its coordinates resolve where nothing else remains, and the place of a defect is
                     // given where one is located: #1805)
                     Rounding.DescribeBlocker(out string head, out string at);

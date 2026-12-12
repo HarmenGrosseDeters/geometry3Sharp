@@ -408,6 +408,26 @@ namespace g3
                 return;
             }
         }
+        /// <summary>
+        /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
+        /// thicker than MaxLength (RemovedComponentInfo.Thickness: 2 |V| / A before the edits); volume: the summed |volume| of those (#2642,
+        /// ExactMeshBoolean.AcceptThinRemovedComponents)
+        /// </summary>
+        internal bool OnlyThinRemovedBlocks(out double volume)
+        {
+            volume = 0;
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+                || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
+                return false;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                if (!(info.Thickness <= maxLength))
+                    return false;
+                volume += Math.Abs(info.Volume);
+            }
+            return true;
+        }
         // the centre of the box of the first component kept for ScaleDisparity in this Apply (#1805)
         bool scaleDisparityLocated;
         Vector3d scaleDisparityAt;
