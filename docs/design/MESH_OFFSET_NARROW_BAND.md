@@ -35,7 +35,7 @@ evaluations, 9 s), see #2624.
 - **Cap per level (proposed; owner choice 7.1).** The stored nodes are about 3.8 times the kept finest cells, so the finest level may keep at most `MaxGridNodes` / 3.8 cells
   (about 16.8M with the default 64M; the largest probed case has 8.4M). Level l (L the finest) may keep at most (`MaxGridNodes` / 3.8) / 4^(L - l) cells (a surface has 4 times
   the cells per halving of the cell), a level that keeps more stops the run with `GridTooLarge`: a case that cannot fit is found early, at a cost of about 2.7 times the cells
-  of that level, not after the evaluations of the finest level (the worst case below the cap is about 45M evaluations, 20 s at the probe's rate of 2.3M per second).
+  of that level, not after the evaluations of the finest level (the worst case below the cap is about 45M evaluations, 19.7 s at the probe's rate of 2.3M per second: at the 20 s line before storage, contour and certificate, see 7.5). The 4^(L-l) rule assumes the cells of a surface scale by 4 per level; many small features can exceed it at a coarse level, so a case that would fit may be rejected, giving `GridTooLarge` as today.
 
 - **Same result as now.** (Conditions: the same scaled frame and grid shift, the same distance and sign code per node, the same candidate rule; the
   sparse path is chosen only where the dense one cannot run, so the identity is tested where both run.) The candidate set (a sign change among the corners) and the values at their corners are those of the dense grid, so
@@ -98,4 +98,4 @@ evaluations, 9 s), see #2624.
    (long-term simpler; recommended after the Thingi10K re-run). Prior art: libraries keep one sparse structure (OpenVDB) rather than a dense and a sparse path.
 5. **Runtimes above 20 s.** At 0.5 % the slowest cases take 78 s (dense path) and the contour (16-24 s) and band certificate (22-31 s) phases stay long even with a
    sparse grid. (a) Treat each phase above 20 s as a defect issue after the sparse path exists (recommended: measure first); (b) set a per-operation time budget
-   with a `NotResolved`-style status now. Prior art: a time-limited mesher returns the partial mesh (CGAL Mesh_3 `time_limit`); a status instead of a partial result is this library's own pattern (`RefinementLimited`).
+   with a `NotResolved`-style status now. Prior art: this library's own pattern is a status instead of a partial result (`RefinementLimited`); no external prior art is cited here.
