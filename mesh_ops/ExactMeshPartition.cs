@@ -453,6 +453,10 @@ namespace g3
             return false;
         }
 
+        // the Error of ExactMeshBoolean for an open input names AllowOpenMeshes and the role Sheet; this class has neither option (it sets
+        // AllowOpenMeshes = false itself), so its own text stands (a constant: the proof scope allows no string parsing here; #2291)
+        const string OpenInputMessage = "an input mesh is not closed (every edge used equally often in both directions). ExactMeshPartition needs closed solids and has no option for open meshes: repair or close the mesh first";
+
         bool fail(PartitionStatus status, string message)
         {
             Status = status;
@@ -605,7 +609,7 @@ namespace g3
                     case ExactMeshBoolean.BooleanStatus.BudgetExceeded:
                         return fail(PartitionStatus.BudgetExceeded, eb.Error);
                     case ExactMeshBoolean.BooleanStatus.OpenInput:
-                        return fail(PartitionStatus.OpenInput, eb.Error);
+                        return fail(PartitionStatus.OpenInput, OpenInputMessage);
                     case ExactMeshBoolean.BooleanStatus.InconsistentOrientation:
                         return fail(PartitionStatus.InconsistentOrientation, eb.Error);
                     case ExactMeshBoolean.BooleanStatus.SelfIntersectingInconsistent:
