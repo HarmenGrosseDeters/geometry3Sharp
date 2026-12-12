@@ -18,6 +18,7 @@ static partial class Program
         public int[] NewByStage = new int[3];       // degenerate triangles that a stage added (sum over the passes; one it removed does not count)
         public long[] TicksByStage = new long[3];   // ops, smooth, project
         public int Pass; public int PeakDegenerate;
+        public bool TrackSi; public int FirstSiPass = -1; public string FirstSiStage = "";
         Stopwatch w = new Stopwatch();
         public int CountDegenerate() { int n = 0; foreach (int t in mesh.TriangleIndices()) if (mesh.GetTriArea(t) < areaEps) n++; return n; }
         void Begin() { w.Restart(); }
@@ -27,6 +28,7 @@ static partial class Program
             int c = CountDegenerate();
             if (c > Prev) { NewByStage[stage] += c - Prev; if (FirstPass < 0) { FirstPass = Pass; FirstStage = name; } }
             Prev = c; if (c > PeakDegenerate) PeakDegenerate = c;
+            if (TrackSi && FirstSiPass < 0 && MeshRepairMetrics.HasSelfIntersections(mesh)) { FirstSiPass = Pass; FirstSiStage = name; }
         }
         protected override void begin_ops() { base.begin_ops(); Begin(); }
         protected override void end_ops() { base.end_ops(); End(0, "ops"); }
@@ -72,7 +74,7 @@ static partial class Program
         row["in_tris"] = input.TriangleCount;
         // name, quality, self-intersection guard, switches
         var configs = new (string name, double q, bool si, string off)[] {
-            ("d", 0, false, ""), ("q", 0.2, false, ""), ("si", 0, true, ""), ("sf", 0.2, true, ""),
+            ("d", 0, false, ""), ("q", 0.2, false, ""), ("nf", 0, false, "normalflips"), ("qnofeat", 0.2, false, "feat"), ("si", 0, true, ""), ("sf", 0.2, true, ""),
             ("noflip", 0, false, "flip"), ("nocollapse", 0, false, "collapse"), ("nosplit", 0, false, "split"), ("nosmooth", 0, false, "smooth"), ("noproject", 0, false, "project"), ("nofeat", 0, false, "feat"),
         };
         foreach (var c in configs) {
@@ -80,6 +82,8 @@ static partial class Program
             var r = new DiagRemesher(m, diag) { SmoothSpeedT = 0.5 };
             if (c.off != "project") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             if (c.off != "feat") MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.TrackSi = c.name == "d" || c.name == "q" || c.name == "nf";
+            if (c.off == "normalflips") r.PreventNormalFlips = true;
             r.MinTriangleQuality = c.q; r.PreventSelfIntersections = c.si;
             if (c.off == "flip") r.EnableFlips = false; if (c.off == "collapse") r.EnableCollapses = false; if (c.off == "split") r.EnableSplits = false; if (c.off == "smooth") r.EnableSmoothing = false;
             r.SetTargetEdgeLength(target);
@@ -97,6 +101,8 @@ static partial class Program
             row[n + "_si_rejected"] = r.SelfIntersectionsRejected; row[n + "_inv_rejected"] = r.InvertingPassesRejected;
             DegenerateShape(m, diag, target, n);
             // the checks of NotCleanReason one at a time (the degenerate ones above are the limit 1e-12 diag^2)
+            row[n + "_si_pairs"] = MeshRepairMetrics.SelfIntersectionsAtMost(m, 100000);
+            if (r.TrackSi) { row[n + "_first_si_pass"] = r.FirstSiPass; row[n + "_first_si_stage"] = r.FirstSiStage; }
             var d = MeshRobustRepair.FindDefects(m, true);
             row[n + "_defects"] = d.ToString();
         }
