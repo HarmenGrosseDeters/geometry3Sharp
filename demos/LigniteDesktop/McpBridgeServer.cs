@@ -25,6 +25,7 @@ namespace LigniteDesktop
     public sealed class McpBridgeServer : IDisposable
     {
         public const int DefaultPort = 5199;
+        public const int MaxBodyBytes = 1_000_000;
         readonly Func<string, JsonObject, Task<McpToolResult>> _dispatchTool;
         readonly HttpListener _listener = new HttpListener();
         CancellationTokenSource _cts;
@@ -43,6 +44,7 @@ namespace LigniteDesktop
         {
             try {
                 _listener.Prefixes.Add(EndpointUrl);
+                _listener.Prefixes.Add($"http://localhost:{_port}/");
                 _listener.Start();
                 _cts = new CancellationTokenSource();
                 IsListening = true;
@@ -75,7 +77,7 @@ namespace LigniteDesktop
                     ctx.Response.Close();
                     return;
                 }
-                                if (ctx.Request.HttpMethod == "OPTIONS") {
+                if (ctx.Request.HttpMethod == "OPTIONS") {
                     ctx.Response.StatusCode = 204;
                     ctx.Response.Close();
                     return;
@@ -88,8 +90,24 @@ namespace LigniteDesktop
                     await WriteJsonAsync(ctx.Response, 405, "{\"error\":\"POST JSON-RPC 2.0 to /mcp\"}");
                     return;
                 }
+                string ctype = ctx.Request.ContentType ?? "";
+                if (!ctype.StartsWith("application/json", StringComparison.OrdinalIgnoreCase)) {
+                    await WriteJsonAsync(ctx.Response, 415, "{\"error\":\"Content-Type must be application/json\"}");
+                    return;
+                }
+                if (ctx.Request.ContentLength64 > MaxBodyBytes) {
+                    await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
+                    return;
+                }
                 using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
-                string body = await sr.ReadToEndAsync();
+                var buf = new char[MaxBodyBytes + 1];
+                int got = 0, n;
+                while (got < buf.Length && (n = await sr.ReadAsync(buf, got, buf.Length - got)) > 0) got += n;   // chunked bodies have no length up front
+                if (got > MaxBodyBytes) {
+                    await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
+                    return;
+                }
+                string body = new string(buf, 0, got);
                 string reply = await HandleJsonRpcAsync(body);
                 if (string.IsNullOrEmpty(reply)) {
                     ctx.Response.StatusCode = 202;
