@@ -183,6 +183,109 @@ namespace geometry3Sharp.Tests
             Assert.True(on.OctreeFellBackThinRim, "the drops of the cavity must have been discarded");
         }
 
+        static DMesh3 BladeInCavity()
+        {
+            DMesh3 m = BlockWithCavity(0.2);
+            DMesh3 blade = new DMesh3();
+            int a = blade.AppendVertex(new Vector3d(-1, 0, 0)), b = blade.AppendVertex(new Vector3d(1.3, 0, 0));
+            int c = blade.AppendVertex(new Vector3d(0.2, 1.1, 0)), c2 = blade.AppendVertex(new Vector3d(0.3, 1.0, -1e-7));
+            blade.AppendTriangle(a, b, c); blade.AppendTriangle(b, a, c2); blade.AppendTriangle(b, c2, c); blade.AppendTriangle(a, c, c2);
+            MeshTransforms.Scale(blade, 0.08);
+            MeshTransforms.Translate(blade, new Vector3d(-0.012, -0.044, 0.0)); // inside the cavity: no overlap with its wall
+            MeshEditor.Append(m, blade);
+
+            return m;
+        }
+
+        [Fact]
+        public void Outward_ThinBladeInsideACavity_RetryGivesTheUndroppedResultBitForBit()
+        {
+            // A thin blade floating inside a block's cavity: its rim corner is lost (thinRimCornerLost) while the cavity's primitives are
+            // buried. The offset itself succeeds (the neighbouring primitives cover the rim), but with the drops the cuboid fillers would
+            // replace them; the retry must give exactly the result of the path without drops, not the filler result.
+            DMesh3 m = BladeInCavity();
+            var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeCertifiedDropEnabled = false);
+            var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, off.Status);
+            Assert.True(on.OctreeFellBackThinRim);
+            Assert.Equal(0, on.OctreeDroppedPrisms + on.OctreeDroppedWedges + on.OctreeDroppedCorners + on.OctreeFillerBoxes);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, on.Status);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+
+        }
+
+        [Fact]
+        public void Outward_SimilarityAll_GateNegativeAndBenefitFallback_MatchTheUndroppedPath()
+        {
+            // cube: the gate skips the octree; cavity with a threshold above its 12 drops per filler: the benefit rule falls back.
+            DMesh3 cube = Box(-0.5, 0.5);
+            DMesh3 cavity = BlockWithCavity();
+            DMesh3 refCube = null, refCavity = null;
+            foreach (Similarity sim in Similarity.All()) {
+                var oc = new MeshMiteredOffset { Mesh = Invariance.Transformed(cube, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.05), MiterLimit = 4.0 };
+                Assert.True(oc.Compute(), $"{sim.Name} cube: {oc.Error}");
+                Assert.True(oc.OctreeSkippedNoBuriedCandidate, $"{sim.Name} cube");
+                Assert.False(oc.OctreeFellBackNoBenefit || oc.OctreeFellBackThinRim);
+                var ob = new MeshMiteredOffset { Mesh = Invariance.Transformed(cavity, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.12), MiterLimit = 4.0, OctreeMinDropsPerFiller = 13 };
+                Assert.True(ob.Compute(), $"{sim.Name} cavity: {ob.Error}");
+                Assert.True(ob.OctreeFellBackNoBenefit, $"{sim.Name} cavity");
+                Assert.False(ob.OctreeSkippedNoBuriedCandidate || ob.OctreeFellBackThinRim);
+                Assert.Equal(0, ob.OctreeDroppedPrisms + ob.OctreeFillerBoxes);
+                if (!sim.IsExact) continue;
+                DMesh3 backCube = Invariance.MappedBack(oc.Result, sim), backCavity = Invariance.MappedBack(ob.Result, sim);
+                if (sim == Similarity.Identity) { refCube = backCube; refCavity = backCavity; }
+                else {
+                    Assert.Equal("", Invariance.Difference(refCube, backCube));
+                    Assert.Equal("", Invariance.Difference(refCavity, backCavity));
+                }
+            }
+        }
+
+        [Fact]
+        public void Outward_DropsPerFillerThreshold_IsPinnedFromBelowAndAbove()
+        {
+            // default 10: the cavity (12 drops for 1 filler) keeps its drops, the Outward knob (8 for 1) falls back;
+            // the boundary is exact: 12 keeps, 13 falls back.
+            Assert.Equal(10, new MeshMiteredOffset().OctreeMinDropsPerFiller);
+            DMesh3 cavity = BlockWithCavity();
+            var keep12 = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 12);
+            Assert.False(keep12.OctreeFellBackNoBenefit);
+            Assert.Equal(12, keep12.OctreeDroppedPrisms);
+            var fall13 = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 13);
+            Assert.True(fall13.OctreeFellBackNoBenefit);
+            // the Outward knob drops 8 primitives for 1 filler: kept at a threshold of 8, discarded by the default 10 (so the default lies in 9..12)
+            DMesh3 knob = BlockWithKnob();
+            var knob8 = Run(knob, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 8);
+            Assert.False(knob8.OctreeFellBackNoBenefit);
+            Assert.Equal(8, knob8.OctreeDroppedPrisms + knob8.OctreeDroppedWedges + knob8.OctreeDroppedCorners);
+            Assert.Equal(1, knob8.OctreeFillerBoxes);
+            var knob9 = Run(knob, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 9);
+            Assert.True(knob9.OctreeFellBackNoBenefit);
+            var knobDefault = Run(knob, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0);
+            Assert.True(knobDefault.OctreeFellBackNoBenefit);
+        }
+
+        [Fact]
+        public void Flags_AreResetOnReuseOfOneInstance()
+        {
+            var op = new MeshMiteredOffset { MiterLimit = 4.0, Mode = MeshMiteredOffset.OffsetModes.Outward };
+            void Go(DMesh3 m, double d, int minDrops)
+            {
+                op.Mesh = new DMesh3(m); op.Distance = d; op.OctreeMinDropsPerFiller = minDrops;
+                op.Compute();
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            }
+            Go(Box(-0.5, 0.5), 0.05, 10);
+            Assert.True(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
+            Go(BlockWithCavity(), 0.12, 13);
+            Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.True(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
+            Go(BladeInCavity(), 0.12, 0);
+            Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.True(op.OctreeFellBackThinRim);
+            Go(BlockWithCavity(), 0.12, 10);
+            Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
+            Assert.Equal(12, op.OctreeDroppedPrisms);
+        }
+
         [Fact]
         public void CoveredEmitCells_AreWithin0_992D_AndTheSlackIsUsed()
         {

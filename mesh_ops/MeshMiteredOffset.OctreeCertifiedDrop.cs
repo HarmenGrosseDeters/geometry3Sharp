@@ -33,7 +33,7 @@ namespace gs
 
         const double OctreeCertFraction = 0.992;
         const int OctreeMaxFillerDepth = 7;
-        /// <summary> A prism can only be buried if its offset face lies inside B(dM, 0.992 d): at least one top vertex must be nearer than this fraction of d to the surface (own triangle: exactly d). </summary>
+        /// <summary> Heuristic gate (not a necessary condition; 0.9 is stricter than 0.992): the octree is built only if some prism top vertex is nearer than this fraction of d to the surface (own triangle: exactly d). </summary>
         internal const double OctreeBuriedProbeFraction = 0.9;
         /// <summary>
         /// Benefit rule (heuristic from the #2363 Thingi10K sweep, not a proof): the cuboid fillers cut the arrangement of the
@@ -467,10 +467,6 @@ namespace gs
         }
 
         /// <summary>
-        /// Certified coverage check and octree cell marking for a 6-vertex triangular offset prism.
-        /// Uses the exact emitted prism vertices (including per-patch plane shifts).
-        /// </summary>
-        /// <summary>
         /// True when <see cref="append_prism"/> would emit this prism as a strictly positive polyhedron. A prism that is not
         /// (a folded sliver, a failed bottom cap) must go through append_prism unchanged so that its failure or its
         /// nonPositivePolyhedron flag (the two-mesh fallback) is never hidden by a drop.
@@ -483,6 +479,21 @@ namespace gs
             return append_prism(scratch, a0, b0, c0, a1, b1, c1, idA, idB, idC, ref nonPositive) && !nonPositive;
         }
 
+        /// <summary>
+        /// Drops a prism (both the Outward and the Inward prism go through here, so the guard cannot differ between them) only if
+        /// <see cref="append_prism"/> would have emitted it as a strictly positive polyhedron and the octree covers it.
+        /// </summary>
+        static bool try_drop_positive_prism_by_octree(CertifiedOctree oct, Vector3d a0, Vector3d b0, Vector3d c0,
+            Vector3d a1, Vector3d b1, Vector3d c1, int idA, int idB, int idC, Vector3d faceN)
+        {
+            return prism_is_strictly_positive(a0, b0, c0, a1, b1, c1, idA, idB, idC)
+                && try_drop_prism_by_octree(oct, a0, b0, c0, a1, b1, c1, faceN);
+        }
+
+        /// <summary>
+        /// Certified coverage check and octree cell marking for a 6-vertex triangular offset prism.
+        /// Uses the exact emitted prism vertices (including per-patch plane shifts).
+        /// </summary>
         static bool try_drop_prism_by_octree(CertifiedOctree oct,
             Vector3d a0, Vector3d b0, Vector3d c0, Vector3d a1, Vector3d b1, Vector3d c1, Vector3d faceN)
         {
@@ -669,18 +680,11 @@ namespace gs
         }
 
         /// <summary>
-        /// Builds the 2^k-exact certified octree in the normalized work frame for a closed input mesh.
-        /// Every <see cref="OctCellState.CoveredEmit"/> cell is certified via <see cref="ExactInterval"/> to lie
-        /// strictly inside B(\partial M, <see cref="OctreeCertFraction"/> * dWork).
-        /// Every <see cref="OctCellState.CoveredNoEmit"/> cell is certified disjoint from \partial M via exact
-        /// bottom-up AABBs + <see cref="CertifiedPointMeshDistance.plane_lower_squared_exceeds"/> and classified
-        /// with exact integer winding via <see cref="ExactWindingCache"/> (aborts cleanly if winding is outside {0, 1}).
-        /// In Inward mode, runs a targeted deep branch-and-bound empty proof up to depth <see cref="OctreeMaxEmptyDepth"/>.
-        /// </summary>
-        /// <summary>
-        /// Cheap necessary condition for any Outward prism drop: a prism lies inside B(dM, 0.992 d) only if its offset
+        /// Cheap heuristic gate for Outward prism drops (not a necessary condition): a prism lies inside B(dM, 0.992 d) only if its offset
         /// vertices do, and a vertex of the own offset face is at distance d from the surface unless another part of the
-        /// surface is nearer. Only enables the octree, never changes a result (heuristic gate, off-path = master path).
+        /// surface is nearer. The gate asks for less than 0.9 d, which is stricter than 0.992 d, and a prism can also be covered by
+        /// cells deep inside M or in free space (CoveredNoEmit), so a prism with all vertices between 0.9 d and 0.992 d is missed.
+        /// A miss only skips the optimisation (the result is the path without drops), it never changes a result.
         /// </summary>
         static bool any_prism_top_near_surface(DMesh3 workMesh, DMeshAABBTree3 tree, double dWork)
         {
@@ -699,6 +703,15 @@ namespace gs
             return false;
         }
 
+        /// <summary>
+        /// Builds the 2^k-exact certified octree in the normalized work frame for a closed input mesh.
+        /// Every <see cref="OctCellState.CoveredEmit"/> cell is certified via <see cref="ExactInterval"/> to lie
+        /// strictly inside B(\partial M, <see cref="OctreeCertFraction"/> * dWork).
+        /// Every <see cref="OctCellState.CoveredNoEmit"/> cell is certified disjoint from \partial M via exact
+        /// bottom-up AABBs + <see cref="CertifiedPointMeshDistance.plane_lower_squared_exceeds"/> and classified
+        /// with exact integer winding via <see cref="ExactWindingCache"/> (aborts cleanly if winding is outside {0, 1}).
+        /// In Inward mode, runs a targeted deep branch-and-bound empty proof up to depth <see cref="OctreeMaxEmptyDepth"/>.
+        /// </summary>
         internal CertifiedOctree build_certified_octree(DMesh3 workMesh, double dWork, bool isOutward)
         {
             if (workMesh == null || workMesh.TriangleCount == 0 || !(dWork > 0.0) || !MathUtil.IsFinite(dWork))

@@ -930,8 +930,7 @@ namespace gs
                     aB = pplanes.Shift(a, n, pq, -1, dWork); bB = pplanes.Shift(b, n, pq, -1, dWork); cB = pplanes.Shift(c, n, pq, -1, dWork);
                 }
                 if (doPos) {
-                    if (certifiedOctree != null && prism_is_strictly_positive(a, b, c, aT, bT, cT, f.a, f.b, f.c)
-                        && try_drop_prism_by_octree(certifiedOctree, a, b, c, aT, bT, cT, faceNormal[t])) {
+                    if (certifiedOctree != null && try_drop_positive_prism_by_octree(certifiedOctree, a, b, c, aT, bT, cT, f.a, f.b, f.c, faceNormal[t])) {
                         OctreeDroppedPrisms++;
                     } else {
                         if (!append_prism(combined, a, b, c, aT, bT, cT, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
@@ -942,8 +941,7 @@ namespace gs
                     }
                 }
                 if (doNeg) {
-                    if (certifiedOctree != null && prism_is_strictly_positive(aB, bB, cB, a, b, c, f.a, f.b, f.c)
-                        && try_drop_prism_by_octree(certifiedOctree, aB, bB, cB, a, b, c, faceNormal[t])) {
+                    if (certifiedOctree != null && try_drop_positive_prism_by_octree(certifiedOctree, aB, bB, cB, a, b, c, f.a, f.b, f.c, faceNormal[t])) {
                         OctreeDroppedPrisms++;
                     } else {
                         if (!append_prism(combined, aB, bB, cB, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
