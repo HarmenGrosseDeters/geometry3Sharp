@@ -1,7 +1,7 @@
 # MeshOffset on a sparse band: design note (2026-12-12)
 
 Status: **design. Decided by the owner 2026-12-12 (Harmen): build the sparse band as the real fix for #2624, and a coarser cell fallback only as an opt-in
-option, off by default. Everything else here is proposed (the open choices are in section 7).** No code yet. Context: [MESH_OFFSET.md](MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
+option, off by default. The five choices of section 7 were then approved as recommended (Harmen, 2026-12-12 17:53). Everything else here is proposed.** No code yet. Context: [MESH_OFFSET.md](MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
 workflow `mesh-offset-thingi.yml` run 48844922126 (#2624).
 
 ## 1. Problem
@@ -85,7 +85,7 @@ evaluations, 9 s), see #2624.
 3. The opt-in coarse fallback (separate PR, owner-visible option).
 4. Then the dense path can be retired where the sparse one is as fast: measure (7.4).
 
-## 7. Owner decisions to prepare (none decided here; each list has its prior art)
+## 7. Owner decisions (approved as recommended by Harmen, 2026-12-12 17:53; each list has its prior art)
 
 1. **`MaxGridNodes` meaning.** (a) Keep it as the limit on stored nodes, so the same number bounds memory in both paths (recommended: memory is the real limit);
    (b) a new `MaxStoredNodes`, leaving the dense limit alone (a second knob, no behaviour change). Prior art: OpenVDB sets no node limit, its memory follows the active voxels (Museth 2013).

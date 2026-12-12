@@ -159,10 +159,29 @@ Rule: in-flight first, then triage (cheap, high information), then re-measuremen
 
 ## 11. Owner decisions waiting (all owner-only)
 
-1. MESH_OFFSET_NARROW_BAND section 7, five choices (recommendations given in section 3).
+1. ~~MESH_OFFSET_NARROW_BAND section 7, five choices~~ decided by Harmen 2026-12-12 17:53: all five as recommended (see section 12).
 2. #2409/#2525 in-process A/B workflow; whether a gate for the 20 s rule on the fans is needed after the post-lever-4 measurement.
 3. #2226 size exception vs adaptive window (after one run).
 4. Defaults for RetryFinerScales and RetryAdaptedEdge (quad), and whether to build a second route.
 5. Boolean strategy: speed redesign vs robustness as the product (audit rank 3).
 6. Closing #1786, #1774, #929; Cao et al. patent check; CGAL PMP black-box run.
 7. When to start the showcases and tutorials (the ROADMAP condition: "once current feature work is done").
+
+## 12. Additions of 2026-12-12 evening (owner request: "write it on the plan, we do it tomorrow", for 2026-12-13)
+
+### 12.1 Decided: MESH_OFFSET_NARROW_BAND section 7
+
+Harmen approved all five choices as recommended (2026-12-12 17:53): (1) `MaxGridNodes` stays the limit on stored nodes; (2) statuses stay `GridTooLarge` (size) and `NotResolved` (undecidable); (3) `AllowCoarserCell` is a public field, default false, retry at d / 2; (4) the dense path is retired later, after the Thingi10K re-run; (5) a phase above 20 s becomes a defect issue once the sparse path exists (measure first). The sparse grid build (#2624) starts after the budget reset.
+
+### 12.2 New research track 3: robust medial axis and skeleton pruning on noisy meshes
+
+What: a literature thread (papers only, no code read) on how other disciplines prune the branches of a skeleton or medial axis under noise: persistent homology and the stability of the medial axis, neuron tracing (the TREES toolbox), vessel scale-space filters, Physarum and leaf venation flow models, river network pruning by drainage area, grassfire with curvature flow, Voronoi clearance in robotics.
+
+Why: the same question appears in three open problems (the MiteredOffset cliff and its membranes, quad wall thickness and the air-thickness diagnostic, lattice detection). A rule that decides spurious from real branches would replace several local thresholds.
+
+First hypothesis: judge a branch by the volume or flow it carries, not by its length (a long thin noise spike carries almost nothing; a short thick stub carries a lot). Method: write candidate rules down as predicates over local configurations, check them with Z3 on small cases, and turn each counterexample into a procedural fixture before any library code. Size: L (research), first step S (a survey note in `docs/research/`). Owner-only: no (a design decision when a rule goes into a library default). Dependency: none; feeds #2363, #2535 and the lattice work.
+
+### 12.3 Side idea: Z3 search for frame-dependent exact ties
+
+The #2628 case (a share of exactly 1/2 in exact arithmetic, decided by a float sum, so a rotated frame flips the result) is a class: a threshold compared with a quantity that can tie exactly on symmetric input. Idea: encode the thresholds of the repair and offset decisions (`share > 0.5`, vote fractions, `<=` against caps) and let Z3 look for small symmetric configurations where the compared quantity equals the threshold; each hit becomes a `Similarity.All()` fixture. Size: M. Owner-only: no. Prior art: the Z3 pilot of the project (`z3-pilot.yml`) for exact predicates; none known for decision thresholds.
+
