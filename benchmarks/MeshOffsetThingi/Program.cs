@@ -212,10 +212,12 @@ static class Program
         foreach (double div in new[] { 1.0, 4.0 }) {
             double h = usedCell / div;
             string k = div == 1.0 ? "mc1_" : "mc4_";
-            int nx = (int)Math.Ceiling(bb.Width / h) + 1, ny = (int)Math.Ceiling(bb.Height / h) + 1, nz = (int)Math.Ceiling(bb.Depth / h) + 1;
+            double dx = Math.Ceiling(bb.Width / h) + 1, dy = Math.Ceiling(bb.Height / h) + 1, dz = Math.Ceiling(bb.Depth / h) + 1;
+            double nodesD = dx * dy * dz;                                   // in double: the int casts below are only reached after the size check
+            row[k + "nodes"] = nodesD < 9e18 ? (object)(long)nodesD : null;
+            if (!(nodesD <= 6000000) || sw.Elapsed.TotalSeconds > 150) { row[k + "skipped"] = true; continue; }
+            int nx = (int)dx, ny = (int)dy, nz = (int)dz;
             long nodes = (long)nx * ny * nz;
-            row[k + "nodes"] = nodes;
-            if (nodes > 6000000 || sw.Elapsed.TotalSeconds > 150) { row[k + "skipped"] = true; continue; }
             Func<double, double, double, double> f = (x, y, z) => {
                 var q = new Vector3d(x, y, z);
                 tree.FindNearestTriangle(q, out double dsq);
@@ -287,7 +289,8 @@ static class Program
         return ang < 1 ? "flat" : (convex ? "convex " : "concave ") + Math.Round(ang);
     }
 
-    // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
+    // The grid constants below are copies of MeshOffset.compute_once (default cell d / 4 = RelativeCellSize, margin = offset outward plus two cells, grid shift
+    // of a fraction of a cell per axis so that no node sits on a symmetry plane); they must follow it, the benchmark cannot read the private values.
     // the nodes of the dense grid of MeshOffset (default cell d / 4, its margin and shift; MeshOffset.compute_once): what it would allocate
     static double DenseNodes(DMesh3 input, double signedDistance)
     {
@@ -302,7 +305,7 @@ static class Program
         return n;
     }
 
-    // #2624, the design note docs/design/MESH_OFFSET_NARROW_BAND.md: how many cells survive hierarchical Lipschitz pruning of F = d - sd (1-Lipschitz: a cell of
+    // #2624 (the narrow-band design is described there): how many cells survive hierarchical Lipschitz pruning of F = d - sd (1-Lipschitz: a cell of
     // half-diagonal R can hold a zero only if |d - u| <= R or |d + u| <= R, u the unsigned distance at its centre, so no sign is needed). From a coarse grid of
     // the dense grid's lattice (cell h 2^K, at most about 32 cells per axis), every surviving cell is split in 8, down to the cell h. Rows: the cells that
     // survive at each level and the evaluations (one nearest-triangle query per centre) in all, the finest cells against the dense nodes, and the time.
@@ -316,7 +319,9 @@ static class Program
         int maxN = 0;
         for (int a = 0; a < 3; ++a) {
             origin[a] = box.Min[a] - margin - h * shift[a];
-            n[a] = (int)Math.Ceiling((box.Max[a] + margin - origin[a]) / h);       // cells per axis
+            double cells = Math.Ceiling((box.Max[a] + margin - origin[a]) / h);   // cells per axis
+            if (!(cells >= 1 && cells < 1e6)) { row["lip_skipped"] = "axis size"; return; }   // guard the int cast (also NaN)
+            n[a] = (int)cells;
             maxN = Math.Max(maxN, n[a]);
         }
         int K = 0;
@@ -361,6 +366,7 @@ static class Program
         row["lip_ms"] = sw.ElapsedMilliseconds;
     }
 
+    // triangles with an area below 1e-12 of the squared bounding box diagonal (the threshold of MeshRobustRepair.NotCleanReason)
     static int CountDegenerate(DMesh3 m)
     {
         double diag = m.CachedBounds.DiagonalLength;
