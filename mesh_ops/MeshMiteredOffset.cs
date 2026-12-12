@@ -121,6 +121,13 @@ namespace gs
         /// <summary> Strict safe rounding and world-coordinate cleanliness verification (default true). </summary>
         public bool SafeRounding = true;
         /// <summary>
+        /// Opt-in (default false, #2363): lets an <see cref="OffsetModes.Outward"/> offset use the certified octree drop of buried
+        /// prisms, wedges and corners (replaced by cuboid fillers). The result is the same solid, the triangulation may differ, and
+        /// the octree costs about 0.1 s per call, so it is off until a sweep shows that it pays off. The default Outward output
+        /// is the output without the drop. <see cref="OffsetModes.Inward"/> always uses it (see the contouring guide).
+        /// </summary>
+        public bool OutwardOctreeDrop = false;
+        /// <summary>
         /// Optional budget of the exact boolean of the offset polyhedra: the largest number of arrangement pieces
         /// (<see cref="ExactMeshBoolean.MaxPieces"/>) it takes on. With more, <see cref="Compute"/> stops before the
         /// triangulation and returns <see cref="OffsetStatus.BudgetExceeded"/> (no partial result). 0 (the default): no limit,
@@ -842,7 +849,7 @@ namespace gs
 
             CertifiedOctree certifiedOctree = null;
             if (allowOctreeDrop && OctreeCertifiedDropEnabled && bisectorCaps == null && !hasOpenOrOddEdge
-                && (Mode == OffsetModes.Outward || Mode == OffsetModes.Inward)) {
+                && (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && OutwardOctreeDrop))) {
                 certifiedOctree = build_certified_octree(workMesh, dWork, isOutward: Mode == OffsetModes.Outward);
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (Mode == OffsetModes.Inward && certifiedOctree != null && certifiedOctree.ProvedInwardEmpty) {

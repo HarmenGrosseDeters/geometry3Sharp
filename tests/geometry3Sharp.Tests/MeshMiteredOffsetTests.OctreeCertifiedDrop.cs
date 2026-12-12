@@ -125,28 +125,6 @@ namespace geometry3Sharp.Tests
             Assert.True(oracle.Passed, oracle.FailureSummary);
         }
 
-        // Timeout Class 3: Outward offset closing a finely tessellated small interior spherical cavity.
-        // On origin/master, all cavity prisms/wedges/corners shoot inward across the cavity center and blow
-        // past MaxPieces = 15_000; certified drop + cuboid fillers collapse the buried cavity to ~700 pieces.
-        [Fact]
-        public void TimeoutClass3_OutwardClosedUpSmallInteriorCavity_SucceedsWithinPieceBudget()
-        {
-            DMesh3 input = MakeBlockWithSmallSphericalCavity(edgeVertices: 4, cavityRadius: 0.06);
-            const double d = 0.12;
-            var op = new MeshMiteredOffset {
-                Mesh = new DMesh3(input),
-                Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = d,
-                MiterLimit = 4.0,
-                MaxPieces = 15000
-            };
-            Assert.True(op.Compute(), op.Error);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            AssertCleanSolid(op.Result, "Class3 SmallCavity Outward");
-            var oracle = MiteredOffsetOracle.CheckSampledContainment(input, op.Result, MeshMiteredOffset.OffsetModes.Outward, d, 4.0);
-            Assert.True(oracle.Passed, oracle.FailureSummary);
-        }
-
         [Fact]
         public void InwardEmpty_Torus_SimilarityAll()
         {
@@ -225,38 +203,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OutwardBuriedDrop_SmallCavity_SimilarityAllAndPow2BitIdentical()
-        {
-            DMesh3 cavity = MakeBlockWithSmallSphericalCavity(edgeVertices: 3, cavityRadius: 0.06);
-            DMesh3 refMesh = null;
-            double refVol = 0.0;
-
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 tCav = Invariance.Transformed(cavity, s);
-                double dCav = s.ApplyLength(0.12);
-                var opCav = new MeshMiteredOffset {
-                    Mesh = tCav,
-                    Mode = MeshMiteredOffset.OffsetModes.Outward,
-                    Distance = dCav,
-                    MiterLimit = 4.0,
-                    MaxPieces = 50000
-                };
-                Assert.True(opCav.Compute() && opCav.Status == MeshMiteredOffset.OffsetStatus.Success, $"{s.Name} cavity: {opCav.Error}");
-                AssertCleanSolid(opCav.Result, $"{s.Name} cavity");
-                DMesh3 cavBack = Invariance.MappedBack(opCav.Result, s);
-                if (s == Similarity.Identity) {
-                    refMesh = cavBack;
-                    refVol = Invariance.Volume(refMesh);
-                } else if (s.IsExact) {
-                    Assert.Equal("", Invariance.Difference(refMesh, cavBack));
-                } else {
-                    double relVol = Math.Abs(Invariance.Volume(cavBack) - refVol) / Math.Max(1e-12, refVol);
-                    Assert.True(relVol < 1e-4, $"{s.Name} cavity volume drift {relVol}");
-                }
-            }
-        }
-
-        [Fact]
         public void OctreeCertifiedDrop_SerialEqualsParallelRepeatedAndReuseSafe()
         {
             DMesh3 torus = MakeThinTorus(majorSegs: 16, minorSegs: 10, majorR: 1.0, minorR: 0.08);
@@ -283,6 +229,7 @@ namespace geometry3Sharp.Tests
             // Reuse same instance on Outward Cavity
             op.Mesh = new DMesh3(cavity);
             op.Mode = MeshMiteredOffset.OffsetModes.Outward;
+            op.OutwardOctreeDrop = true;
             op.Distance = 0.12;
             Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
             DMesh3 parCav1 = new DMesh3(op.Result);
@@ -310,6 +257,7 @@ namespace geometry3Sharp.Tests
                 var opSerCav = new MeshMiteredOffset {
                     Mesh = new DMesh3(cavity),
                     Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    OutwardOctreeDrop = true,
                     Distance = 0.12,
                     MiterLimit = 4.0,
                     MaxPieces = 50000
@@ -410,6 +358,7 @@ namespace geometry3Sharp.Tests
                 // Cancel on Outward cavity, then reuse cleanly.
                 op.Mesh = new DMesh3(cavity);
                 op.Mode = MeshMiteredOffset.OffsetModes.Outward;
+                op.OutwardOctreeDrop = true;
                 op.Distance = 0.12;
                 op.Cancellation = cts.Token;
                 Assert.False(op.Compute());

@@ -17,10 +17,10 @@ namespace geometry3Sharp.Tests
         static DMesh3 Box(double lo, double hi) =>
             QuadBooleanScenarioShapes.Box(new Vector3d(lo, lo, lo), new Vector3d(hi, hi, hi), 1);
 
-        static DMesh3 BlockWithCavity(double cavityRadius = 0.06)
+        static DMesh3 BlockWithCavity(double cavityRadius = 0.06, int edgeVertices = 2)
         {
             DMesh3 outer = Box(-0.5, 0.5);
-            DMesh3 cav = new Sphere3Generator_NormalizedCube { Radius = cavityRadius, EdgeVertices = 2 }.Generate().MakeDMesh();
+            DMesh3 cav = new Sphere3Generator_NormalizedCube { Radius = cavityRadius, EdgeVertices = edgeVertices }.Generate().MakeDMesh();
             cav.ReverseOrientation();
             MeshEditor.Append(outer, cav);
             return outer;
@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
 
         static MeshMiteredOffset Run(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, double ml, Action<MeshMiteredOffset> setup = null)
         {
-            var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = mode, Distance = d, MiterLimit = ml };
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = mode, Distance = d, MiterLimit = ml, OutwardOctreeDrop = true };
             setup?.Invoke(op);
             op.Compute();
             return op;
@@ -62,6 +62,50 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, on.OctreeNodesVisited);
             Assert.Equal(0, on.OctreeDroppedPrisms + on.OctreeDroppedWedges + on.OctreeDroppedCorners + on.OctreeFillerBoxes);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+        }
+
+        // Timeout Class 3 (moved here from the public-API file, it needs the opt-in): Outward offset closing a finely tessellated small interior
+        // spherical cavity. Without the drop all cavity prisms/wedges/corners shoot across the cavity centre and blow past MaxPieces = 15 000;
+        // the drop plus cuboid fillers collapse the buried cavity to about 700 pieces.
+        [Fact]
+        public void TimeoutClass3_OutwardClosedUpSmallInteriorCavity_NeedsTheOptInAndSucceedsWithinPieceBudget()
+        {
+            DMesh3 input = BlockWithCavity(0.06, 4);
+            const double d = 0.12;
+            var op = Run(input, MeshMiteredOffset.OffsetModes.Outward, d, 4.0, o => o.MaxPieces = 15000);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            Assert.True(op.OctreeDroppedPrisms > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(input, op.Result, MeshMiteredOffset.OffsetModes.Outward, d, 4.0).Passed);
+            // default (opt-in off): the master path, which exceeds the piece budget
+            var def = Run(input, MeshMiteredOffset.OffsetModes.Outward, d, 4.0, o => { o.OutwardOctreeDrop = false; o.MaxPieces = 15000; });
+            Assert.NotEqual(MeshMiteredOffset.OffsetStatus.Success, def.Status);
+        }
+
+        [Fact]
+        public void Outward_DefaultIsTheUndroppedPath_BitForBit_AndOptInIsSimilarityInvariant()
+        {
+            DMesh3 cavity = BlockWithCavity(0.06, 3);
+            var def = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OutwardOctreeDrop = false);
+            var off = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.OutwardOctreeDrop = false; o.OctreeCertifiedDropEnabled = false; });
+            Assert.False(new MeshMiteredOffset().OutwardOctreeDrop);
+            Assert.Equal(0, def.OctreeNodesVisited);
+            Assert.False(def.OctreeSkippedNoBuriedCandidate || def.OctreeFellBackNoBenefit || def.OctreeFellBackThinRim);
+            Assert.Equal(0, def.OctreeDroppedPrisms + def.OctreeFillerBoxes);
+            Assert.Equal("", Invariance.Difference(off.Result, def.Result));
+            Assert.Equal(off.PolyhedraCount, def.PolyhedraCount);
+
+            // opt-in: exact frames give the same bits mapped back, every frame the same volume
+            DMesh3 refMesh = null; double refVol = 0.0;
+            foreach (Similarity s in Similarity.All()) {
+                var op = new MeshMiteredOffset { Mesh = Invariance.Transformed(cavity, s), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = s.ApplyLength(0.12), MiterLimit = 4.0, MaxPieces = 50000, OutwardOctreeDrop = true };
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{s.Name}: {op.Error}");
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+                DMesh3 back = Invariance.MappedBack(op.Result, s);
+                if (s == Similarity.Identity) { refMesh = back; refVol = Invariance.Volume(back); }
+                else if (s.IsExact) Assert.Equal("", Invariance.Difference(refMesh, back));
+                else Assert.True(Math.Abs(Invariance.Volume(back) - refVol) / Math.Max(1e-12, refVol) < 1e-4, $"{s.Name} volume drift");
+            }
         }
 
         [Fact]
@@ -223,11 +267,11 @@ namespace geometry3Sharp.Tests
             DMesh3 cavity = BlockWithCavity();
             DMesh3 refCube = null, refCavity = null;
             foreach (Similarity sim in Similarity.All()) {
-                var oc = new MeshMiteredOffset { Mesh = Invariance.Transformed(cube, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.05), MiterLimit = 4.0 };
+                var oc = new MeshMiteredOffset { Mesh = Invariance.Transformed(cube, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.05), MiterLimit = 4.0, OutwardOctreeDrop = true };
                 Assert.True(oc.Compute(), $"{sim.Name} cube: {oc.Error}");
                 Assert.True(oc.OctreeSkippedNoBuriedCandidate, $"{sim.Name} cube");
                 Assert.False(oc.OctreeFellBackNoBenefit || oc.OctreeFellBackThinRim);
-                var ob = new MeshMiteredOffset { Mesh = Invariance.Transformed(cavity, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.12), MiterLimit = 4.0, OctreeMinDropsPerFiller = 13 };
+                var ob = new MeshMiteredOffset { Mesh = Invariance.Transformed(cavity, sim), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim.ApplyLength(0.12), MiterLimit = 4.0, OctreeMinDropsPerFiller = 13, OutwardOctreeDrop = true };
                 Assert.True(ob.Compute(), $"{sim.Name} cavity: {ob.Error}");
                 Assert.True(ob.OctreeFellBackNoBenefit, $"{sim.Name} cavity");
                 Assert.False(ob.OctreeSkippedNoBuriedCandidate || ob.OctreeFellBackThinRim);
@@ -269,7 +313,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Flags_AreResetOnReuseOfOneInstance()
         {
-            var op = new MeshMiteredOffset { MiterLimit = 4.0, Mode = MeshMiteredOffset.OffsetModes.Outward };
+            var op = new MeshMiteredOffset { MiterLimit = 4.0, Mode = MeshMiteredOffset.OffsetModes.Outward, OutwardOctreeDrop = true };
             void Go(DMesh3 m, double d, int minDrops)
             {
                 op.Mesh = new DMesh3(m); op.Distance = d; op.OctreeMinDropsPerFiller = minDrops;

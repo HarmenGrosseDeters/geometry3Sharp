@@ -138,7 +138,8 @@ namespace geometry3Sharp.Tests
                 Mode = mode,
                 Distance = d,
                 MiterLimit = ml,
-                OctreeCertifiedDropEnabled = true
+                OctreeCertifiedDropEnabled = true,
+                OutwardOctreeDrop = true
             };
             bool okOn = opOn.Compute();
 
@@ -410,6 +411,7 @@ namespace geometry3Sharp.Tests
             DMesh3 cav = MakeBlockWithSmallSphericalCavity(edgeVertices: 6, cavityRadius: 0.06);
             var opCav = new MeshMiteredOffset {
                 Mesh = new DMesh3(cav),
+                OutwardOctreeDrop = true,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.12,
                 MiterLimit = 4.0
