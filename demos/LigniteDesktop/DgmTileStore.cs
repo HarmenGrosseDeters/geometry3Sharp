@@ -45,18 +45,34 @@ namespace LigniteDesktop
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
 
-        /// <summary> A deep copy for what-if runs (plan evaluation): the tiles and the volume counters; the original is not touched. Memory: 2 MB per 1 km tile. </summary>
+        // copy-on-write tiles: after Clone() both stores share the tile arrays; a store copies a tile (2 MB) the first time it writes to it
+        bool[] _shared;
+
+        ushort[] WritableTile(int idx)
+        {
+            if (_shared != null && _shared[idx]) { Tiles[idx] = (ushort[])Tiles[idx].Clone(); _shared[idx] = false; }
+            return Tiles[idx];
+        }
+
+        /// <summary> true if tile <paramref name="idx"/> may still be the very array of another store (so it has not been written here since the clone) </summary>
+        public bool IsTileShared(int idx) => _shared != null && _shared[idx];
+
+        /// <summary>
+        /// A copy for what-if runs (plan evaluation): constant time and memory until a store writes; then only the written tiles are copied. Both stores copy on their
+        /// first write, so neither sees the other's changes, also while one of them runs on another thread.
+        /// </summary>
         public DgmTileStore Clone()
         {
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3,
-                Tiles = new ushort[Tiles.Length][],
-                _zRef = _zRef
+                Tiles = (ushort[][])Tiles.Clone(),
+                _zRef = ZRef
             };
-            for (int i = 0; i < Tiles.Length; ++i) c.Tiles[i] = (ushort[])Tiles[i].Clone();
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
+            _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
+            c._shared = new bool[Tiles.Length]; Array.Fill(c._shared, true);
             return c;
         }
 
@@ -253,7 +269,7 @@ namespace LigniteDesktop
                     if (ang < -lo || ang > hi) continue;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
-                    ushort[] tile = Tiles[tileIdx];
+                    ushort[] tile = WritableTile(tileIdx);
                     int cell = row * TileSize + (x - tx * TileSize);
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
@@ -295,7 +311,7 @@ namespace LigniteDesktop
                     if (d >= r) continue;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
-                    ushort[] tile = Tiles[tileIdx];
+                    ushort[] tile = WritableTile(tileIdx);
                     int cell = row * TileSize + (x - tx * TileSize);
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double nh = Math.Min(ZMax, cur + (heightM - d * tanRepose));
@@ -339,7 +355,7 @@ namespace LigniteDesktop
                     double maxZ = d <= rTop ? targetZ : targetZ - (d - rTop) * tanRepose;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
-                    ushort[] tile = Tiles[tileIdx];
+                    ushort[] tile = WritableTile(tileIdx);
                     int cell = row * TileSize + (x - tx * TileSize);
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     if (cur >= maxZ) continue;

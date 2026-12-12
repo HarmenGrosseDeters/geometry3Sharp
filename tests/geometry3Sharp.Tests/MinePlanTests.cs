@@ -100,11 +100,52 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Evaluate_RefusesTerrainOverTheCopyLimit_AndPathPlansAreReported()
+        public void PathPlan_IsEvaluable_AndDeterministic()
         {
             var terrain = PitTerrain();
-            var path = SmallPlan(); path.Mode = "path";
-            Assert.Contains("auto", PlanEvaluator.Evaluate(terrain, path).Message);
+            var plan = SmallPlan(1);
+            plan.Mode = "path";
+            plan.Options.FaceRight = false;
+            plan.PathMarks = MinePlan.FromVectors(new[] { new System.Numerics.Vector2(262f, 420f), new System.Numerics.Vector2(262f, 620f) });
+            plan.Simulation.Steps = 3000;
+            var a = PlanEvaluator.Evaluate(terrain, plan);
+            var b = PlanEvaluator.Evaluate(terrain, plan);
+            Assert.True(a.ExcavatedBankM3 > 0.0, a.Message);
+            Assert.Equal(Newtonsoft(a), Newtonsoft(b));
+            plan.PathMarks = plan.PathMarks.Take(1).ToList();
+            Assert.Contains("two marks", PlanEvaluator.Evaluate(terrain, plan).Message);
+        }
+
+        [Fact]
+        public void Clone_CopiesOnlyWrittenTiles_AndTheStoresStayIndependent()
+        {
+            var a = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var tile0 = a.Tiles[0];
+            var b = a.Clone();
+            Assert.Same(tile0, a.Tiles[0]);          // nothing is copied before a write
+            Assert.Same(tile0, b.Tiles[0]);
+            float h = a.SampleHeight(500.0, 500.0);
+            b.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 100.0, 40.0, 100.0, 1.0, out double removed);
+            Assert.True(removed > 0.0);
+            Assert.Equal(h, a.SampleHeight(500.0, 500.0));       // the original did not change
+            Assert.NotSame(tile0, b.Tiles[0]);
+            Assert.True(b.SampleHeight(500.0, 500.0) < h);
+            // the other direction: the original writes after the clone, the clone keeps the old heights
+            var c = a.Clone();
+            a.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 100.0, 40.0, 100.0, 1.0, out _);
+            Assert.Equal(h, c.SampleHeight(500.0, 500.0));
+            Assert.True(a.SampleHeight(500.0, 500.0) < h);
+        }
+
+        [Fact]
+        public void Evaluate_IsNotAffectedByMiningOnTheOriginalMeanwhile()
+        {
+            var terrain = PitTerrain();
+            var reference = PlanEvaluator.Evaluate(terrain, SmallPlan());
+            var copy = terrain.Clone();
+            terrain.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 300.0, -60.0, 200.0, 0.8, out _);   // the live terrain changes after the copy
+            var m = PlanEvaluator.EvaluateInPlace(copy, SmallPlan());
+            Assert.Equal(Newtonsoft(reference), Newtonsoft(m));
         }
 
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);

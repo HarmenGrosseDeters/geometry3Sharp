@@ -73,7 +73,7 @@ namespace LigniteDesktop
         public string Name { get; set; } = "plan";
         public string Notes { get; set; } = "";
         public PlanTerrainRef Terrain { get; set; } = new PlanTerrainRef();
-        /// <summary> "auto": the auto planner places benches (Excavators/Spreaders, optional zones); the manual marks are kept for the path mode of the UI </summary>
+        /// <summary> "auto": the auto planner places benches (Excavators/Spreaders, optional zones). "path": one excavator follows PathMarks (MiningPlan), the spreaders as in auto mode. </summary>
         public string Mode { get; set; } = "auto";
         public int Excavators { get; set; } = 3;
         public int Spreaders { get; set; } = 2;
@@ -193,12 +193,9 @@ namespace LigniteDesktop
     /// <summary> Runs a plan headless on a copy of the terrain with a fixed step: no wall clock, no random numbers, so a plan always gives the same metrics </summary>
     public static class PlanEvaluator
     {
-        public const int MaxTilesForCopy = 100;
-
         public static PlanMetrics Evaluate(DgmTileStore terrain, MinePlan plan)
         {
             if (terrain == null || terrain.Tiles == null) throw new InvalidOperationException("terrain not loaded");
-            if (terrain.Tiles.Length > MaxTilesForCopy) throw new InvalidOperationException($"plan evaluation copies the terrain; {terrain.Tiles.Length} tiles exceed the limit of {MaxTilesForCopy} (10 x 10 km)");
             var store = terrain.Clone();
             return EvaluateInPlace(store, plan);
         }
@@ -206,13 +203,24 @@ namespace LigniteDesktop
         /// <summary> as <see cref="Evaluate"/> but on <paramref name="store"/> itself, which is changed (for tests and for callers that made their own copy) </summary>
         public static PlanMetrics EvaluateInPlace(DgmTileStore store, MinePlan plan)
         {
-            if (plan.Mode != "auto") return new PlanMetrics { Message = "only mode 'auto' plans can be evaluated headless" };
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator();
             var opts = plan.Options.ToMiningOptions();
             var ez = plan.ExcavationZone.Count >= 3 ? MinePlan.ToVectors(plan.ExcavationZone) : null;
             var dz = plan.DumpZone.Count >= 3 ? MinePlan.ToVectors(plan.DumpZone) : null;
-            string msg = coord.BuildAndStart(store, net, plan.Excavators, plan.Spreaders, opts, ez, dz);
+            string msg;
+            if (plan.Mode == "path") {
+                // one excavator that follows the marked line (the cut sequence of MiningPlan), the spreaders as in auto mode
+                var marks = MinePlan.ToVectors(plan.PathMarks);
+                var passes = MiningPlan.Build(marks, opts);
+                var stations = passes.SelectMany(q => q.Stations).ToList();
+                if (stations.Count == 0) return new PlanMetrics { Message = "path plan needs at least two marks that give a cut" };
+                var opt = new OptimizationResult();
+                opt.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = marks, Stations = stations, Options = opts });
+                msg = coord.StartOptimized(store, net, opt, plan.Spreaders, dz);
+            } else {
+                msg = coord.BuildAndStart(store, net, plan.Excavators, plan.Spreaders, opts, ez, dz);
+            }
             var m = new PlanMetrics { Message = msg ?? "" };
             if (!coord.IsActive) return m;
             float dt = plan.Simulation.StepS;
@@ -243,9 +251,13 @@ namespace LigniteDesktop
         static string Fingerprint(DgmTileStore s)
         {
             using var sha = SHA256.Create();
-            foreach (var t in s.Tiles) {
-                var bytes = new byte[t.Length * 2];
-                Buffer.BlockCopy(t, 0, bytes, 0, bytes.Length);
+            // only the tiles this store wrote to (all of them for a store that was not cloned), with their index
+            for (int i = 0; i < s.Tiles.Length; ++i) {
+                if (s.IsTileShared(i)) continue;
+                var t = s.Tiles[i];
+                var bytes = new byte[t.Length * 2 + 4];
+                BitConverter.GetBytes(i).CopyTo(bytes, 0);
+                Buffer.BlockCopy(t, 0, bytes, 4, t.Length * 2);
                 sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
             }
             sha.TransformFinalBlock(new byte[0], 0, 0);
