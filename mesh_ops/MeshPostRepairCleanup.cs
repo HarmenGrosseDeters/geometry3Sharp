@@ -614,8 +614,9 @@ namespace gs
         /// orientation (they are never returned).
         /// Cost: the nesting is tested only for components whose box lies inside another one's (found by a sweep,
         /// so many components side by side are cheap), with a winding number tree per enclosing component; the
-        /// surfaces for a component that would be returned (FindInvertedComponents) or, by the nonzero rule, for every
-        /// component and container its samples lie in.
+        /// surfaces for a component that would be returned (FindInvertedComponents). The nonzero rule (OrientationFlips) tests the surfaces of every
+        /// component and container its samples lie in, and for a component to be flagged also those of the components whose boxes overlap its box
+        /// (a second sweep, and the share of its surface inside each one that it meets, on up to 256 triangles).
         /// </summary>
         public static List<int[]> FindInvertedComponents(DMesh3 mesh)
         {
@@ -632,7 +633,10 @@ namespace gs
         /// an inverted body). So an outward shell inside another is not a cavity (FindInvertedComponents, by parity, flags it: the inner shell of
         /// a part modelled twice, an insert in a housing), and an inward shell inside an inward one is merged, not read as a cavity. The same as
         /// FindInvertedComponents where no shell lies inside another, and for the usual cavities (inward inside outward). The open bodies and the
-        /// shells whose surfaces meet are handled as there. With the per-Apply cache (it holds the result of this rule)
+        /// shells whose surfaces meet are handled differently: a shell of the same orientation that this one meets (or overlaps) does not enclose it (two
+        /// overlapping parts: this one stands alone), and a shell of the other orientation that it meets encloses it, a cavity whose wall is dented through
+        /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, the same in every
+        /// frame, whether or not the box of the shell contains the component's. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
@@ -689,6 +693,7 @@ namespace gs
             var trees = new DMeshAABBTree3[closed.Count];
             var subs = new DSubmesh3[closed.Count];
             var containers = enclosing_boxes(boxes);
+            List<int>[] overlaps = null;       // (only for a component to be flagged)
             for (int i = 0; i < closed.Count; ++i) {
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
@@ -713,7 +718,7 @@ namespace gs
                     // cavity whose wall is dented through or touched if most of the component's surface lies inside it, else a part that crosses the wall.
                     // The share is measured on many points (the nine samples are few and their choice depends on the frame, where the share is about half))
                     if (votes > 0 && nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
-                        if (signs[j] != signs[i] && mostly_inside(mesh, closed[i], inverted[i], trees[j], depth_i, votes, samples.Count))
+                        if (signs[j] != signs[i] && mostly_inside(mesh, closed[i], inverted[i], trees[j], depth_i))
                             (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                         continue;
                     }
@@ -731,7 +736,7 @@ namespace gs
                         continue;
                     // (a component that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
                     // test for every component whose box overlaps, so that the result does not depend on the frame; only for a component to be flagged)
-                    if (meets_from_inside(mesh, closed, inverted, signs, boxes, containers[i], i, subs, trees, depth_i, samples ?? interior_samples(mesh, closed[i], inverted[i], depth_i)))
+                    if (meets_from_inside(mesh, closed, inverted[i], signs, (overlaps ?? (overlaps = overlapping_boxes(boxes)))[i], containers[i], i, subs, trees, depth_i))
                         continue;
                 } else {
                     bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;
@@ -744,7 +749,8 @@ namespace gs
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
-                // would be flagged, so a correctly oriented mesh pays nothing for it.)
+                // would be flagged, so a correctly oriented mesh pays nothing for it. Under the nonzero rule the meeting
+                // containers that are left in nestedIn are the cavities of the other orientation above.)
                 if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
                     continue;
                 result.Add(closed[i]);
@@ -1346,27 +1352,47 @@ namespace gs
             return ExactPredicates.VolumeSign(xyz.ToArray(), corners);
         }
 
-        // does component i meet a component j whose box overlaps its box without containing it (so that j is not among the enclosing candidates, which
-        // are found by the boxes and so by the frame) and holds most of its surface: a cavity that pokes out of j through its wall
-        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, List<bool> inverted, List<int> signs, List<AxisAlignedBox3d> boxes, List<int> candidates, int i,
-            DSubmesh3[] subs, DMeshAABBTree3[] trees, double depth_i, List<Vector3d> samples)
+        // does component i meet a component j of the other orientation whose box overlaps its box without containing it (so that j is not among the enclosing
+        // candidates, which are found by the boxes and so by the frame) and holds most of its surface: a cavity that pokes out of j through its wall
+        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, bool inverted, List<int> signs, List<int> near, List<int> candidates, int i,
+            DSubmesh3[] subs, DMeshAABBTree3[] trees, double depth)
         {
-            for (int j = 0; j < closed.Count; ++j) {
-                if (j == i || candidates.Contains(j) || signs[j] == signs[i] || boxes[j].Intersects(boxes[i]) == false)
+            foreach (int j in near) {
+                if (signs[j] == signs[i] || candidates.BinarySearch(j) >= 0)       // (the candidates are sorted)
                     continue;
                 if (trees[j] == null) {
                     subs[j] = new DSubmesh3(mesh, closed[j]);
                     trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
                 }
-                int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
-                if (votes > 0 && surfaces_meet(mesh, closed[i], subs[j], trees[j]) && mostly_inside(mesh, closed[i], inverted[i], trees[j], depth_i, votes, samples.Count))
+                if (surfaces_meet(mesh, closed[i], subs[j], trees[j]) && mostly_inside(mesh, closed[i], inverted, trees[j], depth))
                     return true;
             }
             return false;
         }
 
+        // for each box, the other boxes that overlap it: a sweep along x
+        static List<int>[] overlapping_boxes(List<AxisAlignedBox3d> boxes)
+        {
+            int n = boxes.Count;
+            var result = new List<int>[n];
+            for (int i = 0; i < n; ++i)
+                result[i] = new List<int>();
+            int[] order = Enumerable.Range(0, n).OrderBy(i => boxes[i].Min.x).ToArray();
+            var active = new List<int>();
+            foreach (int i in order) {
+                active.RemoveAll(j => boxes[j].Max.x < boxes[i].Min.x);
+                foreach (int j in active)
+                    if (boxes[j].Intersects(boxes[i])) {
+                        result[i].Add(j);
+                        result[j].Add(i);
+                    }
+                active.Add(i);
+            }
+            return result;
+        }
+
         // the share of the surface of the component tris (by area, on up to 256 triangles spread over it) that lies inside the closed component of tree: a point
-        // inside the component, at the depth of the samples (at most a quarter of the triangle's size), stands for each triangle
+        // inside the component, at the depth of the samples, stands for each triangle (0 where no triangle has an area)
         static double inside_share(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, double depth)
         {
             int n = Math.Min(256, tris.Length);
@@ -1377,18 +1403,17 @@ namespace gs
                 if (!(area > 0) || nrm.IsNormalized == false)
                     continue;
                 total += area;
-                Vector3d p = c + (inverted ? 1 : -1) * Math.Min(depth, 0.25 * Math.Sqrt(area)) * nrm;
-                if (Math.Abs(tree.FastWindingNumber(p)) > 0.5)
+                if (Math.Abs(tree.FastWindingNumber(c + (inverted ? depth : -depth) * nrm)) > 0.5)
                     inside += area;
             }
-            return total > 0 ? inside / total : double.NaN;
+            return total > 0 ? inside / total : 0;
         }
 
-        // most of the surface of the component inside the closed component of tree (by area, above a half by more than the rounding of the sum, so that an exact tie, which a frame may break either way, is not nested; where no triangle has an area to measure, by the vote of the samples)
-        static bool mostly_inside(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, double depth, int votes, int samples)
+        // most of the surface of the component inside the closed component of tree: above a half by more than 1e-6. (The margin only covers a tie of the
+        // share, as the sum of areas in another frame rounds differently; a share that is nearly a half for another reason is a coin flip as before.)
+        static bool mostly_inside(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, double depth)
         {
-            double share = inside_share(mesh, tris, inverted, tree, depth);
-            return double.IsNaN(share) ? 2 * votes > samples : share > 0.5 + 1e-6;
+            return inside_share(mesh, tris, inverted, tree, depth) > 0.5 + 1e-6;
         }
 
         // do the triangles tris of mesh meet (exactly: intersect or touch, beyond the vertices they share) a triangle

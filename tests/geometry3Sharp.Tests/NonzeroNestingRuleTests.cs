@@ -289,10 +289,10 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> CrossingBarCases()
         {
-            // (the bar's centre: 5.2 puts less than half of it in the body (5 puts samples on the wall plane, which rounding decides), 4.1 puts 0.8 of it in, 3.8 puts 0.9 of it in: the share of the bar inside must not matter)
+            // (the bar's centre: 5.0 puts exactly half of it in the body, a tie of the share that every frame must break the same way; 5.2 less than half, 4.7 more, 4.1 and 3.8 nearly all of it: the share inside must not matter)
             foreach (object[] nm in Similarity.Names())
-                foreach (var c in new[] { (false, true, false), (true, false, true), (true, true, true) })
-                    foreach (double x in new[] { 5.2, 4.1, 3.8 })
+                foreach (var c in new[] { (false, true, false), (true, false, true), (true, true, true), (false, true, true) })
+                    foreach (double x in new[] { 5.2, 5.0, 4.7, 4.1, 3.8 })
                         yield return new object[] { nm[0], c.Item1, c.Item2, c.Item3, x };
         }
 
@@ -307,6 +307,53 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(m, v);
             DMesh3 t = Invariance.Transformed(m, Similarity.ByName(name));
             Assert.Empty(MeshPostRepairCleanup.OrientationFlips(t, null));
+        }
+
+        static DMesh3 Fine(DMesh3 m)
+        {
+            // (every triangle poked twice: many small triangles of about the same size)
+            for (int round = 0; round < 2; ++round)
+                foreach (int t in m.TriangleIndices().ToList())
+                    m.PokeTriangle(t, out _);
+            return m;
+        }
+
+        static DMesh3 InwardIn(DMesh3 inner, double bodyHalf)
+        {
+            DMesh3 m = Box(Vector3d.Zero, bodyHalf);
+            inner.ReverseOrientation(false);
+            MeshEditor.Append(m, inner);
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ACavityPokingOut_IsACavityAboveHalfInside_AndFlippedBelow_InEveryFrame(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            // an inward cube of half size 1 at x = 4.6 is 70 % inside the body (a cavity, no flip), at 5.4 only 30 % (a part that crosses the wall: it stands alone and flips)
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(InwardIn(Fine(Box(new Vector3d(4.6, 0, 0), 1.0)), 5.0), sim), null));
+            Assert.Single(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(InwardIn(Fine(Box(new Vector3d(5.4, 0, 0), 1.0)), 5.0), sim), null));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ACavityInACorner_TouchingThreeWalls_IsACavity_InEveryFrame(string name)
+        {
+            // the corner cavity touches the body's walls on three sides from inside: its points lie inside the body, not outside it
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(InwardIn(Box(new Vector3d(4, 4, 4), 1.0), 5.0), Similarity.ByName(name)), null));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AThinSlabPokingOutOfALargeBody_IsFlipped_InEveryFrame(string name)
+        {
+            // a slab 0.25 thick in a body of half size 50, 60 % inside: the points of its surface lie a depth of the samples inside it (here far below a triangle's size,
+            // which the samples need), so the points of the slab's own faces are the ones tested
+            var slab = new TrivialBox3Generator { Box = new Box3d(new Vector3d(49.975, 0, 0), new Vector3d(0.125, 10, 10)), NoSharedVertices = false }.Generate().MakeDMesh();
+            DMesh3 m = InwardIn(slab, 50.0);
+            DMesh3 t = Invariance.Transformed(m, Similarity.ByName(name));
+            Assert.Single(MeshPostRepairCleanup.OrientationFlips(t, null));
         }
 
         [Theory]
