@@ -35,7 +35,7 @@ Exact arithmetic is about 10 % of the CPU samples, GC pauses 2-4 % of the time, 
 | Split-clipped boxes, k-DOP, median-split tree | dropped | lost end to end ([ROUNDING_COST_2026-11](../research/ROUNDING_COST_2026-11.md) 5.4) |
 | Tiny-components loop, parallel volume sums, lazy measurement (R1, R5, #843, #1782, #2427) | done | merged |
 | Setup scans in parallel blocks (R3) | **new**, in review | Triangle bounds, exact flags with the list of non-exact triangles, and the volume sums (from two blocks) run per block of triangle ids and join in block order, so every result is that of the serial scan, bit for bit. Estimated about -75 ms of 462 ms rounding on a 455k-triangle pair (an estimate from step timings, not measured end to end); the cross-reference A/B showed no significant difference. Fusing the finite, range and anchor passes was dropped by its upper bound (about -20 ms). |
-| Pair search without topological neighbours, patch certificate (P1, P1b, #2311) | open | measure-only probe waits for the owner's bound decision |
+| Pair search without topological neighbours, patch certificate (P1, P1b, #2311) | **built** (P1b; P1 alone is not sound without a certificate) | array-based exact build 0.03 to 0.19 µs per triangle against the 0.35 break-even; design: [SELF_JOIN_PATCH_CERTIFICATE](../design/SELF_JOIN_PATCH_CERTIFICATE.md); gain measured by the A/B run in the PR |
 | Assembly order sorts only split pieces | open | about -65 ms of 214 ms on large pairs |
 | Simplify per region (S2) | owner decision | changes the triangulation |
 

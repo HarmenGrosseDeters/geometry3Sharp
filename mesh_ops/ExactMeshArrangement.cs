@@ -238,6 +238,8 @@ namespace g3
         int[] triMesh, triTid;
         Index3i[] triCorners;               // point ids
         bool[] triDegenerate;
+        // the certified patch of each input triangle (SelfJoinPatches), -1 none; null: no patches. Set before the self-join, read only after
+        int[] triPatch;
         InputTriangle.PlaneData[] triPlanes;
         InputTriangle.Touch[] triTouch;
         object[] triLocks = new object[0];      // stripes (a power of two), sized by build_triangles before any parallel phase
@@ -1539,7 +1541,7 @@ namespace g3
             nextPoint = 0;
             canonical = null;
             triangleCount = 0;
-            triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
+            triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPatch = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
             UsedLinearCoplanarPairs = false;
             UsedPrecomputedSelfPairs = 0;
             SelfJoinHubs = 0;
@@ -2732,6 +2734,7 @@ namespace g3
             clock.Lap("intersections.trees");
             cull(boxes, trees);
             clock.Lap("intersections.cull");
+            build_self_join_patches();
             ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
             var pairs = new List<long>();
@@ -2986,6 +2989,59 @@ namespace g3
         {
             return p.A * q.B == q.A * p.B && p.A * q.C == q.A * p.C && p.B * q.C == q.B * p.C
                 && p.A * q.D == q.A * p.D && p.B * q.D == q.B * p.D && p.C * q.D == q.C * p.D;
+        }
+
+        /// <summary> (#2311) certified patches for the self-join: off switch (A/B runs and tests) </summary>
+        internal static bool SelfJoinPatchesEnabled = true;
+        /// <summary> (#2311) a mesh gets patches from this many kept triangles on </summary>
+        internal static int SelfJoinPatchMinTriangles = 4096;
+        /// <summary> (#2311) diagnostics of the last Compute: patches built, triangles in them, triangles of the meshes considered </summary>
+        internal int SelfJoinPatchCount, SelfJoinPatchTriangles, SelfJoinPatchConsidered;
+
+        // (#2311) the certified patches of every mesh that is self-joined: pairs of triangles in one patch are skipped by touch_only.
+        // Serial and in mesh order, so the patches depend only on the input. Runs before the pair search (its parallel
+        // loops read triPatch).
+        void build_self_join_patches()
+        {
+            triPatch = null;
+            SelfJoinPatchCount = SelfJoinPatchTriangles = SelfJoinPatchConsidered = 0;
+            if (SelfJoinPatchesEnabled == false || SelfIntersections == false || SelfJoin == false)
+                return;
+            Vector3d[] coords = null;
+            for (int m = 0; m < Meshes.Count; ++m) {
+                List<int> tris = MeshTriangles[m];
+                if (tris.Count < SelfJoinPatchMinTriangles || skip_self_pairs(m) || has_precomputed_self_pairs(m))
+                    continue;
+                var kept = new List<int>(tris.Count);
+                foreach (int ti in tris)
+                    if (Culled[ti] == false && triDegenerate[ti] == false)
+                        kept.Add(ti);
+                if (kept.Count < SelfJoinPatchMinTriangles)
+                    continue;
+                if (coords == null) {
+                    coords = new Vector3d[inputCoords.Count];
+                    for (int i = 0; i < coords.Length; ++i)
+                        coords[i] = inputCoords[i];
+                }
+                int[] ids = kept.ToArray();
+                int count, inPatches;
+                int[] patchOf = SelfJoinPatches.Build(triCorners, ids, coords, SelfJoinPatches.DefaultMaxPatch, out count, out inPatches);
+                if (inPatches == 0)
+                    continue;
+                if (triPatch == null) {
+                    triPatch = new int[triangleCount];
+                    for (int i = 0; i < triPatch.Length; ++i)
+                        triPatch[i] = -1;
+                }
+                // (patch ids are unique over the meshes: touch_only compares triangles of one mesh only, but keep them distinct)
+                int baseId = SelfJoinPatchCount;
+                for (int i = 0; i < ids.Length; ++i)
+                    if (patchOf[i] >= 0)
+                        triPatch[ids[i]] = baseId + patchOf[i];
+                SelfJoinPatchCount += count;
+                SelfJoinPatchTriangles += inPatches;
+                SelfJoinPatchConsidered += ids.Length;
+            }
         }
 
         // the early-out of CullOutsideOf: Culled, CulledCount. For each mesh k of CullOutsideOf in turn, the triangles of
@@ -3887,6 +3943,13 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal bool touch_only(InputTriangle T, InputTriangle U)
         {
+            // (#2311) two triangles of one certified patch meet at most in their shared corners or edge
+            int[] patches = triPatch;
+            if (patches != null) {
+                int pT = patches[T.Index];
+                if (pT >= 0 && pT == patches[U.Index])
+                    return true;
+            }
             int shared = 0;
             for (int k = 0; k < 3; ++k) {
                 int c = U.Corners[k];
@@ -6590,6 +6653,346 @@ namespace g3
                 if (filterBoxApart == false || TriangleSeparatingAxes.BoxApart(OutlierAxes, TriangleSeparatingAxes.Stride * oi, x0, y0, z0, x1, y1, z1) == false)
                     result.Add(oi);
             }
+        }
+    }
+
+    /// <summary>
+    /// Certified patches for the self-join of the exact boolean (#2311; docs/design/SELF_JOIN_PATCH_CERTIFICATE.md).
+    /// A patch is a set of edge-connected triangles of one input mesh whose projection along one coordinate axis is
+    /// injective on the abstract complex: two triangles of one patch then meet at most in their shared corners or edge,
+    /// so the self-join does not need to test them (touch_only(T, U) is true for every such pair).
+    /// All decisions are exact: the patch is certified only if
+    ///  (a) every triangle projects with the same non-zero orientation (Orient2d),
+    ///  (b) no directed edge occurs twice (an edge with a reverse in the patch is interior, the others are boundary),
+    ///      at most one boundary edge leaves each vertex, and the boundary edges form one cycle of at least 3 edges,
+    ///  (c) the projected boundary cycle is a simple polygon (no two of its segments meet, except consecutive ones in
+    ///      their common corner).
+    /// Why that is enough (docs/design/SELF_JOIN_PATCH_CERTIFICATE.md): the interior edges cancel, so the projected
+    /// boundary chain is the polygon of (c), and with (a) the number of triangles covering a generic point is the
+    /// winding number of that polygon, 0 or 1. So no two triangle interiors overlap, and a closed triangle that meets
+    /// another outside their shared corners or edge would force a double cover (an interior vertex, or an interior edge,
+    /// covers a full neighbourhood) or a contact of two boundary points, which (c) excludes (also a fold back of two
+    /// consecutive boundary segments: then an end of the shorter one lies on the longer, and its other segment meets it).
+    /// Floating point only chooses the candidates (the growth of a patch by a normal cone); it decides nothing.
+    /// </summary>
+    internal sealed class SelfJoinPatches
+    {
+        /// <summary> triangles per patch at most (the exact checks are linear in it) </summary>
+        internal const int DefaultMaxPatch = 16384;
+        // a triangle joins a patch if the normal component along the axis is above this fraction of the normal's length (squared below)
+        const double ConeCosSq = 0.04;      // cos = 0.2
+
+        readonly Index3i[] corners;
+        readonly int[] ids;                 // the triangles considered (indices into corners)
+        readonly Vector3d[] coords;         // by point id
+        readonly int maxPatch;
+        readonly bool acceptAll;            // test hook: every edge neighbour joins the growth (the exact checks must refuse what is not an embedding)
+
+        int n;                              // ids.Length
+        int[] nbr;                          // 3 * k + j: the triangle (position in ids) across the directed edge j of triangle k whose reverse edge belongs to it, or -1
+        int[] patchOf;                      // by position: patch id, -1 none
+        bool[] taken;
+        int[] memb; int membStamp;          // tentative membership in the prefix under test
+        int[] queue;
+        int[] vmark, bout; int vstamp;          // by point id: the boundary edge leaving it (stamped) and its head
+        int[] loop = new int[0];
+
+        internal int Patches, Certified, CertifiedTriangles, Tries;
+
+        SelfJoinPatches(Index3i[] corners, int[] ids, Vector3d[] coords, int maxPatch, bool acceptAll)
+        {
+            this.corners = corners; this.ids = ids; this.coords = coords; this.maxPatch = Math.Max(2, maxPatch); this.acceptAll = acceptAll;
+            n = ids.Length;
+        }
+
+        /// <summary>
+        /// The certified patches of the triangles ids (indices into corners; none may be degenerate by position, but a
+        /// degenerate one simply is never certified). Returns the patch id per position in ids (-1: none).
+        /// Deterministic: serial, in the order of ids.
+        /// </summary>
+        internal static int[] Build(Index3i[] corners, int[] ids, Vector3d[] coords, int maxPatch, out int patchCount, out int certifiedTriangles, bool acceptAll = false)
+        {
+            var b = new SelfJoinPatches(corners, ids, coords, maxPatch, acceptAll);
+            b.run();
+            patchCount = b.Certified;
+            certifiedTriangles = b.CertifiedTriangles;
+            return b.patchOf;
+        }
+
+        // the coordinates of point id, projected along axis c (drop c, keep the other two cyclically: the orientation of
+        // the projection of a triangle is then the sign of its normal's component c)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        Vector2d pt(int c, int id)
+        {
+            Vector3d p = coords[id];
+            return c == 0 ? new Vector2d(p.y, p.z) : c == 1 ? new Vector2d(p.z, p.x) : new Vector2d(p.x, p.y);
+        }
+
+        void build_adjacency()
+        {
+            int cap = 16;
+            while (cap < 4 * n)
+                cap <<= 1;
+            var keys = new long[cap];
+            var vals = new int[cap];
+            for (int i = 0; i < cap; ++i)
+                keys[i] = -1L;
+            int mask = cap - 1;
+            for (int k = 0; k < n; ++k) {
+                Index3i c = corners[ids[k]];
+                for (int j = 0; j < 3; ++j) {
+                    long e = edge_key(c[j], c[(j + 1) % 3]);
+                    int h = slot(e, mask);
+                    while (true) {
+                        if (keys[h] == -1L) { keys[h] = e; vals[h] = 3 * k + j; break; }
+                        if (keys[h] == e) { vals[h] = -1; break; }       // a directed edge twice: unusable
+                        h = (h + 1) & mask;
+                    }
+                }
+            }
+            nbr = new int[3 * n];
+            for (int k = 0; k < n; ++k) {
+                Index3i c = corners[ids[k]];
+                for (int j = 0; j < 3; ++j) {
+                    int a = c[j], b = c[(j + 1) % 3];
+                    nbr[3 * k + j] = -1;
+                    if (a == b)
+                        continue;
+                    if (find(keys, vals, mask, edge_key(a, b)) < 0)
+                        continue;
+                    int r = find(keys, vals, mask, edge_key(b, a));
+                    if (r >= 0)
+                        nbr[3 * k + j] = r / 3;
+                }
+            }
+        }
+
+        static long edge_key(int a, int b) { return ((long)a << 32) | (uint)b; }
+        static int slot(long e, int mask) { return (int)(((ulong)e * 0x9E3779B97F4A7C15UL) >> 33) & mask; }
+        // the value stored for directed edge e: -1 if absent or occurring twice
+        static int find(long[] keys, int[] vals, int mask, long e)
+        {
+            int h = slot(e, mask);
+            while (keys[h] != -1L) {
+                if (keys[h] == e)
+                    return vals[h];
+                h = (h + 1) & mask;
+            }
+            return -1;
+        }
+
+        void run()
+        {
+            patchOf = new int[n];
+            for (int k = 0; k < n; ++k)
+                patchOf[k] = -1;
+            if (n < 2)
+                return;
+            build_adjacency();
+            taken = new bool[n];
+            memb = new int[n];
+            queue = new int[Math.Min(n, maxPatch)];
+            int np = coords.Length;
+            vmark = new int[np]; bout = new int[np];
+            for (int s = 0; s < n; ++s) {
+                if (taken[s])
+                    continue;
+                taken[s] = true;
+                int axis; int sign;
+                if (seed_axis(s, out axis, out sign) == false)
+                    continue;
+                // growth: breadth first over edge neighbours whose normal is within the cone of the axis
+                int cnt = 0;
+                queue[cnt++] = s;
+                membStamp++;
+                memb[s] = membStamp;
+                for (int q = 0; q < cnt; ++q)
+                    for (int j = 0; j < 3; ++j) {
+                        int o = nbr[3 * queue[q] + j];
+                        if (o >= 0 && taken[o] == false && memb[o] != membStamp && cnt < queue.Length && (acceptAll || in_cone(o, axis, sign))) {
+                            memb[o] = membStamp;
+                            queue[cnt++] = o;
+                        }
+                    }
+                int size = cnt;
+                bool ok = false;
+                while (size >= 2) {
+                    Tries++;
+                    if (certify(size, axis, sign)) { ok = true; break; }
+                    size >>= 1;
+                }
+                if (ok) {
+                    int id = Certified++;
+                    for (int i = 0; i < size; ++i) {
+                        patchOf[queue[i]] = id;
+                        taken[queue[i]] = true;
+                    }
+                    CertifiedTriangles += size;
+                }
+            }
+        }
+
+        // the dominant axis of the triangle's normal (floating point, a heuristic) and its sign; false if no normal
+        bool seed_axis(int k, out int axis, out int sign)
+        {
+            double x, y, z;
+            normal(k, out x, out y, out z);
+            double ax = Math.Abs(x), ay = Math.Abs(y), az = Math.Abs(z);
+            axis = ax >= ay && ax >= az ? 0 : ay >= az ? 1 : 2;
+            double c = axis == 0 ? x : axis == 1 ? y : z;
+            sign = c > 0 ? 1 : -1;
+            return c != 0 && double.IsNaN(c) == false && double.IsInfinity(c) == false;
+        }
+
+        void normal(int k, out double x, out double y, out double z)
+        {
+            Index3i c = corners[ids[k]];
+            Vector3d a = coords[c.a], b = coords[c.b], d = coords[c.c];
+            double ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = d.x - a.x, vy = d.y - a.y, vz = d.z - a.z;
+            x = uy * vz - uz * vy; y = uz * vx - ux * vz; z = ux * vy - uy * vx;
+        }
+
+        bool in_cone(int k, int axis, int sign)
+        {
+            double x, y, z;
+            normal(k, out x, out y, out z);
+            double c = (axis == 0 ? x : axis == 1 ? y : z) * sign;
+            return c > 0 && c * c > ConeCosSq * (x * x + y * y + z * z);
+        }
+
+        // does the prefix queue[0 .. size) form a certified patch for the projection along axis (orientation sign)?
+        bool certify(int size, int axis, int sign)
+        {
+            membStamp++;
+            for (int i = 0; i < size; ++i)
+                memb[queue[i]] = membStamp;
+            vstamp++;
+            // (a) every triangle projects with the orientation sign
+            for (int i = 0; i < size; ++i) {
+                Index3i c = corners[ids[queue[i]]];
+                if (ExactPredicates.Orient2d(pt(axis, c.a), pt(axis, c.b), pt(axis, c.c)) != sign)
+                    return false;
+            }
+            // (b) the boundary edges: at most one leaves each vertex, and they form one cycle
+            int B = 0, firstBoundary = -1;
+            for (int i = 0; i < size; ++i) {
+                int k = queue[i];
+                Index3i c = corners[ids[k]];
+                for (int j = 0; j < 3; ++j) {
+                    int o = nbr[3 * k + j];
+                    if (o >= 0 && memb[o] == membStamp)
+                        continue;
+                    int a = c[j], b = c[(j + 1) % 3];
+                    if (vmark[a] == vstamp)
+                        return false;           // two boundary edges leave a: a pinched vertex or a second cycle
+                    vmark[a] = vstamp;
+                    bout[a] = b;
+                    if (firstBoundary < 0) firstBoundary = a;
+                    B++;
+                }
+            }
+            if (B < 3)
+                return false;
+            if (loop.Length < B)
+                loop = new int[Math.Max(B, 2 * loop.Length)];
+            int cur = firstBoundary, m = 0;
+            do {
+                if (m >= B)
+                    return false;
+                loop[m++] = cur;
+                cur = vmark[cur] == vstamp ? bout[cur] : -1;
+                if (cur < 0)
+                    return false;
+            } while (cur != firstBoundary);
+            if (m != B)
+                return false;
+            // (c) the projected boundary is a simple polygon
+            return boundary_simple(m, axis);
+        }
+
+        // is the closed polygon loop[0 .. m) (projected along axis) free of self-contact? Exact segment tests, a grid of floating-point cells only to find
+        // the candidates (a segment is in every cell its box touches, so two segments that meet share a cell)
+        bool boundary_simple(int m, int axis)
+        {
+            var px = new double[m];
+            var py = new double[m];
+            double x0 = double.MaxValue, x1 = double.NegativeInfinity, y0 = double.MaxValue, y1 = double.NegativeInfinity;
+            for (int i = 0; i < m; ++i) {
+                Vector2d p = pt(axis, loop[i]);
+                px[i] = p.x; py[i] = p.y;
+                if (double.IsNaN(p.x) || double.IsNaN(p.y) || double.IsInfinity(p.x) || double.IsInfinity(p.y))
+                    return false;
+                if (p.x < x0) x0 = p.x;
+                if (p.x > x1) x1 = p.x;
+                if (p.y < y0) y0 = p.y;
+                if (p.y > y1) y1 = p.y;
+            }
+            int g = Math.Max(1, (int)Math.Sqrt(m));
+            double sx = (x1 - x0) / g, sy = (y1 - y0) / g;
+            if (!(sx > 0) || !(sy > 0) || double.IsInfinity(sx) || double.IsInfinity(sy))
+                return false;
+            int w = g + 1;
+            var first = new int[w * w + 1];
+            var cx0 = new int[m]; var cx1 = new int[m]; var cy0 = new int[m]; var cy1 = new int[m];
+            long total = 0;
+            for (int i = 0; i < m; ++i) {
+                int j = i + 1 == m ? 0 : i + 1;
+                cx0[i] = cell(px[i] < px[j] ? px[i] : px[j], x0, sx, g); cx1[i] = cell(px[i] < px[j] ? px[j] : px[i], x0, sx, g);
+                cy0[i] = cell(py[i] < py[j] ? py[i] : py[j], y0, sy, g); cy1[i] = cell(py[i] < py[j] ? py[j] : py[i], y0, sy, g);
+                total += (long)(cx1[i] - cx0[i] + 1) * (cy1[i] - cy0[i] + 1);
+                if (total > 64L * m + 1024)
+                    return false;               // too many cells (long slanted segments): not certified, never wrong
+                for (int cx = cx0[i]; cx <= cx1[i]; ++cx)
+                    for (int cy = cy0[i]; cy <= cy1[i]; ++cy)
+                        first[cx * w + cy + 1]++;
+            }
+            for (int c = 0; c < w * w; ++c)
+                first[c + 1] += first[c];
+            var fill = new int[w * w];
+            var items = new int[total];
+            for (int i = 0; i < m; ++i)
+                for (int cx = cx0[i]; cx <= cx1[i]; ++cx)
+                    for (int cy = cy0[i]; cy <= cy1[i]; ++cy) {
+                        int c = cx * w + cy;
+                        items[first[c] + fill[c]++] = i;
+                    }
+            for (int c = 0; c < w * w; ++c)
+                for (int a = first[c]; a < first[c + 1]; ++a)
+                    for (int b = a + 1; b < first[c + 1]; ++b) {
+                        int i = items[a], k = items[b];
+                        int j = i + 1 == m ? 0 : i + 1, l = k + 1 == m ? 0 : k + 1;
+                        if (j == k || l == i)
+                            continue;           // consecutive segments meet in their common corner (a fold back of two consecutive segments makes an end of one lie on the other, and its other segment then meets it)
+                        if (segments_meet(new Vector2d(px[i], py[i]), new Vector2d(px[j], py[j]), new Vector2d(px[k], py[k]), new Vector2d(px[l], py[l])))
+                            return false;
+                    }
+            return true;
+        }
+
+        static int cell(double v, double lo, double s, int g)
+        {
+            double c = (v - lo) / s;
+            return !(c > 0) ? 0 : c >= g ? g : (int)c;
+        }
+
+        // do the closed segments ab and cd have a point in common? (exact)
+        internal static bool segments_meet(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            int o1 = ExactPredicates.Orient2d(a, b, c), o2 = ExactPredicates.Orient2d(a, b, d);
+            int o3 = ExactPredicates.Orient2d(c, d, a), o4 = ExactPredicates.Orient2d(c, d, b);
+            if (o1 * o2 < 0 && o3 * o4 < 0)
+                return true;
+            if (o1 == 0 && on_segment(a, b, c)) return true;
+            if (o2 == 0 && on_segment(a, b, d)) return true;
+            if (o3 == 0 && on_segment(c, d, a)) return true;
+            if (o4 == 0 && on_segment(c, d, b)) return true;
+            return false;
+        }
+
+        // p is collinear with ab: is it within the closed segment?
+        static bool on_segment(Vector2d a, Vector2d b, Vector2d p)
+        {
+            return (a.x < b.x ? a.x : b.x) <= p.x && p.x <= (a.x < b.x ? b.x : a.x) && (a.y < b.y ? a.y : b.y) <= p.y && p.y <= (a.y < b.y ? b.y : a.y);
         }
     }
 }

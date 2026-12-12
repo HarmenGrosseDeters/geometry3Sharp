@@ -28,6 +28,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |
 | [PAIR_SEARCH.md](PAIR_SEARCH.md) | Candidate triangle pair search in the exact arrangement |
+| [SELF_JOIN_PATCH_CERTIFICATE.md](SELF_JOIN_PATCH_CERTIFICATE.md) | Certified patches (exact projected-embedding certificate) that let the boolean's self-join skip pairs inside one patch (#2311, lever P1b) |
 | [COPLANAR_PROPAGATION.md](COPLANAR_PROPAGATION.md) | Coplanar stacks and front winding numbers propagated in one walk per source triangle (design, #1630) |
 | [PLANAR_SIMPLIFY_REGIONS.md](PLANAR_SIMPLIFY_REGIONS.md) | Planar simplify per region instead of per point (lever S2): region CDT against cavity-at-once, quality theory, exactness, determinism, hosted measurements and pinned tests (design, no code) |
 | [COPLANAR_FAN_DIAGNOSIS.md](COPLANAR_FAN_DIAGNOSIS.md) | Coplanar fan overlays (#1630): re-measurement, per-stage counts, upper bound and options (build the stack walk first) |
