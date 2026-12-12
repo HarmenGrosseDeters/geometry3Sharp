@@ -202,7 +202,8 @@ namespace geometry3Sharp.Tests
         {
             // A thin blade floating inside a block's cavity: its rim corner is lost (thinRimCornerLost) while the cavity's primitives are
             // buried. The offset itself succeeds (the neighbouring primitives cover the rim), but with the drops the cuboid fillers would
-            // replace them; the retry must give exactly the result of the path without drops, not the filler result.
+            // replace them. The solid is the same with and without the retry here (the fixture is bit-identical either way), so the retry is
+            // pinned at counter level: after it no primitive is dropped and no filler is emitted, and the result equals the path without drops.
             DMesh3 m = BladeInCavity();
             var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeCertifiedDropEnabled = false);
             var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0);
