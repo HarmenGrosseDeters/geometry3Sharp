@@ -255,6 +255,15 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
+                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report tonnes by quality class, and overlay the field on the section view.",
+                    Schema(new JsonObject {
+                        ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },
+                        ["boreholes"] = new JsonObject { ["type"] = "integer", ["minimum"] = 3, ["maximum"] = 100, ["default"] = 16 },
+                        ["field"] = new JsonObject { ["type"] = "string", ["default"] = "QualityClass" },
+                        ["showSection"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
+                        ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
+                    })),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }
