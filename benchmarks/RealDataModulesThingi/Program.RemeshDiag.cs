@@ -116,17 +116,18 @@ static partial class Program
         row["in_tris"] = input.TriangleCount;
         // name, quality, self-intersection guard, switches
         var configs = new (string name, double q, bool si, string off)[] {
-            ("d", 0, false, ""), ("q", 0.2, false, ""), ("nf", 0, false, "normalflips"), ("qnofeat", 0.2, false, "feat"), ("si", 0, true, ""), ("sf", 0.2, true, ""),
-            ("noflip", 0, false, "flip"), ("nocollapse", 0, false, "collapse"), ("nosplit", 0, false, "split"), ("nosmooth", 0, false, "smooth"), ("noproject", 0, false, "project"), ("nofeat", 0, false, "feat"),
+            ("d", 0, false, ""), ("q", 0.2, false, ""), ("si", 0, true, ""), ("sf", 0.2, true, ""),
+            ("fl", 0, false, "flat"), ("flnf", 0, false, "flatnf"), ("flsi", 0, true, "flat"),
         };
         foreach (var c in configs) {
             DMesh3 m = new DMesh3(input);
             var r = new DiagRemesher(m, diag) { SmoothSpeedT = 0.5 };
             if (c.off != "project") r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             if (c.off != "feat") MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
-            r.TrackOps = c.name == "d" || c.name == "q";
-            r.TrackSi = c.name == "d" || c.name == "q" || c.name == "nf";
-            if (c.off == "normalflips") r.PreventNormalFlips = true;
+            r.TrackOps = c.name == "d" || c.name == "q" || c.name == "fl";
+            r.TrackSi = c.name == "d" || c.name == "q" || c.name == "fl";
+            if (c.off == "normalflips" || c.off == "flatnf") r.PreventNormalFlips = true;
+            if (c.off == "flat" || c.off == "flatnf") r.PreventFlatCollapses = true;
             r.MinTriangleQuality = c.q; r.PreventSelfIntersections = c.si;
             if (c.off == "flip") r.EnableFlips = false; if (c.off == "collapse") r.EnableCollapses = false; if (c.off == "split") r.EnableSplits = false; if (c.off == "smooth") r.EnableSmoothing = false;
             r.SetTargetEdgeLength(target);
