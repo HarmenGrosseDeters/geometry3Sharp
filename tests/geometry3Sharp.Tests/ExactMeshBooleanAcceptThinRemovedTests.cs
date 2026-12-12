@@ -43,6 +43,51 @@ namespace geometry3Sharp.Tests
         // (owner 2026-12-12: MeshMiteredOffset accepts 1e-5 of its distance in its last run; here the thickness 3.3e-4 is accepted by 1e-3 and refused by 1e-4)
         const double OkBound = 1e-3, TightBound = 1e-4;
 
+        // the predicate that decides whether MeshMiteredOffset runs its last run (#2642): a RoundingNotClean refusal by removed solids alone that the bound would accept
+        [Fact]
+        public void RefusedBySlivers_ThinCube_IsTrueForABoundAbove_AndFalseBelow()
+        {
+            ExactMeshBoolean op = Run(Thin, 0);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
+            Assert.True(MeshMiteredOffset.RefusedBySlivers(op, OkBound));
+            Assert.False(MeshMiteredOffset.RefusedBySlivers(op, TightBound));
+        }
+
+        [Fact]
+        public void RefusedBySlivers_ThickerThanTheRoundingBound_IsFalse()
+        {
+            ExactMeshBoolean op = Run(Thin, 0, null, 1e-9);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
+            Assert.False(MeshMiteredOffset.RefusedBySlivers(op, 1.0));
+        }
+
+        [Fact]
+        public void RefusedBySlivers_OtherDefects_AndOtherStatuses_AreFalse()
+        {
+            DMesh3 cube = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(3, 0, 0), 0.5e-3 * Vector3d.One) }.Generate().MakeDMesh();
+            int eid = cube.EdgeIndices().First();
+            Index2i ev = cube.GetEdgeV(eid);
+            Vector3d p = cube.GetVertex(ev.a), q = cube.GetVertex(ev.b);
+            Assert.Equal(MeshResult.Ok, cube.SplitEdge(eid, out DMesh3.EdgeSplitInfo split));
+            cube.SetVertex(split.vNew, p + 1e-12 * (q - p).Normalized);
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
+            var op = new ExactMeshBoolean(sphere, cube, Ops.Union) { StrictRounding = true, RoundingMaxDisplacement = 0.01 };
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
+            Assert.False(MeshMiteredOffset.RefusedBySlivers(op, 1.0));
+            // a success is not a refusal
+            ExactMeshBoolean ok = Run(Thin, OkBound);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, ok.Status);
+            Assert.False(MeshMiteredOffset.RefusedBySlivers(ok, 1.0));
+        }
+
+        [Fact]
+        public void AcceptedComponents_AreCounted()
+        {
+            ExactMeshBoolean op = Run(Thin, OkBound);
+            Assert.Equal(1L, op.Counts["rounding_accepted_removed"]);
+        }
+
         [Fact]
         public void Default_StillRefuses_TheThinCube()
         {

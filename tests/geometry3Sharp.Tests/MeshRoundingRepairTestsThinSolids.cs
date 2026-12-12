@@ -581,6 +581,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
         }
 
+        /// <summary> an edited ZeroVolume component keeps the measure from before the edits for the judgement of OnlyThinRemovedBlocks (#2642), not its zero after them </summary>
+        [Fact]
+        public void EditedZeroVolumeBlock_KeepsTheMeasureFromBeforeTheEdits()
+        {
+            var before = new MeshRoundingRepair.RemovedComponentInfo { Area = 2.0, Volume = -0.5, Thickness = 0.5, MeasuredBefore = false };
+            var listed = new MeshRoundingRepair.RemovedComponentInfo { Area = 0.25, Volume = 0, Thickness = 0, MeasuredBefore = false };
+            MeshRoundingRepair.keep_measured_before(listed, before);
+            Assert.True(listed.MeasuredBefore);
+            Assert.Equal(2.0, listed.MeasuredArea);
+            Assert.Equal(-0.5, listed.MeasuredVolume);
+            Assert.Equal(0.5, listed.MeasuredThickness);
+            Assert.Equal(0.0, listed.Thickness);      // (what the list shows stays the values after the edits)
+            Assert.Equal(0.25, listed.Area);
+        }
+
         /// <summary> an untouched sheet of numerically zero volume (#1067) goes as before; it is listed as ZeroVolume and the result stays clean </summary>
         [Fact]
         public void ZeroVolumeSheet_IsListed_AndTheResultStaysClean()
@@ -594,6 +609,10 @@ namespace geometry3Sharp.Tests
             Assert.False(info.Resolvable);
             Assert.Equal(0, r.RemovedResolvable);
             AssertSolid(m);
+            // what OnlyThinRemovedBlocks judges (#2642): the measure before the edits, not the zero of the after-edit values
+            Assert.True(info.MeasuredBefore);
+            Assert.True(info.MeasuredArea > 0);
+            Assert.Equal(2 * Math.Abs(info.MeasuredVolume) / info.MeasuredArea, info.MeasuredThickness);
         }
 
         /// <summary>

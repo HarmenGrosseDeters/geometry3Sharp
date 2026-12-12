@@ -7609,7 +7609,7 @@ namespace g3
                     RemovedComponentInfo measured = info;
                     info = removed_info(comp.Count, sum, volume, largest, bounds, reason);
                     info.Resolvable = resolvable;
-                    info.MeasuredArea = measured.Area; info.MeasuredVolume = measured.Volume; info.MeasuredThickness = measured.Thickness; info.MeasuredBefore = true;
+                    keep_measured_before(info, measured);
                 }
                 infos.Add(info);
             }
@@ -7737,6 +7737,15 @@ namespace g3
                 if (flagged[candidates[i][0]])
                     result.Add(candidates[i]);
             return result;
+        }
+
+        /// <summary>
+        /// an edited ZeroVolume component is listed with its values after the edits (zero), but what OnlyThinRemovedBlocks judges (#2642) is
+        /// what was measured before them: area, volume and thickness of the component as it was, and MeasuredBefore true
+        /// </summary>
+        internal static void keep_measured_before(RemovedComponentInfo listed, RemovedComponentInfo before)
+        {
+            listed.MeasuredArea = before.Area; listed.MeasuredVolume = before.Volume; listed.MeasuredThickness = before.Thickness; listed.MeasuredBefore = true;
         }
 
         static RemovedComponentInfo removed_info(int triangles, double area, double volume, double largest, AxisAlignedBox3d bounds, RemovalReasons reason)

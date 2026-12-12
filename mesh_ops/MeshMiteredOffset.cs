@@ -388,6 +388,14 @@ namespace gs
 
         // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
         bool acceptThinRun;
+        /// <summary>
+        /// the summed volume of the slivers that the rounding removed and the last run of Compute accepted (#2642), 0 when it accepted none; a
+        /// result with a value here is a Success whose rounding is clean but whose solid lost these thin components (each at most
+        /// 1e-5 of the offset distance thick). In the units of the input; meaningful when Status is Success (it is 0 when the last run did not accept anything)
+        /// </summary>
+        public double AcceptedRemovedVolume;
+        /// <summary> the number of components behind AcceptedRemovedVolume (#2642) </summary>
+        public int AcceptedRemovedComponents;
         /// <summary> the thickness of the slivers that the rounding may remove, as a fraction of d, in the last run of Compute (#2642) </summary>
         internal const double AcceptThinFraction = 1e-5;
         /// <summary> 1 when Compute ran its last run with the sliver acceptance (#2642), else 0 </summary>
@@ -398,8 +406,16 @@ namespace gs
         internal int ForceNonRoundingRefusalFromRunForTests = int.MaxValue;
         /// <summary> (tests) the forced refusals are not ones by removed solids alone, so that no last run follows </summary>
         internal bool ForceNotSliversForTests;
+        /// <summary> (tests) a mesh in the work frame that Compute adds to the polyhedra of the booleans, eg a thin solid that the rounding removes (#2642) </summary>
+        internal DMesh3 ExtraComponentForTests;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
+        /// <summary>
+        /// whether a refused boolean was refused by removed solids alone that the last run's bound would accept (#2642): a RoundingNotClean
+        /// refusal whose rounding has nothing else left (MeshRoundingRepair.OnlyThinRemovedBlocks); the last run follows only then
+        /// </summary>
+        internal static bool RefusedBySlivers(ExactMeshBoolean op, double bound)
+            => op.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean && op.Rounding != null && op.Rounding.OnlyThinRemovedBlocks(bound, out _);
         double accept_thin_bound(double dWork)
         {
             double b = acceptThinRun && SafeRounding ? AcceptThinFraction * dWork : 0;
@@ -422,6 +438,8 @@ namespace gs
         {
             refusedForDegenerate = false;
             refusedBySlivers = false;
+            AcceptedRemovedVolume = 0;
+            AcceptedRemovedComponents = 0;
             Result = null;
             Status = OffsetStatus.Failed;
             Error = "";
@@ -555,6 +573,7 @@ namespace gs
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
+            AcceptedRemovedVolume = ExactPoint3.ScaleB(AcceptedRemovedVolume, 3 * scaleExp);      // (the work frame's volume, in the units of the input)
 
             if (res == null || res.TriangleCount == 0) {
                 if (Mode == OffsetModes.Inward) {
@@ -1276,6 +1295,8 @@ namespace gs
             }
 
             PolyhedraCount = polyCount;
+            if (ExtraComponentForTests != null)
+                MeshEditor.Append(combined, ExtraComponentForTests);
             if (combined.TriangleCount == 0) {
                 fail(OffsetStatus.Failed, "no valid offset polyhedra were produced");
                 return false;
@@ -1503,13 +1524,16 @@ namespace gs
 
             if (!booleanOk) {
                 refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
-                refusedBySlivers = refusedForDegenerate && booleanOp.Rounding != null && booleanOp.Rounding.OnlyThinRemovedBlocks(double.MaxValue, out _);
+                refusedBySlivers = refusedForDegenerate && RefusedBySlivers(booleanOp, AcceptThinFraction * dWork);
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }
 
             res = booleanOp.Result;
             booleanRoundingClean = booleanOp.RoundingClean;
+            AcceptedRemovedVolume += booleanOp.AcceptedRemovedVolume;
+            if (booleanOp.Counts.TryGetValue("rounding_accepted_removed", out long acceptedCount))
+                AcceptedRemovedComponents += (int)acceptedCount;
             refWorkMesh = workMesh;
             refBoundaryEdges = boundaryEdgeSegs;
 
