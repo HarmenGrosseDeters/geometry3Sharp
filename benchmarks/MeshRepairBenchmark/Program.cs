@@ -204,6 +204,24 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
+                // BENCH_QUAD_AUTO=1: the target edge from the wall thickness: 2 times the 5th percentile of the triangle thickness (inscribed spheres), clamped to [0.015, rel] of the diagonal
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_AUTO") == "1") {
+                    try {
+                        var awt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                        if (awt.Compute()) {
+                            var ths = new System.Collections.Generic.List<(double th, double ar)>(); double tot = 0;
+                            foreach (int t in mesh.TriangleIndices()) { double th = awt.TriangleThickness[t]; if (th > 0 && !double.IsInfinity(th)) { double ar = mesh.GetTriArea(t); ths.Add((th, ar)); tot += ar; } }
+                            ths.Sort((x, y) => x.th.CompareTo(y.th));
+                            if (ths.Count > 0) {
+                                double acc = 0, p05 = ths[ths.Count - 1].th, dg = mesh.GetBounds().DiagonalLength;
+                                foreach (var e in ths) { acc += e.ar; if (acc >= 0.05 * tot) { p05 = e.th; break; } }     // the area-weighted 5th percentile
+                                r["auto_p05_rel"] = p05 / dg;
+                                rel = Math.Min(rel, Math.Max(0.01, 2.0 * p05 / dg));
+                                r["auto_edge_rel"] = rel;
+                            }
+                        }
+                    } catch (Exception ex) { r["auto_error"] = ex.GetType().Name; }
+                }
                 var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1" };
                 // BENCH_QUAD_WALL=f: the size field from the wall thickness (RemeshSizing.FromWallThickness, fraction f, at least BENCH_QUAD_WALLMIN times the target edge, default 0.25)
                 string wallEnv = Environment.GetEnvironmentVariable("BENCH_QUAD_WALL");
