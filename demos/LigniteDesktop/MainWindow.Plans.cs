@@ -15,6 +15,9 @@ namespace LigniteDesktop
     public partial class MainWindow
     {
         readonly MinePlanStore _plans = new MinePlanStore();
+        // water layout of the loaded plan (wells, pumps, aquifer; edited through the plan JSON / MCP) and the last evaluated permit line, drawn as overlay
+        PlanWater _water;
+        List<float[]> _waterContour;
 
         void RefreshPlanList()
         {
@@ -37,7 +40,8 @@ namespace LigniteDesktop
                 PathMarks = MinePlan.FromVectors(_marks),
                 DumpMarks = MinePlan.FromVectors(_dumpMarks),
                 ExcavationZone = MinePlan.FromVectors(_excZone),
-                DumpZone = MinePlan.FromVectors(_dumpZone)
+                DumpZone = MinePlan.FromVectors(_dumpZone),
+                Water = _water
             };
         }
 
@@ -60,6 +64,7 @@ namespace LigniteDesktop
             _dumpMarks.Clear(); _dumpMarks.AddRange(MinePlan.ToVectors(p.DumpMarks));
             _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
             _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
+            _water = p.Water; _waterContour = null;
             RebuildPlan();
             RefreshOverlay();
             if (_store == null || string.IsNullOrEmpty(p.Terrain.Id)) return "";
@@ -114,12 +119,17 @@ namespace LigniteDesktop
                         return new McpToolResult { Text = p.ToJson() + (warn.Length > 0 ? "\n// " + warn : "") };
                     }
 
+                    case "clear_water_overlay":
+                        _waterContour = null; RefreshOverlay();
+                        return new McpToolResult { Text = "cleared" };
+
                     case "evaluate_plan": {
                         if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                         MinePlan p = args["plan"] is JsonObject po ? MinePlan.FromJson(po.ToJsonString()) : _plans.Load(args["name"]?.GetValue<string>() ?? "");
                         if (args["steps"] != null) p.Simulation.Steps = Math.Clamp(args["steps"].GetValue<int>(), 1, 43200);
                         var copy = _store.Clone();   // on the UI thread: the live terrain is not changed by the run
                         var m = await Task.Run(() => PlanEvaluator.EvaluateInPlace(copy, p));
+                        if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) { _water = p.Water; _waterContour = m.WaterContour; RefreshOverlay(); }
                         return new McpToolResult { Text = JsonSerializer.Serialize(m, MetricsJson) };
                     }
                 }
