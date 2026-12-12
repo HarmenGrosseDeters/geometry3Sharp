@@ -32,6 +32,25 @@ static class NearStats
         return res;
     }
 
+    public static bool[] NearSet(DMesh3 m, HashSet<int> seed, int rings)
+    {
+        var inNear = new bool[m.MaxTriangleID];
+        var frontier = new List<int>();
+        foreach (int t in seed) { inNear[t] = true; frontier.Add(t); }
+        for (int r = 0; r < rings; ++r) {
+            var next = new List<int>();
+            foreach (int t in frontier) {
+                Index3i nb = m.GetTriNeighbourTris(t);
+                for (int k = 0; k < 3; ++k) {
+                    int n = nb[k];
+                    if (n >= 0 && inNear[n] == false) { inNear[n] = true; next.Add(n); }
+                }
+            }
+            frontier = next;
+        }
+        return inNear;
+    }
+
     static void dilate(DMesh3 m, HashSet<int> seed, int rings, out int near, out int farPatches)
     {
         int max = m.MaxTriangleID;

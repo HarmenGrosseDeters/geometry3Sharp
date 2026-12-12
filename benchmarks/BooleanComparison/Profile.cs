@@ -91,7 +91,7 @@ static class Profile
                 warm_boolean(opOf.Values, ab, exact, safe);
                 warmedBoolean = true;
             }
-            Dictionary<string, object> nearStats = null;
+            Dictionary<string, object> nearStats = null, proxy = null;
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
@@ -120,6 +120,8 @@ static class Profile
                     continue;
                 }
                 nearStats = NearStats.Compute(a, b);
+                proxy = new Dictionary<string, object>();
+                foreach (string pop in ops) proxy[pop] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3);
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -199,6 +201,8 @@ static class Profile
                     };
                     if (nearStats != null)
                         best["near"] = nearStats;
+                    if (proxy != null && proxy.ContainsKey(run.Key))
+                        best["proxy"] = proxy[run.Key];
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
