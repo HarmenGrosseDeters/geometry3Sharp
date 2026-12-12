@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using g3;
+using gs;
 using Xunit;
 
 // #2547: a box of side 1e6 against a unit box poking 0.25 through its face (the "coord_mismatch" points of BooleanComparison synth-strata).
@@ -66,10 +67,12 @@ public class BooleanScaleMismatchVolumeTests
         Assert.True(on.Rounding.Collapses > 0, "the unit feature is collapsed by the repair");
 
         double exactChange = (double)(SixVolumeTimes512(on.Result) - SixVolumeTimes512(off.Result)) / (6.0 * 512.0);
-        Assert.True(Math.Abs(exactChange) > 1e9, $"the repair changes the volume by about a cell area times the drift: {exactChange}");
+        // the cell area (ratio / 8)^2 = 1.5625e10 times the 0.75 protrusion: 1.17e10 observed
+        Assert.InRange(exactChange, 1e10, 2e10);
         Assert.True(Math.Abs(on.Rounding.VolumeChange - exactChange) <= 1e-6 * Math.Abs(exactChange), $"reported {on.Rounding.VolumeChange}, exact {exactChange}");
-        double diagonal = Math.Sqrt(3.0) * Ratio, area = 6.0 * Ratio * Ratio;
-        Assert.True(on.Rounding.MaxDrift <= 1e-5 * diagonal, $"drift {on.Rounding.MaxDrift}");
-        Assert.True(Math.Abs(exactChange) <= 1e-5 * diagonal * area, "volume change within displacement x area, the documented bound");
+        Assert.True(double.IsFinite(on.Rounding.VolumeChange));
+        Assert.InRange(on.Rounding.MaxDrift, 0.5, 2.0);                                        // 1.25 observed; the bound of the repair is 1e-5 of the diagonal (17.3)
+        Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, false));                   // the repaired result is clean (closed, manifold, no degenerate triangles)
+        Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(off.Result, false));   // the exact result keeps the slivers the repair removes: the price of its volume change
     }
 }
