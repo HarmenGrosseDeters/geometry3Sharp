@@ -15,6 +15,11 @@ class Plan(unittest.TestCase):
         ids = lambda cs: [c["id"] for c in cs if c["module"] == "tpms"]
         self.assertEqual(ids(self.cases(count=10)), ids(self.cases(count=25))[:len(ids(self.cases(count=10)))])
 
+    def test_default_modules_exclude_the_second_set(self):
+        self.assertEqual(t.DEFAULT_MODULES, ("geodesic", "arap", "biharmonic", "holefill", "tpms"))
+        for m in ("remesh", "contour", "slice2d"):
+            self.assertIn(m, t.MODULES); self.assertNotIn(m, t.DEFAULT_MODULES); self.assertIn(m, t.METRICS); self.assertIn(m, t.MODULE_CAP)
+
     def test_module_caps(self):
         for c in self.cases():
             self.assertLessEqual(c["tris"], t.MODULE_CAP[c["module"]])

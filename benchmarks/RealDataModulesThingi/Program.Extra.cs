@@ -1,0 +1,293 @@
+// Real-data checks, second set: the remesher, the winding-number contouring, and the 2D modules (Clipper2 booleans and offsets, the constrained Delaunay
+// triangulation with snap rounding) on slices of the Thingi10K models. Same conventions as Program.cs: one case per process, one JSON row, defect classes.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Numerics;
+using g3;
+using g3.Clipper2;
+using gs;
+
+static partial class Program
+{
+    // ---------------------------------------------------------------- remesh
+    // The clean closed model is remeshed with the CLI recipe (projection onto the input, creases kept at 30 degrees, smoothing 0.5, 10 passes) at the target
+    // edge length max(mean edge, diag / 120): once with the defaults and once with the safe preset. Oracles per configuration: the result is closed, manifold,
+    // oriented and has no self-intersections (NotCleanReason), finite, the topology (components, genus) is unchanged, the Hausdorff distance to the input is at
+    // most 1 % of the diagonal. The safe configuration runs twice (same bits). Time over the budget: refused (not a defect).
+    static void Remesh(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        double target = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target / diag;
+        var topoIn = MeshTopologySummary.Compute(mesh);
+        var sw = Stopwatch.StartNew();
+        foreach (var (name, safe) in new[] { ("default", false), ("safe", true) }) {
+            sw.Restart();
+            DMesh3 res = RemeshOnce(mesh, target, safe, out bool timedOut);
+            row[name + "_ms"] = sw.ElapsedMilliseconds;
+            if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
+            row[name + "_tris"] = res.TriangleCount;
+            bool finite = true;
+            foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
+            if (!finite) { Defect(name + "_nonfinite", 1); continue; }
+            string nc = MeshRobustRepair.NotCleanReason(res, true);
+            if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
+            var topo = MeshTopologySummary.Compute(res);
+            var ch = MeshTopologySummary.Compare(topoIn, topo);
+            if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
+            var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+            hd.Compute();
+            row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
+            if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
+            if (safe) {
+                DMesh3 res2 = RemeshOnce(mesh, target, true, out bool to2);
+                if (!to2 && !SamePositions(res, res2)) Defect("safe_not_deterministic", 1);
+            }
+        }
+    }
+
+    static DMesh3 RemeshOnce(DMesh3 input, double target, bool safe, out bool timedOut)
+    {
+        DMesh3 m = new DMesh3(input);
+        var r = new Remesher(m);
+        r.SmoothSpeedT = 0.5;
+        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+        if (safe) r.ApplySafePreset();
+        r.SetTargetEdgeLength(target);
+        var sw = Stopwatch.StartNew();
+        timedOut = false;
+        for (int k = 0; k < 10; ++k) {
+            r.BasicRemeshPass();
+            if (sw.Elapsed.TotalSeconds > budgetS) { timedOut = true; break; }
+        }
+        return m;
+    }
+
+    // ---------------------------------------------------------------- contour
+    // MeshWindingNumberSolidify (winding number field, dual contouring) of the clean model at grid resolution 64: plain, and adaptive with the topology certificate.
+    // Oracles: Compute succeeds (or reports a reason), the result is closed, manifold, oriented, without self-intersections; the volume IoU with the input
+    // (sampled) is at least the option's MinVolumeIoU; a CERTIFIED result must have the input's topology (components, genus); a second run gives the same bits.
+    // The topology changes of uncertified results are reported (rate), not a defect: a grid of 64 cells loses thin features.
+    static void Contour(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        var topoIn = MeshTopologySummary.Compute(mesh);
+        foreach (var (name, adaptive) in new[] { ("plain", false), ("adaptive", true) }) {
+            Func<MeshWindingNumberSolidify> make = () => new MeshWindingNumberSolidify(mesh) {
+                GridResolution = 64, Adaptive = adaptive, ComputeTopologyCertificate = adaptive, CancelF = Deadline(budgetS) };
+            var sw = Stopwatch.StartNew();
+            var s = make();
+            bool ok = s.Compute();
+            row[name + "_ms"] = sw.ElapsedMilliseconds;
+            if (!ok || s.Result == null) { row[name + "_reason"] = Head(s.ResultReason); if (!string.IsNullOrEmpty(s.ResultReason) && s.ResultReason != MeshWindingNumberSolidify.EmptyResult && s.ResultReason != MeshWindingNumberSolidify.NestingAmbiguous) Defect(name + "_failed", 1); else refused = Head(s.ResultReason); continue; }
+            DMesh3 res = s.Result;
+            row[name + "_tris"] = res.TriangleCount;
+            string nc = MeshRobustRepair.NotCleanReason(res, true);
+            if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
+            double iou = MeshRepairMetrics.VolumeIoU(mesh, res, out double _m, out double _e, 20000, 1);
+            row[name + "_iou"] = iou;
+            if (iou < s.MinVolumeIoU) Defect(name + "_iou_below_min", s.MinVolumeIoU - iou);
+            var ch = MeshTopologySummary.Compare(topoIn, MeshTopologySummary.Compute(res));
+            row[name + "_topology_changed"] = ch != MeshTopologySummary.Changes.None;
+            if (adaptive) {
+                row["certified"] = s.TopologyCertified; row["certificate_status"] = s.TopologyCertificateStatus.ToString();
+                if (s.TopologyCertified && ch != MeshTopologySummary.Changes.None) Defect("certified_but_topology_changed", 1);
+            }
+            var s2 = make();
+            if (s2.Compute() && s2.Result != null && !SamePositions(res, s2.Result)) Defect(name + "_not_deterministic", 1);
+        }
+    }
+
+    // ---------------------------------------------------------------- slice2d
+    // Two parallel planar sections of the model (loops of MeshIsoCurves, one axis and two heights from the seed, near the middle of the box) are the 2D data.
+    // Clipper2 (even-odd, so loop orientation does not matter), A and B the polygon sets of the two sections:
+    //   |A u B| + |A n B| = |A| + |B|, |A xor B| = |A u B| - |A n B|, |A - B| = |A| - |A n B|, offset by +d does not shrink and by -d does not grow the area,
+    //   a second run gives the same area bits, all calls Success. Area tolerance 1e-9 of the squared diagonal (the frame rounds to a grid).
+    // ConstrainedDelaunayMesh2 of the segments of both sections together (they cross and touch: a real constraint set), without and with SnapTolerance = diag * 1e-6:
+    //   Success, every triangle positive, every constraint piece is an edge, every edge that is not a constraint is locally Delaunay (floating point filter), a second run
+    //   gives the same triangles.
+    static void Slice2d(DMesh3 mesh, double diag, ulong seed)
+    {
+        var rng = new Rng(seed);
+        int axis = rng.Below(3);
+        var box = mesh.GetBounds();
+        double lo = box.Min[axis], hi = box.Max[axis];
+        double h1 = lo + (0.35 + 0.1 * rng.Uniform()) * (hi - lo), h2 = lo + (0.55 + 0.1 * rng.Uniform()) * (hi - lo);
+        var A = Section(mesh, axis, h1, out int pathsA); var B = Section(mesh, axis, h2, out int pathsB);
+        row["axis"] = axis; row["loops_a"] = A.Count; row["loops_b"] = B.Count; row["open_paths"] = pathsA + pathsB;
+        if (A.Count == 0 || B.Count == 0) { refused = "a section is empty"; skipped = true; return; }
+        row["points"] = A.Sum(p => p.VertexCount) + B.Sum(p => p.VertexCount);
+        ClipperChecks(A, B, diag);
+        Cdt(A, B, diag);
+    }
+
+    static List<Polygon2d> Section(DMesh3 mesh, int axis, double h, out int paths)
+    {
+        var iso = new MeshIsoCurves(mesh, p => p[axis] - h);
+        iso.Compute();
+        var res = new List<Polygon2d>(); paths = 0;
+        if (iso.Graph == null) return res;
+        var curves = DGraph3Util.ExtractCurves(iso.Graph);
+        paths = curves.Paths.Count;
+        int a = (axis + 1) % 3, b = (axis + 2) % 3;
+        foreach (var loop in curves.Loops) {
+            if (loop.VertexCount < 3) continue;
+            var poly = new Polygon2d();
+            foreach (var v in loop.Vertices) poly.AppendVertex(new Vector2d(v[a], v[b]));
+            res.Add(poly);
+        }
+        return res;
+    }
+
+    static void ClipperChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        double tol = 1e-9 * diag * diag;
+        var none = new List<Polygon2d>();
+        Func<ClipType, List<Polygon2d>, List<Polygon2d>, Clipper2Result> op = (t, s, c) => Clipper2Polygons.BooleanPaths(t, s, c, opt);
+        var sw = Stopwatch.StartNew();
+        var rA = op(ClipType.Union, A, none); var rB = op(ClipType.Union, B, none);
+        var rU = op(ClipType.Union, A, B); var rI = op(ClipType.Intersection, A, B);
+        var rX = op(ClipType.Xor, A, B); var rD = op(ClipType.Difference, A, B);
+        row["clipper_ms"] = sw.ElapsedMilliseconds;
+        foreach (var (n, r) in new[] { ("a", rA), ("b", rB), ("union", rU), ("intersection", rI), ("xor", rX), ("difference", rD) })
+            if (!r.Ok) { Defect("clipper_status_" + n, 1); row["clipper_" + n + "_status"] = r.Status.ToString(); return; }
+        double aA = rA.Area, aB = rB.Area, aU = rU.Area, aI = rI.Area, aX = rX.Area, aD = rD.Area;
+        row["clipper_area_a_over_diag2"] = aA / (diag * diag);
+        double e1 = Math.Abs(aU + aI - aA - aB), e2 = Math.Abs(aX - (aU - aI)), e3 = Math.Abs(aD - (aA - aI));
+        row["clipper_inclusion_exclusion_err"] = e1 / (diag * diag);
+        if (e1 > tol) Defect("clipper_inclusion_exclusion", e1 / (diag * diag));
+        if (e2 > tol) Defect("clipper_xor_identity", e2 / (diag * diag));
+        if (e3 > tol) Defect("clipper_difference_identity", e3 / (diag * diag));
+        if (aI > Math.Min(aA, aB) + tol) Defect("clipper_intersection_exceeds_input", (aI - Math.Min(aA, aB)) / (diag * diag));
+        if (aU < Math.Max(aA, aB) - tol) Defect("clipper_union_below_input", (Math.Max(aA, aB) - aU) / (diag * diag));
+        // offsets of the normalized set
+        double d = 0.002 * diag;
+        var gA = rA.Polygons;
+        var oPos = Clipper2Polygons.Offset(gA, d, new Clipper2Options { FillRule = FillRule.EvenOdd });
+        var oNeg = Clipper2Polygons.Offset(gA, -d, new Clipper2Options { FillRule = FillRule.EvenOdd });
+        if (!oPos.Ok) Defect("clipper_offset_status", 1);
+        else if (oPos.Area < aA - tol) Defect("clipper_offset_out_shrinks", (aA - oPos.Area) / (diag * diag));
+        if (!oNeg.Ok) Defect("clipper_offset_status", 1);
+        else if (oNeg.Area > aA + tol) Defect("clipper_offset_in_grows", (oNeg.Area - aA) / (diag * diag));
+        var rU2 = op(ClipType.Union, A, B);
+        if (BitConverter.DoubleToInt64Bits(rU2.Area) != BitConverter.DoubleToInt64Bits(aU)) Defect("clipper_not_deterministic", 1);
+    }
+
+    static void Cdt(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var input = new ConstrainedMesh2Input();
+        foreach (var poly in A.Concat(B)) {
+            int first = input.Points.Count, n = poly.VertexCount;
+            for (int i = 0; i < n; ++i) input.Points.Add(poly[i]);
+            for (int i = 0; i < n; ++i) input.Segments.Add(new Mesh2Segment(first + i, first + (i + 1) % n));
+        }
+        foreach (var (name, snap) in new[] { ("cdt", 0.0), ("cdt_snap", 1e-6 * diag) }) {
+            var sw = Stopwatch.StartNew();
+            var res = new ConstrainedDelaunayMesh2 { SnapTolerance = snap }.Compute(input);
+            row[name + "_ms"] = sw.ElapsedMilliseconds;
+            row[name + "_status"] = res.Status.ToString();
+            if (res.Status != Triangulation2Status.Success) {
+                row[name + "_detail"] = Head(res.FailureDetail ?? res.FailureKind.ToString());
+                Defect(name + "_status_" + res.Status + "_" + res.FailureKind, 1);
+                continue;
+            }
+            var m = res.Mesh;
+            row[name + "_tris"] = m.Triangles.Count;
+            int bad, degenerate, missing, nonDelaunay;
+            Check2d(m, out bad, out degenerate, out missing, out nonDelaunay);
+            if (bad > 0) Defect(name + "_triangle_not_positive", bad / (double)m.Triangles.Count);
+            if (degenerate > 0) Defect(name + "_triangle_degenerate", degenerate / (double)m.Triangles.Count);
+            if (missing > 0) Defect(name + "_constraint_not_an_edge", missing / (double)Math.Max(1, m.Subsegments.Count));
+            if (nonDelaunay > 0) Defect(name + "_not_delaunay", nonDelaunay / (double)m.Triangles.Count);
+            var res2 = new ConstrainedDelaunayMesh2 { SnapTolerance = snap }.Compute(input);
+            if (res2.Status != res.Status || (res2.Mesh != null && !SameTriangles(m, res2.Mesh))) Defect(name + "_not_deterministic", 1);
+        }
+    }
+
+    static bool SameTriangles(ConstrainedMesh2 a, ConstrainedMesh2 b)
+    {
+        if (a.Triangles.Count != b.Triangles.Count || a.Vertices.Count != b.Vertices.Count) return false;
+        for (int i = 0; i < a.Triangles.Count; ++i) if (a.Triangles[i] != b.Triangles[i]) return false;
+        for (int i = 0; i < a.Vertices.Count; ++i) if (a.Vertices[i] != b.Vertices[i]) return false;
+        return true;
+    }
+
+    // orientation (counter clockwise expected), degenerate, constraints present as edges, local Delaunay for the edges that are not constraints (the incircle
+    // determinant is compared with a Shewchuk style error bound, so a rounding case is not counted)
+    static void Check2d(ConstrainedMesh2 m, out int bad, out int degenerate, out int missing, out int nonDelaunay)
+    {
+        bad = degenerate = missing = nonDelaunay = 0;
+        var V = m.Vertices; var T = m.Triangles;
+        var edgeTri = new Dictionary<(int, int), int>();      // directed edge -> triangle
+        int neg = 0, pos = 0;
+        for (int t = 0; t < T.Count; ++t) {
+            var tri = T[t];
+            double o = Orient(V[tri.a], V[tri.b], V[tri.c], out double err);
+            if (Math.Abs(o) <= err) o = ExactOrient(V[tri.a], V[tri.b], V[tri.c]);
+            if (o == 0) ++degenerate; else if (o < 0) ++neg; else ++pos;
+            edgeTri[(tri.a, tri.b)] = t; edgeTri[(tri.b, tri.c)] = t; edgeTri[(tri.c, tri.a)] = t;
+        }
+        bad = Math.Min(neg, pos);     // all one orientation is a convention; a mix is the defect
+        var constrained = new HashSet<(int, int)>();
+        foreach (var s in m.Subsegments) { constrained.Add((s.A, s.B)); constrained.Add((s.B, s.A)); if (!edgeTri.ContainsKey((s.A, s.B)) && !edgeTri.ContainsKey((s.B, s.A))) ++missing; }
+        foreach (var kv in edgeTri) {
+            var (a, b) = kv.Key;
+            if (a > b || constrained.Contains((a, b))) continue;
+            if (!edgeTri.TryGetValue((b, a), out int t2)) continue;
+            var tri = T[kv.Value]; var tri2 = T[t2];
+            int c = tri.a != a && tri.a != b ? tri.a : tri.b != a && tri.b != b ? tri.b : tri.c;
+            int d = tri2.a != a && tri2.a != b ? tri2.a : tri2.b != a && tri2.b != b ? tri2.b : tri2.c;
+            // incircle of (a, b, c) for d; sign depends on the orientation of (a, b, c)
+            double ic = InCircle(V[a], V[b], V[c], V[d], out double ierr);
+            double o = Orient(V[a], V[b], V[c], out double _);
+            double signed = o > 0 ? ic : -ic;
+            if (Math.Abs(ic) <= ierr) signed = ExactInCircle(V[a], V[b], V[c], V[d]) * (ExactOrient(V[a], V[b], V[c]) > 0 ? 1 : -1);
+            if (signed > 0) ++nonDelaunay;
+        }
+    }
+
+    // exact signs: every double is an integer times 2^-1074, so the determinants are exact over BigInteger
+    static BigInteger Big(double x)
+    {
+        long bits = BitConverter.DoubleToInt64Bits(x);
+        int exp = (int)((bits >> 52) & 0x7FF); long man = bits & 0xFFFFFFFFFFFFFL;
+        if (exp == 0) exp = 1; else man |= 1L << 52;
+        BigInteger v = new BigInteger(man) << (exp - 1);      // x = v * 2^-1074
+        return bits < 0 ? -v : v;
+    }
+    static double ExactOrient(Vector2d a, Vector2d b, Vector2d c)
+    {
+        BigInteger ax = Big(a.x), ay = Big(a.y), bx = Big(b.x), by = Big(b.y), cx = Big(c.x), cy = Big(c.y);
+        return (double)(((ax - cx) * (by - cy) - (ay - cy) * (bx - cx)).Sign);
+    }
+    static double ExactInCircle(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+    {
+        BigInteger dx = Big(d.x), dy = Big(d.y);
+        BigInteger adx = Big(a.x) - dx, ady = Big(a.y) - dy, bdx = Big(b.x) - dx, bdy = Big(b.y) - dy, cdx = Big(c.x) - dx, cdy = Big(c.y) - dy;
+        BigInteger det = (adx * adx + ady * ady) * (bdx * cdy - cdx * bdy) + (bdx * bdx + bdy * bdy) * (cdx * ady - adx * cdy) + (cdx * cdx + cdy * cdy) * (adx * bdy - bdx * ady);
+        return (double)det.Sign;
+    }
+
+    const double Eps = 1.1102230246251565e-16;
+    static double Orient(Vector2d a, Vector2d b, Vector2d c, out double err)
+    {
+        double l = (a.x - c.x) * (b.y - c.y), r = (a.y - c.y) * (b.x - c.x);
+        err = (3 + 16 * Eps) * Eps * (Math.Abs(l) + Math.Abs(r));
+        return l - r;
+    }
+    static double InCircle(Vector2d a, Vector2d b, Vector2d c, Vector2d d, out double err)
+    {
+        double adx = a.x - d.x, ady = a.y - d.y, bdx = b.x - d.x, bdy = b.y - d.y, cdx = c.x - d.x, cdy = c.y - d.y;
+        double bdxcdy = bdx * cdy, cdxbdy = cdx * bdy, alift = adx * adx + ady * ady;
+        double cdxady = cdx * ady, adxcdy = adx * cdy, blift = bdx * bdx + bdy * bdy;
+        double adxbdy = adx * bdy, bdxady = bdx * ady, clift = cdx * cdx + cdy * cdy;
+        double det = alift * (bdxcdy - cdxbdy) + blift * (cdxady - adxcdy) + clift * (adxbdy - bdxady);
+        double perm = (Math.Abs(bdxcdy) + Math.Abs(cdxbdy)) * alift + (Math.Abs(cdxady) + Math.Abs(adxcdy)) * blift + (Math.Abs(adxbdy) + Math.Abs(bdxady)) * clift;
+        err = (10 + 96 * Eps) * Eps * perm;
+        return det;
+    }
+}
