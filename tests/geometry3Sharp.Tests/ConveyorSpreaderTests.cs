@@ -248,6 +248,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GeologySection_HoldsEveryLayerPerColumn_AndShowsTheSeamBelowTheTerrain()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600.0, zMax: 150.0, flatZ: 80.0);
+            var mesh = GeologySurfaces.BuildSection(store, new Vector2(100f, 500f), new Vector2(900f, 500f), 100.0);
+            int bands = DgmTileStore.LayerTable.Count;
+            Assert.Equal(0, mesh.Positions.Length % (2 * bands));
+            Assert.All(mesh.Indices, i => Assert.True(i < mesh.Positions.Length));
+            int cols = mesh.Positions.Length / (2 * bands);
+            Assert.Equal(9, cols);
+            double coalM = 0;
+            for (int k = 0; k < bands; ++k) {
+                var top = mesh.Positions[2 * k]; var bot = mesh.Positions[2 * k + 1];
+                Assert.True(top.Z >= bot.Z);
+                if (mesh.Colors[2 * k].X < 0.12f) coalM += top.Z - bot.Z;   // the lignite colour
+            }
+            Assert.InRange(coalM, 60.0, 70.0);   // published: one seam about 60-70 m thick (here 25 + 36 = 61 m of coal, 65 m with the 4 m parting)
+        }
+
+        [Fact]
         public void MinDigSeconds_MatchesPublishedCapacity()
         {
             // 240,000 loose m3 per day = 10,000 m3/h: 8,000 bank m3 (swell 1.25) take one hour

@@ -28,9 +28,11 @@ namespace LigniteDesktop
 
         public static readonly double[] ClassDensity = { 1.8, 1.9, 2.0, 1.3, 1.8 };   // t per m3 in the bank
         static readonly (double d0, double d1, int cls)[] Layers = {
-            (0, 15, 0), (15, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
+            (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
             (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 405, 3), (405, 409, 2), (409, 445, 3), (445, 1e9, 1)
         };
+
+        internal static IReadOnlyList<(double d0, double d1, int cls)> LayerTable => Layers;
 
         /// <summary>
         /// Approximated 3D geological horizon reference surface at (x, y):

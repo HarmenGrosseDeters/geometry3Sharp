@@ -280,7 +280,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB; int _ssIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB; int _ssIdx, _secIdx;
+        /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
+        public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
         public bool ShowSubsurface;
 
@@ -542,6 +544,17 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ovIdx = idx.Count;
             _ovVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _ovIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetSection(SubsurfaceMesh m)
+        {
+            _secVB?.Dispose(); _secIB?.Dispose(); _secVB = null; _secIB = null; _secIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _secIdx = m.Indices.Length;
+            _secVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _secIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
         public void SetSubsurface(SubsurfaceMesh m)
@@ -1018,6 +1031,16 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.RSSetState(_rsMesh);
             }
 
+            if (ShowSection && _secVB != null && _secIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoDepth);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_secVB, _secIB, _secIdx, Matrix4x4.Identity, vp, sunDir, 0.85f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
+
             // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
             Matrix4x4 tilt = Matrix4x4.CreateRotationY(-ExcPitch) * Matrix4x4.CreateRotationX(ExcRoll) * Matrix4x4.CreateRotationZ(ExcYaw)
                 * Matrix4x4.CreateTranslation((float)ExcX, (float)ExcY, (float)ExcZ);
@@ -1116,7 +1139,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
-            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

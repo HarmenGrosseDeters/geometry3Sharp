@@ -813,6 +813,21 @@ namespace LigniteDesktop
         void CamBagger_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("excavator");
         void CamTop_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("top");
         void Follow_Changed(object sender, RoutedEventArgs e) => Viewport.FollowExcavator = FollowCheck.IsChecked == true;
+        void Section_SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) Section_Changed(null, null); }
+
+        void Section_Changed(object sender, RoutedEventArgs e)
+        {
+            bool on = SectionCheck.IsChecked == true;
+            Viewport.ShowSection = on && _store != null;
+            if (!on || _store == null) return;
+            float f = (float)(SectionSlider.Value / 100.0);
+            float w = (float)_store.WidthMetres, h = (float)_store.HeightMetres;
+            bool alongY = SectionAlongYCheck.IsChecked == true;
+            Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
+            Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
+            Viewport.SetSection(GeologySurfaces.BuildSection(_store, a, b, Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+        }
+
         DgmTileStore _subsurfaceFor;
 
         void Subsurface_Changed(object sender, RoutedEventArgs e)
