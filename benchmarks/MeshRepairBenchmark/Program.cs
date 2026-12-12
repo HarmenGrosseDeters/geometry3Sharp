@@ -295,6 +295,17 @@ class Program
                                         r["bnd_n"] = bn; r["bnd_th1"] = bn > 0 ? (double)b1 / bn : double.NaN; r["bnd_th2"] = bn > 0 ? (double)b2 / bn : double.NaN; r["bnd_th_p50"] = bn > 0 ? bx[bn / 2] : double.NaN;
                                     }
                                 }
+                                // the same for the air: the thickness of the space outside (the mesh with reversed orientation): a tunnel or hole narrower than a quad
+                                var rev = new DMesh3(mesh); rev.ReverseOrientation(false);
+                                var awt = new MeshWallThickness(rev) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false, OrientInvertedParts = false };
+                                if (awt.Compute()) {
+                                    var air = new System.Collections.Generic.List<(double th, double ar)>(); double atot = 0, ar05 = 0, ar1 = 0;
+                                    foreach (int t in rev.TriangleIndices()) { double th = awt.TriangleThickness[t]; if (!(th > 0) || double.IsInfinity(th)) continue; double ar = rev.GetTriArea(t); air.Add((th, ar)); atot += ar; if (th / edgeLen < 0.5) ar05 += ar; if (th / edgeLen < 1) ar1 += ar; }
+                                    air.Sort((x, y) => x.th.CompareTo(y.th));
+                                    double acc = 0, p5 = air.Count > 0 ? air[air.Count - 1].th : double.NaN;
+                                    foreach (var e in air) { acc += e.ar; if (acc >= 0.05 * atot) { p5 = e.th; break; } }
+                                    r["air_p05"] = p5 / edgeLen; r["air_area_lt05"] = ar05 / atot; r["air_area_lt1"] = ar1 / atot;
+                                }
                             } catch (Exception ex) { r["th_error"] = ex.GetType().Name; }
                         }
                                             }
