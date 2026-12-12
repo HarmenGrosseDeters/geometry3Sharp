@@ -63,7 +63,7 @@ namespace gs
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
     /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
     /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes, which bound the work: the case returned Empty before, and nothing else runs more than
-    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
+    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
     public class MeshOffset
@@ -94,7 +94,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell did not find it, or the refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited): try SuggestedCellSize. Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited), or the retry grid would exceed MaxGridNodes: try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -130,7 +130,15 @@ namespace gs
         /// one of 4 million. A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
-        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell) </summary>
+        /// <summary>
+        /// When the halvings above end without a decision (NotResolved), the grid is built once more at the suggested cell (a quarter of the last one, 64 times the nodes) if
+        /// that grid fits MaxGridNodes (MaxRefinementNodes does not apply to this last step: it exists to keep the repeated halvings cheap, and this is one grid). The
+        /// answer then is Empty (proven from its nodes), a result of the finer grid, or, if even that grid cannot decide, NotResolved. false: NotResolved at once, as before. RetriedAtSuggestedCell reports the retry.
+        /// </summary>
+        public bool RetryAtSuggestedCell = true;
+        /// <summary> the last grid was the retry at the suggested cell (RetryAtSuggestedCell) </summary>
+        public bool RetriedAtSuggestedCell;
+        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
         public bool UseParallel = true;
         /// <summary>
@@ -215,18 +223,18 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold; double usedCell, suggestedCell; bool limited;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold; double usedCell, suggestedCell; bool limited, retried;
             Dictionary<string, long> phases;
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
-                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited;
+                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
-                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited;
+                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -235,7 +243,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -322,8 +330,16 @@ namespace gs
 
             // the grid is built again at half the cell while nothing is found and a part may still be left between the nodes (see below)
             int refinements = 0, nonManifold = 0;
-            bool retry, selfFree = false;
+            bool retry, selfFree = false, retriedAtSuggested = false;
             DMesh3 result = null;
+            // does the grid of cell hh stay within MaxGridNodes and the hard limits (the test at the top of the loop, for the retry)
+            Func<double, bool> GridFits = (hh) => {
+                double mg = Math.Max(d, 0) + 2 * hh;
+                Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
+                Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
+                double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
+                return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
+            };
             do {
                 retry = false;
                 // the grid: the box of the input, the offset and two cells, shifted by an odd fraction of a cell
@@ -444,6 +460,16 @@ namespace gs
                     if (refinements < MaxCellRefinements && withinLimits) {
                         ++refinements;
                         h *= 0.5;
+                        UsedCellSize = h * sInv;
+                        if (CancelF()) return fail(Status.Cancelled);
+                        retry = true;
+                        continue;
+                    }
+                    if (RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h)) {
+                        // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes alone
+                        retriedAtSuggested = true; RetriedAtSuggestedCell = true;
+                        refinements = MaxCellRefinements;   // no more halvings from here
+                        h *= 0.25;
                         UsedCellSize = h * sInv;
                         if (CancelF()) return fail(Status.Cancelled);
                         retry = true;
