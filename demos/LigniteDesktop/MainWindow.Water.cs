@@ -20,6 +20,7 @@ namespace LigniteDesktop
         WaterMetrics _lastWaterMetrics;
         DarcyResult _lastDarcyResult;
         DarcyTransientResult _lastTransientResult;
+        SlopeStabilityReport _lastSlopeReport;
         bool _solvingDarcy;
 
         PlanWater EnsureWater()
@@ -342,6 +343,90 @@ namespace LigniteDesktop
             WaterMetricsText.Text = "Water overlay cleared (wells & pumps kept).";
             if (DarcyMetricsText != null) DarcyMetricsText.Text = "";
             WaterPerWellText.Text = "";
+        }
+
+        async void EvaluateSlope_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Load terrain before evaluating 3D slope stability."); return; }
+            if (_solvingDarcy) return;
+            var sit = (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2);
+            await EvaluateSlopeAsync(sit, showSlip: true);
+        }
+
+        void SlopeOverlay_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.ShowSlipSurface = ShowSlipSurfaceCheck?.IsChecked == true && _lastSlopeReport != null;
+        }
+
+        async Task<SlopeStabilityReport> EvaluateSlopeAsync(DesignSituation situation, bool showSlip)
+        {
+            _solvingDarcy = true;
+            if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = false;
+            try {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = "Evaluating 3D columns (Bishop/Janbu/Hovland GEO-3) & FEM SSR...";
+                var w = EnsureWater();
+                var store = _store;
+                var darcy = _lastDarcyResult;
+                var report = await Task.Run(() => SlopeStability3D.EvaluateCriticalSlopeForTerrain(store, w, darcy, situation));
+                _lastSlopeReport = report;
+                Viewport.SetSlipSurface(report.SlipSurfaceMesh);
+                if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
+                Viewport.ShowSlipSurface = showSlip;
+                UpdateSlopeUi(report);
+                WaterExpander?.BringIntoView();
+                Say($"Slope 3D (NOT CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
+                return report;
+            } catch (Exception ex) {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = "Slope evaluation error: " + ex.Message;
+                Say("Slope evaluation error: " + ex.Message);
+                return null;
+            } finally {
+                _solvingDarcy = false;
+                if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = true;
+            }
+        }
+
+        void UpdateSlopeUi(SlopeStabilityReport r)
+        {
+            if (SlopeMetricsText == null) return;
+            if (r == null) {
+                SlopeMetricsText.Text = "No slope stability evaluation yet (NOT CERTIFIED).";
+                return;
+            }
+            string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
+            SlopeMetricsText.Text =
+                $"{r.Disclaimer}\n" +
+                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
+                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
+                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)";
+            SlopeMetricsText.BringIntoView();
+        }
+
+        async Task<McpToolResult> ExecuteSlopeMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
+            DesignSituation sit = sitStr.Contains("P", StringComparison.OrdinalIgnoreCase) && !sitStr.Contains("T", StringComparison.OrdinalIgnoreCase)
+                ? DesignSituation.Permanent_BS_P
+                : sitStr.Contains("A", StringComparison.OrdinalIgnoreCase) && !sitStr.Contains("T", StringComparison.OrdinalIgnoreCase)
+                    ? DesignSituation.Accidental_BS_A
+                    : DesignSituation.Transient_BS_T;
+            if (Enum.TryParse<DesignSituation>(sitStr, true, out var parsedSit)) sit = parsedSit;
+            if (SlopeSituationCombo != null) SlopeSituationCombo.SelectedIndex = (int)sit;
+            bool showSlip = args["showSlipSurface"]?.GetValue<bool>() ?? true;
+            var r = await EvaluateSlopeAsync(sit, showSlip);
+            if (r == null) return new McpToolResult { Text = "Slope evaluation failed.", IsError = true };
+            return new McpToolResult {
+                Text = JsonSerializer.Serialize(new {
+                    disclaimer = r.Disclaimer,
+                    situation = r.Situation.ToString(),
+                    pumped = new { r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs, r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization, r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa },
+                    unpumped = new { r.UnpumpedLem.BishopFs, r.UnpumpedLem.JanbuFs, r.UnpumpedLem.HovlandFs, r.UnpumpedLem.Geo3Utilization, r.UnpumpedLem.MeanPorePressureKPa },
+                    deltaFsFromPumping = r.DeltaFsFromPumping,
+                    femSsr = new { pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor, unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor, r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs }
+                }, MetricsJson)
+            };
         }
 
         void EvaluateWaterLive(bool updateStatus)

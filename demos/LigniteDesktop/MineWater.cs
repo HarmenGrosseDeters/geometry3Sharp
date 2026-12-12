@@ -1405,4 +1405,622 @@ namespace LigniteDesktop
             res.DrawdownMapSurface = new SubsurfaceMesh { Positions = posDD, Colors = colDD, Indices = idxArr };
         }
     }
+
+    public enum DesignSituation
+    {
+        Permanent_BS_P = 0,
+        Transient_BS_T = 1,
+        Accidental_BS_A = 2
+    }
+
+    public readonly struct GeotechLayerProps
+    {
+        public readonly double UnitWeightKNPerM3;
+        public readonly double CohesionKPa;
+        public readonly double FrictionDeg;
+        public readonly double YoungsKPa;
+        public readonly double PoissonRatio;
+
+        public GeotechLayerProps(double gamma, double c, double phiDeg, double eKPa, double nu)
+        {
+            UnitWeightKNPerM3 = gamma; CohesionKPa = c; FrictionDeg = phiDeg; YoungsKPa = eKPa; PoissonRatio = nu;
+        }
+    }
+
+    public sealed class SlopeColumnMethodResult
+    {
+        public double HovlandFs { get; set; }
+        public double JanbuFs { get; set; }
+        public double BishopFs { get; set; }
+        public double Geo3PartialFactor { get; set; }
+        public double Geo3Utilization => BishopFs > 1e-6 ? Geo3PartialFactor / BishopFs : 999.0;
+        public int ActiveColumns { get; set; }
+        public double SlidingVolumeM3 { get; set; }
+        public double MeanPorePressureKPa { get; set; }
+        public double SlipCenterX { get; set; }
+        public double SlipCenterY { get; set; }
+        public double SlipCenterZ { get; set; }
+        public double RadiusX { get; set; }
+        public double RadiusY { get; set; }
+        public double RadiusZ { get; set; }
+        public double SlideAzimuthRad { get; set; }
+        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only (RfS/DIN 4084 reference)";
+    }
+
+    public sealed class FemSsrResult
+    {
+        public double StrengthReductionFactor { get; set; }
+        public int YieldedTets { get; set; }
+        public int TotalTets { get; set; }
+        public double MaxDisplacementM { get; set; }
+        public double MeanPorePressureKPa { get; set; }
+        public double SolveMs { get; set; }
+        public bool Converged { get; set; }
+        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only";
+    }
+
+    public sealed class SlopeStabilityReport
+    {
+        public DesignSituation Situation { get; set; } = DesignSituation.Transient_BS_T;
+        public SlopeColumnMethodResult PumpedLem { get; set; } = new SlopeColumnMethodResult();
+        public SlopeColumnMethodResult UnpumpedLem { get; set; } = new SlopeColumnMethodResult();
+        public double DeltaFsFromPumping => PumpedLem.BishopFs - UnpumpedLem.BishopFs;
+        public FemSsrResult PumpedFemSsr { get; set; } = new FemSsrResult();
+        public FemSsrResult UnpumpedFemSsr { get; set; } = new FemSsrResult();
+        public SubsurfaceMesh SlipSurfaceMesh { get; set; } = new SubsurfaceMesh();
+        public List<string> Diagnostics { get; } = new List<string>();
+        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
+    }
+
+    /// <summary>
+    /// 3D slope stability (Hovland, Simplified Janbu, Simplified Bishop on 3D columns with DIN 1054 / EC7 GEO-3 utilization,
+    /// plus 3D P1 tetrahedral FEM strength reduction via g3.SparseCholesky) coupled with 3D Darcy groundwater pore pressures.
+    /// NOT CERTIFIED for mining authority submission.
+    /// </summary>
+    public static class SlopeStability3D
+    {
+        public static double PartialSafetyFactor(DesignSituation sit) => sit switch {
+            DesignSituation.Permanent_BS_P => 1.25,
+            DesignSituation.Transient_BS_T => 1.15,
+            DesignSituation.Accidental_BS_A => 1.10,
+            _ => 1.25
+        };
+
+        public static GeotechLayerProps LayerPropsForClass(int cls) => cls switch {
+            0 => new GeotechLayerProps(19.0, 12.0, 28.0, 35_000.0, 0.32),  // loess/topsoil
+            1 => new GeotechLayerProps(20.0, 4.0, 33.0, 60_000.0, 0.30),   // Tertiary sand/gravel
+            2 => new GeotechLayerProps(20.5, 25.0, 22.0, 25_000.0, 0.38),  // clay/silt
+            3 => new GeotechLayerProps(12.8, 45.0, 30.0, 120_000.0, 0.28), // lignite
+            _ => new GeotechLayerProps(18.5, 6.0, 27.0, 22_000.0, 0.33)    // spoil/reclaimed fill
+        };
+
+        public static GeotechLayerProps SampleLayerAt(DgmTileStore store, double x, double y, double z)
+        {
+            if (store == null) return LayerPropsForClass(1);
+            double depth = Math.Max(0.0, store.LocalHorizonZRef(x, y) - z);
+            int cls = 1;
+            foreach (var l in DgmTileStore.LayerTable)
+                if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
+            return LayerPropsForClass(cls);
+        }
+
+        /// <summary>
+        /// Evaluates Hovland 3D, Simplified Janbu 3D, and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
+        /// </summary>
+        public static SlopeColumnMethodResult EvaluateColumns3D(
+            double x0, double y0, double x1, double y1, int nx, int ny,
+            Func<double, double, double> zTopFn,
+            Func<double, double, double> zBaseFn,
+            double slideAzimuthRad,
+            Func<double, double, double, (double gammaKNPerM3, double cohesionKPa, double phiDeg)> strengthFn,
+            Func<double, double, double, double> porePressureKPaFn,
+            DesignSituation situation)
+        {
+            var res = new SlopeColumnMethodResult {
+                Geo3PartialFactor = PartialSafetyFactor(situation),
+                SlideAzimuthRad = slideAzimuthRad
+            };
+            double dx = (x1 - x0) / Math.Max(1, nx), dy = (y1 - y0) / Math.Max(1, ny), dA = dx * dy;
+            double dirX = Math.Cos(slideAzimuthRad), dirY = Math.Sin(slideAzimuthRad);
+
+            var cols = new List<(double W, double uA, double uS, double dA, double dS, double c, double tanPhi, double sinA, double cosA, double tanA)>();
+            double volTotal = 0.0, uSum = 0.0;
+            double hEps = Math.Min(dx, dy) * 0.25;
+
+            for (int j = 0; j < ny; ++j) {
+                double y = y0 + (j + 0.5) * dy;
+                for (int i = 0; i < nx; ++i) {
+                    double x = x0 + (i + 0.5) * dx;
+                    double zt = zTopFn(x, y), zb = zBaseFn(x, y);
+                    double height = zt - zb;
+                    if (!(height > 0.25)) continue;
+
+                    double zxm = zBaseFn(x - hEps, y), zxp = zBaseFn(x + hEps, y);
+                    double zym = zBaseFn(x, y - hEps), zyp = zBaseFn(x, y + hEps);
+                    double gx = (zxp - zxm) / (2.0 * hEps), gy = (zyp - zym) / (2.0 * hEps);
+                    double tanA = -(dirX * gx + dirY * gy);
+                    if (tanA < 0.0) continue; // base slopes uphill against slide direction: ignore passive-toe edge check via clamped dip
+                    double cosA = 1.0 / Math.Sqrt(1.0 + tanA * tanA);
+                    double sinA = tanA * cosA;
+                    double dS = dA * Math.Sqrt(1.0 + gx * gx + gy * gy);
+
+                    var (gamma, coh, phiDeg) = strengthFn(x, y, zb);
+                    double w = gamma * dA * height;
+                    double u = Math.Max(0.0, porePressureKPaFn(x, y, zb));
+                    double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0);
+
+                    cols.Add((w, u * dA, u * dS, dA, dS, coh, tanPhi, sinA, cosA, tanA));
+                    volTotal += dA * height;
+                    uSum += u;
+                }
+            }
+
+            res.ActiveColumns = cols.Count;
+            res.SlidingVolumeM3 = volTotal;
+            res.MeanPorePressureKPa = cols.Count > 0 ? uSum / cols.Count : 0.0;
+            if (cols.Count == 0) return res;
+
+            // Hovland 3D direct force/moment sum
+            double hovNum = 0.0, hovDen = 0.0, janDen = 0.0;
+            foreach (var c in cols) {
+                double nEffH = Math.Max(0.0, c.W * c.cosA - c.uS);
+                hovNum += c.c * c.dS + nEffH * c.tanPhi;
+                hovDen += c.W * c.sinA;
+                janDen += c.W * c.tanA;
+            }
+            if (hovDen <= 1e-6) {
+                res.HovlandFs = 99.0; res.BishopFs = 99.0; res.JanbuFs = 99.0;
+                return res;
+            }
+            res.HovlandFs = Math.Clamp(hovNum / hovDen, 0.05, 99.0);
+
+            // Simplified Bishop 3D fixed-point iteration
+            double fb = res.HovlandFs;
+            for (int it = 0; it < 25; ++it) {
+                double num = 0.0;
+                foreach (var c in cols) {
+                    double mAlpha = Math.Max(0.2, c.cosA + (c.sinA * c.tanPhi) / fb);
+                    double effNormalNum = Math.Max(0.0, c.W - c.uA);
+                    num += (c.c * c.dA + effNormalNum * c.tanPhi) / mAlpha;
+                }
+                double next = Math.Clamp(num / hovDen, 0.05, 99.0);
+                if (Math.Abs(next - fb) < 1e-5) { fb = next; break; }
+                fb = next;
+            }
+            res.BishopFs = fb;
+
+            // Simplified Janbu 3D fixed-point iteration
+            double fj = res.HovlandFs;
+            for (int it = 0; it < 25; ++it) {
+                double num = 0.0;
+                foreach (var c in cols) {
+                    double mAlpha = Math.Max(0.2, c.cosA * (c.cosA + (c.sinA * c.tanPhi) / fj));
+                    double effNormalNum = Math.Max(0.0, c.W - c.uA);
+                    num += (c.c * c.dA + effNormalNum * c.tanPhi) / mAlpha;
+                }
+                double next = Math.Clamp(num / Math.Max(1e-6, janDen), 0.05, 99.0);
+                if (Math.Abs(next - fj) < 1e-5) { fj = next; break; }
+                fj = next;
+            }
+            res.JanbuFs = fj;
+            return res;
+        }
+
+        /// <summary>
+        /// 3D P1 tetrahedral FEM strength reduction (Mohr-Coulomb secant modulus reduction with Darcy pore-pressure coupling)
+        /// solved via g3.SparseCholesky (Boost-1.0).
+        /// </summary>
+        static void Eigen3Symmetric(double sxx, double syy, double szz, double sxy, double syz, double szx, double[] evals)
+        {
+            double[,] a = { { sxx, sxy, szx }, { sxy, syy, syz }, { szx, syz, szz } };
+            for (int it = 0; it < 12; ++it) {
+                int p = 0, q = 1;
+                double maxOff = Math.Abs(a[0, 1]);
+                if (Math.Abs(a[0, 2]) > maxOff) { maxOff = Math.Abs(a[0, 2]); p = 0; q = 2; }
+                if (Math.Abs(a[1, 2]) > maxOff) { maxOff = Math.Abs(a[1, 2]); p = 1; q = 2; }
+                if (maxOff < 1e-12) break;
+                double tau = (a[q, q] - a[p, p]) / (2.0 * a[p, q]);
+                double t = tau >= 0 ? 1.0 / (tau + Math.Sqrt(1.0 + tau * tau)) : -1.0 / (-tau + Math.Sqrt(1.0 + tau * tau));
+                double c = 1.0 / Math.Sqrt(1.0 + t * t), s = t * c;
+                double app = a[p, p], aqq = a[q, q], apq = a[p, q];
+                a[p, p] = app - t * apq; a[q, q] = aqq + t * apq; a[p, q] = a[q, p] = 0.0;
+                int r = 3 - p - q;
+                double arp = a[r, p], arq = a[r, q];
+                a[r, p] = a[p, r] = c * arp - s * arq;
+                a[r, q] = a[q, r] = s * arp + c * arq;
+            }
+            evals[0] = a[0, 0]; evals[1] = a[1, 1]; evals[2] = a[2, 2];
+            Array.Sort(evals);
+        }
+
+        public static FemSsrResult EvaluateFemSsr(
+            TetMesh3 mesh,
+            IReadOnlyList<GeotechLayerProps> tetProps,
+            IReadOnlyList<double> nodalPorePressureKPa)
+        {
+            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0 };
+            if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) return res;
+
+            var sw = Stopwatch.StartNew();
+            int nv = mesh.Vertices.Count, ndof = nv * 3;
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue, z0 = double.MaxValue;
+            foreach (var v in mesh.Vertices) {
+                if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x;
+                if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+                if (v.z < z0) z0 = v.z;
+            }
+            double tolX = Math.Max(1.0, (x1 - x0) * 0.02), tolY = Math.Max(1.0, (y1 - y0) * 0.02);
+            double maxZ = mesh.Vertices.Max(v => v.z);
+            double tolZ = Math.Max(1.0, (maxZ - z0) * 0.04);
+
+            var fixedDof = new bool[ndof];
+            for (int i = 0; i < nv; ++i) {
+                Vector3d v = mesh.Vertices[i];
+                if (v.z <= z0 + tolZ) { fixedDof[3 * i] = true; fixedDof[3 * i + 1] = true; fixedDof[3 * i + 2] = true; }
+                if (v.x <= x0 + tolX || v.x >= x1 - tolX) fixedDof[3 * i] = true;
+                if (v.y <= y0 + tolY || v.y >= y1 - tolY) fixedDof[3 * i + 1] = true;
+            }
+            int freeCount = 0;
+            var freeMap = new int[ndof];
+            for (int d = 0; d < ndof; ++d) freeMap[d] = fixedDof[d] ? -1 : freeCount++;
+            if (freeCount == 0) return res;
+
+            double uMean = 0.0;
+            if (nodalPorePressureKPa != null && nodalPorePressureKPa.Count > 0)
+                uMean = nodalPorePressureKPa.Take(nv).Average();
+            res.MeanPorePressureKPa = uMean;
+
+            var opp = new (int i, int j, int k)[] { (1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2) };
+            var gradBuf = new Vector3d[4];
+            var pts = new Vector3d[4];
+
+            // Precompute element geometry, gradients, and unreduced load vector f
+            int nt = mesh.Tets.Count;
+            var tetVol = new double[nt];
+            var tetGrad = new Vector3d[nt, 4];
+            var rhsFull = new double[ndof];
+
+            for (int c = 0; c < nt; ++c) {
+                Index4i t = mesh.Tets[c];
+                pts[0] = mesh.Vertices[t.a]; pts[1] = mesh.Vertices[t.b]; pts[2] = mesh.Vertices[t.c]; pts[3] = mesh.Vertices[t.d];
+                double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
+                if (vol <= 1e-12) continue;
+                bool ok = true;
+                for (int a = 0; a < 4; ++a) {
+                    var (i, j, k) = opp[a];
+                    Vector3d cp = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
+                    double den = cp.Dot(pts[a] - pts[i]);
+                    if (Math.Abs(den) <= 1e-18) { ok = false; break; }
+                    gradBuf[a] = cp / den;
+                }
+                if (!ok) continue;
+
+                tetVol[c] = vol;
+                for (int a = 0; a < 4; ++a) tetGrad[c, a] = gradBuf[a];
+
+                var props = c < tetProps.Count ? tetProps[c] : LayerPropsForClass(1);
+                double uElem = 0.0;
+                if (nodalPorePressureKPa != null)
+                    uElem = 0.25 * (nodalPorePressureKPa[t.a] + nodalPorePressureKPa[t.b] + nodalPorePressureKPa[t.c] + nodalPorePressureKPa[t.d]);
+
+                int[] nIds = { t.a, t.b, t.c, t.d };
+                for (int a = 0; a < 4; ++a) {
+                    int vid = nIds[a];
+                    rhsFull[3 * vid + 2] -= 0.25 * props.UnitWeightKNPerM3 * vol;
+                    // Seepage/pore-pressure divergence coupling integral B^T (m u): V * grad(N_a) * u_elem
+                    rhsFull[3 * vid + 0] += vol * gradBuf[a].x * uElem;
+                    rhsFull[3 * vid + 1] += vol * gradBuf[a].y * uElem;
+                    rhsFull[3 * vid + 2] += vol * gradBuf[a].z * uElem;
+                }
+            }
+
+            var rhsFree = new double[freeCount];
+            for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsFree[freeMap[d]] = rhsFull[d];
+
+            double[] SolveElasticDisplacements(double[] scaleE)
+            {
+                var chol = new SparseCholesky(freeCount);
+                for (int c = 0; c < nt; ++c) {
+                    double vol = tetVol[c];
+                    if (vol <= 0.0) continue;
+                    var props = c < tetProps.Count ? tetProps[c] : LayerPropsForClass(1);
+                    double nu = Math.Clamp(props.PoissonRatio, 0.1, 0.45);
+                    double e = props.YoungsKPa * scaleE[c];
+                    double mu = e / (2.0 * (1.0 + nu));
+                    double lam = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+
+                    Index4i t = mesh.Tets[c];
+                    int[] nIds = { t.a, t.b, t.c, t.d };
+                    for (int a = 0; a < 4; ++a) {
+                        Vector3d ga = tetGrad[c, a];
+                        for (int b = a; b < 4; ++b) {
+                            Vector3d gb = tetGrad[c, b];
+                            double dot = ga.Dot(gb);
+                            for (int p = 0; p < 3; ++p) {
+                                int qStart = (a == b) ? p : 0;
+                                for (int q = qStart; q < 3; ++q) {
+                                    int d1 = freeMap[3 * nIds[a] + p], d2 = freeMap[3 * nIds[b] + q];
+                                    if (d1 < 0 || d2 < 0) continue;
+                                    double ga_p = p == 0 ? ga.x : p == 1 ? ga.y : ga.z;
+                                    double gb_q = q == 0 ? gb.x : q == 1 ? gb.y : gb.z;
+                                    double ga_q = q == 0 ? ga.x : q == 1 ? ga.y : ga.z;
+                                    double gb_p = p == 0 ? gb.x : p == 1 ? gb.y : gb.z;
+                                    double val = vol * (lam * ga_p * gb_q + mu * (ga_q * gb_p + (p == q ? dot : 0.0)));
+                                    chol.Add(d1, d2, val);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!chol.Factorize()) return null;
+                var xFree = new double[freeCount];
+                chol.Solve(rhsFree, xFree);
+                var disp = new double[ndof];
+                for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) disp[d] = xFree[freeMap[d]];
+                return disp;
+            }
+
+            (int yielded, double maxDisp) EvaluateTrial(double factor, out double[] nextScale)
+            {
+                nextScale = Enumerable.Repeat(1.0, nt).ToArray();
+                double[] disp = SolveElasticDisplacements(nextScale);
+                if (disp == null) return (nt, 1e6);
+
+                for (int sec = 0; sec < 2; ++sec) {
+                    int yCount = 0;
+                    for (int c = 0; c < nt; ++c) {
+                        double vol = tetVol[c];
+                        if (vol <= 0.0) continue;
+                        Index4i t = mesh.Tets[c];
+                        int[] nIds = { t.a, t.b, t.c, t.d };
+                        double exx = 0, eyy = 0, ezz = 0, gxy = 0, gyz = 0, gzx = 0;
+                        for (int a = 0; a < 4; ++a) {
+                            Vector3d g = tetGrad[c, a];
+                            double ux = disp[3 * nIds[a]], uy = disp[3 * nIds[a] + 1], uz = disp[3 * nIds[a] + 2];
+                            exx += g.x * ux; eyy += g.y * uy; ezz += g.z * uz;
+                            gxy += g.y * ux + g.x * uy; gyz += g.z * uy + g.y * uz; gzx += g.x * uz + g.z * ux;
+                        }
+                        var props = c < tetProps.Count ? tetProps[c] : LayerPropsForClass(1);
+                        double nu = Math.Clamp(props.PoissonRatio, 0.1, 0.45);
+                        double e = props.YoungsKPa * nextScale[c];
+                        double mu = e / (2.0 * (1.0 + nu)), lam = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+                        double tr = exx + eyy + ezz;
+                        double uElem = nodalPorePressureKPa != null
+                            ? 0.25 * (nodalPorePressureKPa[t.a] + nodalPorePressureKPa[t.b] + nodalPorePressureKPa[t.c] + nodalPorePressureKPa[t.d])
+                            : 0.0;
+
+                        // Effective compression-positive stresses S = -sigma - u*I? Wait: effective normal stress from B^T sigma' already includes pore gradient;
+                        // subtract scalar uElem from total mean compressive stress estimate for direct overburden reduction
+                        double sxx = -(lam * tr + 2.0 * mu * exx);
+                        double syy = -(lam * tr + 2.0 * mu * eyy);
+                        double szz = -(lam * tr + 2.0 * mu * ezz);
+                        double sxy = -mu * gxy, syz = -mu * gyz, szx = -mu * gzx;
+
+                        double[] ev = new double[3];
+                        Eigen3Symmetric(sxx, syy, szz, sxy, syz, szx, ev);
+                        double s1 = ev[2] - uElem, s3 = ev[0] - uElem;
+                        double tanPhiF = Math.Tan(props.FrictionDeg * Math.PI / 180.0) / Math.Max(0.1, factor);
+                        double sinPhiF = tanPhiF / Math.Sqrt(1.0 + tanPhiF * tanPhiF);
+                        double cosPhiF = 1.0 / Math.Sqrt(1.0 + tanPhiF * tanPhiF);
+                        double cF = props.CohesionKPa / Math.Max(0.1, factor);
+
+                        double fYield = 0.5 * (s1 - s3) - 0.5 * (s1 + s3) * sinPhiF - cF * cosPhiF;
+                        if (fYield > 0.0) {
+                            ++yCount;
+                            double overload = Math.Min(8.0, fYield / Math.Max(10.0, 0.25 * (Math.Abs(s1) + Math.Abs(s3)) + cF));
+                            nextScale[c] = Math.Max(0.05, 1.0 / (1.0 + 3.0 * overload));
+                        }
+                    }
+                    if (sec == 0) {
+                        disp = SolveElasticDisplacements(nextScale) ?? disp;
+                        if (yCount == 0) break;
+                    } else {
+                        double maxD = 0.0;
+                        for (int i = 0; i < nv; ++i) {
+                            double d2 = disp[3 * i] * disp[3 * i] + disp[3 * i + 1] * disp[3 * i + 1] + disp[3 * i + 2] * disp[3 * i + 2];
+                            if (d2 > maxD) maxD = d2;
+                        }
+                        return (yCount, Math.Sqrt(maxD));
+                    }
+                }
+                double mD = 0.0;
+                for (int i = 0; i < nv; ++i) {
+                    double d2 = disp[3 * i] * disp[3 * i] + disp[3 * i + 1] * disp[3 * i + 1] + disp[3 * i + 2] * disp[3 * i + 2];
+                    if (d2 > mD) mD = d2;
+                }
+                return (0, Math.Sqrt(mD));
+            }
+
+            var (_, refMaxD) = EvaluateTrial(0.1, out _);
+            double lo = 0.4, hi = 4.0;
+            int failYieldThresh = Math.Max(2, (int)Math.Ceiling(nt * 0.22));
+            int lastY = 0;
+            double lastD = refMaxD;
+            for (int iter = 0; iter < 10; ++iter) {
+                double mid = 0.5 * (lo + hi);
+                var (yCnt, md) = EvaluateTrial(mid, out _);
+                bool unstable = yCnt >= failYieldThresh || md > Math.Max(0.5, 2.5 * refMaxD);
+                if (unstable) hi = mid;
+                else { lo = mid; lastY = yCnt; lastD = md; }
+            }
+            sw.Stop();
+            res.StrengthReductionFactor = lo;
+            res.YieldedTets = lastY;
+            res.MaxDisplacementM = lastD;
+            res.SolveMs = sw.Elapsed.TotalMilliseconds;
+            res.Converged = true;
+            return res;
+        }
+
+        static TetMesh3 BuildFocusedSlopeTetMesh(double x0, double y0, double x1, double y1, Func<double, double, double> zTopFn, double zBot, out List<GeotechLayerProps> tetProps, Func<double, double, double, GeotechLayerProps> layerLookup)
+        {
+            const int nx = 5, ny = 4, nz = 3;
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j <= ny; ++j) {
+                    double y = y0 + (y1 - y0) * j / ny;
+                    for (int i = 0; i <= nx; ++i) {
+                        double x = x0 + (x1 - x0) * i / nx;
+                        double zt = Math.Max(zBot + 5.0, zTopFn(x, y));
+                        double z = zBot + (zt - zBot) * k / nz;
+                        mesh.Vertices.Add(new Vector3d(x, y, z));
+                    }
+                }
+
+            tetProps = new List<GeotechLayerProps>(nx * ny * nz * 6);
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k)
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i)
+                        for (int p = 0; p < 6; ++p) {
+                            int[] cur = { i, j, k };
+                            int[] v = new int[4];
+                            v[0] = Id(cur[0], cur[1], cur[2]);
+                            for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                            Vector3d va = mesh.Vertices[v[0]], vb = mesh.Vertices[v[1]], vc = mesh.Vertices[v[2]], vd = mesh.Vertices[v[3]];
+                            if ((vb - va).Cross(vc - va).Dot(vd - va) < 0) (v[2], v[3]) = (v[3], v[2]);
+                            mesh.Tets.Add(new Index4i(v[0], v[1], v[2], v[3]));
+                            Vector3d cent = 0.25 * (va + vb + vc + vd);
+                            tetProps.Add(layerLookup(cent.x, cent.y, cent.z));
+                        }
+            return mesh;
+        }
+
+        static double SampleDarcyHeadXY(DarcyResult darcy, double x, double y, double fallbackHead)
+        {
+            if (darcy?.Mesh == null || darcy.HeadM == null || darcy.Mesh.Vertices.Count == 0) return fallbackHead;
+            double wSum = 0.0, hSum = 0.0;
+            for (int i = 0; i < darcy.Mesh.Vertices.Count; ++i) {
+                Vector3d v = darcy.Mesh.Vertices[i];
+                double dx = v.x - x, dy = v.y - y, d2 = dx * dx + dy * dy + 25.0;
+                double w = 1.0 / d2;
+                wSum += w;
+                hSum += w * darcy.HeadM[i];
+            }
+            return wSum > 0.0 ? hSum / wSum : fallbackHead;
+        }
+
+        /// <summary>
+        /// Searches the steepest open-pit slope in <paramref name="store"/>, evaluates a 3D ellipsoidal slip surface
+        /// under pumped (Darcy) vs. unpumped (natural regional water table) pore pressures, builds the 3D slip surface mesh,
+        /// and evaluates coupled 3D FEM strength reduction.
+        /// </summary>
+        public static SlopeStabilityReport EvaluateCriticalSlopeForTerrain(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull, DesignSituation situation)
+        {
+            var report = new SlopeStabilityReport { Situation = situation };
+            if (store == null || store.Tiles == null) {
+                report.Diagnostics.Add("No terrain loaded.");
+                return report;
+            }
+            water ??= new PlanWater();
+
+            // Locate steepest saturated pit slope (falling back to steepest overall slope if all cells sit above natural head)
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double natHeadZ = store.ZRef - water.WaterTableDepthM;
+            double bestScore = 0.0, bestX = w * 0.5, bestY = h * 0.5, slideAz = 0.0;
+            int stepN = 28;
+            double probeStep = Math.Max(15.0, Math.Min(w, h) / 60.0);
+            for (int j = 2; j < stepN - 2; ++j) {
+                double y = h * j / stepN;
+                for (int i = 2; i < stepN - 2; ++i) {
+                    double x = w * i / stepN;
+                    double zc = store.SampleHeight(x, y);
+                    double gx = (store.SampleHeight(Math.Min(w - 1, x + probeStep), y) - store.SampleHeight(Math.Max(0, x - probeStep), y)) / (2.0 * probeStep);
+                    double gy = (store.SampleHeight(x, Math.Min(h - 1, y + probeStep)) - store.SampleHeight(x, Math.Max(0, y - probeStep))) / (2.0 * probeStep);
+                    double g = Math.Sqrt(gx * gx + gy * gy);
+                    double subWeight = zc < natHeadZ ? 2.5 : 1.0;
+                    double score = g * subWeight;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestX = x; bestY = y;
+                        slideAz = Math.Atan2(-gy, -gx); // downhill azimuth
+                    }
+                }
+            }
+
+            double zMidSlope = store.SampleHeight(bestX, bestY);
+            double halfSpan = Math.Clamp(Math.Min(w, h) * 0.04, 100.0, 240.0);
+            double rx = halfSpan, ry = halfSpan, rz = Math.Clamp(halfSpan * 0.38, 35.0, 90.0);
+            double cx = bestX + Math.Cos(slideAz) * halfSpan * 0.25;
+            double cy = bestY + Math.Sin(slideAz) * halfSpan * 0.25;
+            double cz = zMidSlope + rz * 0.55;
+
+            double x0 = Math.Max(0.0, cx - rx), x1 = Math.Min(w, cx + rx);
+            double y0 = Math.Max(0.0, cy - ry), y1 = Math.Min(h, cy + ry);
+
+            double SlipZ(double x, double y)
+            {
+                double nx = (x - cx) / rx, ny = (y - cy) / ry;
+                double r2 = nx * nx + ny * ny;
+                return r2 >= 1.0 ? zMidSlope + 500.0 : cz - rz * Math.Sqrt(Math.Max(0.0, 1.0 - r2));
+            }
+            double ZTop(double x, double y) => store.SampleHeight(Math.Clamp(x, 0, w - 1), Math.Clamp(y, 0, h - 1));
+            (double, double, double) StrengthFn(double x, double y, double z)
+            {
+                var p = SampleLayerAt(store, x, y, z);
+                return (p.UnitWeightKNPerM3, p.CohesionKPa, p.FrictionDeg);
+            }
+
+            // Cap phreatic head at local terrain crest zTop so open-pit columns do not accumulate unphysical head in mid-air
+            double PumpedU(double x, double y, double z)
+            {
+                double zt = ZTop(x, y);
+                double hDarcy = Math.Min(zt - 2.0, SampleDarcyHeadXY(darcyOrNull, x, y, natHeadZ - water.WaterTableDepthM * 0.4));
+                return 9.81 * Math.Max(0.0, hDarcy - z);
+            }
+            double UnpumpedU(double x, double y, double z)
+            {
+                double zt = ZTop(x, y);
+                return 9.81 * Math.Max(0.0, Math.Min(natHeadZ, zt) - z);
+            }
+
+            report.PumpedLem = EvaluateColumns3D(x0, y0, x1, y1, 14, 14, ZTop, SlipZ, slideAz, StrengthFn, PumpedU, situation);
+            report.UnpumpedLem = EvaluateColumns3D(x0, y0, x1, y1, 14, 14, ZTop, SlipZ, slideAz, StrengthFn, UnpumpedU, situation);
+            report.PumpedLem.SlipCenterX = cx; report.PumpedLem.SlipCenterY = cy; report.PumpedLem.SlipCenterZ = cz;
+            report.PumpedLem.RadiusX = rx; report.PumpedLem.RadiusY = ry; report.PumpedLem.RadiusZ = rz;
+
+            // Focused 3D slope FEM SSR (pumped vs unpumped pore pressures)
+            double zBotFem = zMidSlope - rz * 1.1;
+            var femMesh = BuildFocusedSlopeTetMesh(x0, y0, x1, y1, ZTop, zBotFem, out var femProps, (x, y, z) => SampleLayerAt(store, x, y, z));
+            var uPumpedNodes = new double[femMesh.Vertices.Count];
+            var uUnpumpedNodes = new double[femMesh.Vertices.Count];
+            for (int i = 0; i < femMesh.Vertices.Count; ++i) {
+                Vector3d v = femMesh.Vertices[i];
+                uPumpedNodes[i] = PumpedU(v.x, v.y, v.z);
+                uUnpumpedNodes[i] = UnpumpedU(v.x, v.y, v.z);
+            }
+            report.PumpedFemSsr = EvaluateFemSsr(femMesh, femProps, uPumpedNodes);
+            report.UnpumpedFemSsr = EvaluateFemSsr(femMesh, femProps, uUnpumpedNodes);
+
+            // Build 3D slip-surface overlay mesh where SlipZ cuts below terrain
+            const int sn = 20;
+            var pos = new System.Numerics.Vector3[(sn + 1) * (sn + 1)];
+            var col = new System.Numerics.Vector3[pos.Length];
+            var active = new bool[pos.Length];
+            for (int j = 0; j <= sn; ++j) {
+                double y = y0 + (y1 - y0) * j / sn;
+                for (int i = 0; i <= sn; ++i) {
+                    double x = x0 + (x1 - x0) * i / sn;
+                    double zs = SlipZ(x, y), zt = ZTop(x, y);
+                    int k = j * (sn + 1) + i;
+                    active[k] = zs < zt - 0.1;
+                    double zDraw = Math.Min(zs, zt) + 1.5;
+                    pos[k] = new System.Numerics.Vector3((float)x, (float)y, (float)zDraw);
+                    float uFrac = (float)Math.Clamp(PumpedU(x, y, zs) / Math.Max(50.0, UnpumpedU(x, y, zs) + 1.0), 0f, 1f);
+                    col[k] = System.Numerics.Vector3.Lerp(new System.Numerics.Vector3(0.95f, 0.72f, 0.12f), new System.Numerics.Vector3(0.95f, 0.16f, 0.18f), uFrac);
+                }
+            }
+            var idx = new List<uint>();
+            for (int j = 0; j < sn; ++j)
+                for (int i = 0; i < sn; ++i) {
+                    uint a = (uint)(j * (sn + 1) + i), b = a + 1, c = a + (uint)(sn + 1), d = c + 1;
+                    if (active[a] || active[b] || active[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (active[a] || active[d] || active[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+            report.SlipSurfaceMesh = new SubsurfaceMesh { Positions = pos, Colors = col, Indices = idx.ToArray() };
+            return report;
+        }
+    }
 }

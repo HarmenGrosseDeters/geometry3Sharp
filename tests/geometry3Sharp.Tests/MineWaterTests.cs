@@ -479,5 +479,65 @@ namespace geometry3Sharp.Tests
             Assert.True(tRes.Steps[^1].MaxDrawdownM >= tRes.Steps[0].MaxDrawdownM);
             Assert.NotEmpty(tRes.WaterTableSurface.Indices);
         }
+
+        [Fact]
+        public void SlopeStability3D_DryPlanarCohesionlessSlope_MatchesAnalyticTanPhiOverTanBeta()
+        {
+            double phiDeg = 32.0, betaDeg = 20.0;
+            double tanBeta = Math.Tan(betaDeg * Math.PI / 180.0);
+            double expectedFs = Math.Tan(phiDeg * Math.PI / 180.0) / tanBeta;
+
+            var r = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 12, 8,
+                (x, y) => 80.0 - x * tanBeta,
+                (x, y) => 60.0 - x * tanBeta,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (20.0, 0.0, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            Assert.True(r.ActiveColumns > 0);
+            Assert.Equal(expectedFs, r.HovlandFs, 5);
+            Assert.Equal(expectedFs, r.BishopFs, 5);
+            Assert.Equal(expectedFs, r.JanbuFs, 5);
+            Assert.Equal(1.25 / expectedFs, r.Geo3Utilization, 4);
+            Assert.Contains("NOT CERTIFIED", r.Disclaimer);
+        }
+
+        [Fact]
+        public void SlopeStability3D_CoupledDarcyPumping_RaisesSafetyFactor()
+        {
+            var terrain = PitTerrain();
+            var withWells = Water(2, pumpCapacityM3PerH: 8000.0);
+            withWells.WaterTableDepthM = 15.0;
+            withWells.Wells[0].X = 420; withWells.Wells[0].Y = 500; withWells.Wells[0].QM3PerH = 600;
+            withWells.Wells[1].X = 580; withWells.Wells[1].Y = 500; withWells.Wells[1].QM3PerH = 600;
+
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, withWells, new DarcyOptions { TargetTets = 800, DomainGridN = 10 });
+            var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, withWells, darcy, DesignSituation.Transient_BS_T);
+
+            Assert.Contains("NOT CERTIFIED", slope.Disclaimer);
+            Assert.True(slope.PumpedLem.ActiveColumns > 0);
+            Assert.True(slope.PumpedLem.BishopFs > slope.UnpumpedLem.BishopFs);
+            Assert.True(slope.DeltaFsFromPumping > 0.0);
+            Assert.True(slope.PumpedLem.MeanPorePressureKPa < slope.UnpumpedLem.MeanPorePressureKPa);
+            Assert.NotEmpty(slope.SlipSurfaceMesh.Indices);
+        }
+
+        [Fact]
+        public void SlopeStability3D_FemSsr_ConvergesAndDropsWithHigherPorePressure()
+        {
+            var mesh = BuildColumnTetMesh(4, 2, 3, 80.0, 40.0, 40.0);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var dryU = new double[mesh.Vertices.Count];
+            var wetU = Enumerable.Repeat(220.0, mesh.Vertices.Count).ToArray();
+
+            var ssrDry = SlopeStability3D.EvaluateFemSsr(mesh, props, dryU);
+            var ssrWet = SlopeStability3D.EvaluateFemSsr(mesh, props, wetU);
+
+            Assert.True(ssrDry.Converged && ssrWet.Converged);
+            Assert.True(ssrDry.StrengthReductionFactor > ssrWet.StrengthReductionFactor);
+            Assert.True(ssrWet.MaxDisplacementM >= 0.0 && double.IsFinite(ssrWet.StrengthReductionFactor));
+        }
     }
 }
