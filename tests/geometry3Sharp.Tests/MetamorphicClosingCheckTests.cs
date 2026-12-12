@@ -151,7 +151,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(1001112)]       // the 7-point star: loses a tip by 1.13 times the formula
-        [InlineData(1001113)]       // a rotated 6-point star: its proven band is above 0.40 d
+        [InlineData(1001113)]       // a rotated 6-point star: its proven band was above 0.40 d (0.93 cell), now 0.67 cell (#2623)
         public void SeededStar_ClosingIsCleanAndWithinItsBandLimit(int seed)
         {
             var c = fx.Seeds[seed];
@@ -163,9 +163,10 @@ namespace geometry3Sharp.Tests
             Assert.True(c.Closing.BandDeviation <= H.ClosingBandLimit(c.D, c.Closing.UsedCellSize), $"seed {seed}: band {c.Closing.BandDeviation:G4}");
             Assert.Equal("", H.CheckClosingOf(c.Mesh, c.Dilate, c.Closing, c.D, c.Slack, $"seed {seed}"));
             if (seed == 1001113) {
-                // grid band error of the coarsest allowed cell: its proven band is 0.0527 = 0.93 cell (the worst sampled error 0.62 cell),
-                // above 0.40 d = 0.0503, so the fixed bound of before fails it (the factor of the limit is pinned in its own test)
-                Assert.True(c.Closing.BandDeviation > 0.40 * c.D);
+                // grid band error of the coarsest allowed cell: the worst sampled error is 0.62 cell, a lower bound of the true maximum, so the proven band
+                // cannot be below it. It was 0.0527 = 0.93 cell, above 0.40 d = 0.0503 (the fixed bound of before failed it, #2127), while the centre
+                // of a triangle beyond the tolerance stopped the splitting; since #2623 it is split three more levels for the number: 0.0378 = 0.67 cell
+                Assert.InRange(c.Closing.BandDeviation, 0.62 * c.Closing.UsedCellSize, 0.75 * c.Closing.UsedCellSize);
             }
         }
 

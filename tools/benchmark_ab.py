@@ -53,8 +53,9 @@ def switch_runs(stdout):
     return sides["A"], sides["B"]
 
 
-def summarize(runs_a, runs_b):
-    """runs_a, runs_b: lists (one entry per pair) of parse_rows results. Returns the table rows and the verdict."""
+def summarize(runs_a, runs_b, expected=None):
+    """runs_a, runs_b: lists (one entry per pair) of parse_rows results. expected: the number of runs each side must have for a case
+    (the pairs); fewer on both sides, or no timing at all, is incomplete. Returns the table rows."""
     keys = sorted(set().union(*[set(r) for r in runs_a + runs_b])) if (runs_a or runs_b) else []
     out = []
     for k in keys:
@@ -62,7 +63,7 @@ def summarize(runs_a, runs_b):
         tb = [min(r[k]["ms"]) for r in runs_b if k in r and r[k]["ms"]]
         ha = {r[k]["hash"] for r in runs_a if k in r}
         hb = {r[k]["hash"] for r in runs_b if k in r}
-        row = {"case": k[0], "op": k[1], "n_a": len(ta), "n_b": len(tb), "hash_equal": ha == hb and len(ha) == 1, "ok": all(r[k]["ok"] for r in runs_a + runs_b if k in r), "incomplete": len(ta) != len(tb)}
+        row = {"case": k[0], "op": k[1], "n_a": len(ta), "n_b": len(tb), "hash_equal": ha == hb and len(ha) == 1, "ok": all(r[k]["ok"] for r in runs_a + runs_b if k in r), "incomplete": len(ta) != len(tb) or not ta or (expected is not None and len(ta) < expected)}
         if ta and tb:
             ma, mb = st.median(ta), st.median(tb)
             row.update(median_a=ma, median_b=mb, ratio=mb / ma if ma > 0 else float("nan"), min_a=min(ta), max_a=max(ta), min_b=min(tb), max_b=max(tb))
@@ -146,7 +147,7 @@ def cmd_run(a):
                 (runs_a if side == "A" else runs_b).append(rows)
                 print("pair %d side %s: %d rows, %.0f s" % (i + 1, side, len(rows), secs), flush=True)
         header = "A: `%s`, B: `%s`, separate processes" % (a.args_a, a.args_b)
-    rows = summarize(runs_a, runs_b)
+    rows = summarize(runs_a, runs_b, a.pairs)
     text = report(rows, a.label_a, a.label_b)
     print(text)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")

@@ -490,32 +490,18 @@ namespace G3Demos.Demos
             return r;
         }
 
-        /// <summary> binary STL of the mesh (the bytes of the library's STLWriter, a test compares them); null with an error when the mesh is not a sound solid </summary>
+        /// <summary> binary STL of the mesh (written by the library's STLWriter); null with an error when the mesh is not a sound solid </summary>
         public static byte[] ToBinaryStl(DMesh3 m, out Report report, out string error)
         {
             var sw = Stopwatch.StartNew();
             report = Check(m);
             error = "";
             if (!report.Ok) { error = "not a sound solid: " + report.Status; return null; }
-            // written here, in the layout of the library's STLWriter (80 byte header, count, per triangle normal, 3 vertices as floats, 2 byte attribute): STLWriter
-            // streams through a producer and a consumer thread and waits for them, which never finishes on the single thread of the browser (WebAssembly)
+            // the library's STLWriter writes sequentially (no producer and consumer thread), so it also runs on the single thread of the browser (WebAssembly)
             var ms = new System.IO.MemoryStream(84 + 50 * m.TriangleCount);
             using (var bw = new System.IO.BinaryWriter(ms, System.Text.Encoding.ASCII, true)) {
-                byte[] header = new byte[80];
-                byte[] text = System.Text.Encoding.ASCII.GetBytes("g3sharp_stl ");
-                Array.Copy(text, header, text.Length);
-                bw.Write(header);
-                bw.Write(m.TriangleCount);
-                foreach (int tid in m.TriangleIndices()) {
-                    Index3i t = m.GetTriangle(tid);
-                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
-                    Vector3d n = MathUtil.Normal(a, b, c);
-                    bw.Write((float)n.x); bw.Write((float)n.y); bw.Write((float)n.z);
-                    bw.Write((float)a.x); bw.Write((float)a.y); bw.Write((float)a.z);
-                    bw.Write((float)b.x); bw.Write((float)b.y); bw.Write((float)b.z);
-                    bw.Write((float)c.x); bw.Write((float)c.y); bw.Write((float)c.z);
-                    bw.Write((short)0);
-                }
+                IOWriteResult wr = new STLWriter().Write(bw, new List<WriteMesh> { new WriteMesh(m) }, WriteOptions.Defaults);
+                if (wr.code != IOCode.Ok) { error = "STL write failed: " + wr.message; return null; }
             }
             report.Ms = sw.ElapsedMilliseconds;
             return ms.ToArray();

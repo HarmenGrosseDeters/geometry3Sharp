@@ -432,7 +432,7 @@ export function setMineBounds(sx, sy, topZ, isTerrain) {
     mineCenter.set(sx / 2, sy / 2, topZ * 0.5);
     strataUniforms.uTop.value = topZ;
     strataUniforms.uTerrain.value = isTerrain ? 1.0 : 0.0;
-    if (apron) apron.visible = !isTerrain;
+    // master keeps the apron for terrain mines and sets its height in setApronZ
     const maxDim = Math.max(sx, sy);
     if (camera) { camera.far = Math.max(1200, maxDim * 12); camera.updateProjectionMatrix(); }
     if (scene && scene.fog) { scene.fog.near = Math.max(70, maxDim * 2.2); scene.fog.far = Math.max(190, maxDim * 6.0); }
@@ -446,6 +446,11 @@ export function setMineBounds(sx, sy, topZ, isTerrain) {
         cam.updateProjectionMatrix();
     }
 }
+let apronMesh = null;
+// the ground around the field starts at the height of the field's border (a terrain mine has no flat top)
+export function setApronZ(z) { if (apronMesh) apronMesh.position.z = z; }
+// the real-terrain option is offered only when the page runs on this computer
+export function isLocalHost() { const h = location.hostname; return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h === '::1'; }
 
 function buildMineScene(size) {
     scene.background = new THREE.Color(0xbfd3e6);
@@ -458,6 +463,7 @@ function buildMineScene(size) {
     apron.position.set(cx, cy, size[2]);
     apron.receiveShadow = true;
     scene.add(apron);
+    apronMesh = apron;
     const sun = scene.children.find(o => o.isDirectionalLight);
     sun.position.set(cx - 22, cy - 28, 24);
     sun.target.position.set(cx, cy, size[2] / 2);

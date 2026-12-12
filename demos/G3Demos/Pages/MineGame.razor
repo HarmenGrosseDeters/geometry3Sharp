@@ -1,3 +1,4 @@
+@using Microsoft.AspNetCore.Components.Forms
 @using G3Demos.Demos
 @using g3
 @using Microsoft.AspNetCore.Components.Forms
@@ -40,6 +41,17 @@
         <button id="mine-path-undo" disabled="@(busy || marks.Count == 0)" @onclick="UndoMark">Undo point</button>
         <button id="mine-path-clear" disabled="@(busy || marks.Count == 0)" @onclick="ClearPath">Clear</button>
         <p id="mine-path-info" class="muted">@pathInfo</p>
+        @if (isLocal) {
+            <h3>Real terrain (local only)</h3>
+            <p class="muted">Cuts the mine into a terrain model from a file on this computer: an XYZ ASCII grid (Geobasis NRW DGM 1 m, licence dl-de/zero-2-0) or an ESRI ASCII grid. The file is read into the browser's memory only, never uploaded and never stored (files up to 120 MB, several DGM1 tiles); this option is offered only when the page runs on localhost, not on the published demo. A window of 32 units (800 m, more for tall relief) is cut out and the ground is the terrain.</p>
+            <InputFile id="mine-terrain-file" OnChange="TerrainFileChosen" accept=".xyz,.txt,.asc,.grd,.csv" />
+            <label>Window east: @((int)(terrainFx * 100)) %
+                <input id="mine-terrain-fx" type="range" min="0" max="1" step="0.05" @bind="terrainFx" @bind:event="onchange" /></label>
+            <label>Window north: @((int)(terrainFy * 100)) %
+                <input id="mine-terrain-fy" type="range" min="0" max="1" step="0.05" @bind="terrainFy" @bind:event="onchange" /></label>
+            <button id="mine-terrain-build" disabled="@(!ready || busy || terrainGrid == null)" @onclick="BuildTerrainMine">Build the mine from the terrain</button>
+            <p id="mine-terrain-info" class="muted">@terrainInfo</p>
+        }
         <h3>Section</h3>
         <label class="check"><input type="checkbox" id="mine-section" @bind="sectionOn" @bind:after="SectionChanged" /> section view (exact cut through the whole mine)</label>
         @if (sectionOn) {
@@ -81,7 +93,7 @@
                 </select></label>
             <button id="mine-terrain-nrw" disabled="@(!ready || busy)" @onclick="DownloadHambachNrw">Download Hambach DGM1 (@(nrwTilesKm)x@(nrwTilesKm) km)</button>
         }
-        <p id="mine-terrain-info" class="muted">@terrainInfo</p>
+        <p id="mine-nrw-info" class="muted">@terrainInfo</p>
         <h3>Recultivation lake</h3>
         <label>Water level: @((lakeLevel * world.Metres).ToString("F0")) m above the seam base
             <input id="mine-lake-level" type="range" min="0" max="@world.TopZ" step="0.25" @bind="lakeLevel" @bind:event="onchange" @bind:after="LakeChanged" /></label>
@@ -184,6 +196,11 @@
     uint seed = 42;
     double lakeLevel;
     MineWorld.LakeResult lake;
+    // real terrain (local only): the grid stays in memory
+    bool isLocal;
+    HeightGrid terrainGrid;
+    double terrainFx = 0.5, terrainFy = 0.5;
+    string terrainInfo = "no file chosen";
     // path mode
     readonly List<Vector3d> marks = new List<Vector3d>();
     NavMesh nav;
@@ -203,6 +220,7 @@
         if (!firstRender) return;
         self = DotNetObjectReference.Create(this);
         mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
+        isLocal = await mod.InvokeAsync<bool>("isLocalHost");
         await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.TopZ }, true, "mine");
         await mod.InvokeVoidAsync("setCamera", -8.0, -12.0, 26.0, 0.9, -0.5);
         await mod.InvokeVoidAsync("setBrush", 0.4);
@@ -218,6 +236,7 @@
     {
         await mod.InvokeVoidAsync("clear");
         await mod.InvokeVoidAsync("setMineBounds", world.SizeX, world.SizeY, world.TopZ, isTerrain);
+        await mod.InvokeVoidAsync("setApronZ", world.TopZ);             // a terrain mine moves the ground around the field; every other mine has it at the field top
         for (int li = 0; li < world.Layers.Count; ++li)
             for (int i = 0; i < world.Layers[li].World.Chunks.Length; ++i) await Send(li, i);
         await SendSpoil();
@@ -308,8 +327,6 @@
     Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline), FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 2.25 }, HambachScenario.UnitMetres, "planned pit");
 
     Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), HambachScenario.UnitMetres, $"seed {seed} pit");
-
-    string terrainInfo = "Load a NRW .tif/.tiff (dgm1_tiff), unzipped .xyz (dgm1_xyz), or .asc (AAIGrid) file (min 800 x 800 m).";
 
     async Task ApplyLoadedTerrain(DgmTerrainLoader.LoadResult res)
     {
@@ -436,6 +453,48 @@
         world = StartMine(); nav = null; await ClearPath(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
         message = "New mine.";
         await SendAll();
+    }
+
+    // the terrain file is read into memory (at most 120 MB: the browser holds the bytes and the parsed grid, so a larger file may run out of WebAssembly memory), parsed by the library's height grid readers; nothing leaves the browser
+    async Task TerrainFileChosen(InputFileChangeEventArgs e)
+    {
+        terrainGrid = null;
+        terrainInfo = "reading ...";
+        StateHasChanged();
+        await Task.Delay(1);
+        try {
+            using var ms = new System.IO.MemoryStream();
+            await using (var f = e.File.OpenReadStream(120L * 1024 * 1024)) await f.CopyToAsync(ms);
+            ms.Position = 0;
+            terrainGrid = MineTerrain.Read(ms, e.File.Name, out string err);
+            terrainInfo = terrainGrid == null ? "could not read the file: " + err : $"{e.File.Name}: {terrainGrid.NX} x {terrainGrid.NY} nodes, cell {terrainGrid.CellSize:F2} m, {(terrainGrid.X1 - terrainGrid.X0):F0} x {(terrainGrid.Y1 - terrainGrid.Y0):F0} m";
+        } catch (Exception ex) { terrainInfo = "could not read the file: " + ex.Message; }
+    }
+
+    async Task BuildTerrainMine()
+    {
+        if (terrainGrid == null || busy) return;
+        busy = true;
+        terrainInfo = "cutting the terrain into the mine ...";
+        StateHasChanged();
+        await Task.Delay(1);
+        try {
+            MineTerrain t = MineTerrain.Fit(terrainGrid, terrainFx, terrainFy, HambachScenario.UnitMetres, out string err);
+            MineWorld w = t == null ? null : MineWorld.CreateFromTerrain(t, out err);
+            if (w == null) { terrainInfo = "terrain refused: " + err; message = terrainInfo; return; }
+            sectionOn = false; sec = null;
+            await mod.InvokeVoidAsync("setLabels", new object[0]);
+            await mod.InvokeVoidAsync("showConveyor", new double[0]);
+            lake = null; lakeLevel = 0; await mod.InvokeVoidAsync("setWater", null);
+            world = w; nav = null; await ClearPath(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+            CutParams c = spec.ToCutParams(world.Metres, Math.Min(37.5, spec.MaxBench), cp.HalfWidth);   // the machine's cut at this scale
+            c.Shear = cp.Shear; cp = c;
+            await SendAll();
+            await mod.InvokeVoidAsync("setApronZ", t.EdgeZ);
+            await mod.InvokeVoidAsync("setCamera", -8.0, -12.0, 26.0, 0.9, -0.5);
+            terrainInfo = t.Info;
+            message = "terrain mine: " + t.Info;
+        } finally { busy = false; }
     }
 
     async Task ReplanPath()
