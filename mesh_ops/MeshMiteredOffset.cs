@@ -347,6 +347,7 @@ namespace gs
                 if (ok && attempts < ForceRefusedRunsForTests) {
                     Result = null;
                     refusedForDegenerate = attempts < ForceNonRoundingRefusalFromRunForTests;
+                    refusedBySlivers = !ForceNotSliversForTests;
                     attempts++;
                     Status = OffsetStatus.Failed;
                     return false;
@@ -366,6 +367,9 @@ namespace gs
                 if (Status == OffsetStatus.Cancelled || !refusedForDegenerate)
                     return false;
             }
+            // (only where removed solids alone blocked the rounding: the other RoundingNotClean refusals, degenerate triangles left, cost no further run)
+            if (!refusedBySlivers)
+                return false;
             // the last run (owner 2026-12-12, #2642): a rounding whose only blemish is removed slivers of 1e-5 d thickness at most is accepted
             // (ExactMeshBoolean.AcceptThinRemovedThickness); every result of the runs before is unchanged
             acceptThinRun = true;
@@ -392,6 +396,8 @@ namespace gs
         internal int ForceRefusedRunsForTests;
         /// <summary> (tests) from this run on (0 = the first) the forced refusals are not RoundingNotClean ones, so that no further run follows </summary>
         internal int ForceNonRoundingRefusalFromRunForTests = int.MaxValue;
+        /// <summary> (tests) the forced refusals are not ones by removed solids alone, so that no last run follows </summary>
+        internal bool ForceNotSliversForTests;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
         double accept_thin_bound(double dWork)
@@ -405,6 +411,8 @@ namespace gs
         bool smallOffsetFallback;
         // set when an offset boolean refused with RoundingNotClean: the refusal that the small-offset run can change
         bool refusedForDegenerate;
+        // set with it when the rounding of that boolean was blocked by removed solids alone (ExactMeshBoolean.AcceptThinRemovedThickness could take them at some thickness)
+        bool refusedBySlivers;
         /// <summary> 1 when Compute ran the small-offset fallback (#2145), else 0. </summary>
         internal int SmallOffsetFallbackRuns;
         /// <summary> The fallback applies below this d / diagonal (#2145): from it on, rounding_degenerate_area is the default 1e-12 anyway. </summary>
@@ -413,6 +421,7 @@ namespace gs
         bool compute_once()
         {
             refusedForDegenerate = false;
+            refusedBySlivers = false;
             Result = null;
             Status = OffsetStatus.Failed;
             Error = "";
@@ -1494,6 +1503,7 @@ namespace gs
 
             if (!booleanOk) {
                 refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                refusedBySlivers = refusedForDegenerate && booleanOp.Rounding != null && booleanOp.Rounding.OnlyThinRemovedBlocks(double.MaxValue, out _);
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }

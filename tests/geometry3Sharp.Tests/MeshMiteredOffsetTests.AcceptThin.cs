@@ -104,6 +104,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ARefusalThatRemovedSolidsDidNotCause_CostsNoLastRun()
+        {
+            MeshMiteredOffset op = Op(Box(), 0.05, 1);
+            op.ForceNotSliversForTests = true;
+            Assert.False(op.Compute());
+            Assert.Equal(0, op.AcceptThinRuns);
+            Assert.All(op.AcceptThinSeenForTests, b => Assert.Equal(0.0, b));
+        }
+
+        [Fact]
         public void AnEmptyInwardResultOfTheLastRun_IsNotAccepted()
         {
             // the inset of 0.3 consumes the box (half height 0.125): the plain run says Empty; as the last run (after a forced refusal) the empty result is unverified
