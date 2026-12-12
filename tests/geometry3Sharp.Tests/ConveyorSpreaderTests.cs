@@ -188,5 +188,24 @@ namespace geometry3Sharp.Tests
             double coalAdded = coalStore.RemovedByClass[3] - coalBefore;
             Assert.True(coalAdded > 1000.0, $"Expected lignite (class 3) at 390..410 m depth, got {coalAdded}");
         }
+
+        [Fact]
+        public async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCall()
+        {
+            using var mcp = new McpBridgeServer((name, args) =>
+                System.Threading.Tasks.Task.FromResult(new McpToolResult { Text = $"called:{name}" }), port: 0);
+
+            string init = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+            Assert.Contains("LigniteDesktop-MCP", init);
+
+            string list = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
+            Assert.Contains("get_simulation_state", list);
+            Assert.Contains("sample_terrain_and_geology", list);
+            Assert.Contains("start_auto_mode", list);
+            Assert.Contains("capture_viewport_png", list);
+
+            string call = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_simulation_state\",\"arguments\":{}}}");
+            Assert.Contains("called:get_simulation_state", call);
+        }
     }
 }

@@ -73,6 +73,7 @@
                     <StackPanel>
                         <TextBlock Text="TAGEBAU HAMBACH · 1 m DGM1" FontSize="15" FontWeight="Bold" Foreground="#F8FAFC" />
                         <TextBlock Text="DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz" FontSize="10.5" Foreground="#38BDF8" />
+                        <TextBlock x:Name="McpStatusText" Text="MCP: wird gestartet..." FontSize="10" Foreground="#94A3B8" />
                     </StackPanel>
                 </Border>
 

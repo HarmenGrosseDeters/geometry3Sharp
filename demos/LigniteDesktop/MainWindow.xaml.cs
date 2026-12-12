@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -26,6 +28,7 @@ namespace LigniteDesktop
         readonly ConveyorNetwork _conveyor = new ConveyorNetwork();
         readonly SpreaderAgent _spreader = new SpreaderAgent();
         readonly AutoMineCoordinator _auto = new AutoMineCoordinator();
+        McpBridgeServer _mcp;
         double _overlayTimer;
         bool _init, _running, _cancel, _loading;
         Vector3? _lastCursor;
@@ -44,6 +47,11 @@ namespace LigniteDesktop
             _init = true;
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
+            Closed += (_, __) => _mcp?.Dispose();
+            _mcp = new McpBridgeServer(DispatchMcpToolAsync);
+            bool mcpOk = _mcp.TryStart();
+            if (McpStatusText != null)
+                McpStatusText.Text = mcpOk ? "MCP Server: http://127.0.0.1:5199/mcp" : "MCP Server: Port 5199 belegt";
         }
 
         async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -791,6 +799,128 @@ namespace LigniteDesktop
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 2);
+        }
+
+        // ------------------------------------------------------------------ MCP AI bridge
+
+        async Task<McpToolResult> DispatchMcpToolAsync(string name, JsonObject args)
+        {
+            return await Dispatcher.InvokeAsync(() => ExecuteMcpToolOnUiThread(name, args));
+        }
+
+        McpToolResult ExecuteMcpToolOnUiThread(string name, JsonObject args)
+        {
+            switch (name) {
+                case "get_simulation_state": {
+                    var state = new {
+                        terrainLoaded = _store != null,
+                        widthMetres = _store?.WidthMetres ?? 0,
+                        heightMetres = _store?.HeightMetres ?? 0,
+                        zRef = _store?.ZRef ?? 0,
+                        autoModeActive = _auto.IsActive,
+                        viewMode = Viewport.ViewMode,
+                        excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
+                        coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
+                        spoilLooseM3 = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0),
+                        throughputM3PerHour = _conveyor.CurrentThroughputM3PerHour,
+                        removedByClass = _store?.RemovedByClass,
+                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3 }),
+                        autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, s.agent.DumpedLooseM3 })
+                    };
+                    return new McpToolResult { Text = JsonSerializer.Serialize(state) };
+                }
+
+                case "sample_terrain_and_geology": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    float x0 = Math.Clamp(args["x0"]?.GetValue<float>() ?? 0f, 0f, (float)_store.WidthMetres);
+                    float y0 = Math.Clamp(args["y0"]?.GetValue<float>() ?? 0f, 0f, (float)_store.HeightMetres);
+                    float x1 = Math.Clamp(args["x1"]?.GetValue<float>() ?? (float)_store.WidthMetres, 0f, (float)_store.WidthMetres);
+                    float y1 = Math.Clamp(args["y1"]?.GetValue<float>() ?? (float)_store.HeightMetres, 0f, (float)_store.HeightMetres);
+                    float stepM = Math.Max(20f, args["stepM"]?.GetValue<float>() ?? 250f);
+                    while ((x1 - x0) / stepM > 20 || (y1 - y0) / stepM > 20) stepM *= 1.5f;
+                    var samples = new List<object>();
+                    for (float y = y0; y <= y1; y += stepM) {
+                        for (float x = x0; x <= x1; x += stepM) {
+                            float z = _store.SampleHeight(x, y);
+                            float slopeDeg = MathF.Atan(_store.Gradient(x, y, 8.0)) * 180f / MathF.PI;
+                            double hz = _store.LocalHorizonZRef(x, y);
+                            samples.Add(new { x, y, z, slopeDeg, horizonZRef = hz, depthBelowHorizon = hz - z });
+                        }
+                    }
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { stepM, count = samples.Count, samples }) };
+                }
+
+                case "set_view_mode": {
+                    int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 2);
+                    Viewport.ViewMode = mode;
+                    if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
+                    return new McpToolResult { Text = $"ViewMode set to {mode}" };
+                }
+
+                case "set_camera": {
+                    string preset = args["preset"]?.GetValue<string>();
+                    if (!string.IsNullOrEmpty(preset)) Viewport.SetPreset(preset);
+                    if (args["targetX"] != null && args["targetY"] != null) {
+                        float tx = args["targetX"].GetValue<float>(), ty = args["targetY"].GetValue<float>();
+                        float tz = args["targetZ"]?.GetValue<float>() ?? (_store?.SampleHeight(tx, ty) ?? 0f);
+                        Viewport.Target = new Vector3(tx, ty, tz);
+                    }
+                    if (args["orbitDist"] != null) Viewport.OrbitDist = Math.Max(50f, args["orbitDist"].GetValue<float>());
+                    return new McpToolResult { Text = "Camera updated" };
+                }
+
+                case "start_auto_mode": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    List<Vector2> ParsePoly(JsonNode node)
+                    {
+                        if (node is not JsonArray arr || arr.Count < 3) return null;
+                        var pts = new List<Vector2>();
+                        foreach (var item in arr) {
+                            if (item is JsonArray pair && pair.Count >= 2)
+                                pts.Add(new Vector2(pair[0].GetValue<float>(), pair[1].GetValue<float>()));
+                            else if (item is JsonObject obj && obj["x"] != null && obj["y"] != null)
+                                pts.Add(new Vector2(obj["x"].GetValue<float>(), obj["y"].GetValue<float>()));
+                        }
+                        return pts.Count >= 3 ? pts : null;
+                    }
+                    var ez = ParsePoly(args["excZone"]);
+                    var dz = ParsePoly(args["dumpZone"]);
+                    string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), ez, dz);
+                    RefreshOverlay();
+                    UpdateAutoStatus();
+                    UpdateTelemetry();
+                    Say(msg);
+                    return new McpToolResult { Text = msg };
+                }
+
+                case "stop_simulation": {
+                    _auto.Stop();
+                    Stop_Click(this, new RoutedEventArgs());
+                    RefreshOverlay();
+                    return new McpToolResult { Text = "Simulation stopped." };
+                }
+
+                case "shift_dump_conveyor": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    float offset = args["offsetM"]?.GetValue<float>() ?? -30f;
+                    _conveyor.ShiftDumpConveyor(_store, offset);
+                    _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
+                    _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+                    RefreshOverlay();
+                    return new McpToolResult { Text = $"Shifted dump conveyor by {offset:F1} m" };
+                }
+
+                case "capture_viewport_png": {
+                    byte[] png = Viewport.CapturePng();
+                    if (png == null) return new McpToolResult { Text = "Viewport not ready.", IsError = true };
+                    return new McpToolResult { Text = $"Captured {png.Length} bytes PNG", PngBytes = png };
+                }
+
+                default:
+                    return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };
+            }
         }
 
         void Excavator_Changed(object sender, SelectionChangedEventArgs e)

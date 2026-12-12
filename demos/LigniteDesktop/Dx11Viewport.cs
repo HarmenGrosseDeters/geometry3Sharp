@@ -1019,6 +1019,35 @@ float4 PSMain(PSIn i) : SV_TARGET
             _swapChain.Present(1, PresentFlags.None);
         }
 
+        public byte[] CapturePng()
+        {
+            if (_device == null || _swapChain == null || _width <= 0 || _height <= 0) return null;
+            using var back = _swapChain.GetBuffer<ID3D11Texture2D>(0);
+            var desc = back.Description;
+            desc.Usage = ResourceUsage.Staging;
+            desc.BindFlags = BindFlags.None;
+            desc.CPUAccessFlags = CpuAccessFlags.Read;
+            desc.MiscFlags = ResourceOptionFlags.None;
+            using var staging = _device.CreateTexture2D(desc);
+            _ctx.CopyResource(staging, back);
+            var mapped = _ctx.Map(staging, 0, MapMode.Read, Vortice.Direct3D11.MapFlags.None);
+            try {
+                int w = (int)desc.Width, h = (int)desc.Height, stride = w * 4;
+                byte[] pixels = new byte[stride * h];
+                for (int y = 0; y < h; ++y)
+                    Marshal.Copy(IntPtr.Add(mapped.DataPointer, y * (int)mapped.RowPitch), pixels, y * stride, stride);
+                var bmp = System.Windows.Media.Imaging.BitmapSource.Create(
+                    w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, stride);
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using var ms = new MemoryStream();
+                enc.Save(ms);
+                return ms.ToArray();
+            } finally {
+                _ctx.Unmap(staging, 0);
+            }
+        }
+
         void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Vector3 sunDir, float alpha = 0f)
         {
             var cb = new MeshCB {
