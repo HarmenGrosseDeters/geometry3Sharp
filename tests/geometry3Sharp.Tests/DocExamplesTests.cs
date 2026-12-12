@@ -1561,13 +1561,17 @@ namespace geometry3Sharp.Tests
         {
             var tet = Tutorial01MeshCreationAndQueriesExample.BuildUnitTetrahedron();
             var tetInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(tet);
+            Assert.Equal(4, tetInfo.VertexCount);
+            Assert.Equal(4, tetInfo.TriangleCount);
             Assert.True(tetInfo.IsClosed);
             Assert.True(tetInfo.CheckValidity);
             Assert.Equal("", tetInfo.NotCleanReason);
             Assert.Equal(1.0 / 6.0, tetInfo.Volume, 12);
 
-            var sphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(12);
+            var sphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(16);
             var sphereInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(sphere);
+            Assert.Equal(1352, sphereInfo.VertexCount);
+            Assert.Equal(2700, sphereInfo.TriangleCount);
             Assert.True(sphereInfo.IsClosed);
             Assert.True(sphereInfo.CheckValidity);
             Assert.Equal("", sphereInfo.NotCleanReason);
@@ -1590,8 +1594,8 @@ namespace geometry3Sharp.Tests
             }
 
             var wt = Tutorial01MeshCreationAndQueriesExample.VerifyWatertightQueries(sphere);
-            Assert.True(wt.WatertightTotalRays > 0);
-            Assert.Equal(wt.WatertightTotalRays, wt.WatertightHits);
+            Assert.Equal(386, wt.WatertightTotalRays);
+            Assert.Equal(386, wt.WatertightHits);
             Assert.True(wt.InsideInterior);
             Assert.False(wt.InsideExterior);
             Assert.Equal(1.0, wt.WindingInterior, 12);
@@ -1599,7 +1603,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5, wt.WindingFace, 12);
             Assert.Equal(0.25, wt.WindingEdge, 12);
             Assert.Equal(0.125, wt.WindingCorner, 12);
-            Assert.Equal(wt.BruteForceCount, wt.TraversalCount);
+            Assert.Equal(162, wt.BruteForceCount);
+            Assert.Equal(162, wt.TraversalCount);
 
             var batch = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 2048);
             Assert.Equal(2048, batch.QueryCount);
@@ -1609,6 +1614,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, batch.NearestMismatches);
             Assert.Equal(0, batch.InsideMismatches);
             Assert.Equal(0, batch.ExactWindingVsCrossingsMismatches);
+
+            var warmed = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 64, warmupRuns: 1, timedRuns: 3);
+            Assert.Equal(0, warmed.RayMismatches);
+            Assert.Equal(0, warmed.NearestMismatches);
+            Assert.Equal(0, warmed.InsideMismatches);
+            Assert.Equal(0, warmed.ExactWindingVsCrossingsMismatches);
         }
     }
 }

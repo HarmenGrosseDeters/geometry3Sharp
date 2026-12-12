@@ -9,8 +9,8 @@ namespace g3.Examples
 {
     /// <summary>
     /// Compiled companion for Tutorial 1 ("then and now"): mesh creation, mesh file I/O, and spatial queries.
-    /// Runs the same procedural UTM-offset inputs through classic 1.0.324 routes and current fork routes so
-    /// precision, watertightness, exact winding numbers, and batch speedups can be compared directly.
+    /// Runs the same procedural UTM-offset inputs through classic 1.0.324 call patterns on the current library
+    /// and newer fork routes so precision, watertightness, exact winding numbers, and batch speedups can be compared.
     /// </summary>
     public static class Tutorial01MeshCreationAndQueriesExample
     {
@@ -242,12 +242,24 @@ namespace g3.Examples
             };
         }
 
+        static double Median(double[] values)
+        {
+            double[] copy = (double[])values.Clone();
+            Array.Sort(copy);
+            return copy[copy.Length / 2];
+        }
+
         /// <summary>
         /// Benchmarks serial single-query loops against MeshBatchQueries on identical rays and points,
-        /// verifying bit-identical results across both routes.
+        /// optionally running un-timed warmups and taking the median elapsed time over timedRuns iterations,
+        /// and verifying bit-identical results across both routes.
         /// </summary>
-        public static BatchComparisonReport CompareSingleVsBatchQueries(DMesh3 mesh, int queryCount)
+        public static BatchComparisonReport CompareSingleVsBatchQueries(
+            DMesh3 mesh, int queryCount, int warmupRuns = 0, int timedRuns = 1)
         {
+            if (warmupRuns < 0) throw new ArgumentOutOfRangeException(nameof(warmupRuns));
+            if (timedRuns < 1) throw new ArgumentOutOfRangeException(nameof(timedRuns));
+
             var tree = new DMeshAABBTree3(mesh, autoBuild: true);
             AxisAlignedBox3d bounds = mesh.GetBounds();
             Vector3d center = bounds.Center;
@@ -273,66 +285,88 @@ namespace g3.Examples
                 points[i] = center + distScale * dirOut;
             }
 
-            // Old route: sequential single calls.
             var serialRays = new RayHit[queryCount];
             var serialNearest = new NearestPointResult[queryCount];
             var serialInside = new InsideStatus[queryCount];
-
-            var sw = Stopwatch.StartNew();
-            for (int i = 0; i < queryCount; ++i) {
-                int tid = tree.FindNearestHitTriangle(rays[i]);
-                double t = double.MaxValue;
-                if (tid != DMesh3.InvalidID) {
-                    IntrRay3Triangle3 hit = MeshQueries.TriangleIntersection(mesh, tid, rays[i]);
-                    t = hit.RayParameter;
-                }
-                serialRays[i] = new RayHit { Triangle = tid, T = t };
-            }
-            double serialRayMs = sw.Elapsed.TotalMilliseconds;
-
-            sw.Restart();
-            for (int i = 0; i < queryCount; ++i) {
-                int tid = tree.FindNearestTriangle(points[i]);
-                DistPoint3Triangle3 d = MeshQueries.TriangleDistance(mesh, tid, points[i]);
-                serialNearest[i] = new NearestPointResult {
-                    Triangle = tid,
-                    Point = d.TriangleClosest,
-                    Bary = d.TriangleBaryCoords,
-                    Distance = Math.Sqrt(d.DistanceSquared)
-                };
-            }
-            double serialNearestMs = sw.Elapsed.TotalMilliseconds;
-
-            sw.Restart();
-            for (int i = 0; i < queryCount; ++i)
-                serialInside[i] = tree.IsInside(points[i]) ? InsideStatus.Inside : InsideStatus.Outside;
-            double serialInsideMs = sw.Elapsed.TotalMilliseconds;
-
-            // New route: Morton-sorted parallel MeshBatchQueries.
             var batchRays = new RayHit[queryCount];
             var batchNearest = new NearestPointResult[queryCount];
             var batchInsideCross = new InsideStatus[queryCount];
             var batchInsideWinding = new InsideStatus[queryCount];
 
-            sw.Restart();
-            BatchStatus stR = MeshBatchQueries.IntersectBatch(tree, rays, batchRays);
-            double batchRayMs = sw.Elapsed.TotalMilliseconds;
-            if (stR != BatchStatus.Ok) throw new InvalidOperationException("IntersectBatch failed: " + stR);
+            var serialRaySamples = new double[timedRuns];
+            var batchRaySamples = new double[timedRuns];
+            var serialNearestSamples = new double[timedRuns];
+            var batchNearestSamples = new double[timedRuns];
+            var serialInsideSamples = new double[timedRuns];
+            var batchInsideCrossSamples = new double[timedRuns];
+            var batchInsideWindingSamples = new double[timedRuns];
 
-            sw.Restart();
-            BatchStatus stN = MeshBatchQueries.NearestPointBatch(tree, points, batchNearest);
-            double batchNearestMs = sw.Elapsed.TotalMilliseconds;
-            if (stN != BatchStatus.Ok) throw new InvalidOperationException("NearestPointBatch failed: " + stN);
+            var sw = new Stopwatch();
+            int totalPasses = warmupRuns + timedRuns;
+            for (int pass = 0; pass < totalPasses; ++pass) {
+                // Classic call pattern: sequential single calls.
+                sw.Restart();
+                for (int i = 0; i < queryCount; ++i) {
+                    int tid = tree.FindNearestHitTriangle(rays[i]);
+                    double t = double.MaxValue;
+                    if (tid != DMesh3.InvalidID) {
+                        IntrRay3Triangle3 hit = MeshQueries.TriangleIntersection(mesh, tid, rays[i]);
+                        t = hit.RayParameter;
+                    }
+                    serialRays[i] = new RayHit { Triangle = tid, T = t };
+                }
+                double sRayMs = sw.Elapsed.TotalMilliseconds;
 
-            sw.Restart();
-            BatchStatus stC = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideCross, InsideMethod.Crossings);
-            double batchInsideCrossMs = sw.Elapsed.TotalMilliseconds;
-            if (stC != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(Crossings) failed: " + stC);
+                sw.Restart();
+                for (int i = 0; i < queryCount; ++i) {
+                    int tid = tree.FindNearestTriangle(points[i]);
+                    DistPoint3Triangle3 d = MeshQueries.TriangleDistance(mesh, tid, points[i]);
+                    serialNearest[i] = new NearestPointResult {
+                        Triangle = tid,
+                        Point = d.TriangleClosest,
+                        Bary = d.TriangleBaryCoords,
+                        Distance = Math.Sqrt(d.DistanceSquared)
+                    };
+                }
+                double sNearMs = sw.Elapsed.TotalMilliseconds;
 
-            sw.Restart();
-            BatchStatus stW = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideWinding, InsideMethod.ExactWindingNumber);
-            double batchInsideWindingMs = sw.Elapsed.TotalMilliseconds;
-            if (stW != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(ExactWindingNumber) failed: " + stW);
+                sw.Restart();
+                for (int i = 0; i < queryCount; ++i)
+                    serialInside[i] = tree.IsInside(points[i]) ? InsideStatus.Inside : InsideStatus.Outside;
+                double sInMs = sw.Elapsed.TotalMilliseconds;
+
+                // New route: Morton-sorted parallel MeshBatchQueries.
+                sw.Restart();
+                BatchStatus stR = MeshBatchQueries.IntersectBatch(tree, rays, batchRays);
+                double bRayMs = sw.Elapsed.TotalMilliseconds;
+                if (stR != BatchStatus.Ok) throw new InvalidOperationException("IntersectBatch failed: " + stR);
+
+                sw.Restart();
+                BatchStatus stN = MeshBatchQueries.NearestPointBatch(tree, points, batchNearest);
+                double bNearMs = sw.Elapsed.TotalMilliseconds;
+                if (stN != BatchStatus.Ok) throw new InvalidOperationException("NearestPointBatch failed: " + stN);
+
+                sw.Restart();
+                BatchStatus stC = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideCross, InsideMethod.Crossings);
+                double bInCrossMs = sw.Elapsed.TotalMilliseconds;
+                if (stC != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(Crossings) failed: " + stC);
+
+                sw.Restart();
+                BatchStatus stW = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideWinding, InsideMethod.ExactWindingNumber);
+                double bInWindingMs = sw.Elapsed.TotalMilliseconds;
+                if (stW != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(ExactWindingNumber) failed: " + stW);
+
+                if (pass >= warmupRuns) {
+                    int k = pass - warmupRuns;
+                    serialRaySamples[k] = sRayMs;
+                    batchRaySamples[k] = bRayMs;
+                    serialNearestSamples[k] = sNearMs;
+                    batchNearestSamples[k] = bNearMs;
+                    serialInsideSamples[k] = sInMs;
+                    batchInsideCrossSamples[k] = bInCrossMs;
+                    batchInsideWindingSamples[k] = bInWindingMs;
+                }
+            }
 
             int rayMismatch = 0, nearestMismatch = 0, insideMismatch = 0, windingMismatch = 0;
             int rayHits = 0, insideCount = 0;
@@ -362,13 +396,13 @@ namespace g3.Examples
                 NearestMismatches = nearestMismatch,
                 InsideMismatches = insideMismatch,
                 ExactWindingVsCrossingsMismatches = windingMismatch,
-                SerialRayMs = serialRayMs,
-                BatchRayMs = batchRayMs,
-                SerialNearestMs = serialNearestMs,
-                BatchNearestMs = batchNearestMs,
-                SerialInsideMs = serialInsideMs,
-                BatchInsideCrossingsMs = batchInsideCrossMs,
-                BatchInsideExactWindingMs = batchInsideWindingMs
+                SerialRayMs = Median(serialRaySamples),
+                BatchRayMs = Median(batchRaySamples),
+                SerialNearestMs = Median(serialNearestSamples),
+                BatchNearestMs = Median(batchNearestSamples),
+                SerialInsideMs = Median(serialInsideSamples),
+                BatchInsideCrossingsMs = Median(batchInsideCrossSamples),
+                BatchInsideExactWindingMs = Median(batchInsideWindingSamples)
             };
         }
     }

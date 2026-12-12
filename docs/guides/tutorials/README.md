@@ -8,7 +8,7 @@ Every tutorial here uses original prose, links back to the original blog post, a
 
 ## Tutorials
 
-| # | Topic | Classic (then) vs. fork (now) | Compiled Example | Original Post |
+| # | Topic | Classic call pattern vs. fork route | Compiled Example | Original Post |
 |---|---|---|---|---|
 | 1 | [Mesh Creation, File I/O, and Spatial Queries](01-mesh-creation-and-queries.md) | `DMesh3` checks vs. `NotCleanReason`; direct binary `.stl` vs. double PLY/GLB/3MF/ASCII STL at UTM; `DMeshAABBTree3` + `MeshBatchQueries` | [Tutorial01MeshCreationAndQueriesExample.cs](../../examples/Tutorial01MeshCreationAndQueriesExample.cs) | [Basic Mesh Creation (2017)](http://www.gradientspace.com/tutorials/2017/7/20/basic-mesh-creation-with-g3sharp) |
 
