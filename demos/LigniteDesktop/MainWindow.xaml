@@ -119,6 +119,7 @@
                             <ComboBoxItem Content="Lagerstätte: Flöz-Tiefe &amp; Erftsprung" />
                             <ComboBoxItem Content="Höhenlinien (20 m) + Schichten" />
                         </ComboBox>
+                        <CheckBox x:Name="SubsurfaceCheck" Content="Flözflächen unter dem Gelände (Röntgenansicht)" Click="Subsurface_Changed" />
                         <TextBlock x:Name="StatusText" Text="Bereit. Zuerst das Gelände laden." FontSize="11" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>

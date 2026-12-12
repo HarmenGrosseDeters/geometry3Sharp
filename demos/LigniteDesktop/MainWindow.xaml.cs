@@ -511,6 +511,7 @@ namespace LigniteDesktop
         void Viewport_OnFrameTick(float sdt)
         {
             if (_store == null) return;
+            if (SubsurfaceCheck.IsChecked == true && !ReferenceEquals(_subsurfaceFor, _store)) Subsurface_Changed(null, null); // new terrain loaded while the x-ray view is on
             if (_auto.IsActive) {
                 float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
                 _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles);
@@ -812,6 +813,18 @@ namespace LigniteDesktop
         void CamBagger_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("excavator");
         void CamTop_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("top");
         void Follow_Changed(object sender, RoutedEventArgs e) => Viewport.FollowExcavator = FollowCheck.IsChecked == true;
+        DgmTileStore _subsurfaceFor;
+
+        void Subsurface_Changed(object sender, RoutedEventArgs e)
+        {
+            bool on = SubsurfaceCheck.IsChecked == true;
+            if (on && _store != null && !ReferenceEquals(_subsurfaceFor, _store)) {
+                Viewport.SetSubsurface(GeologySurfaces.Build(_store));
+                _subsurfaceFor = _store;
+            }
+            Viewport.ShowSubsurface = on;
+        }
+
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 2);

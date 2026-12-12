@@ -149,6 +149,7 @@
     <Compile Include="..\..\benchmarks\Shared\UvEvaluation.cs" Link="UvEvaluation\UvEvaluation.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\TerrainPlanner.cs" Link="LigniteDesktop\TerrainPlanner.cs" />

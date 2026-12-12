@@ -279,7 +279,10 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11Buffer _terrainCB, _meshCB;
         ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
         ID3D11BlendState _blendAlpha;
-        ID3D11DepthStencilState _dssNoWrite;
+        ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
+        ID3D11Buffer _ssVB, _ssIB; int _ssIdx;
+        /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
+        public bool ShowSubsurface;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -541,6 +544,17 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ovIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
+        public void SetSubsurface(SubsurfaceMesh m)
+        {
+            _ssVB?.Dispose(); _ssIB?.Dispose(); _ssVB = null; _ssIB = null; _ssIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _ssIdx = m.Indices.Length;
+            _ssVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _ssIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
         public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors, IReadOnlyList<OverlayBox> boxes = null)
         {
             _volVB?.Dispose(); _volIB?.Dispose(); _volVB = null; _volIB = null; _volIdx = 0;
@@ -652,6 +666,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
+            _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
 
             BuildClipmapMeshes();
             RebuildExcavatorMeshes();
@@ -993,6 +1008,16 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ctx.VSSetConstantBuffer(0, _meshCB);
             _ctx.PSSetConstantBuffer(0, _meshCB);
 
+            if (ShowSubsurface && _ssVB != null && _ssIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoDepth);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_ssVB, _ssIB, _ssIdx, Matrix4x4.Identity, vp, sunDir, 0.22f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
+
             // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
             Matrix4x4 tilt = Matrix4x4.CreateRotationY(-ExcPitch) * Matrix4x4.CreateRotationX(ExcRoll) * Matrix4x4.CreateRotationZ(ExcYaw)
                 * Matrix4x4.CreateTranslation((float)ExcX, (float)ExcY, (float)ExcZ);
@@ -1091,7 +1116,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
-            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

@@ -217,6 +217,37 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GeologySurfaces_FollowTheHorizonAndStayOrdered()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var mesh = GeologySurfaces.Build(store, stepM: 100.0);
+            int perSurface = mesh.Positions.Length / GeologySurfaces.Defs.Length;
+            Assert.Equal(GeologySurfaces.Defs.Length * perSurface, mesh.Positions.Length);
+            Assert.Equal(0, mesh.Indices.Length % 3);
+            Assert.All(mesh.Indices, i => Assert.True(i < mesh.Positions.Length));
+            for (int s = 0; s < GeologySurfaces.Defs.Length; ++s)
+                for (int k = 0; k < perSurface; k += 7) {
+                    var p = mesh.Positions[s * perSurface + k];
+                    Assert.Equal(store.LocalHorizonZRef(p.X, p.Y) - GeologySurfaces.Defs[s].DepthM, p.Z, 2);
+                    if (s > 0) Assert.True(p.Z < mesh.Positions[(s - 1) * perSurface + k].Z, "deeper surfaces lie lower");
+                }
+        }
+
+        [Fact]
+        public void GeologySurfaces_ShowTheFaultThrowAsAStep()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var mesh = GeologySurfaces.Build(store, new[] { GeologySurfaces.Defs[1] }, 50.0);
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            foreach (var p in mesh.Positions) {
+                double rel = p.Z - (store.LocalHorizonZRef(p.X, p.Y) - GeologySurfaces.Defs[1].DepthM);
+                Assert.True(Math.Abs(rel) < 1e-2);
+                zMin = Math.Min(zMin, store.LocalHorizonZRef(p.X, p.Y)); zMax = Math.Max(zMax, store.LocalHorizonZRef(p.X, p.Y));
+            }
+            Assert.True(zMax - zMin > 20.0, "the surface must carry the 25 m throw (plus the dip)");
+        }
+
+        [Fact]
         public void MinDigSeconds_MatchesPublishedCapacity()
         {
             // 240,000 loose m3 per day = 10,000 m3/h: 8,000 bank m3 (swell 1.25) take one hour
