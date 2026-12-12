@@ -193,3 +193,11 @@ What: a literature thread (papers only) on keeping a deforming or remeshed surfa
 Why: the shared lesson is to check locally, reuse neighbour lists across steps, and run the expensive exact check only when a safety margin is used up. With exact predicates the guarantee stays exact, not approximate. It ties to the remesher self-intersection guard (#2664) and to ARAP (#2655).
 
 Method: survey note in `docs/research/`, then a spike on one case (a margin-based neighbour list in front of the exact intersection test) with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 17:57.
+
+### 12.5 New research track 5: robust cone placement and integer seams
+
+What: a literature thread (papers only) on placing cone singularities and choosing integer seams for seamless, bijective parameterization. Baseline and prior art: QuadCover, mixed-integer quadrangulation (MIQ, Bommes et al. 2009), integer-grid maps, and the robust rounding work of Campen and Bommes. Cross-discipline ideas to read: topological defects of crystals on curved surfaces (scars) as self-placing, repelling cones; defect relaxation in liquid crystals (frame fields are nematics); interrupted projections in cartography; darts in tailoring; kirigami cut patterns; gridshell form-finding.
+
+Why: it links the quad success target of 99 % (#2535) and the UV atlas overlaps (36 of 250 models). Both fail where cones sit badly or rounding breaks bijectivity.
+
+First hypothesis: place the cones by a physics-like relaxation in the curvature field first, and round to integers afterwards. Method: survey note in `docs/research/`, then a spike on the failing quad and UV cases with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 18:01.
