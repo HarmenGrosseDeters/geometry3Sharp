@@ -50,12 +50,21 @@ static class Program
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
                 SafeRounding = true, SimplifyFlatRegions = true
             };
+            // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
+            // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
+            (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
+            MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
-                row["error"] = Head(op.Error);
+                row["error"] = Head(op.Error ?? "", 600);
+                if (lastVerify != null && (op.Error ?? "").Contains("below offset distance bound")) {
+                    // 0.9 copies the verifier's bound (verify_result_distances_core minFactor)
+                    var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
+                    if (below.Count > 0) row["below"] = below;
+                }
                 Emit(row, "refused");
                 return 0;
             }
@@ -159,12 +168,12 @@ static class Program
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)
-    static string Head(string s)
+    static string Head(string s, int max = 160)
     {
         if (string.IsNullOrEmpty(s)) return "";
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
-        return s.Length > 160 ? s.Substring(0, 160) : s;
+        return s.Length > max ? s.Substring(0, max) : s;
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)

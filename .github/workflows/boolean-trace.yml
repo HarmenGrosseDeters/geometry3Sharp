@@ -113,6 +113,8 @@ jobs:
               if [ -f "$t.speedscope.json" ]; then
                 python3 $E/speedscope_categories.py "$t.speedscope.json" | python3 -c 'import json,sys; r=json.loads(sys.stdin.read()); r["pair"]=sys.argv[1]+sys.argv[2]; r["class"]=sys.argv[3]; print(json.dumps(r))' "$n" "-$op" "$CLS" >> cats.jsonl
                 { echo "=== $CLS $n $op"; python3 $E/speedscope_top.py "$t.speedscope.json" 30; } >> top.txt
+                # who calls the frames the top list leaves open, and the split of the "rest" category by class and method
+                { echo "=== $CLS $n $op"; for f in System.Array.Copy SpinWait.SpinOnceCore Monitor.Enter_Slowpath; do echo "-- callers of $f"; python3 $E/speedscope_callers.py "$t.speedscope.json" "$f" 8; done; python3 $E/speedscope_classes.py "$t.speedscope.json" 15; } >> callers.txt
               fi
               rm -f "$t.nettrace"
             done
@@ -126,5 +128,6 @@ jobs:
             rows.jsonl
             cats.jsonl
             top.txt
+            callers.txt
             summary.md
           if-no-files-found: ignore

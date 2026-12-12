@@ -250,6 +250,32 @@ namespace G3Demos.Demos
             return w;
         }
 
+        /// <summary> the node range of the patch of chunk column (pi, pj): the chunk's cells plus one cell into each neighbour (clamped to the grid), so that no patch has a face on a chunk plane </summary>
+        public static (int i0, int j0, int i1, int j1) TerrainPatch(int pi, int pj, int cellsPerChunk, int n)
+            => (Math.Max(0, pi * cellsPerChunk - 1), Math.Max(0, pj * cellsPerChunk - 1), Math.Min(n, (pi + 1) * cellsPerChunk + 1), Math.Min(n, (pj + 1) * cellsPerChunk + 1));
+
+        /// <summary>
+        /// A mine whose ground is a terrain model: the overburden above the terrain is cut away, patch by patch (one patch per chunk column, extended by one cell into its neighbours so that no
+        /// patch has a face on a chunk plane), and the balance starts from this state. Null (and <paramref name="error"/>) when a patch fails.
+        /// </summary>
+        public static MineWorld CreateFromTerrain(MineTerrain t, out string error, int cellsPerChunk = 8)
+        {
+            error = "";
+            var w = new MineWorld(32, 32, 2, 8, 4, t.UnitMetres);
+            int n = MineTerrain.Cells;
+            for (int pj = 0; pj * cellsPerChunk < n; ++pj)
+                for (int pi = 0; pi * cellsPerChunk < n; ++pi) {
+                    var (i0, j0, i1, j1) = TerrainPatch(pi, pj, cellsPerChunk, n);
+                    var o = new MineOutcome();
+                    w.Apply(t.Cutter(i0, j0, i1, j1), false, o, out _, out _);
+                    if (!o.Ok) { error = $"terrain patch {pi},{pj}: {o.Status}"; return null; }
+                }
+            foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
+            w.LastPivot = new Vector3d(16, 16, t.Z[(n / 2) + (n + 1) * (n / 2)]); w.LastHeading = 0; w.LastZ = w.LastPivot.z;
+            w.Failed = 0;
+            return w;
+        }
+
         /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
         public (bool ok, string status, double looseVolume) Dump(Vector3d at, double baseRadius, double topRadius, double height)
         {
@@ -778,6 +804,225 @@ namespace G3Demos.Demos
             double Q(double m) => Math.Round(m / unitMetres * 16) / 16;
             double bench = benchMetres > 0 ? Math.Min(benchMetres, MaxBench) : MaxBench;
             return new CutParams { Inner = Q(Reach - Wheel / 2), Outer = Q(Reach + Wheel / 2), HalfWidth = halfWidth, Height = Q(bench), Shear = 0 };
+        }
+    }
+
+    /// <summary> A planned route over the mine's surface and the cuts that dig it away: one target and heading per pass of the machine </summary>
+    public sealed class MinePathPlan
+    {
+        public bool Found;
+        public string Status = "";
+        public List<Vector3d> Route = new List<Vector3d>();          // the A* route over the walkable surface, resampled (for drawing)
+        public List<Vector3d> Targets = new List<Vector3d>();        // the centre of each pass
+        public List<Vector3d> Directions = new List<Vector3d>();     // its heading (horizontal)
+        public double Length;
+    }
+
+    /// <summary>
+    /// Path mode of the lignite demo: the player marks waypoints on the ground; the route between them is planned with the nav mesh's A* (<see cref="NavMesh.FindPath"/>, the planner the
+    /// tunnel demo's minecart uses) over the walkable surface of the mine (the up-facing faces of the drawn surface within 30 degrees: benches, berms and floors; the walls are not
+    /// walkable, so a route never climbs a wall and two benches are not connected), smoothed and resampled to one pass of the machine (<see cref="CutParams"/>: a pass is
+    /// <c>Outer - Inner</c> deep along the route), and the machine digs the route away pass by pass with the cutter of its own size (exact Booleans, as for a click).
+    /// </summary>
+    public static class MinePath
+    {
+        /// <summary> the walkable surface of the mine as a nav mesh: up-facing faces within the slope limit; coal faces under the remaining overburden are not surface </summary>
+        public static NavMesh BuildNav(MineWorld w, double slopeCos = NavMesh.Cos30)
+        {
+            var walk = new List<(Vector3d, Vector3d, Vector3d)>();
+            MineLayer ob = w.Layers[0], coal = w.Layers[1];
+            // the overburden's bottom faces (normal down, in the plane z = 0 of its frame) say where it still covers the seam
+            var cover = new List<(Vector3d a, Vector3d b, Vector3d c)>();
+            foreach (DMesh3 m in ob.World.Chunks)
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                    if (Math.Abs(a.z) < 1e-9 && Math.Abs(b.z) < 1e-9 && Math.Abs(c.z) < 1e-9) cover.Add((a, b, c));
+                }
+            void Collect(MineLayer l, bool isCoal)
+            {
+                double z0 = l.Z0;
+                for (int idx = 0; idx < l.World.Chunks.Length; ++idx) {
+                    DMesh3 m = l.World.Chunks[idx];
+                    foreach (int tid in l.World.VisibleTriangles(idx)) {
+                        Index3i t = m.GetTriangle(tid);
+                        Vector3d a = m.GetVertex(t.a), b = m.GetVertex(t.b), c = m.GetVertex(t.c);
+                        Vector3d n = (b - a).Cross(c - a);
+                        double len = Math.Sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+                        if (len < 1e-12 || n.z <= 0 || n.z / len < slopeCos) continue;
+                        if (isCoal) {
+                            Vector3d cen = (a + b + c) / 3;
+                            bool covered = false;
+                            foreach (var f in cover) if (InTriangleXY(cen, f.a, f.b, f.c)) { covered = true; break; }
+                            if (covered) continue;
+                        }
+                        walk.Add((new Vector3d(a.x, a.y, a.z + z0), new Vector3d(b.x, b.y, b.z + z0), new Vector3d(c.x, c.y, c.z + z0)));
+                    }
+                }
+            }
+            Collect(ob, false);
+            Collect(coal, true);
+            return NavMesh.FromTriangles(walk, slopeCos, 0, 1e-6);
+        }
+
+        static bool InTriangleXY(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
+        {
+            double d1 = (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+            double d2 = (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y);
+            double d3 = (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y);
+            bool neg = d1 < 0 || d2 < 0 || d3 < 0, pos = d1 > 0 || d2 > 0 || d3 > 0;
+            return !(neg && pos);
+        }
+
+        /// <summary> the route through the waypoints (A* between each two), smoothed, and the passes along it, one every <paramref name="spacing"/> units of route </summary>
+        public static MinePathPlan Plan(NavMesh nav, IList<Vector3d> waypoints, double spacing)
+        {
+            var r = new MinePathPlan();
+            if (waypoints.Count < 2) { r.Status = "mark at least two points"; return r; }
+            if (nav.Floor.Count == 0) { r.Status = "no walkable surface"; return r; }
+            var route = new List<Vector3d>();
+            for (int i = 0; i + 1 < waypoints.Count; ++i) {
+                NavPath leg = nav.FindPath(waypoints[i], waypoints[i + 1], 0);
+                if (!leg.Found) { r.Status = $"point {i + 1} to point {i + 2}: {leg.Status} (a machine does not climb a wall)"; return r; }
+                // the route starts and ends at the marked points themselves (on the height of the nearest surface face), not at the centroids of the faces they fall on
+                var legPts = new List<Vector3d>(leg.Points);
+                Vector3d OnSurface(Vector3d wp) => new Vector3d(wp.x, wp.y, NavMesh.Centroid(nav.Floor[nav.Nearest(wp)]).z);
+                if (i == 0) legPts.Insert(0, OnSurface(waypoints[0]));
+                legPts.Add(OnSurface(waypoints[i + 1]));
+                foreach (Vector3d q in legPts) if (route.Count == 0 || TunnelSpline.Len(q - route[route.Count - 1]) > 1e-9) route.Add(q);
+            }
+            if (route.Count < 2) { r.Status = "the points are on the same spot"; return r; }
+            // the centroid zigzag of A* is smoothed (ends fixed), then resampled by arc length
+            for (int pass = 0; pass < 3 && route.Count > 2; ++pass) {
+                var sm = new List<Vector3d>(route);
+                for (int i = 1; i + 1 < route.Count; ++i) sm[i] = (route[i - 1] + route[i] * 2 + route[i + 1]) / 4;
+                route = sm;
+            }
+            List<Vector3d> pts = TunnelSpline.Resample(route, spacing);
+            pts.Add(route[route.Count - 1]);
+            if (pts.Count > 1 && TunnelSpline.Len(pts[pts.Count - 1] - pts[pts.Count - 2]) < spacing * 0.5) pts.RemoveAt(pts.Count - 2);
+            r.Route = route;
+            for (int i = 0; i < pts.Count; ++i) {
+                Vector3d a = pts[Math.Max(0, i - 1)], b = pts[Math.Min(pts.Count - 1, i + 1)];
+                Vector3d d = new Vector3d(b.x - a.x, b.y - a.y, 0);
+                if (d.x * d.x + d.y * d.y < 1e-12) d = r.Directions.Count > 0 ? r.Directions[r.Directions.Count - 1] : new Vector3d(1, 0, 0);
+                r.Targets.Add(pts[i]); r.Directions.Add(d);
+            }
+            for (int i = 1; i < route.Count; ++i) r.Length += TunnelSpline.Len(route[i] - route[i - 1]);
+            r.Found = true; r.Status = "ok";
+            return r;
+        }
+
+        /// <summary> the spacing of the passes along a route for a cut: a little less than its depth, so that consecutive passes overlap and no ridge is left </summary>
+        public static double Spacing(CutParams p) => Math.Max(0.25, 0.8 * (p.Outer - p.Inner));
+    }
+
+    /// <summary> A terrain model cut into a mine: the grid heights of the field (in units, on a 1/2 unit lattice), and what was fitted </summary>
+    public sealed class MineTerrain
+    {
+        public const int Cells = 64;                              // nodes per side minus one: a node every half unit of the 32 unit field
+        public double[] Z = new double[(Cells + 1) * (Cells + 1)];   // height in units of node (i, j) at Z[i + (Cells + 1) * j]
+        public double UnitMetres;
+        public double MinMetres, MaxMetres;                       // the elevation range of the window, metres above sea level
+        public double WindowMetres;                               // the side of the window, metres
+        public double EdgeZ;                                      // mean height of the field's border, units (where the ground around the field starts)
+        public string Info = "";
+
+        public const double ZMin = 2.5, ZMax = 9.75, ZTop = 10.5;   // the terrain stays inside the overburden (the seam is below 2, the field top is 10)
+
+        /// <summary> reads an XYZ ASCII or ESRI ASCII grid (by extension) from a stream; the data stays in memory, nothing is written anywhere </summary>
+        public static HeightGrid Read(System.IO.Stream stream, string fileName, out string error)
+        {
+            error = "";
+            try {
+                using (var reader = new System.IO.StreamReader(stream)) {
+                    bool esri = fileName != null && (fileName.EndsWith(".asc", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".grd", StringComparison.OrdinalIgnoreCase));
+                    HeightGridReadResult r = esri ? HeightGridReader.ReadEsriAscii(reader) : HeightGridReader.ReadXyz(reader);
+                    if (!r.Ok) { error = $"{r.Status}: {r.Message}"; return null; }
+                    return r.Grid;
+                }
+            } catch (System.IO.IOException e) { error = e.Message; return null; }
+        }
+
+        /// <summary>
+        /// Fits a window of the grid to the field. The window is 32 units of <paramref name="unitMetres"/> wide (800 m at 25 m), its south-west corner a fraction (<paramref name="fx"/>,
+        /// <paramref name="fy"/>) of the room that is left in the grid; the height is mapped so that the window's lowest point lies at 2.5 units, and when the relief is more than
+        /// 7.25 units high the unit grows (in steps of 5 m) until it fits. Heights are rounded to 1/16 unit. Null (and <paramref name="error"/>) when the grid is too small or the window has no data.
+        /// </summary>
+        public static MineTerrain Fit(HeightGrid g, double fx, double fy, double unitMetres, out string error)
+        {
+            error = "";
+            if (g == null || g.NX < 2 || g.NY < 2) { error = "the grid is empty"; return null; }
+            double extentX = g.X1 - g.X0, extentY = g.Y1 - g.Y0;
+            double u = unitMetres;
+            for (int round = 0; round < 40; ++round) {
+                double side = 32 * u;
+                if (side > extentX + 1e-9 || side > extentY + 1e-9) { error = $"the grid is {extentX:F0} by {extentY:F0} m, the window needs {side:F0} by {side:F0} m (the relief of the window needs the scale {u:F0} m per unit)"; return null; }
+                double x0 = g.X0 + Math.Max(0, Math.Min(1, fx)) * (extentX - side), y0 = g.Y0 + Math.Max(0, Math.Min(1, fy)) * (extentY - side);
+                var t = new MineTerrain { UnitMetres = u, WindowMetres = side };
+                double lo = double.MaxValue, hi = double.MinValue;
+                var h = new double[(Cells + 1) * (Cells + 1)];
+                for (int j = 0; j <= Cells; ++j)
+                    for (int i = 0; i <= Cells; ++i) {
+                        double e = g.Height(Math.Min(x0 + i * side / Cells, g.X1), Math.Min(y0 + j * side / Cells, g.Y1));
+                        if (double.IsNaN(e)) { error = "the window has no data at some nodes (no-data cells): move the window"; return null; }
+                        h[i + (Cells + 1) * j] = e; lo = Math.Min(lo, e); hi = Math.Max(hi, e);
+                    }
+                double relief = (hi - lo) / u;
+                if (relief > ZMax - ZMin + 1e-9) { u += 5; continue; }
+                for (int k = 0; k < h.Length; ++k) t.Z[k] = Math.Round((ZMin + (h[k] - lo) / u) * 16) / 16;
+                t.MinMetres = lo; t.MaxMetres = hi;
+                double edge = 0; int ne = 0;
+                for (int i = 0; i <= Cells; ++i) { edge += t.Z[i] + t.Z[i + (Cells + 1) * Cells] + t.Z[(Cells + 1) * i] + t.Z[Cells + (Cells + 1) * i]; ne += 4; }
+                t.EdgeZ = edge / ne;
+                t.Info = $"window {side:F0} m, elevations {lo:F0} to {hi:F0} m, relief {hi - lo:F0} m, 1 unit = {u:F0} m";
+                return t;
+            }
+            error = "the relief of the grid does not fit the field";
+            return null;
+        }
+
+        /// <summary> the solid above the terrain over the nodes [i0, i1] x [j0, j1]: the TIN surface (fixed diagonal from (i, j) to (i + 1, j + 1)) as its bottom, a flat top at <see cref="ZTop"/>, vertical walls </summary>
+        public DMesh3 Cutter(int i0, int j0, int i1, int j1)
+        {
+            int w = i1 - i0 + 1, hgt = j1 - j0 + 1, n = (Cells + 1);
+            var m = new DMesh3();
+            int Bot(int i, int j) => 2 * ((i - i0) + w * (j - j0));
+            for (int j = j0; j <= j1; ++j)
+                for (int i = i0; i <= i1; ++i) {
+                    double x = i * 0.5, y = j * 0.5;
+                    m.AppendVertex(new Vector3d(x, y, Z[i + n * j]));
+                    m.AppendVertex(new Vector3d(x, y, ZTop));
+                }
+            for (int j = j0; j < j1; ++j)
+                for (int i = i0; i < i1; ++i) {
+                    int a = Bot(i, j), b = Bot(i + 1, j), c = Bot(i + 1, j + 1), d = Bot(i, j + 1);
+                    m.AppendTriangle(a, c, b); m.AppendTriangle(a, d, c);                        // the terrain, seen from inside the cutter
+                    m.AppendTriangle(a + 1, b + 1, c + 1); m.AppendTriangle(a + 1, c + 1, d + 1);  // the flat top
+                }
+            void Wall(int pi, int pj, int qi, int qj)
+            {
+                int p = Bot(pi, pj), q = Bot(qi, qj);
+                m.AppendTriangle(p, q, q + 1); m.AppendTriangle(p, q + 1, p + 1);
+            }
+            for (int i = i0; i < i1; ++i) Wall(i, j0, i + 1, j0);
+            for (int j = j0; j < j1; ++j) Wall(i1, j, i1, j + 1);
+            for (int i = i1; i > i0; --i) Wall(i, j1, i - 1, j1);
+            for (int j = j1; j > j0; --j) Wall(i0, j, i0, j - 1);
+            if (Shapes.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        /// <summary> the volume (units^3) of the solid between the terrain TIN and <see cref="ZTop"/> over the whole field, in closed form (the prism volume of every triangle) </summary>
+        public double VolumeAbove()
+        {
+            double v = 0; int n = Cells + 1;
+            for (int j = 0; j < Cells; ++j)
+                for (int i = 0; i < Cells; ++i) {
+                    double a = Z[i + n * j], b = Z[i + 1 + n * j], c = Z[i + 1 + n * (j + 1)], d = Z[i + n * (j + 1)];
+                    v += 0.125 * ((ZTop - a) + (ZTop - b) + (ZTop - c)) / 3 + 0.125 * ((ZTop - a) + (ZTop - c) + (ZTop - d)) / 3;     // a triangle of 0.5 x 0.5 / 2 = 0.125 area
+                }
+            return v;
         }
     }
 

@@ -1,0 +1,224 @@
+# Real-data checks of the modules that were tested on procedural shapes only (geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices),
+# measured by Program.cs (RealDataModulesThingi). Nothing of the data is part of the repository: the models are fetched at run time into a directory outside it;
+# the rows hold ids, sizes, verdicts, ratios and defect classes only, and every row is also printed to the job log as "row| <json>".
+#
+#   python3 thingi_modules.py plan <cases.jsonl> [--modules m,m] [--count N] [--max-tris T] [--shard I --shards K] [--ids a,b,c]
+#           the models of benchmarks/BooleanComparison/thingi-pairs/clean_models.csv (3236 closed manifold models without self-intersections) with at most T triangles
+#           (default 60000; per module also at most MODULE_CAP) in a SplitMix64 order (seed 20261212; a prefix does not depend on N; N=0: all), one case per model and module,
+#           shard I of K (round robin over the cases)
+#   python3 thingi_modules.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
+#   python3 thingi_modules.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--budget S] [--deadline S] [--tool RealDataModulesThingi.dll]
+#           one process per case, resumes; a case over the timeout gets the verdict "timeout"; budget = seconds per long step inside the case; deadline = seconds after which the cases left of the shard get the verdict "not run" (0: none)
+#   python3 thingi_modules.py summary <file>...             per module: verdicts, defect classes with counts and the worst cases, metric percentiles
+#           (files: rows jsonl or job logs with "row| " lines)
+import argparse, csv, json, math, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
+import thingi_pairs as tp
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+SEED = 20261212
+MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000}
+DEFAULT_MAX_TRIS = 60000
+
+def seeded(ids, seed):
+    pool = sorted(ids, key=int)
+    rng = tp.SplitMix64(seed)
+    for i in range(len(pool) - 1, 0, -1):
+        j = rng.below(i + 1)
+        pool[i], pool[j] = pool[j], pool[i]
+    return pool
+
+def plan(out, modules, count, max_tris, shard, shards, ids=None):
+    tris = {k: n for k, n in tp.read_clean()}
+    pool = seeded(list(tris), SEED)
+    if ids:      # (a list of models: all of them, in the order given, whatever count says)
+        unknown = [k for k in ids if k not in tris]
+        if unknown:
+            sys.exit(f"ids not in clean_models.csv: {unknown}")
+        pool = list(ids)
+    if count > 0:
+        pool = pool[:count]
+    cases = []
+    for k in pool:
+        for m in modules:
+            if tris[k] <= min(max_tris, MODULE_CAP[m]):
+                cases.append({"case": f"{k}-{m}", "id": k, "module": m, "tris": tris[k]})
+    cases = cases[shard::shards]
+    with open(out, "w") as w:
+        for c in cases:
+            w.write(json.dumps(c) + "\n")
+    print(len(cases), "cases")
+
+def load_cases(p):
+    with open(p) as f:
+        return [json.loads(l) for l in f if l.strip()]
+
+def outside_repository(d):
+    d, r = os.path.realpath(d), os.path.realpath(ROOT)
+    try:
+        return os.path.commonpath([d, r]) != r
+    except ValueError:
+        return True
+
+def fetch(d, cases):
+    if not outside_repository(d):
+        sys.exit(f"fetch: {d} is inside the repository {ROOT}; use a directory outside it (models are never committed)")
+    os.makedirs(d, exist_ok=True)
+    files = tp.file_list(d)
+    ids = sorted({c["id"] for c in load_cases(cases)}, key=int)
+    with tp.ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda k: tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", os.path.join(d, "meshes", os.path.basename(files[k]))), ids))
+    print(len(ids), "models fetched")
+
+def mesh_path(d, k):
+    m = os.path.join(d, "meshes")
+    for n in os.listdir(m):
+        if n.split(".")[0] == k:
+            return os.path.join(m, n)
+    raise FileNotFoundError(k)
+
+def load_rows(paths):
+    rows = []
+    for p in paths:
+        with open(p, errors="replace") as f:
+            for l in f:
+                l = l.strip()
+                i = l.find("row| ")
+                if i >= 0:
+                    l = l[i + 5:]
+                if l.startswith("{") and l.endswith("}"):
+                    try:
+                        rows.append(json.loads(l))
+                    except ValueError:
+                        pass
+    return rows
+
+def run(cases, d, out, timeout, budget, tool, deadline_s=0):
+    done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
+    start = time.time()
+    for c in load_cases(cases):
+        if c["case"] in done:
+            continue
+        t0 = time.time()
+        if deadline_s and t0 - start > deadline_s:      # (the job has a time limit: the cases left are reported as not run, not lost with the job)
+            got = [{"verdict": "not run", "error": "shard deadline"}]
+        else:
+            try:
+                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout)
+                got = []
+                for l in p.stdout.splitlines():
+                    if l.startswith("{"):
+                        try:
+                            got.append(json.loads(l))
+                        except ValueError:
+                            pass
+                if p.returncode != 0 or not got:
+                    got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
+            except subprocess.TimeoutExpired:
+                got = [{"verdict": "timeout", "timeout_s": timeout}]
+            except FileNotFoundError:
+                got = [{"verdict": "load-failed", "error": "model file missing"}]
+        r = got[0]
+        r.update({"case": c["case"], "id": c["id"], "module": c["module"], "tris_in": r.get("tris_in", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+        with open(out, "a") as f:
+            f.write(json.dumps(r) + "\n")
+        print("row| " + json.dumps(r), flush=True)
+
+def num(r, k):
+    try:
+        x = float(r.get(k))
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(x) else x
+
+def pct(a, q):
+    a = sorted(a)
+    return a[min(len(a) - 1, int(q * len(a)))] if a else float("nan")
+
+# per module: the metric keys (suffix match over the row's keys is not used: names are exact; hole fill and tpms have per-config prefixes, listed by regex)
+METRICS = {
+    "geodesic": [r"heat_vs_poly_rel_p50", r"heat_vs_poly_rel_p99", r"heat_vs_poly_rel_max", r"heat_vs_poly_outside_band", r"poly_symmetry_rel", r"poly_ms", r"heat_ms"],
+    "arap": [r"arap_rigid_err_over_diag", r"arap_rigid_energy", r"translation_err_over_diag", r"bend_flipped_share", r"bend_energy", r"bend_iterations", r"ms_arap_full"],
+    "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
+    "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
+    "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
+}
+
+def summary(paths):
+    seen, rs = set(), []
+    for r in load_rows(paths):
+        if r.get("case") not in seen:
+            seen.add(r.get("case")); rs.append(r)
+    print(f"# Real-data module checks: {len(rs)} cases\n")
+    for m in MODULES:
+        mr = [r for r in rs if r.get("module") == m]
+        if not mr:
+            continue
+        verdicts = {}
+        for r in mr:
+            verdicts[r.get("verdict")] = verdicts.get(r.get("verdict"), 0) + 1
+        print(f"## {m}: {len(mr)} cases\n")
+        print("verdicts: " + ", ".join(f"{k} {v} ({100.0 * v / len(mr):.1f} %)" for k, v in sorted(verdicts.items(), key=lambda x: -x[1])) + "\n")
+        classes = {}
+        for r in mr:
+            d = r.get("defects") or {}
+            for k, v in d.items():
+                try: v = float(v)
+                except (TypeError, ValueError): v = float("nan")
+                classes.setdefault(k, []).append((v, r))
+        if classes:
+            print("| defect class | cases | share | worst value | worst cases (id, triangles, value) |")
+            print("|---|---|---|---|---|")
+            for k, xs in sorted(classes.items(), key=lambda x: -len(x[1])):
+                xs.sort(key=lambda x: -(x[0] if not math.isnan(x[0]) else float("inf")))
+                worst = "; ".join(f"{r['id']} ({r.get('tris_in', '')}) {v:.3g}" for v, r in xs[:5])
+                print(f"| {k} | {len(xs)} | {100.0 * len(xs) / len(mr):.1f} % | {xs[0][0]:.3g} | {worst} |")
+            print()
+        ref = [r for r in mr if r.get("verdict") == "refused"]
+        if ref:
+            c = {}
+            for r in ref:
+                c[r.get("refused", "")] = c.get(r.get("refused", ""), 0) + 1
+            print("refused (the library says no, with a reason): " + ", ".join(f"{k}: {v}" for k, v in sorted(c.items(), key=lambda x: -x[1])[:8]) + "\n")
+        bad = [r for r in mr if r.get("verdict") in ("exception", "timeout", "process failed", "load-failed", "not run")]
+        if bad:
+            print("| id | triangles | verdict | detail |\n|---|---|---|---|")
+            for r in sorted(bad, key=lambda r: r["id"])[:30]:
+                print(f"| {r['id']} | {r.get('tris_in', '')} | {r['verdict']} | {r.get('error', r.get('timeout_s', ''))} |")
+            print()
+        keys = sorted({k for r in mr for k in r for pat in METRICS[m] if re.fullmatch(pat, k)})
+        if keys:
+            print("| metric | cases | p50 | p90 | p99 | max |\n|---|---|---|---|---|---|")
+            for k in keys:
+                xs = [x for x in (num(r, k) for r in mr) if x is not None]
+                if xs:
+                    print(f"| {k} | {len(xs)} | {pct(xs, .5):.3g} | {pct(xs, .9):.3g} | {pct(xs, .99):.3g} | {max(xs):.3g} |")
+            print()
+    return 0
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--modules", default=",".join(MODULES)); p.add_argument("--count", type=int, default=0)
+    p.add_argument("--max-tris", type=int, default=DEFAULT_MAX_TRIS); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
+    p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")
+    p.add_argument("--timeout", type=int, default=300); p.add_argument("--budget", type=int, default=60); p.add_argument("--deadline", type=int, default=0)
+    p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "RealDataModulesThingi.dll"))
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    a = ap.parse_args()
+    if a.cmd == "plan":
+        if not 0 <= a.shard < a.shards:
+            sys.exit("shard must be in [0, shards)")
+        mods = [x for x in a.modules.split(",") if x]
+        if not mods or any(x not in MODULES for x in mods):
+            sys.exit(f"modules must be a comma list of {MODULES}")
+        plan(a.out, mods, a.count, a.max_tris, a.shard, a.shards, [x for x in a.ids.split(',') if x])
+    elif a.cmd == "fetch": fetch(a.dir, a.cases)
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.budget, a.tool, a.deadline)
+    else: sys.exit(summary(a.paths))
+
+if __name__ == "__main__":
+    main()

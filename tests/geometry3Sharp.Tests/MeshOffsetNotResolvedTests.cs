@@ -22,14 +22,14 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.245)]
         public void NoRefinements_ThinPart_IsNotResolved_WithASuggestedCell(double d)
         {
-            var op = new MeshOffset(Box(), d) { MaxCellRefinements = 0 };
+            var op = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.Null(op.Result);
             Assert.Equal(0.25 * 0.25 * Math.Abs(d), op.SuggestedCellSize, 12);
             Assert.Equal(0.25 * Math.Abs(d), op.UsedCellSize, 12);
             // the suggested cell finds it (at -0.245: the part is 0.01 thick, the suggestion 0.0153)
-            var again = new MeshOffset(Box(), d) { CellSize = op.SuggestedCellSize, MaxCellRefinements = 0 };
+            var again = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, CellSize = op.SuggestedCellSize, MaxCellRefinements = 0 };
             Assert.True(again.Compute(), again.ResultStatus.ToString());
             Assert.Equal(0.0, again.SuggestedCellSize);
             Assert.InRange(Volume(again.Result), (1 + 2 * d) * (0.7 + 2 * d) * (0.5 + 2 * d) * 0.99, (1 + 2 * d) * (0.7 + 2 * d) * (0.5 + 2 * d) * 1.01);
@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5)]
         public void ProvablyEmpty_IsEmpty_WithoutRefinement(int refinements)
         {
-            var op = new MeshOffset(Box(), -0.5) { MaxCellRefinements = refinements };
+            var op = new MeshOffset(Box(), -0.5) { RetryAtSuggestedCell = false, MaxCellRefinements = refinements };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.Empty, op.ResultStatus);
             Assert.Equal(0.0, op.SuggestedCellSize);
@@ -56,12 +56,12 @@ namespace geometry3Sharp.Tests
         public void Refinements_AreCounted_AndUsedCellSizeIsTheFinalCell()
         {
             double d = -0.245, first = 0.25 * Math.Abs(d);
-            var one = new MeshOffset(Box(), d) { MaxCellRefinements = 1 };
+            var one = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 1 };
             Assert.False(one.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, one.ResultStatus);
             Assert.Equal(first / 2, one.UsedCellSize, 12);
             Assert.Equal(first / 8, one.SuggestedCellSize, 12);
-            var two = new MeshOffset(Box(), d) { MaxCellRefinements = 2 };
+            var two = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 2 };
             Assert.True(two.Compute());
             Assert.Equal(first / 4, two.UsedCellSize, 12);
             Assert.True(two.Result.IsClosed());
@@ -72,7 +72,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NodeBudget_StopsTheRefinement()
         {
-            var op = new MeshOffset(Box(), -0.24) { MaxGridNodes = 20000 };       // the first grid has 5236 nodes: 8 times it is above
+            var op = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxGridNodes = 20000 };       // the first grid has 5236 nodes: 8 times it is above
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.Equal(0.06, op.UsedCellSize, 12);
@@ -86,13 +86,13 @@ namespace geometry3Sharp.Tests
         public void RefinementNodeBudget_StopsTheRefinement_AndIsReported()
         {
             double d = -0.245, first = 0.25 * Math.Abs(d);
-            var op = new MeshOffset(Box(), d) { MaxRefinementNodes = 100000 };
+            var op = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.True(op.RefinementLimited);
             Assert.Equal(first / 2, op.UsedCellSize, 12);                 // one halving ran (46k nodes), the second (370k) did not
             Assert.Equal(first / 8, op.SuggestedCellSize, 12);
-            var plain = new MeshOffset(Box(), d) { MaxCellRefinements = 1 };
+            var plain = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 1 };
             Assert.False(plain.Compute());
             Assert.False(plain.RefinementLimited);                         // stopped by MaxCellRefinements
             var fine = new MeshOffset(Box(), d);                           // the default budget (4 million) runs it
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.12, 200000)]
         public void NearLimitEmpty_CostsAtMostOneRefinement(double relativeCellSize, long maxRefinementNodes)
         {
-            var op = new MeshOffset(Box(), -0.252) { RelativeCellSize = relativeCellSize, MaxRefinementNodes = maxRefinementNodes };
+            var op = new MeshOffset(Box(), -0.252) { RetryAtSuggestedCell = false, RelativeCellSize = relativeCellSize, MaxRefinementNodes = maxRefinementNodes };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.True(op.RefinementLimited);
@@ -120,7 +120,7 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.245)]
         public void RefinedSuccess_IsBandCertified_AtTheFinalCell(double d)
         {
-            var op = new MeshOffset(Box(), d);
+            var op = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false };
             Assert.True(op.Compute(), op.ResultStatus.ToString());
             Assert.True(op.UsedCellSize < 0.25 * Math.Abs(d));             // it was refined
             Assert.True(op.BandCertified);
@@ -142,7 +142,7 @@ namespace geometry3Sharp.Tests
             g.Generate();
             DMesh3 m = g.MakeDMesh();
             MeshTransforms.Translate(m, new Vector3d(shift, 0.7 * shift, 0.4 * shift));
-            var op = new MeshOffset(m, -0.48) { RelativeCellSize = 0.5, MaxCellRefinements = 0 };
+            var op = new MeshOffset(m, -0.48) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, MaxCellRefinements = 0 };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
         }
@@ -152,10 +152,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BeyondThePart_ByLessThanTheBound_IsNotResolved_ThenEmptyWhenRefinedFurther()
         {
-            var two = new MeshOffset(Box(), -0.26);
+            var two = new MeshOffset(Box(), -0.26) { RetryAtSuggestedCell = false };
             Assert.False(two.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, two.ResultStatus);
-            var four = new MeshOffset(Box(), -0.26) { MaxCellRefinements = 4 };
+            var four = new MeshOffset(Box(), -0.26) { RetryAtSuggestedCell = false, MaxCellRefinements = 4 };
             Assert.False(four.Compute());
             Assert.Equal(MeshOffset.Status.Empty, four.ResultStatus);
         }
@@ -165,11 +165,11 @@ namespace geometry3Sharp.Tests
         public void Cancel_DuringTheRefinement_IsHonoured()
         {
             int calls = 0;
-            var probe = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0, CancelF = () => { calls++; return false; } };
+            var probe = new MeshOffset(Box(), -0.245) { RetryAtSuggestedCell = false, MaxCellRefinements = 0, CancelF = () => { calls++; return false; } };
             probe.Compute();
             int firstRound = calls;
             int n = 0;
-            var op = new MeshOffset(Box(), -0.245) { CancelF = () => ++n > firstRound };
+            var op = new MeshOffset(Box(), -0.245) { RetryAtSuggestedCell = false, CancelF = () => ++n > firstRound };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.Cancelled, op.ResultStatus);
         }
@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_SuggestedCellSizeFollowsTheLastCall()
         {
-            var op = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0 };
+            var op = new MeshOffset(Box(), -0.245) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(op.Compute());
             double suggestion = op.SuggestedCellSize;
             Assert.True(suggestion > 0);
@@ -194,15 +194,145 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Invariance_OfTheDecision()
         {
-            var unit = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0 };
+            var unit = new MeshOffset(Box(), -0.245) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(unit.Compute());
             foreach (Similarity s in Similarity.All()) {
                 if (!s.IsExact) continue;
-                var op = new MeshOffset(Invariance.Transformed(Box(), s), -0.245 * s.Scale) { MaxCellRefinements = 0 };
+                var op = new MeshOffset(Invariance.Transformed(Box(), s), -0.245 * s.Scale) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
                 Assert.False(op.Compute());
                 Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
                 Assert.Equal(unit.SuggestedCellSize * s.Scale, op.SuggestedCellSize);
                 Assert.Equal(unit.UsedCellSize * s.Scale, op.UsedCellSize);
+            }
+        }
+
+        // the retry at the suggested cell: when the halvings end without a decision (here: stopped by MaxRefinementNodes), one grid at the suggested cell runs if it fits
+        // MaxGridNodes. It is the run the caller would do by hand with CellSize = SuggestedCellSize, and gives that run's mesh.
+        [Theory]
+        [InlineData(-0.245)]     // a thin part is left: Success
+        [InlineData(-0.26)]      // nothing is left: Empty
+        public void RetryAtSuggestedCell_GivesTheRunAtTheSuggestedCell(double d)
+        {
+            var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
+            Assert.False(off.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, off.ResultStatus);
+            Assert.False(off.RetriedAtSuggestedCell);
+            var hand = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize };
+            bool handOk = hand.Compute();
+
+            var op = new MeshOffset(Box(), d) { MaxRefinementNodes = 100000 };
+            bool ok = op.Compute();
+            Assert.True(op.RetriedAtSuggestedCell);
+            Assert.NotEqual(MeshOffset.Status.NotResolved, op.ResultStatus);
+            Assert.Equal(hand.ResultStatus, op.ResultStatus);
+            Assert.Equal(handOk, ok);
+            Assert.Equal(off.SuggestedCellSize, op.UsedCellSize, 12);
+            Assert.False(op.RefinementLimited);
+            if (ok) {
+                Assert.True(op.Result.IsClosed());
+                Assert.True(op.SelfIntersectionFree && op.BandCertified);
+                Assert.Equal(hand.Result.TriangleCount, op.Result.TriangleCount);
+                Assert.Equal(Volume(hand.Result), Volume(op.Result));
+            }
+        }
+
+        // the retry is bounded by MaxGridNodes (the grid at the suggested cell has 64 times the nodes of the last one)
+        [Fact]
+        public void RetryAtSuggestedCell_NeedsRoomInMaxGridNodes()
+        {
+            var op = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0, MaxGridNodes = 100000 };   // the first grid has 5.8k nodes, 64 times it is above
+            Assert.False(op.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
+            Assert.False(op.RetriedAtSuggestedCell);
+            Assert.True(op.SuggestedCellSize > 0);
+        }
+
+        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize is not GridTooLarge (one node more or less decides)
+        [Fact]
+        public void RetryAtSuggestedCell_RoomBoundary_IsTheNodeCountOfTheGrid()
+        {
+            double d = -0.245;
+            var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
+            Assert.False(off.Compute());
+            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return o.ResultStatus != MeshOffset.Status.GridTooLarge; };
+            Func<long, bool> retries = n => { var o = new MeshOffset(Box(), d) { MaxCellRefinements = 0, MaxGridNodes = n }; o.Compute(); return o.RetriedAtSuggestedCell; };
+            long lo = 1000, hi = 100000000;                                   // the smallest limit at which the grid at the suggested cell is allowed
+            while (lo < hi) { long mid = (lo + hi) / 2; if (fitsByHand(mid)) hi = mid; else lo = mid + 1; }
+            Assert.True(lo > 100000 && lo < 100000000, lo.ToString());
+            Assert.True(retries(lo));
+            Assert.False(retries(lo - 1));
+        }
+
+        // one retry only: a retry grid that cannot decide either is NotResolved, with the suggestion a quarter of the retry's cell (-0.26 is Empty one halving later)
+        [Fact]
+        public void RetryAtSuggestedCell_RunsOnce()
+        {
+            double d = -0.26, first = 0.25 * Math.Abs(d);
+            var op = new MeshOffset(Box(), d) { MaxCellRefinements = 0 };
+            Assert.False(op.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
+            Assert.True(op.RetriedAtSuggestedCell);
+            Assert.Equal(first / 4, op.UsedCellSize, 12);
+            Assert.Equal(first / 16, op.SuggestedCellSize, 12);
+            Assert.False(op.RefinementLimited);
+        }
+
+        // a retry after a limited halving: the verdict of the retry grid is not "limited" (the halvings are over for it)
+        [Fact]
+        public void RetryAtSuggestedCell_AfterALimitedHalving_IsNotReportedAsLimited()
+        {
+            double d = -0.2525, first = 0.25 * Math.Abs(d);
+            var op = new MeshOffset(Box(), d) { MaxRefinementNodes = 100000 };      // one halving runs (46k nodes), the second does not
+            Assert.False(op.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
+            Assert.True(op.RetriedAtSuggestedCell);
+            Assert.Equal(first / 8, op.UsedCellSize, 12);                       // first / 2 (halved) / 4 (the retry)
+            Assert.Equal(first / 32, op.SuggestedCellSize, 12);
+            Assert.False(op.RefinementLimited);
+        }
+
+        // reuse: the report is that of the last call; parallel equals serial
+        [Fact]
+        public void RetryAtSuggestedCell_Reuse_AndParallelEqualsSerial()
+        {
+            var op = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0 };
+            Assert.True(op.Compute());
+            Assert.True(op.RetriedAtSuggestedCell);
+            int tris = op.Result.TriangleCount;
+            op.RetryAtSuggestedCell = false;
+            Assert.False(op.Compute());
+            Assert.False(op.RetriedAtSuggestedCell);
+            Assert.Null(op.Result);
+            op.RetryAtSuggestedCell = true;
+            Assert.True(op.Compute());
+            Assert.Equal(tris, op.Result.TriangleCount);
+            var serial = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0, UseParallel = false };
+            Assert.True(serial.Compute());
+            Assert.Equal(op.Result.TriangleCount, serial.Result.TriangleCount);
+            Assert.Equal(Volume(op.Result), Volume(serial.Result));
+            op.Mesh = null;                                                       // a call that stops early reports nothing of the call before
+            Assert.False(op.Compute());
+            Assert.False(op.RetriedAtSuggestedCell);
+        }
+
+        // invariance over Similarity.All(): the 2^k frames take the same path (retry, status, cell, size of the result)
+        [Fact]
+        public void RetryAtSuggestedCell_Invariance()
+        {
+            var unit = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0 };
+            Assert.True(unit.Compute());
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                var op = new MeshOffset(Invariance.Transformed(Box(), s), -0.245 * s.Scale) { MaxCellRefinements = 0 };
+                Assert.True(op.Compute(), s.Name);
+                Assert.True(op.RetriedAtSuggestedCell, s.Name);
+                Assert.Equal(unit.UsedCellSize * s.Scale, op.UsedCellSize);
+                Assert.Equal(unit.Result.TriangleCount, op.Result.TriangleCount);
+                Assert.Equal(unit.Result.VertexCount, op.Result.VertexCount);
+                foreach (int v in unit.Result.VertexIndices())                    // bit for bit: the vertices of the 2^k frame are the unit frame's, scaled
+                    Assert.Equal(s.Apply(unit.Result.GetVertex(v)), op.Result.GetVertex(v));
+                foreach (int t in unit.Result.TriangleIndices())
+                    Assert.Equal(unit.Result.GetTriangle(t), op.Result.GetTriangle(t));
             }
         }
     }

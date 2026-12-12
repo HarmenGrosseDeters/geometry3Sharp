@@ -82,11 +82,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, defaults.MaxCellRefinements);
             Assert.Equal(4000000L, defaults.MaxRefinementNodes);
             Assert.Equal(0.25, defaults.RelativeCellSize);
-            var fits = new MeshOffset(Box(), -0.24) { MaxRefinementNodes = 41888 };
+            var fits = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxRefinementNodes = 41888 };
             Assert.True(fits.Compute(), fits.ResultStatus.ToString());      // (the part, 0.02 thick, is found at the halved cell)
             Assert.Equal(0.03, fits.UsedCellSize, 12);
             Assert.True(fits.Result.IsClosed());
-            var over = new MeshOffset(Box(), -0.24) { MaxRefinementNodes = 41887 };
+            var over = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxRefinementNodes = 41887 };
             Assert.False(over.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, over.ResultStatus);
             Assert.Equal(0.06, over.UsedCellSize, 12);
@@ -100,9 +100,9 @@ namespace geometry3Sharp.Tests
         public void MeshOffset_NegativeMaxCellRefinements_ActsAsZero()
         {
             double d = -0.245;
-            var zero = new MeshOffset(Box(), d) { MaxCellRefinements = 0 };
+            var zero = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(zero.Compute());
-            var negative = new MeshOffset(Box(), d) { MaxCellRefinements = -1 };
+            var negative = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = -1 };
             Assert.False(negative.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, negative.ResultStatus);
             Assert.Equal(0.25 * Math.Abs(d), negative.UsedCellSize, 12);
@@ -156,7 +156,7 @@ namespace geometry3Sharp.Tests
         public void MeshOffset_AttemptsAreAtMostFour()
         {
             DMesh3 input = MeshOffsetFrameVerdictTests.FuzzerInput(300245, out double d);
-            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RelativeCellSize = 0.5, UseParallel = false };
+            var o = new MeshOffset(Invariance.Transformed(input, Similarity.Utm), d) { RetryAtSuggestedCell = false, RelativeCellSize = 0.5, UseParallel = false };
             Assert.Equal(4, o.MaxAttempts);
             o.Compute();
             Assert.Equal(3, o.Attempts);

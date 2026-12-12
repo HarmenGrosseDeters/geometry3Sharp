@@ -891,5 +891,274 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(w.Section(0, 10).Spoil);                           // the heap spans x = 7 .. 13: part of it is left
             Assert.Null(w.Section(0, 14).Spoil);                              // all of it is behind the plane
         }
+
+        // ---- path mode ----
+
+        static MineWorld PathPit() => HambachScenario.Create(out _);
+
+        [Fact]
+        public void PathNav_IsTheWalkableSurface_BenchesAreNotConnected_AndCoalUnderCoverIsNotSurface()
+        {
+            MineWorld w = PathPit();
+            NavMesh nav = MinePath.BuildNav(w);
+            Assert.True(nav.Floor.Count > 100);
+            Assert.All(nav.Floor, t => { Vector3d n = (t.b - t.a).Cross(t.c - t.a); Assert.True(n.z > 0 && n.z / Math.Sqrt(n.Dot(n)) >= NavMesh.Cos30 - 1e-9); });
+            // the surface levels of the pit: the ground (10), the four floors (8, 6.5, 5, 3.5); no face at the seam top (2) under the cover
+            var levels = nav.Floor.Select(t => Math.Round((t.a.z + t.b.z + t.c.z) / 3, 3)).Distinct().OrderBy(z => z).ToList();
+            Assert.Contains(10.0, levels); Assert.Contains(8.0, levels); Assert.Contains(3.5, levels);
+            Assert.DoesNotContain(2.0, levels);
+            // the first floor and the last floor are separate: there is no ramp, and a machine does not climb a wall
+            MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(16, 16, 8), new Vector3d(16, 16, 3.5) }, 0.5);
+            Assert.False(plan.Found);
+            Assert.Contains("not connected", plan.Status);
+            Assert.False(MinePath.Plan(nav, new[] { new Vector3d(16, 16, 3.5) }, 0.5).Found);
+        }
+
+        [Fact]
+        public void PathPlan_FollowsTheRoute_OnOneFloor_WithOverlappingPasses()
+        {
+            MineWorld w = PathPit();
+            NavMesh nav = MinePath.BuildNav(w);
+            CutParams cp = HambachScenario.Cut();
+            double spacing = MinePath.Spacing(cp);
+            Assert.True(spacing < cp.Outer - cp.Inner && spacing > 0);                     // passes overlap
+            MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(14, 16, 3.5), new Vector3d(19, 16, 3.5) }, spacing);
+            Assert.True(plan.Found, plan.Status);
+            Assert.True(plan.Targets.Count >= 4, $"{plan.Targets.Count} passes");
+            Assert.Equal(plan.Targets.Count, plan.Directions.Count);
+            Assert.All(plan.Targets, t => Assert.InRange(t.z, 3.49, 3.51));                // on the last floor
+            for (int i = 1; i < plan.Targets.Count - 1; ++i) {
+                double gap = TunnelSpline.Len(plan.Targets[i] - plan.Targets[i - 1]);
+                Assert.InRange(gap, 0.5 * spacing, 1.5 * spacing);
+            }
+            Assert.True(plan.Directions[1].x > 0, "heading along the route (+x)");
+            // the route starts and ends at the marked points (x, y), not at face centroids
+            Assert.Equal(14.0, plan.Route[0].x, 9); Assert.Equal(16.0, plan.Route[0].y, 9);
+            Assert.Equal(19.0, plan.Route[plan.Route.Count - 1].x, 9); Assert.Equal(16.0, plan.Route[plan.Route.Count - 1].y, 9);
+            // the zigzag of the face centroids is smoothed: the heading turns by at most a quarter turn between consecutive passes, and the sideways drift stays small
+            for (int i = 1; i < plan.Directions.Count; ++i) {
+                Vector3d a = plan.Directions[i - 1], b = plan.Directions[i];
+                double cos = (a.x * b.x + a.y * b.y) / Math.Sqrt((a.x * a.x + a.y * a.y) * (b.x * b.x + b.y * b.y));
+                Assert.True(cos > 0.7, $"heading turns too sharply at pass {i}");
+            }
+            // a straight run between two points does not wander: the targets stay within one pass depth of the straight line
+            Assert.All(plan.Targets, t => Assert.InRange(t.y, 16 - 0.5, 16 + 0.5));
+            // the last pass is not a stub: it is at least half a spacing from the one before
+            Assert.True(TunnelSpline.Len(plan.Targets[plan.Targets.Count - 1] - plan.Targets[plan.Targets.Count - 2]) >= 0.5 * spacing - 1e-9);
+            Assert.Equal(19.0, plan.Targets[plan.Targets.Count - 1].x, 9);       // and the run ends at the second point
+            Assert.InRange(plan.Length, 4.0, 7.0);
+        }
+
+        [Fact]
+        public void PathPlan_RoundsTheCornersOfTheFaceCentroidRoute()
+        {
+            // a flat 12 x 12 grid of unit cells, two triangles each, with a wall of missing cells (x 5..6, y 0..8): the route must go round it
+            var tris = new List<(Vector3d, Vector3d, Vector3d)>();
+            for (int j = 0; j < 12; ++j)
+                for (int i = 0; i < 12; ++i) {
+                    if (i >= 5 && i <= 6 && j <= 8) continue;
+                    var a = new Vector3d(i, j, 5); var b = new Vector3d(i + 1, j, 5); var c = new Vector3d(i + 1, j + 1, 5); var d = new Vector3d(i, j + 1, 5);
+                    tris.Add((a, b, c)); tris.Add((a, c, d));
+                }
+            NavMesh nav = NavMesh.FromTriangles(tris);
+            var from = new Vector3d(1.5, 1.5, 5); var to = new Vector3d(10.5, 1.5, 5);
+            double MaxTurn(IList<Vector3d> p) {
+                double t = 0;
+                for (int i = 2; i < p.Count; ++i) {
+                    Vector3d u = p[i - 1] - p[i - 2], v = p[i] - p[i - 1];
+                    double lu = Math.Sqrt(u.x * u.x + u.y * u.y), lv = Math.Sqrt(v.x * v.x + v.y * v.y);
+                    if (lu < 1e-9 || lv < 1e-9) continue;
+                    t = Math.Max(t, Math.Acos(Math.Max(-1, Math.Min(1, (u.x * v.x + u.y * v.y) / (lu * lv)))));
+                }
+                return t;
+            }
+            List<Vector3d> raw = nav.FindPath(from, to, 0).Points;
+            MinePathPlan plan = MinePath.Plan(nav, new[] { from, to }, 0.5);
+            Assert.True(plan.Found, plan.Status);
+            Assert.True(plan.Route.Max(p => p.y) > 8.5, "the route goes round the wall");
+            Assert.True(MaxTurn(raw) > 0.7, $"the centroid route has sharp corners (max turn {MaxTurn(raw):F2} rad)");
+            Assert.True(MaxTurn(plan.Targets) < 0.8 * MaxTurn(raw), $"the passes turn by at most {MaxTurn(plan.Targets):F2} rad against {MaxTurn(raw):F2} on the raw route");
+        }
+
+        [Fact]
+        public void PathExecution_DigsTheRouteAway_WithExactBookkeeping_AndIsDeterministic()
+        {
+            ulong Run(out double removed, out double residual, out int passes)
+            {
+                MineWorld w = PathPit();
+                NavMesh nav = MinePath.BuildNav(w);
+                CutParams cp = HambachScenario.Cut();
+                MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(13, 16, 3.5), new Vector3d(17, 16, 3.5) }, MinePath.Spacing(cp));
+                Assert.True(plan.Found, plan.Status);
+                passes = plan.Targets.Count;
+                for (int i = 0; i < passes; ++i) {
+                    MineOutcome o = w.Cut(plan.Targets[i], plan.Directions[i], cp, false);
+                    Assert.True(o.Ok && o.Sound, o.Status);
+                }
+                removed = w.OverburdenRemoved + w.CoalRemoved;
+                residual = w.OverburdenResidual();
+                Assert.Equal(0, w.Failed);
+                return w.Chain;
+            }
+            ulong c1 = Run(out double r1, out double res1, out int n1), c2 = Run(out double r2, out double res2, out int n2);
+            Assert.Equal(c1, c2);
+            Assert.Equal(r1, r2);
+            Assert.True(r1 > 0.5, "the route is dug away");
+            Assert.True(Math.Abs(res1) < 1e-9, $"overburden balance {res1}");
+            Assert.True(n1 >= 4);
+        }
+
+        // ---- terrain model (local DGM option): tests use a procedural grid, no data file ----
+
+        /// <summary> a hill with a pit in it on a raster of 1000 m, polynomial only (no Math.Sin) </summary>
+        static HeightGrid SyntheticGrid(int n = 1001, double cell = 1.0)
+        {
+            var z = new double[n * n];
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    double x = (i - n / 2) / (n / 2.0), y = (j - n / 2) / (n / 2.0);
+                    double hill = 120 * (1 - x * x) * (1 - y * y);
+                    double pit = 90 * Math.Max(0, 1 - 6 * ((x - 0.1) * (x - 0.1) + y * y));
+                    z[i + n * j] = 100 + hill - pit + 8 * x;
+                }
+            return new HeightGrid(z, n, n, 350000, 5640000, cell);
+        }
+
+        [Fact]
+        public void Terrain_Fit_MapsTheWindow_AndGrowsTheUnitForTallRelief()
+        {
+            HeightGrid g = SyntheticGrid();
+            MineTerrain t = MineTerrain.Fit(g, 0.5, 0.5, 25, out string err);
+            Assert.True(t != null, err);
+            Assert.Equal(25.0, t.UnitMetres);                                    // the relief of the window fits in 7.25 units of 25 m
+            Assert.Equal(800.0, t.WindowMetres);
+            Assert.Equal(MineTerrain.ZMin, t.Z.Min());                           // the lowest point of the window is at 2.5 units
+            Assert.True(t.Z.Max() <= MineTerrain.ZMax);
+            Assert.All(t.Z, z => Assert.Equal(z, Math.Round(z * 16) / 16));      // heights on the 1/16 lattice
+            MineTerrain tall = MineTerrain.Fit(g, 0.5, 0.5, 5, out err);         // a unit of 5 m cannot hold 100+ m of relief: it grows
+            Assert.True(tall != null, err);
+            Assert.True(tall.UnitMetres > 5 && tall.Z.Max() <= MineTerrain.ZMax, tall.Info);
+            Assert.Null(MineTerrain.Fit(SyntheticGrid(401), 0.5, 0.5, 25, out err));
+            Assert.Contains("window needs", err);
+            HeightGrid holes = SyntheticGrid(); holes.Z[500 + 1001 * 500] = double.NaN;
+            Assert.Null(MineTerrain.Fit(holes, 0.5, 0.5, 25, out err));
+            Assert.Contains("no data", err);
+        }
+
+        [Fact]
+        public void Terrain_Read_TakesXyzAndEsriAscii_AndRefusesBrokenInput()
+        {
+            HeightGrid g = SyntheticGrid(41, 25.0);
+            var sw = new System.IO.StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+            HeightGridWriter.WriteXyz(sw, g);
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(sw.ToString());
+            HeightGrid back = MineTerrain.Read(new System.IO.MemoryStream(bytes), "tile.xyz", out string err);
+            Assert.True(back != null, err);
+            Assert.Equal(g.NX, back.NX);
+            Assert.Equal(g.Z, back.Z);
+            Assert.Null(MineTerrain.Read(new System.IO.MemoryStream(System.Text.Encoding.ASCII.GetBytes("not a grid")), "x.xyz", out err));
+            Assert.NotEqual("", err);
+            Assert.Null(MineTerrain.Read(new System.IO.MemoryStream(System.Text.Encoding.ASCII.GetBytes("ncols 2\nnrows 2\n1 2 3")), "x.asc", out err));
+            Assert.NotEqual("", err);
+        }
+
+        [Fact]
+        public void Terrain_Cutter_IsASoundSolid_AndTheMineLosesExactlyTheVolumeAboveTheTerrain()
+        {
+            MineTerrain t = MineTerrain.Fit(SyntheticGrid(), 0.5, 0.5, 25, out string err);
+            Assert.True(t != null, err);
+            DMesh3 c = t.Cutter(8, 8, 17, 17);
+            Assert.True(MeshCheck.Of(c, false).Closed);
+            Assert.True(Shapes.Volume(c) > 0);
+            MineWorld w = MineWorld.CreateFromTerrain(t, out err);
+            Assert.True(w != null, err);
+            Assert.Equal(0, w.Failed);
+            foreach (MineLayer l in w.Layers) foreach (DMesh3 ch in l.World.Chunks) if (ch.TriangleCount > 0) Assert.True(GameWorld.IsSound(ch));
+            double full = new MineWorld(32, 32, 2, 8, 4).Layers[0].InitialVolume;
+            double expected = t.VolumeAbove() - 32 * 32 * (MineTerrain.ZTop - 10);   // the volume between the terrain and the field top
+            double left = w.Layers[0].World.Chunks.Sum(ch => Shapes.Volume(ch));
+            Assert.Equal(expected, full - left, 6);
+            Assert.Equal(left, w.Layers[0].InitialVolume, 9);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
+        [Fact]
+        public void Terrain_Mine_CanBeCut_AndPathPlanned()
+        {
+            MineTerrain t = MineTerrain.Fit(SyntheticGrid(), 0.5, 0.5, 25, out string err);
+            MineWorld w = MineWorld.CreateFromTerrain(t, out err);
+            Assert.True(w != null, err);
+            NavMesh nav = MinePath.BuildNav(w);
+            Assert.True(nav.Floor.Count > 500, "the terrain is walkable surface");
+            MinePathPlan plan = MinePath.Plan(nav, new[] { new Vector3d(6, 6, t.Z[12 + 65 * 12]), new Vector3d(10, 6, t.Z[20 + 65 * 12]) }, 1.0);
+            Assert.True(plan.Found, plan.Status);
+            MineOutcome o = w.Cut(plan.Targets[1], plan.Directions[1], HambachScenario.Cut(), false);
+            Assert.True(o.Ok && o.Sound, o.Status);
+            Assert.True(o.Removed["overburden"] > 0);
+            Assert.True(Math.Abs(w.OverburdenResidual()) < 1e-9);
+        }
+
+        [Fact]
+        public void Terrain_Fit_PlacesTheWindowByTheFractions_RowsAndColumnsTheRightWayRound()
+        {
+            // an asymmetric grid: the height rises by 0.02 m per column and 0.1 m per row (1000 m, 1 m cells)
+            int n = 1001;
+            var z = new double[n * n];
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) z[i + n * j] = 100 + 0.02 * i + 0.1 * j;
+            var g = new HeightGrid(z, n, n, 350000, 5640000, 1.0);
+            MineTerrain t = MineTerrain.Fit(g, 0.25, 0.75, 25, out string err);
+            Assert.True(t != null, err);
+            double x0 = g.X0 + 0.25 * (1000 - 800), y0 = g.Y0 + 0.75 * (1000 - 800);
+            double lo = g.Height(x0, y0);                                        // the lowest point is the south-west corner of the window
+            foreach (var (a, b) in new[] { (0, 0), (64, 0), (0, 64), (64, 64), (10, 40) }) {
+                double e = g.Height(x0 + a * 800.0 / 64, y0 + b * 800.0 / 64);
+                Assert.Equal(Math.Round((MineTerrain.ZMin + (e - lo) / 25) * 16) / 16, t.Z[a + 65 * b]);
+            }
+            Assert.True(t.Z[64 + 65 * 0] < t.Z[0 + 65 * 64], "the rows rise faster than the columns");
+            Assert.Equal(lo, t.MinMetres, 9);
+        }
+
+        [Fact]
+        public void Terrain_Read_EsriAsciiFile_GivesTheSameHeightsAsTheGrid()
+        {
+            HeightGrid g = SyntheticGrid(21, 50.0);
+            var sw = new System.IO.StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+            HeightGridWriter.WriteEsriAscii(sw, g);
+            byte[] bytes = System.Text.Encoding.ASCII.GetBytes(sw.ToString());
+            HeightGrid back = MineTerrain.Read(new System.IO.MemoryStream(bytes), "tile.ASC", out string err);   // the extension decides, and not by case
+            Assert.True(back != null, err);
+            Assert.Equal(g.NX, back.NX); Assert.Equal(g.NY, back.NY);
+            for (int j = 0; j < g.NY; j += 5) for (int i = 0; i < g.NX; i += 5) Assert.Equal(g[i, j], back[i, j], 6);
+            // the same bytes under an .xyz name are not an XYZ file
+            Assert.Null(MineTerrain.Read(new System.IO.MemoryStream(bytes), "tile.xyz", out err));
+        }
+
+        [Fact]
+        public void Terrain_Fit_GrowsTheUnitInStepsOfFive_ToTheSmallestFit()
+        {
+            HeightGrid g = SyntheticGrid();
+            MineTerrain t = MineTerrain.Fit(g, 0.5, 0.5, 5, out string err);
+            Assert.True(t != null, err);
+            Assert.Equal(0.0, t.UnitMetres % 5);
+            // the unit before it (5 m less) did not fit: a window of 32 * (u - 5) m has more than 7.25 (u - 5) m of relief
+            double u = t.UnitMetres - 5;
+            Assert.True(u >= 5);
+            MineTerrain smaller = MineTerrain.Fit(g, 0.5, 0.5, u, out err);
+            Assert.True(smaller == null || smaller.UnitMetres > u, "a smaller unit would have fitted");
+            Assert.True(t.Z.Max() <= MineTerrain.ZMax && t.Z.Min() == MineTerrain.ZMin);
+            // exact units for known reliefs (the synthetic hill scaled in height; the unit grows 5 m at a time from the start value): flat enough 5, then 15, then 20 (a step of 10 would give 25)
+            double Unit(double amp) { HeightGrid h = SyntheticGrid(); for (int k = 0; k < h.Z.Length; ++k) h.Z[k] = 100 + (h.Z[k] - 100) * amp; return MineTerrain.Fit(h, 0.5, 0.5, 5, out _).UnitMetres; }
+            Assert.Equal(5.0, Unit(0.5));
+            Assert.Equal(15.0, Unit(1.0));
+            Assert.Equal(20.0, Unit(1.6));
+        }
+
+        [Fact]
+        public void TerrainPatch_ExtendsByOneCellIntoTheNeighbours_AndStopsAtTheGrid()
+        {
+            Assert.Equal((0, 0, 9, 9), MineWorld.TerrainPatch(0, 0, 8, 64));       // no cell before the first chunk
+            Assert.Equal((7, 15, 17, 25), MineWorld.TerrainPatch(1, 2, 8, 64));     // a cell on every side
+            Assert.Equal((55, 55, 64, 64), MineWorld.TerrainPatch(7, 7, 8, 64));    // no node after the last
+        }
     }
 }
