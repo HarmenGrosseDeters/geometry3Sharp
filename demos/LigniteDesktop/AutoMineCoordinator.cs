@@ -27,6 +27,9 @@ namespace LigniteDesktop
 
         float _slewDir = 1f;
         bool _advancing;
+        float _sweepSeconds;   // simulated time of the current sweep
+        public float CooldownSeconds => _cooldown;
+        float _cooldown;       // remaining time the machine needs to dig off the last cut at its capacity
         MiningOptions _opts;
 
         public AutoExcavatorUnit(string id, string label, string spreaderId, ExcavatorSpec spec, List<Vector2> benchLine, List<Station> stations, MiningOptions opts)
@@ -77,6 +80,15 @@ namespace LigniteDesktop
                 return;
             }
 
+            if (_cooldown > 0f) {
+                // the cut is dug off at no more than the machine's capacity: wait for the rest of the time before the crawler step
+                _cooldown -= simDt;
+                if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
+                Z = store.SampleHeight(Pos.X, Pos.Y);
+                return;
+            }
+            _sweepSeconds += simDt;
+
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
             BoomSlew += _slewDir * 0.035f * simDt;
@@ -106,9 +118,18 @@ namespace LigniteDesktop
                 }
 
                 StationIndex = (StationIndex + 1) % Stations.Count;
-                _advancing = true;
+                _cooldown = MinDigSeconds(removed, Spec) - _sweepSeconds;
+                _sweepSeconds = 0f;
+                if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        /// <summary> Shortest time (s) in which a machine of this spec can dig <paramref name="bankM3"/> of bank volume: the material swells by SpreaderAgent.SwellFactor and the loose volume per hour is bounded by the spec's capacity. </summary>
+        public static float MinDigSeconds(double bankM3, ExcavatorSpec spec)
+        {
+            if (bankM3 <= 0 || spec == null || spec.CapacityLooseM3PerHour <= 0) return 0f;
+            return (float)(bankM3 * SpreaderAgent.SwellFactor / spec.CapacityLooseM3PerHour * 3600.0);
         }
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2f * MathF.PI; while (a < -MathF.PI) a += 2f * MathF.PI; return a; }

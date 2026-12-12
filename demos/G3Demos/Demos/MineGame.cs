@@ -869,13 +869,15 @@ namespace G3Demos.Demos
         public string Name = "";
         public double Length, Width, Height, Wheel, Reach;
         public int Buckets = 18;
+        /// <summary> Theoretical digging capacity in loose m3 per hour. Bagger 288/293: 240,000 m3 per day (published, en.wikipedia.org/wiki/Bagger_288) = 10,000 m3/h. 1950s class: assumed, scaled with the wheel area. </summary>
+        public double CapacityLooseM3PerHour = 10000;
         public string Source = "";
         public double MaxBench => 1.8 * Wheel;
         public double MinBerm => 1.1 * Width;
 
         public static readonly ExcavatorSpec Bagger288 = new ExcavatorSpec { Name = "Bagger 288 (RWE)", Length = 220, Width = 46, Height = 96, Wheel = 21.6, Reach = 85, Source = "published: 220 x 46 x 96 m, wheel 21.6 m, 18 buckets; assumed: reach" };
         public static readonly ExcavatorSpec Bagger293 = new ExcavatorSpec { Name = "Bagger 293 (RWE)", Length = 225, Width = 46, Height = 96, Wheel = 21.3, Reach = 88, Source = "published: 225 x 46 x 96 m, wheel about 21.3 m, 18 buckets; assumed: reach" };
-        public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
+        public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, CapacityLooseM3PerHour = 3500, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
         public static readonly ExcavatorSpec[] Presets = { Bagger288, Bagger293, Class1950s };
 
         /// <summary> the cut of one pass at a scale of <paramref name="unitMetres"/> metres per unit: radii snapped to 1/16 unit, the height the machine's bench (at most <see cref="MaxBench"/>) </summary>

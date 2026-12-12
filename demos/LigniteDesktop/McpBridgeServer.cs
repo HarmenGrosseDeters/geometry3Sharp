@@ -28,12 +28,14 @@ namespace LigniteDesktop
         readonly Func<string, JsonObject, Task<McpToolResult>> _dispatchTool;
         readonly HttpListener _listener = new HttpListener();
         CancellationTokenSource _cts;
+        readonly int _port;
         public string EndpointUrl { get; }
         public bool IsListening { get; private set; }
 
         public McpBridgeServer(Func<string, JsonObject, Task<McpToolResult>> dispatchTool, int port = DefaultPort)
         {
             _dispatchTool = dispatchTool ?? throw new ArgumentNullException(nameof(dispatchTool));
+            _port = port;
             EndpointUrl = $"http://127.0.0.1:{port}/";
         }
 
@@ -65,9 +67,15 @@ namespace LigniteDesktop
         async Task HandleHttpAsync(HttpListenerContext ctx)
         {
             try {
-                ctx.Response.AddHeader("Access-Control-Allow-Origin", "http://127.0.0.1");
-                ctx.Response.AddHeader("Access-Control-Allow-Headers", "Content-Type");
-                if (ctx.Request.HttpMethod == "OPTIONS") {
+                // DNS-rebinding and cross-site guard: the server is for local tools, not for web pages
+                string host = ctx.Request.Headers["Host"] ?? "";
+                bool hostOk = host == $"127.0.0.1:{_port}" || host == $"localhost:{_port}";
+                if (!hostOk || !string.IsNullOrEmpty(ctx.Request.Headers["Origin"])) {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Close();
+                    return;
+                }
+                                if (ctx.Request.HttpMethod == "OPTIONS") {
                     ctx.Response.StatusCode = 204;
                     ctx.Response.Close();
                     return;

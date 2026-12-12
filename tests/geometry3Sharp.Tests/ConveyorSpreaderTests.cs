@@ -151,6 +151,37 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void AutoExcavator_NeverDiggsFasterThanCapacity()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            // a low capacity makes the cap, not the slewing and crawling, the limit (uncapped this unit digs thousands of m3/h)
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var slow = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = 300 };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = slow, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            Assert.NotEmpty(stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, slow, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            const float dt = 2f; const int steps = 3000;
+            var touched = new HashSet<int>();
+            for (int i = 0; i < steps; ++i) unit.Step(dt, 0.05f, store, net, touched);
+            double looseRate = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor / (steps * dt + unit.CooldownSeconds) * 3600.0; // the dig-off time still owed counts
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig");
+            Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
+        }
+
+        [Fact]
+        public void MinDigSeconds_MatchesPublishedCapacity()
+        {
+            // 240,000 loose m3 per day = 10,000 m3/h: 8,000 bank m3 (swell 1.25) take one hour
+            Assert.Equal(3600f, AutoExcavatorUnit.MinDigSeconds(8000.0, G3Demos.Demos.ExcavatorSpec.Bagger288), 1);
+        }
+
+        [Fact]
         public void TerrainPlanner_PlanConveyorRoute_AvoidsSteepPitDrop()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 100.0);
