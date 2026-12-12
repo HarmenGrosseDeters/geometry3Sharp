@@ -1,6 +1,8 @@
 // Render and input layer of the tunnel digger demo (Pages/DigGame.razor, Demos/DigGame.cs). All geometry, digging and checks are computed in C#;
 // this file draws the chunk meshes with three.js, moves the camera (z is up, as in the library), and picks the point under the pointer.
-// Controls: drag = look, W A S D = move, Q / E = down / up, Shift = fast, click (without dragging) = dig at the pointer.
+// Controls:
+//  - Tunnel / Road tunnel: drag = look, W A S D = move, Q / E = down / up, Shift = fast, click = dig
+//  - Lignite mine (orbit mode): left-drag = orbit, right/middle-drag (or Shift+left-drag) = pan, scroll = zoom, W A S D / Q E = move target, F = focus excavator, click = action
 import * as THREE from 'three';
 
 let renderer, scene, camera, canvasEl, dotnet, ghost;
@@ -9,25 +11,36 @@ const keys = new Set();
 let yaw = 0.6, pitch = -0.5, brushRadius = 0.5, running = false, hover = null;
 const raycaster = new THREE.Raycaster();
 const pos = new THREE.Vector3(-6, -6, 12);
+const target = new THREE.Vector3(16, 16, 6);
+let orbitMode = false, orbitDist = 26, followExcavator = false, camGoal = null;
+let mineCenter = new THREE.Vector3(16, 16, 6), mineSize = [32, 32, 12];
 
 function lookDir() {
     return new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch));
 }
 
 function applyCamera() {
+    if (orbitMode) pos.copy(target).addScaledVector(lookDir(), -orbitDist);
     camera.position.copy(pos);
-    camera.lookAt(pos.clone().add(lookDir()));
+    camera.lookAt(orbitMode ? target : pos.clone().add(lookDir()));
 }
 
-window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
+window.addEventListener('keydown', e => {
+    if (!running) return;
+    if (e.code === 'KeyF' && orbitMode && !e.target?.matches('input,select,textarea')) { focusExcavator(); return; }
+    keys.add(e.code);
+});
 window.addEventListener('keyup', e => keys.delete(e.code));
-let frontSide = false, mineStyle = false, excavator = null, wheel = null;
+let frontSide = false, mineStyle = false, excavator = null, undercarriage = null, superstructure = null, wheelBoomGroup = null, dischargeBoomGroup = null, hoistCableL = null, hoistCableR = null, wheel = null, wheelSpin = 0.9, spoilLumps = [];
 
 // a tab (Tunnel digger, Lignite mine) calls init with its own canvas; a canvas of an earlier tab is released first
 export function init(canvas, ref, size, front = false, style = '') {
     dotnet = ref;
     frontSide = front;
     mineStyle = style === 'mine';
+    orbitMode = mineStyle;
+    mineSize = size ? [...size] : [32, 32, 12];
+    mineCenter.set(mineSize[0] / 2, mineSize[1] / 2, mineSize[2] * 0.5);
     if (renderer && canvasEl !== canvas) {
         running = false;
         for (const m of chunks.values()) { m.geometry.dispose(); m.material.dispose(); }
@@ -42,7 +55,7 @@ export function init(canvas, ref, size, front = false, style = '') {
         if (mineStyle) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; }
         scene = new THREE.Scene();
         scene.background = new THREE.Color(0xcfd8e3);
-        camera = new THREE.PerspectiveCamera(60, 1, 0.05, 500);
+        camera = new THREE.PerspectiveCamera(60, 1, 0.05, 1500);
         camera.up.set(0, 0, 1);
         scene.add(new THREE.HemisphereLight(0xffffff, 0x706a60, 1.5));
         const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -51,13 +64,21 @@ export function init(canvas, ref, size, front = false, style = '') {
         ghost = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.35, depthWrite: false }));
         ghost.visible = false;
         scene.add(ghost);
-        if (mineStyle) buildMineScene(size); else {
+        if (mineStyle) {
+            buildMineScene(size);
+            target.copy(mineCenter);
+            orbitDist = Math.max(mineSize[0], mineSize[1]) * 0.95;
+            yaw = 0.85; pitch = -0.62; camGoal = null;
+        } else {
         const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size[0], size[1], size[2])), new THREE.LineBasicMaterial({ color: 0x475569 }));
         box.position.set(size[0] / 2, size[1] / 2, size[2] / 2);
         scene.add(box);
         }
+        let lastW = 0, lastH = 0;
         const resize = () => {
             const w = canvas.clientWidth || 800, h = canvas.clientHeight || 500;
+            if (w === lastW && h === lastH) return;
+            lastW = w; lastH = h;
             renderer.setSize(w, h, false);
             camera.aspect = w / h;
             camera.updateProjectionMatrix();
@@ -65,32 +86,88 @@ export function init(canvas, ref, size, front = false, style = '') {
         new ResizeObserver(() => requestAnimationFrame(resize)).observe(canvas);
         resize();
         let down = null;
-        canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
+        canvas.addEventListener('contextmenu', e => { if (orbitMode) e.preventDefault(); });
+        canvas.addEventListener('wheel', e => {
+            if (!orbitMode) return;
+            e.preventDefault();
+            camGoal = null;
+            const maxDist = Math.max(220, Math.max(mineSize[0], mineSize[1]) * 4);
+            orbitDist = Math.max(2.5, Math.min(maxDist, orbitDist * Math.exp(e.deltaY * 0.0012)));
+            applyCamera();
+        }, { passive: false });
+        canvas.addEventListener('pointerdown', e => {
+            down = { x: e.clientX, y: e.clientY, button: e.button, shift: e.shiftKey, moved: false };
+            canvas.setPointerCapture(e.pointerId);
+        });
         canvas.addEventListener('pointermove', e => {
             if (down) {
                 const dx = e.clientX - down.x, dy = e.clientY - down.y;
                 if (Math.abs(dx) + Math.abs(dy) > 3) down.moved = true;
-                if (down.moved) { yaw -= dx * 0.005; pitch = Math.max(-1.5, Math.min(1.5, pitch - dy * 0.005)); down.x = e.clientX; down.y = e.clientY; }
+                if (down.moved) {
+                    camGoal = null;
+                    if (orbitMode && (down.button === 2 || down.button === 1 || down.shift)) {
+                        const f = lookDir();
+                        const flat = new THREE.Vector3(f.x, f.y, 0);
+                        if (flat.lengthSq() > 1e-6) flat.normalize(); else flat.set(1, 0, 0);
+                        const right = new THREE.Vector3(flat.y, -flat.x, 0);
+                        const panScale = orbitDist * 0.0016;
+                        target.addScaledVector(right, -dx * panScale);
+                        target.addScaledVector(flat, dy * panScale);
+                    } else {
+                        const sens = orbitMode ? 0.006 : 0.005;
+                        yaw -= dx * sens;
+                        const maxPitch = orbitMode ? 0.35 : 1.5;
+                        pitch = Math.max(-1.52, Math.min(maxPitch, pitch - dy * sens));
+                    }
+                    down.x = e.clientX; down.y = e.clientY;
+                }
             }
             hover = { x: e.clientX, y: e.clientY };
         });
         canvas.addEventListener('pointerup', async e => {
             const d = down; down = null;
-            if (d && !d.moved) await digAt(e.clientX, e.clientY);
+            if (d && !d.moved && d.button === 0) await digAt(e.clientX, e.clientY);
         });
         let last = performance.now();
         const loop = now => {
             if (!running) return;
             const dt = Math.min(0.1, (now - last) / 1000); last = now;
-            const speed = (keys.has('ShiftLeft') ? 10 : 4) * dt;
-            const f = lookDir(), flat = new THREE.Vector3(f.x, f.y, 0).normalize(), right = new THREE.Vector3(flat.y, -flat.x, 0);
-            if (keys.has('KeyW')) pos.addScaledVector(f, speed);
-            if (keys.has('KeyS')) pos.addScaledVector(f, -speed);
-            if (keys.has('KeyD')) pos.addScaledVector(right, speed);
-            if (keys.has('KeyA')) pos.addScaledVector(right, -speed);
-            if (keys.has('KeyE')) pos.z += speed;
-            if (keys.has('KeyQ')) pos.z -= speed;
-            if (wheel) wheel.rotation.y += dt * 0.9;
+            const fast = keys.has('ShiftLeft') || keys.has('ShiftRight');
+            const f = lookDir(), flat = new THREE.Vector3(f.x, f.y, 0);
+            if (flat.lengthSq() > 1e-6) flat.normalize(); else flat.set(1, 0, 0);
+            const right = new THREE.Vector3(flat.y, -flat.x, 0);
+            if (orbitMode) {
+                const moveSpeed = orbitDist * (fast ? 1.5 : 0.65) * dt;
+                const moved = keys.has('KeyW') || keys.has('KeyS') || keys.has('KeyA') || keys.has('KeyD') || keys.has('KeyE') || keys.has('KeyQ') ||
+                    keys.has('ArrowUp') || keys.has('ArrowDown') || keys.has('ArrowLeft') || keys.has('ArrowRight');
+                if (moved) camGoal = null;
+                if (keys.has('KeyW') || keys.has('ArrowUp')) target.addScaledVector(flat, moveSpeed);
+                if (keys.has('KeyS') || keys.has('ArrowDown')) target.addScaledVector(flat, -moveSpeed);
+                if (keys.has('KeyD') || keys.has('ArrowRight')) target.addScaledVector(right, moveSpeed);
+                if (keys.has('KeyA') || keys.has('ArrowLeft')) target.addScaledVector(right, -moveSpeed);
+                if (keys.has('KeyE')) target.z += moveSpeed * 0.6;
+                if (keys.has('KeyQ')) target.z -= moveSpeed * 0.6;
+                if (camGoal) {
+                    const a = 1 - Math.exp(-7 * dt);
+                    target.lerp(camGoal.target, a);
+                    orbitDist += (camGoal.dist - orbitDist) * a;
+                    yaw += (camGoal.yaw - yaw) * a;
+                    pitch += (camGoal.pitch - pitch) * a;
+                    if (target.distanceTo(camGoal.target) < 0.05 && Math.abs(orbitDist - camGoal.dist) < 0.05) camGoal = null;
+                } else if (followExcavator && excavator && excavator.visible) {
+                    const a = 1 - Math.exp(-5 * dt);
+                    target.lerp(new THREE.Vector3(pose.x, pose.y, pose.z + 1.5), a);
+                }
+            } else {
+                const speed = (fast ? 10 : 4) * dt;
+                if (keys.has('KeyW')) pos.addScaledVector(f, speed);
+                if (keys.has('KeyS')) pos.addScaledVector(f, -speed);
+                if (keys.has('KeyD')) pos.addScaledVector(right, speed);
+                if (keys.has('KeyA')) pos.addScaledVector(right, -speed);
+                if (keys.has('KeyE')) pos.z += speed;
+                if (keys.has('KeyQ')) pos.z -= speed;
+            }
+            if (wheel) wheel.rotation.y += dt * wheelSpin;
             updateExcavator(dt);
             updateCart(dt);
             applyCamera();
@@ -272,7 +349,29 @@ async function digAt(cx, cy) {
 }
 
 // for the browser check: the camera, and a pointer click at a canvas position given as fractions
-export function setCamera(x, y, z, yawRad, pitchRad) { pos.set(x, y, z); yaw = yawRad; pitch = pitchRad; applyCamera(); }
+export function setCamera(x, y, z, yawRad, pitchRad) {
+    camGoal = null;
+    pos.set(x, y, z); yaw = yawRad; pitch = pitchRad;
+    if (orbitMode) target.copy(pos).addScaledVector(lookDir(), orbitDist);
+    applyCamera();
+}
+export function setFollowExcavator(on) { followExcavator = !!on; }
+export function focusExcavator() {
+    if (!orbitMode) return;
+    if (excavator && excavator.visible) {
+        camGoal = { target: new THREE.Vector3(pose.x, pose.y, pose.z + 1.5), dist: Math.max(10, Math.min(orbitDist, 20)), yaw, pitch: Math.min(-0.35, Math.max(-1.1, pitch)) };
+    } else {
+        setCameraPreset('overview');
+    }
+}
+export function setCameraPreset(preset) {
+    if (!orbitMode) return;
+    const d = Math.max(mineSize[0], mineSize[1]) * 0.95;
+    if (preset === 'overview') camGoal = { target: mineCenter.clone(), dist: d, yaw: 0.85, pitch: -0.62 };
+    else if (preset === 'top') camGoal = { target: mineCenter.clone(), dist: d * 1.1, yaw: Math.PI / 2, pitch: -1.48 };
+    else if (preset === 'side') camGoal = { target: mineCenter.clone(), dist: d * 0.85, yaw: 0.15, pitch: -0.28 };
+    else if (preset === 'excavator') focusExcavator();
+}
 export function pickInfo(fx, fy) {
     const r = canvasEl.getBoundingClientRect();
     camera.updateMatrixWorld();
@@ -283,23 +382,44 @@ export function screenPoint(fx, fy) { const r = canvasEl.getBoundingClientRect()
 export function chunkCount() { return chunks.size; }
 
 // ---- open pit look (Lignite mine tab): strata by height in the fragment shader, sun with shadows, apron, fog, a bucket-wheel excavator ----
+const strataUniforms = { uTop: { value: 10.0 }, uTerrain: { value: 0.0 } };
+let apron = null;
+
 function strataMaterial(mat) {
     mat.onBeforeCompile = shader => {
+        shader.uniforms.uTop = strataUniforms.uTop;
+        shader.uniforms.uTerrain = strataUniforms.uTerrain;
         shader.vertexShader = shader.vertexShader
-            .replace('#include <common>', '#include <common>\nvarying vec3 vWp;')
-            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+            .replace('#include <common>', '#include <common>\nvarying vec3 vWp;\nvarying float vWz;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWz = normal.z;');
         shader.fragmentShader = shader.fragmentShader
             .replace('#include <common>', `#include <common>
+uniform float uTop;
+uniform float uTerrain;
 varying vec3 vWp;
+varying float vWz;
 vec3 strata(float z, vec2 xy) {
-    z -= 0.01;                                   // a floor exactly at a band edge takes the colour of the layer below it
+    z -= 0.01;
     vec3 c;
-    if (z >= 9.7) c = vec3(0.30, 0.34, 0.18);    // top soil
-    else if (z >= 8.0) c = vec3(0.74, 0.63, 0.40);   // loess
-    else if (z >= 6.0) c = vec3(0.86, 0.80, 0.58);   // sand
-    else if (z >= 4.0) c = vec3(0.50, 0.55, 0.60);   // grey clay
-    else if (z >= 2.0) c = vec3(0.42, 0.32, 0.24);   // brown clay
-    else c = vec3(0.07, 0.065, 0.06);            // lignite
+    if (uTerrain > 0.5) {
+        if (z < 2.0) c = vec3(0.07, 0.065, 0.06);
+        else {
+            float u = clamp((z - 2.0) / max(1.0, uTop - 2.0), 0.0, 1.0);
+            if (u >= 0.72 && vWz >= 0.90) c = mix(vec3(0.32, 0.38, 0.20), vec3(0.24, 0.31, 0.16), clamp((u - 0.72) * 3.5, 0.0, 1.0));
+            else if (u >= 0.58) c = vec3(0.84, 0.76, 0.56);   // upper loess / sand benches
+            else if (u >= 0.42) c = vec3(0.76, 0.67, 0.46);   // sand
+            else if (u >= 0.26) c = vec3(0.56, 0.52, 0.46);   // grey clay
+            else if (u >= 0.14) c = vec3(0.40, 0.31, 0.24);   // brown clay
+            else c = vec3(0.11, 0.095, 0.085);                // exposed lignite seam floor
+        }
+    } else {
+        if (z >= 9.7) c = vec3(0.30, 0.34, 0.18);
+        else if (z >= 8.0) c = vec3(0.74, 0.63, 0.40);
+        else if (z >= 6.0) c = vec3(0.86, 0.80, 0.58);
+        else if (z >= 4.0) c = vec3(0.50, 0.55, 0.60);
+        else if (z >= 2.0) c = vec3(0.42, 0.32, 0.24);
+        else c = vec3(0.07, 0.065, 0.06);
+    }
     float n = fract(sin(dot(floor(xy * 1.5), vec2(12.9898, 78.233))) * 43758.5453);
     return c * (0.92 + 0.16 * n);
 }`)
@@ -307,6 +427,25 @@ vec3 strata(float z, vec2 xy) {
     };
 }
 
+export function setMineBounds(sx, sy, topZ, isTerrain) {
+    mineSize = [sx, sy, topZ];
+    mineCenter.set(sx / 2, sy / 2, topZ * 0.5);
+    strataUniforms.uTop.value = topZ;
+    strataUniforms.uTerrain.value = isTerrain ? 1.0 : 0.0;
+    // master keeps the apron for terrain mines and sets its height in setApronZ
+    const maxDim = Math.max(sx, sy);
+    if (camera) { camera.far = Math.max(1200, maxDim * 12); camera.updateProjectionMatrix(); }
+    if (scene && scene.fog) { scene.fog.near = Math.max(70, maxDim * 2.2); scene.fog.far = Math.max(190, maxDim * 6.0); }
+    const sun = scene ? scene.children.find(o => o.isDirectionalLight) : null;
+    if (sun) {
+        const cx = sx / 2, cy = sy / 2, r = Math.max(34, maxDim * 0.72);
+        sun.position.set(cx - maxDim * 0.65, cy - maxDim * 0.85, Math.max(24, maxDim * 0.8));
+        sun.target.position.set(cx, cy, topZ * 0.4);
+        const cam = sun.shadow.camera;
+        cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r; cam.far = Math.max(120, maxDim * 3.5);
+        cam.updateProjectionMatrix();
+    }
+}
 let apronMesh = null;
 // the ground around the field starts at the height of the field's border (a terrain mine has no flat top)
 export function setApronZ(z) { if (apronMesh) apronMesh.position.z = z; }
@@ -320,7 +459,7 @@ function buildMineScene(size) {
     // the apron is the ground around the field: a plane with the field cut out (a full plane would cover the pit)
     const shape = new THREE.Shape([new THREE.Vector2(-200, -200), new THREE.Vector2(200, -200), new THREE.Vector2(200, 200), new THREE.Vector2(-200, 200)]);
     shape.holes.push(new THREE.Path([new THREE.Vector2(-cx, -cy), new THREE.Vector2(-cx, cy), new THREE.Vector2(cx, cy), new THREE.Vector2(cx, -cy)]));
-    const apron = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0x77805a, roughness: 1, side: THREE.DoubleSide }));
+    apron = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0x77805a, roughness: 1, side: THREE.DoubleSide }));
     apron.position.set(cx, cy, size[2]);
     apron.receiveShadow = true;
     scene.add(apron);
@@ -339,75 +478,152 @@ function buildMineScene(size) {
     scene.children.filter(o => o.isHemisphereLight).forEach(h => { h.intensity = 0.65; });
 }
 
-// A bucket-wheel excavator drawn in metres from its spec { length, width, height, wheel, reach, buckets } (the Bagger 288: 220 m long, 46 m wide, 96 m high, wheel 21.6 m,
-// 18 buckets, 12 crawler tracks of 3.8 m in three rows) and scaled to the mine (1 unit = `metres` m). x is the heading, the pivot (the slewing axis) is the origin, the wheel centre is `reach`
-// metres ahead and its lowest point touches the floor the machine stands on.
-let excKey = '';
+// A bucket-wheel excavator drawn in metres from its spec { length, width, height, wheel, reach, buckets } (Bagger 288/289/293: 220-225 m long, 45-46 m undercarriage, 96 m high,
+// wheel 21.6 m, 18 buckets, 12 crawler tracks in 3 rows, tilted/skewed wheel with Austragsschurre + Radband, A-frame pylon, counterweight boom, and Verladebrücke + Beladegerät).
+let excKey = '', excSpec = null;
 function buildExcavator(EXC) {
+    excSpec = EXC;
+    spoilLumps = [];
     const reach = EXC.reach;
     const yellow = new THREE.MeshStandardMaterial({ color: 0xf0a800, roughness: 0.6 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x33363b, roughness: 0.8 });
     const steel = new THREE.MeshStandardMaterial({ color: 0x8a8f98, roughness: 0.5, metalness: 0.4 });
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.95 });
+    const lumpMat = new THREE.MeshStandardMaterial({ color: 0x8b6f47, roughness: 0.9 });
     const g = new THREE.Group();
-    const box = (sx, sy, sz, mat, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m); return m; };
-    // a rod between two points (lattice booms, cables): a box turned from +x to the direction
-    const rod = (a, b, w, mat) => {
+    const box = (parent, sx, sy, sz, mat, x, y, z) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+        m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; parent.add(m); return m;
+    };
+    const rod = (parent, a, b, w, mat) => {
         const d = b.clone().sub(a), len = d.length();
         const m = new THREE.Mesh(new THREE.BoxGeometry(len, w, w), mat);
         m.position.copy(a).add(b).multiplyScalar(0.5);
         m.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), d.normalize());
-        m.castShadow = true;
-        g.add(m);
+        m.castShadow = true; parent.add(m); return m;
     };
     const V = (x, y, z) => new THREE.Vector3(x, y, z);
-    // undercarriage: three rows of four crawler tracks, 46 m across in all
+
+    // 1. Undercarriage (12 crawler tracks in 3 rows + portal + slewing ring Drehkranz): stays planted during slewing cuts
+    undercarriage = new THREE.Group();
     const track = Math.min(3.8, EXC.width / 12);
     for (const x of [-14, 0, 14]) {
-        for (let k = 0; k < 4; ++k) box(18, track, 4.5, dark, x, -EXC.width / 2 + track / 2 + k * (EXC.width - track) / 3, 2.25);
-        box(10, EXC.width - 2, 2.5, steel, x, 0, 5.5);
+        for (let k = 0; k < 4; ++k) box(undercarriage, 18, track, 4.5, dark, x, -EXC.width / 2 + track / 2 + k * (EXC.width - track) / 3, 2.25);
+        box(undercarriage, 10, EXC.width - 2, 2.5, steel, x, 0, 5.5);
     }
-    // superstructure on the slewing ring
-    box(40, 26, 14, yellow, -2, 0, 14);
-    box(14, 12, 9, yellow, 8, 0, 25.5);                      // operator cabin
-    box(24, 16, 12, dark, -28, 0, 19);                        // machinery house at the rear
-    // mast (pylon) to the full height, with the two cable stays
-    const top = V(-6, 0, EXC.height);
-    box(5, 5, EXC.height - 20, steel, -6, 0, 20 + (EXC.height - 20) / 2);
-    // wheel boom: lattice from the slewing ring to the wheel hub; the hub is `wheel / 2` above the floor
+    const ringCollar = new THREE.Mesh(new THREE.CylinderGeometry(13, 14, 3.5, 24), steel);
+    ringCollar.rotation.x = Math.PI / 2; ringCollar.position.set(0, 0, 7.5); ringCollar.castShadow = true;
+    undercarriage.add(ringCollar);
+    g.add(undercarriage);
+
+    // 2. Superstructure (Oberwagen): slews on the Drehkranz
+    superstructure = new THREE.Group();
+    box(superstructure, 42, 26, 13, yellow, -2, 0, 14);
+    box(superstructure, 14, 10, 8, yellow, 10, 5.5, 24.5);                   // forward operator cabin (side-mounted like 288)
+    box(superstructure, 24, 16, 12, dark, -28, 0, 19);                        // machinery house
+    // A-frame twin-leg pylon (96 m high)
+    const topL = V(-6, 4.5, EXC.height), topR = V(-6, -4.5, EXC.height);
+    rod(superstructure, V(-10, 9, 20), topL, 3.2, steel);
+    rod(superstructure, V(-10, -9, 20), topR, 3.2, steel);
+    rod(superstructure, topL, topR, 3.0, steel);
+    // Counterweight boom & counterweight
+    box(superstructure, 28, 16, 13, dark, -56, 0, 31);
+    rod(superstructure, V(-12, 5, 32), V(-56, 5, 33), 2.4, yellow);
+    rod(superstructure, V(-12, -5, 32), V(-56, -5, 33), 2.4, yellow);
+    rod(superstructure, topL, V(-56, 5, 36), 0.7, steel);
+    rod(superstructure, topR, V(-56, -5, 36), 0.7, steel);
+
+    // 3. Wheel boom (Schaufelradausleger) with Radband conveyor & tilted/skewed Schaufelrad + Austragsschurre
     const hubZ = EXC.wheel / 2 + 1;
-    const root = V(4, 0, 32), hub = V(reach, 0, hubZ);
-    rod(root.clone().add(V(0, 2.2, 0)), hub.clone().add(V(0, 2.2, 0)), 2.2, yellow);
-    rod(root.clone().add(V(0, -2.2, 0)), hub.clone().add(V(0, -2.2, 0)), 2.2, yellow);
-    rod(top, hub.clone().add(V(0, 0, 2)), 0.7, steel);
-    // discharge boom with its conveyor to the rear, and the counterweight boom
-    const tail = V(-EXC.length / 2 - 5 + 30, 0, 24);
-    rod(V(-12, 0, 30), tail, 3.2, yellow);
-    rod(top, tail, 0.7, steel);
-    box(26, 14, 12, dark, -52, 0, 30);                        // counterweight
-    rod(V(-12, 0, 33), V(-52, 0, 33), 2.4, yellow);
-    // the bucket wheel: a ring with 18 buckets, turning about the lateral axis
+    const root = V(4, 0, 30), hub = V(reach, 0, hubZ);
+    wheelBoomGroup = new THREE.Group();
+    wheelBoomGroup.position.copy(root);
+    const relHub = hub.clone().sub(root);
+    rod(wheelBoomGroup, V(0, 2.8, 0), relHub.clone().add(V(0, 2.8, 0)), 2.2, yellow);
+    rod(wheelBoomGroup, V(0, -2.8, 0), relHub.clone().add(V(0, -2.8, 0)), 2.2, yellow);
+    rod(wheelBoomGroup, V(0, 0, 3.2), relHub.clone().add(V(0, 0, 3.2)), 1.4, yellow);
+    rod(wheelBoomGroup, V(0, 0, -0.5), relHub.clone().add(V(0, 0, -0.5)), 3.2, beltMat); // Radband conveyor belt
+    // Animated spoil lumps on the Radband
+    for (let i = 0; i < 6; ++i) {
+        const lump = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.2, 1.4), lumpMat);
+        lump.visible = false;
+        lump.userData.phase = i / 6;
+        lump.userData.relHub = relHub;
+        wheelBoomGroup.add(lump);
+        spoilLumps.push(lump);
+    }
+    // Tilted & skewed wheel mount (Freischnittwinkel + Verkippung)
+    const wheelMount = new THREE.Group();
+    wheelMount.position.copy(relHub);
+    wheelMount.rotation.z = 0.08;
+    wheelMount.rotation.x = 0.09;
     wheel = new THREE.Group();
-    wheel.position.copy(hub);
     const R = EXC.wheel / 2;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(R - 0.6, 0.6, 8, 36), steel);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(R - 0.6, 0.7, 8, 36), steel);
     ring.rotation.x = Math.PI / 2; ring.castShadow = true; wheel.add(ring);
     for (let i = 0; i < EXC.buckets; ++i) {
         const a = (i / EXC.buckets) * Math.PI * 2;
-        const b = new THREE.Mesh(new THREE.BoxGeometry(2.2, 3.2, 2.4), yellow);
+        const b = new THREE.Mesh(new THREE.BoxGeometry(2.4, 3.4, 2.6), yellow);
         b.position.set(Math.cos(a) * R, 0, Math.sin(a) * R);
-        b.rotation.y = -a;
-        b.castShadow = true;
-        wheel.add(b);
+        b.rotation.y = -a; b.castShadow = true; wheel.add(b);
     }
-    const hubBox = new THREE.Mesh(new THREE.BoxGeometry(3, 5, 3), steel); wheel.add(hubBox);
-    g.add(wheel);
+    wheel.add(new THREE.Mesh(new THREE.BoxGeometry(3.5, 5.5, 3.5), steel));
+    wheelMount.add(wheel);
+    // Schaufelradaustragsschurre (45 deg chute transferring material onto the Radband)
+    const chute = new THREE.Mesh(new THREE.BoxGeometry(5, 3.6, 6), steel);
+    chute.position.set(-3.5, -2.5, -1.5); chute.rotation.y = 0.75; chute.castShadow = true;
+    wheelMount.add(chute);
+    wheelBoomGroup.add(wheelMount);
+    superstructure.add(wheelBoomGroup);
+
+    // Twin hoist cables from A-frame pylon top to wheel boom tip
+    hoistCableL = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 0.6), steel);
+    hoistCableR = new THREE.Mesh(new THREE.BoxGeometry(1, 0.6, 0.6), steel);
+    superstructure.add(hoistCableL);
+    superstructure.add(hoistCableR);
+
+    // 4. Verladebrücke + Beladegerät (Trichterwagen on crawlers) at the rear
+    dischargeBoomGroup = new THREE.Group();
+    dischargeBoomGroup.position.set(-14, 0, 22);
+    const bridgeLen = Math.max(45, EXC.length * 0.36);
+    const bridgeEnd = V(-bridgeLen, 0, -8);
+    rod(dischargeBoomGroup, V(0, 1.5, 0), bridgeEnd.clone().add(V(0, 1.5, 0)), 1.6, yellow);
+    rod(dischargeBoomGroup, V(0, -1.5, 0), bridgeEnd.clone().add(V(0, -1.5, 0)), 1.6, yellow);
+    rod(dischargeBoomGroup, V(0, 0, 0.6), bridgeEnd.clone().add(V(0, 0, 0.6)), 2.4, beltMat);
+    // Beladegerät / Trichterwagen (crawler-mounted hopper unit at the end of the bridge)
+    const tr = new THREE.Group();
+    tr.position.set(-bridgeLen, 0, -22);
+    box(tr, 14, 3.2, 3.2, dark, 0, 6.5, 1.6);
+    box(tr, 14, 3.2, 3.2, dark, 0, -6.5, 1.6);
+    box(tr, 10, 14, 3, steel, 0, 0, 4.5);
+    box(tr, 8, 8, 9, yellow, 0, 0, 11);
+    dischargeBoomGroup.add(tr);
+    superstructure.add(dischargeBoomGroup);
+
+    g.add(superstructure);
     return g;
 }
 
-// The machine: a group with the model in metres, scaled to the mine; `pose` is where it stands (x, y, z of the floor) and its heading in radians.
-// showExcavator places it at once (loading a mine); driveExcavator moves it there by a smooth drive and turn, and resolves when it has arrived.
-const pose = { x: 0, y: 0, z: 0, yaw: 0, scale: 1 };
-let driveGoal = null, driveDone = null;
+function updateHoistCable() {
+    if (!hoistCableL || !hoistCableR || !excSpec || !wheelBoomGroup) return;
+    const setCable = (mesh, topY, tipY) => {
+        const top = new THREE.Vector3(-6, topY, excSpec.height);
+        const root = new THREE.Vector3(4, 0, 30);
+        const relHub = new THREE.Vector3(excSpec.reach - 4, tipY, excSpec.wheel / 2 + 1 - 30 + 2);
+        relHub.applyAxisAngle(new THREE.Vector3(0, 1, 0), pose.boomPitch);
+        const tip = root.add(relHub);
+        const d = tip.clone().sub(top), len = d.length();
+        mesh.scale.set(len, 1, 1);
+        mesh.position.copy(top).add(tip).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), d.normalize());
+    };
+    setCable(hoistCableL, 4.5, 2.8);
+    setCable(hoistCableR, -4.5, -2.8);
+}
+
+// The machine: undercarriage heading `yaw`, superstructure slewing angle `slewYaw`, boom hoist `boomPitch`, discharge boom `dischargeYaw`.
+const pose = { x: 0, y: 0, z: 0, yaw: 0, slewYaw: 0, boomPitch: 0, dischargeYaw: 0, scale: 1 };
+let driveGoal = null, driveDone = null, slewGoal = null, slewDone = null, slewDir = 1;
 function placeExcavator(metres, spec) {
     if (!scene) return;
     const key = JSON.stringify(spec);
@@ -426,60 +642,132 @@ function applyExcavator() {
     if (!excavator) return;
     excavator.position.set(pose.x, pose.y, pose.z);
     excavator.rotation.z = pose.yaw;
+    if (superstructure) superstructure.rotation.z = pose.slewYaw;
+    if (wheelBoomGroup) wheelBoomGroup.rotation.y = pose.boomPitch;
+    if (dischargeBoomGroup) dischargeBoomGroup.rotation.z = pose.dischargeYaw;
+    updateHoistCable();
     excavator.scale.setScalar(pose.scale);
 }
 // the ground under (x, y): the highest drawn surface, so the machine follows the floor it drives on
 function groundZ(x, y, fallback) {
-    const rc = new THREE.Raycaster(new THREE.Vector3(x, y, 40), new THREE.Vector3(0, 0, -1));
+    const rc = new THREE.Raycaster(new THREE.Vector3(x, y, Math.max(100, (mineSize[2] || 40) + 20)), new THREE.Vector3(0, 0, -1));
     const hits = rc.intersectObjects([...chunks.values()], false);
     return hits.length ? hits[0].point.z : fallback;
 }
 function turnsToYaw(turns) { return turns * Math.PI * 2; }
+function wrapAngle(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+
 export function showExcavator(x, y, z, turns, metres, spec) {
-    driveGoal = null;
+    driveGoal = null; slewGoal = null;
     if (driveDone) { driveDone(); driveDone = null; }
-    pose.x = x; pose.y = y; pose.z = z; pose.yaw = turnsToYaw(turns);
+    if (slewDone) { slewDone(); slewDone = null; }
+    pose.x = x; pose.y = y; pose.z = z;
+    pose.yaw = turnsToYaw(turns); pose.slewYaw = 0; pose.boomPitch = 0; pose.dischargeYaw = 0;
+    wheelSpin = 0.9;
     placeExcavator(metres, spec);
     excavator.visible = true;
 }
 export function driveExcavator(x, y, z, turns, metres, spec) {
     if (!excavator) { showExcavator(x, y, z, turns, metres, spec); return Promise.resolve(); }
     if (driveDone) { driveDone(); driveDone = null; }
+    if (slewDone) { slewDone(); slewDone = null; }
+    slewGoal = null;
     placeExcavator(metres, spec);
     excavator.visible = true;
-    driveGoal = { x, y, z, yaw: turnsToYaw(turns) };
+    driveGoal = { x, y, z, workYaw: turnsToYaw(turns) };
     return new Promise(resolve => { driveDone = resolve; });
 }
-const DRIVE_SPEED = 7, TURN_SPEED = 2.4;        // units per second and radians per second: a demo pace, a crawler is far slower
-function updateExcavator(dt) {
-    if (!excavator || !driveGoal) return;
-    const g = driveGoal;
-    // turn first towards the direction of travel (the shortest way round), then drive, then settle into the final heading
-    const dx = g.x - pose.x, dy = g.y - pose.y, dist = Math.hypot(dx, dy);
-    const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
-    const turnTo = target => {
-        const d = wrap(target - pose.yaw), step = TURN_SPEED * dt;
-        if (Math.abs(d) <= step) { pose.yaw = target; return true; }
-        pose.yaw += Math.sign(d) * step;
-        return false;
-    };
-    let done = false;
-    if (dist > 1e-3) {
-        // the machine drives forwards or backwards, whichever needs the smaller turn
-        const travel = Math.atan2(dy, dx);
-        const forward = Math.abs(wrap(travel - pose.yaw)) <= Math.PI / 2;
-        const aim = forward ? travel : travel + Math.PI;
-        if (Math.abs(wrap(aim - pose.yaw)) > 0.05) turnTo(aim);
-        else {
-            const step = Math.min(dist, Math.max(DRIVE_SPEED, dist / 1.5) * dt);
-            pose.x += dx / dist * step; pose.y += dy / dist * step;
-        }
-    } else done = turnTo(g.yaw);
-    pose.z = groundZ(pose.x, pose.y, g.z);
-    applyExcavator();
-    if (done) { pose.x = g.x; pose.y = g.y; pose.yaw = g.yaw; pose.z = groundZ(g.x, g.y, g.z); applyExcavator(); driveGoal = null; const r = driveDone; driveDone = null; if (r) r(); }
+// Real BWE Schwenkbetrieb: crawlers stay stationary while the superstructure slews across the face arc and the boom pitches (Hochschnitt/Tiefschnitt)
+export function slewCut(sweepHalfRad, cutHeightMetres, benchHeightMetres) {
+    if (!excavator || !excSpec) return Promise.resolve();
+    if (slewDone) { slewDone(); slewDone = null; }
+    const baseSlew = pose.slewYaw;
+    const half = Math.max(0.18, Math.min(1.1, sweepHalfRad || 0.45));
+    // Hochschnitt: boom pitches up to sweep the bench height; Tiefschnitt if cutHeight is very low
+    const maxLift = Math.min(0.32, Math.max(0.08, (cutHeightMetres || 20) / Math.max(40, excSpec.reach) * 0.65));
+    const startAngle = baseSlew - slewDir * half;
+    const endAngle = baseSlew + slewDir * half;
+    slewDir = -slewDir;
+    slewGoal = { baseSlew, startAngle, endAngle, maxLift, t: 0, duration: 1.05 };
+    wheelSpin = 2.8;
+    return new Promise(resolve => { slewDone = resolve; });
 }
-export function excavatorPose() { return excavator ? { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, moving: !!driveGoal } : null; }
+
+const DRIVE_SPEED = 5.5, TURN_SPEED = 1.6, SLEW_SPEED = 2.0;
+function updateExcavator(dt) {
+    if (!excavator) return;
+    if (driveGoal) {
+        const g = driveGoal;
+        const dx = g.x - pose.x, dy = g.y - pose.y, dist = Math.hypot(dx, dy);
+        const turnCrawler = targetYaw => {
+            const d = wrapAngle(targetYaw - pose.yaw), step = TURN_SPEED * dt;
+            if (Math.abs(d) <= step) { pose.yaw = targetYaw; return true; }
+            pose.yaw += Math.sign(d) * step;
+            return false;
+        };
+        const targetSlew = wrapAngle(g.workYaw - pose.yaw);
+        const ds = wrapAngle(targetSlew - pose.slewYaw), slewStep = SLEW_SPEED * dt;
+        if (Math.abs(ds) <= slewStep) pose.slewYaw = targetSlew;
+        else pose.slewYaw = wrapAngle(pose.slewYaw + Math.sign(ds) * slewStep);
+        pose.boomPitch += (0 - pose.boomPitch) * Math.min(1, 6 * dt);
+        pose.dischargeYaw += (0 - pose.dischargeYaw) * Math.min(1, 4 * dt);
+
+        if (dist > 1e-3) {
+            const travel = Math.atan2(dy, dx);
+            const forward = Math.abs(wrapAngle(travel - pose.yaw)) <= Math.PI / 2;
+            const aim = forward ? travel : travel + Math.PI;
+            if (Math.abs(wrapAngle(aim - pose.yaw)) > 0.08) turnCrawler(aim);
+            else {
+                const step = Math.min(dist, Math.max(DRIVE_SPEED, dist / 1.5) * dt);
+                pose.x += dx / dist * step; pose.y += dy / dist * step;
+            }
+            pose.z = groundZ(pose.x, pose.y, g.z);
+            applyExcavator();
+        } else if (Math.abs(wrapAngle(targetSlew - pose.slewYaw)) <= 0.02) {
+            pose.x = g.x; pose.y = g.y;
+            pose.slewYaw = wrapAngle(g.workYaw - pose.yaw);
+            pose.z = groundZ(g.x, g.y, g.z);
+            applyExcavator();
+            driveGoal = null;
+            const r = driveDone; driveDone = null; if (r) r();
+        } else {
+            pose.z = groundZ(pose.x, pose.y, g.z);
+            applyExcavator();
+        }
+        return;
+    }
+    if (slewGoal) {
+        const s = slewGoal;
+        s.t = Math.min(1, s.t + dt / s.duration);
+        // Two-terrace Schwenkbetrieb: sweep across the face on lower slice, hoist boom (Hochschnitt), sweep back across upper slice
+        const terrace = s.t < 0.5 ? 0 : 1;
+        const lt = terrace === 0 ? s.t * 2 : (s.t - 0.5) * 2;
+        const u = lt * lt * (3 - 2 * lt);
+        const curSlew = terrace === 0 ? (s.startAngle + (s.endAngle - s.startAngle) * u) : (s.endAngle + (s.startAngle - s.endAngle) * u);
+        const delta = curSlew - s.baseSlew;
+        pose.slewYaw = curSlew;
+        pose.dischargeYaw = -delta * 0.85; // Verladebrücke + Beladegerät stay aligned toward bench conveyor
+        pose.boomPitch = -s.maxLift * (terrace === 0 ? 0.25 : 0.95); // Hochschnitt terrace step
+        for (const lump of spoilLumps) {
+            lump.visible = true;
+            const p = (lump.userData.phase + s.t * 3.0) % 1.0;
+            const rh = lump.userData.relHub;
+            lump.position.set(rh.x * (1 - p), 0, rh.z * (1 - p) + 0.5);
+        }
+        applyExcavator();
+        if (s.t >= 1) {
+            pose.slewYaw = s.baseSlew;
+            pose.dischargeYaw = 0;
+            pose.boomPitch = 0;
+            wheelSpin = 0.9;
+            for (const lump of spoilLumps) lump.visible = false;
+            applyExcavator();
+            slewGoal = null;
+            const r = slewDone; slewDone = null; if (r) r();
+        }
+    }
+}
+export function excavatorPose() { return excavator ? { x: pose.x, y: pose.y, z: pose.z, yaw: wrapAngle(pose.yaw + pose.slewYaw), crawlerYaw: pose.yaw, slewYaw: pose.slewYaw, moving: !!(driveGoal || slewGoal) } : null; }
 
 // the conveyor: a belt through the points [x, y, z, x, y, z, ...] on posts to the ground, the last segment is the boom of the spreader; an empty list removes it
 let conveyor = null;

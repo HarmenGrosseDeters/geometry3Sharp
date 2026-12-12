@@ -62,6 +62,8 @@ namespace G3Demos.Demos
         public int Cuts, Dumps, Failed;
         public ulong Chain = 14695981039346656037UL;
 
+        private MineWorld() { }
+
         public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4, double unitMetres = UnitMetres)
         {
             Metres = unitMetres;
@@ -228,6 +230,110 @@ namespace G3Demos.Demos
             foreach (MineLayer l in w.Layers) l.InitialVolume = w.VolumeNow(l);
             w.LastPivot = new Vector3d(7, 16, 8); w.LastHeading = 0; w.LastZ = 8;
             return w;
+        }
+
+        /// <summary> Builds a MineWorld from a (gridN + 1) x (gridN + 1) elevation matrix (in metres) covering <paramref name="windowMetres"/> x <paramref name="windowMetres"/> at 1 unit = 25 m. </summary>
+        public static MineWorld CreateFromTerrain(double[,] zMetres, out string error, double windowMetres = 800, int nChunks = 4, int cellsPerChunk = 4)
+        {
+            error = "";
+            const double unitMetres = HambachScenario.UnitMetres; // 25 m per unit
+            double worldSize = windowMetres / unitMetres;
+            double chunkSize = worldSize / nChunks;
+            const double seamHeight = 2, minCoverUnits = 2.5;
+            int nGrid = nChunks * cellsPerChunk;
+            if (zMetres == null || zMetres.GetLength(0) != nGrid + 1 || zMetres.GetLength(1) != nGrid + 1) {
+                error = $"expected {nGrid + 1}x{nGrid + 1} elevation grid";
+                return null;
+            }
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            for (int i = 0; i <= nGrid; ++i)
+                for (int j = 0; j <= nGrid; ++j) {
+                    double z = zMetres[i, j];
+                    if (z < zMin) zMin = z;
+                    if (z > zMax) zMax = z;
+                }
+            double maxH = minCoverUnits + (zMax - zMin) / unitMetres;
+            double cellSize = worldSize / nGrid;
+            var obChunks = new DMesh3[nChunks * nChunks];
+            for (int cj = 0; cj < nChunks; ++cj) {
+                for (int ci = 0; ci < nChunks; ++ci) {
+                    DMesh3 m = BuildTerrainChunk(zMetres, ci * cellsPerChunk, cj * cellsPerChunk, cellsPerChunk, cellSize, minCoverUnits, zMin, unitMetres);
+                    if (!GameWorld.IsSound(m)) {
+                        error = $"terrain chunk ({ci},{cj}) is not closed or manifold";
+                        return null;
+                    }
+                    obChunks[cj * nChunks + ci] = m;
+                }
+            }
+            var w = new MineWorld {
+                Metres = unitMetres,
+                SizeX = worldSize,
+                SizeY = worldSize,
+                TopZ = seamHeight + maxH,
+                LastPivot = new Vector3d(worldSize * 0.5, worldSize * 0.5, seamHeight + minCoverUnits + (zMetres[nGrid / 2, nGrid / 2] - zMin) / unitMetres),
+                LastZ = seamHeight + minCoverUnits + (zMetres[nGrid / 2, nGrid / 2] - zMin) / unitMetres
+            };
+            w.Layers.Add(new MineLayer {
+                Name = "overburden",
+                World = new ChunkedWorld(nChunks, nChunks, 1, chunkSize, chunkSize, Math.Max(8, Math.Ceiling(maxH)), obChunks),
+                Z0 = seamHeight,
+                Density = 1.8,
+                Color = z => GameWorld.Stratum(z)
+            });
+            w.Layers.Add(new MineLayer {
+                Name = "coal",
+                World = new ChunkedWorld(worldSize, worldSize, seamHeight, chunkSize),
+                Z0 = 0,
+                Density = 1.3,
+                Color = z => (0.10f, 0.10f, 0.11f)
+            });
+            foreach (MineLayer l in w.Layers) l.InitialVolume = l.World.Chunks.Sum(c => Shapes.Volume(c));
+            return w;
+        }
+
+        static DMesh3 BuildTerrainChunk(double[,] zMetres, int i0, int j0, int cells, double cellSize, double minCoverUnits, double zMin, double unitMetres)
+        {
+            var m = new DMesh3(false, false, false, false);
+            int n = cells + 1;
+            var top = new int[n, n];
+            for (int b = 0; b < n; ++b) {
+                for (int a = 0; a < n; ++a) {
+                    double x = (i0 + a) * cellSize;
+                    double y = (j0 + b) * cellSize;
+                    double z = minCoverUnits + (zMetres[i0 + a, j0 + b] - zMin) / unitMetres;
+                    top[a, b] = m.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int b = 0; b < cells; ++b) {
+                for (int a = 0; a < cells; ++a) {
+                    m.AppendTriangle(top[a, b], top[a + 1, b], top[a + 1, b + 1]);
+                    m.AppendTriangle(top[a, b], top[a + 1, b + 1], top[a, b + 1]);
+                }
+            }
+            // Perimeter bottom vertices + one center vertex for a minimal watertight flat base
+            var periTop = new int[4 * cells];
+            var periBot = new int[4 * cells];
+            int k = 0;
+            void AddPeri(int a, int b)
+            {
+                periTop[k] = top[a, b];
+                Vector3d p = m.GetVertex(top[a, b]);
+                periBot[k] = m.AppendVertex(new Vector3d(p.x, p.y, 0));
+                ++k;
+            }
+            for (int a = 0; a < cells; ++a) AddPeri(a, 0);
+            for (int b = 0; b < cells; ++b) AddPeri(cells, b);
+            for (int a = cells; a > 0; --a) AddPeri(a, cells);
+            for (int b = cells; b > 0; --b) AddPeri(0, b);
+            double cx = (i0 + cells * 0.5) * cellSize, cy = (j0 + cells * 0.5) * cellSize;
+            int botCenter = m.AppendVertex(new Vector3d(cx, cy, 0));
+            for (int i = 0; i < periTop.Length; ++i) {
+                int j = (i + 1) % periTop.Length;
+                m.AppendTriangle(periBot[i], periBot[j], periTop[j]);
+                m.AppendTriangle(periBot[i], periTop[j], periTop[i]);
+                m.AppendTriangle(botCenter, periBot[j], periBot[i]);
+            }
+            return m;
         }
 
         /// <summary> A pit from a bench plan (see <see cref="BenchPlan"/>) in a 32 by 32 unit field: every bench cutter is applied to all layers; the balance starts from this state </summary>
@@ -789,13 +895,15 @@ namespace G3Demos.Demos
         public string Name = "";
         public double Length, Width, Height, Wheel, Reach;
         public int Buckets = 18;
+        /// <summary> Theoretical digging capacity in loose m3 per hour. Bagger 288/293: 240,000 m3 per day (published, en.wikipedia.org/wiki/Bagger_288) = 10,000 m3/h. 1950s class: assumed, scaled with the wheel area. </summary>
+        public double CapacityLooseM3PerHour = 10000;
         public string Source = "";
         public double MaxBench => 1.8 * Wheel;
         public double MinBerm => 1.1 * Width;
 
         public static readonly ExcavatorSpec Bagger288 = new ExcavatorSpec { Name = "Bagger 288 (RWE)", Length = 220, Width = 46, Height = 96, Wheel = 21.6, Reach = 85, Source = "published: 220 x 46 x 96 m, wheel 21.6 m, 18 buckets; assumed: reach" };
         public static readonly ExcavatorSpec Bagger293 = new ExcavatorSpec { Name = "Bagger 293 (RWE)", Length = 225, Width = 46, Height = 96, Wheel = 21.3, Reach = 88, Source = "published: 225 x 46 x 96 m, wheel about 21.3 m, 18 buckets; assumed: reach" };
-        public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
+        public static readonly ExcavatorSpec Class1950s = new ExcavatorSpec { Name = "1950s class (5,000 t)", Length = 180, Width = 30, Height = 60, Wheel = 16, Reach = 60, Buckets = 12, CapacityLooseM3PerHour = 3500, Source = "published: over 180 m long, wheel over 16 m, 5,000 t; assumed: width, height, reach" };
         public static readonly ExcavatorSpec[] Presets = { Bagger288, Bagger293, Class1950s };
 
         /// <summary> the cut of one pass at a scale of <paramref name="unitMetres"/> metres per unit: radii snapped to 1/16 unit, the height the machine's bench (at most <see cref="MaxBench"/>) </summary>
@@ -1087,6 +1195,423 @@ namespace G3Demos.Demos
             return $"mine cuts={w.Cuts} dumps={w.Dumps} refused={refused} failed={w.Failed} unsound={unsound} median={sorted[sorted.Count / 2]} max={sorted[sorted.Count - 1]}"
                 + $" | overburden={ob * MineWorld.M3PerUnit3:F1} m3 coal={coal * MineWorld.M3PerUnit3:F1} m3 haul={w.Pending * MineWorld.M3PerUnit3:F1} m3 spoil={(w.Spoil == null ? 0 : Shapes.Volume(w.Spoil)) * MineWorld.M3PerUnit3:F1} m3"
                 + $" | verifyResidual={maxRes:E2} balanceResidual={w.OverburdenResidual():E2} | chain={w.Chain:x16} out={w.Hash()}";
+        }
+    }
+
+    /// <summary> Client-side parser for NRW DGM1 (.xyz) and Esri ASCII Grid (.asc) elevation files, cropping an 800 x 800 m window onto a 16 x 16 cell grid. </summary>
+    public static class DgmTerrainLoader
+    {
+        public const double WindowMetres = 800;
+        public const int GridCells = 16;
+
+        public sealed class LoadResult
+        {
+            public bool Ok;
+            public string Info = "";
+            public MineWorld World;
+        }
+
+        public static async System.Threading.Tasks.Task<LoadResult> LoadAsync(System.IO.Stream stream, string fileName)
+        {
+            string ext = System.IO.Path.GetExtension(fileName ?? "").ToLowerInvariant();
+            double[,] grid;
+            string stats;
+            string err;
+            if (ext == ".asc") (grid, stats, err) = await ParseAscAsync(stream);
+            else if (ext == ".xyz" || ext == ".txt") (grid, stats, err) = await ParseXyzAsync(stream);
+            else if (ext == ".tif" || ext == ".tiff") (grid, stats, err) = await ParseTiffAsync(stream, GridCells);
+            else return new LoadResult { Info = $"Unsupported format '{ext}'. Load .tif/.tiff (NRW dgm1_tiff), .xyz (dgm1_xyz), or .asc (AAIGrid)." };
+
+            if (grid == null) return new LoadResult { Info = err };
+            MineWorld world = MineWorld.CreateFromTerrain(grid, out string buildErr);
+            if (world == null) return new LoadResult { Info = "Could not build terrain solid: " + buildErr };
+            return new LoadResult { Ok = true, World = world, Info = stats };
+        }
+
+        /// <summary> Downloads a <paramref name="tilesKm"/> x <paramref name="tilesKm"/> km block of NRW DGM1 GeoTIFFs centered on Tagebau Hambach (dl-de/zero-2-0), caches tiles locally, and builds a 1 unit = 25 m mine. </summary>
+        public static async System.Threading.Tasks.Task<LoadResult> DownloadHambachNrwAsync(System.Net.Http.HttpClient http, int tilesKm = 10, double targetStepMetres = 0, Action<string> progress = null)
+        {
+            int e0 = 324 - tilesKm / 2, n0 = 5642 - tilesKm / 2; // centered on Hambach (324, 5642)
+            // Default to ~500x500 grid (20 m on 10x10 km, 40 m on 20x20 km, 2 m on 1x1 km), or honour explicit targetStepMetres (down to 1 m on 1x1 km)
+            int maxGrid = targetStepMetres > 0 ? Math.Min(1000, Math.Max(40, (int)Math.Round(tilesKm * 1000.0 / targetStepMetres))) : 480;
+            int nChunks = tilesKm >= 10 ? 16 : tilesKm >= 4 ? 12 : 10;
+            int cellsPerChunk = Math.Max(4, maxGrid / nChunks);
+            int nGrid = nChunks * cellsPerChunk;
+            double actualStep = tilesKm * 1000.0 / nGrid;
+            var full = new double[nGrid + 1, nGrid + 1];
+
+            progress?.Invoke("Fetching NRW OpenGeodata DGM1 index ...");
+            string indexJson = await http.GetStringAsync("https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/index.json");
+            var tileFiles = new Dictionary<(int e, int n), string>();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(indexJson, "\"name\":\"(dgm1_32_(\\d{3})_(\\d{4})_1_nw_[^\"]*\\.tif)\"")) {
+                int e = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                int n = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+                tileFiles[(e, n)] = m.Groups[1].Value;
+            }
+
+            string cacheDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_dgm1");
+            System.IO.Directory.CreateDirectory(cacheDir);
+
+            int total = tilesKm * tilesKm, done = 0;
+            int samplesPerTile = Math.Max(4, (int)Math.Ceiling((double)nGrid / tilesKm));
+            var gate = new System.Threading.SemaphoreSlim(16);
+            var tasks = new List<System.Threading.Tasks.Task<(int tx, int ty, double[,] grid, string err)>>(total);
+            for (int ty = 0; ty < tilesKm; ++ty) {
+                for (int tx = 0; tx < tilesKm; ++tx) {
+                    int ltx = tx, lty = ty;
+                    int e = e0 + ltx, n = n0 + lty;
+                    tasks.Add(System.Threading.Tasks.Task.Run(async () => {
+                        await gate.WaitAsync();
+                        try {
+                            if (!tileFiles.TryGetValue((e, n), out string name))
+                                return (ltx, lty, (double[,])null, $"Tile 32_{e}_{n} not found in NRW index");
+                            string cachePath = System.IO.Path.Combine(cacheDir, name);
+                            byte[] bytes;
+                            if (System.IO.File.Exists(cachePath)) {
+                                bytes = await System.IO.File.ReadAllBytesAsync(cachePath);
+                            } else {
+                                string url = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/" + name;
+                                bytes = await http.GetByteArrayAsync(url);
+                                await System.IO.File.WriteAllBytesAsync(cachePath, bytes);
+                            }
+                            using var ms = new System.IO.MemoryStream(bytes);
+                            var (tileGrid, _, err) = await ParseTiffAsync(ms, samplesPerTile, 1000.0);
+                            int cur = System.Threading.Interlocked.Increment(ref done);
+                            if (cur == total || cur % 10 == 0 || total <= 25)
+                                progress?.Invoke($"NRW DGM1 Hambach {tilesKm}x{tilesKm} km ({actualStep:F1} m grid): {cur}/{total} tiles ...");
+                            return (ltx, lty, tileGrid, err);
+                        } finally {
+                            gate.Release();
+                        }
+                    }));
+                }
+            }
+
+            var results = await System.Threading.Tasks.Task.WhenAll(tasks);
+            var tileGrids = new double[tilesKm, tilesKm][,];
+            foreach (var r in results) {
+                if (r.grid == null) return new LoadResult { Info = $"Tile ({r.tx},{r.ty}) failed: {r.err}" };
+                tileGrids[r.tx, r.ty] = r.grid;
+            }
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            for (int i = 0; i <= nGrid; ++i) {
+                double fx = (double)i / nGrid * tilesKm;
+                int tx = Math.Min(tilesKm - 1, (int)Math.Floor(fx));
+                int si = Math.Min(samplesPerTile, (int)Math.Round((fx - tx) * samplesPerTile));
+                for (int j = 0; j <= nGrid; ++j) {
+                    double fy = (double)j / nGrid * tilesKm;
+                    int ty = Math.Min(tilesKm - 1, (int)Math.Floor(fy));
+                    int sj = Math.Min(samplesPerTile, (int)Math.Round((fy - ty) * samplesPerTile));
+                    double z = tileGrids[tx, ty][si, sj];
+                    full[i, j] = z;
+                    if (z < zMin) zMin = z;
+                    if (z > zMax) zMax = z;
+                }
+            }
+            progress?.Invoke($"Building {nChunks}x{nChunks} closed chunks ({nGrid}x{nGrid} = {actualStep:F1} m grid) ...");
+            MineWorld world = MineWorld.CreateFromTerrain(full, out string buildErr, tilesKm * 1000.0, nChunks, cellsPerChunk);
+            if (world == null) return new LoadResult { Info = "Could not build Hambach terrain solid: " + buildErr };
+            return new LoadResult {
+                Ok = true,
+                World = world,
+                Info = $"NRW DGM1 Hambach {tilesKm}x{tilesKm} km ({total} tiles, {actualStep:F1} m grid, dl-de/zero-2-0), elevation {zMin:F1}..{zMax:F1} m NHN"
+            };
+        }
+
+        public static float[] DecodeTiffFloat32(byte[] b, out int width, out int height, out string err)
+        {
+            width = 0; height = 0; err = "";
+            if (b == null || b.Length < 16) { err = "File too small for TIFF."; return null; }
+            bool le = b[0] == 'I' && b[1] == 'I';
+            if (!le && !(b[0] == 'M' && b[1] == 'M')) { err = "Not a valid TIFF header."; return null; }
+            ushort U16(int o) => le ? (ushort)(b[o] | (b[o + 1] << 8)) : (ushort)((b[o] << 8) | b[o + 1]);
+            uint U32(int o) => le ? (uint)(b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) : (uint)((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]);
+            if (U16(2) != 42) { err = "Only classic 32-bit TIFF is supported."; return null; }
+            int ifd = (int)U32(4);
+            int count = U16(ifd);
+            int bps = 32, compression = 1, rowsPerStrip = 0, sampleFormat = 1;
+            int stripOffsetsPos = 0, stripOffsetsCount = 0, stripOffsetsType = 4;
+            int stripCountsPos = 0, stripCountsCount = 0, stripCountsType = 4;
+            int[] TypeSize = { 0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8 };
+            for (int i = 0; i < count; ++i) {
+                int o = ifd + 2 + i * 12;
+                ushort tag = U16(o), type = U16(o + 2);
+                int cnt = (int)U32(o + 4);
+                int valOff = (type < TypeSize.Length && cnt * TypeSize[type] <= 4) ? o + 8 : (int)U32(o + 8);
+                uint Scalar() => type == 3 ? U16(o + 8) : U32(o + 8);
+                if (tag == 256) width = (int)Scalar();
+                else if (tag == 257) height = (int)Scalar();
+                else if (tag == 258) bps = (int)Scalar();
+                else if (tag == 259) compression = (int)Scalar();
+                else if (tag == 273) { stripOffsetsPos = valOff; stripOffsetsCount = cnt; stripOffsetsType = type; }
+                else if (tag == 278) rowsPerStrip = (int)Scalar();
+                else if (tag == 279) { stripCountsPos = valOff; stripCountsCount = cnt; stripCountsType = type; }
+                else if (tag == 339) sampleFormat = (int)Scalar();
+            }
+            if (width < 2 || height < 2 || bps != 32 || sampleFormat != 3) {
+                err = $"Unsupported TIFF format (width={width}, height={height}, bps={bps}, sampleFormat={sampleFormat}; expected 32-bit float).";
+                return null;
+            }
+            if (compression != 1 && compression != 5 && compression != 8 && compression != 32946) {
+                err = $"Unsupported TIFF compression={compression} (supported: Uncompressed, LZW, Deflate).";
+                return null;
+            }
+            if (rowsPerStrip <= 0) rowsPerStrip = height;
+
+            var raw = new float[width * height];
+            int rowOut = 0;
+            for (int s = 0; s < stripOffsetsCount; ++s) {
+                int off = (int)(stripOffsetsType == 3 ? U16(stripOffsetsPos + s * 2) : U32(stripOffsetsPos + s * 4));
+                int len = (int)(stripCountsType == 3 ? U16(stripCountsPos + s * 2) : U32(stripCountsPos + s * 4));
+                int rowsInStrip = Math.Min(rowsPerStrip, height - rowOut);
+                int expectedBytes = rowsInStrip * width * 4;
+                byte[] decoded;
+                if (compression == 1) {
+                    decoded = new byte[expectedBytes];
+                    Buffer.BlockCopy(b, off, decoded, 0, Math.Min(len, expectedBytes));
+                } else if (compression == 5) {
+                    decoded = DecompressTiffLzw(b, off, len, expectedBytes);
+                } else {
+                    using var zs = new System.IO.Compression.ZLibStream(new System.IO.MemoryStream(b, off, len), System.IO.Compression.CompressionMode.Decompress);
+                    decoded = new byte[expectedBytes];
+                    int read = 0;
+                    while (read < expectedBytes) {
+                        int n = zs.Read(decoded, read, expectedBytes - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                }
+                for (int r = 0; r < rowsInStrip; ++r) {
+                    int baseByte = r * width * 4;
+                    int dstRow = rowOut + r;
+                    for (int c = 0; c < width; ++c) {
+                        int p = baseByte + c * 4;
+                        float fv = le
+                            ? BitConverter.ToSingle(decoded, p)
+                            : BitConverter.Int32BitsToSingle((decoded[p] << 24) | (decoded[p + 1] << 16) | (decoded[p + 2] << 8) | decoded[p + 3]);
+                        raw[dstRow * width + c] = fv;
+                    }
+                }
+                rowOut += rowsInStrip;
+            }
+            return raw;
+        }
+
+        static async System.Threading.Tasks.Task<(double[,] grid, string stats, string err)> ParseTiffAsync(System.IO.Stream stream, int targetCells, double targetWindowMetres = WindowMetres)
+        {
+            using var ms = new System.IO.MemoryStream();
+            await stream.CopyToAsync(ms);
+            float[] raw = DecodeTiffFloat32(ms.ToArray(), out int width, out int height, out string err);
+            if (raw == null) return (null, "", err);
+            double sumValid = 0; int validCount = 0;
+            for (int k = 0; k < raw.Length; ++k) {
+                float v = raw[k];
+                if (!float.IsNaN(v) && !float.IsInfinity(v) && v > -1000 && v < 9000) { sumValid += v; ++validCount; }
+            }
+            if (validCount == 0) return (null, "", "GeoTIFF contains no valid elevation samples.");
+            double fallback = sumValid / validCount;
+            var grid = new double[targetCells + 1, targetCells + 1];
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            double winPxX = Math.Min(width - 1, targetWindowMetres);
+            double winPxY = Math.Min(height - 1, targetWindowMetres);
+            double xStart = (width - 1 - winPxX) * 0.5;
+            double yStart = (height - 1 - winPxY) * 0.5;
+            for (int i = 0; i <= targetCells; ++i) {
+                for (int j = 0; j <= targetCells; ++j) {
+                    int c = Math.Max(0, Math.Min(width - 1, (int)Math.Round(xStart + (double)i / targetCells * winPxX)));
+                    int r = Math.Max(0, Math.Min(height - 1, height - 1 - (int)Math.Round(yStart + (double)j / targetCells * winPxY)));
+                    float fv = raw[r * width + c];
+                    double z = (!float.IsNaN(fv) && !float.IsInfinity(fv) && fv > -1000 && fv < 9000) ? fv : fallback;
+                    grid[i, j] = z;
+                    if (z < zMin) zMin = z;
+                    if (z > zMax) zMax = z;
+                }
+            }
+            return (grid, $"GeoTIFF ({width}x{height}) -> {targetWindowMetres:F0}x{targetWindowMetres:F0} m, elevation {zMin:F1}..{zMax:F1} m NHN", "");
+        }
+
+        static byte[] DecompressTiffLzw(byte[] src, int offset, int length, int expectedBytes)
+        {
+            var dst = new byte[expectedBytes];
+            int dstPos = 0, bitPos = 0, endBit = length * 8;
+            int codeSize = 9, nextCode = 258;
+            var dict = new byte[4096][];
+            for (int i = 0; i < 256; ++i) dict[i] = new[] { (byte)i };
+            int ReadCode()
+            {
+                if (bitPos + codeSize > endBit) return 257;
+                int v = 0;
+                for (int k = 0; k < codeSize; ++k) {
+                    int bi = offset + (bitPos >> 3);
+                    int b = (src[bi] >> (7 - (bitPos & 7))) & 1;
+                    v = (v << 1) | b;
+                    ++bitPos;
+                }
+                return v;
+            }
+            byte[] prev = null;
+            while (dstPos < expectedBytes) {
+                int code = ReadCode();
+                if (code == 257) break;
+                if (code == 256) {
+                    codeSize = 9; nextCode = 258; prev = null;
+                    continue;
+                }
+                byte[] entry;
+                if (code < nextCode) entry = dict[code];
+                else if (code == nextCode && prev != null) {
+                    entry = new byte[prev.Length + 1];
+                    Buffer.BlockCopy(prev, 0, entry, 0, prev.Length);
+                    entry[prev.Length] = prev[0];
+                } else break;
+                int copy = Math.Min(entry.Length, expectedBytes - dstPos);
+                Buffer.BlockCopy(entry, 0, dst, dstPos, copy);
+                dstPos += copy;
+                if (prev != null && nextCode < 4096) {
+                    var nw = new byte[prev.Length + 1];
+                    Buffer.BlockCopy(prev, 0, nw, 0, prev.Length);
+                    nw[prev.Length] = entry[0];
+                    dict[nextCode++] = nw;
+                    if (nextCode == 511) codeSize = 10;
+                    else if (nextCode == 1023) codeSize = 11;
+                    else if (nextCode == 2047) codeSize = 12;
+                }
+                prev = entry;
+            }
+            return dst;
+        }
+
+        static async System.Threading.Tasks.Task<(double[,] grid, string stats, string err)> ParseAscAsync(System.IO.Stream stream)
+        {
+            using var sr = new System.IO.StreamReader(stream);
+            int ncols = 0, nrows = 0;
+            double xll = 0, yll = 0, cellX = 0, cellY = 0, nodata = -9999;
+            bool hasX = false, hasY = false, center = false;
+            var tokens = new Queue<string>();
+            string line;
+            while ((line = await sr.ReadLineAsync()) != null) {
+                string t = line.Trim();
+                if (t.Length == 0) continue;
+                string[] parts = t.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 && !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out _)) {
+                    string key = parts[0].ToLowerInvariant();
+                    if (!double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double val))
+                        return (null, "", $"Invalid header value on line: {t}");
+                    if (key == "ncols") ncols = (int)Math.Round(val);
+                    else if (key == "nrows") nrows = (int)Math.Round(val);
+                    else if (key == "xllcorner") { xll = val; hasX = true; }
+                    else if (key == "xllcenter") { xll = val; hasX = true; center = true; }
+                    else if (key == "yllcorner") { yll = val; hasY = true; }
+                    else if (key == "yllcenter") { yll = val; hasY = true; center = true; }
+                    else if (key == "cellsize") { cellX = val; cellY = val; }
+                    else if (key == "dx") cellX = val;
+                    else if (key == "dy") cellY = val;
+                    else if (key == "nodata_value") nodata = val;
+                } else {
+                    foreach (string p in parts) tokens.Enqueue(p);
+                    break;
+                }
+            }
+            if (ncols < 2 || nrows < 2 || !hasX || !hasY || cellX <= 0 || cellY <= 0)
+                return (null, "", "Missing or invalid ASCII grid header (need ncols, nrows, xllcorner, yllcorner, cellsize).");
+            double spanX = (ncols - 1) * cellX, spanY = (nrows - 1) * cellY;
+            if (spanX < WindowMetres - 1e-6 || spanY < WindowMetres - 1e-6)
+                return (null, "", $"Tile covers {spanX:F0} x {spanY:F0} m, but at least {WindowMetres:F0} x {WindowMetres:F0} m is required.");
+
+            var raw = new double[nrows, ncols];
+            int idx = 0, total = nrows * ncols;
+            double sumValid = 0; int validCount = 0;
+            void PushToken(string s)
+            {
+                if (idx >= total) return;
+                int r = idx / ncols, c = idx % ncols;
+                ++idx;
+                if (!double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || Math.Abs(v - nodata) < 1e-6)
+                    raw[r, c] = double.NaN;
+                else { raw[r, c] = v; sumValid += v; ++validCount; }
+            }
+            while (tokens.Count > 0) PushToken(tokens.Dequeue());
+            while (idx < total && (line = await sr.ReadLineAsync()) != null) {
+                foreach (string p in line.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)) PushToken(p);
+            }
+            if (idx < total || validCount == 0)
+                return (null, "", $"Incomplete ASCII grid: read {idx} of {total} cells ({validCount} valid).");
+
+            double fallback = sumValid / validCount;
+            double minX = (center ? xll : xll + 0.5 * cellX) + (spanX - WindowMetres) * 0.5;
+            double minY = (center ? yll : yll + 0.5 * cellY) + (spanY - WindowMetres) * 0.5;
+            double originX = center ? xll : xll + 0.5 * cellX;
+            double originY = center ? yll : yll + 0.5 * cellY;
+            var grid = new double[GridCells + 1, GridCells + 1];
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            double step = WindowMetres / GridCells;
+            for (int i = 0; i <= GridCells; ++i) {
+                for (int j = 0; j <= GridCells; ++j) {
+                    double wx = minX + i * step, wy = minY + j * step;
+                    int c = Math.Max(0, Math.Min(ncols - 1, (int)Math.Round((wx - originX) / cellX)));
+                    int r = Math.Max(0, Math.Min(nrows - 1, nrows - 1 - (int)Math.Round((wy - originY) / cellY)));
+                    double z = double.IsNaN(raw[r, c]) ? fallback : raw[r, c];
+                    grid[i, j] = z;
+                    if (z < zMin) zMin = z;
+                    if (z > zMax) zMax = z;
+                }
+            }
+            return (grid, $"ASC tile ({ncols}x{nrows}, {cellX:F1} m) -> 800x800 m window, elevation {zMin:F1}..{zMax:F1} m NHN", "");
+        }
+
+        static async System.Threading.Tasks.Task<(double[,] grid, string stats, string err)> ParseXyzAsync(System.IO.Stream stream)
+        {
+            using var sr = new System.IO.StreamReader(stream);
+            var pts = new List<(double x, double y, double z)>(65536);
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+            char[] seps = new[] { ' ', '\t', ';', ',' };
+            string line;
+            while ((line = await sr.ReadLineAsync()) != null) {
+                string t = line.Trim();
+                if (t.Length == 0 || t[0] == '#') continue;
+                string[] parts = t.Split(seps, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 3) continue;
+                if (!double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ||
+                    !double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) ||
+                    !double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double z)) {
+                    if (pts.Count == 0) continue; // skip header row
+                    continue;
+                }
+                pts.Add((x, y, z));
+                if (x < x0) x0 = x; if (x > x1) x1 = x;
+                if (y < y0) y0 = y; if (y > y1) y1 = y;
+            }
+            if (pts.Count < 100) return (null, "", $"Too few XYZ points ({pts.Count}). Check that the file is unzipped plain-text X Y Z.");
+            double spanX = x1 - x0, spanY = y1 - y0;
+            if (spanX < WindowMetres - 1e-6 || spanY < WindowMetres - 1e-6)
+                return (null, "", $"XYZ tile covers {spanX:F0} x {spanY:F0} m, but at least {WindowMetres:F0} x {WindowMetres:F0} m is required.");
+
+            double minX = x0 + (spanX - WindowMetres) * 0.5;
+            double minY = y0 + (spanY - WindowMetres) * 0.5;
+            double step = WindowMetres / GridCells;
+            var sum = new double[GridCells + 1, GridCells + 1];
+            var cnt = new int[GridCells + 1, GridCells + 1];
+            double totalSum = 0; int totalCnt = 0;
+            foreach (var p in pts) {
+                int i = (int)Math.Round((p.x - minX) / step);
+                int j = (int)Math.Round((p.y - minY) / step);
+                if (i < 0 || i > GridCells || j < 0 || j > GridCells) continue;
+                sum[i, j] += p.z; ++cnt[i, j];
+                totalSum += p.z; ++totalCnt;
+            }
+            if (totalCnt == 0) return (null, "", "No points fell inside the centered 800 x 800 m window.");
+            double fallback = totalSum / totalCnt;
+            var grid = new double[GridCells + 1, GridCells + 1];
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            for (int i = 0; i <= GridCells; ++i) {
+                for (int j = 0; j <= GridCells; ++j) {
+                    double z = cnt[i, j] > 0 ? sum[i, j] / cnt[i, j] : fallback;
+                    grid[i, j] = z;
+                    if (z < zMin) zMin = z;
+                    if (z > zMax) zMax = z;
+                }
+            }
+            return (grid, $"XYZ tile ({pts.Count:N0} pts, {spanX:F0}x{spanY:F0} m) -> 800x800 m window, elevation {zMin:F1}..{zMax:F1} m NHN", "");
         }
     }
 }

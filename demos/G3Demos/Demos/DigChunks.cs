@@ -45,6 +45,11 @@ namespace G3Demos.Demos
                         Chunks[Index(i, j, k)] = Shapes.Box(new Vector3d((i + 0.5) * Cx, (j + 0.5) * Cy, (k + 0.5) * Cz), new Vector3d(Cx / 2, Cy / 2, Cz / 2), 2);
         }
 
+        public ChunkedWorld(int nx, int ny, int nz, double cx, double cy, double cz, DMesh3[] chunks)
+        {
+            Nx = nx; Ny = ny; Nz = nz; Cx = cx; Cy = cy; Cz = cz; Chunks = chunks;
+        }
+
         public int Index(int i, int j, int k) => (k * Ny + j) * Nx + i;
 
         public int TriangleCount { get { int n = 0; foreach (DMesh3 c in Chunks) n += c.TriangleCount; return n; } }

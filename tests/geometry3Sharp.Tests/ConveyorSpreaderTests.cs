@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    public class ConveyorSpreaderTests
+    {
+        [Fact]
+        public void ConveyorNetwork_RoutesLigniteToCoalBunkerAndOverburdenToSpreader()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            // Class 0 (topsoil): 1000 m3, Class 1 (sand): 2000 m3, Class 3 (lignite): 500 m3
+            net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
+            Assert.Equal(3500.0, net.TotalEnqueuedBankM3, 6);
+
+            // Step enough simulation seconds for all segments (belt speed 7.5 m/s) to flush
+            for (int i = 0; i < 6000; ++i) {
+                net.Step(1.0, spreader);
+                spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: true);
+            }
+
+            Assert.Equal(500.0, net.CoalDeliveredBankM3, 6);
+            Assert.Equal(3000.0, net.OverburdenDeliveredBankM3, 6);
+            Assert.Equal(0.0, net.OverburdenInTransitBankM3, 6);
+            Assert.Equal(0.0, net.CoalInTransitBankM3, 6);
+            Assert.Equal(3000.0, spreader.DumpedBankM3, 6);
+            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, spreader.DumpedLooseM3, 6);
+        }
+
+        [Theory]
+        [InlineData(DumpMode.Tiefschuettung)]
+        [InlineData(DumpMode.Hochschuettung)]
+        [InlineData(DumpMode.Schwenkbetrieb)]
+        public void SpreaderAgent_DepositsAtBoomTip_AndRaisesTerrain(DumpMode mode)
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent { Mode = mode, TargetLiftM = mode == DumpMode.Hochschuettung ? 8.0 : -3.0 };
+
+            var dumpLine = new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine);
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            // For Tiefschuettung/Schwenkbetrieb, excavate a lower pit at the discharge tip so the spreader fills into the void
+            Vector2 tip = spreader.DischargeTip;
+            if (mode != DumpMode.Hochschuettung)
+                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+            float beforeZ = store.SampleHeight(tip.X, tip.Y);
+
+            spreader.ReceiveOverburden(1, 5000.0);
+            spreader.Step(2.0, store, net.DumpBenchSegment, out var touched, flushAll: true);
+
+            Assert.NotEmpty(touched);
+            Assert.Equal(5000.0, spreader.DumpedBankM3, 6);
+            Assert.True(store.SpoilLooseM3 > 0.0);
+
+            float tipZ = store.SampleHeight(tip.X, tip.Y);
+            Assert.True(float.IsFinite(tipZ));
+            Assert.True(tipZ > beforeZ, $"Expected tip elevation > {beforeZ} m after dumping, got {tipZ}");
+            if (mode != DumpMode.Hochschuettung)
+                Assert.True(tipZ <= 40.5f, $"Expected flat-topped Tiefschuettung terrace <= bench level (40 m), got {tipZ}");
+        }
+
+        [Fact]
+        public void ConveyorAndSpreader_DeterministicAcrossRepeatedRuns()
+        {
+            (double coal, double spoil, float tipZ) RunOnce()
+            {
+                var store = DgmTileStore.CreateFlatForTest();
+                var net = new ConveyorNetwork();
+                var spreader = new SpreaderAgent { Mode = DumpMode.Schwenkbetrieb };
+                var dumpLine = new List<Vector2> { new Vector2(200f, 250f), new Vector2(750f, 250f) };
+                net.BuildTopology(store, new Vector2(650f, 700f), dumpLine);
+                spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+                net.EnqueueCut(new double[] { 400.0, 1200.0, 300.0, 250.0, 0.0 });
+                for (int i = 0; i < 400; ++i) {
+                    net.Step(1.0, spreader);
+                    spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: i == 399);
+                }
+                Vector2 tip = spreader.DischargeTip;
+                return (net.CoalDeliveredBankM3, spreader.DumpedLooseM3, store.SampleHeight(tip.X, tip.Y));
+            }
+
+            var a = RunOnce();
+            var b = RunOnce();
+            Assert.Equal(a.coal, b.coal);
+            Assert.Equal(a.spoil, b.spoil);
+            Assert.Equal(a.tipZ, b.tipZ);
+        }
+
+        [Fact]
+        public void ShiftDumpConveyor_MovesDumpLineAndUpdatesSpreaderPose()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            var dumpLine = new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine);
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            Vector2 beforeBsw = spreader.BswPos;
+            Vector2 beforeSpreader = spreader.Pos;
+
+            net.ShiftDumpConveyor(store, -30f);
+            spreader.SyncPoseFromBsw(store, net.DumpBenchSegment);
+
+            Assert.InRange(Math.Abs(spreader.BswPos.Y - beforeBsw.Y), 29.5f, 30.5f);
+            Assert.InRange(Math.Abs(spreader.Pos.Y - beforeSpreader.Y), 29.5f, 30.5f);
+        }
+
+        [Fact]
+        public void AutoMineCoordinator_PlansAndRunsMultipleExcavatorsAndSpreaders()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            // Carve a synthetic pit slope in the centre so the auto-planner finds steep benches and a pit floor
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            double initialExcavated = store.ExcavatedM3;
+
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 24f,
+                DeepWindow = 8f,
+                BatterDeg = 55f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            string msg = coord.BuildAndStart(store, net, 3, 2, opts);
+            Assert.True(coord.IsActive, msg);
+            Assert.Equal(3, coord.Excavators.Count);
+            Assert.Equal(2, coord.Spreaders.Count);
+
+            for (int i = 0; i < 400; ++i)
+                coord.Step(2.0f, 0.05f, store, net, out _);
+
+            Assert.True(store.ExcavatedM3 > initialExcavated, "Expected auto-excavators to carve material.");
+            Assert.True(net.TotalEnqueuedBankM3 > 0.0, "Expected auto-excavators to feed the conveyor network.");
+        }
+
+        [Fact]
+        public void AutoExcavator_NeverDiggsFasterThanCapacity()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            // a low capacity makes the cap, not the slewing and crawling, the limit (uncapped this unit digs thousands of m3/h)
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var slow = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = 300 };
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = slow, FaceRight = false };
+            var line = new List<Vector2> { new Vector2(262f, 420f), new Vector2(262f, 620f) };
+            var stations = new List<Station>();
+            foreach (var pass in MiningPlan.Build(line, opts)) stations.AddRange(pass.Stations);
+            Assert.NotEmpty(stations);
+            var unit = new AutoExcavatorUnit("e", "e", null, slow, line, stations, opts);
+            net.BuildTopology(store, new Vector2(300f, 500f), null);
+            const float dt = 2f; const int steps = 3000;
+            var touched = new HashSet<int>();
+            for (int i = 0; i < steps; ++i) unit.Step(dt, 0.05f, store, net, touched);
+            double looseRate = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor / (steps * dt + unit.CooldownSeconds) * 3600.0; // the dig-off time still owed counts
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig");
+            Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
+        }
+
+        [Fact]
+        public void Belt_DeliversNoMoreThanItsCapacity_AndKeepsAllMaterial()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            double cap = 10000.0 / SpreaderAgent.SwellFactor; // published 240,000 m3/day loose, in bank m3/h
+            net.EnqueueCut(new double[] { 0.0, 0.0, 0.0, 3.0 * cap, 0.0 }); // three hours of coal at once
+            for (int i = 0; i < 3600; ++i) net.Step(1.0, spreader);
+            // after one hour at most one hour of capacity reached the bunker; the rest is still queued or on the belts
+            Assert.True(net.CoalDeliveredBankM3 <= cap * 1.0001, $"{net.CoalDeliveredBankM3}");
+            Assert.True(net.CoalDeliveredBankM3 > 0.5 * cap);
+            Assert.Equal(3.0 * cap, net.CoalDeliveredBankM3 + net.CoalInTransitBankM3, 3);
+        }
+
+        [Fact]
+        public void Spreader_DumpsNoFasterThanItsCapacity()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
+            for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
+            Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
+            Assert.True(spreader.DumpedBankM3 > 0.9 * spreader.CapacityBankM3PerHour);
+        }
+
+        [Fact]
+        public void BuildAndStart_UsesTheChosenExcavatorSpec()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger293 };
+            coord.BuildAndStart(store, new ConveyorNetwork(), 3, 1, opts);
+            Assert.All(coord.Excavators, e => Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, e.Spec));
+        }
+
+        [Fact]
+        public void GeologySurfaces_FollowTheHorizonAndStayOrdered()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var mesh = GeologySurfaces.Build(store, stepM: 100.0);
+            int perSurface = mesh.Positions.Length / GeologySurfaces.Defs.Length;
+            Assert.Equal(GeologySurfaces.Defs.Length * perSurface, mesh.Positions.Length);
+            Assert.Equal(0, mesh.Indices.Length % 3);
+            Assert.All(mesh.Indices, i => Assert.True(i < mesh.Positions.Length));
+            for (int s = 0; s < GeologySurfaces.Defs.Length; ++s)
+                for (int k = 0; k < perSurface; k += 7) {
+                    var p = mesh.Positions[s * perSurface + k];
+                    Assert.Equal(store.LocalHorizonZRef(p.X, p.Y) - GeologySurfaces.Defs[s].DepthM, p.Z, 2);
+                    if (s > 0) Assert.True(p.Z < mesh.Positions[(s - 1) * perSurface + k].Z, "deeper surfaces lie lower");
+                }
+        }
+
+        [Fact]
+        public void GeologySurfaces_ShowTheFaultThrowAsAStep()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var mesh = GeologySurfaces.Build(store, new[] { GeologySurfaces.Defs[1] }, 50.0);
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            foreach (var p in mesh.Positions) {
+                double rel = p.Z - (store.LocalHorizonZRef(p.X, p.Y) - GeologySurfaces.Defs[1].DepthM);
+                Assert.True(Math.Abs(rel) < 1e-2);
+                zMin = Math.Min(zMin, store.LocalHorizonZRef(p.X, p.Y)); zMax = Math.Max(zMax, store.LocalHorizonZRef(p.X, p.Y));
+            }
+            Assert.True(zMax - zMin > 20.0, "the surface must carry the 25 m throw (plus the dip)");
+        }
+
+        [Fact]
+        public void GeologySection_HoldsEveryLayerPerColumn_AndShowsTheSeamBelowTheTerrain()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600.0, zMax: 150.0, flatZ: 80.0);
+            var mesh = GeologySurfaces.BuildSection(store, new Vector2(100f, 500f), new Vector2(900f, 500f), 100.0);
+            int bands = DgmTileStore.LayerTable.Count;
+            Assert.Equal(0, mesh.Positions.Length % (2 * bands));
+            Assert.All(mesh.Indices, i => Assert.True(i < mesh.Positions.Length));
+            int cols = mesh.Positions.Length / (2 * bands);
+            Assert.Equal(9, cols);
+            double coalM = 0;
+            for (int k = 0; k < bands; ++k) {
+                var top = mesh.Positions[2 * k]; var bot = mesh.Positions[2 * k + 1];
+                Assert.True(top.Z >= bot.Z);
+                if (mesh.Colors[2 * k].X < 0.12f) coalM += top.Z - bot.Z;   // the lignite colour
+            }
+            Assert.InRange(coalM, 60.0, 70.0);   // published: one seam about 60-70 m thick (here 25 + 36 = 61 m of coal, 65 m with the 4 m parting)
+        }
+
+        [Fact]
+        public void MinDigSeconds_MatchesPublishedCapacity()
+        {
+            // 240,000 loose m3 per day = 10,000 m3/h: 8,000 bank m3 (swell 1.25) take one hour
+            Assert.Equal(3600f, AutoExcavatorUnit.MinDigSeconds(8000.0, G3Demos.Demos.ExcavatorSpec.Bagger288), 1);
+        }
+
+        [Fact]
+        public void TerrainPlanner_PlanConveyorRoute_AvoidsSteepPitDrop()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 100.0);
+            // Carve a steep pit right between start (200,500) and goal (800,500)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, -50.0, 150.0, 2.0, out _);
+
+            var route = TerrainPlanner.PlanConveyorRoute(store, new Vector2(200f, 500f), new Vector2(800f, 500f), 15f);
+            Assert.True(route.Count > 2, "Expected conveyor route to detour around the steep pit.");
+            // Verify the route does not drop into the pit bottom
+            foreach (var p in route) {
+                float z = store.SampleHeight(p.X, p.Y);
+                Assert.True(z > 50f, $"Conveyor route dropped into pit at ({p.X},{p.Y}): z={z}");
+            }
+        }
+
+        [Fact]
+        public void DgmTileStore_3DGeologicalHorizon_DipsNWAndClassifiesFiniteCoalSeam()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: -350.0);
+            // At (500,500) ZRef = -350, wait: create with flatZ = 100 and carve down to coal depth
+            var seamStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: -290.0);
+            // Force ZRef = 100 by testing LocalHorizonZRef dip directly: NW (smaller x, larger y) is higher than SE
+            double zNW = store.LocalHorizonZRef(200.0, 800.0);
+            double zCenter = store.LocalHorizonZRef(500.0, 500.0);
+            double zSE = store.LocalHorizonZRef(800.0, 200.0);
+            Assert.True(zNW > zCenter, "Expected NW horizon to be higher (dipping from NW? Wait: DipSlopeX<0, DipSlopeY>0 means higher ZRef at NW, so strata lie deeper/higher accordingly).");
+            Assert.True(zCenter > zSE);
+
+            // Carve a slice at depth 390..420 m below ZRef (inside the 65 m Hauptfloez 380..445 m)
+            var coalStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
+            // First excavate down to -290 m (depth 390 m), then take a 20 m cut down to -310 m (depth 410 m)
+            coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 30.0, -290.0, 400.0, 4.0, out _);
+            double coalBefore = coalStore.RemovedByClass[3];
+            coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 20.0, -310.0, 25.0, 4.0, out _);
+            double coalAdded = coalStore.RemovedByClass[3] - coalBefore;
+            Assert.True(coalAdded > 1000.0, $"Expected lignite (class 3) at 390..410 m depth, got {coalAdded}");
+        }
+
+        [Fact]
+        public async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCall()
+        {
+            using var mcp = new McpBridgeServer((name, args) =>
+                System.Threading.Tasks.Task.FromResult(new McpToolResult { Text = $"called:{name}" }), port: 0);
+
+            string init = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+            Assert.Contains("LigniteDesktop-MCP", init);
+
+            string list = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}");
+            Assert.Contains("get_simulation_state", list);
+            Assert.Contains("sample_terrain_and_geology", list);
+            Assert.Contains("start_auto_mode", list);
+            Assert.Contains("capture_viewport_png", list);
+
+            string call = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_simulation_state\",\"arguments\":{}}}");
+            Assert.Contains("called:get_simulation_state", call);
+        }
+
+        [Fact]
+        public void SliceOptimizer_FindsHighCoalPlanAndComputesUncertaintyBounds()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
+            // Carve a deep pit exposing the Hauptfloez (380..445 m below ZRef=100 -> -280..-345 m)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -300.0, 420.0, 1.0, out _);
+            double beforeExcavated = store.ExcavatedM3;
+
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 24f,
+                DeepWindow = 8f,
+                BatterDeg = 55f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            var res = SliceOptimizer.Optimize(store, excavatorCount: 2, opts, rollouts: 30);
+            // Dry-run estimator must not mutate store
+            Assert.Equal(beforeExcavated, store.ExcavatedM3);
+            Assert.NotEmpty(res.SelectedBenches);
+            Assert.True(res.CoalBankM3 > 0.0, "Expected optimizer to locate coal-bearing benches.");
+            Assert.True(res.P10CoalM3 <= res.P50CoalM3 && res.P50CoalM3 <= res.P90CoalM3);
+        }
+    }
+}

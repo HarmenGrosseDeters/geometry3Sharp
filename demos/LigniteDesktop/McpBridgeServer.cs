@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace LigniteDesktop
+{
+    public sealed class McpToolResult
+    {
+        public string Text { get; set; }
+        public byte[] PngBytes { get; set; }
+        public bool IsError { get; set; }
+    }
+
+    /// <summary>
+    /// Embedded localhost-only MCP (Model Context Protocol) JSON-RPC 2.0 server over Streamable HTTP
+    /// on http://127.0.0.1:5199/mcp so external AI assistants can inspect the pit, query 3D geology,
+    /// capture screenshots, and plan/control excavators, conveyors, and spreaders.
+    /// </summary>
+    public sealed class McpBridgeServer : IDisposable
+    {
+        public const int DefaultPort = 5199;
+        public const int MaxBodyBytes = 1_000_000;
+        readonly Func<string, JsonObject, Task<McpToolResult>> _dispatchTool;
+        readonly HttpListener _listener = new HttpListener();
+        CancellationTokenSource _cts;
+        readonly int _port;
+        public string EndpointUrl { get; }
+        public bool IsListening { get; private set; }
+
+        public McpBridgeServer(Func<string, JsonObject, Task<McpToolResult>> dispatchTool, int port = DefaultPort)
+        {
+            _dispatchTool = dispatchTool ?? throw new ArgumentNullException(nameof(dispatchTool));
+            _port = port;
+            EndpointUrl = $"http://127.0.0.1:{port}/";
+        }
+
+        public bool TryStart()
+        {
+            try {
+                _listener.Prefixes.Add(EndpointUrl);
+                _listener.Prefixes.Add($"http://localhost:{_port}/");
+                _listener.Start();
+                _cts = new CancellationTokenSource();
+                IsListening = true;
+                _ = Task.Run(() => AcceptLoopAsync(_cts.Token));
+                return true;
+            } catch {
+                IsListening = false;
+                return false;
+            }
+        }
+
+        async Task AcceptLoopAsync(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested) {
+                HttpListenerContext ctx;
+                try { ctx = await _listener.GetContextAsync().ConfigureAwait(false); }
+                catch { break; }
+                _ = Task.Run(() => HandleHttpAsync(ctx), ct);
+            }
+        }
+
+        async Task HandleHttpAsync(HttpListenerContext ctx)
+        {
+            try {
+                // DNS-rebinding and cross-site guard: the server is for local tools, not for web pages
+                string host = ctx.Request.Headers["Host"] ?? "";
+                bool hostOk = host == $"127.0.0.1:{_port}" || host == $"localhost:{_port}";
+                if (!hostOk || !string.IsNullOrEmpty(ctx.Request.Headers["Origin"])) {
+                    ctx.Response.StatusCode = 403;
+                    ctx.Response.Close();
+                    return;
+                }
+                if (ctx.Request.HttpMethod == "OPTIONS") {
+                    ctx.Response.StatusCode = 204;
+                    ctx.Response.Close();
+                    return;
+                }
+                if (ctx.Request.Url?.AbsolutePath == "/health") {
+                    await WriteJsonAsync(ctx.Response, 200, "{\"ok\":true,\"protocol\":\"mcp-2025-03-26\"}");
+                    return;
+                }
+                if (ctx.Request.HttpMethod != "POST") {
+                    await WriteJsonAsync(ctx.Response, 405, "{\"error\":\"POST JSON-RPC 2.0 to /mcp\"}");
+                    return;
+                }
+                string ctype = ctx.Request.ContentType ?? "";
+                if (!ctype.StartsWith("application/json", StringComparison.OrdinalIgnoreCase)) {
+                    await WriteJsonAsync(ctx.Response, 415, "{\"error\":\"Content-Type must be application/json\"}");
+                    return;
+                }
+                if (ctx.Request.ContentLength64 > MaxBodyBytes) {
+                    await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
+                    return;
+                }
+                using var sr = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                var buf = new char[MaxBodyBytes + 1];
+                int got = 0, n;
+                while (got < buf.Length && (n = await sr.ReadAsync(buf, got, buf.Length - got)) > 0) got += n;   // chunked bodies have no length up front
+                if (got > MaxBodyBytes) {
+                    await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
+                    return;
+                }
+                string body = new string(buf, 0, got);
+                string reply = await HandleJsonRpcAsync(body);
+                if (string.IsNullOrEmpty(reply)) {
+                    ctx.Response.StatusCode = 202;
+                    ctx.Response.Close();
+                } else {
+                    await WriteJsonAsync(ctx.Response, 200, reply);
+                }
+            } catch (Exception ex) {
+                try { await WriteJsonAsync(ctx.Response, 500, JsonSerializer.Serialize(new { error = ex.Message })); } catch { }
+            }
+        }
+
+        static async Task WriteJsonAsync(HttpListenerResponse resp, int status, string json)
+        {
+            byte[] buf = Encoding.UTF8.GetBytes(json);
+            resp.StatusCode = status;
+            resp.ContentType = "application/json; charset=utf-8";
+            resp.ContentLength64 = buf.Length;
+            await resp.OutputStream.WriteAsync(buf, 0, buf.Length);
+            resp.Close();
+        }
+
+        public async Task<string> HandleJsonRpcAsync(string requestJson)
+        {
+            JsonNode root;
+            try { root = JsonNode.Parse(requestJson); }
+            catch (Exception ex) { return RpcError(null, -32700, "Parse error: " + ex.Message); }
+
+            var obj = root as JsonObject;
+            if (obj == null) return RpcError(null, -32600, "Invalid Request");
+
+            JsonNode id = obj["id"]?.DeepClone();
+            string method = obj["method"]?.GetValue<string>() ?? "";
+            var @params = obj["params"] as JsonObject ?? new JsonObject();
+
+            if (method == "notifications/initialized" || id == null && method.StartsWith("notifications/", StringComparison.Ordinal))
+                return null;
+
+            switch (method) {
+                case "initialize":
+                    return RpcResult(id, new JsonObject {
+                        ["protocolVersion"] = "2025-03-26",
+                        ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+                        ["serverInfo"] = new JsonObject { ["name"] = "LigniteDesktop-MCP", ["version"] = "1.0.0" }
+                    });
+
+                case "ping":
+                    return RpcResult(id, new JsonObject());
+
+                case "tools/list":
+                    return RpcResult(id, new JsonObject { ["tools"] = BuildToolSchemas() });
+
+                case "tools/call": {
+                    string name = @params["name"]?.GetValue<string>() ?? "";
+                    var args = @params["arguments"] as JsonObject ?? new JsonObject();
+                    try {
+                        var res = await _dispatchTool(name, args);
+                        var content = new JsonArray();
+                        if (!string.IsNullOrEmpty(res.Text))
+                            content.Add(new JsonObject { ["type"] = "text", ["text"] = res.Text });
+                        if (res.PngBytes != null && res.PngBytes.Length > 0)
+                            content.Add(new JsonObject {
+                                ["type"] = "image",
+                                ["data"] = Convert.ToBase64String(res.PngBytes),
+                                ["mimeType"] = "image/png"
+                            });
+                        return RpcResult(id, new JsonObject {
+                            ["content"] = content,
+                            ["isError"] = res.IsError
+                        });
+                    } catch (Exception ex) {
+                        return RpcResult(id, new JsonObject {
+                            ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = ex.Message } },
+                            ["isError"] = true
+                        });
+                    }
+                }
+
+                default:
+                    return RpcError(id, -32601, $"Method not found: {method}");
+            }
+        }
+
+        static JsonArray BuildToolSchemas()
+        {
+            JsonObject Schema(JsonObject props, params string[] req)
+            {
+                var reqArr = new JsonArray();
+                foreach (var r in req) reqArr.Add(r);
+                return new JsonObject { ["type"] = "object", ["properties"] = props, ["required"] = reqArr };
+            }
+            JsonObject Tool(string name, string desc, JsonObject schema) =>
+                new JsonObject { ["name"] = name, ["description"] = desc, ["inputSchema"] = schema };
+
+            return new JsonArray {
+                Tool("get_simulation_state", "Get loaded DGM bounds, ZRef, machine poses, conveyor throughput, and excavated/dumped material volumes.", Schema(new JsonObject())),
+                Tool("sample_terrain_and_geology", "Sample elevation, slope, 3D tilted horizon depth, and predicted material class over a grid.",
+                    Schema(new JsonObject {
+                        ["x0"] = new JsonObject { ["type"] = "number" },
+                        ["y0"] = new JsonObject { ["type"] = "number" },
+                        ["x1"] = new JsonObject { ["type"] = "number" },
+                        ["y1"] = new JsonObject { ["type"] = "number" },
+                        ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
+                    }, "x0", "y0", "x1", "y1")),
+                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+Erftsprung, 2=20m contours.",
+                    Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
+                Tool("set_camera", "Set camera preset (overview, pit, excavator, top) or explicit target/orbit.",
+                    Schema(new JsonObject {
+                        ["preset"] = new JsonObject { ["type"] = "string" },
+                        ["targetX"] = new JsonObject { ["type"] = "number" },
+                        ["targetY"] = new JsonObject { ["type"] = "number" },
+                        ["targetZ"] = new JsonObject { ["type"] = "number" },
+                        ["orbitDist"] = new JsonObject { ["type"] = "number" }
+                    })),
+                Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
+                    Schema(new JsonObject {
+                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["excZone"] = new JsonObject { ["type"] = "array" },
+                        ["dumpZone"] = new JsonObject { ["type"] = "array" }
+                    })),
+                Tool("stop_simulation", "Stop active Auto-Mode or excavator movement.", Schema(new JsonObject())),
+                Tool("shift_dump_conveyor", "Shift the dump bench conveyor laterally (Bandruecken) by offsetM metres.",
+                    Schema(new JsonObject { ["offsetM"] = new JsonObject { ["type"] = "number", ["default"] = -30 } })),
+                Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and compute P10/P50/P90 uncertainty.",
+                    Schema(new JsonObject {
+                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
+                        ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
+                        ["rollouts"] = new JsonObject { ["type"] = "integer", ["minimum"] = 10, ["maximum"] = 300, ["default"] = 80 },
+                        ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("list_plans", "List the saved mine plans (versioned JSON files in the user plan folder).", Schema(new JsonObject())),
+                Tool("save_plan", "Save a plan under a name: the object in 'plan' (schemaVersion 1, see load_plan output) or, without it, the current UI state.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
+                Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint). Same plan, same terrain, same result.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 } })),
+                Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
+            };
+        }
+
+        static string RpcResult(JsonNode id, JsonObject result) =>
+            new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result }.ToJsonString();
+
+        static string RpcError(JsonNode id, int code, string message) =>
+            new JsonObject {
+                ["jsonrpc"] = "2.0",
+                ["id"] = id,
+                ["error"] = new JsonObject { ["code"] = code, ["message"] = message }
+            }.ToJsonString();
+
+        public void Dispose()
+        {
+            try { _cts?.Cancel(); } catch { }
+            try { _listener.Stop(); _listener.Close(); } catch { }
+        }
+    }
+}

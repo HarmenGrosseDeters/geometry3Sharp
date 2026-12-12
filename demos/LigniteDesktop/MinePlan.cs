@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using G3Demos.Demos;
+
+namespace LigniteDesktop
+{
+    public sealed class PlanTerrainRef
+    {
+        /// <summary> short id of the terrain the plan was made on: a hash of its size, origin and height range (not of the heights, which change while mining); the data itself is never stored </summary>
+        public string Id { get; set; } = "";
+        public string Summary { get; set; } = "";
+        public int TilesX { get; set; }
+        public int TilesY { get; set; }
+    }
+
+    public sealed class PlanOptions
+    {
+        public string ExcavatorPreset { get; set; } = "Bagger 288 (RWE)";
+        public MiningMethod Method { get; set; } = MiningMethod.FullBlockParallel;
+        public CutKind Kind { get; set; } = CutKind.High;
+        public bool FaceRight { get; set; } = true;
+        public int Slices { get; set; } = 1;
+        public bool Pendel { get; set; } = true;
+        public float SweepTotalDeg { get; set; } = 80f;
+        public float CutDepth { get; set; } = 6f;
+        public float HighWindow { get; set; } = 30f;
+        public float DeepWindow { get; set; } = 8f;
+        public float BatterDeg { get; set; } = 55f;
+        public int Terraces { get; set; } = 0;
+        public bool TopDown { get; set; } = false;
+        public bool BothDirections { get; set; } = true;
+
+        public static PlanOptions From(MiningOptions o) => new PlanOptions {
+            ExcavatorPreset = o.Spec.Name, Method = o.Method, Kind = o.Kind, FaceRight = o.FaceRight, Slices = o.Slices, Pendel = o.Pendel,
+            SweepTotalDeg = o.SweepTotalDeg, CutDepth = o.CutDepth, HighWindow = o.HighWindow, DeepWindow = o.DeepWindow, BatterDeg = o.BatterDeg,
+            Terraces = o.Terraces, TopDown = o.TopDown, BothDirections = o.BothDirections
+        };
+
+        public MiningOptions ToMiningOptions()
+        {
+            var spec = ExcavatorSpec.Presets.FirstOrDefault(p => p.Name == ExcavatorPreset) ?? ExcavatorSpec.Bagger288;
+            return new MiningOptions {
+                Method = Method, Kind = Kind, FaceRight = FaceRight, Slices = Math.Clamp(Slices, 1, 20), Pendel = Pendel,
+                SweepTotalDeg = Math.Clamp(SweepTotalDeg, 5f, 180f), CutDepth = Math.Clamp(CutDepth, 1f, 40f),
+                HighWindow = Math.Clamp(HighWindow, 1f, (float)spec.MaxBench), DeepWindow = Math.Clamp(DeepWindow, 0f, 60f),
+                BatterDeg = Math.Clamp(BatterDeg, 20f, 85f), Terraces = Math.Clamp(Terraces, 0, 10), TopDown = TopDown, BothDirections = BothDirections, Spec = spec
+            };
+        }
+    }
+
+    public sealed class PlanSimulation
+    {
+        /// <summary> fixed simulation step in seconds (a fixed step makes a run reproducible) </summary>
+        public float StepS { get; set; } = 2f;
+        public int Steps { get; set; } = 1800;
+    }
+
+    /// <summary>
+    /// One saved planning: everything that determines a run except the terrain, which is referenced by id. The same plan on the same terrain gives the same result
+    /// (<see cref="PlanEvaluator"/>); the file is plain, versioned JSON so that tools can edit it.
+    /// </summary>
+    public sealed class MinePlan
+    {
+        public const int CurrentSchemaVersion = 1;
+        public int SchemaVersion { get; set; } = CurrentSchemaVersion;
+        public string Name { get; set; } = "plan";
+        public string Notes { get; set; } = "";
+        public PlanTerrainRef Terrain { get; set; } = new PlanTerrainRef();
+        /// <summary> "auto": the auto planner places benches (Excavators/Spreaders, optional zones). "path": one excavator follows PathMarks (MiningPlan), the spreaders as in auto mode. </summary>
+        public string Mode { get; set; } = "auto";
+        public int Excavators { get; set; } = 3;
+        public int Spreaders { get; set; } = 2;
+        public PlanOptions Options { get; set; } = new PlanOptions();
+        public List<float[]> PathMarks { get; set; } = new List<float[]>();
+        public List<float[]> DumpMarks { get; set; } = new List<float[]>();
+        public List<float[]> ExcavationZone { get; set; } = new List<float[]>();
+        public List<float[]> DumpZone { get; set; } = new List<float[]>();
+        public PlanSimulation Simulation { get; set; } = new PlanSimulation();
+
+        static readonly JsonSerializerOptions Json = new JsonSerializerOptions {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Converters = { new JsonStringEnumConverter() },
+            MaxDepth = 16
+        };
+
+        public string ToJson() => JsonSerializer.Serialize(this, Json);
+
+        /// <summary> parses and validates; throws <see cref="InvalidDataException"/> with a readable reason </summary>
+        public static MinePlan FromJson(string json)
+        {
+            if (json != null && json.Length > 4_000_000) throw new InvalidDataException("plan file too large");
+            MinePlan p;
+            try { p = JsonSerializer.Deserialize<MinePlan>(json ?? "", Json); }
+            catch (Exception ex) when (ex is JsonException || ex is NotSupportedException) { throw new InvalidDataException("not a plan: " + ex.Message); }
+            if (p == null) throw new InvalidDataException("empty plan");
+            if (p.SchemaVersion < 1 || p.SchemaVersion > CurrentSchemaVersion)
+                throw new InvalidDataException($"plan schema version {p.SchemaVersion} is not supported (this build reads 1..{CurrentSchemaVersion})");
+            if (p.Mode != "auto" && p.Mode != "path") throw new InvalidDataException("mode must be 'auto' or 'path'");
+            p.Excavators = Math.Clamp(p.Excavators, 1, 4);
+            p.Spreaders = Math.Clamp(p.Spreaders, 1, 3);
+            p.Options ??= new PlanOptions(); p.Terrain ??= new PlanTerrainRef(); p.Simulation ??= new PlanSimulation();
+            p.PathMarks ??= new List<float[]>(); p.DumpMarks ??= new List<float[]>(); p.ExcavationZone ??= new List<float[]>(); p.DumpZone ??= new List<float[]>();
+            foreach (var list in new[] { p.PathMarks, p.DumpMarks, p.ExcavationZone, p.DumpZone }) {
+                if (list.Count > 2000) throw new InvalidDataException("too many points");
+                foreach (var pt in list)
+                    if (pt == null || pt.Length != 2 || !float.IsFinite(pt[0]) || !float.IsFinite(pt[1])) throw new InvalidDataException("points must be [x, y] with finite numbers");
+            }
+            if (!(p.Simulation.StepS >= 0.1f && p.Simulation.StepS <= 30f)) throw new InvalidDataException("simulation.stepS must be 0.1..30");
+            p.Simulation.Steps = Math.Clamp(p.Simulation.Steps, 1, 43200);
+            return p;
+        }
+
+        public static List<Vector2> ToVectors(List<float[]> pts) => pts.Select(p => new Vector2(p[0], p[1])).ToList();
+        public static List<float[]> FromVectors(IEnumerable<Vector2> pts) => pts.Select(p => new[] { p.X, p.Y }).ToList();
+
+        public static PlanTerrainRef TerrainRefOf(DgmTileStore s)
+        {
+            if (s == null) return new PlanTerrainRef();
+            string key = $"{s.TilesX}x{s.TilesY}|{s.OriginEasting:F1}|{s.OriginNorthing:F1}|{s.ZMin:F3}|{s.ZMax:F3}";
+            using var sha = SHA256.Create();
+            string id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "").Substring(0, 16).ToLowerInvariant();
+            return new PlanTerrainRef { Id = id, Summary = s.Summary ?? "", TilesX = s.TilesX, TilesY = s.TilesY };
+        }
+    }
+
+    /// <summary> Plans live in one user folder (default: the local application data folder); a name is a file name without a path </summary>
+    public sealed class MinePlanStore
+    {
+        public string Folder { get; }
+        public MinePlanStore(string folder = null)
+        {
+            Folder = folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LigniteDesktop", "plans");
+        }
+
+        public static bool IsValidName(string name) =>
+            !string.IsNullOrEmpty(name) && name.Length <= 64 && name.All(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') && !name.StartsWith(".");
+
+        string PathOf(string name)
+        {
+            if (!IsValidName(name)) throw new InvalidDataException("plan names may only contain letters, digits, '_', '-' and '.' (max 64)");
+            return Path.Combine(Folder, name + ".plan.json");
+        }
+
+        public void Save(MinePlan plan)
+        {
+            Directory.CreateDirectory(Folder);
+            string path = PathOf(plan.Name), tmp = path + ".tmp";
+            File.WriteAllText(tmp, plan.ToJson(), new UTF8Encoding(false));
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
+
+        public MinePlan Load(string name)
+        {
+            string path = PathOf(name);
+            if (!File.Exists(path)) throw new FileNotFoundException("no plan named " + name);
+            var p = MinePlan.FromJson(File.ReadAllText(path));
+            p.Name = name;
+            return p;
+        }
+
+        public List<string> List() =>
+            !Directory.Exists(Folder) ? new List<string>()
+            : Directory.GetFiles(Folder, "*.plan.json").Select(f => Path.GetFileName(f)).Select(f => f.Substring(0, f.Length - ".plan.json".Length)).Where(IsValidName).OrderBy(n => n, StringComparer.Ordinal).ToList();
+    }
+
+    public sealed class PlanMetrics
+    {
+        public double SimulatedHours { get; set; }
+        public double ExcavatedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        /// <summary> total loose volume dug per hour of simulated time over the nominal capacity of all excavators (0..1) </summary>
+        public double ExcavatorUtilization { get; set; }
+        public double BeltQueuedBankM3AtEnd { get; set; }
+        public double PeakBeltQueuedBankM3 { get; set; }
+        public double[] RemovedByClassBankM3 { get; set; }
+        /// <summary> hash of the final terrain: two runs of the same plan on the same terrain give the same fingerprint </summary>
+        public string TerrainFingerprint { get; set; } = "";
+        public string Message { get; set; } = "";
+    }
+
+    /// <summary> Runs a plan headless on a copy of the terrain with a fixed step: no wall clock, no random numbers, so a plan always gives the same metrics </summary>
+    public static class PlanEvaluator
+    {
+        public static PlanMetrics Evaluate(DgmTileStore terrain, MinePlan plan)
+        {
+            if (terrain == null || terrain.Tiles == null) throw new InvalidOperationException("terrain not loaded");
+            var store = terrain.Clone();
+            return EvaluateInPlace(store, plan);
+        }
+
+        /// <summary> as <see cref="Evaluate"/> but on <paramref name="store"/> itself, which is changed (for tests and for callers that made their own copy) </summary>
+        public static PlanMetrics EvaluateInPlace(DgmTileStore store, MinePlan plan)
+        {
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = plan.Options.ToMiningOptions();
+            var ez = plan.ExcavationZone.Count >= 3 ? MinePlan.ToVectors(plan.ExcavationZone) : null;
+            var dz = plan.DumpZone.Count >= 3 ? MinePlan.ToVectors(plan.DumpZone) : null;
+            string msg;
+            if (plan.Mode == "path") {
+                // one excavator that follows the marked line (the cut sequence of MiningPlan), the spreaders as in auto mode
+                var marks = MinePlan.ToVectors(plan.PathMarks);
+                var passes = MiningPlan.Build(marks, opts);
+                var stations = passes.SelectMany(q => q.Stations).ToList();
+                if (stations.Count == 0) return new PlanMetrics { Message = "path plan needs at least two marks that give a cut" };
+                var opt = new OptimizationResult();
+                opt.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = marks, Stations = stations, Options = opts });
+                msg = coord.StartOptimized(store, net, opt, plan.Spreaders, dz);
+            } else {
+                msg = coord.BuildAndStart(store, net, plan.Excavators, plan.Spreaders, opts, ez, dz);
+            }
+            var m = new PlanMetrics { Message = msg ?? "" };
+            if (!coord.IsActive) return m;
+            float dt = plan.Simulation.StepS;
+            double peakQueue = 0;
+            for (int i = 0; i < plan.Simulation.Steps; ++i) {
+                coord.Step(dt, 0f, store, net, out _);
+                double q = 0;
+                foreach (var seg in net.Segments) foreach (var p in seg.Queue) q += p.BankVolumeM3;
+                if (q > peakQueue) peakQueue = q;
+            }
+            double seconds = dt * (double)plan.Simulation.Steps;
+            double bank = coord.Excavators.Sum(e => e.ExcavatedBankM3);
+            double cap = coord.Excavators.Sum(e => e.Spec.CapacityLooseM3PerHour);
+            m.SimulatedHours = seconds / 3600.0;
+            m.ExcavatedBankM3 = bank;
+            m.CoalDeliveredBankM3 = net.CoalDeliveredBankM3;
+            m.OverburdenDeliveredBankM3 = net.OverburdenDeliveredBankM3;
+            m.SpreaderDumpedBankM3 = coord.Spreaders.Sum(s => s.agent.DumpedBankM3);
+            m.StrippingRatio = net.CoalDeliveredBankM3 > 1.0 ? net.OverburdenDeliveredBankM3 / net.CoalDeliveredBankM3 : 0.0;
+            m.ExcavatorUtilization = cap > 0 && seconds > 0 ? bank * SpreaderAgent.SwellFactor / (seconds / 3600.0) / cap : 0.0;
+            m.PeakBeltQueuedBankM3 = peakQueue;
+            foreach (var seg in net.Segments) foreach (var p in seg.Queue) m.BeltQueuedBankM3AtEnd += p.BankVolumeM3;
+            m.RemovedByClassBankM3 = (double[])store.RemovedByClass.Clone();
+            m.TerrainFingerprint = Fingerprint(store);
+            return m;
+        }
+
+        static string Fingerprint(DgmTileStore s)
+        {
+            using var sha = SHA256.Create();
+            // only the tiles this store wrote to (all of them for a store that was not cloned), with their index
+            for (int i = 0; i < s.Tiles.Length; ++i) {
+                if (s.IsTileShared(i)) continue;
+                var t = s.Tiles[i];
+                var bytes = new byte[t.Length * 2 + 4];
+                BitConverter.GetBytes(i).CopyTo(bytes, 0);
+                Buffer.BlockCopy(t, 0, bytes, 4, t.Length * 2);
+                sha.TransformBlock(bytes, 0, bytes.Length, null, 0);
+            }
+            sha.TransformFinalBlock(new byte[0], 0, 0);
+            return BitConverter.ToString(sha.Hash).Replace("-", "").Substring(0, 16).ToLowerInvariant();
+        }
+    }
+}
