@@ -91,6 +91,7 @@ static class Profile
                 warm_boolean(opOf.Values, ab, exact, safe);
                 warmedBoolean = true;
             }
+            Dictionary<string, object> nearStats = null;
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
@@ -118,6 +119,7 @@ static class Profile
                     Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
                     continue;
                 }
+                nearStats = NearStats.Compute(a, b);
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -195,6 +197,8 @@ static class Profile
                         ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
+                    if (nearStats != null)
+                        best["near"] = nearStats;
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
