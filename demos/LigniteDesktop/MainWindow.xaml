@@ -166,6 +166,32 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander x:Name="QualityExpander" Header="Tet Block Model &amp; Coal Quality" IsExpanded="True">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock Text="Seed" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="QualitySeedBox" Text="42" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock Text="Boreholes" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="QualityBoreholesBox" Text="16" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Button x:Name="BuildQualityModelBtn" Content="Build tet block model (seam minus pit)" Style="{StaticResource PrimaryBtn}" Click="BuildQualityModel_Click" />
+                        <TextBlock Text="Section overlay field" FontSize="10" Foreground="#94A3B8" Margin="0,4,0,2" />
+                        <ComboBox x:Name="QualityFieldCombo" SelectedIndex="4" SelectionChanged="QualityField_Changed">
+                            <ComboBoxItem Content="Lithology (strata)" />
+                            <ComboBoxItem Content="Calorific value (MJ/kg)" />
+                            <ComboBoxItem Content="Ash content (%)" />
+                            <ComboBoxItem Content="Sulphur content (%)" />
+                            <ComboBoxItem Content="Coal quality class" />
+                        </ComboBox>
+                        <TextBlock x:Name="QualitySummaryText" Text="No tet block model built yet." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Expander>
+
                 <Expander Header="Bagger" IsExpanded="False">
                     <StackPanel>
                         <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">

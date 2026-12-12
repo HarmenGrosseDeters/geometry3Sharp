@@ -148,6 +148,72 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Newtonsoft(reference), Newtonsoft(m));
         }
 
+        [Fact]
+        public void TetBlockModel_ProceduralBoxSeam_MatchesKnownVolumeAndTonnesByClass()
+        {
+            // 200 x 100 x 50 m box = 1,000,000 m³ -> 1,300,000 t at 1.3 t/m³; eastern half removed by pit box = 500,000 m³ remaining
+            var pitCut = SeamBlockModelBuilder.BuildPrismMesh(100.0, 0.0, 200.0, 100.0, (_, _) => -10.0, (_, _) => 60.0, 1, 1);
+            var boreholes = new[] {
+                new BoreholeSample { Name = "BH-H", X = 40, Y = 50, Z = 25, CalorificMJPerKg = 11.4, AshPercent = 7.5, SulphurPercent = 0.40 },
+                new BoreholeSample { Name = "BH-L", X = 160, Y = 50, Z = 25, CalorificMJPerKg = 7.8, AshPercent = 20.0, SulphurPercent = 1.40 }
+            };
+
+            var a = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, pitCut, boreholes, seed: 42, targetTets: 350, densityTPerM3: 1.3);
+            var b = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, pitCut, boreholes, seed: 42, targetTets: 350, densityTPerM3: 1.3);
+
+            Assert.Empty(a.ValidityIssues);
+            Assert.InRange(a.WholeTotalVolumeM3, 980_000.0, 1_020_000.0);
+            Assert.InRange(a.WholeTotalTonnes, 1_274_000.0, 1_326_000.0);
+            Assert.InRange(a.RemainingTotalVolumeM3, 490_000.0, 510_000.0);
+            Assert.InRange(a.RemainingTotalTonnes, 637_000.0, 663_000.0);
+            Assert.Equal(a.WholeTotalTonnes, a.ByClass.Sum(c => c.WholeTonnes), 6);
+            Assert.Equal(a.RemainingTotalTonnes, a.ByClass.Sum(c => c.RemainingTonnes), 6);
+            Assert.Equal(a.WholeTotalTonnes, b.WholeTotalTonnes, 9);
+            Assert.Equal(a.RemainingTotalTonnes, b.RemainingTotalTonnes, 9);
+        }
+
+        [Fact]
+        public void TetBlockModel_UniformBoreholes_AssignSingleQualityClass()
+        {
+            var boreholes = new[] {
+                new BoreholeSample { Name = "B1", X = 25, Y = 25, Z = 25, CalorificMJPerKg = 11.5, AshPercent = 6.5, SulphurPercent = 0.35 },
+                new BoreholeSample { Name = "B2", X = 175, Y = 75, Z = 25, CalorificMJPerKg = 11.2, AshPercent = 7.0, SulphurPercent = 0.42 }
+            };
+            var m = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, null, boreholes, seed: 7, targetTets: 250, densityTPerM3: 1.2);
+            var high = m.ByClass.Single(c => c.Class == CoalQualityClass.HighGrade);
+            Assert.Equal(m.WholeTotalTonnes, high.WholeTonnes, 6);
+            Assert.All(m.ByClass.Where(c => c.Class != CoalQualityClass.HighGrade), c => Assert.Equal(0.0, c.WholeTonnes));
+        }
+
+        [Fact]
+        public void QualitySectionOverlay_ColorsSeamCellsDifferentlyByField()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
+            var boreholes = SeamBlockModelBuilder.GenerateSyntheticBoreholes(
+                0.0, 0.0, store.WidthMetres, store.HeightMetres,
+                (x, y) => (store.LocalHorizonZRef(x, y) - 380.0, store.LocalHorizonZRef(x, y) - 445.0),
+                12, seed: 42);
+            var model = new SeamTetBlockModel { Seed = 42 };
+            model.Boreholes.AddRange(boreholes);
+
+            var a = new System.Numerics.Vector2(0f, (float)(store.HeightMetres * 0.5));
+            var b = new System.Numerics.Vector2((float)store.WidthMetres, (float)(store.HeightMetres * 0.5));
+            var lith = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.Lithology, stepM: 50.0);
+            var qcls = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.QualityClass, stepM: 50.0);
+            var heat = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.CalorificValue, stepM: 50.0);
+
+            Assert.Equal(lith.Positions.Length, qcls.Positions.Length);
+            Assert.NotEmpty(qcls.Indices);
+            bool anyColorDiff = false;
+            for (int i = 0; i < lith.Colors.Length; ++i)
+                if (System.Numerics.Vector3.DistanceSquared(lith.Colors[i], qcls.Colors[i]) > 1e-4f ||
+                    System.Numerics.Vector3.DistanceSquared(qcls.Colors[i], heat.Colors[i]) > 1e-4f) {
+                    anyColorDiff = true;
+                    break;
+                }
+            Assert.True(anyColorDiff);
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }
