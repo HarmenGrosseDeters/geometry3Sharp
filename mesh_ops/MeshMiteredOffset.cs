@@ -239,6 +239,8 @@ namespace gs
         internal int SimplifySelfIntersectionRetries;
         /// <summary> (tests) called with the simplified candidate before verification; may return a corrupted mesh to exercise rollback. </summary>
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
+        /// <summary> (diagnostics) called with the boolean's result, the input and the distance (all in the work frame) just before the result distances are verified, so that a refusal by that check can be examined; the hook must not modify the meshes; null (the default): no call </summary>
+        internal Action<DMesh3, DMesh3, double> VerifyHook;
         /// <summary> (tests) called with each attempt's simplified candidate and 0-based attempt index inside the retry loop. </summary>
         internal Func<DMesh3, int, DMesh3> SimplifyAttemptHook;
 
@@ -1805,6 +1807,7 @@ namespace gs
 
         bool verify_result_distances(DMesh3 resWork, DMesh3 inputWork, List<(Vector3d a, Vector3d b)> boundaryEdges, double dWork)
         {
+            VerifyHook?.Invoke(resWork, inputWork, dWork);
             if (verify_result_distances_core(resWork, inputWork, boundaryEdges, dWork, Mode, MiterLimit, Cancellation, out OffsetStatus errStatus, out string errMsg))
                 return true;
             // a result vertex too near to or too far from the input, after a rim corner was lost: the notch of a thin blade, refused with the documented reason instead of the opaque one
