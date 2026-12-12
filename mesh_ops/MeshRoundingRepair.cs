@@ -408,6 +408,45 @@ namespace g3
                 return;
             }
         }
+        /// <summary>
+        /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
+        /// thicker than maxThickness and MaxLength (RemovedComponentInfo.MeasuredThickness: 2 |V| / A before the edits, positive area, and measured); volume: the summed |volume| of those (#2642,
+        /// ExactMeshBoolean.AcceptThinRemovedThickness)
+        /// </summary>
+        internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
+        {
+            volume = 0;
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+                || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
+                return false;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                // (what was measured before the edits, with a positive finite area: a thickness of 0 from no area is not thin; NotMeasured: unknown)
+                if (info.MeasuredBefore == false || !(info.MeasuredArea > 0) || !(info.MeasuredThickness <= maxThickness && info.MeasuredThickness <= maxLength))
+                    return false;
+                volume += Math.Abs(info.MeasuredVolume);
+            }
+            return true;
+        }
+        /// <summary>
+        /// (diagnostics, #2642) the text with every removed component that counts in RemovedResolvable, one entry each (at most 8): reason, whether it was measured before
+        /// the edits, its thickness then, and its triangles; for the text of a strict rounding that AcceptThinRemovedThickness did not accept
+        /// </summary>
+        internal string WithRemovedResolvable(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(text).Append("; removed solids that count: ");
+            int n = 0;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                if (n++ == 8)
+                    break;
+                sb.Append(n == 1 ? "" : ", ").Append(string.Format(inv, "({0}, {1}, {2} triangles, thickness {3:G3})", new object[] { info.Reason, info.MeasuredBefore ? "measured" : "not measured", info.Triangles, info.MeasuredThickness }));
+            }
+            return sb.ToString();
+        }
         // the centre of the box of the first component kept for ScaleDisparity in this Apply (#1805)
         bool scaleDisparityLocated;
         Vector3d scaleDisparityAt;
@@ -455,6 +494,13 @@ namespace g3
             /// Never: BelowResolution, InsideOutResidue and the ZeroVolume of a component no edit touched
             /// </summary>
             public bool Resolvable;
+            /// <summary>
+            /// area, volume and thickness (2 |V| / A) as measured before the edits, where they were (every Reason but NotMeasured, and the untouched
+            /// ZeroVolume and InsideOutResidue, which no edit changed); for ZeroVolume (edited) they differ from Area, Volume and Thickness, which
+            /// are those after the edits. MeasuredBefore is false for NotMeasured: nothing is known of its thickness then (#2642)
+            /// </summary>
+            internal double MeasuredArea, MeasuredVolume, MeasuredThickness;
+            internal bool MeasuredBefore;
         }
         /// <summary> the removed components (RemovedComponents of them), in the order of their removal </summary>
         public List<RemovedComponentInfo> RemovedComponentInfos = new List<RemovedComponentInfo>();
@@ -7560,8 +7606,10 @@ namespace g3
                 if (reason == RemovalReasons.ZeroVolume) {
                     // (as it is now: what the report says of a zero volume)
                     bool resolvable = info.Resolvable;
+                    RemovedComponentInfo measured = info;
                     info = removed_info(comp.Count, sum, volume, largest, bounds, reason);
                     info.Resolvable = resolvable;
+                    info.MeasuredArea = measured.Area; info.MeasuredVolume = measured.Volume; info.MeasuredThickness = measured.Thickness; info.MeasuredBefore = true;
                 }
                 infos.Add(info);
             }
@@ -7694,7 +7742,8 @@ namespace g3
         static RemovedComponentInfo removed_info(int triangles, double area, double volume, double largest, AxisAlignedBox3d bounds, RemovalReasons reason)
         {
             double thickness = area > 0 ? 2 * Math.Abs(volume) / area : 0;
-            return new RemovedComponentInfo() { Triangles = triangles, Area = area, Volume = volume, Thickness = thickness, ThicknessUlps = thickness / ulp(largest), Bounds = bounds, Reason = reason };
+            return new RemovedComponentInfo() { Triangles = triangles, Area = area, Volume = volume, Thickness = thickness, ThicknessUlps = thickness / ulp(largest), Bounds = bounds, Reason = reason,
+                MeasuredArea = area, MeasuredVolume = volume, MeasuredThickness = thickness, MeasuredBefore = reason != RemovalReasons.NotMeasured };
         }
 
         // whether the edits changed the volume of the component by more than a factor 2, or its sign: exact, the volume sum of

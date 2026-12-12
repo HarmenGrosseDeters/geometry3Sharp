@@ -339,13 +339,66 @@ namespace gs
             // would repeat the first and its refusal. It is kept because it saves that run.
             smallOffsetFallback = false;
             SmallOffsetFallbackRuns = 0;
-            if (compute_once())
+            acceptThinRun = false;
+            AcceptThinRuns = 0;
+            int attempts = 0;
+            Func<bool> attempt = () => {
+                bool ok = compute_once();
+                if (ok && attempts < ForceRefusedRunsForTests) {
+                    Result = null;
+                    refusedForDegenerate = attempts < ForceNonRoundingRefusalFromRunForTests;
+                    attempts++;
+                    Status = OffsetStatus.Failed;
+                    return false;
+                }
+                attempts++;
+                return ok;
+            };
+            if (attempt())
                 return true;
-            if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate || !(offsetRatio < SmallOffsetLimit))
+            if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate)
                 return false;
-            smallOffsetFallback = true;
-            SmallOffsetFallbackRuns = 1;
-            return compute_once();
+            if (offsetRatio < SmallOffsetLimit) {
+                smallOffsetFallback = true;
+                SmallOffsetFallbackRuns = 1;
+                if (attempt())
+                    return true;
+                if (Status == OffsetStatus.Cancelled || !refusedForDegenerate)
+                    return false;
+            }
+            // the last run (owner 2026-12-12, #2642): a rounding whose only blemish is removed slivers of 1e-5 d thickness at most is accepted
+            // (ExactMeshBoolean.AcceptThinRemovedThickness); every result of the runs before is unchanged
+            acceptThinRun = true;
+            AcceptThinRuns = 1;
+            string refusal = Error;
+            bool accepted = attempt();
+            if (accepted && Status == OffsetStatus.Empty) {
+                // an empty Inward result of this run may be a result that lost its solid to a removal: not verified, so the refusal stands
+                Result = null;
+                Status = OffsetStatus.Failed;
+                Error = refusal;
+                return false;
+            }
+            return accepted;
+        }
+
+        // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
+        bool acceptThinRun;
+        /// <summary> the thickness of the slivers that the rounding may remove, as a fraction of d, in the last run of Compute (#2642) </summary>
+        internal const double AcceptThinFraction = 1e-5;
+        /// <summary> 1 when Compute ran its last run with the sliver acceptance (#2642), else 0 </summary>
+        internal int AcceptThinRuns;
+        /// <summary> (tests) the first this many successful runs of Compute count as refused for RoundingNotClean, so that the later runs are reached </summary>
+        internal int ForceRefusedRunsForTests;
+        /// <summary> (tests) from this run on (0 = the first) the forced refusals are not RoundingNotClean ones, so that no further run follows </summary>
+        internal int ForceNonRoundingRefusalFromRunForTests = int.MaxValue;
+        /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
+        internal List<double> AcceptThinSeenForTests;
+        double accept_thin_bound(double dWork)
+        {
+            double b = acceptThinRun && SafeRounding ? AcceptThinFraction * dWork : 0;
+            AcceptThinSeenForTests?.Add(b);
+            return b;
         }
 
         // true in the second run of Compute (#2145): the offset's booleans use rounding_degenerate_area instead of 1e-12
@@ -1261,6 +1314,7 @@ namespace gs
                     booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
+                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
                         RoundingMaxDisplacement = roundingMaxDisp,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
@@ -1320,6 +1374,7 @@ namespace gs
                         booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
+                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
                             RoundingMaxDisplacement = roundingMaxDisp,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
@@ -1335,6 +1390,7 @@ namespace gs
                         booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
+                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
                             RoundingMaxDisplacement = roundingMaxDisp,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
@@ -1355,6 +1411,7 @@ namespace gs
                 booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
+                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
                     RoundingMaxDisplacement = roundingMaxDisp,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
@@ -1373,6 +1430,7 @@ namespace gs
                 booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
+                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
                     RoundingMaxDisplacement = roundingMaxDisp,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
@@ -1488,6 +1546,7 @@ namespace gs
             var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
+                AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
                 RoundingMaxDisplacement = roundingMaxDisp,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
