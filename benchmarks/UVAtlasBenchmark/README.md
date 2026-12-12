@@ -63,7 +63,7 @@ python3 analyze.py --compare --ours results/ours.jsonl --xatlas results/xatlas.j
 xatlas is a black box: `.github/workflows/uvatlas-compare.yml` (workflow_dispatch only) clones it at a pinned commit and
 builds `xatlas/xatlas_driver.cpp` on the runner, which calls the public API with default options and writes the atlas in
 the layout of `UvEvaluation`. The xatlas source is not in this repository. Its UVs are divided by the atlas width and
-height (per axis, as a texture is addressed). The job publishes the analysis in its summary and as an artifact with the
+height (per axis, as a texture is addressed). xatlas gives each chart an arbitrary handedness (about half of the charts are clockwise, each one consistently), which the evaluation would count as flipped: the driver mirrors a clockwise chart in place within its own u extent, an isometry that changes neither packing, distortion nor coverage (run 48988525282, before this, showed all 250 xatlas atlases as invalid for that reason). The job publishes the analysis in its summary and as an artifact with the
 metrics only; the meshes and atlases stay on the runner. The evaluation has tests on procedural meshes
 (`tests/geometry3Sharp.Tests/UVAtlasEvaluationTests.cs`).
 

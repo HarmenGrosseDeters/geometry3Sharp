@@ -150,6 +150,30 @@ int main(int argc, char** argv) {
         xatlas::Destroy(atlas);
         return 0;
     }
+    // xatlas gives each chart an arbitrary handedness (about half of the charts come out clockwise, each chart consistently).
+    // The evaluation counts a clockwise UV triangle as flipped, which would call every xatlas atlas invalid. A chart with a
+    // clockwise majority is mirrored in place (u -> umin + umax - u within its bounding box): an isometry of the chart that
+    // keeps its extent and position, so the packing, the distortion measures and the coverage do not change.
+    std::vector<float> uvx(m.vertexCount);
+    for (uint32_t v = 0; v < m.vertexCount; ++v) uvx[v] = m.vertexArray[v].uv[0];
+    for (uint32_t c = 0; c < m.chartCount; ++c) {
+        const xatlas::Chart& ch = m.chartArray[c];
+        long ccw = 0, cw = 0;
+        float lo = 1e30f, hi = -1e30f;
+        std::vector<uint32_t> verts;
+        for (uint32_t k = 0; k < ch.faceCount; ++k) {
+            const uint32_t* t = &m.indexArray[3 * (size_t)ch.faceArray[k]];
+            const float* a = m.vertexArray[t[0]].uv; const float* b = m.vertexArray[t[1]].uv; const float* d = m.vertexArray[t[2]].uv;
+            double ar = ((double)b[0] - a[0]) * ((double)d[1] - a[1]) - ((double)b[1] - a[1]) * ((double)d[0] - a[0]);
+            if (ar > 0) ccw++; else if (ar < 0) cw++;
+            for (int j = 0; j < 3; ++j) { verts.push_back(t[j]); lo = std::min(lo, m.vertexArray[t[j]].uv[0]); hi = std::max(hi, m.vertexArray[t[j]].uv[0]); }
+        }
+        if (cw > ccw) {
+            std::sort(verts.begin(), verts.end());
+            verts.erase(std::unique(verts.begin(), verts.end()), verts.end());
+            for (uint32_t v : verts) uvx[v] = lo + hi - m.vertexArray[v].uv[0];
+        }
+    }
     std::ofstream out(argv[2]);
     out.precision(9);
     for (uint32_t v = 0; v < m.vertexCount; ++v) {
@@ -157,7 +181,7 @@ int main(int argc, char** argv) {
         out << "v " << pos[3 * x] << ' ' << pos[3 * x + 1] << ' ' << pos[3 * x + 2] << '\n';
     }
     for (uint32_t v = 0; v < m.vertexCount; ++v)
-        out << "vt " << m.vertexArray[v].uv[0] / w << ' ' << m.vertexArray[v].uv[1] / h << '\n';
+        out << "vt " << uvx[v] / w << ' ' << m.vertexArray[v].uv[1] / h << '\n';
     for (size_t f = 0; f < nf; ++f) {
         if (out_of_face[f] < 0) continue;   // not emitted by xatlas: the evaluation reports the atlas as incomplete
         const uint32_t* t = &m.indexArray[3 * (size_t)out_of_face[f]];
