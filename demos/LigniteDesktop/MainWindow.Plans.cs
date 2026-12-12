@@ -65,6 +65,8 @@ namespace LigniteDesktop
             _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
             _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
             _water = p.Water; _waterContour = null;
+            _lastDarcyResult = null; _lastWaterMetrics = null;
+            Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
             _selectedWellIndex = (_water?.Wells.Count ?? 0) > 0 ? 0 : -1;
             _selectedPumpIndex = (_water?.Pumps.Count ?? 0) > 0 ? 0 : -1;
             SyncWaterUi();
@@ -124,7 +126,9 @@ namespace LigniteDesktop
                     }
 
                     case "clear_water_overlay":
-                        _waterContour = null; RefreshOverlay(); UpdateWaterMetricsDisplay(null);
+                        _waterContour = null; _lastDarcyResult = null;
+                        Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
+                        RefreshOverlay(); UpdateWaterMetricsDisplay(null);
                         return new McpToolResult { Text = "cleared" };
 
                     case "evaluate_plan": {

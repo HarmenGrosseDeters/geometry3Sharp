@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using g3;
+using gs;
 
 namespace LigniteDesktop
 {
@@ -447,6 +451,556 @@ namespace LigniteDesktop
                         }
                     }
                 }
+        }
+    }
+
+    public sealed class DarcyOptions
+    {
+        public double KSandMps { get; set; } = 2e-4;
+        public double KClayMps { get; set; } = 1e-7;
+        public double KCoalMps { get; set; } = 5e-6;
+        public double KTopsoilMps { get; set; } = 1e-5;
+        public double? FarFieldHeadZOverride { get; set; }
+        public int MaxSeepageIterations { get; set; } = 12;
+        public double SeepageHeadTolM { get; set; } = 0.05;
+        public int TargetTets { get; set; } = 2200;
+        public int DomainGridN { get; set; } = 20;
+    }
+
+    public sealed class DarcyResult
+    {
+        public TetMesh3 Mesh { get; set; }
+        public double[] HeadM { get; set; } = Array.Empty<double>();
+        public double[] DrawdownM { get; set; } = Array.Empty<double>();
+        public double[] NodalFluxM3PerS { get; set; } = Array.Empty<double>();
+        public bool[] ActiveSeepage { get; set; } = Array.Empty<bool>();
+        public double FarFieldHeadZ { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double MinPitFloorZ { get; set; }
+        public double MaxDrawdownM { get; set; }
+        public double TotalSeepageM3PerDay { get; set; }
+        public double TotalWellSinkM3PerDay { get; set; }
+        public int SeepageIterations { get; set; }
+        public int ActiveSeepageCount { get; set; }
+        public bool Converged { get; set; }
+        public double TetMs { get; set; }
+        public double SolveMs { get; set; }
+        public double MinDihedralDeg { get; set; } = 180.0;
+        public double MaxDihedralDeg { get; set; }
+        public SubsurfaceMesh WaterTableSurface { get; set; } = new SubsurfaceMesh();
+        public SubsurfaceMesh DrawdownMapSurface { get; set; } = new SubsurfaceMesh();
+        public List<string> Diagnostics { get; } = new List<string>();
+    }
+
+    public static class DarcyGroundwater
+    {
+        public static double PermeabilityForClass(int cls, DarcyOptions opts) => cls switch {
+            0 => opts.KTopsoilMps,
+            1 => opts.KSandMps,
+            2 => opts.KClayMps,
+            3 => opts.KCoalMps,
+            _ => opts.KSandMps
+        };
+
+        /// <summary>
+        /// Evaluates steady-state 3D Darcy flow (-div(K grad h) = q_source) using P1 linear tetrahedral finite elements,
+        /// g3.SparseCholesky (Boost-1.0 sparse direct Cholesky), and an active-set seepage-face loop (h &lt;= z_surf, outflow &lt;= 0).
+        /// </summary>
+        public static double[] SolveSteadyDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            IReadOnlyList<double> nodalSourceM3PerS,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[] nodalFluxM3PerS,
+            out bool[] activeSeepage,
+            out int iterations,
+            out bool converged,
+            List<string> diagnostics = null)
+        {
+            int n = mesh.Vertices.Count;
+            nodalFluxM3PerS = new double[n];
+            activeSeepage = new bool[n];
+            iterations = 0;
+            converged = false;
+
+            var fixedMask = new bool[n];
+            var fixedVal = new double[n];
+            double maxDirHead = double.NegativeInfinity;
+            if (dirichletNodes != null && dirichletHead != null) {
+                for (int i = 0; i < dirichletNodes.Count; ++i) {
+                    int vid = dirichletNodes[i];
+                    if (vid < 0 || vid >= n) continue;
+                    fixedMask[vid] = true;
+                    fixedVal[vid] = dirichletHead[i];
+                    if (dirichletHead[i] > maxDirHead) maxDirHead = dirichletHead[i];
+                }
+            }
+            if (!double.IsFinite(maxDirHead)) maxDirHead = 0.0;
+
+            // Assemble global symmetric stiffness matrix K once into sparse adjacency rows
+            var rows = new Dictionary<int, double>[n];
+            for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
+            void Accum(int r, int c, double v)
+            {
+                if (r < c) { int t = r; r = c; c = t; }
+                rows[r][c] = rows[r].TryGetValue(c, out double cur) ? cur + v : v;
+            }
+
+            var opp = new (int i, int j, int k)[] { (1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2) };
+            var grad = new Vector3d[4];
+            var pts = new Vector3d[4];
+            int idx = 0;
+            foreach (Index4i tet in mesh.Tets) {
+                double kElem = idx < tetK.Count ? tetK[idx] : 1e-4;
+                ++idx;
+                if (!(kElem > 0.0)) continue;
+                pts[0] = mesh.Vertices[tet.a]; pts[1] = mesh.Vertices[tet.b]; pts[2] = mesh.Vertices[tet.c]; pts[3] = mesh.Vertices[tet.d];
+                double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
+                if (vol <= 1e-12) continue;
+
+                bool okTet = true;
+                for (int a = 0; a < 4; ++a) {
+                    var (i, j, k) = opp[a];
+                    Vector3d c0 = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
+                    double denom = c0.Dot(pts[a] - pts[i]);
+                    if (Math.Abs(denom) <= 1e-18) { okTet = false; break; }
+                    grad[a] = c0 / denom;
+                }
+                if (!okTet) continue;
+
+                int[] nIds = { tet.a, tet.b, tet.c, tet.d };
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a; b < 4; ++b) {
+                        double kv = kElem * vol * grad[a].Dot(grad[b]);
+                        Accum(nIds[a], nIds[b], kv);
+                    }
+            }
+
+            // Initialize active seepage set: non-Dirichlet seepage candidates below regional head start active
+            var isSeepCandidate = new bool[n];
+            var seepZ = new double[n];
+            var seepList = new List<int>();
+            if (seepageNodes != null && seepageElevZ != null) {
+                for (int i = 0; i < seepageNodes.Count; ++i) {
+                    int vid = seepageNodes[i];
+                    if (vid < 0 || vid >= n || fixedMask[vid]) continue;
+                    isSeepCandidate[vid] = true;
+                    seepZ[vid] = seepageElevZ[i];
+                    seepList.Add(vid);
+                    activeSeepage[vid] = seepageElevZ[i] < maxDirHead;
+                }
+            }
+
+            double[] h = new double[n];
+            var freeIdx = new int[n];
+            int maxIter = Math.Max(1, seepList.Count == 0 ? 1 : maxSeepageIter);
+            for (int iter = 0; iter < maxIter; ++iter) {
+                iterations = iter + 1;
+                int freeCount = 0;
+                for (int i = 0; i < n; ++i) {
+                    bool pin = fixedMask[i] || activeSeepage[i];
+                    freeIdx[i] = pin ? -1 : freeCount++;
+                }
+
+                if (freeCount == 0) {
+                    for (int i = 0; i < n; ++i) h[i] = fixedMask[i] ? fixedVal[i] : seepZ[i];
+                    converged = true;
+                    break;
+                }
+
+                var chol = new SparseCholesky(freeCount);
+                var rhs = new double[freeCount];
+                for (int r = 0; r < n; ++r) {
+                    double src = nodalSourceM3PerS != null && r < nodalSourceM3PerS.Count ? nodalSourceM3PerS[r] : 0.0;
+                    if (freeIdx[r] >= 0) rhs[freeIdx[r]] += src;
+                    double rPin = fixedMask[r] ? fixedVal[r] : seepZ[r];
+
+                    foreach (var kv in rows[r]) {
+                        int c = kv.Key;
+                        double v = kv.Value;
+                        bool rFree = freeIdx[r] >= 0, cFree = freeIdx[c] >= 0;
+                        if (rFree && cFree) {
+                            chol.Add(freeIdx[r], freeIdx[c], v);
+                        } else if (rFree && !cFree) {
+                            double cPin = fixedMask[c] ? fixedVal[c] : seepZ[c];
+                            rhs[freeIdx[r]] -= v * cPin;
+                        } else if (!rFree && cFree && c != r) {
+                            rhs[freeIdx[c]] -= v * rPin;
+                        }
+                    }
+                }
+
+                if (!chol.Factorize()) {
+                    diagnostics?.Add($"SparseCholesky.Factorize failed on {freeCount} free DOFs: {chol.Error}");
+                    break;
+                }
+
+                var xFree = new double[freeCount];
+                chol.Solve(rhs, xFree);
+                for (int i = 0; i < n; ++i)
+                    h[i] = freeIdx[i] >= 0 ? xFree[freeIdx[i]] : (fixedMask[i] ? fixedVal[i] : seepZ[i]);
+
+                // Compute global nodal reaction vector q = K*h - source (positive = net inflow INTO domain)
+                Array.Clear(nodalFluxM3PerS, 0, n);
+                for (int r = 0; r < n; ++r) {
+                    foreach (var kv in rows[r]) {
+                        int c = kv.Key;
+                        double v = kv.Value;
+                        nodalFluxM3PerS[r] += v * h[c];
+                        if (c != r) nodalFluxM3PerS[c] += v * h[r];
+                    }
+                    double src = nodalSourceM3PerS != null && r < nodalSourceM3PerS.Count ? nodalSourceM3PerS[r] : 0.0;
+                    nodalFluxM3PerS[r] -= src;
+                }
+
+                if (seepList.Count == 0) {
+                    converged = true;
+                    break;
+                }
+
+                bool changed = false;
+                foreach (int vid in seepList) {
+                    if (activeSeepage[vid]) {
+                        // A seepage node must only allow outflow (q <= 0); release if air would feed positive inflow
+                        if (nodalFluxM3PerS[vid] > 1e-11) {
+                            activeSeepage[vid] = false;
+                            changed = true;
+                        }
+                    } else if (h[vid] > seepZ[vid] + seepageTolM) {
+                        activeSeepage[vid] = true;
+                        changed = true;
+                    }
+                }
+                if (!changed) {
+                    converged = true;
+                    break;
+                }
+            }
+            return h;
+        }
+
+        static DMesh3 BuildAquiferPrism(DgmTileStore store, double zBot, int gridN, out double minPitFloorZ)
+        {
+            double w = store.WidthMetres, h = store.HeightMetres;
+            int n = Math.Max(4, gridN);
+            double cellSpan = Math.Max(w, h) / n;
+            minPitFloorZ = double.PositiveInfinity;
+
+            double SampleTop(double x, double y)
+            {
+                double z = store.SampleHeight(x, y);
+                double r = cellSpan * 0.35;
+                if (r > 5.0) {
+                    z = Math.Min(z, store.SampleHeight(Math.Clamp(x - r, 0, w - 1), y));
+                    z = Math.Min(z, store.SampleHeight(Math.Clamp(x + r, 0, w - 1), y));
+                    z = Math.Min(z, store.SampleHeight(x, Math.Clamp(y - r, 0, h - 1)));
+                    z = Math.Min(z, store.SampleHeight(x, Math.Clamp(y + r, 0, h - 1)));
+                }
+                return Math.Max(zBot + 5.0, z);
+            }
+
+            var mesh = new DMesh3();
+            var top = new int[n + 1, n + 1];
+            var bot = new int[n + 1, n + 1];
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    double zt = SampleTop(x, y);
+                    if (zt < minPitFloorZ) minPitFloorZ = zt;
+                    top[i, j] = mesh.AppendVertex(new Vector3d(x, y, zt));
+                    bot[i, j] = mesh.AppendVertex(new Vector3d(x, y, zBot));
+                }
+            }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j], top[i + 1, j + 1]);
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j + 1], top[i, j + 1]);
+                    mesh.AppendTriangle(bot[i, j], bot[i + 1, j + 1], bot[i + 1, j]);
+                    mesh.AppendTriangle(bot[i, j], bot[i, j + 1], bot[i + 1, j + 1]);
+                }
+            for (int i = 0; i < n; ++i) {
+                mesh.AppendTriangle(top[i, 0], bot[i, 0], bot[i + 1, 0]);
+                mesh.AppendTriangle(top[i, 0], bot[i + 1, 0], top[i + 1, 0]);
+                mesh.AppendTriangle(top[i, n], top[i + 1, n], bot[i + 1, n]);
+                mesh.AppendTriangle(top[i, n], bot[i + 1, n], bot[i, n]);
+            }
+            for (int j = 0; j < n; ++j) {
+                mesh.AppendTriangle(top[0, j], top[0, j + 1], bot[0, j + 1]);
+                mesh.AppendTriangle(top[0, j], bot[0, j + 1], bot[0, j]);
+                mesh.AppendTriangle(top[n, j], bot[n, j], bot[n, j + 1]);
+                mesh.AppendTriangle(top[n, j], bot[n, j + 1], top[n, j + 1]);
+            }
+            return mesh;
+        }
+
+        public static DarcyResult SolveDarcyForTerrain(DgmTileStore store, PlanWater water, DarcyOptions opts = null)
+        {
+            var res = new DarcyResult();
+            if (store == null || store.Tiles == null) {
+                res.Diagnostics.Add("No terrain loaded.");
+                return res;
+            }
+            opts ??= new DarcyOptions();
+            water ??= new PlanWater();
+            water.Validate();
+
+            double zBot = store.ZRef - 480.0;
+            DMesh3 solid = BuildAquiferPrism(store, zBot, opts.DomainGridN, out double minPitFloorZ);
+            res.MinPitFloorZ = minPitFloorZ;
+
+            double w = store.WidthMetres, hSpan = store.HeightMetres;
+            double thick = Math.Max(50.0, store.ZRef + 100.0 - zBot);
+            double span = Math.Max(w, hSpan);
+            double zScale = span / thick > 20.0 ? Math.Clamp(span / (thick * 12.0), 1.0, 18.0) : 1.0;
+
+            DMesh3 wrapIn = zScale > 1.0 ? new DMesh3(solid) : solid;
+            if (zScale > 1.0) {
+                foreach (int vid in wrapIn.VertexIndices()) {
+                    Vector3d v = wrapIn.GetVertex(vid);
+                    wrapIn.SetVertex(vid, new Vector3d(v.x, v.y, v.z * zScale));
+                }
+            }
+
+            var swTet = Stopwatch.StartNew();
+            var tetGen = new MeshTetrahedralization(wrapIn) {
+                RelativeAlpha = 26.0,
+                RelativeOffset = 450.0,
+                TargetTetCount = opts.TargetTets
+            };
+            bool tetOk = tetGen.Compute();
+            swTet.Stop();
+            res.TetMs = swTet.Elapsed.TotalMilliseconds;
+
+            if (!tetOk || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
+                res.Diagnostics.Add($"MeshTetrahedralization failed ({tetGen.Status}: {tetGen.Error}) on {solid.TriangleCount} tris.");
+                return res;
+            }
+
+            TetMesh3 mesh = tetGen.Result;
+            if (zScale > 1.0) {
+                for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                    Vector3d v = mesh.Vertices[i];
+                    mesh.Vertices[i] = new Vector3d(v.x, v.y, v.z / zScale);
+                }
+                res.Diagnostics.Add($"Aquifer domain scaled Z by {zScale:F1}x for thin-slab tet wrap ({solid.TriangleCount} tris -> {mesh.Tets.Count} tets).");
+            }
+
+            string invalid = TetMeshQuality.NotValidReason(mesh);
+            if (invalid != null) res.Diagnostics.Add($"TetMeshQuality: {invalid}");
+            foreach (Index4i tet in mesh.Tets) {
+                TetMeshQuality.Measure(mesh.Vertices[tet.a], mesh.Vertices[tet.b], mesh.Vertices[tet.c], mesh.Vertices[tet.d],
+                    out _, out double mind, out double maxd);
+                if (mind < res.MinDihedralDeg) res.MinDihedralDeg = mind;
+                if (maxd > res.MaxDihedralDeg) res.MaxDihedralDeg = maxd;
+            }
+            if (res.MinDihedralDeg < 5.0 || res.MaxDihedralDeg > 170.0)
+                res.Diagnostics.Add($"Tet dihedral range {res.MinDihedralDeg:F2}°..{res.MaxDihedralDeg:F2}° on {mesh.Tets.Count} tets.");
+            res.Mesh = mesh;
+
+            // Layered permeability k per tet from DgmTileStore.LayerTable
+            int nv = mesh.Vertices.Count;
+            var tetK = new double[mesh.Tets.Count];
+            for (int c = 0; c < mesh.Tets.Count; ++c) {
+                Index4i t = mesh.Tets[c];
+                Vector3d cent = 0.25 * (mesh.Vertices[t.a] + mesh.Vertices[t.b] + mesh.Vertices[t.c] + mesh.Vertices[t.d]);
+                double depth = Math.Max(0.0, store.LocalHorizonZRef(cent.x, cent.y) - cent.z);
+                int cls = 1;
+                foreach (var l in DgmTileStore.LayerTable)
+                    if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
+                tetK[c] = PermeabilityForClass(cls, opts);
+            }
+
+            // Boundary classification: outer rim Dirichlet, interior pit surface seepage face
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+            foreach (var v in mesh.Vertices) {
+                if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x;
+                if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+            }
+            double rimTol = Math.Max(20.0, span * 0.03);
+            double farHead = opts.FarFieldHeadZOverride ?? (store.ZRef - water.WaterTableDepthM);
+            res.FarFieldHeadZ = farHead;
+
+            var bVertNormalZ = new Dictionary<int, double>();
+            foreach (Index3i tri in mesh.BoundaryTriangles) {
+                Vector3d nrm = (mesh.Vertices[tri.b] - mesh.Vertices[tri.a]).Cross(mesh.Vertices[tri.c] - mesh.Vertices[tri.a]);
+                bVertNormalZ[tri.a] = (bVertNormalZ.TryGetValue(tri.a, out double sa) ? sa : 0.0) + nrm.z;
+                bVertNormalZ[tri.b] = (bVertNormalZ.TryGetValue(tri.b, out double sb) ? sb : 0.0) + nrm.z;
+                bVertNormalZ[tri.c] = (bVertNormalZ.TryGetValue(tri.c, out double sc) ? sc : 0.0) + nrm.z;
+            }
+
+            var dirNodes = new List<int>();
+            var dirHeads = new List<double>();
+            var seepNodes = new List<int>();
+            var seepZ = new List<double>();
+            foreach (var kv in bVertNormalZ) {
+                int vid = kv.Key;
+                Vector3d v = mesh.Vertices[vid];
+                bool onOuterRim = v.x <= x0 + rimTol || v.x >= x1 - rimTol || v.y <= y0 + rimTol || v.y >= y1 - rimTol;
+                if (onOuterRim) {
+                    dirNodes.Add(vid);
+                    dirHeads.Add(farHead);
+                    continue;
+                }
+                double surfZ = store.SampleHeight(Math.Clamp(v.x, 0, w - 1), Math.Clamp(v.y, 0, hSpan - 1));
+                if (kv.Value > 0.0 && surfZ < farHead - 0.5 && v.z >= surfZ - thick * 0.15) {
+                    seepNodes.Add(vid);
+                    seepZ.Add(surfZ);
+                }
+            }
+
+            // Well sinks distributed along each well's filter screen vertices
+            var sources = new double[nv];
+            double totalWellSinkM3PerS = 0.0;
+            for (int wi = 0; wi < water.Wells.Count; ++wi) {
+                double qH = MineWater.EffectiveWellRateM3PerH(water, wi);
+                if (qH <= 0.0) continue;
+                var well = water.Wells[wi];
+                double surfZ = store.SampleHeight(Math.Clamp(well.X, 0, w - 1), Math.Clamp(well.Y, 0, hSpan - 1));
+                double zScrTop = surfZ - well.ScreenTopM;
+                double zScrBot = surfZ - well.ScreenBottomM;
+                double zMid = 0.5 * (zScrTop + zScrBot);
+
+                var ranked = new List<(int vid, double dist2)>();
+                double xyRadiusSq = Math.Pow(Math.Max(250.0, span * 0.05), 2);
+                for (int vid = 0; vid < nv; ++vid) {
+                    Vector3d v = mesh.Vertices[vid];
+                    double dx = v.x - well.X, dy = v.y - well.Y, dxy2 = dx * dx + dy * dy;
+                    if (dxy2 > xyRadiusSq && ranked.Count > 0) continue;
+                    double dzPenalty = (v.z <= zScrTop && v.z >= zScrBot) ? 0.0 : (v.z - zMid) * (v.z - zMid);
+                    ranked.Add((vid, dxy2 + dzPenalty));
+                }
+                ranked.Sort((a, b) => a.dist2.CompareTo(b.dist2));
+                int take = Math.Min(4, ranked.Count);
+                if (take > 0) {
+                    double qS = qH / 3600.0;
+                    totalWellSinkM3PerS += qS;
+                    for (int k = 0; k < take; ++k) sources[ranked[k].vid] -= qS / take;
+                }
+            }
+            res.TotalWellSinkM3PerDay = totalWellSinkM3PerS * 86400.0;
+
+            var swSolve = Stopwatch.StartNew();
+            double[] head = SolveSteadyDarcy(mesh, tetK, dirNodes, dirHeads, sources, seepNodes, seepZ,
+                opts.MaxSeepageIterations, opts.SeepageHeadTolM,
+                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, res.Diagnostics);
+            swSolve.Stop();
+            res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
+            res.HeadM = head;
+            res.NodalFluxM3PerS = flux;
+            res.ActiveSeepage = activeSeep;
+            res.SeepageIterations = iters;
+            res.Converged = conv;
+
+            var dd = new double[nv];
+            double maxDd = 0.0;
+            for (int i = 0; i < nv; ++i) {
+                dd[i] = farHead - head[i];
+                if (dd[i] > maxDd) maxDd = dd[i];
+            }
+            res.DrawdownM = dd;
+            res.MaxDrawdownM = maxDd;
+
+            double seepageOutM3PerS = 0.0;
+            int activeCount = 0;
+            foreach (int vid in seepNodes) {
+                if (activeSeep[vid]) {
+                    ++activeCount;
+                    if (flux[vid] < 0.0) seepageOutM3PerS -= flux[vid];
+                }
+            }
+            res.ActiveSeepageCount = activeCount;
+            res.TotalSeepageM3PerDay = seepageOutM3PerS * 86400.0;
+
+            double sumpCapM3PerDay = 0.0;
+            foreach (var p in water.Pumps) if (p.WellIndex < 0 && p.Enabled) sumpCapM3PerDay += p.CapacityM3PerH * 24.0;
+
+            double pitHeadMin = double.PositiveInfinity;
+            double pitHeadWeighted = 0.0, pitWeightSum = 0.0;
+            foreach (int vid in seepNodes) {
+                if (head[vid] < pitHeadMin) pitHeadMin = head[vid];
+                double wt = activeSeep[vid] && flux[vid] < 0 ? -flux[vid] : 1e-6;
+                pitHeadWeighted += wt * head[vid];
+                pitWeightSum += wt;
+            }
+            double floorRef = double.IsFinite(minPitFloorZ) ? minPitFloorZ : farHead - 20.0;
+            if (seepNodes.Count == 0) {
+                res.PitWaterLevelZ = floorRef;
+            } else if (res.TotalSeepageM3PerDay <= sumpCapM3PerDay + 1e-6) {
+                double loadFrac = sumpCapM3PerDay > 1.0 ? Math.Clamp(res.TotalSeepageM3PerDay / sumpCapM3PerDay, 0.0, 1.0) : 1.0;
+                res.PitWaterLevelZ = floorRef + 2.5 * loadFrac;
+            } else {
+                double meanSeepZ = pitWeightSum > 0 ? pitHeadWeighted / pitWeightSum : floorRef;
+                double excessRatio = Math.Clamp((res.TotalSeepageM3PerDay - sumpCapM3PerDay) / Math.Max(1.0, res.TotalSeepageM3PerDay), 0.0, 1.0);
+                res.PitWaterLevelZ = Math.Clamp(floorRef + (Math.Max(floorRef, Math.Min(farHead, meanSeepZ)) - floorRef) * (0.25 + 0.75 * excessRatio), floorRef, farHead);
+            }
+
+            BuildDarcySurfaces(store, res, gridN: 28);
+            return res;
+        }
+
+        static void BuildDarcySurfaces(DgmTileStore store, DarcyResult res, int gridN)
+        {
+            var mesh = res.Mesh;
+            if (mesh == null || mesh.Vertices.Count == 0) return;
+
+            double w = store.WidthMetres, h = store.HeightMetres;
+            int n = Math.Max(8, gridN);
+            var posWT = new System.Numerics.Vector3[(n + 1) * (n + 1)];
+            var colWT = new System.Numerics.Vector3[posWT.Length];
+            var posDD = new System.Numerics.Vector3[posWT.Length];
+            var colDD = new System.Numerics.Vector3[posWT.Length];
+
+            // Collect 2D upper-aquifer column head estimates from mesh vertices nearest in XY and highest below surface
+            var verts = mesh.Vertices;
+            var heads = res.HeadM;
+            double radiusSq = Math.Pow(Math.Max(w, h) / (n * 0.35), 2);
+            double maxDd = Math.Max(1.0, res.MaxDrawdownM);
+
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    double wSum = 0.0, hSum = 0.0;
+                    for (int vi = 0; vi < verts.Count; ++vi) {
+                        double dx = verts[vi].x - x, dy = verts[vi].y - y;
+                        double d2 = dx * dx + dy * dy + 100.0;
+                        if (d2 > radiusSq && wSum > 0.0) continue;
+                        double wt = 1.0 / d2;
+                        wSum += wt;
+                        hSum += wt * heads[vi];
+                    }
+                    double hXY = wSum > 0.0 ? hSum / wSum : res.FarFieldHeadZ;
+                    double surfZ = store.SampleHeight(Math.Clamp(x, 0, w - 1), Math.Clamp(y, 0, h - 1));
+                    double dd = Math.Max(0.0, res.FarFieldHeadZ - hXY);
+                    float u = (float)Math.Clamp(dd / maxDd, 0.0, 1.0);
+
+                    int k = j * (n + 1) + i;
+                    posWT[k] = new System.Numerics.Vector3((float)x, (float)y, (float)hXY);
+                    colWT[k] = new System.Numerics.Vector3(0.08f, 0.55f + 0.30f * (1f - u), 0.95f);
+
+                    posDD[k] = new System.Numerics.Vector3((float)x, (float)y, (float)surfZ + 3.0f);
+                    colDD[k] = u < 0.5f
+                        ? System.Numerics.Vector3.Lerp(new System.Numerics.Vector3(0.10f, 0.78f, 0.45f), new System.Numerics.Vector3(0.95f, 0.80f, 0.15f), u * 2f)
+                        : System.Numerics.Vector3.Lerp(new System.Numerics.Vector3(0.95f, 0.80f, 0.15f), new System.Numerics.Vector3(0.92f, 0.18f, 0.18f), (u - 0.5f) * 2f);
+                }
+            }
+
+            var idx = new List<uint>(n * n * 6);
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    idx.Add(a); idx.Add(b); idx.Add(d);
+                    idx.Add(a); idx.Add(d); idx.Add(c);
+                }
+            uint[] idxArr = idx.ToArray();
+            res.WaterTableSurface = new SubsurfaceMesh { Positions = posWT, Colors = colWT, Indices = idxArr };
+            res.DrawdownMapSurface = new SubsurfaceMesh { Positions = posDD, Colors = colDD, Indices = idxArr };
         }
     }
 }

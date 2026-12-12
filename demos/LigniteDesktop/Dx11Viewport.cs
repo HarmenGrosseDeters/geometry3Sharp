@@ -280,11 +280,15 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB; int _ssIdx, _secIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB; int _ssIdx, _secIdx, _wtIdx, _ddIdx;
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
         public bool ShowSubsurface;
+        /// <summary> 3D Darcy steady-state groundwater table surface </summary>
+        public bool ShowWaterTable;
+        /// <summary> 3D Darcy drawdown map draped over the terrain surface </summary>
+        public bool ShowDrawdownMap;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -592,6 +596,28 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ssIdx = m.Indices.Length;
             _ssVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _ssIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetWaterTable(SubsurfaceMesh m)
+        {
+            _wtVB?.Dispose(); _wtIB?.Dispose(); _wtVB = null; _wtIB = null; _wtIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _wtIdx = m.Indices.Length;
+            _wtVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _wtIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetDrawdownMap(SubsurfaceMesh m)
+        {
+            _ddVB?.Dispose(); _ddIB?.Dispose(); _ddVB = null; _ddIB = null; _ddIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _ddIdx = m.Indices.Length;
+            _ddVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _ddIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
         public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors, IReadOnlyList<OverlayBox> boxes = null)
@@ -1067,6 +1093,26 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.RSSetState(_rsMesh);
             }
 
+            if (ShowWaterTable && _wtVB != null && _wtIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoDepth);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_wtVB, _wtIB, _wtIdx, Matrix4x4.Identity, vp, sunDir, 0.36f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
+
+            if (ShowDrawdownMap && _ddVB != null && _ddIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_ddVB, _ddIB, _ddIdx, Matrix4x4.Identity, vp, sunDir, 0.52f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
+
             // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
             Matrix4x4 tilt = Matrix4x4.CreateRotationY(-ExcPitch) * Matrix4x4.CreateRotationX(ExcRoll) * Matrix4x4.CreateRotationZ(ExcYaw)
                 * Matrix4x4.CreateTranslation((float)ExcX, (float)ExcY, (float)ExcZ);
@@ -1165,7 +1211,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
-            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose(); _ddVB?.Dispose(); _ddIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

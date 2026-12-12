@@ -247,6 +247,14 @@ namespace LigniteDesktop
                 Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section also the water balance of the pit, well and pump volumes and energy, drawdown and the 1 m permit line, which is drawn on the terrain). Same plan, same terrain, same result.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
                 Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
+                Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level.",
+                    Schema(new JsonObject {
+                        ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
+                        ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
+                        ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }
