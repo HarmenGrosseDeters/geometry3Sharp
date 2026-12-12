@@ -210,6 +210,23 @@ namespace gs
         /// <summary> of the last Compute(): the factor of TargetEdgeLength the result was made with (1: the target as asked; 0.85 or 0.7: a finer run of RetryFinerScales) </summary>
         public double FinerScale { get; private set; } = 1;
 
+        /// <summary>
+        /// Opt-in, off by default (#2535): a closed input that is still refused after everything above (and RetryFinerScales, if set) is run once more at a target
+        /// edge adapted to its walls: twice the area-weighted 5th percentile of the local wall thickness (MeshWallThickness, inscribed spheres), at most
+        /// TargetEdgeLength and at least AdaptedEdgeFloor times the bounding box diagonal. A quad lattice cannot represent a wall thinner than a quad: 254 of the 283
+        /// Thingi10K models that still failed at 0.04 of the diagonal tear at walls thinner than one edge, and the models whose walls are at least half an edge thick close
+        /// in 98 % of the cases. The run is taken if it closes (closed as polygons and triangles, the input's Euler characteristic, covering MinOpenCoverage of its area);
+        /// <see cref="AdaptedEdgeLength"/> is its edge. A result that closes without it is unchanged bit for bit; nothing is run if the adapted edge is within 3 % of TargetEdgeLength.
+        /// The result has more faces than TargetEdgeLength asks for (median 1.4 times on the models that need it, 10 times and more for very thin walls). Costs the wall thickness
+        /// of the input and one more run of a refused input. On 850 closed Thingi10K models at 0.04: 567 close with RetryFinerScales, 687 with this option as well
+        /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Not used with a supplied Field or Frames.
+        /// </summary>
+        public bool RetryAdaptedEdge = false;
+        /// <summary> the smallest edge of RetryAdaptedEdge, over the bounding box diagonal of the input (default 0.01: below it the face count explodes) </summary>
+        public double AdaptedEdgeFloor = 0.01;
+        /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
+        public double AdaptedEdgeLength { get; private set; }
+
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
 
@@ -337,6 +354,7 @@ namespace gs
             } finally {
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
+            if (AdaptedEdgeLength > 0) AdaptedEdgeLength = ExactPoint3.ScaleB(AdaptedEdgeLength, k);
             if (Result != null)
                 for (int v = 0; v < Result.VertexCount; ++v) {
                     Vector3d p = Result.GetVertex(v);
@@ -352,7 +370,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -455,6 +473,11 @@ namespace gs
             }
             // (the opt-in last resort: the same input at a finer target)
             if (RetryFinerScales && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryFinerRun(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
+            }
+            // (the opt-in last resort after that: the target edge adapted to the wall thickness)
+            if (RetryAdaptedEdge && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAdaptedRun(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
@@ -672,6 +695,7 @@ namespace gs
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
             second.RemeshRetry = false;
+            second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
             second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
             Adopt(second, caller, remeshSeconds);
@@ -686,15 +710,64 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales;
+            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
             TargetEdgeLength = edge;
             RemeshRetry = retry;
             RetryFinerScales = finer;
+            RetryAdaptedEdge = adapted;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
+        }
+
+        /// <summary>
+        /// The run of RetryAdaptedEdge: TargetEdgeLength replaced by twice the area-weighted 5th percentile of the wall thickness of the input, within [AdaptedEdgeFloor times the
+        /// diagonal, TargetEdgeLength]; false (nothing of this instance changes) if the edge would not drop by more than 3 %, if the thickness cannot be computed, or if the run
+        /// does not close as RemeshedRefusal judges it (the run has its own fallbacks and RetryFinerScales if set, no further adapted level)
+        /// </summary>
+        bool TryAdaptedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            double edge = AdaptedEdge(caller);
+            if (!(edge > 0) || !(edge <= 0.97 * TargetEdgeLength)) return false;
+            var second = (QuadRemesher)MemberwiseClone();
+            second.TargetEdgeLength = edge;
+            second.RetryAdaptedEdge = false;     // (no further level)
+            second.ComputeCore();
+            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
+            Adopt(second, caller, 0);
+            AdaptedEdgeLength = edge;
+            return true;
+        }
+
+        /// <summary> (tests) how often AdaptedEdge ran on this thread: once per Compute() that reaches the last resort, never in the runs it makes itself </summary>
+        [ThreadStatic] internal static int AdaptedEdgeCalls;
+
+        /// <summary> (tests) the adapted target edge of RetryAdaptedEdge for a mesh (see there), for the settings of this instance </summary>
+        internal double AdaptedEdgeFor(DMesh3 mesh) => AdaptedEdge(mesh);
+
+        /// <summary> the adapted target edge of RetryAdaptedEdge (see there); 0 if the wall thickness of the input cannot be computed or the floor is not positive and finite </summary>
+        double AdaptedEdge(DMesh3 caller)
+        {
+            ++AdaptedEdgeCalls;
+            if (!(AdaptedEdgeFloor > 0) || double.IsInfinity(AdaptedEdgeFloor)) return 0;
+            DMesh3 copy = new DMesh3(caller);
+            var wt = new MeshWallThickness(copy) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+            if (!wt.Compute()) return 0;
+            var items = new List<KeyValuePair<double, double>>();      // (thickness, area)
+            double total = 0;
+            foreach (int t in copy.TriangleIndices()) {
+                double th = wt.TriangleThickness[t];
+                if (!(th > 0) || double.IsInfinity(th)) continue;
+                double area = copy.GetTriArea(t);
+                items.Add(new KeyValuePair<double, double>(th, area)); total += area;
+            }
+            if (items.Count == 0 || !(total > 0)) return 0;
+            items.Sort((x, y) => { int c = x.Key.CompareTo(y.Key); return c != 0 ? c : x.Value.CompareTo(y.Value); });
+            double acc = 0, p05 = items[items.Count - 1].Key;
+            foreach (var it in items) { acc += it.Value; if (acc >= 0.05 * total) { p05 = it.Key; break; } }
+            return Math.Min(TargetEdgeLength, Math.Max(AdaptedEdgeFloor * copy.GetBounds().DiagonalLength, 2.0 * p05));
         }
 
         /// <summary> The finer runs of RetryFinerScales: the first of 0.85 and 0.7 times TargetEdgeLength that closes with the input's Euler characteristic is taken (see RemeshedRefusal); false: nothing of this instance changes </summary>
@@ -704,6 +777,7 @@ namespace gs
                 var second = (QuadRemesher)MemberwiseClone();
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
+                second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
                 second.ComputeCore();
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);

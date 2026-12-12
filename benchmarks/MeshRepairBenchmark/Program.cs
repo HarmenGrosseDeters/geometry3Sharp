@@ -184,7 +184,7 @@ class Program
             if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "quad") {
                 // quad: QuadRemesher (#2535) at a target edge of BENCH_QUAD_EDGE (default 0.04) times the bounding box diagonal, default options; BENCH_QUAD_PURE=1: PureQuads,
                 // BENCH_QUAD_CREASE=1: PreserveCreases, BENCH_QUAD_PREREMESH=1: the input remeshed first as the retry does (forced, not only after a refusal),
-                // BENCH_QUAD_RETRY=0: without the retry on a remeshed copy of Compute(), BENCH_QUAD_FINER=1: RetryFinerScales; one row per mesh: status, closedness, quality, holes of an open result
+                // BENCH_QUAD_RETRY=0: without the retry on a remeshed copy of Compute(), BENCH_QUAD_FINER=1: RetryFinerScales, BENCH_QUAD_ADAPTED=1: RetryAdaptedEdge (q_adapted: its edge over the target, 0 unused); one row per mesh: status, closedness, quality, holes of an open result
                 stage = "quad";
                 double rel = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") ?? "0.04", System.Globalization.CultureInfo.InvariantCulture);
                 r["repair_mode"] = "quad"; r["quad_edge_rel"] = rel;
@@ -204,13 +204,13 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
-                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1" };
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1" };
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
-                r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {
                     var pm = PolyMeshMetrics.Compute(qr.Result);
