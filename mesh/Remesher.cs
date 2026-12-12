@@ -165,13 +165,6 @@ namespace g3 {
         /// </summary>
         public bool PreventSelfIntersections = false;
 
-        /// <summary>
-        /// Opt-in (default false, measurement of issue #2664): refuse a collapse that leaves a flat triangle (quality below
-        /// DegenerateFlipQuality) in the one-ring of either end, as MinTriangleQuality and PreventNormalFlips do, without their other
-        /// checks. The check is local and cheap (the qualities of the ring).
-        /// </summary>
-        public bool PreventFlatCollapses = false;
-
         /// <summary> The MinTriangleQuality that ApplySafePreset sets. </summary>
         public const double SafePresetMinTriangleQuality = 0.2;
 
@@ -938,7 +931,7 @@ namespace g3 {
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
                 // over a third one on it)
-                if ((PreventNormalFlips || MinTriangleQuality > 0 || PreventFlatCollapses) && collapse_creates_flat(a, b, ref vNewPos, t0, t1))
+                if ((PreventNormalFlips || MinTriangleQuality > 0) && collapse_creates_flat(a, b, ref vNewPos, t0, t1))
                     goto abort_collapse;
 
                 // if new position would flip normal of one of the existing triangles
