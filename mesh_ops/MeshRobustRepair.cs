@@ -1578,6 +1578,26 @@ namespace gs
         /// <summary> (tests) the repair as before the far part handling: no cleanups relative to the largest component, no early lost part checks, so that the final one is reached </summary>
         internal bool BypassEarlyLostPartChecks;
 
+        // does the (welded) input have a closed component that is inward (negative volume) next to at least one other component: a cavity of the input
+        // (a body that encloses it, closed or not, is not required), which the repair stage turns outward
+        static bool has_inward_closed_part(DMesh3 reference)
+        {
+            var cc = new MeshConnectedComponents(reference);
+            cc.FindConnectedT();
+            if (cc.Count < 2)
+                return false;
+            foreach (var comp in cc.Components) {
+                bool closed = true;
+                foreach (int t in comp.Indices) {
+                    Index3i te = reference.GetTriEdges(t);
+                    if (reference.IsBoundaryEdge(te.a) || reference.IsBoundaryEdge(te.b) || reference.IsBoundaryEdge(te.c)) { closed = false; break; }
+                }
+                if (closed && MeshMeasurements.VolumeArea(reference, comp.Indices, reference.GetVertex).x < 0)
+                    return true;
+            }
+            return false;
+        }
+
         bool apply_core()
         {
             DMesh3 input = new DMesh3(Mesh);
@@ -1632,8 +1652,9 @@ namespace gs
                 return false;
             // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
             // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
-            // follow the input's solid is oriented by it (only for an input with nested shells, and only if a component is reversed by it)
-            if (MinVolumeIoU > 0 && result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && MeshPostRepairCleanup.MayHaveNestedShells(reference)) {
+            // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
+            // it, an open body too; and only if a component is reversed by it)
+            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part(givenWelded ?? input)) {
                 DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
                 if (reversedByInput > 0)
                     result = byInput;
@@ -2195,7 +2216,7 @@ namespace gs
         /// outward). The input as given to Apply(), counted on its welded, oriented copy if it is unwelded (#1548). If an outward shell inside an outward
         /// one is among them, MinVolumeIoU is above 0 and the two readings differ in volume by more than half (the bound is MeshRepairMetrics.NestingBound:
         /// at most 0.5, a MinVolumeIoU above 1 refuses every such input), Apply() is false with ResultReason NestingAmbiguous; otherwise it only
-        /// reports the count. An inward shell inside an inward one is never refused (a designed cavity)
+        /// reports the count. An inward shell inside an inward one (the same orientation) merges and is never refused
         /// </summary>
         public int ComponentsFlippedByNesting { get; private set; }
 

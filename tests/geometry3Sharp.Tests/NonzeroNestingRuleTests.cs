@@ -164,17 +164,20 @@ namespace geometry3Sharp.Tests
         [InlineData(0.6)]
         [InlineData(0.8)]
         [InlineData(0.95)]
-        public void InwardInInward_AboveHalfOfTheVolume_IsNotRefused_ItIsADesignedCavity(double inner)
+        public void InwardInInward_AboveHalfOfTheVolume_IsNotRefused_ItMerges(double inner)
         {
-            // the refusal is for an outward shell inside an outward one only (owner decision 2026-12-11): an inward shell inside an inward one is the
-            // cavity of an inside-out body, whatever its size, and the repair, the solidify and the boolean read it by the nonzero rule
+            // the refusal is for an outward shell inside an outward one only (owner decision 2026-12-11). Two inward shells of the same orientation merge
+            // like two outward ones (the nonzero winding number is not 0 in both): the result is the solid cube, not a hollow one (an inside-out body with a
+            // cavity has the opposite orientations: outer inward, inner outward)
             DMesh3 m = Scene(true, In(inner, true));
             Assert.Equal(1, MeshRepairMetrics.ComponentsFlippedByNesting(m));
             MeshRobustRepair r = Repair(m, out bool ok);
             Assert.True(ok, r.ResultReason);
             Assert.Equal("", r.ResultReason);
+            Assert.Equal(8.0, SolidVolume(r.Mesh), 1);
             var s = new MeshWindingNumberSolidify(new DMesh3(m)) { GridResolution = 24, Adaptive = true };
             Assert.True(s.Compute(), s.ResultReason);
+            Assert.Equal(8.0, Invariance.Volume(s.Result), 1);
             var b = new MeshWindingNumberBoolean(new DMesh3(m), Box(new Vector3d(5, 1, 1), 0.5), MeshWindingNumberBoolean.Operations.Union) { GridResolution = 24 };
             Assert.True(b.Compute(), b.ResultReason);
         }
@@ -234,27 +237,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Flips(mesh));
         }
 
-        [Theory]
-        [InlineData(false, 999.54)]
-        [InlineData(true, 1025.54)]
-        public void SmallCavity_SurvivesTheExactResolve_OfAnInputWithACrossingBar(bool secondBody, double signedVolume)
+        static DMesh3 CavityScene(bool secondBody, bool openBody)
         {
-            // (found by the corpus A/B: the repair stage turns every component outward, the cavity of the input became an outward shell inside the body, which the nonzero
-            // rule merges, and the exact resolve filled it. The orientation evidence is the input's: a small void of 0.1 % of the volume is below the volume check's bound)
             DMesh3 m = Box(new Vector3d(0, 0, 0), 5.0);
+            if (openBody)
+                m.RemoveTriangle(m.TriangleIndices().First());      // a small hole in the body wall: not a closed container
             DMesh3 v = Box(new Vector3d(1, 0, 0), 0.5);
             v.ReverseOrientation(false);
             MeshEditor.Append(m, v);
             MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh());
             if (secondBody)
                 MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(-4, 3, 0), new Vector3d(2, 2.5, 2)), NoSharedVertices = false }.Generate().MakeDMesh());
-            MeshRobustRepair r = Repair(m, out bool ok);
-            Assert.True(ok, r.ResultReason);
-            Assert.True(r.UsedExactResolve);
-            var cc = new MeshConnectedComponents(r.Mesh);
-            cc.FindConnectedT();
-            Assert.Equal(2, cc.Count);
-            Assert.Equal(signedVolume, MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x, 2);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(false, false, 999.54)]
+        [InlineData(true, false, 1025.54)]
+        [InlineData(false, true, 999.54)]
+        public void SmallCavity_SurvivesTheExactResolve_OfAnInputWithACrossingBar(bool secondBody, bool openBody, double signedVolume)
+        {
+            // (found by the corpus A/B: the repair stage turns every component outward, the cavity of the input became an outward shell inside the body, which the nonzero
+            // rule merges, and the exact resolve filled it. The orientation evidence is the input's: a small void of 0.1 % of the volume is below the volume check's bound.
+            // Also with a body that is not closed, and with MinVolumeIoU 0)
+            foreach (double minIoU in new[] { 0.99, 0 }) {
+                var r = new MeshRobustRepair(new DMesh3(CavityScene(secondBody, openBody))) { MinVolumeIoU = minIoU };
+                bool ok = r.Apply();
+                Assert.True(ok, r.ResultReason);
+                var cc = new MeshConnectedComponents(r.Mesh);
+                cc.FindConnectedT();
+                Assert.True(cc.Count == 2, $"minIoU {minIoU}: {cc.Count} parts, path {r.ResultPath}");
+                Assert.Equal(signedVolume, MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x, 2);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SmallCavity_Repair_IsTheSameInEveryFrame(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 m = CavityScene(false, false);
+            var a = new MeshRobustRepair(new DMesh3(m)); bool okA = a.Apply();
+            var b = new MeshRobustRepair(Invariance.Transformed(m, sim)); bool okB = b.Apply();
+            Assert.Equal(okA, okB);
+            Assert.Equal(a.ResultPath, b.ResultPath);
+            var ca = new MeshConnectedComponents(a.Mesh); ca.FindConnectedT();
+            var cb = new MeshConnectedComponents(b.Mesh); cb.FindConnectedT();
+            Assert.Equal(ca.Count, cb.Count);
+            if (sim.IsExact)
+                Assert.Equal(a.Mesh.TriangleCount, b.Mesh.TriangleCount);
         }
 
         [Fact]

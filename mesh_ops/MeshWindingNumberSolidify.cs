@@ -53,7 +53,7 @@ namespace gs
         /// (ComponentsFlippedByNesting above 0) in volume from it by more than 1 - MinVolumeIoU (and more than half: the bound is min(MinVolumeIoU, 0.5)) and an
         /// outward shell lies inside an outward one, Compute() is false with ResultReason NestingAmbiguous (an insert in a housing, or a cavity modelled with the wrong orientation: the result
         /// would be hollow where the union is solid); below that difference it only reports the count. 0 or less: no refusal (the count is still
-        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one is a designed cavity and
+        /// reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU. An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one merges and
         /// is never refused). Above 1 every input with such a shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal
         /// </summary>
         public double MinVolumeIoU = 0.99;

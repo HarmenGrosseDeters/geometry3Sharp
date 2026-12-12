@@ -915,7 +915,7 @@ namespace gs
             }
             DMesh3 reading, union;
             MeshPostRepairCleanup.NestingReadingsWithOutward(mesh, out reading, out union, out count, out int outward);
-            // (only an outward shell inside an outward one is refused: an inward shell inside an inward one is a designed cavity, the nonzero rule is right there)
+            // (only an outward shell inside an outward one is refused: two inward shells of the same orientation merge like two outward ones: the owner decided to refuse only the outward case, #2609)
             if (count == 0 || outward == 0)
                 return false;
             // (a cancel before the sampling: the caller sees it and stops)

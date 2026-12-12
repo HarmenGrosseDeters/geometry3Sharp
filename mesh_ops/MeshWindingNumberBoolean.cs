@@ -85,7 +85,7 @@ namespace gs
         /// shells that the parity reading would treat differently (ComponentsFlippedByNestingA / B above 0) and the solid of the parity reading differs in volume from the
         /// nonzero one by more than 1 - MinVolumeIoU (at most half: the refusal bound is min(MinVolumeIoU, 0.5)), Compute() is false with ResultReason NestingAmbiguous; below that
         /// difference it only reports the counts. 0 or less: no refusal (the counts are still reported). Default 0.99, as MeshRobustRepair.MinVolumeIoU.
-        /// An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one is a designed cavity). An input that the operation does not read (the other one is empty) is not checked.
+        /// An input without an outward shell inside an outward one is not affected (an inward shell inside an inward one merges and is never refused). An input that the operation does not read (the other one is empty) is not checked.
         /// Above 1 every input with such a shell is refused (no two readings have an IoU above 1); NaN is taken as "0 or less": no refusal.
         /// MeshA and MeshB the same instance: checked once
         /// </summary>
