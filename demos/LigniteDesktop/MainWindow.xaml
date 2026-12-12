@@ -119,22 +119,22 @@
                             <ComboBoxItem Content="Lagerstätte: Flöz-Tiefe &amp; Erftsprung" />
                             <ComboBoxItem Content="Höhenlinien (20 m) + Schichten" />
                         </ComboBox>
-                        <CheckBox x:Name="SubsurfaceCheck" Content="Flözflächen unter dem Gelände (Röntgenansicht)" Click="Subsurface_Changed" />
-                        <CheckBox x:Name="SectionCheck" Content="Schnittebene durch die Lagerstätte" Click="Section_Changed" />
-                        <CheckBox x:Name="SectionAlongYCheck" Content="Schnitt entlang Nord-Süd (sonst West-Ost)" Click="Section_Changed" />
+                        <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
+                        <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
+                        <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
                         <Slider x:Name="SectionSlider" Minimum="0" Maximum="100" Value="50" ValueChanged="Section_SliderChanged" />
                         <TextBlock x:Name="StatusText" Text="Bereit. Zuerst das Gelände laden." FontSize="11" Foreground="#94A3B8" />
                     </StackPanel>
                 </Expander>
 
-                <Expander Header="Planungen (speichern &amp; laden)" IsExpanded="False">
+                <Expander Header="Plans (save &amp; load)" IsExpanded="False">
                     <StackPanel>
-                        <TextBox x:Name="PlanNameBox" Text="plan1" ToolTip="Name: Buchstaben, Ziffern, _ - ." />
-                        <Button Content="Planung speichern" Click="SavePlan_Click" />
+                        <TextBox x:Name="PlanNameBox" Text="plan1" ToolTip="Name: letters, digits, _ - ." />
+                        <Button Content="Save plan" Click="SavePlan_Click" />
                         <ComboBox x:Name="PlanListCombo" />
-                        <Button Content="Planung laden" Click="LoadPlan_Click" />
-                        <Button Content="Liste aktualisieren" Click="ReloadPlans_Click" />
-                        <TextBlock Text="Dateien liegen im Benutzerordner (LocalAppData/LigniteDesktop/plans); Gelände wird nur per Kennung referenziert." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                        <Button Content="Load plan" Click="LoadPlan_Click" />
+                        <Button Content="Refresh list" Click="ReloadPlans_Click" />
+                        <TextBlock Text="Files are kept in the user folder (LocalAppData/LigniteDesktop/plans); the terrain is referenced by id only." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
                 <Expander Header="Auto- &amp; Halbautomatik-Betrieb (Mehrere Bagger &amp; Absetzer)" IsExpanded="True">

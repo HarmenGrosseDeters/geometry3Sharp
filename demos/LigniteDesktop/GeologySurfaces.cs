@@ -32,11 +32,11 @@ namespace LigniteDesktop
     public static class GeologySurfaces
     {
         public static readonly GeoSurfaceDef[] Defs = {
-            new GeoSurfaceDef { Name = "Basis Quartaer (Abraum-Deckschicht)", DepthM = 12.0,  Color = new Vector3(0.55f, 0.75f, 0.30f), Basis = "published: Quaternary 10-12 m" },
-            new GeoSurfaceDef { Name = "Flozdach (Hauptfloez oben)",          DepthM = 380.0, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = "assumed (published: Tertiary sands about 300 m, pit 411 m deep)" },
-            new GeoSurfaceDef { Name = "Zwischenmittel oben",                 DepthM = 405.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Zwischenmittel unten",                DepthM = 409.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Flozbasis (Hauptfloez unten)",        DepthM = 445.0, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = "assumed (published: seam about 60-70 m thick, 65 m here)" },
+            new GeoSurfaceDef { Name = "Base of the Quaternary (overburden cover)", DepthM = 12.0,  Color = new Vector3(0.55f, 0.75f, 0.30f), Basis = "published: Quaternary 10-12 m" },
+            new GeoSurfaceDef { Name = "Seam roof (main seam top)",          DepthM = 380.0, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = "assumed (published: Tertiary sands about 300 m, pit 411 m deep)" },
+            new GeoSurfaceDef { Name = "Parting top",                 DepthM = 405.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Parting bottom",                DepthM = 409.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = 445.0, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = "assumed (published: seam about 60-70 m thick, 65 m here)" },
         };
 
         static Vector3 ClassColor(int cls) => cls switch {

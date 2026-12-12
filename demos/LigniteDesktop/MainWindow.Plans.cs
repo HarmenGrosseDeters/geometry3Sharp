@@ -72,20 +72,20 @@ namespace LigniteDesktop
                 string name = PlanNameBox.Text.Trim();
                 _plans.Save(CapturePlan(name));
                 RefreshPlanList();
-                Say($"Planung „{name}“ gespeichert ({_plans.Folder}).");
-            } catch (Exception ex) { Say("Speichern fehlgeschlagen: " + ex.Message); }
+                Say($"Plan '{name}' saved ({_plans.Folder}).");
+            } catch (Exception ex) { Say("Saving failed: " + ex.Message); }
         }
 
         void LoadPlan_Click(object sender, RoutedEventArgs e)
         {
             try {
                 string name = PlanListCombo.SelectedItem as string;
-                if (name == null) { Say("Keine Planung gewählt."); return; }
+                if (name == null) { Say("No plan selected."); return; }
                 var p = _plans.Load(name);
                 string warn = ApplyPlan(p);
                 PlanNameBox.Text = name;
-                Say($"Planung „{name}“ geladen." + (warn.Length > 0 ? " " + warn : ""));
-            } catch (Exception ex) { Say("Laden fehlgeschlagen: " + ex.Message); }
+                Say($"Plan '{name}' loaded." + (warn.Length > 0 ? " " + warn : ""));
+            } catch (Exception ex) { Say("Loading failed: " + ex.Message); }
         }
 
         void ReloadPlans_Click(object sender, RoutedEventArgs e) => RefreshPlanList();

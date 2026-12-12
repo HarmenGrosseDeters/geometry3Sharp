@@ -1,0 +1,65 @@
+using System;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> the localhost MCP bridge must not be reachable by web pages (cross-site POST, DNS rebinding) </summary>
+    public class McpBridgeServerTests : IDisposable
+    {
+        readonly McpBridgeServer _server;
+        readonly int _port;
+        readonly HttpClient _http = new HttpClient();
+
+        public McpBridgeServerTests()
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0); l.Start(); _port = ((IPEndPoint)l.LocalEndpoint).Port; l.Stop();
+            _server = new McpBridgeServer((name, args) => Task.FromResult(new McpToolResult { Text = "ok" }), _port);
+            Assert.True(_server.TryStart(), "the bridge must start on a free port");
+        }
+
+        public void Dispose() { _http.Dispose(); _server.Dispose(); }
+
+        async Task<HttpStatusCode> Post(string host = null, string origin = null, string contentType = "application/json", string body = null)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/mcp");
+            req.Content = new StringContent(body ?? "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Encoding.UTF8, contentType);
+            if (host != null) req.Headers.Host = host;
+            if (origin != null) req.Headers.TryAddWithoutValidation("Origin", origin);
+            using var resp = await _http.SendAsync(req);
+            return resp.StatusCode;
+        }
+
+        [Fact] public async Task ValidHost_Is200() => Assert.Equal(HttpStatusCode.OK, await Post());
+        [Fact] public async Task LocalhostHost_Is200() => Assert.Equal(HttpStatusCode.OK, await Post(host: $"localhost:{_port}"));
+        // the listener itself answers 400 or 404 for a Host that matches none of its prefixes; the bridge's own check answers 403: either way the request is refused
+        static void AssertRefused(HttpStatusCode c) => Assert.True(c == HttpStatusCode.Forbidden || c == HttpStatusCode.BadRequest || c == HttpStatusCode.NotFound, c.ToString());
+        [Fact] public async Task ForeignHost_IsRefused() => AssertRefused(await Post(host: $"evil.com:{_port}"));
+        [Fact] public async Task WrongPortInHost_IsRefused() => AssertRefused(await Post(host: "127.0.0.1:1"));
+        [Fact] public async Task Origin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "http://evil.com"));
+        [Fact] public async Task NullOrigin_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "null"));
+        [Fact] public async Task LocalOriginHeader_Is403() => Assert.Equal(HttpStatusCode.Forbidden, await Post(origin: "http://127.0.0.1"));   // no browser page is a legitimate client
+        [Fact] public async Task TextPlain_Is415() => Assert.Equal((HttpStatusCode)415, await Post(contentType: "text/plain"));   // the form-POST way around CORS
+        [Fact] public async Task HugeBody_Is413() => Assert.Equal((HttpStatusCode)413, await Post(body: new string(' ', McpBridgeServer.MaxBodyBytes + 10)));
+
+        [Fact]
+        public async Task MissingHost_IsRefused()
+        {
+            using var c = new TcpClient();
+            await c.ConnectAsync(IPAddress.Loopback, _port);
+            var s = c.GetStream();
+            string body = "{}";
+            byte[] req = Encoding.ASCII.GetBytes($"POST /mcp HTTP/1.0\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n{body}");
+            await s.WriteAsync(req, 0, req.Length);
+            var buf = new byte[256]; int n = await s.ReadAsync(buf, 0, buf.Length);
+            string head = Encoding.ASCII.GetString(buf, 0, n);
+            Assert.DoesNotContain(" 200 ", head.Split('\n')[0]);
+            Assert.DoesNotContain(" 202 ", head.Split('\n')[0]);
+        }
+    }
+}
