@@ -115,7 +115,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cube.TriangleCount, BitConverter.ToInt32(bytes, 80));
             var lib = new MemoryStream();
             using (var lw = new BinaryWriter(lib, System.Text.Encoding.ASCII, true)) new STLWriter().Write(lw, new List<WriteMesh> { new WriteMesh(cube) }, WriteOptions.Defaults);
-            Assert.Equal(lib.ToArray(), bytes);                                          // byte for byte what the library's STLWriter writes (which cannot run in the browser)
+            Assert.Equal(lib.ToArray(), bytes);                                          // byte for byte what the library's STLWriter writes (DemoExport calls it)
             var builder = new DMesh3Builder();
             IOReadResult read = new STLReader().Read(new BinaryReader(new MemoryStream(bytes)), ReadOptions.Defaults, builder);
             Assert.Equal(IOCode.Ok, read.code);
