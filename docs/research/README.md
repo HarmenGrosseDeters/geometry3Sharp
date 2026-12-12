@@ -4,6 +4,7 @@ Prior-art checks, literature surveys, external library comparisons, and explorat
 
 | Study | Topic & Summary |
 |---|---|
+| [MESH_TO_CAD_2026-12.md](MESH_TO_CAD_2026-12.md) | Literature note for mesh to B-rep reconstruction (RANSAC, VSA, PolyFit/KSR, ParSeNet, ComplexGen, Point2CAD): pipeline, reused library parts, gaps (multi-primitive loop, curved exact edges, regularisation), kill rule 80 % of ABC parts, first measurement |
 | [SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md](SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md) | Read audit (2026-12-10, not measured) for small speed-up blocks like #2549: ranked table, three `SortedSet` priority queues (`RemeshSizing`, `MeshDiscCut`, `MeshGeodesicPath`) as the next output-identical heap swaps |
 | [DOTNET11_COMPATIBILITY_2026-12.md](DOTNET11_COMPATIBILITY_2026-12.md) | .NET 10/11 determinism probe, ExactPoint3 approximation reproducer and compatibility blockers |
 | [CLIPPER2_PRECISION_ANALYSIS_2026-11.md](CLIPPER2_PRECISION_ANALYSIS_2026-11.md) | Clipper2 vendored-engine fixes (#756, #949) and `#955` grid-resolution / 40-bit vs. 30-bit intersection precision campaign diagnosis with reduced integer reproducers |
