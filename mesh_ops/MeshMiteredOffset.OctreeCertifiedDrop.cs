@@ -24,9 +24,25 @@ namespace gs
         internal int OctreeEmptyProbes;
         internal bool OctreeHitNodeCap;
         internal bool OctreeHitEmptyProbeCap;
+        /// <summary> Outward only: no prism top vertex lies within <see cref="OctreeBuriedProbeFraction"/> * d of the surface, so nothing can be buried and no octree was built. </summary>
+        internal bool OctreeSkippedNoBuriedCandidate;
+        /// <summary> Outward: the octree drops were discarded because fewer than <see cref="OctreeMinDropsPerFiller"/> primitives were dropped per cuboid filler (the fillers cost more than the drops save). </summary>
+        internal bool OctreeFellBackNoBenefit;
+        /// <summary> The octree drops were discarded because a thin-blade rim corner was lost (#2062). </summary>
+        internal bool OctreeFellBackThinRim;
 
         const double OctreeCertFraction = 0.992;
         const int OctreeMaxFillerDepth = 7;
+        /// <summary> A prism can only be buried if its offset face lies inside B(dM, 0.992 d): at least one top vertex must be nearer than this fraction of d to the surface (own triangle: exactly d). </summary>
+        internal const double OctreeBuriedProbeFraction = 0.9;
+        /// <summary>
+        /// Benefit rule (heuristic from the #2363 Thingi10K sweep, not a proof): the cuboid fillers cut the arrangement of the
+        /// surviving primitives, so in Outward mode fewer than this many dropped prisms/wedges/corners per filler cost more than they save
+        /// (500118 Outward 0.035: 8.7 drops per filler, 19.7 s to 35.2 s; 1223674 Outward 0.035: 5 per filler, 14.3 s to 17.7 s).
+        /// Applied to Outward only: an Inward offset that drops 34 primitives for 4 fillers (the knob) goes from over the piece budget
+        /// to 6 k pieces, and no measured Inward case was slower because of fillers.
+        /// </summary>
+        internal int OctreeMinDropsPerFiller = 10;
         const int OctreeMaxEmptyDepth = 11;
         const int OctreeMaxNodes = 65536;
         const int OctreeMaxEmptyProbes = 65536;
@@ -454,6 +470,19 @@ namespace gs
         /// Certified coverage check and octree cell marking for a 6-vertex triangular offset prism.
         /// Uses the exact emitted prism vertices (including per-patch plane shifts).
         /// </summary>
+        /// <summary>
+        /// True when <see cref="append_prism"/> would emit this prism as a strictly positive polyhedron. A prism that is not
+        /// (a folded sliver, a failed bottom cap) must go through append_prism unchanged so that its failure or its
+        /// nonPositivePolyhedron flag (the two-mesh fallback) is never hidden by a drop.
+        /// </summary>
+        static bool prism_is_strictly_positive(Vector3d a0, Vector3d b0, Vector3d c0, Vector3d a1, Vector3d b1, Vector3d c1,
+            int idA, int idB, int idC)
+        {
+            var scratch = new DMesh3();
+            bool nonPositive = false;
+            return append_prism(scratch, a0, b0, c0, a1, b1, c1, idA, idB, idC, ref nonPositive) && !nonPositive;
+        }
+
         static bool try_drop_prism_by_octree(CertifiedOctree oct,
             Vector3d a0, Vector3d b0, Vector3d c0, Vector3d a1, Vector3d b1, Vector3d c1, Vector3d faceN)
         {
@@ -648,6 +677,28 @@ namespace gs
         /// with exact integer winding via <see cref="ExactWindingCache"/> (aborts cleanly if winding is outside {0, 1}).
         /// In Inward mode, runs a targeted deep branch-and-bound empty proof up to depth <see cref="OctreeMaxEmptyDepth"/>.
         /// </summary>
+        /// <summary>
+        /// Cheap necessary condition for any Outward prism drop: a prism lies inside B(dM, 0.992 d) only if its offset
+        /// vertices do, and a vertex of the own offset face is at distance d from the surface unless another part of the
+        /// surface is nearer. Only enables the octree, never changes a result (heuristic gate, off-path = master path).
+        /// </summary>
+        static bool any_prism_top_near_surface(DMesh3 workMesh, DMeshAABBTree3 tree, double dWork)
+        {
+            double lim = OctreeBuriedProbeFraction * dWork;
+            double limSq = lim * lim;
+            foreach (int tid in workMesh.TriangleIndices()) {
+                Index3i f = workMesh.GetTriangle(tid);
+                Vector3d n = workMesh.GetTriNormal(tid);
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d p = workMesh.GetVertex(f[k]) + dWork * n;
+                    int near = tree.FindNearestTriangle(p, out double dsq);
+                    if (near != DMesh3.InvalidID && dsq < limSq)
+                        return true;
+                }
+            }
+            return false;
+        }
+
         internal CertifiedOctree build_certified_octree(DMesh3 workMesh, double dWork, bool isOutward)
         {
             if (workMesh == null || workMesh.TriangleCount == 0 || !(dWork > 0.0) || !MathUtil.IsFinite(dWork))
@@ -687,6 +738,10 @@ namespace gs
                 return null;
 
             var aabbTree = new DMeshAABBTree3(workMesh, autoBuild: true);
+            if (isOutward && !any_prism_top_near_surface(workMesh, aabbTree, dWork)) {
+                OctreeSkippedNoBuriedCandidate = true;
+                return null;
+            }
             ExactWindingCache exactWinding = aabbTree.GetExactWindingCache();
             if (exactWinding == null || exactWinding.BoundaryCount != 0)
                 return null;

@@ -597,7 +597,8 @@ namespace geometry3Sharp.Tests
                 Mesh = new DMesh3(foldedBuried),
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.25,
-                MiterLimit = 1.5
+                MiterLimit = 1.5,
+                OctreeMinDropsPerFiller = 0 // a lone buried sliver drops too few primitives per filler for the benefit rule
             };
             var provBuriedOn = MiteredOffsetProvenance.ComputeWithProvenance(opBuriedOn, out bool okBuriedOn);
             Assert.True(okBuriedOn && opBuriedOn.Status == MeshMiteredOffset.OffsetStatus.Success, opBuriedOn.Error);

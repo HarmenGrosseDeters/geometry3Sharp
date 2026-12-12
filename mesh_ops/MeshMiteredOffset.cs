@@ -387,6 +387,9 @@ namespace gs
             OctreeEmptyProbes = 0;
             OctreeHitNodeCap = false;
             OctreeHitEmptyProbeCap = false;
+            OctreeSkippedNoBuriedCandidate = false;
+            OctreeFellBackNoBenefit = false;
+            OctreeFellBackThinRim = false;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -927,7 +930,7 @@ namespace gs
                     aB = pplanes.Shift(a, n, pq, -1, dWork); bB = pplanes.Shift(b, n, pq, -1, dWork); cB = pplanes.Shift(c, n, pq, -1, dWork);
                 }
                 if (doPos) {
-                    if (certifiedOctree != null && ExactPredicates.Orient3d(a, b, c, aT) > 0
+                    if (certifiedOctree != null && prism_is_strictly_positive(a, b, c, aT, bT, cT, f.a, f.b, f.c)
                         && try_drop_prism_by_octree(certifiedOctree, a, b, c, aT, bT, cT, faceNormal[t])) {
                         OctreeDroppedPrisms++;
                     } else {
@@ -939,7 +942,7 @@ namespace gs
                     }
                 }
                 if (doNeg) {
-                    if (certifiedOctree != null && ExactPredicates.Orient3d(aB, bB, cB, a) > 0
+                    if (certifiedOctree != null && prism_is_strictly_positive(aB, bB, cB, a, b, c, f.a, f.b, f.c)
                         && try_drop_prism_by_octree(certifiedOctree, aB, bB, cB, a, b, c, faceNormal[t])) {
                         OctreeDroppedPrisms++;
                     } else {
@@ -1187,10 +1190,17 @@ namespace gs
                 if (thinRimCornerLost) {
                     // Never emit 0.992*d cuboid fillers over a missing thin-blade rim corner (#2062), which could
                     // mask ThinBladeRefusal or expose a grid cuboid stub: fall back cleanly to the un-dropped path.
+                    OctreeFellBackThinRim = true;
                     return compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap,
                         out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges, allowOctreeDrop: false);
                 }
                 int fillerBoxes = emit_used_octree_cuboids(combined, certifiedOctree);
+                if (Mode == OffsetModes.Outward && (long)OctreeMinDropsPerFiller * fillerBoxes > (long)OctreeDroppedPrisms + OctreeDroppedWedges + OctreeDroppedCorners) {
+                    // The fillers would cost more than the drops save: take the un-dropped path.
+                    OctreeFellBackNoBenefit = true;
+                    return compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap,
+                        out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges, allowOctreeDrop: false);
+                }
                 OctreeFillerBoxes = fillerBoxes;
                 fillerPolyCount = fillerBoxes;
                 polyCount += fillerBoxes;
