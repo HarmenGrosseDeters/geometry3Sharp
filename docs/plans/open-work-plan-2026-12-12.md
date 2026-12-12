@@ -201,3 +201,9 @@ What: a literature thread (papers only) on placing cone singularities and choosi
 Why: it links the quad success target of 99 % (#2535) and the UV atlas overlaps (36 of 250 models). Both fail where cones sit badly or rounding breaks bijectivity.
 
 First hypothesis: place the cones by a physics-like relaxation in the curvature field first, and round to integers afterwards. Method: survey note in `docs/research/`, then a spike on the failing quad and UV cases with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 18:01.
+
+### 12.6 Idea (not scheduled): turn-based tactics game on exact booleans
+
+What: an original turn-based tactics game prototype on the library, where exact booleans change the level: cut, add and combine shapes, with elements such as freeze, flood and melt; exact volumes decide how much falls and how much water flows. Limits on freedom keep it a game: an action cost, destructible and indestructible materials, fixed verbs and shapes, and levels designed for several geometric solutions.
+
+First prototype: one arena, 3 materials, 4 verbs, a few elements. Prior art: Into the Breach, Red Faction, Teardown, Noita. Size: L. Owner-only: no. Starts when Harmen decides (he approved noting the idea on 2026-12-12 18:14).
