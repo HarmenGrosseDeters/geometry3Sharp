@@ -182,7 +182,7 @@ namespace geometry3Sharp.Tests
             var spreader = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
-            double cap = net.CoalSegment.CapacityBankM3PerHour;
+            double cap = 10000.0 / SpreaderAgent.SwellFactor; // published 240,000 m3/day loose, in bank m3/h
             net.EnqueueCut(new double[] { 0.0, 0.0, 0.0, 3.0 * cap, 0.0 }); // three hours of coal at once
             for (int i = 0; i < 3600; ++i) net.Step(1.0, spreader);
             // after one hour at most one hour of capacity reached the bunker; the rest is still queued or on the belts
