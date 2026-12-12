@@ -219,3 +219,12 @@ Constraint: the output stays bit-identical to the current guard. Links to resear
 What: a tet block model of the lignite seam with a procedural coal quality field (calorific value, ash, sulphur), interpolated from synthetic boreholes, and a "tonnes by quality" readout. It showcases the tet module and stays procedural (no real data committed).
 
 Later ideas, not scheduled: extraction sequencing and stripping ratio, slope stability by FEM, groundwater flow feeding the water panel, subsidence and refilling. Size: M for the first step. Owner-only: no. Harmen approved adding it on 2026-12-12 18:51.
+
+### 12.9 Mine demo stages after the tet block model
+
+What, in order:
+1. 3D groundwater: Darcy flow on tets with layered permeability, wells as sinks and a seepage face at the pit; steady state first, then transient. It drives the water panel.
+2. 3D slope stability: limit equilibrium on 3D columns (an extension of the Bishop and Janbu methods, the Goldscheider/Gussmann approach, Hovland 3D); later FEM strength reduction on the tet mesh.
+3. Coupling through pore pressure, so that pumping visibly raises the safety factor.
+
+First step: a literature thread that confirms what the mining authority in NRW requires for a slope stability proof (methods, safety factors, water load cases). Demo output is labelled as not certified. Prior art: MODFLOW, FEFLOW. Size: L overall, first step S. Owner-only: no. Harmen approved adding it on 2026-12-12 19:55.
