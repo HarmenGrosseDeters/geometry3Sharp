@@ -48,7 +48,7 @@ static class Program
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
-                SafeRounding = true, SimplifyFlatRegions = true
+                SafeRounding = true, SimplifyFlatRegions = true, OutwardOctreeDrop = true
             };
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
