@@ -159,6 +159,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [DC_ADAPTIVE_SIMPLIFICATION.md](DC_ADAPTIVE_SIMPLIFICATION.md) | Adaptive octree simplification for `DualContouring` |
 | [DC_INTERSECTION_FREE.md](DC_INTERSECTION_FREE.md) | Intersection-free dual contouring (face-vertex fans) |
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
+| [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
 | [MESH_OFFSET_ENCLOSURE.md](MESH_OFFSET_ENCLOSURE.md) | Distance-field enclosure proof for offset topology certification |
 | [CONTOUR_LOFT.md](CONTOUR_LOFT.md) | `ContourLoft` (stage 1) & `ContourLoftStack` (stage 2) specification |
 | [TUNNEL_DIGGER_GAME.md](TUNNEL_DIGGER_GAME.md) | Tunnel digger game idea: library search, dig-latency spike (native, browser AOT and interpreted; bits match), chunking plan and risks |

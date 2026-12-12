@@ -176,6 +176,24 @@ if (await page.isEnabled('#mine-path-execute')) {
 } else problems.push('Execute is disabled after marking two points');
 if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-path.png') });
 
+// real terrain (local only): the e2e server runs on localhost, so the option is offered; a procedural XYZ grid (a hill with a pit, 1000 m, 25 m cells; no real data) is chosen as a file
+if (await page.$('#mine-terrain-file')) {
+    const n = 41, cell = 25, lines = [];
+    for (let j = 0; j < n; ++j) for (let i = 0; i < n; ++i) {
+        const x = (i - 20) / 20, y = (j - 20) / 20;
+        const z = 100 + 120 * (1 - x * x) * (1 - y * y) - 90 * Math.max(0, 1 - 6 * ((x - 0.1) ** 2 + y * y));
+        lines.push(`${350000 + i * cell} ${5640000 + j * cell} ${z.toFixed(3)}`);
+    }
+    await page.setInputFiles('#mine-terrain-file', { name: 'synthetic.xyz', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n') + '\n') });
+    try { await page.waitForFunction(() => /41 x 41 nodes/.test(document.querySelector('#mine-terrain-info')?.textContent || ''), null, { timeout: 60000 }); }
+    catch { problems.push('the terrain file was not read: ' + (await page.textContent('#mine-terrain-info'))); }
+    await page.click('#mine-terrain-build');
+    try { await page.waitForFunction(() => /elevations/.test(document.querySelector('#mine-terrain-info')?.textContent || ''), null, { timeout: 600000 }); }
+    catch { problems.push('the terrain mine was not built: ' + (await page.textContent('#mine-terrain-info'))); }
+    if (Number(await page.getAttribute('#dig-headline', 'data-failed')) !== 0) problems.push('failures in the terrain mine');
+    if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-terrain.png') });
+} else problems.push('the terrain option is not offered on localhost');
+
 await browser.close();
 server.close();
 if (problems.length) { console.error('FAIL: ' + problems.join('; ')); process.exit(1); }

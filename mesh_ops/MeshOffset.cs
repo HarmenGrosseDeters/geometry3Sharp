@@ -63,7 +63,7 @@ namespace gs
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
     /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
     /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes, which bound the work: the case returned Empty before, and nothing else runs more than
-    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
+    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
     public class MeshOffset
@@ -94,7 +94,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell did not find it, or the refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited): try SuggestedCellSize. Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited), or the retry grid would exceed MaxGridNodes: try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -130,7 +130,15 @@ namespace gs
         /// one of 4 million. A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
-        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell) </summary>
+        /// <summary>
+        /// When the halvings above end without a decision (NotResolved), the grid is built once more at the suggested cell (a quarter of the last one, 64 times the nodes) if
+        /// that grid fits MaxGridNodes (MaxRefinementNodes does not apply to this last step: it exists to keep the repeated halvings cheap, and this is one grid). The
+        /// answer then is Empty (proven from its nodes), a result of the finer grid, or, if even that grid cannot decide, NotResolved. false: NotResolved at once, as before. RetriedAtSuggestedCell reports the retry.
+        /// </summary>
+        public bool RetryAtSuggestedCell = true;
+        /// <summary> the last grid was the retry at the suggested cell (RetryAtSuggestedCell) </summary>
+        public bool RetriedAtSuggestedCell;
+        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
         public bool UseParallel = true;
         /// <summary>
@@ -215,18 +223,18 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold; double usedCell, suggestedCell; bool limited;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold; double usedCell, suggestedCell; bool limited, retried;
             Dictionary<string, long> phases;
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
-                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited;
+                uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
-                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited;
+                o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -235,7 +243,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -322,8 +330,16 @@ namespace gs
 
             // the grid is built again at half the cell while nothing is found and a part may still be left between the nodes (see below)
             int refinements = 0, nonManifold = 0;
-            bool retry, selfFree = false;
+            bool retry, selfFree = false, retriedAtSuggested = false;
             DMesh3 result = null;
+            // does the grid of cell hh stay within MaxGridNodes and the hard limits (the test at the top of the loop, for the retry)
+            Func<double, bool> GridFits = (hh) => {
+                double mg = Math.Max(d, 0) + 2 * hh;
+                Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
+                Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
+                double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
+                return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
+            };
             do {
                 retry = false;
                 // the grid: the box of the input, the offset and two cells, shifted by an odd fraction of a cell
@@ -444,6 +460,16 @@ namespace gs
                     if (refinements < MaxCellRefinements && withinLimits) {
                         ++refinements;
                         h *= 0.5;
+                        UsedCellSize = h * sInv;
+                        if (CancelF()) return fail(Status.Cancelled);
+                        retry = true;
+                        continue;
+                    }
+                    if (RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h)) {
+                        // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes alone
+                        retriedAtSuggested = true; RetriedAtSuggestedCell = true;
+                        refinements = MaxCellRefinements;   // no more halvings from here
+                        h *= 0.25;
                         UsedCellSize = h * sInv;
                         if (CancelF()) return fail(Status.Cancelled);
                         retry = true;
@@ -633,7 +659,7 @@ namespace gs
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
-                    d, tol, maxDepth, default(SignWitness), out ok);
+                    d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
             };
             if (parallel) {
@@ -650,8 +676,59 @@ namespace gs
                 else if (dev[i] > m) m = dev[i];
                 if (bad[i]) uncertified++;
             }
-            return nan ? double.PositiveInfinity : m;
+            if (nan) return double.PositiveInfinity;
+            if (uncertified == 0) return m;
+            // The deviation of a result that fails (#2623): a failing triangle's bound above is the error at the centre of the sub-triangle where it
+            // stopped plus that sub-triangle's radius. Each is tightened (triangle_deviation, tighten mode: three more levels where a centre is beyond
+            // the tolerance; the bound is the smaller of its own and its children's maximum, both proven), but lazily: in the order of the bound
+            // (largest first, ties by index), only while the next triangle's bound is above the largest tightened one (the tightened bound of every
+            // other triangle is at most its own, so the maximum is the same as tightening all of them), and at most Cap triangles (64 + 1/50 of
+            // the triangles), the rest keeping their own bound. So the number is tight where at most Cap triangles fail or the early stop is reached
+            // (Thingi10K insets: 0.01 to 0.8 % of the triangles), and between the tight number and the first pass's where more fail (eg a tolerance
+            // far below the surface's accuracy). The cost is bounded: a tightened triangle re-runs its first-pass subtree and adds 84 evaluations per
+            // sub-triangle that stopped on the centre rule, so at most Cap times (85 times its first-pass cost) in all, about 1.7 evaluations per
+            // triangle of the surface when the failing triangles stop at the root. The order and the cap do not depend on the threads (batches of the
+            // order), so the result is the same serial and parallel.
+            var order = new List<int>();
+            double nonBad = 0;
+            for (int i = 0; i < tris.Length; ++i) {
+                if (bad[i]) order.Add(i);
+                else if (dev[i] > nonBad) nonBad = dev[i];
+            }
+            order.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
+            int cap = 64 + tris.Length / 50;
+            // (more failing triangles than the cap, and the first one beyond it as high as the highest: the cap cannot lower the maximum, nothing to do)
+            if (order.Count > cap && dev[order[cap]] >= dev[order[0]]) cap = 0;
+            int batch = parallel ? Math.Max(8, 4 * Environment.ProcessorCount) : 1;
+            double tight = 0, unprocessed = 0;
+            int pos = 0;
+            while (pos < order.Count) {
+                if (dev[order[pos]] <= tight) break;
+                if (pos >= cap) { unprocessed = dev[order[pos]]; break; }
+                int n = Math.Min(batch, Math.Min(order.Count - pos, cap - pos));
+                double[] t = new double[n];
+                int start = pos;
+                Action<int, BandQueryState> tightenOne = (k, st) => {
+                    int ti = order[start + k];
+                    Index3i tr = surface.GetTriangle(tris[ti]);
+                    bool ignored;
+                    t[k] = triangle_deviation(st, tree, surface.GetVertex(tr.a), surface.GetVertex(tr.b), surface.GetVertex(tr.c),
+                        new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), d, tol, maxDepth, default(SignWitness), -1, out ignored);
+                };
+                if (parallel && n > 1) gParallel.ForRange(n, () => new BandQueryState(input), tightenOne);
+                else { var st = new BandQueryState(input); for (int k = 0; k < n; ++k) tightenOne(k, st); }
+                for (int k = 0; k < n; ++k) if (t[k] > tight) tight = t[k];
+                pos += n;
+            }
+            m = Math.Max(nonBad, Math.Max(tight, unprocessed));
+            // a failing triangle keeps BandDeviation above the tolerance (CertifyBand compares them): its tightened bound is at least about its centre's, which
+            // is above it, up to rounding; raising a proven upper bound by an ulp is still one
+            if (!(m > tol)) m = JustAbove(tol);
+            return m;
         }
+
+        /// <summary> (internal, tests) a double above tol (finite, at least 0) by a few ulps, also for 0 and subnormal values </summary>
+        internal static double JustAbove(double tol) { return tol + Math.Max(tol * 4.5e-16, double.Epsilon); }
 
         // the exact point sum_i l_i v_i (barycentric l exact dyadic doubles summing to 1) as an interval box
         static void box_of(Vector3d v0, Vector3d v1, Vector3d v2, Vector3d l, out ExactInterval x, out ExactInterval y, out ExactInterval z)
@@ -698,8 +775,9 @@ namespace gs
         // bound of |sd - d| on the sub-triangle with barycentric corners l0, l1, l2 of (v0, v1, v2); ok if it is <= tol.
         // parent: mesh-free ball witness B(parent.C, parent.ULo) disjoint from input, allowing sign reuse when LengthUpper(c, parent.C) < parent.ULo.
         static double triangle_deviation(BandQueryState st, DMeshAABBTree3 tree, Vector3d v0, Vector3d v1, Vector3d v2,
-            Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, out bool ok)
+            Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, int tighten, out bool ok)
         {
+            BandEvaluationsForTests++;
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
@@ -726,23 +804,43 @@ namespace gs
             ExactInterval R = ExactInterval.Of(r), D = ExactInterval.Of(d);
             double dev = Math.Max((ExactInterval.Of(sHi) + R - D).Hi, (D - ExactInterval.Of(sLo) + R).Hi);
             if (double.IsNaN(dev)) dev = double.PositiveInfinity;
-            // stop where the bound holds, at the depth limit, or where the centre alone (r = 0) is already beyond the
-            // tolerance: splitting cannot bring the bound below it there
+            // stop where the bound holds or at the depth limit. Where the centre alone (r = 0) is already beyond the tolerance, the sub-triangle
+            // cannot be certified by splitting (in practice: the children's bounds are at most dev, and the centre child re-evaluates the same centre),
+            // but its bound dev = centre + r is inflated by the radius r of the sub-triangle at which it stopped, and BandDeviation (the maximum) would
+            // report that, not how far the surface is off (#2623: 0.22-0.32 d reported for a measured 0.12-0.17 d). Mode tighten = -2 (the first pass of
+            // band_deviation) stops there as before and reports the sub-triangle as failing; mode -1 (the tightening of a failing triangle, which
+            // band_deviation runs lazily) splits it TightenDepth more levels, within the depth limit, for the number only: its bound is the smaller of its
+            // own and the largest of its children's (both are proven upper bounds, so is the minimum). tighten >= 0: the levels left in that mode.
             double centre = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
-            if (dev <= tol || depth == 0 || !(centre <= tol)) {
+            if (dev <= tol || depth == 0 || tighten == 0 || (tighten == -2 && !(centre <= tol))) {
                 ok = dev <= tol;
                 return dev;
             }
+            int childTighten = tighten;
+            if (tighten > 0) childTighten = tighten - 1;
+            else if (tighten == -1 && !(centre <= tol)) childTighten = TightenDepth - 1;
             Vector3d m01 = 0.5 * (l0 + l1), m12 = 0.5 * (l1 + l2), m20 = 0.5 * (l2 + l0);   // exact: halves of dyadic numbers
             SignWitness next = (signOut != 0) ? new SignWitness(c, uLoOut, signOut) : parent;
             bool o0, o1, o2, o3;
-            double e0 = triangle_deviation(st, tree, v0, v1, v2, l0, m01, m20, d, tol, depth - 1, next, out o0);
-            double e1 = triangle_deviation(st, tree, v0, v1, v2, m01, l1, m12, d, tol, depth - 1, next, out o1);
-            double e2 = triangle_deviation(st, tree, v0, v1, v2, m20, m12, l2, d, tol, depth - 1, next, out o2);
-            double e3 = triangle_deviation(st, tree, v0, v1, v2, m01, m12, m20, d, tol, depth - 1, next, out o3);
+            double e0 = triangle_deviation(st, tree, v0, v1, v2, l0, m01, m20, d, tol, depth - 1, next, childTighten, out o0);
+            double e1 = triangle_deviation(st, tree, v0, v1, v2, m01, l1, m12, d, tol, depth - 1, next, childTighten, out o1);
+            double e2 = triangle_deviation(st, tree, v0, v1, v2, m20, m12, l2, d, tol, depth - 1, next, childTighten, out o2);
+            double e3 = triangle_deviation(st, tree, v0, v1, v2, m01, m12, m20, d, tol, depth - 1, next, childTighten, out o3);
+            double children = Math.Max(Math.Max(e0, e1), Math.Max(e2, e3));
+            if (childTighten != tighten) {     // (this sub-triangle is in the tightening, or enters it: its bound is the better of the two)
+                double best = Math.Min(dev, children);
+                ok = best <= tol;
+                return best;
+            }
             ok = o0 && o1 && o2 && o3;
-            return Math.Max(Math.Max(e0, e1), Math.Max(e2, e3));
+            return children;
         }
+
+        /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long BandEvaluationsForTests;
+
+        /// <summary> levels a sub-triangle whose centre alone is beyond the tolerance is split further, for a tight BandDeviation only (see triangle_deviation) </summary>
+        const int TightenDepth = 3;
 
         /// <summary>
         /// Proven bounds sLo &lt;= sd(c) &lt;= sHi of the signed distance from c to the closed mesh (tree over it): the distance to an
