@@ -213,3 +213,9 @@ First prototype: one arena, 3 materials, 4 verbs, a few elements. Prior art: Int
 What: about 80 % of the extra cost of the safe preset is exact pair tests. Measure three structural levers: (1) a per-vertex safety margin (skip the exact test when the move is smaller than the distance to the nearest foreign triangle), (2) neighbour lists reused across passes, (3) one test per pass with local repair of the hits. Estimate: 3.4x slower today, perhaps 1.5 to 2x with the levers; unmeasured, so measure first (upper-bound check before any design).
 
 Constraint: the output stays bit-identical to the current guard. Links to research track 4 (12.4). Size: M. Owner-only: no. Harmen approved adding it on 2026-12-12 18:16.
+
+### 12.8 Mine demo follow-up after the water panel (from 2026-12-13)
+
+What: a tet block model of the lignite seam with a procedural coal quality field (calorific value, ash, sulphur), interpolated from synthetic boreholes, and a "tonnes by quality" readout. It showcases the tet module and stays procedural (no real data committed).
+
+Later ideas, not scheduled: extraction sequencing and stripping ratio, slope stability by FEM, groundwater flow feeding the water panel, subsidence and refilling. Size: M for the first step. Owner-only: no. Harmen approved adding it on 2026-12-12 18:51.
