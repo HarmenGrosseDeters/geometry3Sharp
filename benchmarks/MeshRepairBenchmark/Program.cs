@@ -306,6 +306,19 @@ class Program
                                     foreach (var e in air) { acc += e.ar; if (acc >= 0.05 * atot) { p5 = e.th; break; } }
                                     r["air_p05"] = p5 / edgeLen; r["air_area_lt05"] = ar05 / atot; r["air_area_lt1"] = ar1 / atot;
                                 }
+                                // sharp edges (dihedral angle above 40 degrees): their length in target edges, their share of all edge length, and the vertices with three or more of them (corners)
+                                {
+                                    double creaseLen = 0, allLen = 0; var cc = new System.Collections.Generic.Dictionary<int, int>(); int nonman = 0;
+                                    foreach (int e in mesh.EdgeIndices()) {
+                                        Index2i et = mesh.GetEdgeT(e); Index2i ev = mesh.GetEdgeV(e);
+                                        double len = mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b)); allLen += len;
+                                        if (et.b < 0) { nonman++; continue; }
+                                        double ang = mesh.GetTriNormal(et.a).AngleD(mesh.GetTriNormal(et.b));
+                                        if (ang > 40) { creaseLen += len; cc[ev.a] = cc.TryGetValue(ev.a, out int ca) ? ca + 1 : 1; cc[ev.b] = cc.TryGetValue(ev.b, out int cb) ? cb + 1 : 1; }
+                                    }
+                                    r["crease_edges"] = creaseLen / edgeLen; r["crease_share"] = creaseLen / Math.Max(allLen, 1e-300); r["crease_corners"] = cc.Values.Count(x => x >= 3);
+                                    double areaAll = 0; foreach (int t in mesh.TriangleIndices()) areaAll += mesh.GetTriArea(t); r["crease_corners_per_area"] = cc.Values.Count(x => x >= 3) * edgeLen * edgeLen / Math.Max(areaAll, 1e-300);
+                                }
                             } catch (Exception ex) { r["th_error"] = ex.GetType().Name; }
                         }
                                             }
