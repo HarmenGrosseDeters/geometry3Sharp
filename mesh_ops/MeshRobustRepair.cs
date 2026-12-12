@@ -20,8 +20,8 @@ namespace gs
     /// over cavities and gaps narrower than about 2 alpha and lies about Offset outside the input (simplified,
     /// SimplifyAlphaWrap: within half an Offset of that).
     ///
-    /// Clean means: closed, no bowties, no degenerate triangles, consistently oriented, no inside-out components and, if
-    /// CheckSelfIntersections, no self-intersections (exact, MeshRepairMetrics).
+    /// Clean means: closed, no bowties, no degenerate triangles, consistently oriented, no inside-out components (read by the nonzero rule, #2609: an outward shell inside an outward one is
+    /// none, so a result may keep such a redundant nested shell) and, if CheckSelfIntersections, no self-intersections (exact, MeshRepairMetrics).
     ///
     /// A result can still have lost volume (eg a self-overlapping input made non-overlapping by dropping a
     /// layer, or parts removed by erosion): if its solid agrees with the input's winding number solid less than
@@ -1654,7 +1654,7 @@ namespace gs
             // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
             // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
             // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part(givenWelded ?? input)) {
+            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
                 DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
                 if (reversedByInput > 0)
                     result = byInput;
@@ -4280,7 +4280,7 @@ namespace gs
         /// <summary>
         /// "" if the mesh is clean (see class comment), otherwise the first problem found, one of "empty",
         /// "not closed", "bowties", "degenerate triangles" (area &lt; 1e-12 * diagonal^2, of the bounds of the triangles),
-        /// "inconsistent orientation" (an interior edge whose two triangles run the same way), "inside-out components",
+        /// "inconsistent orientation" (an interior edge whose two triangles run the same way), "inside-out components" (by the nonzero rule: not an outward shell inside an outward one),
         /// "self-intersections" (exact; pairs of triangles that only touch count, also at positions where vertices coincide: a boolean result
         /// that touches itself, ExactMeshBoolean.Contacts &gt; 0, gets this reason although ExactMeshBoolean.RoundingClean is true, which
         /// exempts the contacts of the exact result; SolidBooleanPipeline.Report.OnlyContacts tells such a result from one with a crossing).

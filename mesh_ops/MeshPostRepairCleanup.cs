@@ -697,6 +697,7 @@ namespace gs
                 // 0 and 1 by rounding, so the result would depend on the unit or the position of the mesh
                 List<Vector3d> samples = null;
                 List<int> nestedIn = null;
+                bool crossing = false;
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
                     if (trees[j] == null) {
@@ -708,6 +709,16 @@ namespace gs
                             Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / volAreas[i].y));
                     // a few samples vote, so one sample near a thin feature or another component does not decide
                     int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
+                    if (votes == 0)
+                        continue;
+                    // (the nonzero rule: a container whose surface meets this component does not enclose it. One that holds at least three quarters of the samples is
+                    // touched from inside (a cavity whose surface touches the wall): the orientation stays as given. One that holds fewer
+                    // is crossed: neither encloses the other, so the component stands alone, whichever frame the boxes are tested in)
+                    if (nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
+                        if (4 * votes >= 3 * samples.Count)
+                            crossing = true;
+                        continue;
+                    }
                     if (2 * votes > samples.Count)
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                 }
@@ -718,7 +729,7 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
-                    if (flag == false)
+                    if (flag == false || crossing)
                         continue;
                 } else {
                     bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;

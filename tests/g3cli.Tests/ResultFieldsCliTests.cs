@@ -281,8 +281,8 @@ namespace g3cli.Tests
             Assert.Equal("lost_far_part", S(Commands.ReasonCode("x; " + MeshRobustRepair.LostFarPart)));
         }
 
-        // the outer cube (half size 1) with an inner cube of half size 0.5 in the same orientation: an outward inner shell (#1566), the nesting is ambiguous
-        // the inner box is 73 % of the outer volume: above half, so the nonzero rule refuses it (#2609; a smaller inner box merges)
+        // the outer cube (half size 1) with an inner cube of half size 0.9 in the same orientation: an outward inner shell (#1566) of 73 % of the outer volume,
+        // above half, so the nonzero rule refuses it as ambiguous (#2609; a smaller inner box merges)
         static DMesh3 NestedOutward()
         {
             DMesh3 outer = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1, 1, 1), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();

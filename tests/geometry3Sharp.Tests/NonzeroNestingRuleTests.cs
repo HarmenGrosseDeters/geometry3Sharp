@@ -44,6 +44,8 @@ namespace geometry3Sharp.Tests
 
         static int Flips(DMesh3 m) { return MeshPostRepairCleanup.OrientationFlips(m, null).Count; }
 
+        static double Vol(DMesh3 m) { return MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x; }
+
         static double SolidVolume(DMesh3 m)
         {
             // the volume of the solid the shells enclose (nonzero winding number), sampled on a grid: the shells overlap, so the signed sum is not it
@@ -271,6 +273,51 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // an inward (or mixed) body with a void and a bar that crosses its wall; bodyInward, voidInward and barInward say how each one is oriented
+        static DMesh3 CrossingBarScene(bool bodyInward, bool voidInward, bool barInward)
+        {
+            DMesh3 m = Box(new Vector3d(0, 0, 0), 5.0);
+            if (bodyInward) m.ReverseOrientation(false);
+            DMesh3 v = Box(new Vector3d(1, 0, 0), 0.5);
+            if (voidInward) v.ReverseOrientation(false);
+            MeshEditor.Append(m, v);
+            DMesh3 bar = new TrivialBox3Generator { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (barInward) bar.ReverseOrientation(false);
+            MeshEditor.Append(m, bar);
+            return m;
+        }
+
+        public static IEnumerable<object[]> CrossingBarCases()
+        {
+            foreach (object[] nm in Similarity.Names())
+                foreach (var c in new[] { (false, true, false), (true, false, true), (true, true, true) })
+                    yield return new object[] { nm[0], c.Item1, c.Item2, c.Item3 };
+        }
+
+        [Theory]
+        [MemberData(nameof(CrossingBarCases))]
+        public void CrossingBar_FlipsAndRepair_AreTheSameInEveryFrame(string name, bool bodyInward, bool voidInward, bool barInward)
+        {
+            // the bar crosses the wall of the body (its surface meets the body's): it has no nesting in the body, whichever way the vote of the samples inside the
+            // body falls in a rotated frame (about half of the bar is inside): the shells that are flipped and the volume of the repair do not depend on the frame
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 m = CrossingBarScene(bodyInward, voidInward, barInward);
+            DMesh3 t = Invariance.Transformed(m, sim);
+            var fa = MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Length).OrderBy(x => x).ToList();
+            var fb = MeshPostRepairCleanup.OrientationFlips(t, null).Select(c => c.Length).OrderBy(x => x).ToList();
+            Assert.Equal(fa, fb);
+            var a = new MeshRobustRepair(new DMesh3(m)); bool okA = a.Apply();
+            double scale = Vol(t) / Vol(m);       // (before the repair, which works in place on the mesh it gets)
+            var b = new MeshRobustRepair(new DMesh3(t)); bool okB = b.Apply();
+            Assert.Equal(okA, okB);
+            Assert.Equal(a.ResultPath, b.ResultPath);
+            double va = MeshMeasurements.VolumeArea(a.Mesh, a.Mesh.TriangleIndices(), a.Mesh.GetVertex).x, vb = MeshMeasurements.VolumeArea(b.Mesh, b.Mesh.TriangleIndices(), b.Mesh.GetVertex).x;
+            // (the volume scales with the frame: the input's ratio brings it back)
+            Assert.True(Math.Abs(va - vb / scale) < 1e-4 * Math.Abs(va), $"{name}: volume {va} against {vb / scale}");
+            if (sim.IsExact)
+                Assert.Equal(a.Mesh.TriangleCount, b.Mesh.TriangleCount);
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void SmallCavity_Repair_IsTheSameInEveryFrame(string name)
@@ -278,14 +325,65 @@ namespace geometry3Sharp.Tests
             Similarity sim = Similarity.ByName(name);
             DMesh3 m = CavityScene(false, false);
             var a = new MeshRobustRepair(new DMesh3(m)); bool okA = a.Apply();
-            var b = new MeshRobustRepair(Invariance.Transformed(m, sim)); bool okB = b.Apply();
+            DMesh3 t = Invariance.Transformed(m, sim);
+            double scale = Vol(t) / Vol(m);       // (before the repair, which works in place on the mesh it gets)
+            var b = new MeshRobustRepair(new DMesh3(t)); bool okB = b.Apply();
             Assert.Equal(okA, okB);
             Assert.Equal(a.ResultPath, b.ResultPath);
             var ca = new MeshConnectedComponents(a.Mesh); ca.FindConnectedT();
             var cb = new MeshConnectedComponents(b.Mesh); cb.FindConnectedT();
             Assert.Equal(ca.Count, cb.Count);
+            double va = MeshMeasurements.VolumeArea(a.Mesh, a.Mesh.TriangleIndices(), a.Mesh.GetVertex).x, vb = MeshMeasurements.VolumeArea(b.Mesh, b.Mesh.TriangleIndices(), b.Mesh.GetVertex).x;
+            // (the volume scales with the frame: the input's ratio brings it back)
+            Assert.True(Math.Abs(va - vb / scale) < 1e-4 * Math.Abs(va), $"{name}: volume {va} against {vb / scale}");
             if (sim.IsExact)
                 Assert.Equal(a.Mesh.TriangleCount, b.Mesh.TriangleCount);
+        }
+
+        static bool OrientedByInput(DMesh3 m)
+        {
+            var r = new MeshRobustRepair(new DMesh3(m));
+            r.Apply();
+            return r.PhaseMilliseconds.ContainsKey("repair_orient");
+        }
+
+        static DMesh3 Bar(Vector3d at)
+        {
+            // (a bar through the wall of the body at the origin: the input is not clean, so that the repair stage and its checks run instead of the pass-through)
+            return new TrivialBox3Generator { Box = new Box3d(at, new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh();
+        }
+
+        [Fact]
+        public void OrientationByTheInput_RunsOnlyForAnInwardClosedPartNextToAnotherPart()
+        {
+            // the gate of the repair result's orientation by the input (the phase repair_orient): the cavity scenes pass it, ...
+            Assert.True(OrientedByInput(CavityScene(false, false)));
+            Assert.True(OrientedByInput(CavityScene(false, true)));
+            // ... an outward body with a crossing bar and a second outward box do not (no inward part) ...
+            DMesh3 two = Box(new Vector3d(0, 0, 0), 5.0);
+            MeshEditor.Append(two, Bar(new Vector3d(5, 0, 0)));
+            MeshEditor.Append(two, Box(new Vector3d(0, 20, 0), 1.0));
+            Assert.False(OrientedByInput(two));
+            // ... nor an inward part that is not closed (an open box with a missing triangle, reversed) next to them
+            DMesh3 open = Box(new Vector3d(0, 20, 0), 1.0);
+            open.RemoveTriangle(open.TriangleIndices().First());
+            open.ReverseOrientation(false);
+            DMesh3 mixed = Box(new Vector3d(0, 0, 0), 5.0);
+            MeshEditor.Append(mixed, Bar(new Vector3d(5, 0, 0)));
+            MeshEditor.Append(mixed, open);
+            Assert.False(OrientedByInput(mixed));
+        }
+
+        [Fact]
+        public void MinVolumeIoU_One_StillMergesAnInnerShellBelowHalf()
+        {
+            // the bound is min(MinVolumeIoU, 0.5) up to 1: only a value above 1 refuses every outward shell inside an outward one
+            var r = new MeshRobustRepair(new DMesh3(Scene(false, In(0.5)))) { MinVolumeIoU = 1.0 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", r.ResultReason);
+            var above = new MeshRobustRepair(new DMesh3(Scene(false, In(0.5)))) { MinVolumeIoU = 1.0000001 };
+            Assert.False(above.Apply());
+            Assert.StartsWith(MeshRobustRepair.NestingAmbiguous, above.ResultReason);
         }
 
         [Fact]
