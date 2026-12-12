@@ -123,6 +123,116 @@ namespace LigniteDesktop
 
         public void Stop() => IsActive = false;
 
+        public string StartOptimized(
+            DgmTileStore store,
+            ConveyorNetwork net,
+            OptimizationResult opt,
+            int spreaderCount,
+            IReadOnlyList<Vector2> dumpZone = null)
+        {
+            if (opt == null || opt.SelectedBenches.Count == 0) return opt?.Summary ?? "No optimized benches.";
+            Excavators.Clear();
+            Spreaders.Clear();
+            _spreaderById.Clear();
+
+            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            var pitFloor = new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
+            float minZ = float.MaxValue;
+            Vector2 rimPivot = new Vector2(550f, 550f);
+            float bestRimScore = float.MinValue;
+            var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
+            const float step = 120f;
+            float margin = 350f;
+
+            for (float y = margin; y <= store.HeightMetres - margin; y += step) {
+                for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+                    float z = store.SampleHeight(x, y);
+                    if (z < minZ) { minZ = z; pitFloor = new Vector2(x, y); }
+                    float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
+                    if (slopeDeg <= 14f && z < store.ZRef - 30f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
+                    else if (slopeDeg <= 8f && z >= store.ZRef - 18f) {
+                        float swBias = -((x / (float)store.WidthMetres) + (y / (float)store.HeightMetres));
+                        float rScore = swBias * 400f - slopeDeg * 10f;
+                        if (rScore > bestRimScore) { bestRimScore = rScore; rimPivot = new Vector2(x, y); }
+                    }
+                }
+            }
+
+            bool hasDumpZone = dumpZone != null && dumpZone.Count >= 3;
+            var chosenDumps = new List<(List<Vector2> line, bool recult, bool dumpRight)>();
+            for (int j = 0; j < spreaderCount; ++j) {
+                bool recult = spreaderCount > 1 && j == spreaderCount - 1;
+                Vector2 seed = pitFloor + new Vector2(280f * (j - 0.5f), -220f);
+                if (hasDumpZone) {
+                    var (c, maj, min, _, halfMin) = PolygonFrame(dumpZone);
+                    float t = spreaderCount == 1 ? 0f : -0.6f + 1.2f * j / (spreaderCount - 1);
+                    seed = c + min * (t * MathF.Min(halfMin, 140f));
+                    Vector2 p0 = ClipRayToPolygon(seed, -maj, dumpZone, 220f);
+                    Vector2 p1 = ClipRayToPolygon(seed, maj, dumpZone, 220f);
+                    Vector2 segDir = p1 - p0;
+                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                    Vector2 mid = 0.5f * (p0 + p1);
+                    bool rIn = PointInPolygon(mid + rightSide * 75f, dumpZone);
+                    bool lIn = PointInPolygon(mid - rightSide * 75f, dumpZone);
+                    chosenDumps.Add((new List<Vector2> { p0, p1 }, recult, rIn != lIn ? rIn : true));
+                } else {
+                    float bestScore = float.MinValue;
+                    foreach (var d in dumpCandidates) {
+                        if (opt.SelectedBenches.Any(b => Vector2.Distance(b.BenchLine[0], d.pos) < 650f)) continue;
+                        if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < 550f)) continue;
+                        float distPit = Vector2.Distance(d.pos, pitFloor);
+                        if (distPit < 150f) continue;
+                        Vector2 toPit = Vector2.Normalize(pitFloor - d.pos);
+                        float drop = d.z - store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
+                        float score = recult ? -d.slopeDeg * 4f - MathF.Abs(drop) * 1.5f : MathF.Min(drop, 40f) * 2.5f - d.slopeDeg * 3.5f;
+                        if (score > bestScore) { bestScore = score; seed = d.pos; }
+                    }
+                    var contour = TraceContourLine(store, seed, 440f, 110f);
+                    var line = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    Vector2 segDir = line[1] - line[0];
+                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                    Vector2 mid = 0.5f * (line[0] + line[1]);
+                    bool dumpRight = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f)
+                                  <= store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
+                    chosenDumps.Add((line, recult, dumpRight));
+                }
+            }
+
+            var excInputs = opt.SelectedBenches.Select((b, idx) => ($"Bagger_{idx + 1}", b.BenchLine[0])).ToList();
+            var spInputs = chosenDumps.Select((d, idx) => ($"Absetzer_{idx + 1}", (IReadOnlyList<Vector2>)d.line)).ToList();
+            Vector2 bunkerPos = new Vector2(
+                Math.Clamp(rimPivot.X - 240f, 120f, (float)store.WidthMetres - 120f),
+                Math.Clamp(rimPivot.Y - 180f, 120f, (float)store.HeightMetres - 120f));
+            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
+
+            for (int j = 0; j < spreaderCount; ++j) {
+                string sid = $"Absetzer_{j + 1}";
+                var seg = net.DumpBenchBySpreaderId[sid];
+                bool recult = chosenDumps[j].recult;
+                var agent = new SpreaderAgent {
+                    Mode = recult ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
+                    TargetLiftM = recult ? 4.0 : -3.0,
+                    DumpToRight = chosenDumps[j].dumpRight
+                };
+                agent.ResetToConveyor(store, seg);
+                net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
+                Spreaders.Add((sid, $"Absetzer {756 + j}", agent, seg));
+                _spreaderById[sid] = agent;
+            }
+
+            for (int i = 0; i < opt.SelectedBenches.Count; ++i) {
+                var b = opt.SelectedBenches[i];
+                string sid = $"Absetzer_{(i % spreaderCount) + 1}";
+                var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options);
+                unit.SyncGround(store);
+                net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+                Excavators.Add(unit);
+            }
+
+            IsActive = true;
+            return opt.Summary;
+        }
+
         public string BuildAndStart(
             DgmTileStore store,
             ConveyorNetwork net,
@@ -450,7 +560,7 @@ namespace LigniteDesktop
             touchedTiles.AddRange(touched);
         }
 
-        static List<Vector2> TraceContourLine(DgmTileStore store, Vector2 start, float totalLength, float stepLen)
+        public static List<Vector2> TraceContourLine(DgmTileStore store, Vector2 start, float totalLength, float stepLen)
         {
             var pts = new List<Vector2> { start };
             float targetZ = store.SampleHeight(start.X, start.Y);

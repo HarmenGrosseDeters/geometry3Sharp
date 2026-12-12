@@ -207,5 +207,30 @@ namespace geometry3Sharp.Tests
             string call = await mcp.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_simulation_state\",\"arguments\":{}}}");
             Assert.Contains("called:get_simulation_state", call);
         }
+
+        [Fact]
+        public void SliceOptimizer_FindsHighCoalPlanAndComputesUncertaintyBounds()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
+            // Carve a deep pit exposing the Hauptfloez (380..445 m below ZRef=100 -> -280..-345 m)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -300.0, 420.0, 1.0, out _);
+            double beforeExcavated = store.ExcavatedM3;
+
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                HighWindow = 24f,
+                DeepWindow = 8f,
+                BatterDeg = 55f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            var res = SliceOptimizer.Optimize(store, excavatorCount: 2, opts, rollouts: 30);
+            // Dry-run estimator must not mutate store
+            Assert.Equal(beforeExcavated, store.ExcavatedM3);
+            Assert.NotEmpty(res.SelectedBenches);
+            Assert.True(res.CoalBankM3 > 0.0, "Expected optimizer to locate coal-bearing benches.");
+            Assert.True(res.P10CoalM3 <= res.P50CoalM3 && res.P50CoalM3 <= res.P90CoalM3);
+        }
     }
 }

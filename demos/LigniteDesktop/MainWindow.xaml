@@ -132,6 +132,7 @@
                         <WrapPanel>
                             <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
                             <Button x:Name="SemiAutoStartBtn" Content="Halbautomatisch (Umringe)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
+                            <Button x:Name="OptimizeCoalBtn" Content="Kohle-Optimierung (Monte Carlo)" Style="{StaticResource PrimaryBtn}" Click="OptimizeCoal_Click" />
                             <Button x:Name="AutoStopBtn" Content="Stopp" Style="{StaticResource DangerBtn}" Click="AutoStop_Click" />
                             <Button Content="Umringe löschen" Click="ClearZones_Click" />
                         </WrapPanel>

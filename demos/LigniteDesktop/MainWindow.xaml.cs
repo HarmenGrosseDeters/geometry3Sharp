@@ -709,6 +709,22 @@ namespace LigniteDesktop
             Say(msg);
         }
 
+        void OptimizeCoal_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Bitte zuerst das Gelände laden."); return; }
+            if (_running) Stop_Click(sender, e);
+            int nExc = (int)AutoExcCountSlider.Value;
+            int nSp = (int)AutoSpreaderCountSlider.Value;
+            var ez = _excZone.Count >= 3 ? _excZone : null;
+            var dz = _dumpZone.Count >= 3 ? _dumpZone : null;
+            var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts: 80, excZone: ez);
+            string msg = _auto.StartOptimized(_store, _conveyor, opt, nSp, dz);
+            RefreshOverlay();
+            UpdateAutoStatus();
+            UpdateTelemetry();
+            Say(msg);
+        }
+
         void ClearZones_Click(object sender, RoutedEventArgs e)
         {
             _excZone.Clear();
@@ -916,6 +932,29 @@ namespace LigniteDesktop
                     byte[] png = Viewport.CapturePng();
                     if (png == null) return new McpToolResult { Text = "Viewport not ready.", IsError = true };
                     return new McpToolResult { Text = $"Captured {png.Length} bytes PNG", PngBytes = png };
+                }
+
+                case "optimize_mining_plan": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
+                    int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 2, 1, 3);
+                    int rollouts = Math.Clamp(args["rollouts"]?.GetValue<int>() ?? 80, 10, 300);
+                    bool apply = args["apply"]?.GetValue<bool>() ?? true;
+                    var opt = SliceOptimizer.Optimize(_store, nExc, ReadOptions(), rollouts, _excZone.Count >= 3 ? _excZone : null);
+                    if (apply) {
+                        _auto.StartOptimized(_store, _conveyor, opt, nSp, _dumpZone.Count >= 3 ? _dumpZone : null);
+                        RefreshOverlay();
+                        UpdateAutoStatus();
+                        UpdateTelemetry();
+                        Say(opt.Summary);
+                    }
+                    return new McpToolResult {
+                        Text = JsonSerializer.Serialize(new {
+                            opt.Summary, opt.CoalBankM3, opt.OverburdenBankM3,
+                            opt.P10CoalM3, opt.P50CoalM3, opt.P90CoalM3,
+                            opt.RolloutsEvaluated, benches = opt.SelectedBenches.Count
+                        })
+                    };
                 }
 
                 default:

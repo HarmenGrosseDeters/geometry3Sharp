@@ -152,20 +152,61 @@ namespace LigniteDesktop
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
-        void AddToClasses(double x, double y, double zTop, double zBottom)
+        void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
-            double zref = LocalHorizonZRef(x, y);
+            double zref = LocalHorizonZRef(x, y) + horizonJitterM;
             double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the tilted 3D reference horizon, dTop <= dBot
+            double[] dst = targetClasses ?? RemovedByClass;
             if (dTop < 0) {
                 double above = Math.Min(0, dBot) - dTop;        // part above the reference: dump, hill, forest
-                RemovedByClass[4] += above;
+                dst[4] += above;
                 dTop = 0;
             }
             if (dBot <= dTop) return;
             foreach (var l in Layers) {
                 double a = Math.Max(dTop, l.d0), b = Math.Min(dBot, l.d1);
-                if (b > a) RemovedByClass[l.cls] += b - a;
+                if (b > a) dst[l.cls] += b - a;
             }
+        }
+
+        /// <summary>
+        /// Non-mutating dry-run evaluation of a sector cut for slice/Monte-Carlo optimization.
+        /// </summary>
+        public double[] EstimateSectorClasses(double px, double py, double axis, double lo, double hi, double rIn, double rOut,
+            double floorZ, double maxWindow, double tanBatter, double horizonJitterM = 0.0, int stride = 4)
+        {
+            var cls = new double[5];
+            if (Tiles == null) return cls;
+            double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
+            int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
+            int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
+            double span = Math.Max(1.0, ZMax - ZMin);
+            double weight = stride * stride;
+            for (int y = y0; y <= y1; y += stride) {
+                double dy = (y + 0.5) - py;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; x += stride) {
+                    double dx = (x + 0.5) - px;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    if (r < rIn || r > rMax) continue;
+                    double ang = Wrap(Math.Atan2(dy, dx) - axis);
+                    if (ang < -lo || ang > hi) continue;
+                    int tx = x / TileSize;
+                    ushort[] tile = Tiles[ty * TilesX + tx];
+                    int cell = row * TileSize + (x - tx * TileSize);
+                    double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
+                    double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
+                    if (cur <= allowed + 0.02) continue;
+                    double nh = Math.Max(allowed, cur - maxWindow);
+                    nh = Math.Max(nh, ZMin + 1.0);
+                    if (nh >= cur) continue;
+                    var tmp = new double[5];
+                    AddToClasses(x + 0.5, y + 0.5, cur, nh, tmp, horizonJitterM);
+                    for (int k = 0; k < 5; ++k) cls[k] += tmp[k] * weight;
+                }
+            }
+            return cls;
         }
 
         /// <summary>
