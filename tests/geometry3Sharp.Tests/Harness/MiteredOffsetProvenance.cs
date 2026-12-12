@@ -15,14 +15,15 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public static class MiteredOffsetProvenance
     {
-        public const int KindCount = 5;
+        public const int KindCount = 6;
 
         public static readonly string[] KindNames = {
             "WorkMesh",
             "Prism",
             "Wedge",
             "CornerOuter",
-            "CornerSlab"
+            "CornerSlab",
+            "OctreeFiller"
         };
 
         public sealed class ProvenanceReport
@@ -33,6 +34,7 @@ namespace geometry3Sharp.Tests
             public int PrismPolyCount;
             public int WedgePolyCount;
             public int CornerPolyCount;
+            public int FillerPolyCount;
             public int CombinedPreCancelTris;
             public int CancelledPairs;
             public int ArrangementInputTris;
@@ -107,8 +109,8 @@ namespace geometry3Sharp.Tests
                 }
 
                 sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
-                    "  poly=(prism:{0} wedge:{1} corner:{2}) preCancelTris={3} cancPairs={4} arrInTris={5} pieces={6} (unsplit={7} split={8}) patches={9}",
-                    PrismPolyCount, WedgePolyCount, CornerPolyCount, CombinedPreCancelTris, CancelledPairs,
+                    "  poly=(prism:{0} wedge:{1} corner:{2} filler:{3}) preCancelTris={4} cancPairs={5} arrInTris={6} pieces={7} (unsplit={8} split={9}) patches={10}",
+                    PrismPolyCount, WedgePolyCount, CornerPolyCount, FillerPolyCount, CombinedPreCancelTris, CancelledPairs,
                     ArrangementInputTris, TotalPieces, TotalUnsplitPieces, TotalSplitPieces, BooleanPatches));
                 if (CornerPolyCount > 0) {
                     sb.AppendLine(string.Format(CultureInfo.InvariantCulture,
@@ -230,6 +232,7 @@ namespace geometry3Sharp.Tests
                 PrismPolyCount = snap?.PrismPolyCount ?? 0,
                 WedgePolyCount = snap?.WedgePolyCount ?? 0,
                 CornerPolyCount = snap?.CornerPolyCount ?? 0,
+                FillerPolyCount = snap?.FillerPolyCount ?? 0,
                 CombinedPreCancelTris = snap?.CombinedPreCancelTris ?? 0,
                 CancelledPairs = snap?.CancelledPairs ?? 0
             };
@@ -255,7 +258,7 @@ namespace geometry3Sharp.Tests
                 report.CornerMeanTris = (double)sumT / snap.CornerTriCounts.Count;
             }
 
-            // Map every arrangement input triangle index -> OffsetPrimitiveKind (0..4).
+            // Map every arrangement input triangle index -> OffsetPrimitiveKind (0..5).
             var triKinds = new byte[nTris];
             for (int ti = 0; ti < nTris; ++ti) {
                 var t = arr.Triangles[ti];

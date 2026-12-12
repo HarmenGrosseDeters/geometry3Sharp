@@ -324,8 +324,11 @@ namespace geometry3Sharp.Tests
             mesh.AppendTriangle(q2, q1, isb); mesh.AppendTriangle(q1, isc, isb);
             mesh.AppendTriangle(q1, p1, isc); mesh.AppendTriangle(p1, isa, isc);
             mesh.AppendTriangle(p1, p2, isa);
+            // Anchor boxes preserve [-0.5, 0.5]^3 bounds (scaleExp = 0, origin = 0) without burying the sliver's
+            // (0, +1, +1) prism inside certified octree cells, so NonPositivePolyhedronFallback is still exercised.
             MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(-0.45, -0.45, -0.45), 1));
-            MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, 0.45, 0.45), new Vector3d(0.5, 0.5, 0.5), 1));
+            MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, -0.5, 0.45), new Vector3d(0.5, -0.45, 0.5), 1));
+            MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, 0.45, -0.5), new Vector3d(-0.45, 0.5, -0.45), 1));
             Assert.True(mesh.IsClosed());
             Assert.True(ExactMeshBoolean.IsWindingClosed(mesh));
 

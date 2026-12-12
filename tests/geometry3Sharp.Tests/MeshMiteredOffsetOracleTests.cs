@@ -150,7 +150,7 @@ namespace geometry3Sharp.Tests
                 }
             Assert.Equal(prov.TotalSplitPieces, attrSum);
             Assert.Equal(prov.TotalSplitPieces, pureSum + prov.MultiPartnerPiecesByHost.Sum());
-            Assert.Equal(op.PolyhedraCount, prov.PrismPolyCount + prov.WedgePolyCount + prov.CornerPolyCount);
+            Assert.Equal(op.PolyhedraCount, prov.PrismPolyCount + prov.WedgePolyCount + prov.CornerPolyCount + prov.FillerPolyCount);
             if (prov.CornerPolyCount > 0) {
                 Assert.True(prov.CornerMinTris >= 4, $"{label}: corner min tris {prov.CornerMinTris}");
                 Assert.True(prov.CornerMinTris <= prov.CornerMeanTris && prov.CornerMeanTris <= prov.CornerMaxTris);
@@ -526,32 +526,41 @@ namespace geometry3Sharp.Tests
 
             // 3. Two-mesh Outward fallback (NonPositivePolyhedronFallback -> bypasses single-mesh Outward):
             //    verify UsedSingleMeshOutward == false, WorkMesh triangles tracked on Mesh 0, and exact conservation.
+            //    3a. Exposed 2-ulp sliver: anchor boxes preserve [-0.5, 0.5]^3 bounds without burying the sliver's
+            //        (0, +1, +1) prism, so OctreeCertifiedDrop does not apply and the two-mesh fallback must fire.
             double ulp = 5.5511151231257827e-17; // 2^-54
             Vector3d sa = new Vector3d(0.30, 0.35, 0.35);
             Vector3d sb = new Vector3d(0.30 + 1e-6, 0.35 + 3 * ulp, 0.35 - 3 * ulp);
             Vector3d sc = new Vector3d(0.30 + 5e-7, 0.35 + 2 * ulp, 0.35 - 2 * ulp);
-            var folded = new DMesh3();
-            int p0 = folded.AppendVertex(new Vector3d(0.25, 0.25, 0.25));
-            int p1 = folded.AppendVertex(new Vector3d(0.25, 0.45, 0.25));
-            int p2 = folded.AppendVertex(new Vector3d(0.25, 0.25, 0.45));
-            int q0 = folded.AppendVertex(new Vector3d(0.45, 0.25, 0.25));
-            int q1 = folded.AppendVertex(new Vector3d(0.45, 0.45, 0.25));
-            int q2 = folded.AppendVertex(new Vector3d(0.45, 0.25, 0.45));
-            int isa = folded.AppendVertex(sa), isb = folded.AppendVertex(sb), isc = folded.AppendVertex(sc);
-            folded.AppendTriangle(p0, p2, p1);
-            folded.AppendTriangle(q0, q1, q2);
-            folded.AppendTriangle(p0, p1, q1); folded.AppendTriangle(p0, q1, q0);
-            folded.AppendTriangle(p0, q0, q2); folded.AppendTriangle(p0, q2, p2);
-            folded.AppendTriangle(isa, isb, isc);
-            folded.AppendTriangle(p2, q2, isb); folded.AppendTriangle(p2, isb, isa);
-            folded.AppendTriangle(q2, q1, isb); folded.AppendTriangle(q1, isc, isb);
-            folded.AppendTriangle(q1, p1, isc); folded.AppendTriangle(p1, isa, isc);
-            folded.AppendTriangle(p1, p2, isa);
-            MeshEditor.Append(folded, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(-0.45, -0.45, -0.45), 1));
-            MeshEditor.Append(folded, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, 0.45, 0.45), new Vector3d(0.5, 0.5, 0.5), 1));
+            DMesh3 BuildFoldedBase()
+            {
+                var m = new DMesh3();
+                int p0 = m.AppendVertex(new Vector3d(0.25, 0.25, 0.25));
+                int p1 = m.AppendVertex(new Vector3d(0.25, 0.45, 0.25));
+                int p2 = m.AppendVertex(new Vector3d(0.25, 0.25, 0.45));
+                int q0 = m.AppendVertex(new Vector3d(0.45, 0.25, 0.25));
+                int q1 = m.AppendVertex(new Vector3d(0.45, 0.45, 0.25));
+                int q2 = m.AppendVertex(new Vector3d(0.45, 0.25, 0.45));
+                int isa = m.AppendVertex(sa), isb = m.AppendVertex(sb), isc = m.AppendVertex(sc);
+                m.AppendTriangle(p0, p2, p1);
+                m.AppendTriangle(q0, q1, q2);
+                m.AppendTriangle(p0, p1, q1); m.AppendTriangle(p0, q1, q0);
+                m.AppendTriangle(p0, q0, q2); m.AppendTriangle(p0, q2, p2);
+                m.AppendTriangle(isa, isb, isc);
+                m.AppendTriangle(p2, q2, isb); m.AppendTriangle(p2, isb, isa);
+                m.AppendTriangle(q2, q1, isb); m.AppendTriangle(q1, isc, isb);
+                m.AppendTriangle(q1, p1, isc); m.AppendTriangle(p1, isa, isc);
+                m.AppendTriangle(p1, p2, isa);
+                return m;
+            }
+
+            DMesh3 foldedExposed = BuildFoldedBase();
+            MeshEditor.Append(foldedExposed, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(-0.45, -0.45, -0.45), 1));
+            MeshEditor.Append(foldedExposed, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, -0.5, 0.45), new Vector3d(0.5, -0.45, 0.5), 1));
+            MeshEditor.Append(foldedExposed, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, 0.45, -0.5), new Vector3d(-0.45, 0.5, -0.45), 1));
 
             var opFallback = new MeshMiteredOffset {
-                Mesh = folded,
+                Mesh = foldedExposed,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.25,
                 MiterLimit = 1.5
@@ -564,6 +573,40 @@ namespace geometry3Sharp.Tests
             Assert.True(provFallback.InputTrisByKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.WorkMesh] > 0);
             Assert.True(provFallback.InputTrisByKind[(int)MeshMiteredOffset.OffsetPrimitiveKind.Prism] > 0);
             AssertProvenanceConservation(opFallback, provFallback, "two-mesh Outward fallback");
+
+            //    3b. Buried 2-ulp sliver (original anchor box at [0.45, 0.5]^3 buries the sliver prism inside
+            //        certified octree cells): verify OctreeCertifiedDrop stays bit-identical to the un-dropped
+            //        two-mesh fallback and preserves exact provenance conservation including OctreeFiller boxes.
+            DMesh3 foldedBuried = BuildFoldedBase();
+            MeshEditor.Append(foldedBuried, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(-0.45, -0.45, -0.45), 1));
+            MeshEditor.Append(foldedBuried, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, 0.45, 0.45), new Vector3d(0.5, 0.5, 0.5), 1));
+
+            var opBuriedOff = new MeshMiteredOffset {
+                Mesh = new DMesh3(foldedBuried),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.25,
+                MiterLimit = 1.5,
+                OctreeCertifiedDropEnabled = false
+            };
+            var provBuriedOff = MiteredOffsetProvenance.ComputeWithProvenance(opBuriedOff, out bool okBuriedOff);
+            Assert.True(okBuriedOff && opBuriedOff.Status == MeshMiteredOffset.OffsetStatus.Success, opBuriedOff.Error);
+            Assert.True(opBuriedOff.NonPositivePolyhedronFallback);
+            AssertProvenanceConservation(opBuriedOff, provBuriedOff, "two-mesh Outward fallback (drop off)");
+
+            var opBuriedOn = new MeshMiteredOffset {
+                Mesh = new DMesh3(foldedBuried),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.25,
+                MiterLimit = 1.5,
+                OutwardOctreeDrop = true,
+                OctreeMinDropsPerFiller = 0 // a lone buried sliver drops too few primitives per filler for the benefit rule
+            };
+            var provBuriedOn = MiteredOffsetProvenance.ComputeWithProvenance(opBuriedOn, out bool okBuriedOn);
+            Assert.True(okBuriedOn && opBuriedOn.Status == MeshMiteredOffset.OffsetStatus.Success, opBuriedOn.Error);
+            Assert.True(opBuriedOn.OctreeDroppedPrisms > 0 && opBuriedOn.OctreeFillerBoxes > 0);
+            Assert.Equal(opBuriedOn.OctreeFillerBoxes, provBuriedOn.FillerPolyCount);
+            Assert.Equal("", Invariance.Difference(opBuriedOff.Result, opBuriedOn.Result));
+            AssertProvenanceConservation(opBuriedOn, provBuriedOn, "buried sliver octree drop");
         }
 
         [Fact]
