@@ -207,3 +207,9 @@ First hypothesis: place the cones by a physics-like relaxation in the curvature 
 What: an original turn-based tactics game prototype on the library, where exact booleans change the level: cut, add and combine shapes, with elements such as freeze, flood and melt; exact volumes decide how much falls and how much water flows. Limits on freedom keep it a game: an action cost, destructible and indestructible materials, fixed verbs and shapes, and levels designed for several geometric solutions.
 
 First prototype: one arena, 3 materials, 4 verbs, a few elements. Prior art: Into the Breach, Red Faction, Teardown, Noita. Size: L. Owner-only: no. Starts when Harmen decides (he approved noting the idea on 2026-12-12 18:14).
+
+### 12.7 Cheaper remesher self-intersection guard (follow-up of #2664, for after the budget reset)
+
+What: about 80 % of the extra cost of the safe preset is exact pair tests. Measure three structural levers: (1) a per-vertex safety margin (skip the exact test when the move is smaller than the distance to the nearest foreign triangle), (2) neighbour lists reused across passes, (3) one test per pass with local repair of the hits. Estimate: 3.4x slower today, perhaps 1.5 to 2x with the levers; unmeasured, so measure first (upper-bound check before any design).
+
+Constraint: the output stays bit-identical to the current guard. Links to research track 4 (12.4). Size: M. Owner-only: no. Harmen approved adding it on 2026-12-12 18:16.
