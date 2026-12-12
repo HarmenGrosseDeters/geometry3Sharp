@@ -58,6 +58,20 @@ class Summary(unittest.TestCase):
         self.assertIn("INCOMPLETE", ab.report(rows))
 
 
+    def test_a_case_that_drops_out_of_the_same_pairs_on_both_sides_is_incomplete(self):
+        rows = ab.summarize(runs([100, 100]), runs([100, 100]), expected=5)
+        self.assertTrue(rows[0]["incomplete"])
+        self.assertEqual(ab.exit_code(rows), 1)
+        self.assertEqual(ab.exit_code(ab.summarize(runs([100] * 5), runs([100] * 5), expected=5)), 0)
+
+    def test_rows_without_any_timing_fail(self):
+        empty = [ab.parse_rows(row("c", "union", []))]
+        rows = ab.summarize(empty, empty)
+        self.assertEqual((rows[0]["n_a"], rows[0]["n_b"]), (0, 0))
+        self.assertEqual(ab.exit_code(rows), 1)
+        self.assertIn("missing", ab.report(rows))
+
+
 class Switch(unittest.TestCase):
     def test_in_process_rows_become_runs_per_side(self):
         def sd(side, ms, h):
