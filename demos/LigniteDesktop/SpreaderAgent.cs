@@ -21,6 +21,9 @@ namespace LigniteDesktop
         public const double BoomLengthM = 100.0;
         public const double BridgeLengthM = 45.0;
         public const double CrestSetbackM = 28.0;
+        /// <summary> Dump capacity in bank m3 per hour: assumed equal to the 10,000 loose m3/h of the excavator class it is paired with (240,000 m3/day, en.wikipedia.org/wiki/Bagger_288); no published spreader figure was found </summary>
+        public double CapacityBankM3PerHour { get; set; } = 10000.0 / SwellFactor;
+        double _dumpBudgetM3;
         public const double ReposeAngleDeg = 24.0;   // geotechnical Kippe slope (18-28 deg, shallower than natural cut faces)
         public int LastMaterialClass { get; private set; } = 1;
 
@@ -128,9 +131,11 @@ namespace LigniteDesktop
             }
 
             double minBatch = flushAll ? 1.0 : 25.0;
-            if (PendingBankM3 >= minBatch) {
-                double dumpBank = PendingBankM3;
-                PendingBankM3 = 0;
+            _dumpBudgetM3 = Math.Min(_dumpBudgetM3 + CapacityBankM3PerHour * Math.Max(0.0, simDt) / 3600.0, 4.0 * minBatch);
+            if (PendingBankM3 >= minBatch && (flushAll || _dumpBudgetM3 >= minBatch)) {
+                double dumpBank = flushAll ? PendingBankM3 : Math.Min(PendingBankM3, _dumpBudgetM3);
+                PendingBankM3 -= dumpBank;
+                _dumpBudgetM3 = Math.Max(0.0, _dumpBudgetM3 - dumpBank);
                 double looseVol = dumpBank * SwellFactor;
 
                 Vector2 tip = DischargeTip;

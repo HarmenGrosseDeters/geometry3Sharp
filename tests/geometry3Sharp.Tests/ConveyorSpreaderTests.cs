@@ -24,7 +24,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3500.0, net.TotalEnqueuedBankM3, 6);
 
             // Step enough simulation seconds for all segments (belt speed 7.5 m/s) to flush
-            for (int i = 0; i < 600; ++i) {
+            for (int i = 0; i < 6000; ++i) {
                 net.Step(1.0, spreader);
                 spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: true);
             }
@@ -172,6 +172,48 @@ namespace geometry3Sharp.Tests
             double looseRate = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor / (steps * dt + unit.CooldownSeconds) * 3600.0; // the dig-off time still owed counts
             Assert.True(unit.ExcavatedBankM3 > 0.0, "the unit must dig");
             Assert.True(looseRate <= slow.CapacityLooseM3PerHour * 1.0001, $"{looseRate:F0} loose m3/h exceeds the capacity");
+        }
+
+        [Fact]
+        public void Belt_DeliversNoMoreThanItsCapacity_AndKeepsAllMaterial()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) }, new Vector2(850f, 120f));
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            double cap = net.CoalSegment.CapacityBankM3PerHour;
+            net.EnqueueCut(new double[] { 0.0, 0.0, 0.0, 3.0 * cap, 0.0 }); // three hours of coal at once
+            for (int i = 0; i < 3600; ++i) net.Step(1.0, spreader);
+            // after one hour at most one hour of capacity reached the bunker; the rest is still queued or on the belts
+            Assert.True(net.CoalDeliveredBankM3 <= cap * 1.0001, $"{net.CoalDeliveredBankM3}");
+            Assert.True(net.CoalDeliveredBankM3 > 0.5 * cap);
+            Assert.Equal(3.0 * cap, net.CoalDeliveredBankM3 + net.CoalInTransitBankM3, 3);
+        }
+
+        [Fact]
+        public void Spreader_DumpsNoFasterThanItsCapacity()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
+            for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
+            Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
+            Assert.True(spreader.DumpedBankM3 > 0.9 * spreader.CapacityBankM3PerHour);
+        }
+
+        [Fact]
+        public void BuildAndStart_UsesTheChosenExcavatorSpec()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger293 };
+            coord.BuildAndStart(store, new ConveyorNetwork(), 3, 1, opts);
+            Assert.All(coord.Excavators, e => Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, e.Spec));
         }
 
         [Fact]

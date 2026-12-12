@@ -51,6 +51,38 @@ namespace LigniteDesktop
         public bool IsCoalBranch { get; set; }
         public List<BeltPacket> Packets { get; } = new List<BeltPacket>();
 
+        /// <summary>
+        /// Design capacity of the belt in bank m3 per hour. Assumed to equal the 10,000 loose m3/h (240,000 m3/day,
+        /// en.wikipedia.org/wiki/Bagger_288) of the machine class that loads it, divided by the swell factor 1.25;
+        /// a belt of this system is sized for the excavator, there is no published belt figure. Material above it waits in <see cref="Queue"/>.
+        /// </summary>
+        public double CapacityBankM3PerHour { get; set; } = 10000.0 / 1.25;
+        public Queue<BeltPacket> Queue { get; } = new Queue<BeltPacket>();
+        double _admitBudgetM3;
+
+        /// <summary> Puts material on the belt; it waits at the start if the belt is at capacity </summary>
+        public void Offer(BeltPacket p) { p.DistanceM = 0; Queue.Enqueue(p); }
+
+        /// <summary> Admits queued material onto the belt for <paramref name="simDt"/> seconds at no more than the capacity (packets are split, bank volume is kept) </summary>
+        public void Admit(double simDt)
+        {
+            _admitBudgetM3 = Math.Min(_admitBudgetM3 + CapacityBankM3PerHour * simDt / 3600.0, Math.Max(CapacityBankM3PerHour * simDt / 3600.0, 1.0));
+            while (Queue.Count > 0 && _admitBudgetM3 > 1e-9) {
+                var p = Queue.Peek();
+                if (p.BankVolumeM3 <= _admitBudgetM3) {
+                    _admitBudgetM3 -= p.BankVolumeM3;
+                    Queue.Dequeue();
+                    Packets.Add(p);
+                } else {
+                    var part = new BeltPacket { MaterialClass = p.MaterialClass, BankVolumeM3 = _admitBudgetM3, DistanceM = 0, TargetSpreaderId = p.TargetSpreaderId };
+                    p.BankVolumeM3 -= _admitBudgetM3;
+                    _admitBudgetM3 = 0;
+                    Packets.Add(part);
+                }
+            }
+            if (Queue.Count == 0 && _admitBudgetM3 > 0) _admitBudgetM3 = Math.Min(_admitBudgetM3, 1.0);
+        }
+
         public ConveyorSegment(string name, ConveyorNode from, ConveyorNode to, List<Vector2> points, bool isShiftable, bool isCoalBranch = false)
         {
             Name = name;
@@ -126,8 +158,10 @@ namespace LigniteDesktop
             {
                 double sum = 0;
                 foreach (var s in Segments)
-                    foreach (var p in s.Packets)
-                        if (p.MaterialClass != 3) sum += p.BankVolumeM3;
+                {
+                    foreach (var p in s.Packets) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
+                    foreach (var p in s.Queue) if (p.MaterialClass != 3) sum += p.BankVolumeM3;
+                }
                 return sum;
             }
         }
@@ -138,8 +172,10 @@ namespace LigniteDesktop
             {
                 double sum = 0;
                 foreach (var s in Segments)
-                    foreach (var p in s.Packets)
-                        if (p.MaterialClass == 3) sum += p.BankVolumeM3;
+                {
+                    foreach (var p in s.Packets) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
+                    foreach (var p in s.Queue) if (p.MaterialClass == 3) sum += p.BankVolumeM3;
+                }
                 return sum;
             }
         }
@@ -307,7 +343,7 @@ namespace LigniteDesktop
             for (int c = 0; c < bankDeltaByClass.Length; ++c) {
                 double vol = bankDeltaByClass[c];
                 if (vol <= 0.01) continue;
-                faceSeg.Packets.Add(new BeltPacket {
+                faceSeg.Offer(new BeltPacket {
                     MaterialClass = c,
                     BankVolumeM3 = vol,
                     DistanceM = 0.0,
@@ -352,6 +388,7 @@ namespace LigniteDesktop
             foreach (var seg in Segments) {
                 // DumpBenchSegment is a rail for the BSW rather than a directional transfer edge
                 if (seg.From == seg.To) continue;
+                seg.Admit(simDt);
                 double advance = seg.BeltSpeedMs * simDt;
                 for (int i = seg.Packets.Count - 1; i >= 0; --i) {
                     var p = seg.Packets[i];
@@ -385,8 +422,7 @@ namespace LigniteDesktop
                         }
                         next ??= Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
                         if (next != null) {
-                            pkt.DistanceM = 0;
-                            next.Packets.Add(pkt);
+                            next.Offer(pkt);
                         }
                         break;
 
@@ -397,8 +433,7 @@ namespace LigniteDesktop
                     case ConveyorNodeKind.TripperCarBsw:
                         var bridge = BridgeBySpreaderId.Values.FirstOrDefault(b => b.From == seg.To) ?? BswBridgeSegment;
                         if (bridge != null) {
-                            pkt.DistanceM = 0;
-                            bridge.Packets.Add(pkt);
+                            bridge.Offer(pkt);
                         }
                         break;
 

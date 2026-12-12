@@ -463,7 +463,7 @@ namespace LigniteDesktop
 
             for (int i = 0; i < excavatorCount; ++i) {
                 var (line, _, faceRight) = chosenBenches[i];
-                var spec = ExcavatorSpec.Presets[i % ExcavatorSpec.Presets.Length];
+                var spec = baseOpts?.Spec ?? ExcavatorSpec.Presets[i % ExcavatorSpec.Presets.Length];
                 var opts = new MiningOptions {
                     Method = MiningMethod.FullBlockParallel,
                     Kind = baseOpts.Kind,
