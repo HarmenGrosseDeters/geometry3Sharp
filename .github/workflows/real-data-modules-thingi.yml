@@ -15,7 +15,7 @@ on:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       modules:
-        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms'
+        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d'
         default: 'geodesic,arap,biharmonic,holefill,tpms'
       count:
         description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
@@ -74,8 +74,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
               sys.exit("ids must be a comma list of model ids (at most 200)")
-          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms)(,(geodesic|arap|biharmonic|holefill|tpms)){0,4}", e["MODULES"]):
-              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms")
+          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d)){0,7}", e["MODULES"]):
+              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
