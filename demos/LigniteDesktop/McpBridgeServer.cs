@@ -244,8 +244,9 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
                 Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
-                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint). Same plan, same terrain, same result.",
-                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 } })),
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section also the water balance of the pit, well and pump volumes and energy, drawdown and the 1 m permit line, which is drawn on the terrain). Same plan, same terrain, same result.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
+                Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

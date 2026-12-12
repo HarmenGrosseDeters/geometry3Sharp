@@ -277,6 +277,7 @@ namespace LigniteDesktop
             AppendZoneOutline(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f));
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
+            AppendWaterOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
 
             var sectors = new List<OverlaySector>();
@@ -345,6 +346,18 @@ namespace LigniteDesktop
                 }
             }
             Viewport.SetTransparentVolumes(sectors, volBoxes);
+        }
+
+        /// <summary> the wells of the plan's water section (blue posts) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
+        void AppendWaterOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
+        {
+            if (_store == null || _water == null) return;
+            foreach (var w in _water.Wells)
+                boxes.Add(new OverlayBox(P3(new Vector2((float)w.X, (float)w.Y), 20f), new Vector3(8, 8, 40), new Vector3(0.1f, 0.45f, 0.95f)));
+            if (_waterContour == null) return;
+            var cyan = new Vector3(0.1f, 0.9f, 0.95f);
+            foreach (var seg in _waterContour)
+                AddLine(rods, new List<Vector2> { new Vector2(seg[0], seg[1]), new Vector2(seg[2], seg[3]) }, 4f, cyan, 4f);
         }
 
         void AddLine(List<OverlayRod> rods, IList<Vector2> pts, float w, Vector3 col, float lift)

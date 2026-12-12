@@ -83,6 +83,7 @@ SHARED = (
     "demos/LigniteDesktop/GeologySurfaces.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/McpBridgeServer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MinePlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
+    "demos/LigniteDesktop/MineWater.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/MiningPlan.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/SpreaderAgent.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)

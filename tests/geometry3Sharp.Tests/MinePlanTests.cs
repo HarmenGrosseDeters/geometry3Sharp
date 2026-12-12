@@ -28,11 +28,11 @@ namespace geometry3Sharp.Tests
             p.ExcavationZone = MinePlan.FromVectors(new[] { new System.Numerics.Vector2(1, 2), new System.Numerics.Vector2(30, 2), new System.Numerics.Vector2(30, 40) });
             var q = MinePlan.FromJson(p.ToJson());
             Assert.Equal(p.ToJson(), q.ToJson());
-            Assert.Contains("\"schemaVersion\": 1", p.ToJson());
+            Assert.Contains("\"schemaVersion\": 2", p.ToJson());
         }
 
         [Theory]
-        [InlineData("{\"schemaVersion\": 2}")]
+        [InlineData("{\"schemaVersion\": 3}")]
         [InlineData("{\"schemaVersion\": 0}")]
         [InlineData("{\"mode\": \"fly\"}")]
         [InlineData("{\"pathMarks\": [[1]]}")]
