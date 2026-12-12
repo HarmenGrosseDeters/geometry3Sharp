@@ -159,10 +159,57 @@ Rule: in-flight first, then triage (cheap, high information), then re-measuremen
 
 ## 11. Owner decisions waiting (all owner-only)
 
-1. MESH_OFFSET_NARROW_BAND section 7, five choices (recommendations given in section 3).
+1. ~~MESH_OFFSET_NARROW_BAND section 7, five choices~~ decided by Harmen 2026-12-12 17:53: all five as recommended (see section 12).
 2. #2409/#2525 in-process A/B workflow; whether a gate for the 20 s rule on the fans is needed after the post-lever-4 measurement.
 3. #2226 size exception vs adaptive window (after one run).
 4. Defaults for RetryFinerScales and RetryAdaptedEdge (quad), and whether to build a second route.
 5. Boolean strategy: speed redesign vs robustness as the product (audit rank 3).
 6. Closing #1786, #1774, #929; Cao et al. patent check; CGAL PMP black-box run.
 7. When to start the showcases and tutorials (the ROADMAP condition: "once current feature work is done").
+
+## 12. Additions of 2026-12-12 evening (owner request: "write it on the plan, we do it tomorrow", for 2026-12-13)
+
+### 12.1 Decided: MESH_OFFSET_NARROW_BAND section 7
+
+Harmen approved all five choices as recommended (2026-12-12 17:53): (1) `MaxGridNodes` stays the limit on stored nodes; (2) statuses stay `GridTooLarge` (size) and `NotResolved` (undecidable); (3) `AllowCoarserCell` is a public field, default false, retry at d / 2; (4) the dense path is retired later, after the Thingi10K re-run; (5) a phase above 20 s becomes a defect issue once the sparse path exists (measure first). The sparse grid build (#2624) starts after the budget reset.
+
+### 12.2 New research track 3: robust medial axis and skeleton pruning on noisy meshes
+
+What: a literature thread (papers only, no code read) on how other disciplines prune the branches of a skeleton or medial axis under noise: persistent homology and the stability of the medial axis, neuron tracing (the TREES toolbox), vessel scale-space filters, Physarum and leaf venation flow models, river network pruning by drainage area, grassfire with curvature flow, Voronoi clearance in robotics.
+
+Why: the same question appears in three open problems (the MiteredOffset cliff and its membranes, quad wall thickness and the air-thickness diagnostic, lattice detection). A rule that decides spurious from real branches would replace several local thresholds.
+
+First hypothesis: judge a branch by the volume or flow it carries, not by its length (a long thin noise spike carries almost nothing; a short thick stub carries a lot). Method: write candidate rules down as predicates over local configurations, check them with Z3 on small cases, and turn each counterexample into a procedural fixture before any library code. Size: L (research), first step S (a survey note in `docs/research/`). Owner-only: no (a design decision when a rule goes into a library default). Dependency: none; feeds #2363, #2535 and the lattice work.
+
+### 12.3 Side idea: Z3 search for frame-dependent exact ties
+
+The #2628 case (a share of exactly 1/2 in exact arithmetic, decided by a float sum, so a rotated frame flips the result) is a class: a threshold compared with a quantity that can tie exactly on symmetric input. Idea: encode the thresholds of the repair and offset decisions (`share > 0.5`, vote fractions, `<=` against caps) and let Z3 look for small symmetric configurations where the compared quantity equals the threshold; each hit becomes a `Similarity.All()` fixture. Size: M. Owner-only: no. Prior art: the Z3 pilot of the project (`z3-pilot.yml`) for exact predicates; none known for decision thresholds.
+
+
+### 12.4 New research track 4: fast intersection-free deformation and remeshing
+
+What: a literature thread (papers only) on keeping a deforming or remeshed surface free of self-intersections without the cost of a global barrier solve. Baseline: incremental potential contact (IPC, Li et al. 2020), which is robust but slow. Cross-discipline ideas to read: cell vertex models with local contacts (tissue mechanics), molecular dynamics Verlet neighbour lists with a skin margin, conservative advancement from robotics, origami layer ordering, air meshes (Mueller et al. 2015), and crowd simulation with ORCA velocity obstacles.
+
+Why: the shared lesson is to check locally, reuse neighbour lists across steps, and run the expensive exact check only when a safety margin is used up. With exact predicates the guarantee stays exact, not approximate. It ties to the remesher self-intersection guard (#2664) and to ARAP (#2655).
+
+Method: survey note in `docs/research/`, then a spike on one case (a margin-based neighbour list in front of the exact intersection test) with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 17:57.
+
+### 12.5 New research track 5: robust cone placement and integer seams
+
+What: a literature thread (papers only) on placing cone singularities and choosing integer seams for seamless, bijective parameterization. Baseline and prior art: QuadCover, mixed-integer quadrangulation (MIQ, Bommes et al. 2009), integer-grid maps, and the robust rounding work of Campen and Bommes. Cross-discipline ideas to read: topological defects of crystals on curved surfaces (scars) as self-placing, repelling cones; defect relaxation in liquid crystals (frame fields are nematics); interrupted projections in cartography; darts in tailoring; kirigami cut patterns; gridshell form-finding.
+
+Why: it links the quad success target of 99 % (#2535) and the UV atlas overlaps (36 of 250 models). Both fail where cones sit badly or rounding breaks bijectivity.
+
+First hypothesis: place the cones by a physics-like relaxation in the curvature field first, and round to integers afterwards. Method: survey note in `docs/research/`, then a spike on the failing quad and UV cases with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 18:01.
+
+### 12.6 Idea (not scheduled): turn-based tactics game on exact booleans
+
+What: an original turn-based tactics game prototype on the library, where exact booleans change the level: cut, add and combine shapes, with elements such as freeze, flood and melt; exact volumes decide how much falls and how much water flows. Limits on freedom keep it a game: an action cost, destructible and indestructible materials, fixed verbs and shapes, and levels designed for several geometric solutions.
+
+First prototype: one arena, 3 materials, 4 verbs, a few elements. Prior art: Into the Breach, Red Faction, Teardown, Noita. Size: L. Owner-only: no. Starts when Harmen decides (he approved noting the idea on 2026-12-12 18:14).
+
+### 12.7 Cheaper remesher self-intersection guard (follow-up of #2664, for after the budget reset)
+
+What: about 80 % of the extra cost of the safe preset is exact pair tests. Measure three structural levers: (1) a per-vertex safety margin (skip the exact test when the move is smaller than the distance to the nearest foreign triangle), (2) neighbour lists reused across passes, (3) one test per pass with local repair of the hits. Estimate: 3.4x slower today, perhaps 1.5 to 2x with the levers; unmeasured, so measure first (upper-bound check before any design).
+
+Constraint: the output stays bit-identical to the current guard. Links to research track 4 (12.4). Size: M. Owner-only: no. Harmen approved adding it on 2026-12-12 18:16.
