@@ -411,7 +411,7 @@ namespace g3
         /// <summary>
         /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
         /// thicker than maxThickness and MaxLength (RemovedComponentInfo.MeasuredThickness: 2 |V| / A before the edits, positive area, and measured); volume: the summed |volume| of those (#2642,
-        /// ExactMeshBoolean.AcceptThinRemovedComponents)
+        /// ExactMeshBoolean.AcceptThinRemovedThickness)
         /// </summary>
         internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
         {

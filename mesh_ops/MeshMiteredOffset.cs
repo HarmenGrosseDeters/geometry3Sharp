@@ -344,12 +344,14 @@ namespace gs
             int attempts = 0;
             Func<bool> attempt = () => {
                 bool ok = compute_once();
-                if (ok && attempts++ < ForceRefusedRunsForTests) {
+                if (ok && attempts < ForceRefusedRunsForTests) {
                     Result = null;
-                    refusedForDegenerate = true;
+                    refusedForDegenerate = attempts < ForceNonRoundingRefusalFromRunForTests;
+                    attempts++;
                     Status = OffsetStatus.Failed;
                     return false;
                 }
+                attempts++;
                 return ok;
             };
             if (attempt())
@@ -368,7 +370,16 @@ namespace gs
             // (ExactMeshBoolean.AcceptThinRemovedThickness); every result of the runs before is unchanged
             acceptThinRun = true;
             AcceptThinRuns = 1;
-            return attempt();
+            string refusal = Error;
+            bool accepted = attempt();
+            if (accepted && Status == OffsetStatus.Empty) {
+                // an empty Inward result of this run may be a result that lost its solid to a removal: not verified, so the refusal stands
+                Result = null;
+                Status = OffsetStatus.Failed;
+                Error = refusal;
+                return false;
+            }
+            return accepted;
         }
 
         // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
@@ -379,6 +390,8 @@ namespace gs
         internal int AcceptThinRuns;
         /// <summary> (tests) the first this many successful runs of Compute count as refused for RoundingNotClean, so that the later runs are reached </summary>
         internal int ForceRefusedRunsForTests;
+        /// <summary> (tests) from this run on (0 = the first) the forced refusals are not RoundingNotClean ones, so that no further run follows </summary>
+        internal int ForceNonRoundingRefusalFromRunForTests = int.MaxValue;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
         double accept_thin_bound(double dWork)
@@ -1533,7 +1546,7 @@ namespace gs
             var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
-                        AcceptThinRemovedThickness = accept_thin_bound(dWork),
+                AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
                 RoundingMaxDisplacement = roundingMaxDisp,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,

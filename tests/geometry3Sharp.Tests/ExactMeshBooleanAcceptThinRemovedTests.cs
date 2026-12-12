@@ -9,7 +9,8 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2642: AcceptThinRemovedThickness (0 = off, the default) accepts a strict rounding whose only blemish is removed components that their coordinates
-    /// resolve and that are no thicker than it and than the bound of the rounding's drift (RemovedComponentInfo.Thickness &lt;= Rounding.MaxLength). The
+    /// resolve, were measured before the edits (positive area) and are no thicker than it and than the bound of the rounding's drift
+    /// (RemovedComponentInfo.MeasuredThickness &lt;= Rounding.MaxLength). The
     /// fixture is the audit's case of RoundingNotCleanMessageTests: a box [0,1024]^3 and a cube beside it that the repair removes as VolumeChanged.
     /// </summary>
     public class ExactMeshBooleanAcceptThinRemovedTests
@@ -39,7 +40,7 @@ namespace geometry3Sharp.Tests
         // the cube of edge 2^-10 has the thickness 3.3e-4; the bound of the rounding's drift is 1e-5 of the diagonal (0.0177) by default, so the
         // cube is thin by it, and with a bound of 1e-9 of the diagonal (1.8e-6) it is not
         static readonly double Thin = Math.Pow(2, -10);
-        // (owner 2026-12-12: MeshMiteredOffset accepts 1e-6 of its distance; here the thickness 3.3e-4 is accepted by 1e-3 and refused by 1e-4)
+        // (owner 2026-12-12: MeshMiteredOffset accepts 1e-5 of its distance in its last run; here the thickness 3.3e-4 is accepted by 1e-3 and refused by 1e-4)
         const double OkBound = 1e-3, TightBound = 1e-4;
 
         [Fact]
@@ -75,6 +76,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
             var info = op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable);
             Assert.True(info.Thickness > TightBound && info.Thickness <= op.Rounding.MaxLength);   // (refused by the given bound, not by MaxLength)
+            Assert.False(op.RoundingClean);
+        }
+
+        [Fact]
+        public void ACancelledRunOfAReusedInstance_LeavesNothingAccepted()
+        {
+            var op = new ExactMeshBoolean(Big(), Cube(Thin), Ops.Union) { StrictRounding = true, AcceptThinRemovedThickness = OkBound };
+            Assert.True(op.Compute());
+            Assert.True(op.AcceptedRemovedVolume > 0 && op.RoundingClean);
+            var cts = new System.Threading.CancellationTokenSource();
+            cts.Cancel();
+            op.Cancellation = cts.Token;
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, op.Status);
+            Assert.Equal(0, op.AcceptedRemovedVolume);
             Assert.False(op.RoundingClean);
         }
 

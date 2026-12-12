@@ -17,6 +17,16 @@ namespace geometry3Sharp.Tests
     {
         static DMesh3 Box() => new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.5, 0.25)) }.Generate().MakeDMesh();
 
+        // a non-convex solid (two boxes united): the convex fast path of the offset does not run, every mode goes through its booleans
+        static DMesh3 LShape()
+        {
+            DMesh3 a = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1, 0.5, 0.25)) }.Generate().MakeDMesh();
+            DMesh3 b = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.75, 0.75, 0), new Vector3d(0.25, 0.5, 0.25)) }.Generate().MakeDMesh();
+            var u = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            return u.Result;
+        }
+
         static MeshMiteredOffset Op(DMesh3 mesh, double d, int forced, Similarity sim = null)
         {
             DMesh3 m = sim == null ? mesh : Invariance.Transformed(mesh, sim);
@@ -50,6 +60,8 @@ namespace geometry3Sharp.Tests
             Assert.True(seen.Length >= 2);
             int zeros = seen.Count(b => b == 0);
             Assert.True(zeros > 0 && zeros < seen.Length);
+            Assert.All(seen.Take(zeros), b => Assert.Equal(0.0, b));       // (the order: the runs before get none, the last run gets the bound)
+            Assert.All(seen.Skip(zeros), b => Assert.True(b > 0));
             // the zeros are those of the first run, then the same count of bounds for the last run, each 1e-5 of the offset in the work frame (below 1e-4 d)
             Assert.Equal(seen.Length, 2 * zeros);      // (every boolean of the last run is given the bound, as every boolean of the first run is given none)
             double bound = seen.Last();
@@ -63,6 +75,48 @@ namespace geometry3Sharp.Tests
             MeshMiteredOffset plain = Op(Box(), 0.05, 0);
             Assert.True(plain.Compute());
             Assert.Equal("", Invariance.Difference(plain.Result, op.Result));
+        }
+
+        [Theory]
+        [InlineData(MeshMiteredOffset.OffsetModes.Outward)]
+        [InlineData(MeshMiteredOffset.OffsetModes.Inward)]
+        [InlineData(MeshMiteredOffset.OffsetModes.DoubleSided)]
+        public void EveryMode_EveryBooleanOfTheLastRun_GetsTheBound(MeshMiteredOffset.OffsetModes mode)
+        {
+            MeshMiteredOffset op = Op(LShape(), 0.02, 1);
+            op.Mode = mode;
+            Assert.True(op.Compute(), op.Error);
+            int zeros = op.AcceptThinSeenForTests.Count(b => b == 0);
+            Assert.True(zeros > 0);
+            Assert.Equal(op.AcceptThinSeenForTests.Count, 2 * zeros);
+            Assert.All(op.AcceptThinSeenForTests.Skip(zeros), b => Assert.True(b > 0));
+        }
+
+        [Fact]
+        public void ARefusalThatIsNotRoundingNotClean_EndsTheRuns()
+        {
+            // d = 5e-5: the first run is forced to refuse as RoundingNotClean (the small-offset run follows), the second as something else: no last run
+            MeshMiteredOffset op = Op(Box(), 5e-5, 2);
+            op.ForceNonRoundingRefusalFromRunForTests = 1;
+            Assert.False(op.Compute());
+            Assert.Equal(1, op.SmallOffsetFallbackRuns);
+            Assert.Equal(0, op.AcceptThinRuns);
+        }
+
+        [Fact]
+        public void AnEmptyInwardResultOfTheLastRun_IsNotAccepted()
+        {
+            // the inset of 0.3 consumes the box (half height 0.125): the plain run says Empty; as the last run (after a forced refusal) the empty result is unverified
+            MeshMiteredOffset plain = Op(Box(), 0.3, 0);
+            plain.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            Assert.True(plain.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Empty, plain.Status);
+            MeshMiteredOffset op = Op(Box(), 0.3, 1);
+            op.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            Assert.False(op.Compute());
+            Assert.Equal(1, op.AcceptThinRuns);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+            Assert.Null(op.Result);
         }
 
         [Fact]

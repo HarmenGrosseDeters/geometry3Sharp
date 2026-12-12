@@ -912,6 +912,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(info.Thickness, 1.99e-5, 2.01e-5);
             Assert.Equal(1, r.RemovedResolvable);
             Assert.False(r.IsClean);
+            // (nothing is known of how thick it was before the edits: never accepted as thin, #2642)
+            Assert.False(info.MeasuredBefore);
+            Assert.False(r.OnlyThinRemovedBlocks(1.0, out _));
             Assert.Equal(300, m2.TriangleCount);
             AssertSolid(m2);
         }
