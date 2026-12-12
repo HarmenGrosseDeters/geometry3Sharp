@@ -160,7 +160,7 @@ namespace geometry3Sharp.Tests
             Assert.False(SelfJoinPatches.segments_meet(a, b, P(5, 0), P(9, 0)));
             Assert.False(SelfJoinPatches.segments_meet(a, b, P(0, 1), P(4, 1)));
             Assert.False(SelfJoinPatches.segments_meet(a, b, P(2, 1), P(2, 3)));
-            Assert.False(SelfJoinPatches.segments_meet(a, b, P(2, Math.BitIncrement(0.0)), P(2, 3)));
+            Assert.False(SelfJoinPatches.segments_meet(a, b, P(2, double.Epsilon), P(2, 3)));
             Assert.False(SelfJoinPatches.segments_meet(P(0, 0), P(1e16, 1e16 + 2), P(1e8, 1e8 + 1), P(2e8, 2e8 + 1)));   // a filter-defeating near-collinear pair
         }
 
@@ -296,24 +296,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, tris);      // opposite projected orientation: neither joins the other
         }
 
+        static ExactMeshArrangement Arr(DMesh3 m, bool patches)
+        {
+            return new ExactMeshArrangement(new List<DMesh3> { new DMesh3(m) }) { SelfIntersections = true, SelfJoin = true, KeepCandidatePairs = true,
+                SelfJoinPatchesEnabled = patches, SelfJoinPatchMinTriangles = 1 };
+        }
+
         static List<long> Pairs(DMesh3 m, bool patches, out int patchTriangles, bool serial = false)
         {
-            int min = SelfJoinPatches_MinOld();
-            bool on = ExactMeshArrangement.SelfJoinPatchesEnabled;
-            ExactMeshArrangement.SelfJoinPatchMinTriangles = 1;
-            ExactMeshArrangement.SelfJoinPatchesEnabled = patches;
-            try {
-                var arr = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(m) }) { SelfIntersections = true, SelfJoin = true, KeepCandidatePairs = true };
-                if (serial) gParallel.SerialOnThisThread = true;
-                try { arr.Compute(); } finally { gParallel.SerialOnThisThread = false; }
-                patchTriangles = arr.SelfJoinPatchTriangles;
-                return new List<long>(arr.CandidatePairList);
-            } finally {
-                ExactMeshArrangement.SelfJoinPatchMinTriangles = min;
-                ExactMeshArrangement.SelfJoinPatchesEnabled = on;
-            }
+            var arr = Arr(m, patches);
+            if (serial) gParallel.SerialOnThisThread = true;
+            try { arr.Compute(); } finally { gParallel.SerialOnThisThread = false; }
+            patchTriangles = arr.SelfJoinPatchTriangles;
+            return new List<long>(arr.CandidatePairList);
         }
-        static int SelfJoinPatches_MinOld() { return ExactMeshArrangement.SelfJoinPatchMinTriangles; }
 
         [Theory]
         [InlineData(0.0)]
@@ -339,19 +335,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a, b);
             Assert.Equal(t1, t2);
             // reuse: Compute twice on one instance
-            ExactMeshArrangement.SelfJoinPatchMinTriangles = 1;
-            try {
-                var arr = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(m) }) { SelfIntersections = true, SelfJoin = true, KeepCandidatePairs = true };
-                arr.Compute();
-                var first = new List<long>(arr.CandidatePairList);
-                int n1 = arr.SelfJoinPatchTriangles;
-                arr.Compute();
-                Assert.Equal(first, arr.CandidatePairList);
-                Assert.Equal(n1, arr.SelfJoinPatchTriangles);
-                Assert.Equal(a, first);
-            } finally {
-                ExactMeshArrangement.SelfJoinPatchMinTriangles = 4096;
-            }
+            var arr = Arr(m, true);
+            arr.Compute();
+            var first = new List<long>(arr.CandidatePairList);
+            int n1 = arr.SelfJoinPatchTriangles;
+            arr.Compute();
+            Assert.Equal(first, arr.CandidatePairList);
+            Assert.Equal(n1, arr.SelfJoinPatchTriangles);
+            Assert.Equal(a, first);
         }
 
         [Fact]
@@ -367,23 +358,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Boolean_Result_IsUnchangedByPatches()
+        public void Arrangement_Output_IsUnchangedByPatches()
         {
-            // two overlapping noisy spheres: the union through the whole pipeline, with and without patches
+            // two overlapping spheres (the union's arrangement), with and without patches: the same pieces, bit for bit
+            DMesh3 a = NoisySphere(30, 0.0, 1), b = NoisySphere(30, 0.0, 2);
+            MeshTransforms.Translate(b, new Vector3d(0.7, 0.2, 0.1));
+            string Run(bool patches, out int inPatches)
+            {
+                var arr = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(a), new DMesh3(b) }) { SelfIntersections = true, SelfJoin = true,
+                    SelfJoinPatchesEnabled = patches, SelfJoinPatchMinTriangles = 1 };
+                arr.Compute();
+                inPatches = arr.SelfJoinPatchTriangles;
+                return string.Join(";", arr.Output.Select(o => $"{o.Mesh},{o.Source}:" + string.Join(",",
+                    new[] { o.A, o.B, o.C }.Select(p => arr.Exact(p)).Select(p => $"{p.X}/{p.W},{p.Y}/{p.W},{p.Z}/{p.W}"))));
+            }
+            string off = Run(false, out int offTris), on = Run(true, out int onTris);
+            Assert.Equal(0, offTris);
+            Assert.True(onTris > 0);
+            Assert.Equal(off, on);
+        }
+
+        [Fact]
+        public void Boolean_Union_IsCleanWithPatches()
+        {
             DMesh3 a = NoisySphere(40, 0.0, 1), b = NoisySphere(40, 0.0, 2);
             MeshTransforms.Translate(b, new Vector3d(0.7, 0.2, 0.1));
-            string Run(bool patches)
-            {
-                bool on = ExactMeshArrangement.SelfJoinPatchesEnabled;
-                ExactMeshArrangement.SelfJoinPatchesEnabled = patches;
-                try {
-                    var op = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), ExactMeshBoolean.Operations.Union);
-                    Assert.True(op.Compute(), op.Error);
-                    Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
-                    return op.Result.TriangleCount + ":" + MeshHash(op.Result);
-                } finally { ExactMeshArrangement.SelfJoinPatchesEnabled = on; }
-            }
-            Assert.Equal(Run(false), Run(true));
+            var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
         }
 
         static string MeshHash(DMesh3 m)

@@ -2992,9 +2992,9 @@ namespace g3
         }
 
         /// <summary> (#2311) certified patches for the self-join: off switch (A/B runs and tests) </summary>
-        internal static bool SelfJoinPatchesEnabled = true;
+        internal bool SelfJoinPatchesEnabled = true;
         /// <summary> (#2311) a mesh gets patches from this many kept triangles on </summary>
-        internal static int SelfJoinPatchMinTriangles = 4096;
+        internal int SelfJoinPatchMinTriangles = 4096;
         /// <summary> (#2311) diagnostics of the last Compute: patches built, triangles in them, triangles of the meshes considered </summary>
         internal int SelfJoinPatchCount, SelfJoinPatchTriangles, SelfJoinPatchConsidered;
 
