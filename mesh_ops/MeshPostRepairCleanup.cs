@@ -697,7 +697,6 @@ namespace gs
                 // 0 and 1 by rounding, so the result would depend on the unit or the position of the mesh
                 List<Vector3d> samples = null;
                 List<int> nestedIn = null;
-                bool touchingFromInside = false;
                 // only a component whose box contains this one's can enclose it
                 foreach (int j in containers[i]) {
                     if (trees[j] == null) {
@@ -709,14 +708,13 @@ namespace gs
                             Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / volAreas[i].y));
                     // a few samples vote, so one sample near a thin feature or another component does not decide
                     int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
-                    if (votes == 0)
-                        continue;
-                    // (the nonzero rule: a container whose surface meets this component does not enclose it. One that holds at least three quarters of
-                    // the samples touches it from inside (a cavity whose surface touches or dents the wall): the orientation stays as given. One that
-                    // holds fewer is crossed: neither encloses the other, so the component stands alone)
-                    if (nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
-                        if (4 * votes >= 3 * samples.Count)
-                            touchingFromInside = true;
+                    // (the nonzero rule: a container whose surface meets this component, with some of its samples inside, is crossed or dented by it. One of
+                    // the same orientation: two overlapping parts, neither encloses the other, this one stands alone. One of the other orientation: a
+                    // cavity whose wall is dented through or touched if most of the component's surface lies inside it, else a part that crosses the wall.
+                    // The share is measured on many points (the nine samples are few and their choice depends on the frame, where the share is about half))
+                    if (votes > 0 && nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
+                        if (signs[j] != signs[i] && mostly_inside(mesh, closed[i], inverted[i], trees[j], votes, samples.Count))
+                            (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                         continue;
                     }
                     if (2 * votes > samples.Count)
@@ -729,11 +727,11 @@ namespace gs
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
-                    if (flag == false || touchingFromInside)
+                    if (flag == false)
                         continue;
                     // (a component that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
                     // test for every component whose box overlaps, so that the result does not depend on the frame; only for a component to be flagged)
-                    if (meets_from_inside(mesh, closed, boxes, containers[i], i, subs, trees, samples ?? interior_samples(mesh, closed[i], inverted[i],
+                    if (meets_from_inside(mesh, closed, inverted, signs, boxes, containers[i], i, subs, trees, samples ?? interior_samples(mesh, closed[i], inverted[i],
                             Math.Min(1e-4 * boxes[i].DiagonalLength, 0.25 * Math.Abs(vols[i]) / volAreas[i].y))))
                         continue;
                 } else {
@@ -1350,22 +1348,48 @@ namespace gs
         }
 
         // does component i meet a component j whose box overlaps its box without containing it (so that j is not among the enclosing candidates, which
-        // are found by the boxes and so by the frame) and holds at least three quarters of its samples: a part that pokes out of j through its wall
-        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, List<AxisAlignedBox3d> boxes, List<int> candidates, int i,
+        // are found by the boxes and so by the frame) and holds most of its surface: a cavity that pokes out of j through its wall
+        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, List<bool> inverted, List<int> signs, List<AxisAlignedBox3d> boxes, List<int> candidates, int i,
             DSubmesh3[] subs, DMeshAABBTree3[] trees, List<Vector3d> samples)
         {
             for (int j = 0; j < closed.Count; ++j) {
-                if (j == i || candidates.Contains(j) || boxes[j].Intersects(boxes[i]) == false)
+                if (j == i || candidates.Contains(j) || signs[j] == signs[i] || boxes[j].Intersects(boxes[i]) == false)
                     continue;
                 if (trees[j] == null) {
                     subs[j] = new DSubmesh3(mesh, closed[j]);
                     trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
                 }
                 int votes = samples.Count(p => Math.Abs(trees[j].FastWindingNumber(p)) > 0.5);
-                if (4 * votes >= 3 * samples.Count && surfaces_meet(mesh, closed[i], subs[j], trees[j]))
+                if (votes > 0 && surfaces_meet(mesh, closed[i], subs[j], trees[j]) && mostly_inside(mesh, closed[i], inverted[i], trees[j], votes, samples.Count))
                     return true;
             }
             return false;
+        }
+
+        // the share of the surface of the component tris (by area, on up to 256 triangles spread over it) that lies inside the closed component of tree: a point
+        // a hundredth of the triangle's size inside the component stands for each triangle
+        static double inside_share(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree)
+        {
+            int n = Math.Min(256, tris.Length);
+            double inside = 0, total = 0;
+            for (int k = 0; k < n; ++k) {
+                Vector3d nrm, c; double area;
+                mesh.GetTriInfo(tris[(int)((long)k * tris.Length / n)], out nrm, out area, out c);
+                if (!(area > 0) || nrm.IsNormalized == false)
+                    continue;
+                total += area;
+                Vector3d p = c + (inverted ? 1 : -1) * 0.01 * Math.Sqrt(area) * nrm;
+                if (Math.Abs(tree.FastWindingNumber(p)) > 0.5)
+                    inside += area;
+            }
+            return total > 0 ? inside / total : double.NaN;
+        }
+
+        // most of the surface of the component inside the closed component of tree (by area, or three quarters of the samples, which hold for a void whose triangles are too small to measure; where no triangle has an area to measure, by the vote of the samples)
+        static bool mostly_inside(DMesh3 mesh, int[] tris, bool inverted, DMeshAABBTree3 tree, int votes, int samples)
+        {
+            double share = inside_share(mesh, tris, inverted, tree);
+            return double.IsNaN(share) ? 2 * votes > samples : share > 0.5 || 4 * votes >= 3 * samples;
         }
 
         // do the triangles tris of mesh meet (exactly: intersect or touch, beyond the vertices they share) a triangle

@@ -289,11 +289,24 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> CrossingBarCases()
         {
-            // (the bar's centre: 5 puts half of it in the body, 4.1 puts 0.8 of it in, 3.8 puts 0.9 of it in: the share of the bar inside must not matter)
+            // (the bar's centre: 5.2 puts less than half of it in the body (5 puts samples on the wall plane, which rounding decides), 4.1 puts 0.8 of it in, 3.8 puts 0.9 of it in: the share of the bar inside must not matter)
             foreach (object[] nm in Similarity.Names())
                 foreach (var c in new[] { (false, true, false), (true, false, true), (true, true, true) })
-                    foreach (double x in new[] { 5.0, 4.1, 3.8 })
+                    foreach (double x in new[] { 5.2, 4.1, 3.8 })
                         yield return new object[] { nm[0], c.Item1, c.Item2, c.Item3, x };
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CavityDentedThroughTheWall_StaysACavity_InEveryFrame(string name)
+        {
+            // an inward box in an outward body, poking through the wall with 75 % of it inside (found by the corpus A/B on 42322): a cavity, not flipped. A same-orientation part would stand alone
+            DMesh3 m = Box(new Vector3d(0, 0, 0), 5.0);
+            DMesh3 v = Box(new Vector3d(4.5, 0, 0), 1.0);
+            v.ReverseOrientation(false);
+            MeshEditor.Append(m, v);
+            DMesh3 t = Invariance.Transformed(m, Similarity.ByName(name));
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(t, null));
         }
 
         [Theory]
