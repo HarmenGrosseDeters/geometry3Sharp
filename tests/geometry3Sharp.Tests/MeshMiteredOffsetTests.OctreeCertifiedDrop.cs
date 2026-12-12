@@ -8,12 +8,11 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Public-API regression, timeout-class, invariance (Similarity.All + 2^k bit-identity),
+    /// Public-API regression, invariance (Similarity.All + 2^k bit-identity),
     /// determinism (serial == parallel + repeated runs), reuse, and safety-guard tests for
     /// <see cref="MeshMiteredOffset"/> certified octree Inward empty proof and buried prism/wedge
-    /// drop with disjoint 3D cuboid fillers (#2363). Uses public APIs only so
-    /// tools/new_tests_on_base.py can compile and run this file directly against origin/master
-    /// and observe the three timeout-class piece-budget tests fail on master.
+    /// drop with disjoint 3D cuboid fillers (#2363). The Outward steps set the OutwardOctreeDrop opt-in, so this file needs the PR's library;
+    /// the timeout classes 1 and 2 are in MeshMiteredOffsetTests.OctreeCertifiedDropTimeoutClasses.cs, which compiles against the base library.
     /// </summary>
     public class MeshMiteredOffsetTests_OctreeCertifiedDrop
     {
@@ -80,49 +79,6 @@ namespace geometry3Sharp.Tests
             Assert.True(res.CheckValidity(false, FailMode.ReturnOnly), $"{label}: invalid topology");
             Assert.True(Invariance.AllFinite(res), $"{label}: non-finite vertices");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true));
-        }
-
-        // Timeout Class 1: fully-consumed non-convex Inward solid (ConvexInset does not apply).
-        // On origin/master, all 768 inward prisms + wedges mutually intersect across the tube core and
-        // exceed MaxPieces = 10_000 (BudgetExceeded). With OctreeCertifiedDrop, ProvedInwardEmpty proves
-        // Empty directly without entering the arrangement.
-        [Fact]
-        public void TimeoutClass1_InwardFullyConsumedNonConvexTorus_ProvedEmptyWithinPieceBudget()
-        {
-            DMesh3 torus = MakeThinTorus(majorSegs: 24, minorSegs: 16, majorR: 1.0, minorR: 0.08);
-            var op = new MeshMiteredOffset {
-                Mesh = torus,
-                Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = 0.12,
-                MiterLimit = 4.0,
-                MaxPieces = 10000
-            };
-            Assert.True(op.Compute(), op.Error);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Empty, op.Status);
-            Assert.True(op.Result == null || op.Result.TriangleCount == 0);
-        }
-
-        // Timeout Class 2: partially-collapsed non-convex Inward solid (thick block survives while a finely
-        // tessellated thin knob attached via a square neck collapses completely). On origin/master, the knob's
-        // inward prisms/wedges/corners explode to >4M pieces past MaxPieces = 20_000; certified drop + cuboid
-        // fillers collapse the buried knob down to ~6k pieces in < 1 s.
-        [Fact]
-        public void TimeoutClass2_InwardPartiallyCollapsedBlockWithThinKnob_SucceedsWithinPieceBudget()
-        {
-            DMesh3 input = MakeBlockWithThinKnob(edgeVertices: 4, knobRadius: 0.06);
-            const double d = 0.12;
-            var op = new MeshMiteredOffset {
-                Mesh = new DMesh3(input),
-                Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = d,
-                MiterLimit = 4.0,
-                MaxPieces = 20000
-            };
-            Assert.True(op.Compute(), op.Error);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            AssertCleanSolid(op.Result, "Class2 BlockWithThinKnob Inward");
-            var oracle = MiteredOffsetOracle.CheckSampledContainment(input, op.Result, MeshMiteredOffset.OffsetModes.Inward, d, 4.0);
-            Assert.True(oracle.Passed, oracle.FailureSummary);
         }
 
         [Fact]
