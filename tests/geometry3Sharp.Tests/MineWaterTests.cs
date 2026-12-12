@@ -39,7 +39,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5.0, 0.0011482956)]
         [InlineData(10.0, 4.1569689e-6)]
         public void WellFunction_MatchesTheExponentialIntegral(double u, double expected)
-            => Assert.Equal(expected, MineWater.WellFunction(u), 9 - (int)Math.Max(0, -Math.Log10(expected)) + 3 > 15 ? 9 : 8);
+            => Assert.Equal(expected, MineWater.WellFunction(u), 8);
 
         [Fact]
         public void WellFunction_IsMonotone_AndContinuousAtTheSwitch()
@@ -78,7 +78,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Evaluate_BalanceCloses_AndEnergyFollowsFromTheLift()
         {
-            var m = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0))).Water;
+            var wl = Water(0); wl.SumpLossM = 50.0;
+            var m = PlanEvaluator.Evaluate(PitTerrain(), Plan(wl)).Water;
             Assert.NotNull(m);
             Assert.True(m.PitFootprintM2 > 1e4 && m.PitVoidM3 > 1e5, m.Note);
             // rain + seepage = pumped + overflow + water left in the pit
@@ -88,7 +89,7 @@ namespace geometry3Sharp.Tests
             // energy bounds: the daily inflow stands only a few metres deep, so the lift is the pit depth plus the loss, less those metres
             double depth = m.RimZ - m.SumpFloorZ;
             double kwhPerM3 = m.SumpEnergyKWh / m.SumpPumpedM3;
-            double lo = 1000 * 9.81 * (depth - 10) / (0.65 * 3.6e6), hi = 1000 * 9.81 * (depth + 10) / (0.65 * 3.6e6);
+            double lo = 1000 * 9.81 * (depth + 50 - 10) / (0.65 * 3.6e6), hi = 1000 * 9.81 * (depth + 50) / (0.65 * 3.6e6);
             Assert.InRange(kwhPerM3, lo * 0.999, hi * 1.001);
             Assert.Equal(m.SumpEnergyKWh, m.TotalEnergyKWh, 9);
             Assert.Equal(0.0, m.WellPumpedM3);
@@ -103,6 +104,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(none.SeepageInM3, some.SeepageWithoutWellsM3, 6);
             Assert.True(some.DrawdownAtPitM > 1.0);
             Assert.True(some.WellPumpedM3 > 0 && some.WellEnergyKWh > 0);
+            double pumped = some.WellPumpedM3 + some.SumpPumpedM3;
+            Assert.Equal(0.18 * pumped, some.ToEcologicalInfiltrationM3, 6);
+            Assert.Equal(0.24 * pumped, some.ToProcessM3, 6);
+            Assert.Equal(0.58 * pumped, some.ToRiversM3, 6);
             Assert.Equal(some.WellPumpedM3 + some.SumpPumpedM3, some.ToRiversM3 + some.ToEcologicalInfiltrationM3 + some.ToProcessM3, 6);
             Assert.True(some.SlopeRiskIndex <= none.SlopeRiskIndex);
             Assert.InRange(some.SlopeRiskIndex, 0.0, 1.0);
@@ -210,12 +215,15 @@ namespace geometry3Sharp.Tests
         public void PlanJson_RejectsInvalidWater(string json) => Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson(json));
 
         [Fact]
-        public void Evaluate_WithoutAPit_IsEmptyButStillGivesTheCone()
+        public void Evaluate_WithoutAPit_HasNoBalanceButStillGivesTheWellsAndTheCone()
         {
             var flat = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            var w = Water(1);
-            var m = PlanEvaluator.EvaluateInPlace(flat, Plan(w));   // nothing may be mined on a flat field with this plan's zone-less defaults; the water section must still be safe
-            if (m.Water != null) Assert.True(m.Water.WellPumpedM3 > 0);
+            var m = MineWater.Evaluate(flat, flat.Clone(), Water(1), out var contour);
+            Assert.Equal(0.0, m.PitFootprintM2);
+            Assert.Contains("no pit", m.Note);
+            Assert.Equal(0.0, m.SumpPumpedM3);
+            Assert.Equal(0.0, m.SeepageInM3);
+            Assert.True(m.WellPumpedM3 > 0 && m.WellEnergyKWh > 0 && m.MaxDrawdownM > 0);
         }
     }
 }
