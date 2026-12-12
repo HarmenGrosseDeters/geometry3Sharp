@@ -357,6 +357,69 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AnInsideOutBody_WithItsCavityTouchingTheWall_KeepsTheCavity_LikeTheMirror(string name)
+        {
+            // the mirror of an outward body with an inward cavity that touches its wall (4.0) or dents it (4.6): both shells are reversed, the cavity stays
+            Similarity sim = Similarity.ByName(name);
+            foreach (double x in new[] { 4.0, 4.6 }) {
+                DMesh3 mirror = Box(Vector3d.Zero, 5.0);
+                DMesh3 inner = Box(new Vector3d(x, 0, 0), 1.0);
+                inner.ReverseOrientation(false);
+                MeshEditor.Append(mirror, inner);
+                DMesh3 m = new DMesh3(mirror);
+                m.ReverseOrientation(false);
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(mirror, sim), null));
+                Assert.Equal(2, MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, sim), null).Count);
+            }
+        }
+
+        [Theory]
+        [InlineData(4.0)]
+        [InlineData(4.6)]
+        public void AnInsideOutBody_WithItsCavityTouchingTheWall_RepairsToTheSameVolumeAsTheMirror(double x)
+        {
+            DMesh3 mirror = Box(Vector3d.Zero, 5.0);
+            DMesh3 inner = Box(new Vector3d(x, 0, 0), 1.0);
+            inner.ReverseOrientation(false);
+            MeshEditor.Append(mirror, inner);
+            DMesh3 m = new DMesh3(mirror);
+            m.ReverseOrientation(false);
+            var a = new MeshRobustRepair(new DMesh3(mirror)); Assert.True(a.Apply(), a.ResultReason);
+            var b = new MeshRobustRepair(m); Assert.True(b.Apply(), b.ResultReason);
+            double va = MeshMeasurements.VolumeArea(a.Mesh, a.Mesh.TriangleIndices(), a.Mesh.GetVertex).x, vb = MeshMeasurements.VolumeArea(b.Mesh, b.Mesh.TriangleIndices(), b.Mesh.GetVertex).x;
+            Assert.Equal(va, vb, 6);
+            Assert.True(va < 1000 - 4, $"the cavity is kept: volume {va}");
+        }
+
+        [Fact]
+        public void OverlappingBoxes_AreTheOnesThePairwiseTestFinds_ForEveryKeptPair()
+        {
+            // boxes that touch, have no extent, repeat or are NaN, against the pairwise Intersects; the kept pairs only (here: i + j odd, and all)
+            var rng = new Random(1234);
+            for (int round = 0; round < 40; ++round) {
+                int n = 2 + rng.Next(40);
+                var boxes = new List<AxisAlignedBox3d>();
+                for (int k = 0; k < n; ++k) {
+                    int kind = rng.Next(12);
+                    double x = rng.Next(0, 8), y = rng.Next(0, 8), z = rng.Next(0, 8);
+                    double wx = rng.Next(0, 3), wy = rng.Next(0, 3), wz = rng.Next(0, 3);
+                    var b = new AxisAlignedBox3d(new Vector3d(x, y, z), new Vector3d(x + wx, y + wy, z + wz));
+                    if (kind == 0 && boxes.Count > 0) b = boxes[rng.Next(boxes.Count)];
+                    if (kind == 1) b = new AxisAlignedBox3d(new Vector3d(double.NaN, y, z), new Vector3d(double.NaN, y + wy, z + wz));
+                    boxes.Add(b);
+                }
+                foreach (Func<int, int, bool> keep in new Func<int, int, bool>[] { (a, c) => true, (a, c) => (a + c) % 2 == 1 }) {
+                    var found = MeshPostRepairCleanup.overlapping_boxes(boxes, keep);
+                    for (int i = 0; i < n; ++i) {
+                        var expected = Enumerable.Range(0, n).Where(j => j != i && boxes[j].Intersects(boxes[i]) && keep(i, j)).ToList();
+                        Assert.Equal(expected, found[i].OrderBy(v => v).ToList());
+                    }
+                }
+            }
+        }
+
+        [Theory]
         [MemberData(nameof(CrossingBarCases))]
         public void CrossingBar_FlipsAndRepair_AreTheSameInEveryFrame(string name, bool bodyInward, bool voidInward, bool barInward, double barCenterX)
         {

@@ -633,10 +633,10 @@ namespace gs
         /// an inverted body). So an outward shell inside another is not a cavity (FindInvertedComponents, by parity, flags it: the inner shell of
         /// a part modelled twice, an insert in a housing), and an inward shell inside an inward one is merged, not read as a cavity. The same as
         /// FindInvertedComponents where no shell lies inside another, and for the usual cavities (inward inside outward). The open bodies and the
-        /// shells whose surfaces meet are handled differently: a shell of the same orientation that this one meets (or overlaps) does not enclose it (two
+        /// shells whose surfaces meet are handled differently: a shell of the same orientation that this one meets does not enclose it (two
         /// overlapping parts: this one stands alone), and a shell of the other orientation that it meets encloses it, a cavity whose wall is dented through
-        /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, the same in every
-        /// frame, whether or not the box of the shell contains the component's. With the per-Apply cache (it holds the result of this rule).
+        /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
+        /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar). With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
@@ -727,16 +727,16 @@ namespace gs
                 }
                 if (nonzero) {
                     // (the sum of the signs of the enclosing shells: the winding number around the component as given; a component of volume 0 has no inside)
+                    // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
+                    // test for every component whose box overlaps and whose orientation differs, so that the result does not depend on the frame)
+                    foreach (int j in meeting_containers(mesh, closed, inverted[i], signs, (overlaps ?? (overlaps = overlapping_boxes(boxes, (a, b) => signs[a] != signs[b])))[i], containers[i], i, subs, trees, depth_i))
+                        (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                     int around = 0;
                     if (nestedIn != null)
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     if (flag == false)
-                        continue;
-                    // (a component that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
-                    // test for every component whose box overlaps, so that the result does not depend on the frame; only for a component to be flagged)
-                    if (meets_from_inside(mesh, closed, inverted[i], signs, (overlaps ?? (overlaps = overlapping_boxes(boxes)))[i], containers[i], i, subs, trees, depth_i))
                         continue;
                 } else {
                     bool cavity = nestedIn != null && (nestedIn.Count % 2) == 1;
@@ -749,9 +749,10 @@ namespace gs
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
-                // would be flagged, so a correctly oriented mesh pays nothing for it. Under the nonzero rule the meeting
-                // containers that are left in nestedIn are the cavities of the other orientation above.)
-                if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
+                // would be flagged, so a correctly oriented mesh pays nothing for it. Not under the nonzero rule: it has
+                // decided the meeting containers above, and its orientation is the evidence, so a flagged component is
+                // reversed whatever it touches.)
+                if (nonzero == false && nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
                     continue;
                 result.Add(closed[i]);
             }
@@ -1352,26 +1353,29 @@ namespace gs
             return ExactPredicates.VolumeSign(xyz.ToArray(), corners);
         }
 
-        // does component i meet a component j of the other orientation whose box overlaps its box without containing it (so that j is not among the enclosing
-        // candidates, which are found by the boxes and so by the frame) and holds most of its surface: a cavity that pokes out of j through its wall
-        static bool meets_from_inside(DMesh3 mesh, List<int[]> closed, bool inverted, List<int> signs, List<int> near, List<int> candidates, int i,
+        // the components j of the other orientation whose box overlaps that of component i without containing it (so that j is not among the enclosing
+        // candidates, which are found by the boxes and so by the frame), whose surface meets i's and that hold most of i's surface: i is a cavity that
+        // pokes out of j through its wall
+        static List<int> meeting_containers(DMesh3 mesh, List<int[]> closed, bool inverted, List<int> signs, List<int> near, List<int> candidates, int i,
             DSubmesh3[] subs, DMeshAABBTree3[] trees, double depth)
         {
+            List<int> found = null;
             foreach (int j in near) {
-                if (signs[j] == signs[i] || candidates.BinarySearch(j) >= 0)       // (the candidates are sorted)
+                if (candidates.BinarySearch(j) >= 0)       // (the candidates are sorted)
                     continue;
                 if (trees[j] == null) {
                     subs[j] = new DSubmesh3(mesh, closed[j]);
                     trees[j] = new DMeshAABBTree3(subs[j].SubMesh, true);
                 }
                 if (surfaces_meet(mesh, closed[i], subs[j], trees[j]) && mostly_inside(mesh, closed[i], inverted, trees[j], depth))
-                    return true;
+                    (found ?? (found = new List<int>())).Add(j);
             }
-            return false;
+            return found ?? new List<int>();
         }
 
-        // for each box, the other boxes that overlap it: a sweep along x
-        static List<int>[] overlapping_boxes(List<AxisAlignedBox3d> boxes)
+        // for each box, the other boxes that overlap it and for which keep(i, j) holds: a sweep along x. (The pairs are recorded only if kept: for many
+        // overlapping shells of the same orientation, which are of no interest, they would be all pairs.)
+        internal static List<int>[] overlapping_boxes(List<AxisAlignedBox3d> boxes, Func<int, int, bool> keep)
         {
             int n = boxes.Count;
             var result = new List<int>[n];
@@ -1382,7 +1386,7 @@ namespace gs
             foreach (int i in order) {
                 active.RemoveAll(j => boxes[j].Max.x < boxes[i].Min.x);
                 foreach (int j in active)
-                    if (boxes[j].Intersects(boxes[i])) {
+                    if (boxes[j].Intersects(boxes[i]) && keep(i, j)) {
                         result[i].Add(j);
                         result[j].Add(i);
                     }
