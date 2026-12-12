@@ -512,6 +512,7 @@ namespace LigniteDesktop
         {
             if (_store == null) return;
             if (SubsurfaceCheck.IsChecked == true && !ReferenceEquals(_subsurfaceFor, _store)) Subsurface_Changed(null, null); // new terrain loaded while the x-ray view is on
+            if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
             if (_auto.IsActive) {
                 float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
                 _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles);
@@ -826,7 +827,10 @@ namespace LigniteDesktop
             Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
             Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
             Viewport.SetSection(GeologySurfaces.BuildSection(_store, a, b, Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+            _sectionFor = _store;
         }
+
+        DgmTileStore _sectionFor;
 
         DgmTileStore _subsurfaceFor;
 
