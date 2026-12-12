@@ -38,3 +38,7 @@ Exact arithmetic is about 10 % of the CPU samples, GC pauses 2-4 % of the time, 
 | Pair search without topological neighbours, patch certificate (P1, P1b, #2311) | open | measure-only probe waits for the owner's bound decision |
 | Assembly order sorts only split pieces | open | about -65 ms of 214 ms on large pairs |
 | Simplify per region (S2) | owner decision | changes the triangulation |
+
+## Parallel setup scans in the rounding (R3, #2632)
+
+The bounds of all triangles, the exact flags with the list of the non-exact triangles, and the volume sums run per block of 4096 triangle ids and join in block order, so each result is that of the serial scan, bit for bit (1120 runs identical to master in the exact review). Cross-reference A/B against master, 3 models, union and difference, 15 pairs each (run 48891813200): hashes equal 6/6, ratios 0.88 to 0.995. Small results gain nothing; the estimate on a 455k-triangle pair is about -75 ms of 462 ms rounding. Fusing the finite, range and anchor passes was dropped by its upper bound (about -20 ms, 1 % of the boolean).
