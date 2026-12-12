@@ -247,14 +247,14 @@ namespace geometry3Sharp.Tests
             Assert.True(op.SuggestedCellSize > 0);
         }
 
-        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize is not GridTooLarge (one node more or less decides)
+        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize fits the dense grid (one node more or less decides)
         [Fact]
         public void RetryAtSuggestedCell_RoomBoundary_IsTheNodeCountOfTheGrid()
         {
             double d = -0.245;
             var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(off.Compute());
-            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return o.ResultStatus != MeshOffset.Status.GridTooLarge; };
+            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return !o.UsedSparseGrid; };   // (a dense grid over the limit runs on the sparse grid now, MeshOffsetSparseTests)
             Func<long, bool> retries = n => { var o = new MeshOffset(Box(), d) { MaxCellRefinements = 0, MaxGridNodes = n }; o.Compute(); return o.RetriedAtSuggestedCell; };
             long lo = 1000, hi = 100000000;                                   // the smallest limit at which the grid at the suggested cell is allowed
             while (lo < hi) { long mid = (lo + hi) / 2; if (fitsByHand(mid)) hi = mid; else lo = mid + 1; }

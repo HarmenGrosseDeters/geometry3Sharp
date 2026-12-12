@@ -66,7 +66,7 @@ namespace gs
     /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
-    public class MeshOffset
+    public partial class MeshOffset
     {
         public enum Status
         {
@@ -111,7 +111,8 @@ namespace gs
         /// <summary> how often a result triangle is split (into 4) for the band certificate before its bound is taken as it is; negative is InvalidParameters </summary>
         public int MaxBandSplitDepth = 6;
         /// <summary>
-        /// refuse a grid with more nodes than this (GridTooLarge). About 17 bytes per node are alive together (distance, field,
+        /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs, and the limit counts the nodes it stores (#2624; GridTooLarge if the band
+        /// does not fit, or an axis has more than 2^21 cells). About 17 bytes per node are alive together (distance, field,
         /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. Grids above 2^28 nodes (2 GB of doubles, the
         /// array limit of net48 without gcAllowVeryLargeObjects) or above 2^31 nodes along an axis are always refused.
         /// </summary>
@@ -348,15 +349,30 @@ namespace gs
                 Vector3d origin = box.Min - margin * Vector3d.One - h * GridShifts[gridAttempt];
                 Vector3d far = box.Max + margin * Vector3d.One;
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1, nyd = Math.Ceiling((far.y - origin.y) / h) + 1, nzd = Math.Ceiling((far.z - origin.z) / h) + 1;
-                if (!(nxd * nyd * nzd <= MaxGridNodes) || !(nxd * nyd * nzd <= (1 << 28)) || !(Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue))
+                // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
+                bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
+                bool useSparse = !denseFits || ForceSparseForTests;
+                if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
                     return fail(Status.GridTooLarge);
                 int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
-                long nodeCount = (long)nx * ny * nz;
+                long nodeCount = useSparse ? 0 : (long)nx * ny * nz;
+                UsedSparseGrid = useSparse; SparseStoredNodes = 0;
                 Func<int, int, int, long> idx = (i, j, l) => i + (long)nx * (j + (long)ny * l);
                 Func<int, int, int, Vector3d> nodePos = (i, j, l) => new Vector3d(origin.x + h * i, origin.y + h * j, origin.z + h * l);
 
-                // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
                 double cap = ad + 2 * h;
+                double maxU = 0;
+                List<Vector3i> cells;
+                Func<Vector3i, double> nodeValue;
+                if (useSparse) {
+                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap);
+                    if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
+                    if (band.TooLarge) return fail(Status.GridTooLarge);
+                    SparseStoredNodes = band.Stored;
+                    cells = band.Cells; nodeValue = band.Value;
+                    phase("sparse");
+                } else {
+                // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
                 double[] u = new double[nodeCount];
                 Action<int> slice = (l) => {
                     for (int j = 0; j < ny; ++j)
@@ -402,7 +418,6 @@ namespace gs
                 // the largest distance from the input among the nodes that may be inside it (those not known to be outside): the part left by an
                 // inset exists only if some node is within sqrt(3) / 2 h of it (u is 1-Lipschitz, and the ball of radius |d| around a point of it is
                 // inside the input), so below ad - 0.8661 h nothing can be left between the nodes
-                double maxU = 0;
                 for (long n = 0; n < nodeCount; ++n)
                     if (side[n] <= 0 && u[n] > maxU) maxU = u[n];
                 u = null; side = null;
@@ -410,7 +425,7 @@ namespace gs
                 if (CancelF()) return fail(Status.Cancelled);
 
                 // candidate cells: a sign change among the corners
-                var cells = new List<Vector3i>();
+                cells = new List<Vector3i>();
                 for (int l = 0; l + 1 < nz; ++l)
                     for (int j = 0; j + 1 < ny; ++j)
                         for (int i = 0; i + 1 < nx; ++i) {
@@ -423,7 +438,11 @@ namespace gs
                         }
                 phase("cells");
 
+                nodeValue = (Vector3i n) => (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= nx || n.y >= ny || n.z >= nz) ? -cap : f[idx(n.x, n.y, n.z)];
+                }
+
                 DMesh3 resultOfRound = null;
+                if (KeepFieldForTests) { FieldCellsForTests = cells; FieldValueForTests = nodeValue; FieldDimsForTests = new Vector3i(nx, ny, nz); }
                 if (cells.Count > 0) {
                     // the side of the input along a sign-changing grid edge: every point of it is within h < |d| / 2 of a node whose
                     // field is beyond the offset, so the edge stays off the input: outside it for an offset, inside for an inset
@@ -440,7 +459,7 @@ namespace gs
                         AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(nx * h, 2) + Math.Pow(ny * h, 2) + Math.Pow(nz * h, 2)) : 0,
                         Bounds = new AxisAlignedBox3d(origin, origin + new Vector3d((nx - 1) * h, (ny - 1) * h, (nz - 1) * h)),
                         CandidateCells = cells,
-                        NodeValueF = (Vector3i n) => (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= nx || n.y >= ny || n.z >= nz) ? -cap : f[idx(n.x, n.y, n.z)]
+                        NodeValueF = nodeValue
                     };
                     dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
@@ -454,6 +473,12 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
+                    if (useSparse) {
+                        // no maximum of u over all nodes here (and a kept cell without a sign change does not prove that nothing is left): never Empty for an inset
+                        if (!(d < 0)) return fail(Status.Empty);
+                        SuggestedCellSize = 0.25 * h * sInv;
+                        return fail(Status.NotResolved);
+                    }
                     if (!(d < 0 && maxU >= ad - 0.8661 * h))
                         return fail(Status.Empty);
                     bool withinLimits = nodeCount * 8 <= MaxGridNodes && nodeCount * 8 <= (1 << 28) && nodeCount * 8 <= MaxRefinementNodes;

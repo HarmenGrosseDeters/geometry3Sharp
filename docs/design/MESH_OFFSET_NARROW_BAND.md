@@ -1,7 +1,7 @@
 # MeshOffset on a sparse band: design note (2026-12-12)
 
 Status: **design. Decided by the owner 2026-12-12 (Harmen): build the sparse band as the real fix for #2624, and a coarser cell fallback only as an opt-in
-option, off by default. The five choices of section 7 were then approved as recommended (Harmen, 2026-12-12 17:53). Everything else here is proposed.** No code yet. Context: [MESH_OFFSET.md](MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
+option, off by default. The five choices of section 7 were then approved as recommended (Harmen, 2026-12-12 17:53). Everything else here is proposed.** Implemented in `mesh_ops/MeshOffsetSparse.cs` (plan step 2, #2624; see section 8 for what differs from the proposal). Context: [MESH_OFFSET.md](MESH_OFFSET.md) (section 10 describes stage A1); the Thingi10K run that motivates it is
 workflow `mesh-offset-thingi.yml` run 48844922126 (#2624).
 
 ## 1. Problem
@@ -99,3 +99,13 @@ evaluations, 9 s), see #2624.
 5. **Runtimes above 20 s.** At 0.5 % the slowest cases take 78 s (dense path) and the contour (16-24 s) and band certificate (22-31 s) phases stay long even with a
    sparse grid. (a) Treat each phase above 20 s as a defect issue after the sparse path exists (recommended: measure first); (b) set a per-operation time budget
    with a `NotResolved`-style status now. Prior art: this library's own pattern is a status instead of a partial result (`RefinementLimited`); no external prior art is cited here.
+
+## 8. As built (plan step 2)
+
+- **Stored nodes, not blocks.** The nodes at the corners of the kept finest cells sit in an open-addressing hash from the packed node key (21 bits per axis) to a slot; values in plain arrays by slot, about 25 bytes per stored node. No 8^3 blocks. `MaxGridNodes` (and 2^28) bound the stored nodes.
+- **Cap per level.** The finest level may keep `MaxGridNodes` cells (every kept cell has a corner of its own, so the stored nodes are at least the kept cells: an exact early refusal), a coarser level `MaxGridNodes / 2^k` (at least 4096). The proposed 4^k rule rejected a case that fits: a band is thicker than the sheet at the coarse levels (measured on the unit box at 4 % offset, level 2 kept 20301 cells against 16447 allowed by 4^k).
+- **Pruning test.** `|u(c) - |d|| <= R` with R the half-diagonal of the cube plus an absolute slack of 1e-11 (1 + grid diagonal) in the scaled frame (the error of one distance is about 1e-15 there).
+- **Sides.** Far nodes (u above 1.5 h): one exact inside test per connected set of stored far nodes, neighbours by hash. A near node takes the side of a far 6-neighbour (the dense path's flood does the same; its side is the true one, the edge to a far node stays off the input), looked up outside the stored set if needed, else 0 as in the dense path. A node asked for by the contouring that is not stored is computed on demand by the same formula.
+- **Same result.** The candidate cells (sorted by z, y, x as the dense list) and the node values are those of the dense path; tests force the sparse grid where the dense one fits (`MeshOffset.ForceSparseForTests`) and compare the meshes bit for bit over shapes, signs and cells, `Similarity.All()`, 2^k scales and serial = parallel.
+- **Empty.** No sparse proof yet: an inset with no sign-changing cell is `NotResolved` (suggested cell a quarter of h), an outward offset `Empty` as before; the halvings and the retry at the suggested cell stay dense only.
+- **Not in this step:** `AllowCoarserCell` (plan step 3), retiring the dense path (7.4, after the Thingi10K re-run), the 20 s cases (7.5).
