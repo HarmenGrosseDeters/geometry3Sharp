@@ -493,7 +493,51 @@ namespace geometry3Sharp.Tests
             }
             MeshPostRepairCleanup.ContainerTreesBuilt = 0;
             Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+            Assert.InRange(MeshPostRepairCleanup.ContainerTreesBuilt, 1, 2);
             Assert.True(MeshPostRepairCleanup.ContainerTreesBuilt <= 2, $"{MeshPostRepairCleanup.ContainerTreesBuilt} trees for {n} cavities");
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AThinWalledHollowBody_KeepsItsCavity_InEveryFrame(string name)
+        {
+            // the wall (1e-5) is below the depth of the samples (1e-4 of the diagonal): the points of the body's surface lie inside the cavity as well, but the cavity is in
+            // the box of the body, so it is a cavity, not a crossing part (found on corpus model 42322)
+            DMesh3 m = Box(Vector3d.Zero, 5.0);
+            DMesh3 c = Box(Vector3d.Zero, 5.0 - 1e-5);
+            c.ReverseOrientation(false);
+            MeshEditor.Append(m, c);
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
+        }
+
+        [Fact]
+        public void TouchingCavities_BuildNoTreePerCavity()
+        {
+            // cavities that touch the body's wall from inside: the mutual test is made on boxes first, so no tree is built for them either (and at least the body's is built)
+            foreach (int n in new[] { 30, 120 }) {
+                DMesh3 m = Box(Vector3d.Zero, 50.0);
+                for (int k = 0; k < n; ++k) {
+                    DMesh3 c = Box(new Vector3d(49.5, -45 + 90.0 * (k % 20) / 20, -45 + 90.0 * (k / 20) / 20), 0.5);
+                    c.ReverseOrientation(false);
+                    MeshEditor.Append(m, c);
+                }
+                MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+                Assert.InRange(MeshPostRepairCleanup.ContainerTreesBuilt, 1, 2);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ACubeMostlyInTheBoxOfASphere_ButMostlyOutsideIt_StandsAlone_InEveryFrame(string name)
+        {
+            // the cube pokes out of the box of the sphere (so it is no candidate), most of its surface lies inside that box (the box test passes) but most of it
+            // outside the sphere itself, in the corner of the box: it is no cavity of the sphere, it stands alone and is reversed
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 5, EdgeVertices = 16 }.Generate().MakeDMesh();
+            DMesh3 c = Box(new Vector3d(3.4, 3.4, 4.4), 1.0);
+            c.ReverseOrientation(false);
+            MeshEditor.Append(m, c);
+            Assert.Single(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
         }
 
         [Theory]

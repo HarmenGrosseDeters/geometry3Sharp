@@ -638,7 +638,8 @@ namespace gs
         /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
         /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar), unless
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
-        /// an inside-out body). With the per-Apply cache (it holds the result of this rule).
+        /// an inside-out body). Limits: a flagged inside-out shell that meets a container keeps its orientation, which the mirror (an outward shell) does not,
+        /// so some scenes differ from their mirror; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
@@ -705,8 +706,17 @@ namespace gs
                 }
                 return trees[k];
             };
-            // (mutual(a, b): the surface of b lies mostly inside a. Where that holds both ways, neither encloses the other, as for a crossing part)
-            Func<int, int, bool> mutual = (a, b) => mostly_inside(share_points(mesh, closed[b], inverted[b], depthOf(b)), treeOf(a));
+            // (mutual(a, b): the surface of b lies mostly inside a. Where that holds both ways for shells whose boxes do not contain each other, neither encloses the
+            // other, as for a crossing part; where the box of one holds the other, as for a thin-walled hollow body whose wall is below the depth of the samples, the inner one is a cavity)
+            var shellPoints = new Dictionary<int, List<(double area, Vector3d p)>>();
+            Func<int, List<(double area, Vector3d p)>> pointsOf = k => {
+                List<(double area, Vector3d p)> pk;
+                if (shellPoints.TryGetValue(k, out pk) == false)
+                    shellPoints[k] = pk = share_points(mesh, closed[k], inverted[k], depthOf(k));
+                return pk;
+            };
+            // (the box of a first: no tree is built for a shell that cannot hold half of b's surface)
+            Func<int, int, bool> mutual = (a, b) => box_share(pointsOf(b), boxes[a]) > 0.5 + 1e-6 && mostly_inside(pointsOf(b), treeOf(a));
             for (int i = 0; i < closed.Count; ++i) {
                 // count enclosing components (|winding number| > 0.5, whatever their orientation). Sample
                 // points lie slightly inside component i (the interiors of two components are disjoint or
@@ -729,7 +739,7 @@ namespace gs
                     // cavity whose wall is dented through or touched if most of the component's surface lies inside it, else a part that crosses the wall.
                     // The share is measured on many points (the nine samples are few and their choice depends on the frame, where the share is about half))
                     if (votes > 0 && nonzero && surfaces_meet(mesh, closed[i], subs[j], trees[j])) {
-                        if (signs[j] != signs[i] && mostly_inside(pts_i ?? (pts_i = share_points(mesh, closed[i], inverted[i], depth_i)), trees[j]) && mutual(i, j) == false)
+                        if (signs[j] != signs[i] && mostly_inside(pts_i ?? (pts_i = pointsOf(i)), trees[j]))
                             (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                         continue;
                     }
@@ -741,7 +751,7 @@ namespace gs
                     // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
                     // test for every component whose box overlaps and whose orientation differs, so that the result does not depend on the frame)
                     foreach (int j in meeting_containers(mesh, closed, boxes, signs, (overlaps ?? (overlaps = overlapping_boxes(boxes, (a, b) => signs[a] != signs[b])))[i], containers[i], i,
-                            pts_i ?? (pts_i = share_points(mesh, closed[i], inverted[i], depth_i)), subs, treeOf, mutual))
+                            pts_i ?? (pts_i = pointsOf(i)), subs, treeOf, mutual))
                         (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                     int around = 0;
                     if (nestedIn != null)
