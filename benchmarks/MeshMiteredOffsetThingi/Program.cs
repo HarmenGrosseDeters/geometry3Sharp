@@ -12,7 +12,9 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
+using System.Threading;
 using g3;
 using gs;
 using geometry3Sharp.Tests;
@@ -20,6 +22,8 @@ using geometry3Sharp.Tests;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    static object _lastSnap;
+    static void OnSnap(object snap) => _lastSnap = snap;
 
     static int Main(string[] args)
     {
@@ -45,19 +49,88 @@ static class Program
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
         try {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(600));
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
-                SafeRounding = true, SimplifyFlatRegions = true
+                SafeRounding = true, SimplifyFlatRegions = true, Cancellation = cts.Token
             };
+            var provField = typeof(MeshMiteredOffset).GetField("ArrangementProvenanceHook", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (provField != null) {
+                var handlerMethod = typeof(Program).GetMethod(nameof(OnSnap), BindingFlags.Static | BindingFlags.NonPublic);
+                _lastSnap = null;
+                provField.SetValue(op, Delegate.CreateDelegate(provField.FieldType, handlerMethod));
+            }
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             bool ok = op.Compute();
-            row["ms"] = sw.ElapsedMilliseconds;
+            long totalMs = sw.ElapsedMilliseconds;
+            row["ms"] = totalMs;
             row["status"] = op.Status.ToString();
+
+            ExactMeshBoolean boolOp = null;
+            if (_lastSnap != null) {
+                var boolField = _lastSnap.GetType().GetField("Boolean", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (boolField != null) boolOp = boolField.GetValue(_lastSnap) as ExactMeshBoolean;
+            }
+            long candPairs = 0, interPairs = 0, arrOutTris = 0;
+            long arrMs = 0, classMs = 0, roundMs = 0, cleanMs = 0;
+            string domPhase = op.Status == MeshMiteredOffset.OffsetStatus.Empty ? "octree.empty" : "pre-boolean";
+            if (boolOp != null) {
+                var phases = boolOp.PhaseMilliseconds;
+                if (boolOp.Counts.TryGetValue("candidate_pairs", out long cp)) candPairs = cp;
+                if (boolOp.Counts.TryGetValue("intersecting_pairs", out long ip)) interPairs = ip;
+                if (boolOp.Counts.TryGetValue("pieces", out long pcs)) arrOutTris = pcs;
+                if (candPairs == 0) {
+                    var arr = typeof(ExactMeshBoolean).GetProperty("Arrangement", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(boolOp);
+                    var cpField = arr?.GetType().GetField("CandidatePairs", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (cpField != null) candPairs = Convert.ToInt64(cpField.GetValue(arr));
+                }
+                long GetP(string k) => phases != null && phases.TryGetValue(k, out long v) ? v : 0;
+                long setupPts = GetP("setup.points") + GetP("setup.triangles");
+                long interMs = GetP("intersections.trees") + GetP("intersections.cull") + GetP("intersections.pairs")
+                             + GetP("intersections.planes") + GetP("intersections.intersect");
+                long mergeMs = GetP("merge.points") + GetP("merge.cull_open") + GetP("merge.endpoint_budget")
+                             + GetP("merge.crossings") + GetP("merge.points2") + GetP("merge.predict");
+                long arrTotal = GetP("total");
+                long triMs = arrTotal > 0 ? Math.Max(0, arrTotal - setupPts - interMs - mergeMs) : 0;
+                arrMs = setupPts + interMs + mergeMs + triMs;
+                classMs = GetP("classification") + GetP("assembly");
+                roundMs = GetP("rounding");
+                cleanMs = GetP("simplify");
+                long accounted = arrMs + classMs + roundMs + cleanMs;
+                long rem = Math.Max(0, totalMs - accounted);
+                if (op.Status == MeshMiteredOffset.OffsetStatus.Cancelled) {
+                    if (phases == null || !phases.ContainsKey("intersections.intersect") || !phases.ContainsKey("merge.predict") || !phases.ContainsKey("total"))
+                        arrMs += rem;
+                    else if (!phases.ContainsKey("classification") || !phases.ContainsKey("assembly"))
+                        classMs += rem;
+                    else if (!phases.ContainsKey("rounding"))
+                        roundMs += rem;
+                    else
+                        cleanMs += rem;
+                } else if (rem > 0) {
+                    cleanMs += rem;
+                }
+                var buckets = new (string name, long ms)[] {
+                    ("arrangement pairs", arrMs), ("classification", classMs), ("rounding", roundMs), ("cleanup", cleanMs)
+                };
+                Array.Sort(buckets, (a, b) => b.ms.CompareTo(a.ms));
+                domPhase = buckets[0].name;
+            }
+            row["candidate_pairs"] = candPairs;
+            row["intersecting_pairs"] = interPairs;
+            row["pieces"] = arrOutTris;
+            row["dominant_phase"] = domPhase;
+            row["arr_ms"] = arrMs;
+            row["class_ms"] = classMs;
+            row["round_ms"] = roundMs;
+            row["clean_ms"] = cleanMs;
+
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
+            if (op.Status == MeshMiteredOffset.OffsetStatus.Cancelled) { Emit(row, "timeout"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
                 row["error"] = Head(op.Error ?? "", 600);
                 if (lastVerify != null && (op.Error ?? "").Contains("below offset distance bound")) {
