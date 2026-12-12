@@ -23,6 +23,7 @@ static partial class Program
         row["target_over_diag"] = target / diag;
         var topoIn = MeshTopologySummary.Compute(mesh);
         var sw = Stopwatch.StartNew();
+        RemeshDiag(mesh, diag, target);
         foreach (var (name, safe) in new[] { ("default", false), ("safe", true) }) {
             sw.Restart();
             DMesh3 res = RemeshOnce(mesh, target, safe, out bool timedOut);
