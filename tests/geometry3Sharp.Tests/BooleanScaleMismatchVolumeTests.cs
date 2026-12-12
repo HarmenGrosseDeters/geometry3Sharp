@@ -70,7 +70,7 @@ public class BooleanScaleMismatchVolumeTests
         // the cell area (ratio / 8)^2 = 1.5625e10 times the 0.75 protrusion: 1.17e10 observed
         Assert.InRange(exactChange, 1e10, 2e10);
         Assert.True(Math.Abs(on.Rounding.VolumeChange - exactChange) <= 1e-6 * Math.Abs(exactChange), $"reported {on.Rounding.VolumeChange}, exact {exactChange}");
-        Assert.True(double.IsFinite(on.Rounding.VolumeChange));
+        Assert.False(double.IsNaN(on.Rounding.VolumeChange) || double.IsInfinity(on.Rounding.VolumeChange));
         Assert.InRange(on.Rounding.MaxDrift, 0.5, 2.0);                                        // 1.25 observed; the bound of the repair is 1e-5 of the diagonal (17.3)
         Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, false));                   // the repaired result is clean (closed, manifold, no degenerate triangles)
         Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(off.Result, false));   // the exact result keeps the slivers the repair removes: the price of its volume change
