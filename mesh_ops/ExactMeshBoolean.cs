@@ -1479,6 +1479,8 @@ namespace g3
                     Error = string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "rounding not clean within the bound {0:G3}: {1}{2} intersecting pairs, {3} degenerate triangles, {4} contacts made by the rounding left{5}; the smallest edit rejected by the bound needed {6:G3}; {7} components kept that the bound took as thin (scale disparity); {8} components removed that their coordinates resolve (still defective, or changed by the repair){9}",
                         new object[] { Rounding.MaxLength, head, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, at, Rounding.SmallestRejectedDrift, Rounding.ScaleDisparity, Rounding.RemovedResolvable, (Rounding.ScaleNotFinite ? "; the scale is not finite (a diagonal overflows), every edit rejected" : "") + (Rounding.OutsideRange ? "; the coordinates are outside the supported range (2^-200 .. 2^200), the rounding did not run" : "") + (Rounding.EvaluationLimitReached ? "; the repair stopped at its effort limit: the smallest rejected edit is the smallest of those proposed before it" : "") });
+                    if (AcceptThinRemovedThickness > 0 && Rounding.RemovedResolvable > 0)
+                        Error = Rounding.WithRemovedResolvable(Error);
                     Result = null;
                     ResultProvenance = null;
                     Status = BooleanStatus.RoundingNotClean;

@@ -429,6 +429,24 @@ namespace g3
             }
             return true;
         }
+        /// <summary>
+        /// (diagnostics, #2642) the text with every removed component that counts in RemovedResolvable, one entry each (at most 8): reason, whether it was measured before
+        /// the edits, its thickness then, and its triangles; for the text of a strict rounding that AcceptThinRemovedThickness did not accept
+        /// </summary>
+        internal string WithRemovedResolvable(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(text).Append("; removed solids that count: ");
+            int n = 0;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                if (n++ == 8)
+                    break;
+                sb.Append(n == 1 ? "" : ", ").Append(string.Format(inv, "({0}, {1}, {2} triangles, thickness {3:G3})", new object[] { info.Reason, info.MeasuredBefore ? "measured" : "not measured", info.Triangles, info.MeasuredThickness }));
+            }
+            return sb.ToString();
+        }
         // the centre of the box of the first component kept for ScaleDisparity in this Apply (#1805)
         bool scaleDisparityLocated;
         Vector3d scaleDisparityAt;

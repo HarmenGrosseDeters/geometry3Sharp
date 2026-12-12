@@ -77,6 +77,9 @@ namespace geometry3Sharp.Tests
             var info = op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable);
             Assert.True(info.Thickness > TightBound && info.Thickness <= op.Rounding.MaxLength);   // (refused by the given bound, not by MaxLength)
             Assert.False(op.RoundingClean);
+            // (the text lists the removed solids that count, for the diagnosis of a refusal; only where the acceptance is on)
+            Assert.Contains("; removed solids that count: (VolumeChanged, measured, ", op.Error);
+            Assert.DoesNotContain("removed solids that count", Run(Thin, 0).Error);
         }
 
         [Fact]
