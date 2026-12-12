@@ -128,6 +128,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, QuadRemesher.AdaptedEdgeCalls);
         }
 
+        // the acceptance check of the adapted run: a run that reports Success but covers a sliver of the input (a closed cube, of the right Euler characteristic) is
+        // refused, and nothing of the instance changes (the refusal of the default run stays)
+        [Fact]
+        public void AdaptedRun_ThatSucceedsButDoesNotCover_IsRefused()
+        {
+            DMesh3 m = Slab(2.0, 32);
+            double edge = 0.06 * m.GetBounds().DiagonalLength;
+            QuadRemesher off = Run(new DMesh3(m), edge, adapted: false);
+            Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
+            int probed = 0;
+            var q = new QuadRemesher(new DMesh3(m)) {
+                TargetEdgeLength = edge, RetryAdaptedEdge = true,
+                AdaptedRunProbe = second => {
+                    ++probed;
+                    Assert.Equal(QuadRemeshStatus.Success, second.Status);        // (the run itself closes: this is the case the check is for)
+                    var cube = new DPolyMesh();
+                    foreach (int i in Enumerable.Range(0, 8)) cube.AppendVertex(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+                    foreach (int[] f in new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } })
+                        cube.AppendFace(new List<int>(f), 0);
+                    second.Result = cube;
+                }
+            };
+            q.Compute();
+            Assert.Equal(1, probed);
+            Assert.Equal(QuadRemeshStatus.NoFaces, q.Status);
+            Assert.Equal(0.0, q.AdaptedEdgeLength);
+            Assert.Equal(edge, q.TargetEdgeLength);
+            Assert.Equal(HashOf(off), HashOf(q));
+        }
+
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
         [Theory, MemberData(nameof(Frames))]

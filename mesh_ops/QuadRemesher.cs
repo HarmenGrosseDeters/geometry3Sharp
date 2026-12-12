@@ -207,7 +207,7 @@ namespace gs
         /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryFinerScales = false;
-        /// <summary> of the last Compute(): the factor of TargetEdgeLength the result was made with (1: the target as asked; 0.85 or 0.7: a finer run of RetryFinerScales) </summary>
+        /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
         public double FinerScale { get; private set; } = 1;
 
         /// <summary>
@@ -311,6 +311,8 @@ namespace gs
         /// CAD tessellation or a decimated mesh, is the usual cause of the refusal): the run is used if it closes as polygons and as triangles, has
         /// the input's Euler characteristic and covers at least MinOpenCoverage of the input's area; otherwise nothing changes. A result that closed before is not
         /// touched, bit for bit. Positions and the pure-quad repair then refer to the remeshed copy.
+        /// With the opt-in RetryFinerScales and RetryAdaptedEdge the input is run again after that, at finer targets and at an edge adapted to its wall
+        /// thickness (see there); the last resort is the adapted edge.
         /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -735,11 +737,15 @@ namespace gs
             second.TargetEdgeLength = edge;
             second.RetryAdaptedEdge = false;     // (no further level)
             second.ComputeCore();
+            AdaptedRunProbe?.Invoke(second);
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
             Adopt(second, caller, 0);
             AdaptedEdgeLength = edge;
             return true;
         }
+
+        /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
+        internal Action<QuadRemesher> AdaptedRunProbe;
 
         /// <summary> (tests) how often AdaptedEdge ran on this thread: once per Compute() that reaches the last resort, never in the runs it makes itself </summary>
         [ThreadStatic] internal static int AdaptedEdgeCalls;
