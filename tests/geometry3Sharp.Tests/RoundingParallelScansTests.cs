@@ -211,6 +211,105 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hash[1], hash[0]);
         }
 
+        // vertices whose whole star lies in the triangle ids [lo, hi), in id order
+        static List<int> VerticesInIds(DMesh3 m, int lo, int hi)
+        {
+            var list = new List<int>();
+            foreach (int v in m.VertexIndices()) {
+                bool all = true;
+                foreach (int t in m.VtxTrianglesItr(v)) if (t < lo || t >= hi) { all = false; break; }
+                if (all) list.Add(v);
+            }
+            return list;
+        }
+
+        // Apply with the local first search (true) or the full one (false) on a copy: whether it ran local, and what it counted
+        static (bool local, int initial, int remaining) Apply(DMesh3 m, Func<int, bool> exactF, bool local)
+        {
+            var prev = MeshRoundingRepair.NoLocalFirstSearchOnThisThread;
+            MeshRoundingRepair.NoLocalFirstSearchOnThisThread = local == false;
+            try {
+                var r = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true, ExactVertexF = exactF };
+                r.Apply();
+                return (r.UsedLocalNonExactScan, r.InitialIntersections, r.RemainingIntersections);
+            } finally { MeshRoundingRepair.NoLocalFirstSearchOnThisThread = prev; }
+        }
+
+        [Fact]
+        public void TwoBlockMesh_ListOfNonExactTriangles_IsParallelAndLocalLikeTheFullSearch()
+        {
+            DMesh3 m = null;
+            for (int n = 20; n < 60 && m == null; ++n) {
+                DMesh3 c = CurvedSolids.Sphere(1.0, Vector3d.Zero, n);
+                if ((c.MaxTriangleID + 4095) / 4096 == 2) m = c;
+            }
+            Assert.NotNull(m);
+            int pick = VerticesInIds(m, 4096, m.MaxTriangleID)[0];
+            m.SetVertex(pick, m.GetVertex(pick) * -1.5);
+            var loc = Apply(m, v => v != pick, true);
+            var full = Apply(m, v => v != pick, false);
+            Assert.True(loc.local && !full.local);
+            Assert.True(full.initial > 0);
+            Assert.Equal(full.initial, loc.initial);
+        }
+
+        [Fact]
+        public void ManyBlockMesh_NonExactTrianglesInTheFirstAndTheLastBlock_AreBothInTheList()
+        {
+            DMesh3 m = CurvedSolids.Sphere(1.0, Vector3d.Zero, 40);
+            int lastStart = ((m.MaxTriangleID + 4095) / 4096 - 1) * 4096;
+            Assert.True(lastStart >= 2 * 4096, "at least three blocks");
+            int e = VerticesInIds(m, 0, 4096)[0];
+            int pick = VerticesInIds(m, lastStart, m.MaxTriangleID)[0];
+            m.SetVertex(pick, m.GetVertex(pick) * -1.5);
+            var loc = Apply(m, v => v != pick && v != e, true);
+            var full = Apply(m, v => v != pick && v != e, false);
+            Assert.True(loc.local && !full.local);
+            Assert.True(full.initial > 0);
+            Assert.Equal(full.initial, loc.initial);
+        }
+
+        [Fact]
+        public void ManyBlockMesh_CountsOfTheBlocksAreAdded_NotTheLastOneAlone()
+        {
+            // non-exact stars in the first and the last block, each below the cap and together above it: no local search
+            DMesh3 m = CurvedSolids.Sphere(1.0, Vector3d.Zero, 40);
+            int cap = (m.TriangleCount - 1) / 16;
+            int lastStart = ((m.MaxTriangleID + 4095) / 4096 - 1) * 4096;
+            Assert.True(lastStart >= 2 * 4096, "at least three blocks");
+            var nonExact = new HashSet<int>();
+            foreach (var (lo, hi) in new[] { (0, 4096), (lastStart, m.MaxTriangleID) }) {
+                var tris = new HashSet<int>();
+                var blocked = new HashSet<int>();
+                foreach (int v in VerticesInIds(m, lo, hi)) {
+                    if (tris.Count >= cap / 2 + 10) break;
+                    if (blocked.Contains(v)) continue;
+                    nonExact.Add(v);
+                    foreach (int t in m.VtxTrianglesItr(v)) tris.Add(t);
+                    blocked.Add(v);
+                    foreach (int u in m.VtxVerticesItr(v)) blocked.Add(u);
+                }
+                Assert.InRange(tris.Count, cap / 2 + 10, cap);
+            }
+            var r = Apply(m, v => nonExact.Contains(v) == false, true);
+            Assert.False(r.local, "more than a sixteenth of the triangles are non-exact: the full search");
+        }
+
+        [Fact]
+        public void TriangleBounds_SkipsRemovedIds()
+        {
+            DMesh3 m = CurvedSolids.Sphere(1.0, Vector3d.Zero, 48);
+            Assert.True(m.MaxTriangleID > 3 * 4096);
+            int a = m.AppendVertex(new Vector3d(70, 0, 0)), b = m.AppendVertex(new Vector3d(70, 1, 0)), c = m.AppendVertex(new Vector3d(70, 0, 1));
+            int t = m.AppendTriangle(a, b, c);
+            m.RemoveTriangle(t, false, false);
+            Assert.False(m.IsTriangle(t));
+            AxisAlignedBox3d serial = gs.MeshRepairMetrics.TriangleBounds(m), parallel = new MeshRoundingRepair(m).triangle_bounds();
+            Assert.True(serial.Max.x < 2);
+            Assert.Equal(serial.Min, parallel.Min);
+            Assert.Equal(serial.Max, parallel.Max);
+        }
+
         [Fact]
         public void ReuseOfOneInstance_GivesTheSameResult_AndTheListIsNotKeptAcrossApplies()
         {
