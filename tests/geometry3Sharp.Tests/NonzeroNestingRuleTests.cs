@@ -274,14 +274,14 @@ namespace geometry3Sharp.Tests
         }
 
         // an inward (or mixed) body with a void and a bar that crosses its wall; bodyInward, voidInward and barInward say how each one is oriented
-        static DMesh3 CrossingBarScene(bool bodyInward, bool voidInward, bool barInward)
+        static DMesh3 CrossingBarScene(bool bodyInward, bool voidInward, bool barInward, double barCenterX = 5)
         {
             DMesh3 m = Box(new Vector3d(0, 0, 0), 5.0);
             if (bodyInward) m.ReverseOrientation(false);
             DMesh3 v = Box(new Vector3d(1, 0, 0), 0.5);
             if (voidInward) v.ReverseOrientation(false);
             MeshEditor.Append(m, v);
-            DMesh3 bar = new TrivialBox3Generator { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh();
+            DMesh3 bar = new TrivialBox3Generator { Box = new Box3d(new Vector3d(barCenterX, 0, 0), new Vector3d(1.5, 0.3, 0.3)), NoSharedVertices = false }.Generate().MakeDMesh();
             if (barInward) bar.ReverseOrientation(false);
             MeshEditor.Append(m, bar);
             return m;
@@ -289,19 +289,21 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> CrossingBarCases()
         {
+            // (the bar's centre: 5 puts half of it in the body, 4.1 puts 0.8 of it in, 3.8 puts 0.9 of it in: the share of the bar inside must not matter)
             foreach (object[] nm in Similarity.Names())
                 foreach (var c in new[] { (false, true, false), (true, false, true), (true, true, true) })
-                    yield return new object[] { nm[0], c.Item1, c.Item2, c.Item3 };
+                    foreach (double x in new[] { 5.0, 4.1, 3.8 })
+                        yield return new object[] { nm[0], c.Item1, c.Item2, c.Item3, x };
         }
 
         [Theory]
         [MemberData(nameof(CrossingBarCases))]
-        public void CrossingBar_FlipsAndRepair_AreTheSameInEveryFrame(string name, bool bodyInward, bool voidInward, bool barInward)
+        public void CrossingBar_FlipsAndRepair_AreTheSameInEveryFrame(string name, bool bodyInward, bool voidInward, bool barInward, double barCenterX)
         {
             // the bar crosses the wall of the body (its surface meets the body's): it has no nesting in the body, whichever way the vote of the samples inside the
             // body falls in a rotated frame (about half of the bar is inside): the shells that are flipped and the volume of the repair do not depend on the frame
             Similarity sim = Similarity.ByName(name);
-            DMesh3 m = CrossingBarScene(bodyInward, voidInward, barInward);
+            DMesh3 m = CrossingBarScene(bodyInward, voidInward, barInward, barCenterX);
             DMesh3 t = Invariance.Transformed(m, sim);
             var fa = MeshPostRepairCleanup.OrientationFlips(m, null).Select(c => c.Length).OrderBy(x => x).ToList();
             var fb = MeshPostRepairCleanup.OrientationFlips(t, null).Select(c => c.Length).OrderBy(x => x).ToList();
@@ -372,6 +374,12 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(mixed, Bar(new Vector3d(5, 0, 0)));
             MeshEditor.Append(mixed, open);
             Assert.False(OrientedByInput(mixed));
+            // ... nor a single defective inward box (a corner pushed through the opposite face: the part has no other part next to it)
+            DMesh3 single = Box(new Vector3d(0, 0, 0), 5.0);
+            int corner = single.VertexIndices().OrderBy(v => single.GetVertex(v).x + single.GetVertex(v).y + single.GetVertex(v).z).First();
+            single.SetVertex(corner, new Vector3d(7, 6, 6.5));
+            single.ReverseOrientation(false);
+            Assert.False(OrientedByInput(single));
         }
 
         [Fact]
