@@ -127,6 +127,16 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander Header="Planungen (speichern &amp; laden)" IsExpanded="False">
+                    <StackPanel>
+                        <TextBox x:Name="PlanNameBox" Text="plan1" ToolTip="Name: Buchstaben, Ziffern, _ - ." />
+                        <Button Content="Planung speichern" Click="SavePlan_Click" />
+                        <ComboBox x:Name="PlanListCombo" />
+                        <Button Content="Planung laden" Click="LoadPlan_Click" />
+                        <Button Content="Liste aktualisieren" Click="ReloadPlans_Click" />
+                        <TextBlock Text="Dateien liegen im Benutzerordner (LocalAppData/LigniteDesktop/plans); Gelände wird nur per Kennung referenziert." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Expander>
                 <Expander Header="Auto- &amp; Halbautomatik-Betrieb (Mehrere Bagger &amp; Absetzer)" IsExpanded="True">
                     <StackPanel>
                         <TextBlock Text="{Binding Value, ElementName=AutoExcCountSlider, StringFormat='Anzahl Bagger: {0:F0}'}" />

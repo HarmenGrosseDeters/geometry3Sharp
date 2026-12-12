@@ -221,6 +221,13 @@ namespace LigniteDesktop
                         ["rollouts"] = new JsonObject { ["type"] = "integer", ["minimum"] = 10, ["maximum"] = 300, ["default"] = 80 },
                         ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
+                Tool("list_plans", "List the saved mine plans (versioned JSON files in the user plan folder).", Schema(new JsonObject())),
+                Tool("save_plan", "Save a plan under a name: the object in 'plan' (schemaVersion 1, see load_plan output) or, without it, the current UI state.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
+                Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint). Same plan, same terrain, same result.",
+                    Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 } })),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

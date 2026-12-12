@@ -149,6 +149,7 @@
     <Compile Include="..\..\benchmarks\Shared\UvEvaluation.cs" Link="UvEvaluation\UvEvaluation.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
@@ -162,6 +163,7 @@
     <!-- the UV atlas evaluation (benchmarks/Shared/UvEvaluation.cs) is linked for net10.0 only; it uses .NET Core APIs -->
     <Compile Remove="UVAtlasEvaluationTests.cs" />
     <Compile Remove="ConveyorSpreaderTests.cs" />
+    <Compile Remove="MinePlanTests.cs" />
   </ItemGroup>
   <!-- dotnet test -p:UseNuGetG3=true runs the tests against the old NuGet package (1.0.324) -->
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">

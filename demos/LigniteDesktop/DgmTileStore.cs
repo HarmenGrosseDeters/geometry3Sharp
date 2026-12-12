@@ -45,6 +45,21 @@ namespace LigniteDesktop
             return ZRef + DipSlopeX * (x - cx) + DipSlopeY * (y - cy) - 25.0 * faultT;
         }
 
+        /// <summary> A deep copy for what-if runs (plan evaluation): the tiles and the volume counters; the original is not touched. Memory: 2 MB per 1 km tile. </summary>
+        public DgmTileStore Clone()
+        {
+            var c = new DgmTileStore {
+                TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
+                OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
+                ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3,
+                Tiles = new ushort[Tiles.Length][],
+                _zRef = _zRef
+            };
+            for (int i = 0; i < Tiles.Length; ++i) c.Tiles[i] = (ushort[])Tiles[i].Clone();
+            Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
+            return c;
+        }
+
         public int TilesX { get; private set; }
 
         public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0)

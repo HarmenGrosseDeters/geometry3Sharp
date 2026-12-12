@@ -48,6 +48,7 @@ namespace LigniteDesktop
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
             Closed += (_, __) => _mcp?.Dispose();
+            RefreshPlanList();
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
             bool mcpOk = _mcp.TryStart();
             if (McpStatusText != null)
@@ -853,6 +854,12 @@ namespace LigniteDesktop
 
         async Task<McpToolResult> DispatchMcpToolAsync(string name, JsonObject args)
         {
+            if (name == "evaluate_plan") {
+                // the terrain copy is made on the UI thread, the run happens off it
+                return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
+            }
+            if (name == "list_plans" || name == "save_plan" || name == "load_plan")
+                return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());
             return await Dispatcher.InvokeAsync(() => ExecuteMcpToolOnUiThread(name, args));
         }
 
