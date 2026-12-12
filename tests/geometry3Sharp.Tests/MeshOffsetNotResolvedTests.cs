@@ -247,6 +247,22 @@ namespace geometry3Sharp.Tests
             Assert.True(op.SuggestedCellSize > 0);
         }
 
+        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize is not GridTooLarge (one node more or less decides)
+        [Fact]
+        public void RetryAtSuggestedCell_RoomBoundary_IsTheNodeCountOfTheGrid()
+        {
+            double d = -0.245;
+            var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
+            Assert.False(off.Compute());
+            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return o.ResultStatus != MeshOffset.Status.GridTooLarge; };
+            Func<long, bool> retries = n => { var o = new MeshOffset(Box(), d) { MaxCellRefinements = 0, MaxGridNodes = n }; o.Compute(); return o.RetriedAtSuggestedCell; };
+            long lo = 1000, hi = 100000000;                                   // the smallest limit at which the grid at the suggested cell is allowed
+            while (lo < hi) { long mid = (lo + hi) / 2; if (fitsByHand(mid)) hi = mid; else lo = mid + 1; }
+            Assert.True(lo > 100000 && lo < 100000000, lo.ToString());
+            Assert.True(retries(lo));
+            Assert.False(retries(lo - 1));
+        }
+
         // one retry only: a retry grid that cannot decide either is NotResolved, with the suggestion a quarter of the retry's cell (-0.26 is Empty one halving later)
         [Fact]
         public void RetryAtSuggestedCell_RunsOnce()
@@ -313,6 +329,10 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(unit.UsedCellSize * s.Scale, op.UsedCellSize);
                 Assert.Equal(unit.Result.TriangleCount, op.Result.TriangleCount);
                 Assert.Equal(unit.Result.VertexCount, op.Result.VertexCount);
+                foreach (int v in unit.Result.VertexIndices())                    // bit for bit: the vertices of the 2^k frame are the unit frame's, scaled
+                    Assert.Equal(s.Apply(unit.Result.GetVertex(v)), op.Result.GetVertex(v));
+                foreach (int t in unit.Result.TriangleIndices())
+                    Assert.Equal(unit.Result.GetTriangle(t), op.Result.GetTriangle(t));
             }
         }
     }
