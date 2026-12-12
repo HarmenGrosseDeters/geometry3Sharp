@@ -578,14 +578,14 @@ namespace g3
         public bool StrictRounding = false;
         /// <summary>
         /// with StrictRounding: a rounding whose only blemish is removed components that their coordinates resolve (Rounding.RemovedResolvable) is
-        /// accepted where each of them was no thicker than the bound of the rounding's drift (Rounding.MaxLength; thickness 2 |V| / A before the
-        /// edits, RemovedComponentInfo.Thickness). The rounding may move the surface by that bound anyway, so such a sliver (the volume it loses is
-        /// at most MaxLength times half its area; a tetrahedron of 1e-8 of the diagonal between near-coincident offset faces) is within what the
-        /// bound allows. Any other defect still fails. The accepted removals are counted in Counts["rounding_accepted_removed"] and
-        /// AcceptedRemovedVolume holds their summed volume; RoundingClean stays true. Off by default (owner 2026-12-12, #2642).
+        /// accepted where each of them was no thicker than this (and no thicker than Rounding.MaxLength, the bound of the rounding's drift):
+        /// thickness 2 |V| / A before the edits, RemovedComponentInfo.Thickness. The volume lost is then at most this thickness times half the area of
+        /// what was removed (a tetrahedron of 1e-8 of the diagonal between near-coincident offset faces). Any other defect still fails. 0 (default)
+        /// accepts nothing. The accepted removals are counted in Counts["rounding_accepted_removed"], AcceptedRemovedVolume holds their summed
+        /// volume, and RoundingClean stays true (owner 2026-12-12, #2642; MeshMiteredOffset sets 1e-6 of its distance).
         /// </summary>
-        public bool AcceptThinRemovedComponents = false;
-        /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedComponents accepted, else 0 </summary>
+        public double AcceptThinRemovedThickness = 0;
+        /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedThickness accepted, else 0 </summary>
         public double AcceptedRemovedVolume;
         bool roundingAcceptedThin;
         /// <summary> the repair run by SafeRounding (its counts), or null </summary>
@@ -1467,7 +1467,7 @@ namespace g3
                 }
                 roundingAcceptedThin = false;
                 AcceptedRemovedVolume = 0;
-                if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedComponents && Rounding.OnlyThinRemovedBlocks(out double acceptedVolume)) {
+                if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
                     roundingAcceptedThin = true;
                     AcceptedRemovedVolume = acceptedVolume;
                     Counts["rounding_accepted_removed"] = Rounding.RemovedResolvable;

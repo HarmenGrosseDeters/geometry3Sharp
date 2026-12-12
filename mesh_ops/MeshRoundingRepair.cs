@@ -410,10 +410,10 @@ namespace g3
         }
         /// <summary>
         /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
-        /// thicker than MaxLength (RemovedComponentInfo.Thickness: 2 |V| / A before the edits); volume: the summed |volume| of those (#2642,
+        /// thicker than maxThickness and MaxLength (RemovedComponentInfo.Thickness: 2 |V| / A before the edits); volume: the summed |volume| of those (#2642,
         /// ExactMeshBoolean.AcceptThinRemovedComponents)
         /// </summary>
-        internal bool OnlyThinRemovedBlocks(out double volume)
+        internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
         {
             volume = 0;
             if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
@@ -422,7 +422,7 @@ namespace g3
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
                 if (info.Resolvable == false)
                     continue;
-                if (!(info.Thickness <= maxLength))
+                if (!(info.Thickness <= maxThickness && info.Thickness <= maxLength))
                     return false;
                 volume += Math.Abs(info.Volume);
             }

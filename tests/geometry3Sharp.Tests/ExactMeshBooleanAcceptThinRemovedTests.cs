@@ -8,8 +8,8 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #2642: AcceptThinRemovedComponents (off by default) accepts a strict rounding whose only blemish is removed components that their coordinates
-    /// resolve and that are no thicker than the bound of the rounding's drift (RemovedComponentInfo.Thickness &lt;= Rounding.MaxLength). The
+    /// #2642: AcceptThinRemovedThickness (0 = off, the default) accepts a strict rounding whose only blemish is removed components that their coordinates
+    /// resolve and that are no thicker than it and than the bound of the rounding's drift (RemovedComponentInfo.Thickness &lt;= Rounding.MaxLength). The
     /// fixture is the audit's case of RoundingNotCleanMessageTests: a box [0,1024]^3 and a cube beside it that the repair removes as VolumeChanged.
     /// </summary>
     public class ExactMeshBooleanAcceptThinRemovedTests
@@ -27,11 +27,11 @@ namespace geometry3Sharp.Tests
         static DMesh3 Big() => Box(0, 0, 0, 1024, 1024, 1024);
         static DMesh3 Cube(double edge) => Box(1100, 0, 0, 1100 + edge, edge, edge);
 
-        static ExactMeshBoolean Run(double edge, bool accept, Similarity sim = null, double maxDisp = 1e-5)
+        static ExactMeshBoolean Run(double edge, double accept, Similarity sim = null, double maxDisp = 1e-5)
         {
             DMesh3 a = Big(), b = Cube(edge);
             if (sim != null) { a = Invariance.Transformed(a, sim); b = Invariance.Transformed(b, sim); }
-            var op = new ExactMeshBoolean(a, b, Ops.Union) { StrictRounding = true, AcceptThinRemovedComponents = accept, RoundingMaxDisplacement = maxDisp };
+            var op = new ExactMeshBoolean(a, b, Ops.Union) { StrictRounding = true, AcceptThinRemovedThickness = accept, RoundingMaxDisplacement = maxDisp };
             op.Compute();
             return op;
         }
@@ -39,11 +39,13 @@ namespace geometry3Sharp.Tests
         // the cube of edge 2^-10 has the thickness 3.3e-4; the bound of the rounding's drift is 1e-5 of the diagonal (0.0177) by default, so the
         // cube is thin by it, and with a bound of 1e-9 of the diagonal (1.8e-6) it is not
         static readonly double Thin = Math.Pow(2, -10);
+        // (owner 2026-12-12: MeshMiteredOffset accepts 1e-6 of its distance; here the thickness 3.3e-4 is accepted by 1e-3 and refused by 1e-4)
+        const double OkBound = 1e-3, TightBound = 1e-4;
 
         [Fact]
         public void Default_StillRefuses_TheThinCube()
         {
-            ExactMeshBoolean op = Run(Thin, false);
+            ExactMeshBoolean op = Run(Thin, 0);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
             var info = op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable);
             Assert.True(info.Thickness <= op.Rounding.MaxLength, info.Thickness + " vs " + op.Rounding.MaxLength);
@@ -53,15 +55,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Accepted_ThinCube_IsCleanSuccess_WithTheVolumeBound()
         {
-            ExactMeshBoolean op = Run(Thin, true);
+            ExactMeshBoolean op = Run(Thin, OkBound);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
             Assert.True(op.RoundingClean);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
             var info = op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable);
             Assert.Equal(1, op.Counts["rounding_accepted_removed"]);
             Assert.True(op.AcceptedRemovedVolume > 0);
-            // the bound on the volume lost: MaxLength times half the area of what was removed
-            Assert.True(op.AcceptedRemovedVolume <= op.Rounding.MaxLength * info.Area / 2 * (1 + 1e-12));
+            // the bound on the volume lost: the thickness bound times half the area of what was removed
+            Assert.True(op.AcceptedRemovedVolume <= OkBound * info.Area / 2 * (1 + 1e-12));
             // the result is the box alone
             Assert.Equal(12, op.Result.TriangleCount);
         }
@@ -69,11 +71,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Accepted_ThickCube_StillRefuses()
         {
-            ExactMeshBoolean op = Run(Thin, true, null, 1e-9);
+            ExactMeshBoolean op = Run(Thin, TightBound);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
             var info = op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable);
-            Assert.True(info.Thickness > op.Rounding.MaxLength);
+            Assert.True(info.Thickness > TightBound && info.Thickness <= op.Rounding.MaxLength);   // (refused by the given bound, not by MaxLength)
             Assert.False(op.RoundingClean);
+        }
+
+        [Fact]
+        public void Accepted_ButThickerThanTheRoundingBound_StillRefuses()
+        {
+            // the given thickness (1.0) would take it; MaxLength of a rounding with 1e-9 of the diagonal (1.8e-6) does not
+            ExactMeshBoolean op = Run(Thin, 1.0, null, 1e-9);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
+            Assert.True(op.Rounding.RemovedComponentInfos.Single(i => i.Resolvable).Thickness > op.Rounding.MaxLength);
         }
 
         [Fact]
@@ -87,7 +98,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshResult.Ok, cube.SplitEdge(eid, out DMesh3.EdgeSplitInfo split));
             cube.SetVertex(split.vNew, p + 1e-12 * (q - p).Normalized);
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh();
-            var op = new ExactMeshBoolean(sphere, cube, Ops.Union) { StrictRounding = true, RoundingMaxDisplacement = 0.01, AcceptThinRemovedComponents = true };
+            var op = new ExactMeshBoolean(sphere, cube, Ops.Union) { StrictRounding = true, RoundingMaxDisplacement = 0.01, AcceptThinRemovedThickness = OkBound };
             Assert.False(op.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
         }
@@ -110,7 +121,7 @@ namespace geometry3Sharp.Tests
                 return r;
             };
             MeshRoundingRepair ok = make();
-            Assert.True(ok.OnlyThinRemovedBlocks(out double v));
+            Assert.True(ok.OnlyThinRemovedBlocks(1e-3, out double v));
             Assert.True(Math.Abs(v - 5e-12) < 1e-24);
             var blockers = new System.Collections.Generic.List<Action<MeshRoundingRepair>> {
                 r => r.RemainingIntersections = 1, r => r.RemainingDegenerate = 1, r => r.RemainingFalseContacts = 1, r => r.ScaleDisparity = 1,
@@ -118,22 +129,22 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < blockers.Count; k++) {
                 MeshRoundingRepair r = make();
                 blockers[k](r);
-                Assert.False(r.OnlyThinRemovedBlocks(out _), "blocker " + k);
+                Assert.False(r.OnlyThinRemovedBlocks(1e-3, out _), "blocker " + k);
             }
             // one resolvable component thicker than the bound (MaxLength of a repair that has not run is 0)
             MeshRoundingRepair thick = make();
             thick.RemovedComponentInfos.Add(Info(true, 1e-9, 1e-12));
-            Assert.False(thick.OnlyThinRemovedBlocks(out _));
+            Assert.False(thick.OnlyThinRemovedBlocks(1e-3, out _));
         }
 
         [Fact]
         public void EveryFrame_AcceptsTheSame_AndPowersOfTwoGiveTheSameResultBitForBit()
         {
-            ExactMeshBoolean op0 = Run(Thin, true);
+            ExactMeshBoolean op0 = Run(Thin, OkBound);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op0.Status);
             int exact = 0;
             foreach (Similarity sim in Similarity.All()) {
-                ExactMeshBoolean op = Run(Thin, true, sim);
+                ExactMeshBoolean op = Run(Thin, OkBound * sim.Scale, sim);
                 Assert.True(op.Status == ExactMeshBoolean.BooleanStatus.Success, sim.Name + ": " + op.Error);
                 Assert.True(op.RoundingClean, sim.Name);
                 Assert.Equal(op0.Result.TriangleCount, op.Result.TriangleCount);
@@ -150,12 +161,12 @@ namespace geometry3Sharp.Tests
         public void ReusedInstance_GivesTheSame_AndOffAgainRefuses()
         {
             DMesh3 a = Big(), b = Cube(Thin);
-            var op = new ExactMeshBoolean(a, b, Ops.Union) { StrictRounding = true, AcceptThinRemovedComponents = true };
+            var op = new ExactMeshBoolean(a, b, Ops.Union) { StrictRounding = true, AcceptThinRemovedThickness = OkBound };
             Assert.True(op.Compute());
             double v = op.AcceptedRemovedVolume;
             Assert.True(op.Compute());
             Assert.Equal(v, op.AcceptedRemovedVolume);
-            op.AcceptThinRemovedComponents = false;
+            op.AcceptThinRemovedThickness = 0;
             Assert.False(op.Compute());
             Assert.Equal(0, op.AcceptedRemovedVolume);
             Assert.False(op.RoundingClean);
