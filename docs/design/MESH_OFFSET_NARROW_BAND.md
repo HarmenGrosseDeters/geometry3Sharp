@@ -15,8 +15,8 @@ cases; none at 2 % or 5 %): the status is `GridTooLarge` after about 0.1 s. Wher
 The surface needs only the cells it crosses: about 1.73 A / h^2 cells for an offset surface of area A (a cell of half-diagonal 0.87 h that is kept when
 |F| <= 0.87 h). A band around the input at the offset distance that is guaranteed to contain the surface has to reach a margin m = sqrt(3) h + the
 circumradius of a block of B^3 nodes (sqrt(3) B h / 2): for B = 4, m = 5.2 h, a band about 10 cells thick at h = d / 4 instead of 1.7. Such a band
-keeps a fraction of the dense box that depends on the shape: about 13 % for a unit cube at 0.5 %, hardly less for thin or hollow parts whose offset
-surface fills the box. The probe of section 3 gives the case: the 34 failing models need 87M dense nodes at the median, so even a 13 % band (11M nodes) would
+keeps a fraction of the dense box that depends on the shape: about 13 % for a unit cube at 0.5 %, more for thin or hollow parts, up to most of the box where the offset
+surface fills it. The probe of section 3 gives the case: the 34 failing models need 87M dense nodes at the median, so even a 13 % band (11M nodes) would
 be a gain only on compact parts, while the surface itself needs 3.5M cells at the median and 8.4M at most. The band has to follow the surface.
 
 ## 3. Proposal: hierarchical Lipschitz pruning
@@ -32,9 +32,10 @@ evaluations, 9 s), see #2624.
   inside test) is needed while pruning.
 - **Rounding slack.** R is enlarged by 2 e, e the absolute error bound of one distance evaluation (relative bound times the scaled extent): once for
   the centre value and once for the corner value that decides a sign change. A cell is never dropped on a rounding difference.
-- **Cap per level (proposed).** The stored nodes are about 3.8 times the kept finest cells, so the finest level may keep at most `MaxGridNodes` / 3.8 cells
-  (about 16.8M with the default 64M; the largest probed case has 8.4M). A level that keeps more stops the run with `GridTooLarge`, so the pruning cost is
-  bounded before the finest level is reached.
+- **Cap per level (proposed; owner choice 7.1).** The stored nodes are about 3.8 times the kept finest cells, so the finest level may keep at most `MaxGridNodes` / 3.8 cells
+  (about 16.8M with the default 64M; the largest probed case has 8.4M). Level l (L the finest) may keep at most (`MaxGridNodes` / 3.8) / 4^(L - l) cells (a surface has 4 times
+  the cells per halving of the cell), a level that keeps more stops the run with `GridTooLarge`: a case that cannot fit is found early, at a cost of about 2.7 times the cells
+  of that level, not after the evaluations of the finest level (the worst case below the cap is about 45M evaluations, 20 s at the probe's rate of 2.3M per second).
 
 - **Same result as now.** (Conditions: the same scaled frame and grid shift, the same distance and sign code per node, the same candidate rule; the
   sparse path is chosen only where the dense one cannot run, so the identity is tested where both run.) The candidate set (a sign change among the corners) and the values at their corners are those of the dense grid, so
@@ -43,7 +44,7 @@ evaluations, 9 s), see #2624.
 - **Signs.** Today one exact inside test per connected set of nodes farther than 1.5 h from the input. The same, on the sparse node set: neighbours
   by hash lookup, one `IsInside` per component, so the sign of every stored node is the true one.
 - **Storage.** A hash of 8^3-node blocks keyed by the packed integer block index (21 bits per axis, up to 2^21 cells per axis, replacing the 2^28 total
-  node limit by a limit on the stored nodes). 17 bytes per stored node as now; the blocks hold about 3.8 times the nodes of the kept cells
+  node limit by a limit on the stored nodes, owner choice 7.1). 17 bytes per stored node as now; the blocks hold about 3.8 times the nodes of the kept cells
   (whole blocks around a 1.73-cell-thick sheet), so the memory is about 6.6 A / h^2 nodes x 17 bytes, still far below the dense grid.
 - **Scale and position.** The scaled and recentred copy and the grid shift stay as they are; the pruning uses the same exact-power-of-two frame, so the
   2^k scale invariance (bit for bit) holds. The rounding slack of 2 e on R (above) keeps the pruning conservative.
@@ -56,10 +57,10 @@ evaluations, 9 s), see #2624.
   left): not available from a sparse set. A kept finest cell without a sign change is not a proof of emptiness (a thin feature can hold a zero between
   equal-sign corners), so the first version never reports `Empty` from the sparse path: where no cell has a sign change the dense path decides if it fits
   its limits, else the status is `NotResolved` with a suggested cell (as `RefinementLimited` today). A proof (every cell pruned, none kept) can follow.
-- **Time.** The distance phase (14-25 s on the slowest cases) shrinks with the band, the contour (16-24 s) and the band certificate (22-31 s) do not: at
+- **Time (proposed handling, see 7.5).** The distance phase (14-25 s on the slowest cases) shrinks with the band, the contour (16-24 s) and the band certificate (22-31 s) do not: at
   0.5 % the total falls by about a third, not by the node ratio. The pruning itself was measured on the 34 failing models (PR 2636). The 20 s rule of
   CLAUDE.md applies: a run above 20 s on one input is a defect to diagnose, so the work is not done until the 34 models run in that time or an issue names the phase that does not.
-- **Opt-in coarse fallback (decided as opt-in and off by default; the form is 7.3).** `MeshOffset.AllowCoarserCell` (default false): on `GridTooLarge` retry at a cell of d / 2 (about 8 times fewer nodes,
+- **Opt-in coarse fallback (decided as opt-in and off by default; the form is proposed, see 7.3).** `MeshOffset.AllowCoarserCell` (default false): on `GridTooLarge` retry at a cell of d / 2 (about 8 times fewer nodes,
   band tolerance 0.25 d, reported in `UsedCellSize`). Off by default, so the default accuracy and every existing result are unchanged.
 
 ## 5. Prior art
@@ -87,14 +88,14 @@ evaluations, 9 s), see #2624.
 ## 7. Owner decisions to prepare (none decided here; each list has its prior art)
 
 1. **`MaxGridNodes` meaning.** (a) Keep it as the limit on stored nodes, so the same number bounds memory in both paths (recommended: memory is the real limit);
-   (b) a new `MaxStoredNodes`, leaving the dense limit alone (a second knob, no behaviour change). Prior art: OpenVDB limits by memory, not by grid extent (Museth 2013).
+   (b) a new `MaxStoredNodes`, leaving the dense limit alone (a second knob, no behaviour change). Prior art: OpenVDB sets no node limit, its memory follows the active voxels (Museth 2013).
 2. **Status when even the sparse path is too large or cannot decide Empty.** (a) Keep `GridTooLarge` for size and `NotResolved` for undecidable (recommended: no change
-   to existing statuses); (b) fold the undecidable case into `GridTooLarge`. Prior art: marching-cubes and DC libraries report a size or budget failure and leave the caller to refine (the library's own `RefinementLimited` does the same).
+   to existing statuses); (b) fold the undecidable case into `GridTooLarge`. Prior art: the library's own `RefinementLimited` returns a status with a suggested cell; OpenVDB's volume-to-mesh takes a grid that exists, so has no size status.
 3. **Form of `AllowCoarserCell`** (the opt-in itself is decided). (a) Public field on `MeshOffset`, default false, as planned, retry at d / 2 (recommended); (b) the same retry
-   at the coarsest cell that fits the stored-node limit, reported in `UsedCellSize`, with the band tolerance of that cell. Prior art: adaptive and multi-resolution
-   contouring picks the cell by a budget (Frisken 2000).
+   at the finest cell that fits the stored-node limit, reported in `UsedCellSize`, with the band tolerance of that cell. Prior art: adaptive distance fields refine by an error tolerance and a maximum depth
+   (Frisken 2000), not by a budget; a fit-the-budget cell is this library's own choice.
 4. **Retiring the dense path.** (a) Keep it as the reference and for small grids; (b) retire it once the sparse path is as fast and bit identical on the test set
    (long-term simpler; recommended after the Thingi10K re-run). Prior art: libraries keep one sparse structure (OpenVDB) rather than a dense and a sparse path.
 5. **Runtimes above 20 s.** At 0.5 % the slowest cases take 78 s (dense path) and the contour (16-24 s) and band certificate (22-31 s) phases stay long even with a
    sparse grid. (a) Treat each phase above 20 s as a defect issue after the sparse path exists (recommended: measure first); (b) set a per-operation time budget
-   with a `NotResolved`-style status now. Prior art: kernels with a work budget (Manifold, CGAL timeouts) return a status, not a partial result.
+   with a `NotResolved`-style status now. Prior art: a time-limited mesher returns the partial mesh (CGAL Mesh_3 `time_limit`); a status instead of a partial result is this library's own pattern (`RefinementLimited`).
