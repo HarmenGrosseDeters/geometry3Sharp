@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Outward_DefaultIsTheUndroppedPath_BitForBit_AndOptInIsSimilarityInvariant()
         {
-            DMesh3 cavity = BlockWithCavity(0.06, 3);
+            DMesh3 cavity = BlockWithCavity(0.06, 2); // 2 edge vertices: about 20 ms (3 took 15 s, over the 5 s rule)
             var def = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OutwardOctreeDrop = false);
             var off = Run(cavity, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.OutwardOctreeDrop = false; o.OctreeCertifiedDropEnabled = false; });
             Assert.False(new MeshMiteredOffset().OutwardOctreeDrop);
