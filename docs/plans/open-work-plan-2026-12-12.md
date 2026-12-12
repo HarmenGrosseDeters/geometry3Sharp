@@ -185,3 +185,11 @@ First hypothesis: judge a branch by the volume or flow it carries, not by its le
 
 The #2628 case (a share of exactly 1/2 in exact arithmetic, decided by a float sum, so a rotated frame flips the result) is a class: a threshold compared with a quantity that can tie exactly on symmetric input. Idea: encode the thresholds of the repair and offset decisions (`share > 0.5`, vote fractions, `<=` against caps) and let Z3 look for small symmetric configurations where the compared quantity equals the threshold; each hit becomes a `Similarity.All()` fixture. Size: M. Owner-only: no. Prior art: the Z3 pilot of the project (`z3-pilot.yml`) for exact predicates; none known for decision thresholds.
 
+
+### 12.4 New research track 4: fast intersection-free deformation and remeshing
+
+What: a literature thread (papers only) on keeping a deforming or remeshed surface free of self-intersections without the cost of a global barrier solve. Baseline: incremental potential contact (IPC, Li et al. 2020), which is robust but slow. Cross-discipline ideas to read: cell vertex models with local contacts (tissue mechanics), molecular dynamics Verlet neighbour lists with a skin margin, conservative advancement from robotics, origami layer ordering, air meshes (Mueller et al. 2015), and crowd simulation with ORCA velocity obstacles.
+
+Why: the shared lesson is to check locally, reuse neighbour lists across steps, and run the expensive exact check only when a safety margin is used up. With exact predicates the guarantee stays exact, not approximate. It ties to the remesher self-intersection guard (#2664) and to ARAP (#2655).
+
+Method: survey note in `docs/research/`, then a spike on one case (a margin-based neighbour list in front of the exact intersection test) with a kill rule set before the spike. Size: L (research), first step S. Owner-only: no. Harmen approved adding the track on 2026-12-12 17:57.
