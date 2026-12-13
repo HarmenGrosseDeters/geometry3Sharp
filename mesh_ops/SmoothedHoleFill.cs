@@ -145,8 +145,18 @@ namespace gs
                     FillVertices = new int[0];
                     return false;
                 }
-                if (fill_result < 0)
+                if (fill_result < 0) {
+                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && fill_cuts_mesh(FillTriangles)) {
+                        foreach (int tid in FillTriangles)
+                            if (Mesh.IsTriangle(tid))
+                                Mesh.RemoveTriangle(tid, true, false);
+                        FillTriangles = new int[0];
+                        FillVertices = new int[0];
+                        return false;
+                    }
                     return true;
+                }
                 if (FillIsSound(Mesh, FillTriangles))
                     return true;
                 if (snapshot != null) break;
@@ -162,6 +172,13 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // the exact tests throw beyond their range of coordinates: the fill is not judged to cut then
+        bool fill_cuts_mesh(int[] tris)
+        {
+            try { return FillIntersectsMesh(Mesh, tris); }
+            catch (ArgumentException) { return false; }
         }
 
         // The snapshot is taken step by step, before each step that changes the mesh, from the triangles that step works on
@@ -508,26 +525,28 @@ namespace gs
                 }
             }
             List<int> near = new List<int>(fillList);
+            Vector3d bmin = box.Min, bmax = box.Max;
             foreach (int tid in mesh.TriangleIndices()) {
                 if (fill.Contains(tid))
                     continue;
                 Index3i t = mesh.GetTriangle(tid);
-                AxisAlignedBox3d tb = new AxisAlignedBox3d(mesh.GetVertex(t.a));
-                tb.Contain(mesh.GetVertex(t.b)); tb.Contain(mesh.GetVertex(t.c));
+                Vector3d p = mesh.GetVertex(t.a), q = mesh.GetVertex(t.b), r = mesh.GetVertex(t.c);
+                // the cheap rejections first, on the coordinates of the three corners (no box objects): a triangle whose three corners all lie beyond
+                // one face of the fill's box cannot touch it (a NaN corner compares false and goes on to the exact test, which rejects it)
+                if (p.x < bmin.x && q.x < bmin.x && r.x < bmin.x) continue;
+                if (p.x > bmax.x && q.x > bmax.x && r.x > bmax.x) continue;
+                if (p.y < bmin.y && q.y < bmin.y && r.y < bmin.y) continue;
+                if (p.y > bmax.y && q.y > bmax.y && r.y > bmax.y) continue;
+                if (p.z < bmin.z && q.z < bmin.z && r.z < bmin.z) continue;
+                if (p.z > bmax.z && q.z > bmax.z && r.z > bmax.z) continue;
                 // (an input triangle with a non-finite vertex cannot be judged; the exact test rejects it)
-                if (is_finite(tb.Min.x) == false || is_finite(tb.Min.y) == false || is_finite(tb.Min.z) == false ||
-                    is_finite(tb.Max.x) == false || is_finite(tb.Max.y) == false || is_finite(tb.Max.z) == false)
+                if (!is_finite(p.x + p.y + p.z + q.x + q.y + q.z + r.x + r.y + r.z))
                     continue;
-                if (BoxesTouch(box, tb))
-                    near.Add(tid);
+                near.Add(tid);
             }
             DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
             sub.Compute(near);
-            foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(sub.SubMesh)) {
-                if (fill.Contains(sub.MapTriangleToBaseMesh(pair.a)) || fill.Contains(sub.MapTriangleToBaseMesh(pair.b)))
-                    return true;
-            }
-            return false;
+            return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
         }
 
         // boxes that overlap or touch (AxisAlignedBox3d.Intersects is open: flat triangles of one plane, as in axis-aligned CAD models, have

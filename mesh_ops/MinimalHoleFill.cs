@@ -99,7 +99,7 @@ namespace gs
             if (FillLoop.Vertices.Length <= 3) {
                 FillTriangles = simplefill.NewTriangles;
                 FillVertices = new int[0];
-                return true;
+                return finish_checked(aroundBefore);
             }
 
             // extract the simple fill mesh as a submesh, via RegionOperator, so we can backsub later
@@ -391,6 +391,17 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
+            return finish_checked(aroundBefore);
+
+        }
+
+
+
+
+
+        // the check of the finished fill (CheckFill): an intersecting fill is removed again
+        bool finish_checked(HashSet<(int, int, int)> aroundBefore)
+        {
             if (CheckFill && fill_intersects_mesh(aroundBefore)) {
                 foreach (int tid in FillTriangles)
                     if (Mesh.IsTriangle(tid))
@@ -401,12 +412,7 @@ namespace gs
                 return false;
             }
             return true;
-
         }
-
-
-
-
 
         // the exact tests cannot judge coordinates beyond their range (they throw): the fill is kept then, as before the check
         bool fill_intersects_mesh(HashSet<(int, int, int)> before)

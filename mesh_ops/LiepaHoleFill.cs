@@ -57,6 +57,14 @@ namespace gs
         /// mesh triangles inside the loop's box.
         /// </summary>
         public bool AvoidMeshIntersections = true;
+        /// <summary>
+        /// bound on the work of AvoidMeshIntersections (box tests and exact tests, counted, so the same on every machine): where a very large
+        /// loop would exceed it the avoidance stops at that point of the DP (<see cref="AvoidanceStopped"/>) and the rest of the DP runs
+        /// without it, as with AvoidMeshIntersections off; the check of the finished fill (CheckFill) still decides, so a true fill never intersects
+        /// </summary>
+        public long MaxAvoidanceWork = 50000000;
+        /// <summary> true if the last Apply() stopped the avoidance at MaxAvoidanceWork </summary>
+        public bool AvoidanceStopped;
 
         internal const double AngleTolerance = 1e-9;
         internal const double RelativeTolerance = 1e-9;
@@ -156,6 +164,7 @@ namespace gs
 
             OldTriangleGrid old = AvoidMeshIntersections ? OldTriangleGrid.TryBuild(Mesh, V) : null;
             bool skippedCandidate = false;
+            AvoidanceStopped = false;
 
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {
@@ -206,10 +215,12 @@ namespace gs
 
                         if (found == false || better(ang, sumArea, maxShape, bA, bR, bS)) {
                             // (only a candidate that would become the best is tested: the best valid one is the same as testing all)
-                            if (old != null && old.Intersects(V[i], V[j], V[m])) {
+                            bool stopped = false;
+                            if (old != null && old.Intersects(V[i], V[j], V[m], MaxAvoidanceWork, out stopped)) {
                                 skippedCandidate = true;
                                 continue;
                             }
+                            if (stopped) { AvoidanceStopped = true; old = null; }
                             found = true;
                             bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
                         }
@@ -328,6 +339,7 @@ namespace gs
             readonly AxisAlignedBox3d[] tboxes;
             readonly int[] stamp;
             int stampNow;
+            internal long Work;
 
             // null where the exact tests cannot judge the triangles (coordinates beyond their range): the DP then runs without the avoidance and
             // the check of the finished fill decides, as before
@@ -354,7 +366,7 @@ namespace gs
                 }
                 ids = idList.ToArray(); tri = triList.ToArray(); tboxes = boxList.ToArray();
                 stamp = new int[ids.Length];
-                cells = Math.Max(1, Math.Min(24, (int)Math.Round(Math.Pow(ids.Length, 1.0 / 3.0))));
+                cells = Math.Max(1, Math.Min(64, (int)Math.Round(Math.Pow(ids.Length, 1.0 / 3.0))));
                 cell = new List<int>[cells * cells * cells];
                 for (int k = 0; k < ids.Length; ++k) {
                     Range(tboxes[k], out int x0, out int x1, out int y0, out int y1, out int z0, out int z1);
@@ -383,12 +395,23 @@ namespace gs
             /// <summary> the triangle (a, b, c) of mesh vertices intersects a mesh triangle (shared vertices and edges aside) </summary>
             internal bool Intersects(int a, int b, int c)
             {
+                return Intersects(a, b, c, long.MaxValue, out bool unused);
+            }
+
+            // stopped: the counted work passed maxWork (the answer is then false: not judged)
+            internal bool Intersects(int a, int b, int c, long maxWork, out bool stopped)
+            {
+                stopped = false;
                 var T = new Triangle3d(mesh.GetVertex(a), mesh.GetVertex(b), mesh.GetVertex(c));
-                try { return intersects(a, b, c, ref T); }
+                try {
+                    bool r = intersects(a, b, c, ref T, maxWork);
+                    if (Work > maxWork) { stopped = true; return false; }
+                    return r;
+                }
                 catch (ArgumentException) { return false; }     // (beyond the range of the exact tests: the final check decides)
             }
 
-            bool intersects(int a, int b, int c, ref Triangle3d T)
+            bool intersects(int a, int b, int c, ref Triangle3d T, long maxWork)
             {
                 if (ExactTriangleIntersection.IsDegenerate(ref T))
                     return false;
@@ -404,7 +427,9 @@ namespace gs
                             foreach (int k in l) {
                                 if (stamp[k] == stampNow) continue;
                                 stamp[k] = stampNow;
+                                if (++Work > maxWork) return false;
                                 if (!SmoothedHoleFill.BoxesTouch(tboxes[k], tb)) continue;
+                                Work += 20;     // (an exact test costs about as much as twenty box tests)
                                 if (Remesher.pair_intersects(ia, ref T, ids[k], ref tri[k]))
                                     return true;
                             }

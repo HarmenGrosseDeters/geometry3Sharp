@@ -409,7 +409,7 @@ static class Program
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
                 EdgeLoop lp = loops.Loops[0];
-                int[] fillTris = null; bool ok; var sw = Stopwatch.StartNew();
+                int[] fillTris = null; bool ok; string minimalReason = null; var sw = Stopwatch.StartNew();
                 try {
                     switch (filler) {
                         case "minimal": {
@@ -421,12 +421,7 @@ static class Program
                                 new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
                                 row[k + "_repeat_same"] = K(u1) == K(u2);
                             }
-                            if (!ok) row[k + "_reason"] = Head(f.FailureReason);
-                            {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
-                                var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
-                                row[k + "_unchecked_ok"] = uf.Apply();
-                                if (row[k + "_unchecked_ok"] is bool ub && ub) row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true);
-                            }
+                            minimalReason = f.FailureReason;
                             break;
                         }
                         case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
@@ -436,6 +431,14 @@ static class Program
                     }
                 } catch (Exception e) { Defect(filler + "_exception", 1); row[k + "_error"] = Head(e.GetType().Name + ": " + e.Message); continue; }
                 row[k + "_ms"] = sw.ElapsedMilliseconds;
+                if (filler == "minimal") {   // (after the timing: these runs are not part of minimal_ms)
+                            if (!ok) row[k + "_reason"] = Head(minimalReason);
+                            {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
+                                var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
+                                row[k + "_unchecked_ok"] = uf.Apply();
+                                if (row[k + "_unchecked_ok"] is bool ub && ub) row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true);
+                            }
+                }
                 row[k + "_ok"] = ok;
                 if (!ok) { row[k + "_declined"] = true; continue; }   // (a filler may decline a hole: counted, not a defect; an accepted fill must be right)
                 fillTris = NewTriangles(punched, m);   // (not the filler's own list: AutoHoleFill never sets it; a triangle is new when no triangle of the punched mesh has its vertices)

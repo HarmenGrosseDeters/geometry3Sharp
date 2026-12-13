@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Abs(fu.MaxDihedralAngle - f.MaxDihedralAngle) <= LiepaHoleFill.AngleTolerance, "seed " + c.Seed);
                 }
             }
-            Assert.True(rescued >= 1, "at least one refused fill is found");
+            Assert.Equal(5, rescued);       // (pinned: the scene gives 5 holes the plain DP loses to the check; a candidate test that skips some candidates finds fewer)
         }
 
         [Fact]
@@ -228,6 +228,150 @@ namespace geometry3Sharp.Tests
             // the grid tests a candidate triangle (here on the vertices of triangle 1) against the other mesh triangles by their boxes
             var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { 3, 4, 5 });
             Assert.True(grid.Intersects(3, 4, 5));
+        }
+
+        // the plane of the flat pair: axis 0 is x = 0, axis 1 is y = 0, axis 2 is z = 0 (a box test open on one axis only passes some of them)
+        static DMesh3 FlatNestedIn(int axis)
+        {
+            DMesh3 m = FlatNested();
+            foreach (int v in m.VertexIndices().ToList()) {
+                Vector3d p = m.GetVertex(v);
+                m.SetVertex(v, axis == 0 ? new Vector3d(p.z, p.x, p.y) : (axis == 1 ? new Vector3d(p.x, p.z, p.y) : p));
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void FlatPairInEveryCoordinatePlane_IsSeen(int axis)
+        {
+            DMesh3 m = FlatNestedIn(axis);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 1 }));
+            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { 3, 4, 5 });
+            Assert.True(grid.Intersects(3, 4, 5));
+        }
+
+        [Fact]
+        public void FillWithANonFiniteVertex_IsNeverSound()
+        {
+            DMesh3 m = FlatNested();
+            m.SetVertex(4, new Vector3d(double.NaN, 1, 0));
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 1 }));
+        }
+
+        [Fact]
+        public void GridRegistersATriangleInEveryCellItCovers()
+        {
+            // a large flat triangle and 30 tiny ones far from each other give a grid of several cells per axis; the candidate lies in a cell that is
+            // not the cell of the large triangle's lowest corner but inside the large triangle
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(20, 0, 0)), c = m.AppendVertex(new Vector3d(0, 20, 0));
+            m.AppendTriangle(a, b, c);
+            for (int k = 0; k < 30; ++k) {
+                double x = 1 + 0.5 * k, y = 18 - 0.5 * k, z = 3 + 0.1 * k;
+                int p = m.AppendVertex(new Vector3d(x, y, z)), q = m.AppendVertex(new Vector3d(x + 0.1, y, z)), r = m.AppendVertex(new Vector3d(x, y + 0.1, z));
+                m.AppendTriangle(p, q, r);
+            }
+            int d = m.AppendVertex(new Vector3d(8, 8, -1)), e = m.AppendVertex(new Vector3d(9, 8, 1)), f = m.AppendVertex(new Vector3d(8, 9, 1));
+            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { a, b, c, d, e, f });
+            Assert.True(grid.Intersects(d, e, f));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(Add(m, d, e, f)));
+        }
+
+        static DMesh3 Add(DMesh3 m, int d, int e, int f) { var c = new DMesh3(m); c.AppendTriangle(d, e, f); return c; }
+
+        // a flat plate (z = 0) of 6 x 6 cells without the triangle at the middle, and a separate triangle that pierces the hole
+        static DMesh3 PlateWithTriangularHolePierced()
+        {
+            var m = new DMesh3();
+            var id = new int[7, 7];
+            for (int j = 0; j <= 6; ++j) for (int i = 0; i <= 6; ++i) id[i, j] = m.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < 6; ++j) for (int i = 0; i < 6; ++i) {
+                    int t0 = m.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]);
+                    int t1 = m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+                    if (i == 3 && j == 3) m.RemoveTriangle(t0, true, false);
+                }
+            // (a one-triangle hole: the removed triangle is (3,3), (4,3), (4,4), a loop of three vertices)
+            int u = m.AppendVertex(new Vector3d(3.7, 3.4, -1)), v = m.AppendVertex(new Vector3d(3.7, 3.4, 1)), w = m.AppendVertex(new Vector3d(3.9, 3.6, 1));
+            m.AppendTriangle(u, v, w);
+            return m;
+        }
+
+        [Fact]
+        public void ThreeVertexLoop_ThroughWhichATriangleRuns_IsNotFilledByAnyFiller()
+        {
+            DMesh3 p = PlateWithTriangularHolePierced();
+            EdgeLoop Hole(DMesh3 m) => new MeshBoundaryLoops(m).Loops.First(l => l.VertexCount == 3 && l.Vertices.All(v => m.GetVertex(v).z == 0));
+            Assert.Equal(3, Hole(p).VertexCount);
+            var u = new DMesh3(p);
+            var unchecked1 = new MinimalHoleFill(u, Hole(u)) { CheckFill = false };
+            Assert.True(unchecked1.Apply());
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(u));     // (the fixture: the fill pierces)
+            var a = new DMesh3(p); var minimal = new MinimalHoleFill(a, Hole(a));
+            Assert.False(minimal.Apply());
+            Assert.Equal(p.TriangleCount, a.TriangleCount);
+            var b = new DMesh3(p); var liepa = new LiepaHoleFill(b, Hole(b));
+            Assert.False(liepa.Apply());
+            Assert.Equal(p.TriangleCount, b.TriangleCount);
+            var c = new DMesh3(p); var auto = new AutoHoleFill(c, Hole(c)) { TargetEdgeLength = 0.5 };
+            if (auto.Apply()) Assert.False(MeshRepairMetrics.HasSelfIntersections(c));
+            else Assert.Equal(p.TriangleCount, c.TriangleCount);
+        }
+
+        [Fact]
+        public void NonFiniteTriangleInTheMesh_DoesNotThrowInAnyFiller()
+        {
+            DMesh3 p = PlateWithTriangularHolePierced();
+            int bad = p.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            p.AppendTriangle(bad, p.AppendVertex(new Vector3d(1, 1, 5)), p.AppendVertex(new Vector3d(2, 1, 5)));
+            EdgeLoop Hole(DMesh3 m) => new MeshBoundaryLoops(m).Loops.First(l => l.VertexCount == 3 && l.Vertices.All(v => m.GetVertex(v).z == 0));
+            var a = new DMesh3(p); new MinimalHoleFill(a, Hole(a)).Apply();
+            var b = new DMesh3(p); new LiepaHoleFill(b, Hole(b)).Apply();
+            var c = new DMesh3(p); new AutoHoleFill(c, Hole(c)) { TargetEdgeLength = 0.5 }.Apply();
+        }
+
+        [Fact]
+        public void AvoidanceWorkCap_StopsTheAvoidanceDeterministically_AndTheCheckStillDecides()
+        {
+            foreach (Case c in cases.Value) {
+                var plain = new DMesh3(c.Punched);
+                bool okPlain = new LiepaHoleFill(plain, Loop(plain)) { AvoidMeshIntersections = false }.Apply();
+                var capped = new DMesh3(c.Punched);
+                var f = new LiepaHoleFill(capped, Loop(capped)) { MaxAvoidanceWork = 0 };
+                bool ok = f.Apply();
+                Assert.True(f.AvoidanceStopped, "seed " + c.Seed);          // (a cap of 0 stops it at the first candidate)
+                Assert.Equal(okPlain, ok);                                   // (the DP then runs as without the avoidance)
+                if (ok) { Assert.Equal(Key(plain), Key(capped)); Assert.False(SmoothedHoleFill.FillIntersectsMesh(capped, Enumerable.Range(0, capped.MaxTriangleID))); }
+                var again = new DMesh3(c.Punched);
+                var f2 = new LiepaHoleFill(again, Loop(again)) { MaxAvoidanceWork = 5000 };
+                bool ok2 = f2.Apply();
+                var again2 = new DMesh3(c.Punched);
+                Assert.Equal(ok2, new LiepaHoleFill(again2, Loop(again2)) { MaxAvoidanceWork = 5000 }.Apply());
+                if (ok2) Assert.Equal(Key(again), Key(again2));
+            }
+        }
+
+        [Fact]
+        public void Auto_UsedFill_NamesTheFiller()
+        {
+            int minimal = 0, liepa = 0, smoothed = 0;
+            foreach (Case c in cases.Value) {
+                var m = new DMesh3(c.Punched);
+                var f = new AutoHoleFill(m, Loop(m)) { TargetEdgeLength = 0.2 };
+                bool ok = f.Apply();
+                var mm = new DMesh3(c.Punched);
+                bool minimalOk = new MinimalHoleFill(mm, Loop(mm)).Apply();
+                var ll = new DMesh3(c.Punched);
+                bool liepaOk = new LiepaHoleFill(ll, Loop(ll)).Apply();
+                if (!ok) { Assert.Equal("", f.UsedFill); continue; }
+                if (minimalOk) { Assert.Equal("minimal", f.UsedFill); ++minimal; }
+                else if (liepaOk) { Assert.Equal("liepa", f.UsedFill); ++liepa; }
+                else { Assert.Equal("smoothed", f.UsedFill); ++smoothed; }
+            }
+            Assert.True(minimal > 0 && liepa > 0, $"minimal {minimal}, liepa {liepa}, smoothed {smoothed}");
         }
 
         [Fact]
