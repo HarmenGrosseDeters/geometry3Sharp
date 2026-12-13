@@ -2,13 +2,14 @@
 
 **Status:** literature study, no library code, no runner run. Papers and abstracts only; no GPL code (CGAL and others) was read. Numbers
 come from existing repo measurements ([SelfIntersectionBenchmark README](../../benchmarks/SelfIntersectionBenchmark/README.md), entries c, e, f, g, h).
-Citations marked "(not re-fetched)" are from memory and need a check before they go into `docs/sources/`.
+Citations marked "(not re-fetched)" are from memory and need a check before they go into `docs/sources/`; the others were checked in the review of this note.
 
 ## 1. Result in short
 
 1. **Two different baselines.** The remesher guard (`PreventSelfIntersections`) already runs exact pair tests behind a hash grid and a filter.
    Its cost is the number of candidate pairs, and two thirds of the pairs share a vertex and need an exact test anyway. A per-vertex margin or
-   Verlet skin can save at most 5 to 14 % there (README entries e and h). **That lever is closed; do not reopen it.**
+   Verlet skin can save at most 5 to 10 % there: the pair tests without a shared vertex cost 5 to 14 % of the check (entry e), and a perfect
+   candidate list at most 25 to 30 % of it (entry h), realistically below 10 %. **That lever is closed; do not reopen it.**
 2. **ARAP (`ArapMeshDeformer`) has no intersection guard at all.** A guard for it competes with a *global* sweep (`MeshSweepCollision`: every
    vertex-triangle and edge-edge pair over a path), not with a local pair test. Here a per-vertex margin can remove most of the work, because
    most vertices are far from every other sheet. This is the track's real opening.
@@ -25,7 +26,7 @@ Citations marked "(not re-fetched)" are from memory and need a check before they
 ## 2. What exists in the library
 
 - `ContinuousCollision` and `MeshSweepCollision` (docs/design/CCD.md): conservative CCD per pair, broad phase by sub-step box trees, `toi` over a
-  linear path. `NoCollision` is a proof. Used so far by `RemeshQualityBenchmark` only; no deformer calls it.
+  linear path. `NoCollision` is a proof. Used by benchmarks only (`CcdBenchmark`, `RemeshQualityBenchmark`); no deformer calls it.
 - `Remesher.PreventSelfIntersections`, `Reducer.PreventSelfIntersections`: exact stack (grid, `TriangleTriangleFilter`, exact test).
 - `MeshRepairMetrics.HasSelfIntersections`: the exact global check (vertex-star join), usable as an end certificate.
 - `ArapMeshDeformer`: Procrustes start (#2683) and an energy-safeguarded Anderson acceleration (#2688). That guard protects the energy, not
@@ -46,8 +47,8 @@ of a point to a triangle, and of two segments, is 1-Lipschitz in the displacemen
   each moved vertex's star (orientation of the one-ring, the existing shared-vertex tests of `TriangleTriangleFilter`) stays necessary.
 - **The stencil set must be complete.** A vertex bound from the nearest triangle alone is not enough: a triangle vertex u far from every other
   vertex can move far while a vertex v sits near the triangle's interior. Each vertex needs the distances of its incident faces and edges to
-  non-incident vertices and edges as well. Whether OGC's bound covers this exactly as stated was not checked (the paper was read in a
-  summary, pages 1 to 100 000 characters); the spike's first test checks it with random bounded moves against the exact oracle.
+  non-incident vertices and edges as well. OGC's bound (its eq. 21, relaxation factor 0.45 in the experiments) covers the full stencil, as the review of this note
+  confirmed from the paper. The spike still checks our version with random and adversarial bounded moves against the exact oracle.
 - Rounding: distances computed in doubles carry a relative error near 1e-15. With gamma = 0.45 the 10 % slack absorbs it unless d_s is below
   about 1e-14 of the coordinate scale; then b_x = 0 (the vertex is frozen) or the pair goes to the exact path. The bound is degree 1 in the
   coordinates, so 2^k scaling must stay bit-identical.
@@ -59,7 +60,7 @@ of a point to a triangle, and of two segments, is 1-Lipschitz in the displacemen
 | 0 | Speculate, then verify: solve ARAP unguarded, run `MeshSweepCollision` over the path, take `toi` | IPC line search (Li 2020), speculative CCD | baseline, exists | all exact already | none |
 | 1 | Per-vertex clearance bound with truncation and rare refresh | OGC (Chen et al. 2025), Bridson et al. 2002 | most vertices skip all pair work | bound in doubles with slack; end certificate by `HasSelfIntersections`; star check by the existing shared-vertex tests | stalls near contact |
 | 2 | Kinetic certificates, Verlet skin: expiry time per stencil, rebuild when the skin is used up | Basch, Guibas, Hershberger 1999; Verlet 1967 | better refresh rule than "1 % exhausted"; reuse of broad phase across frames | candidates are boxes inflated by the skin; any superset is allowed, results unchanged | list upkeep |
-| 3 | Half-space (separating plane) bounds instead of a ball | ORCA (van den Berg et al. 2011); Harmon et al. 2008 | no stall when sliding along a surface | plane through the closest feature, side test is an `Orient3d` sign | more bookkeeping |
+| 3 | Half-space (separating plane) bounds instead of a ball | ORCA (van den Berg et al. 2011) | no stall when sliding along a surface | plane through the closest feature, side test is an `Orient3d` sign | more bookkeeping |
 | 4 | Air mesh: tetrahedralise the empty space, keep every tet positive | Müller, Chentanez, Kim, Macklin 2015 | end certificate with no broad phase | exact `Orient3d` per air tet; needs a conforming exact exterior tet mesh (exact CDT, parked) | high, locking |
 | 5 | Conservative advancement per vertex | Mirtich 1996 | same as 1 for linear paths | same lemma; already in the clearance note | low |
 | 6 | Cell vertex model contacts (local contact, T1 events) | Fletcher et al. 2014 (not re-fetched) | weak | does not apply: prevents nothing between sheets | low value |
@@ -93,11 +94,15 @@ tangential motion stays free. It is also the form that maps to an exact test: th
 
 **Idea 4, air meshes.** Müller et al. tetrahedralise the empty space between objects once, with the objects' vertices as tet vertices. Every
 air tet gets the constraint that its signed volume stays non-negative; an inverted tet is a collision, found with no broad phase. The paper
-maintains the mesh by flips and edge removals only in air, reports locking under large relative rotation, and claims no proof.
+maintains the mesh by flips and edge removals only in air. The orientation constraints keep the state collision-free (the paper's section
+4.2); the limit is locking of the air mesh under large relative rotation, which flips alone do not prevent.
 - With positive orientation of all air tets at the end and a fixed outer box, the air mesh is a locally injective map of a fixed domain, and
   the surface cannot cross itself. This is an exact end certificate: `Orient3d` per tet.
 - It needs a conforming exterior tet mesh with the surface exact. `MeshTetrahedralization` meshes an alpha wrap; the exact CDT is parked
   ([EXACT_TET_QUALITY_2026-12.md](EXACT_TET_QUALITY_2026-12.md)). Park until that exists.
+
+**Idea 7, origami layer ordering: not covered.** The track brief names it. Layer ordering of a folded sheet (which layer lies above which, a
+consistency problem on a flat-folded pattern) is a global combinatorial check on a different object; no reading was done for this note.
 
 **Idea 6, cell vertex models.** Epithelial vertex models avoid overlap by construction: an edge that gets shorter than a threshold undergoes a T1
 topology change, and all contacts are between neighbours in a fixed cell graph. For a surface mesh the same trick would be to merge sheets
@@ -134,8 +139,8 @@ nearest queries are read-only, so parallel equals serial by construction, but it
 ## 7. What this track does not recommend
 
 - Another candidate-list or clearance variant for the remesher guard (entries e, g, h: below 10 %).
-- A barrier energy (IPC proper): it needs a solver rewrite around ARAP's local/global iteration, and the barrier makes the system ill-conditioned
-  (the reason Zheng, Luo and Li 2025 drop it).
+- A barrier energy (IPC proper): it needs a solver rewrite around ARAP's local/global iteration, and Zheng, Luo and Li (2025) report ill-conditioned barrier
+  systems and time-of-impact locking as bottlenecks of IPC.
 - Air meshes before an exact conforming exterior tet mesher exists.
 
 ## 8. Sources (papers only; none ported)
@@ -145,17 +150,21 @@ nearest queries are read-only, so parallel equals serial by construction, but it
 - A. H. Chen, J. Hsu, Z. Liu, M. Macklin, Y. Yang, C. Yuksel, *Offset Geometric Contact*, ACM TOG 44(4), 2025 (summary read).
 - J. Zheng, Z. Luo, M. Li, *Robust and Efficient Penetration-Free Elastodynamics without Barriers*, arXiv:2512.12151 (abstract read).
 - M. Müller, N. Chentanez, T.-Y. Kim, M. Macklin, *Air meshes for robust collision handling*, ACM TOG, SIGGRAPH 2015,
-  doi:10.1145/2856400.2856412 (summary read).
+  doi:10.1145/2766907 (summary read).
 - B. Wang et al., *A large-scale benchmark and an inclusion-based algorithm for continuous collision detection*, ACM TOG 40(5), 2021; D. Belgrod
   et al., *Time of impact dataset for continuous collision detection and a scalable conservative algorithm*, arXiv:2112.06300 (both already
   in docs/sources).
 - J. van den Berg, S. J. Guy, M. Lin, D. Manocha, *Reciprocal n-body collision avoidance*, Springer Tracts in Advanced Robotics 70, 2011,
   doi:10.1007/978-3-642-19457-3_1 (search result only).
-- J. Basch, L. J. Guibas, J. Hershberger, *Data structures for mobile data*, J. Algorithms 31(1), 1999 (not re-fetched). L. Verlet, *Computer
-  experiments on classical fluids*, Phys. Rev. 159, 1967 (not re-fetched).
-- R. Bridson, R. Fedkiw, J. Anderson, SIGGRAPH 2002, and D. Harmon, E. Vouga, B. Smith, R. Tamstorf, E. Grinspun, *Asynchronous contact mechanics /
-  robust treatment of simultaneous collisions*, SIGGRAPH 2008 (not re-fetched).
+- J. Basch, L. J. Guibas, J. Hershberger, *Data structures for mobile data*, J. Algorithms 31(1), 1999. L. Verlet, *Computer
+  experiments on classical fluids*, Phys. Rev. 159, 1967.
+- R. Bridson, R. Fedkiw, J. Anderson, *Robust treatment of collisions, contact and friction for cloth animation*, SIGGRAPH 2002,
+  doi:10.1145/566570.566623.
+- D. Harmon, E. Vouga, R. Tamstorf, E. Grinspun, *Robust treatment of simultaneous collisions*, ACM TOG 27(3), 2008, doi:10.1145/1360612.1360622
+  (listed for the contact treatment only; its relation to half-space bounds was not checked). *Asynchronous contact mechanics* (2009) is a separate paper.
+- B. Mirtich, *Impulse-based dynamic simulation of rigid body systems*, PhD thesis, UC Berkeley, 1996 (conservative advancement; cited in
+  [RESEARCH_REDUCER_REMESHER.md](../design/RESEARCH_REDUCER_REMESHER.md)).
 - K. Smith, S. Schaefer, *Bijective parameterization with free boundaries*, ACM TOG 34(4), 2015, doi:10.1145/2766947 (step bounds that keep a
   map injective; related, not used here).
-- A. G. Fletcher et al., *Vertex models of epithelial morphogenesis*, Biophys. J. 106, 2014 (not re-fetched).
+- A. G. Fletcher et al., *Vertex models of epithelial morphogenesis*, Biophys. J. 106, 2014.
 - Titles only, not read: *Fast GPU-based two-way continuous collision handling* (arXiv:2211.04045), *GIPC* (arXiv:2308.09400), *PaMO* (arXiv:2509.05595).
