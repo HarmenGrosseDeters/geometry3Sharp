@@ -43,7 +43,6 @@ namespace g3
     /// </summary>
     internal partial class ExactMeshArrangement
     {
-        public static bool ExperimentNoTighterBv = true;  // EXPERIMENT (#2673 bisect), not for merge
         public struct Plane
         {
             // A x + B y + C z = D
@@ -2790,7 +2789,7 @@ namespace g3
                 // candidate pairs (boxes overlap, not separated by a plane, not only touching), in parallel per
                 // triangle of the first mesh of each pair of meshes; in batches of consecutive pairs, so that the
                 // per-triangle lists stay bounded with many overlapping meshes (the order is that of the pairs)
-                bool useTighterBv = OutlierBoxPartition.Disabled == false;
+                bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
                 for (int p0 = 0, p1 = 0; p0 < meshPairs.Count; p0 = p1) {
                     long size = 0;
                     p1 = p0;
@@ -6149,8 +6148,6 @@ namespace g3
 
         // test hooks and diagnostics (thread-local so parallel test classes do not interfere)
         [ThreadStatic] internal static bool DisableOnThisThread;
-        // EXPERIMENT (#2673 bisect): process-wide off switch
-                internal static bool Disabled { get { return DisableOnThisThread || ExactMeshArrangement.ExperimentNoTighterBv; } }
         [ThreadStatic] internal static bool ForceOnThisThread;
         [ThreadStatic] internal static long LastActivations;
         [ThreadStatic] internal static int LastOutlierCount;
@@ -6235,7 +6232,7 @@ namespace g3
         internal static OutlierBoxPartition TryBuild(int count, IList<AxisAlignedBox3d> boxes, GetTriangleDelegate getTri,
             int escSplitFrom = EscSplitFrom)
         {
-            if (Disabled)
+            if (DisableOnThisThread)
                 return null;
             bool force = ForceOnThisThread;
             if (count < 2 || (!force && count < MinTriangles))
