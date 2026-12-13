@@ -88,5 +88,6 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Exact/conservative continuous collision queries for moving triangles and rigid/linearly sweeping meshes (first time of impact without tunneling).
+- **Resting contacts:** a contact at t = 0 reports time 0 by default. `MeshSweepCollision.ClassifyRestingContacts = true` moves pairs that an exact certificate proves resting, sliding or separating to `RestingContacts`, so `EarliestTimeOfImpact` is the first approaching contact. For closed, outward-oriented solids with one mesh static and the other translated (nothing else is classified); see [CCD.md 10.14](../design/CCD.md).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
 - **Further reading:** [CCD.md](../design/CCD.md)
