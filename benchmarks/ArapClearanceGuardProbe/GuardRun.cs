@@ -108,7 +108,7 @@ static class GuardRun
             if (total.Elapsed.TotalSeconds > deadlineSeconds) { o[tag + "skip"] = "deadline in backoff"; return o; }
         }
         o[tag + "guard_backoff_ms"] = bestBo * 1000; o[tag + "saving_backoff"] = 1 - bestBo / bestBase; o[tag + "refreshes_backoff"] = refBo; o[tag + "certified_backoff"] = certBo; o[tag + "same_stop_backoff"] = stopBo == stopBase;
-        int disagree = 0; foreach (int k in certified) if (k <= stopBase && Sweep(states[k - 1], states[k]) != MeshSweepStatus.NoCollision) ++disagree;
+        int disagree = 0; foreach (int k in certified) if (k <= Math.Min(frames, stopBase + 1) && Sweep(states[k - 1], states[k]) != MeshSweepStatus.NoCollision) ++disagree;
         var fin = new DMesh3(mesh); for (int i = 0; i < n; ++i) fin.SetVertex(i, states[stopG][i]);
         bool clean = !MeshRepairMetrics.HasSelfIntersections(fin);
         o[tag + "baseline_ms"] = bestBase * 1000; o[tag + "guard_ms"] = bestGuard * 1000; o[tag + "saving"] = 1 - bestGuard / bestBase;
