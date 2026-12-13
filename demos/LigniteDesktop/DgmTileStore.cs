@@ -7,6 +7,7 @@ using System.Numerics;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using g3;
 using G3Demos.Demos;
 
 namespace LigniteDesktop
@@ -366,6 +367,85 @@ namespace LigniteDesktop
                 }
             }
             SpoilLooseM3 += placed > 0 ? placed : volume;
+            return new List<int>(touched);
+        }
+
+        /// <summary>
+        /// Samples heights from a certified <c>geometry3Sharp</c> TIN (e.g. <c>TerrainSlopeDesign.Composite</c>)
+        /// over its XY footprint using <see cref="TriangleQuadtree2d"/>, updating 1 m grid cells, stratum cut accounting,
+        /// and spoil fill volumes. Optionally merges a bench/berm shell (<paramref name="extraShell"/>) using min (cut) or max (fill).
+        /// </summary>
+        public List<int> ApplyCertifiedTin(DMesh3 composite, out double removedM3, out double filledM3, DMesh3 extraShell = null, bool isCut = true)
+        {
+            removedM3 = 0.0;
+            filledM3 = 0.0;
+            var touched = new HashSet<int>();
+            if (Tiles == null || composite == null || composite.TriangleCount == 0) return new List<int>();
+
+            var tris = new Triangle3d[composite.TriangleCount];
+            int ti = 0;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int tid in composite.TriangleIndices()) {
+                composite.GetTriVertices(tid, ref a, ref b, ref c);
+                tris[ti++] = new Triangle3d(a, b, c);
+            }
+            if (ti == 0) return new List<int>();
+            var qt = TriangleQuadtree2d.Over(tris, parallelBuild: false);
+
+            TriangleQuadtree2d shellQt = null;
+            if (extraShell != null && extraShell.TriangleCount > 0) {
+                var sTris = new Triangle3d[extraShell.TriangleCount];
+                int si = 0;
+                foreach (int tid in extraShell.TriangleIndices()) {
+                    extraShell.GetTriVertices(tid, ref a, ref b, ref c);
+                    sTris[si++] = new Triangle3d(a, b, c);
+                }
+                if (si > 0) shellQt = TriangleQuadtree2d.Over(sTris, parallelBuild: false);
+            }
+
+            AxisAlignedBox3d box = composite.CachedBounds;
+            if (extraShell != null && extraShell.TriangleCount > 0) box.Contain(extraShell.CachedBounds);
+            int x0 = Math.Max(0, (int)Math.Floor(box.Min.x));
+            int x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(box.Max.x));
+            int y0 = Math.Max(0, (int)Math.Floor(box.Min.y));
+            int y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(box.Max.y));
+            double span = Math.Max(1.0, ZMax - ZMin);
+
+            for (int y = y0; y <= y1; ++y) {
+                double py = y + 0.5;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x) {
+                    double px = x + 0.5;
+                    var pt = new Vector2d(px, py);
+                    bool hasH = qt.TryGetHeight(pt, out double nh, tolerance: 0.0);
+                    if (shellQt != null && shellQt.TryGetHeight(pt, out double sh, tolerance: 0.0))
+                        nh = !hasH ? sh : (isCut ? Math.Min(nh, sh) : Math.Max(nh, sh));
+                    else if (!hasH) continue;
+
+                    if (double.IsNaN(nh) || double.IsInfinity(nh)) continue;
+                    nh = Math.Clamp(nh, ZMin + 0.5, ZMax - 0.5);
+
+                    int tx = x / TileSize;
+                    int tileIdx = ty * TilesX + tx;
+                    int cell = row * TileSize + (x - tx * TileSize);
+                    double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                    if (Math.Abs(nh - cur) <= 0.02) continue;
+
+                    ushort[] tile = WritableTile(tileIdx);
+                    if (nh < cur) {
+                        removedM3 += cur - nh;
+                        AddToClasses(px, py, cur, nh);
+                    } else {
+                        filledM3 += nh - cur;
+                    }
+                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    touched.Add(tileIdx);
+                }
+            }
+
+            ExcavatedM3 += removedM3;
+            SpoilLooseM3 += filledM3;
             return new List<int>(touched);
         }
 
