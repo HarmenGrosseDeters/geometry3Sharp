@@ -68,7 +68,7 @@ namespace g3
     /// job order and sorted, so the result does not depend on the thread schedule, and the memory is that of a batch, of
     /// the kept pairs and of the sub-step hulls ((SubSteps + 1) * 48 bytes per vertex).
     /// </summary>
-    public partial class MeshSweepCollision
+    public class MeshSweepCollision
     {
         readonly DMesh3 meshA, meshB;
         Vector3d[] endA, endB;
@@ -109,24 +109,6 @@ namespace g3
         public bool Parallel = true;
         /// <summary> false: Contacts holds the pairs that may give the first contact; true: every candidate pair </summary>
         public bool CollectAll = false;
-        /// <summary>
-        /// false (default): a pair of primitives that touch at t = 0 reports a contact at 0 whatever the motion does. true: a
-        /// pair that CCD reports as a contact is moved to <see cref="RestingContacts"/> (and counts in none of
-        /// EarliestTimeOfImpact, EarliestNearContactTime, Contacts or Status) if an exact certificate proves that the two solids stay
-        /// on the two sides of a plane through the contact for the whole step (resting, sliding along the plane or separating), see
-        /// docs/design/CCD.md 10.14. EarliestTimeOfImpact is then the first approaching contact, or +infinity.
-        /// Contract: the meshes are closed, consistently oriented (outward normals) manifold solids, one of them static (end = start)
-        /// and the other moved by one common translation (checked exactly; otherwise nothing is classified and the result is
-        /// the default one), and not a self sweep. Contacts that the certificate does not cover (a vertex on a face
-        /// with no face of the other solid in its plane, edges across each other, stars of the touching vertices that reach over
-        /// the plane) stay contacts: the option never hides a contact it cannot certify.
-        /// </summary>
-        public bool ClassifyRestingContacts = false;
-        /// <summary>
-        /// with ClassifyRestingContacts: the contact pairs the certificate classified as resting, sorted like Contacts (a pair of
-        /// them may touch for a part of the step, but the solids stay apart or in the plane)
-        /// </summary>
-        public List<SweepContact> RestingContacts = new List<SweepContact>();
 
         /// <summary> see MeshSweepStatus </summary>
         public MeshSweepStatus Status;
@@ -183,7 +165,6 @@ namespace g3
         public MeshSweepStatus Compute()
         {
             Contacts = new List<SweepContact>();
-            RestingContacts = new List<SweepContact>();
             CandidatePairs = 0;
             CandidatePairCount = 0;
             PairsSkipped = PairsAbandoned = 0;
@@ -200,7 +181,6 @@ namespace g3
             if (finite(meshA, endA) == false || (self == false && finite(meshB, endB) == false))
                 return Status;
 
-            rigid = ClassifyRestingContacts && self == false ? rigid_mode() : RigidMode.None;
             // half the minimum separation, rounded up (0.5 ms underflows to 0 for ms = 2^-1074)
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             double half = Options.MinSeparation > 0 ? ExactInterval.Up(0.5 * Options.MinSeparation) : 0;
@@ -257,7 +237,6 @@ namespace g3
                 // the batch's pairs and results, grown once and reused (no new large arrays per batch)
                 var flat = new PairRef[0];
                 var results = new CcdResult[0];
-                var resting = new bool[0];
                 Action<int, int> flush = (a, b) => {
                     // (2) the pairs of jobs [a, b), in parallel over the pairs
                     int total = 0;
@@ -266,7 +245,6 @@ namespace g3
                     if (flat.Length < total) {
                         flat = new PairRef[total];
                         results = new CcdResult[total];
-                        resting = new bool[total];
                     }
                     int at = 0;
                     for (int jj = a; jj < b; ++jj) {
@@ -275,9 +253,7 @@ namespace g3
                     }
                     PairRef[] f = flat;
                     CcdResult[] res = results;
-                    bool[] rest = resting;
-                    Action<int, CcdSolver> solve = (k, solver) => { solver.AbandonAfter = PreFilter && CollectAll == false ? bound : double.PositiveInfinity; res[k] = solve_pair(f[k], solver); if (solver.Abandoned) System.Threading.Interlocked.Increment(ref abandoned);
-                        rest[k] = rigid != RigidMode.None && (res[k].Status == CcdStatus.Collision || res[k].Status == CcdStatus.IterationLimit) && is_resting(f[k]); };
+                    Action<int, CcdSolver> solve = (k, solver) => { solver.AbandonAfter = PreFilter && CollectAll == false ? bound : double.PositiveInfinity; res[k] = solve_pair(f[k], solver); if (solver.Abandoned) System.Threading.Interlocked.Increment(ref abandoned); };
                     // in fixed chunks: the bound of a chunk is the smallest near contact time of the chunks before it
                     // (it depends only on the input), so every pair that is not abandoned has its own result
                     int chunk = Math.Max(1, AbandonChunk);
@@ -294,7 +270,7 @@ namespace g3
                         }
                         if (CollectAll == false)
                             for (int k = c0; k < c1; ++k)
-                                if (res[k].Status == CcdStatus.Collision && rest[k] == false)
+                                if (res[k].Status == CcdStatus.Collision)
                                     bound = Math.Min(bound, res[k].NearContactTime);
                     }
                     // (3) the results recorded per job, in order
@@ -304,7 +280,7 @@ namespace g3
                         o.Candidates = jobSkipped[jj];
                         int n = jobPairs[jj].Count;
                         for (int k = at; k < at + n; ++k)
-                            record(o, f[k], res[k], rest[k]);
+                            record(o, f[k], res[k]);
                         at += n;
                         outputs[jj] = o;
                         jobPairs[jj] = null;
@@ -378,9 +354,6 @@ namespace g3
                         Contacts.Add(c);
                 }
             Contacts.Sort(compare);
-            foreach (JobOutput o in outputs)
-                RestingContacts.AddRange(o.Resting);
-            RestingContacts.Sort(compare);
             if (limited) Status = MeshSweepStatus.IterationLimit;
             else if (EarliestNearContactTime < double.PositiveInfinity) Status = MeshSweepStatus.Collision;
             else Status = MeshSweepStatus.NoCollision;
@@ -448,7 +421,6 @@ namespace g3
         sealed class JobOutput
         {
             public readonly List<SweepContact> Kept = new List<SweepContact>();
-            public readonly List<SweepContact> Resting = new List<SweepContact>();
             public long Candidates;
             public double MinTimeOfImpact = double.PositiveInfinity, MinNearContactTime = double.PositiveInfinity;
             public bool Invalid;
@@ -748,13 +720,9 @@ namespace g3
         }
 
         // record a solved pair in its job's output
-        void record(JobOutput o, PairRef p, CcdResult r, bool resting)
+        void record(JobOutput o, PairRef p, CcdResult r)
         {
             ++o.Candidates;
-            if (resting) {
-                o.Resting.Add(new SweepContact { Kind = p.Kind, First = p.First, Second = p.Second, FirstOfMeshA = p.OfA, Result = r });
-                return;
-            }
             if (r.Status == CcdStatus.InvalidInput)
                 o.Invalid = true;
             bool touch = r.Status == CcdStatus.Collision || r.Status == CcdStatus.IterationLimit;
