@@ -781,7 +781,7 @@ namespace gs
                 // would be flagged, so a correctly oriented mesh pays nothing for it. Under the nonzero rule only for an
                 // inside-out one: a cavity that a second container makes "c = 2" keeps its orientation when it meets the first;
                 // an outward component that is flagged, the cavity of an inverted body, is reversed whatever it touches.)
-                if ((nonzero == false || inverted[i]) && nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
+                if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
                     continue;
                 result.Add(closed[i]);
             }
