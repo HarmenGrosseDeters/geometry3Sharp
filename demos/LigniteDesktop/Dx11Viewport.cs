@@ -40,6 +40,39 @@ namespace LigniteDesktop
         }
     }
 
+    public readonly struct ExcavatorPose
+    {
+        public readonly Vector2 Pos; public readonly double Z;
+        public readonly float Yaw, BoomSlew, BoomPitch, WheelSpin;
+        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin)
+        {
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin;
+        }
+    }
+
+    public readonly struct SpreaderPose
+    {
+        public readonly Vector2 Pos; public readonly double Z;
+        public readonly float Yaw, BoomSlew, BoomPitch;
+        public readonly Vector2 BswPos; public readonly double BswZ; public readonly float BswHeading;
+        public SpreaderPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, Vector2 bswPos, double bswZ, float bswHeading)
+        {
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; BswPos = bswPos; BswZ = bswZ; BswHeading = bswHeading;
+        }
+    }
+
+    public readonly struct HopperPose
+    {
+        public readonly Vector2 Pos; public readonly double Z; public readonly float Heading;
+        public HopperPose(Vector2 pos, double z, float heading) { Pos = pos; Z = z; Heading = heading; }
+    }
+
+    public readonly struct BridgePose
+    {
+        public readonly Vector3 Start, End;
+        public BridgePose(Vector3 start, Vector3 end) { Start = start; End = end; }
+    }
+
     public struct SwingSeg
     {
         public float SlewFrom, SlewTo, PitchFrom, PitchTo, Seconds;
@@ -300,6 +333,13 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
+        ID3D11Buffer _spUnderVB, _spUnderIB, _spSuperVB, _spSuperIB, _spBoomVB, _spBoomIB, _bswVB, _bswIB, _hopperVB, _hopperIB, _bridgeVB, _bridgeIB, _cableVB, _cableIB;
+        int _spUnderIdx, _spSuperIdx, _spBoomIdx, _bswIdx, _hopperIdx, _bridgeIdx, _cableIdx;
+        public bool ShowHeroExcavator = true;
+        List<ExcavatorPose> _autoExcPoses = new List<ExcavatorPose>();
+        List<SpreaderPose> _spreaderPoses = new List<SpreaderPose>();
+        List<HopperPose> _hopperPoses = new List<HopperPose>();
+        List<BridgePose> _bridgePoses = new List<BridgePose>();
         ExcavatorSpec _builtSpec = ExcavatorSpec.Bagger288;
 
         int _width = 800, _height = 600;
@@ -516,6 +556,20 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _builtSpec = spec ?? ExcavatorSpec.Bagger288;
             RebuildExcavatorMeshes();
+        }
+
+        public void SetMachinePoses(
+            bool showHeroExcavator,
+            IReadOnlyList<ExcavatorPose> autoExcavators,
+            IReadOnlyList<SpreaderPose> spreaders,
+            IReadOnlyList<HopperPose> hoppers,
+            IReadOnlyList<BridgePose> bridges)
+        {
+            ShowHeroExcavator = showHeroExcavator;
+            _autoExcPoses = autoExcavators != null ? new List<ExcavatorPose>(autoExcavators) : new List<ExcavatorPose>();
+            _spreaderPoses = spreaders != null ? new List<SpreaderPose>(spreaders) : new List<SpreaderPose>();
+            _hopperPoses = hoppers != null ? new List<HopperPose>(hoppers) : new List<HopperPose>();
+            _bridgePoses = bridges != null ? new List<BridgePose>(bridges) : new List<BridgePose>();
         }
 
         public void PlaceExcavator(double x, double y, float yaw)
@@ -748,6 +802,7 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             BuildClipmapMeshes();
             RebuildExcavatorMeshes();
+            RebuildSupportMachineMeshes();
         }
 
         void BuildClipmapMeshes()
@@ -822,8 +877,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (len < 1e-4f) return;
             Vector3 dir = d / len;
             Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
-            Vector3 right = Vector3.Normalize(Vector3.Cross(dir, up));
-            Vector3 nup = Vector3.Cross(right, dir);
+            Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+            Vector3 nup = Vector3.Cross(dir, right);
             Vector3 mid = (a + b) * 0.5f;
             var m = new Matrix4x4(dir.X, dir.Y, dir.Z, 0, right.X, right.Y, right.Z, 0, nup.X, nup.Y, nup.Z, 0, mid.X, mid.Y, mid.Z, 1);
             var tv = new List<VertexPNColor>(); var ti = new List<uint>();
@@ -833,6 +888,111 @@ float4 PSMain(PSIn i) : SV_TARGET
             foreach (var ix in ti) idx.Add(baseV + ix);
         }
 
+        static void AddBeam(List<VertexPNColor> v, List<uint> idx, Vector3 a, Vector3 b, float widthY, float heightZ, Vector3 col)
+        {
+            Vector3 d = b - a;
+            float len = d.Length();
+            if (len < 1e-4f) return;
+            Vector3 dir = d / len;
+            Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+            Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+            Vector3 nup = Vector3.Cross(dir, right);
+            Vector3 mid = (a + b) * 0.5f;
+            var m = new Matrix4x4(dir.X, dir.Y, dir.Z, 0, right.X, right.Y, right.Z, 0, nup.X, nup.Y, nup.Z, 0, mid.X, mid.Y, mid.Z, 1);
+            var tv = new List<VertexPNColor>(); var ti = new List<uint>();
+            AddBox(tv, ti, Vector3.Zero, new Vector3(len, widthY, heightZ), col);
+            uint baseV = (uint)v.Count;
+            foreach (var vx in tv) v.Add(new VertexPNColor { Pos = Vector3.Transform(vx.Pos, m), Normal = Vector3.TransformNormal(vx.Normal, m), Color = col });
+            foreach (var ix in ti) idx.Add(baseV + ix);
+        }
+
+        static void AddCylinderPrism(List<VertexPNColor> v, List<uint> idx, Vector3 center, Vector3 axis, float radius, float length, int sides, Vector3 col)
+        {
+            float axLen = axis.Length();
+            if (axLen < 1e-5f || radius <= 0f || length <= 0f || sides < 5) return;
+            Vector3 ax = axis / axLen;
+            Vector3 up = MathF.Abs(ax.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+            Vector3 u = Vector3.Normalize(Vector3.Cross(up, ax));
+            Vector3 w = Vector3.Cross(ax, u);
+            Vector3 p0 = center - ax * (length * 0.5f);
+            Vector3 p1 = center + ax * (length * 0.5f);
+
+            for (int k = 0; k < sides; ++k) {
+                float a0 = 2f * MathF.PI * k / sides;
+                float a1 = 2f * MathF.PI * ((k + 1) % sides) / sides;
+                Vector3 r0 = u * MathF.Cos(a0) + w * MathF.Sin(a0);
+                Vector3 r1 = u * MathF.Cos(a1) + w * MathF.Sin(a1);
+                Vector3 nMid = Vector3.Normalize(r0 + r1);
+                uint b = (uint)v.Count;
+                v.Add(new VertexPNColor { Pos = p0 + r0 * radius, Normal = nMid, Color = col });
+                v.Add(new VertexPNColor { Pos = p0 + r1 * radius, Normal = nMid, Color = col });
+                v.Add(new VertexPNColor { Pos = p1 + r1 * radius, Normal = nMid, Color = col });
+                v.Add(new VertexPNColor { Pos = p1 + r0 * radius, Normal = nMid, Color = col });
+                idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
+                idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
+            }
+            // front (+ax) and back (-ax) end caps
+            uint cBack = (uint)v.Count;
+            v.Add(new VertexPNColor { Pos = p0, Normal = -ax, Color = col });
+            for (int k = 0; k < sides; ++k) {
+                float a0 = 2f * MathF.PI * k / sides;
+                v.Add(new VertexPNColor { Pos = p0 + (u * MathF.Cos(a0) + w * MathF.Sin(a0)) * radius, Normal = -ax, Color = col });
+            }
+            for (int k = 0; k < sides; ++k) {
+                idx.Add(cBack);
+                idx.Add(cBack + 1 + (uint)((k + 1) % sides));
+                idx.Add(cBack + 1 + (uint)k);
+            }
+            uint cFront = (uint)v.Count;
+            v.Add(new VertexPNColor { Pos = p1, Normal = ax, Color = col });
+            for (int k = 0; k < sides; ++k) {
+                float a0 = 2f * MathF.PI * k / sides;
+                v.Add(new VertexPNColor { Pos = p1 + (u * MathF.Cos(a0) + w * MathF.Sin(a0)) * radius, Normal = ax, Color = col });
+            }
+            for (int k = 0; k < sides; ++k) {
+                idx.Add(cFront);
+                idx.Add(cFront + 1 + (uint)k);
+                idx.Add(cFront + 1 + (uint)((k + 1) % sides));
+            }
+        }
+
+        static void AddTrussBeam(
+            List<VertexPNColor> v, List<uint> idx,
+            Vector3 p0, Vector3 p1, float halfW, float halfH, int bays,
+            float chordThick, float braceThick, Vector3 chordCol, Vector3 braceCol)
+        {
+            Vector3 d = p1 - p0;
+            float len = d.Length();
+            if (len < 1e-3f) return;
+            Vector3 dir = d / len;
+            Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+            Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+            Vector3 nup = Vector3.Cross(dir, right);
+
+            Vector3 Corner(int b, float sy, float sz) =>
+                p0 + dir * (len * b / bays) + right * (sy * halfW) + nup * (sz * halfH);
+
+            // 4 continuous main chords
+            AddRod(v, idx, Corner(0, -1, -1), Corner(bays, -1, -1), chordThick, chordCol);
+            AddRod(v, idx, Corner(0, 1, -1), Corner(bays, 1, -1), chordThick, chordCol);
+            AddRod(v, idx, Corner(0, -1, 1), Corner(bays, -1, 1), chordThick, chordCol);
+            AddRod(v, idx, Corner(0, 1, 1), Corner(bays, 1, 1), chordThick, chordCol);
+
+            for (int b = 0; b <= bays; ++b) {
+                // vertical posts & top/bottom cross frames
+                AddRod(v, idx, Corner(b, -1, -1), Corner(b, -1, 1), braceThick, braceCol);
+                AddRod(v, idx, Corner(b, 1, -1), Corner(b, 1, 1), braceThick, braceCol);
+                AddRod(v, idx, Corner(b, -1, 1), Corner(b, 1, 1), braceThick, braceCol);
+                AddRod(v, idx, Corner(b, -1, -1), Corner(b, 1, -1), braceThick, braceCol);
+                if (b < bays) {
+                    bool flip = (b & 1) == 0;
+                    AddRod(v, idx, Corner(b, -1, flip ? -1 : 1), Corner(b + 1, -1, flip ? 1 : -1), braceThick * 0.9f, braceCol);
+                    AddRod(v, idx, Corner(b, 1, flip ? -1 : 1), Corner(b + 1, 1, flip ? 1 : -1), braceThick * 0.9f, braceCol);
+                    AddRod(v, idx, Corner(b, -1, 1), Corner(b + 1, 1, 1), braceThick * 0.8f, braceCol);
+                }
+            }
+        }
+
         void RebuildExcavatorMeshes()
         {
             _underVB?.Dispose(); _underIB?.Dispose();
@@ -840,70 +1000,290 @@ float4 PSMain(PSIn i) : SV_TARGET
             _boomVB?.Dispose(); _boomIB?.Dispose();
             _wheelVB?.Dispose(); _wheelIB?.Dispose();
 
-            var yellow = new Vector3(0.94f, 0.66f, 0.0f);
-            var dark = new Vector3(0.20f, 0.21f, 0.23f);
-            var steel = new Vector3(0.55f, 0.58f, 0.61f);
-            var belt = new Vector3(0.12f, 0.13f, 0.15f);
+            var yellow = new Vector3(0.95f, 0.68f, 0.05f);
+            var orange = new Vector3(0.92f, 0.42f, 0.08f);
+            var dark = new Vector3(0.18f, 0.19f, 0.22f);
+            var steel = new Vector3(0.58f, 0.61f, 0.65f);
+            var lightSteel = new Vector3(0.76f, 0.79f, 0.83f);
+            var glass = new Vector3(0.28f, 0.68f, 0.88f);
+            var belt = new Vector3(0.10f, 0.11f, 0.13f);
+            var concrete = new Vector3(0.45f, 0.46f, 0.48f);
             var e = _builtSpec;
 
+            // 1. Undercarriage (12 crawlers in 3 bogie groups + 3-point equalizer triangle + slewing ring + cable drum)
             var uv = new List<VertexPNColor>(); var ui = new List<uint>();
-            float track = MathF.Min(3.8f, (float)e.Width / 12f);
-            foreach (float x in new[] { -14f, 0f, 14f }) {
-                for (int k = 0; k < 4; ++k)
-                    AddBox(uv, ui, new Vector3(x, -(float)e.Width / 2f + track / 2f + k * ((float)e.Width - track) / 3f, 2.25f), new Vector3(18, track, 4.5f), dark);
-                AddBox(uv, ui, new Vector3(x, 0, 5.5f), new Vector3(10, (float)e.Width - 2f, 2.5f), steel);
+            float trackW = MathF.Min(3.8f, (float)e.Width / 12f);
+            foreach (float x in new[] { -15f, 0f, 15f }) {
+                for (int k = 0; k < 4; ++k) {
+                    float ty = -(float)e.Width / 2f + trackW / 2f + k * ((float)e.Width - trackW) / 3f;
+                    AddBox(uv, ui, new Vector3(x, ty, 2.2f), new Vector3(16f, trackW, 3.6f), dark);
+                    AddBox(uv, ui, new Vector3(x, ty, 2.2f), new Vector3(12f, trackW * 1.06f, 1.4f), steel);
+                    AddCylinderPrism(uv, ui, new Vector3(x + 8.0f, ty, 2.2f), Vector3.UnitY, 2.0f, trackW * 0.96f, 12, dark);
+                    AddCylinderPrism(uv, ui, new Vector3(x - 8.0f, ty, 2.2f), Vector3.UnitY, 2.0f, trackW * 0.96f, 12, dark);
+                    AddBox(uv, ui, new Vector3(x, ty, 4.1f), new Vector3(18f, trackW * 0.95f, 0.5f), steel);
+                    AddBox(uv, ui, new Vector3(x, ty, 0.4f), new Vector3(18f, trackW * 0.95f, 0.5f), steel);
+                }
+                AddBeam(uv, ui, new Vector3(x, -(float)e.Width * 0.48f, 5.2f), new Vector3(x, (float)e.Width * 0.48f, 5.2f), 5.5f, 2.0f, steel);
             }
-            AddBox(uv, ui, new Vector3(0, 0, 7.5f), new Vector3(24, 24, 3.5f), steel);
+            AddBeam(uv, ui, new Vector3(-15, 0, 6.8f), new Vector3(15, 0, 6.8f), 12f, 2.4f, steel);
+            AddRod(uv, ui, new Vector3(-15, -14, 6.2f), new Vector3(15, 0, 6.8f), 3.0f, yellow);
+            AddRod(uv, ui, new Vector3(-15, 14, 6.2f), new Vector3(15, 0, 6.8f), 3.0f, yellow);
+            AddCylinderPrism(uv, ui, new Vector3(0, 0, 9.2f), Vector3.UnitZ, 12.0f, 2.8f, 20, dark);
+            AddCylinderPrism(uv, ui, new Vector3(0, 0, 10.6f), Vector3.UnitZ, 10.8f, 1.0f, 20, orange);
+            // High-voltage trailing cable reel drum on rear bogie
+            AddCylinderPrism(uv, ui, new Vector3(-22, 11, 5.0f), Vector3.UnitY, 2.8f, 4.2f, 14, orange);
             _underIdx = ui.Count;
             _underVB = _device.CreateBuffer(uv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _underIB = _device.CreateBuffer(ui.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
+            // 2. Superstructure: machinery deck, louvered houses, glazed cab, lattice A-frame tower, lattice counterweight truss + ballast slabs
             var sv = new List<VertexPNColor>(); var si = new List<uint>();
-            AddBox(sv, si, new Vector3(-2, 0, 14), new Vector3(42, 26, 13), yellow);
-            AddBox(sv, si, new Vector3(10, 5.5f, 24.5f), new Vector3(14, 10, 8), yellow);
-            AddBox(sv, si, new Vector3(-28, 0, 19), new Vector3(24, 16, 12), dark);
-            var topL = new Vector3(-6, 4.5f, (float)e.Height);
-            var topR = new Vector3(-6, -4.5f, (float)e.Height);
-            AddRod(sv, si, new Vector3(-10, 9, 20), topL, 3.2f, steel);
-            AddRod(sv, si, new Vector3(-10, -9, 20), topR, 3.2f, steel);
-            AddRod(sv, si, topL, topR, 3.0f, steel);
-            AddBox(sv, si, new Vector3(-56, 0, 31), new Vector3(28, 16, 13), dark);
-            AddRod(sv, si, new Vector3(-12, 5, 32), new Vector3(-56, 5, 33), 2.4f, yellow);
-            AddRod(sv, si, new Vector3(-12, -5, 32), new Vector3(-56, -5, 33), 2.4f, yellow);
-            AddRod(sv, si, topL, new Vector3(-56, 5, 36), 0.8f, steel);
-            AddRod(sv, si, topR, new Vector3(-56, -5, 36), 0.8f, steel);
-            float bLen = MathF.Max(45f, (float)e.Length * 0.36f);
-            AddRod(sv, si, new Vector3(-14, 1.5f, 22), new Vector3(-14 - bLen, 1.5f, 14), 1.6f, yellow);
-            AddRod(sv, si, new Vector3(-14, -1.5f, 22), new Vector3(-14 - bLen, -1.5f, 14), 1.6f, yellow);
-            AddRod(sv, si, new Vector3(-14, 0, 22.6f), new Vector3(-14 - bLen, 0, 14.6f), 2.4f, belt);
-            AddBox(sv, si, new Vector3(-14 - bLen, 6.5f, 1.6f), new Vector3(14, 3.2f, 3.2f), dark);
-            AddBox(sv, si, new Vector3(-14 - bLen, -6.5f, 1.6f), new Vector3(14, 3.2f, 3.2f), dark);
-            AddBox(sv, si, new Vector3(-14 - bLen, 0, 11), new Vector3(8, 8, 9), yellow);
+            AddBox(sv, si, new Vector3(-6, 0, 11.8f), new Vector3(48, 30, 2.2f), steel);
+            // Perimeter deck safety railings
+            AddRod(sv, si, new Vector3(-29, 14.5f, 14.2f), new Vector3(17, 14.5f, 14.2f), 0.35f, yellow);
+            AddRod(sv, si, new Vector3(-29, -14.5f, 14.2f), new Vector3(17, -14.5f, 14.2f), 0.35f, yellow);
+            // Main machinery house + dark cooling louvers + exhaust stacks + upper switchgear room
+            AddBox(sv, si, new Vector3(-4, 0, 17.5f), new Vector3(38, 24, 9.5f), yellow);
+            AddBox(sv, si, new Vector3(-4, 12.1f, 18.0f), new Vector3(26, 0.6f, 5.0f), dark);
+            AddBox(sv, si, new Vector3(-4, -12.1f, 18.0f), new Vector3(26, 0.6f, 5.0f), dark);
+            AddBox(sv, si, new Vector3(-24, 0, 19.0f), new Vector3(12, 18, 10), dark);
+            AddBox(sv, si, new Vector3(2, 0, 23.8f), new Vector3(22, 16, 4.5f), lightSteel);
+            // Forward glazed operator cab + stair access
+            AddBox(sv, si, new Vector3(14, 7.5f, 24.5f), new Vector3(9, 7, 6.2f), yellow);
+            AddBox(sv, si, new Vector3(18.6f, 7.5f, 25.0f), new Vector3(0.4f, 5.8f, 3.6f), glass);
+            AddBox(sv, si, new Vector3(14, 11.1f, 25.0f), new Vector3(6.5f, 0.4f, 3.6f), glass);
+            // Central discharge hopper drum receiving boom belt material for articulated loading bridge
+            AddCylinderPrism(sv, si, new Vector3(0, 0, 13.5f), Vector3.UnitZ, 4.2f, 5.0f, 14, dark);
+
+            // True 3D 4-chord cross-braced lattice A-frame main pylon
+            float towerH = (float)e.Height;
+            var pBaseL = new Vector3(-8, 9.2f, 22f);
+            var pBaseR = new Vector3(-8, -9.2f, 22f);
+            var topL = new Vector3(-4, 5.0f, towerH);
+            var topR = new Vector3(-4, -5.0f, towerH);
+            AddTrussBeam(sv, si, pBaseL, topL, 2.2f, 2.2f, 6, 1.0f, 0.55f, lightSteel, steel);
+            AddTrussBeam(sv, si, pBaseR, topR, 2.2f, 2.2f, 6, 1.0f, 0.55f, lightSteel, steel);
+            AddTrussBeam(sv, si, topL + new Vector3(0, 1.5f, 0), topR + new Vector3(0, -1.5f, 0), 1.8f, 1.8f, 3, 0.95f, 0.5f, orange, lightSteel);
+            AddTrussBeam(sv, si, Vector3.Lerp(pBaseL, topL, 0.52f), Vector3.Lerp(pBaseR, topR, 0.52f), 1.4f, 1.4f, 3, 0.8f, 0.45f, lightSteel, steel);
+            AddCylinderPrism(sv, si, topL + new Vector3(1.0f, 0, 1.2f), Vector3.UnitY, 2.2f, 1.6f, 14, orange);
+            AddCylinderPrism(sv, si, topR + new Vector3(1.0f, 0, 1.2f), Vector3.UnitY, 2.2f, 1.6f, 14, orange);
+
+            // Lattice counterweight boom + stacked concrete ballast slabs + multi-strand tension guys
+            var cwL = new Vector3(-60, 5.8f, 33f);
+            var cwR = new Vector3(-60, -5.8f, 33f);
+            AddTrussBeam(sv, si, new Vector3(-12, 5.8f, 25f), cwL, 1.6f, 2.0f, 6, 0.9f, 0.45f, yellow, steel);
+            AddTrussBeam(sv, si, new Vector3(-12, -5.8f, 25f), cwR, 1.6f, 2.0f, 6, 0.9f, 0.45f, yellow, steel);
+            AddTrussBeam(sv, si, cwL, cwR, 1.5f, 1.5f, 3, 0.85f, 0.45f, dark, steel);
+            AddBox(sv, si, new Vector3(-58, 0, 31.5f), new Vector3(24, 15, 11), dark);
+            for (int k = 0; k < 4; ++k)
+                AddBox(sv, si, new Vector3(-52 - k * 4.5f, 0, 38.2f), new Vector3(3.5f, 13.5f, 2.2f), concrete);
+            AddBox(sv, si, new Vector3(-70.2f, 0, 31.5f), new Vector3(0.6f, 14.5f, 3.0f), orange);
+            // Multi-strand guy stays from A-frame tower sheaves to counterweight & rear struts
+            AddRod(sv, si, topL, cwL + new Vector3(0, 0, 3f), 0.7f, steel);
+            AddRod(sv, si, topR, cwR + new Vector3(0, 0, 3f), 0.7f, steel);
+            AddRod(sv, si, topL, new Vector3(-42, 5.8f, 31f), 0.55f, lightSteel);
+            AddRod(sv, si, topR, new Vector3(-42, -5.8f, 31f), 0.55f, lightSteel);
+
+            // Boom pivot trunnion housings at (4, +/-4, 30)
+            AddCylinderPrism(sv, si, new Vector3(4, 0, 30), Vector3.UnitY, 2.0f, 9.5f, 12, orange);
             _superIdx = si.Count;
             _superVB = _device.CreateBuffer(sv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _superIB = _device.CreateBuffer(si.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
+            // 3. Bucket-Wheel Lattice Boom: 4-chord 3D steel truss + troughed belt + walkways + hoist guys + wheel drive gearbox + front cab + Austragsschurre
             var bv = new List<VertexPNColor>(); var bi = new List<uint>();
             float hubZ = (float)e.Wheel / 2f + 1f;
             var relHub = new Vector3((float)e.Reach - 4f, 0, hubZ - 30f);
-            AddRod(bv, bi, new Vector3(0, 2.8f, 0), relHub + new Vector3(0, 2.8f, 0), 2.2f, yellow);
-            AddRod(bv, bi, new Vector3(0, -2.8f, 0), relHub + new Vector3(0, -2.8f, 0), 2.2f, yellow);
-            AddRod(bv, bi, new Vector3(0, 0, -0.5f), relHub + new Vector3(0, 0, -0.5f), 3.2f, belt);
+            Vector3 boomDir = Vector3.Normalize(relHub);
+            Vector3 spreaderTop = relHub * 0.76f + new Vector3(0, 0, 8.0f);
+            AddTrussBeam(bv, bi, Vector3.Zero, relHub - boomDir * 3.5f, 3.3f, 3.2f, 10, 0.95f, 0.50f, yellow, lightSteel);
+            // Troughed conveyor belt + side walkway safety rails + periodic idler frames
+            AddBeam(bv, bi, new Vector3(1.5f, 0, -0.4f), relHub - boomDir * 2.0f + new Vector3(0, 0, -0.4f), 3.0f, 0.65f, belt);
+            AddRod(bv, bi, new Vector3(2, 4.1f, -0.5f), relHub + new Vector3(-4, 4.1f, -0.5f), 0.35f, orange);
+            AddRod(bv, bi, new Vector3(2, -4.1f, -0.5f), relHub + new Vector3(-4, -4.1f, -0.5f), 0.35f, orange);
+            // Boom suspension A-frame spreader bar (dynamic hoist cables drawn live in RenderScene between boom & tower sheaves)
+            AddRod(bv, bi, relHub * 0.72f + new Vector3(0, 3.3f, 3.2f), spreaderTop + new Vector3(0, 3.0f, 0), 0.8f, orange);
+            AddRod(bv, bi, relHub * 0.72f + new Vector3(0, -3.3f, 3.2f), spreaderTop + new Vector3(0, -3.0f, 0), 0.8f, orange);
+            AddRod(bv, bi, spreaderTop + new Vector3(0, 3.0f, 0), spreaderTop + new Vector3(0, -3.0f, 0), 0.8f, orange);
+            // Boom-tip cantilevered operator cabin (glass windows) + heavy planetary gearbox housing + Austragsschurre ring chute
+            AddBox(bv, bi, relHub + new Vector3(-11f, 5.4f, 2.2f), new Vector3(6.5f, 4.2f, 4.2f), yellow);
+            AddBox(bv, bi, relHub + new Vector3(-7.7f, 5.4f, 2.5f), new Vector3(0.4f, 3.4f, 2.6f), glass);
+            AddCylinderPrism(bv, bi, relHub + new Vector3(0, -4.2f, 0), Vector3.UnitY, 2.8f, 4.5f, 12, dark);
+            AddBox(bv, bi, relHub + new Vector3(-1.5f, -5.8f, 0), new Vector3(7.0f, 3.0f, 3.2f), orange);
+            AddBox(bv, bi, relHub + new Vector3(-3.5f, 0.8f, 0.5f), new Vector3(4.5f, 4.2f, 6.0f), dark); // Austragsschurre
             _boomIdx = bi.Count;
             _boomVB = _device.CreateBuffer(bv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _boomIB = _device.CreateBuffer(bi.ToArray().AsSpan(), BindFlags.IndexBuffer);
 
+            // 4. Bucket Wheel: central shaft, outer/inner 24-segment circular steel rings, dual spokes, 3-part scoop buckets with cutting teeth
             var wv = new List<VertexPNColor>(); var wi = new List<uint>();
             float R = (float)e.Wheel / 2f;
-            AddBox(wv, wi, Vector3.Zero, new Vector3(3.5f, 5.5f, 3.5f), steel);
+            AddCylinderPrism(wv, wi, Vector3.Zero, Vector3.UnitY, 2.4f, 6.2f, 16, orange);
+            AddCylinderPrism(wv, wi, Vector3.Zero, Vector3.UnitY, 3.4f, 2.2f, 16, dark);
+            const int ringSegs = 24;
+            for (int k = 0; k < ringSegs; ++k) {
+                float a0 = (float)k / ringSegs * MathF.PI * 2f;
+                float a1 = (float)(k + 1) / ringSegs * MathF.PI * 2f;
+                Vector3 o0 = new Vector3(MathF.Cos(a0) * (R - 1.1f), 0, MathF.Sin(a0) * (R - 1.1f));
+                Vector3 o1 = new Vector3(MathF.Cos(a1) * (R - 1.1f), 0, MathF.Sin(a1) * (R - 1.1f));
+                AddRod(wv, wi, o0 + new Vector3(0, 1.3f, 0), o1 + new Vector3(0, 1.3f, 0), 0.75f, orange);
+                AddRod(wv, wi, o0 + new Vector3(0, -1.3f, 0), o1 + new Vector3(0, -1.3f, 0), 0.75f, orange);
+                Vector3 i0 = new Vector3(MathF.Cos(a0) * (R * 0.55f), 0, MathF.Sin(a0) * (R * 0.55f));
+                Vector3 i1 = new Vector3(MathF.Cos(a1) * (R * 0.55f), 0, MathF.Sin(a1) * (R * 0.55f));
+                AddRod(wv, wi, i0, i1, 0.55f, lightSteel);
+            }
             for (int i = 0; i < e.Buckets; ++i) {
                 float a = (float)i / e.Buckets * MathF.PI * 2f;
-                AddBox(wv, wi, new Vector3(MathF.Cos(a) * R, 0, MathF.Sin(a) * R), new Vector3(2.8f, 3.4f, 2.8f), yellow);
-                AddRod(wv, wi, Vector3.Zero, new Vector3(MathF.Cos(a) * (R - 1f), 0, MathF.Sin(a) * (R - 1f)), 1.0f, steel);
+                float at = a + 0.14f;
+                Vector3 rad = new Vector3(MathF.Cos(a), 0, MathF.Sin(a));
+                Vector3 tan = new Vector3(-MathF.Sin(a), 0, MathF.Cos(a));
+                // Twin radial spokes
+                AddRod(wv, wi, new Vector3(0, 1.3f, 0), rad * (R - 1.0f) + new Vector3(0, 1.3f, 0), 0.55f, steel);
+                AddRod(wv, wi, new Vector3(0, -1.3f, 0), rad * (R - 1.0f) + new Vector3(0, -1.3f, 0), 0.55f, steel);
+                // 3-part scoop bucket: back scoop, cheeks, hardened dark cutting lip
+                Vector3 bPos = rad * R;
+                AddBeam(wv, wi, bPos - tan * 1.4f, bPos + tan * 1.4f, 3.2f, 2.2f, yellow);
+                AddBeam(wv, wi, bPos + tan * 1.1f + rad * 0.6f, bPos + tan * 1.9f + rad * 0.3f, 3.4f, 0.9f, dark);
             }
             _wheelIdx = wi.Count;
             _wheelVB = _device.CreateBuffer(wv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _wheelIB = _device.CreateBuffer(wi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        void RebuildSupportMachineMeshes()
+        {
+            _spUnderVB?.Dispose(); _spUnderIB?.Dispose();
+            _spSuperVB?.Dispose(); _spSuperIB?.Dispose();
+            _spBoomVB?.Dispose(); _spBoomIB?.Dispose();
+            _bswVB?.Dispose(); _bswIB?.Dispose();
+            _hopperVB?.Dispose(); _hopperIB?.Dispose();
+            _bridgeVB?.Dispose(); _bridgeIB?.Dispose();
+            _cableVB?.Dispose(); _cableIB?.Dispose();
+
+            var yellow = new Vector3(0.95f, 0.68f, 0.05f);
+            var orange = new Vector3(0.92f, 0.42f, 0.08f);
+            var sky = new Vector3(0.18f, 0.65f, 0.90f);
+            var dark = new Vector3(0.18f, 0.19f, 0.22f);
+            var steel = new Vector3(0.58f, 0.61f, 0.65f);
+            var lightSteel = new Vector3(0.76f, 0.79f, 0.83f);
+            var glass = new Vector3(0.28f, 0.68f, 0.88f);
+            var belt = new Vector3(0.10f, 0.11f, 0.13f);
+            var concrete = new Vector3(0.45f, 0.46f, 0.48f);
+
+            // 1. Spreader Undercarriage (6 wide crawlers, equalizer deck, slewing ring)
+            var suv = new List<VertexPNColor>(); var sui = new List<uint>();
+            foreach (float x in new[] { -11f, 0f, 11f }) {
+                foreach (float ty in new[] { -10f, 10f }) {
+                    AddBox(suv, sui, new Vector3(x, ty, 2.0f), new Vector3(13f, 3.4f, 3.2f), dark);
+                    AddCylinderPrism(suv, sui, new Vector3(x + 6.5f, ty, 2.0f), Vector3.UnitY, 1.7f, 3.3f, 12, dark);
+                    AddCylinderPrism(suv, sui, new Vector3(x - 6.5f, ty, 2.0f), Vector3.UnitY, 1.7f, 3.3f, 12, dark);
+                    AddBox(suv, sui, new Vector3(x, ty, 3.7f), new Vector3(14f, 3.2f, 0.45f), steel);
+                }
+                AddBeam(suv, sui, new Vector3(x, -11.5f, 4.6f), new Vector3(x, 11.5f, 4.6f), 4.4f, 1.8f, steel);
+            }
+            AddBeam(suv, sui, new Vector3(-11, 0, 5.8f), new Vector3(11, 0, 5.8f), 10f, 2.0f, steel);
+            AddCylinderPrism(suv, sui, new Vector3(0, 0, 8.0f), Vector3.UnitZ, 9.5f, 2.4f, 20, dark);
+            AddCylinderPrism(suv, sui, new Vector3(0, 0, 9.2f), Vector3.UnitZ, 8.6f, 0.8f, 20, orange);
+            _spUnderIdx = sui.Count;
+            _spUnderVB = _device.CreateBuffer(suv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _spUnderIB = _device.CreateBuffer(sui.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 2. Spreader Superstructure (house, glazed cab, lattice A-frame pylon, counterweight boom)
+            var ssv = new List<VertexPNColor>(); var ssi = new List<uint>();
+            AddBox(ssv, ssi, new Vector3(-2, 0, 10.5f), new Vector3(32, 22, 2.0f), steel);
+            AddBox(ssv, ssi, new Vector3(-1, 0, 15.0f), new Vector3(24, 16, 7.5f), yellow);
+            AddBox(ssv, ssi, new Vector3(-1, 8.1f, 15.2f), new Vector3(16, 0.5f, 4.0f), dark);
+            AddBox(ssv, ssi, new Vector3(10, 5.5f, 20.5f), new Vector3(7.5f, 6.0f, 5.0f), yellow);
+            AddBox(ssv, ssi, new Vector3(13.8f, 5.5f, 21.0f), new Vector3(0.4f, 4.8f, 3.0f), glass);
+            AddCylinderPrism(ssv, ssi, new Vector3(0, 0, 12.0f), Vector3.UnitZ, 3.6f, 4.2f, 14, dark);
+            var spBaseL = new Vector3(-3, 7.5f, 19f);
+            var spBaseR = new Vector3(-3, -7.5f, 19f);
+            var spTopL = new Vector3(-1, 4.2f, 48f);
+            var spTopR = new Vector3(-1, -4.2f, 48f);
+            AddTrussBeam(ssv, ssi, spBaseL, spTopL, 1.8f, 1.8f, 5, 0.85f, 0.45f, lightSteel, steel);
+            AddTrussBeam(ssv, ssi, spBaseR, spTopR, 1.8f, 1.8f, 5, 0.85f, 0.45f, lightSteel, steel);
+            AddTrussBeam(ssv, ssi, spTopL + new Vector3(0, 1.2f, 0), spTopR + new Vector3(0, -1.2f, 0), 1.4f, 1.4f, 2, 0.8f, 0.45f, orange, lightSteel);
+            var scwL = new Vector3(-30, 4.5f, 21f);
+            var scwR = new Vector3(-30, -4.5f, 21f);
+            AddTrussBeam(ssv, ssi, new Vector3(-8, 4.5f, 17f), scwL, 1.3f, 1.5f, 4, 0.75f, 0.4f, yellow, steel);
+            AddTrussBeam(ssv, ssi, new Vector3(-8, -4.5f, 17f), scwR, 1.3f, 1.5f, 4, 0.75f, 0.4f, yellow, steel);
+            AddBox(ssv, ssi, new Vector3(-29, 0, 20.5f), new Vector3(14, 12, 8.5f), dark);
+            AddBox(ssv, ssi, new Vector3(-28, 0, 25.5f), new Vector3(10, 11, 2.0f), concrete);
+            AddRod(ssv, ssi, spTopL, scwL + new Vector3(0, 0, 2f), 0.6f, steel);
+            AddRod(ssv, ssi, spTopR, scwR + new Vector3(0, 0, 2f), 0.6f, steel);
+            AddCylinderPrism(ssv, ssi, new Vector3(4, 0, 17f), Vector3.UnitY, 1.5f, 7.5f, 12, orange);
+            _spSuperIdx = ssi.Count;
+            _spSuperVB = _device.CreateBuffer(ssv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _spSuperIB = _device.CreateBuffer(ssi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 3. Spreader 100 m Lattice Discharge Boom (pivoted at (4, 0, 17))
+            var sbv = new List<VertexPNColor>(); var sbi = new List<uint>();
+            float spLen = (float)SpreaderAgent.BoomLengthM;
+            AddTrussBeam(sbv, sbi, Vector3.Zero, new Vector3(spLen, 0, 0), 2.5f, 2.4f, 11, 0.8f, 0.42f, yellow, lightSteel);
+            AddBeam(sbv, sbi, new Vector3(0, 0, -0.3f), new Vector3(spLen - 1.5f, 0, -0.3f), 2.4f, 0.55f, belt);
+            AddRod(sbv, sbi, new Vector3(2, 3.2f, 0), new Vector3(spLen - 2, 3.2f, 0), 0.30f, orange);
+            AddRod(sbv, sbi, new Vector3(2, -3.2f, 0), new Vector3(spLen - 2, -3.2f, 0), 0.30f, orange);
+            // Discharge head pulley & dust chute at boom tip (live guy cables drawn in RenderScene)
+            AddCylinderPrism(sbv, sbi, new Vector3(spLen, 0, -0.2f), Vector3.UnitY, 1.5f, 3.2f, 12, orange);
+            AddBox(sbv, sbi, new Vector3(spLen + 1.0f, 0, -3.0f), new Vector3(3.6f, 3.2f, 5.2f), orange);
+            _spBoomIdx = sbi.Count;
+            _spBoomVB = _device.CreateBuffer(sbv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _spBoomIB = _device.CreateBuffer(sbi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 4. Bandschleifenwagen (BSW): 4-crawler portal + inclined belt-loop ramp lifting Kippstrossenband to feeder chute
+            var bswv = new List<VertexPNColor>(); var bswi = new List<uint>();
+            foreach (float cx in new[] { -6f, 6f })
+                foreach (float cy in new[] { -4.2f, 4.2f }) {
+                    AddBox(bswv, bswi, new Vector3(cx, cy, 1.4f), new Vector3(6.5f, 2.2f, 2.2f), dark);
+                    AddCylinderPrism(bswv, bswi, new Vector3(cx + 3.2f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
+                    AddCylinderPrism(bswv, bswi, new Vector3(cx - 3.2f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
+                }
+            AddBox(bswv, bswi, new Vector3(0, 0, 3.8f), new Vector3(16, 10.5f, 1.8f), steel);
+            AddTrussBeam(bswv, bswi, new Vector3(-9, 0, 3.5f), new Vector3(13, 0, 11.5f), 2.1f, 1.8f, 4, 0.6f, 0.35f, sky, lightSteel);
+            AddBeam(bswv, bswi, new Vector3(-9, 0, 3.6f), new Vector3(13, 0, 11.6f), 2.4f, 0.45f, belt);
+            AddBox(bswv, bswi, new Vector3(12, 0, 8.8f), new Vector3(4.5f, 4.5f, 5.0f), yellow);
+            AddBox(bswv, bswi, new Vector3(3, 5.8f, 6.2f), new Vector3(4.2f, 3.2f, 3.2f), glass);
+            _bswIdx = bswi.Count;
+            _bswVB = _device.CreateBuffer(bswv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _bswIB = _device.CreateBuffer(bswi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 5. Trichterwagen (mobile rail-mounted hopper car riding on fixed Strossenband)
+            var hv = new List<VertexPNColor>(); var hi = new List<uint>();
+            foreach (float cx in new[] { -5.5f, 5.5f })
+                foreach (float cy in new[] { -4.4f, 4.4f }) {
+                    AddBox(hv, hi, new Vector3(cx, cy, 1.4f), new Vector3(6.2f, 2.2f, 2.2f), dark);
+                    AddCylinderPrism(hv, hi, new Vector3(cx + 3.0f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
+                    AddCylinderPrism(hv, hi, new Vector3(cx - 3.0f, cy, 1.4f), Vector3.UnitY, 1.1f, 2.1f, 10, dark);
+                }
+            AddBox(hv, hi, new Vector3(0, 0, 4.0f), new Vector3(15, 10.5f, 1.8f), steel);
+            // Wide flared trapezoidal steel receiving hopper (4 angled walls + dark throat)
+            AddBeam(hv, hi, new Vector3(-5.0f, 0, 7.6f), new Vector3(5.0f, 0, 7.6f), 11.5f, 4.2f, orange);
+            AddBeam(hv, hi, new Vector3(-3.8f, 0, 8.4f), new Vector3(3.8f, 0, 8.4f), 8.2f, 3.2f, dark);
+            AddBox(hv, hi, new Vector3(0, 5.8f, 6.6f), new Vector3(4.5f, 3.2f, 3.4f), sky);
+            AddBox(hv, hi, new Vector3(0, 7.5f, 6.8f), new Vector3(3.2f, 0.35f, 2.0f), glass);
+            _hopperIdx = hi.Count;
+            _hopperVB = _device.CreateBuffer(hv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _hopperIB = _device.CreateBuffer(hi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 6. Articulated Connecting Lattice Bridge (unit length X=0..1, scaled by distance in RenderScene)
+            var brv = new List<VertexPNColor>(); var bri = new List<uint>();
+            AddTrussBeam(brv, bri, new Vector3(0, 0, 0), new Vector3(1, 0, 0), 2.1f, 1.9f, 4, 0.03f, 0.018f, yellow, lightSteel);
+            // Because X gets stretched by len (30..100m), keep cross bracing rods thick enough laterally via steel chord beams along +X
+            AddBox(brv, bri, new Vector3(0.5f, 2.0f, 1.8f), new Vector3(1.0f, 0.45f, 0.45f), yellow);
+            AddBox(brv, bri, new Vector3(0.5f, -2.0f, 1.8f), new Vector3(1.0f, 0.45f, 0.45f), yellow);
+            AddBox(brv, bri, new Vector3(0.5f, 2.0f, -1.6f), new Vector3(1.0f, 0.45f, 0.45f), steel);
+            AddBox(brv, bri, new Vector3(0.5f, -2.0f, -1.6f), new Vector3(1.0f, 0.45f, 0.45f), steel);
+            AddBox(brv, bri, new Vector3(0.5f, 0f, -0.3f), new Vector3(1.0f, 2.6f, 0.5f), belt);
+            _bridgeIdx = bri.Count;
+            _bridgeVB = _device.CreateBuffer(brv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _bridgeIB = _device.CreateBuffer(bri.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 7. Unit-length Steel Hoist/Guy Cable (X=0..1, cross-section 0.55x0.55 m)
+            var cv = new List<VertexPNColor>(); var ci = new List<uint>();
+            AddBox(cv, ci, new Vector3(0.5f, 0f, 0f), new Vector3(1.0f, 0.55f, 0.55f), lightSteel);
+            _cableIdx = ci.Count;
+            _cableVB = _device.CreateBuffer(cv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _cableIB = _device.CreateBuffer(ci.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
         // ------------------------------------------------------------------ frame
@@ -1136,18 +1516,109 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.RSSetState(_rsMesh);
             }
 
+            void DrawCable(Vector3 a, Vector3 b)
+            {
+                if (_cableVB == null) return;
+                Vector3 d = b - a;
+                float len = d.Length();
+                if (len < 0.5f) return;
+                Vector3 dir = d / len;
+                Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+                Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+                Vector3 nup = Vector3.Cross(dir, right);
+                var cw = new Matrix4x4(
+                    dir.X * len, dir.Y * len, dir.Z * len, 0f,
+                    right.X, right.Y, right.Z, 0f,
+                    nup.X, nup.Y, nup.Z, 0f,
+                    a.X, a.Y, a.Z, 1f);
+                DrawMesh(_cableVB, _cableIB, _cableIdx, cw, vp, sunDir);
+            }
+
+            void DrawExcavatorAt(double ex, double ey, double ez, float eyaw, float epitch, float eroll, float eslew, float ebpitch, float ewspin)
+            {
+                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
+                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                DrawMesh(_underVB, _underIB, _underIdx, tilt, vp, sunDir);
+                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
+                DrawMesh(_superVB, _superIB, _superIdx, superWorld, vp, sunDir);
+                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+                DrawMesh(_boomVB, _boomIB, _boomIdx, boomWorld, vp, sunDir);
+                float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
+                var relHubLocal = new Vector3((float)_builtSpec.Reach - 4f, 0, hubZ - 30f);
+                Vector3 spreaderTopLocal = relHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
+                float towerH = (float)_builtSpec.Height;
+                DrawCable(Vector3.Transform(new Vector3(-4, 5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), boomWorld));
+                DrawCable(Vector3.Transform(new Vector3(-4, -5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), boomWorld));
+                Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
+                    * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
+                DrawMesh(_wheelVB, _wheelIB, _wheelIdx, wheelWorld, vp, sunDir);
+            }
+
             // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
-            Matrix4x4 tilt = Matrix4x4.CreateRotationY(-ExcPitch) * Matrix4x4.CreateRotationX(ExcRoll) * Matrix4x4.CreateRotationZ(ExcYaw)
-                * Matrix4x4.CreateTranslation((float)ExcX, (float)ExcY, (float)ExcZ);
-            DrawMesh(_underVB, _underIB, _underIdx, tilt, vp, sunDir);
-            Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(ExcSlew) * tilt;
-            DrawMesh(_superVB, _superIB, _superIdx, superWorld, vp, sunDir);
-            Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ExcBoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
-            DrawMesh(_boomVB, _boomIB, _boomIdx, boomWorld, vp, sunDir);
-            float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-            Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ExcWheelSpin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
-                * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
-            DrawMesh(_wheelVB, _wheelIB, _wheelIdx, wheelWorld, vp, sunDir);
+            if (ShowHeroExcavator)
+                DrawExcavatorAt(ExcX, ExcY, ExcZ, ExcYaw, ExcPitch, ExcRoll, ExcSlew, ExcBoomPitch, ExcWheelSpin);
+            foreach (var ep in _autoExcPoses) {
+                float epitch = 0f, eroll = 0f;
+                if (_store != null) {
+                    float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
+                    float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
+                    float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
+                    float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
+                    float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
+                    epitch = MathF.Atan2(zf - zb, 48f);
+                    eroll = MathF.Atan2(zl - zr, 40f);
+                }
+                DrawExcavatorAt(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, epitch, eroll, ep.BoomSlew, ep.BoomPitch, ep.WheelSpin);
+            }
+
+            if (_spUnderVB != null) {
+                foreach (var sp in _spreaderPoses) {
+                    Matrix4x4 bswWorld = Matrix4x4.CreateRotationZ(sp.BswHeading)
+                        * Matrix4x4.CreateTranslation(sp.BswPos.X, sp.BswPos.Y, (float)sp.BswZ);
+                    DrawMesh(_bswVB, _bswIB, _bswIdx, bswWorld, vp, sunDir);
+
+                    Matrix4x4 spBase = Matrix4x4.CreateRotationZ(sp.Yaw)
+                        * Matrix4x4.CreateTranslation(sp.Pos.X, sp.Pos.Y, (float)sp.Z);
+                    DrawMesh(_spUnderVB, _spUnderIB, _spUnderIdx, spBase, vp, sunDir);
+                    Matrix4x4 spSuper = Matrix4x4.CreateRotationZ(sp.BoomSlew) * spBase;
+                    DrawMesh(_spSuperVB, _spSuperIB, _spSuperIdx, spSuper, vp, sunDir);
+                    Matrix4x4 spBoom = Matrix4x4.CreateRotationY(sp.BoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 17f) * spSuper;
+                    DrawMesh(_spBoomVB, _spBoomIB, _spBoomIdx, spBoom, vp, sunDir);
+                    float spLen = (float)SpreaderAgent.BoomLengthM;
+                    Vector3 mastTopL = Vector3.Transform(new Vector3(-1, 4.2f, 48f), spSuper);
+                    Vector3 mastTopR = Vector3.Transform(new Vector3(-1, -4.2f, 48f), spSuper);
+                    DrawCable(mastTopL, Vector3.Transform(new Vector3(spLen * 0.55f, 2.5f, 2.4f), spBoom));
+                    DrawCable(mastTopR, Vector3.Transform(new Vector3(spLen * 0.55f, -2.5f, 2.4f), spBoom));
+                    DrawCable(mastTopL, Vector3.Transform(new Vector3(spLen * 0.94f, 2.5f, 2.4f), spBoom));
+                    DrawCable(mastTopR, Vector3.Transform(new Vector3(spLen * 0.94f, -2.5f, 2.4f), spBoom));
+                }
+            }
+
+            if (_hopperVB != null) {
+                foreach (var hp in _hopperPoses) {
+                    Matrix4x4 hWorld = Matrix4x4.CreateRotationZ(hp.Heading)
+                        * Matrix4x4.CreateTranslation(hp.Pos.X, hp.Pos.Y, (float)hp.Z);
+                    DrawMesh(_hopperVB, _hopperIB, _hopperIdx, hWorld, vp, sunDir);
+                }
+            }
+
+            if (_bridgeVB != null) {
+                foreach (var br in _bridgePoses) {
+                    Vector3 d = br.End - br.Start;
+                    float len = d.Length();
+                    if (len < 1f) continue;
+                    Vector3 dir = d / len;
+                    Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+                    Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+                    Vector3 nup = Vector3.Cross(dir, right);
+                    var bWorld = new Matrix4x4(
+                        dir.X * len, dir.Y * len, dir.Z * len, 0f,
+                        right.X, right.Y, right.Z, 0f,
+                        nup.X, nup.Y, nup.Z, 0f,
+                        br.Start.X, br.Start.Y, br.Start.Z, 1f);
+                    DrawMesh(_bridgeVB, _bridgeIB, _bridgeIdx, bWorld, vp, sunDir);
+                }
+            }
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, sunDir);
             if (_volVB != null && _volIdx > 0) {
                 _ctx.OMSetBlendState(_blendAlpha);
@@ -1230,6 +1701,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             _heightSRV?.Dispose(); _heightArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
+            _spUnderVB?.Dispose(); _spUnderIB?.Dispose(); _spSuperVB?.Dispose(); _spSuperIB?.Dispose();
+            _spBoomVB?.Dispose(); _spBoomIB?.Dispose(); _bswVB?.Dispose(); _bswIB?.Dispose();
+            _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();

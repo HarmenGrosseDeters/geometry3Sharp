@@ -219,7 +219,7 @@ namespace LigniteDesktop
                 }
             }
 
-            var excInputs = opt.SelectedBenches.Select((b, idx) => ($"Bagger_{idx + 1}", b.BenchLine[0])).ToList();
+            var excInputs = opt.SelectedBenches.Select((b, idx) => ($"Bagger_{idx + 1}", b.BenchLine[0], (IReadOnlyList<Vector2>)b.BenchLine, b.Options.FaceRight)).ToList();
             var spInputs = chosenDumps.Select((d, idx) => ($"Absetzer_{idx + 1}", (IReadOnlyList<Vector2>)d.line)).ToList();
             Vector2 bunkerPos = new Vector2(
                 Math.Clamp(rimPivot.X - 240f, 120f, (float)store.WidthMetres - 120f),
@@ -433,10 +433,10 @@ namespace LigniteDesktop
             }
 
             // 2. Build multi-branch conveyor network anchored at the SW Drehpunkt (Bandverteiler + Kohlebunker on the outer rim)
-            var excInputs = new List<(string id, Vector2 pos)>();
+            var excInputs = new List<(string id, Vector2 pos, IReadOnlyList<Vector2> benchLine, bool faceOnRight)>();
             var spInputs = new List<(string id, IReadOnlyList<Vector2> dumpLine)>();
             for (int i = 0; i < excavatorCount; ++i)
-                excInputs.Add(($"Bagger_{i + 1}", chosenBenches[i].line[0]));
+                excInputs.Add(($"Bagger_{i + 1}", chosenBenches[i].line[0], chosenBenches[i].line, chosenBenches[i].faceRight));
             for (int j = 0; j < spreaderCount; ++j)
                 spInputs.Add(($"Absetzer_{j + 1}", chosenDumps[j].line));
 
