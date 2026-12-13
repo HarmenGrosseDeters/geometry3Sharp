@@ -648,6 +648,7 @@ namespace LigniteDesktop
                 }
                 return;
             }
+            if (_auto.FreezesBelts) return;   // after a stop the belts and spreaders stand still; the manual spreader must not take over the auto belts
             if (ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
             _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
             _conveyor.Step(sdt, _spreader);

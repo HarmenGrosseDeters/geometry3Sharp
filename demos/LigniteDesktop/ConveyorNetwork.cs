@@ -281,6 +281,16 @@ namespace LigniteDesktop
         public int FlopGateSwitchCount { get; private set; }
         public double CoalDilutionPercent { get; private set; }
         public CoalBunkerState Bunker { get; } = new CoalBunkerState();
+        /// <summary>
+        /// Starts a new run on the network just built: the run counters (enqueued, delivered, dropped at rebuild, dilution) go back to zero. The bunker is a stock that
+        /// carries over and keeps its own cumulative books, so it is not reset here.
+        /// </summary>
+        public void ResetRunCounters()
+        {
+            TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
+            _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
+        }
+
         double _totalCutCoalForDilution;
         double _totalMixedObInCoalCuts;
 

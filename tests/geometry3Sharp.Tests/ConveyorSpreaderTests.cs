@@ -666,6 +666,79 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.Closes());
         }
 
+        static string StartAuto(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
+        {
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 55f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+            return coord.BuildAndStart(store, net, 2, 1, opts);
+        }
+
+        static DgmTileStore PitStore()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            return store;
+        }
+
+        [Fact]
+        public void StopFreezesTheBelts_NothingIsMisroutedAndTheBooksClose()
+        {
+            var store = PitStore();
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            Assert.False(coord.FreezesBelts);
+            string msg = StartAuto(coord, store, net);
+            Assert.True(coord.IsActive, msg);
+            Assert.False(coord.FreezesBelts);
+            for (int i = 0; i < 300; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+
+            coord.Stop();
+            Assert.True(coord.FreezesBelts);   // the frame tick returns early on this: the manual spreader never steps the auto belts
+            var atStop = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            for (int i = 0; i < 300; ++i) coord.Step(2.0f, 0.05f, store, net, out _);   // a stopped coordinator does nothing
+            var later = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            Assert.Equal(atStop.OverburdenDeliveredBankM3, later.OverburdenDeliveredBankM3, 9);
+            Assert.Equal(0.0, later.SpreaderRoutingLossBankM3, 6);
+            Assert.True(later.Closes());
+
+            coord.Clear();
+            Assert.False(coord.FreezesBelts);
+        }
+
+        [Fact]
+        public void SecondStart_MeasuresTheRunAgainstItsOwnBaseline_NothingAccumulates()
+        {
+            var store = PitStore();
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            Assert.True(StartAuto(coord, store, net) != null && coord.IsActive);
+            for (int i = 0; i < 300; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            coord.Stop();
+            double minedFirst = store.ExcavatedM3;
+            Assert.True(net.TotalEnqueuedBankM3 > 0.0);
+            double bunkerAfterFirst = net.Bunker.TotalDeliveredTonnes;
+
+            coord.Clear();
+            Assert.True(StartAuto(coord, store, net) != null && coord.IsActive);
+            var start = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            Assert.Equal(0.0, start.MinedBankM3, 9);
+            Assert.Equal(0.0, start.EnqueuedBankM3, 9);
+            Assert.Equal(0.0, start.CoalDeliveredBankM3, 9);
+            Assert.Equal(0.0, start.OverburdenDeliveredBankM3, 9);
+            Assert.Equal(0.0, start.BeltResidualBankM3, 9);
+
+            for (int i = 0; i < 300; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            var run2 = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            Assert.True(run2.MinedBankM3 > 0.0);
+            Assert.Equal(store.ExcavatedM3 - minedFirst, run2.MinedBankM3, 6);
+            Assert.True(run2.Closes(), "belt residual " + run2.BeltResidualBankM3);
+            Assert.Equal(0.0, run2.BeltResidualBankM3, 6);
+            // the bunker is a stock that carries over: its cumulative books stay closed and are not reset
+            Assert.True(net.Bunker.TotalDeliveredTonnes >= bunkerAfterFirst);
+        }
+
         [Fact]
         public void FullBunker_RejectedTonnesAreBooked()
         {

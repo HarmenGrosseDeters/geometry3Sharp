@@ -209,6 +209,16 @@ namespace LigniteDesktop
     /// <item>Coal delivered (tonnes) = bunker stock + drawn by the plant + rejected by the full bunker.</item>
     /// </list>
     /// </summary>
+    public sealed class MassBalanceBaseline
+    {
+        public double MinedBankM3 { get; private set; }
+        public double RemovedWithoutBeltBankM3 { get; private set; }
+        public double SpoilLooseM3 { get; private set; }
+        public double SpoilRequestedLooseM3 { get; private set; }
+        public static MassBalanceBaseline Capture(DgmTileStore s) => s == null ? new MassBalanceBaseline() : new MassBalanceBaseline {
+            MinedBankM3 = s.ExcavatedM3, RemovedWithoutBeltBankM3 = s.RemovedWithoutBeltM3, SpoilLooseM3 = s.SpoilLooseM3, SpoilRequestedLooseM3 = s.SpoilRequestedLooseM3 };
+    }
+
     public sealed class MassBalanceReport
     {
         // bank m3
@@ -249,14 +259,15 @@ namespace LigniteDesktop
         public double BunkerRejectedTonnes { get; set; }
         public double CoalResidualTonnes { get; set; }
 
-        public static MassBalanceReport Build(DgmTileStore store, ConveyorNetwork net, IEnumerable<SpreaderAgent> spreaders)
+        public static MassBalanceReport Build(DgmTileStore store, ConveyorNetwork net, IEnumerable<SpreaderAgent> spreaders, MassBalanceBaseline since = null)
         {
+            since ??= new MassBalanceBaseline();
             var r = new MassBalanceReport();
             var sp = spreaders?.Where(s => s != null).ToList() ?? new List<SpreaderAgent>();
             if (store != null) {
-                r.MinedBankM3 = store.ExcavatedM3;
-                r.TerrainSpoilLooseM3 = store.SpoilLooseM3;
-                r.TerrainSpoilRequestedLooseM3 = store.SpoilRequestedLooseM3;
+                r.MinedBankM3 = store.ExcavatedM3 - since.MinedBankM3;
+                r.TerrainSpoilLooseM3 = store.SpoilLooseM3 - since.SpoilLooseM3;
+                r.TerrainSpoilRequestedLooseM3 = store.SpoilRequestedLooseM3 - since.SpoilRequestedLooseM3;
             }
             if (net != null) {
                 r.EnqueuedBankM3 = net.TotalEnqueuedBankM3;
@@ -271,7 +282,7 @@ namespace LigniteDesktop
                 r.BunkerRejectedTonnes = net.Bunker.RejectedTonnes;
                 r.CoalResidualTonnes = r.CoalDeliveredTonnes - r.BunkerStoredTonnes - r.PlantDrawnTonnes - r.BunkerRejectedTonnes;
             }
-            r.RemovedWithoutBeltBankM3 = store?.RemovedWithoutBeltM3 ?? 0.0;
+            r.RemovedWithoutBeltBankM3 = (store?.RemovedWithoutBeltM3 ?? 0.0) - since.RemovedWithoutBeltBankM3;
             r.MinedUnbookedBankM3 = r.MinedBankM3 - r.EnqueuedBankM3 - r.RemovedWithoutBeltBankM3;
 
             foreach (var s in sp) {
