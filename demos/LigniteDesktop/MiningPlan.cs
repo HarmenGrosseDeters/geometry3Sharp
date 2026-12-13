@@ -179,6 +179,18 @@ namespace LigniteDesktop
             ["HeaderSubtitle"] = ("DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net", "DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz"),
             ["LangBtnEn"] = ("EN | de", "en | DE"),
             ["LangTooltip"] = ("Switch UI language between English and German", "UI-Sprache live zwischen Englisch und Deutsch umschalten"),
+            ["UiZoomInTip"] = ("Increase UI font & panel scale", "Schrift- und Panel-Größe erhöhen"),
+            ["UiZoomOutTip"] = ("Decrease UI font & panel scale", "Schrift- und Panel-Größe verringern"),
+            ["SidebarHideBtn"] = ("Hide panel", "Panel ausblenden"),
+            ["SidebarShowBtn"] = ("Show panel", "Panel einblenden"),
+
+            ["TabTerrain"] = ("Terrain", "Gelände"),
+            ["TabMining"] = ("Mining", "Abbau"),
+            ["TabGeotech"] = ("Geotech", "Geotechnik"),
+            ["TabDeposit"] = ("Deposit", "Lagerstätte"),
+            ["TabBalance"] = ("Balance", "Bilanz"),
+            ["SlopeExpander"] = ("3D Slope Stability (RfS / DIN 4084 — NON-CERTIFIED)", "3D-Böschungsstandsicherheit (RfS / DIN 4084 — NICHT ZERTIFIZIERT)"),
+            ["SlopeInspectBtn"] = ("Inspect clicked slope", "Angeklickte Böschung prüfen"),
 
             ["KpiExcavated"] = ("EXCAVATED (BANK)", "ABGETRAGEN (BANK)"),
             ["KpiCoal"] = ("COAL -> POWER PLANT", "KOHLE -> KRAFTWERK"),
@@ -230,7 +242,7 @@ namespace LigniteDesktop
             ["ModeWell"] = ("Place / Drag Wells — click terrain to place, drag to move", "Brunnen setzen — Klick platziert, Ziehen verschiebt"),
             ["ModeSlopeInspect"] = ("Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)", "Böschung prüfen (3D) — Klick zeigt Bishop Fs (NICHT ZERTIFIZIERT)"),
 
-            ["WaterExpander"] = ("Water Management (Wells & Pumps) & 3D Slope Stability", "Wasserhaltung (Brunnen & Pumpen) & 3D-Böschungsstandsicherheit"),
+            ["WaterExpander"] = ("Water Management & Darcy 3D (Wells & Pumps)", "Wasserhaltung & Darcy 3D (Brunnen & Pumpen)"),
             ["WellsHeader"] = ("Wells (click terrain in Well mode to place, drag to move):", "Brunnen (im Brunnen-Modus klicken/ziehen):"),
             ["WellDepthLabel"] = ("Depth (m)", "Tiefe (m)"),
             ["WellScreenTopLabel"] = ("Screen top (m)", "Filter OK (m)"),

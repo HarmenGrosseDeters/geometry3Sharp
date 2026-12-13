@@ -1600,6 +1600,11 @@ namespace LigniteDesktop
     public sealed class SlopeStabilityReport
     {
         public DesignSituation Situation { get; set; } = DesignSituation.Transient_BS_T;
+        public double CenterX { get; set; }
+        public double CenterY { get; set; }
+        public double LocalSlopeDeg { get; set; }
+        public string DominantLayerName { get; set; } = "";
+        public bool DarcyCoupled { get; set; }
         public SlopeColumnMethodResult PumpedLem { get; set; } = new SlopeColumnMethodResult();
         public SlopeColumnMethodResult UnpumpedLem { get; set; } = new SlopeColumnMethodResult();
         public double DeltaFsFromPumping => PumpedLem.BishopFs - UnpumpedLem.BishopFs;
@@ -1667,15 +1672,26 @@ namespace LigniteDesktop
             _ => new GeotechLayerProps(18.5, 6.0, 27.0, 22_000.0, 0.33)    // spoil/reclaimed fill
         };
 
-        public static GeotechLayerProps SampleLayerAt(DgmTileStore store, double x, double y, double z)
+        public static int SampleLayerClassAt(DgmTileStore store, double x, double y, double z)
         {
-            if (store == null) return LayerPropsForClass(1);
+            if (store == null) return 1;
             double depth = Math.Max(0.0, store.LocalHorizonZRef(x, y) - z);
             int cls = 1;
             foreach (var l in DgmTileStore.LayerTable)
                 if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
-            return LayerPropsForClass(cls);
+            return cls;
         }
+
+        public static string LayerDisplayName(int cls) => cls switch {
+            0 => "Topsoil / Loess",
+            1 => "Sand / Gravel",
+            2 => "Clay / Silt",
+            3 => "Lignite Coal",
+            _ => "Spoil / Fill"
+        };
+
+        public static GeotechLayerProps SampleLayerAt(DgmTileStore store, double x, double y, double z)
+            => LayerPropsForClass(SampleLayerClassAt(store, x, y, z));
 
         /// <summary>
         /// Evaluates Hovland 3D, Simplified Janbu 3D (without empirical f0 correction factor), and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
@@ -1713,7 +1729,7 @@ namespace LigniteDesktop
                     double zym = zBaseFn(x, y - hEps), zyp = zBaseFn(x, y + hEps);
                     double gx = (zxp - zxm) / (2.0 * hEps), gy = (zyp - zym) / (2.0 * hEps);
                     double tanA = -(dirX * gx + dirY * gy);
-                    if (tanA < 0.0) continue; // base slopes uphill against slide direction: ignore passive-toe edge check via clamped dip
+                    // Include both driving scarp (tanA > 0) and resisting passive toe (tanA < 0) columns
                     double cosA = 1.0 / Math.Sqrt(1.0 + tanA * tanA);
                     double sinA = tanA * cosA;
                     double dS = dA * Math.Sqrt(1.0 + gx * gx + gy * gy);
@@ -2164,8 +2180,8 @@ namespace LigniteDesktop
             double natHeadZ = store.ZRef - water.WaterTableDepthM;
             var pitMask = AutoMineCoordinator.BuildPrimaryPitMask(store);
             double bestScore = 0.0, bestX = pitMask.PitFloor.X, bestY = pitMask.PitFloor.Y, slideAz = 0.0;
-            int stepN = 28;
-            double probeStep = Math.Max(15.0, Math.Min(w, h) / 60.0);
+            int stepN = 40;
+            double probeStep = Math.Clamp(Math.Min(w, h) / 160.0, 12.0, 40.0);
             for (int pass = 0; pass < 2 && bestScore <= 0.0; ++pass) {
                 bool restrictToPrimary = pass == 0 && pitMask.HasPit;
                 for (int j = 2; j < stepN - 2; ++j) {
@@ -2188,7 +2204,6 @@ namespace LigniteDesktop
                 }
             }
 
-            double zMidSlope = store.SampleHeight(bestX, bestY);
             report = EvaluateSlopeCenteredAt(store, water, darcyOrNull, bestX, bestY, slideAz, situation);
             return report;
         }
@@ -2232,15 +2247,24 @@ namespace LigniteDesktop
             DgmTileStore store, PlanWater water, DarcyResult darcyOrNull,
             double bestX, double bestY, double slideAz, DesignSituation situation)
         {
-            var report = new SlopeStabilityReport { Situation = situation };
             double w = store.WidthMetres, h = store.HeightMetres;
+            double probeD = Math.Clamp(Math.Min(w, h) / 160.0, 10.0, 30.0);
+            double sgx = (store.SampleHeight(Math.Min(w - 1, bestX + probeD), bestY) - store.SampleHeight(Math.Max(0, bestX - probeD), bestY)) / Math.Max(1.0, Math.Min(w - 1, bestX + probeD) - Math.Max(0, bestX - probeD));
+            double sgy = (store.SampleHeight(bestX, Math.Min(h - 1, bestY + probeD)) - store.SampleHeight(bestX, Math.Max(0, bestY - probeD))) / Math.Max(1.0, Math.Min(h - 1, bestY + probeD) - Math.Max(0, bestY - probeD));
+            var report = new SlopeStabilityReport {
+                Situation = situation,
+                CenterX = bestX,
+                CenterY = bestY,
+                LocalSlopeDeg = Math.Atan(Math.Sqrt(sgx * sgx + sgy * sgy)) * 180.0 / Math.PI,
+                DarcyCoupled = darcyOrNull != null
+            };
             double natHeadZ = store.ZRef - water.WaterTableDepthM;
             double zMidSlope = store.SampleHeight(bestX, bestY);
-            double halfSpan = Math.Clamp(Math.Min(w, h) * 0.04, 100.0, 240.0);
-            double rx = halfSpan, ry = halfSpan, rz = Math.Clamp(halfSpan * 0.38, 35.0, 90.0);
-            double cx = bestX + Math.Cos(slideAz) * halfSpan * 0.25;
-            double cy = bestY + Math.Sin(slideAz) * halfSpan * 0.25;
-            double cz = zMidSlope + rz * 0.55;
+            double halfSpan = Math.Clamp(Math.Min(w, h) * 0.025, 75.0, 140.0);
+            double rx = halfSpan, ry = halfSpan, rz = Math.Clamp(halfSpan * 0.45, 32.0, 65.0);
+            double cx = bestX + Math.Cos(slideAz) * halfSpan * 0.15;
+            double cy = bestY + Math.Sin(slideAz) * halfSpan * 0.15;
+            double cz = zMidSlope + rz * 0.65;
 
             double x0 = Math.Max(0.0, cx - rx), x1 = Math.Min(w, cx + rx);
             double y0 = Math.Max(0.0, cy - ry), y1 = Math.Min(h, cy + ry);
@@ -2252,9 +2276,12 @@ namespace LigniteDesktop
                 return r2 >= 1.0 ? zMidSlope + 500.0 : cz - rz * Math.Sqrt(Math.Max(0.0, 1.0 - r2));
             }
             double ZTop(double x, double y) => store.SampleHeight(Math.Clamp(x, 0, w - 1), Math.Clamp(y, 0, h - 1));
+            int[] layerCounts = new int[5];
             (double, double, double) StrengthFn(double x, double y, double z)
             {
-                var p = SampleLayerAt(store, x, y, z);
+                int cls = SampleLayerClassAt(store, x, y, z);
+                layerCounts[Math.Clamp(cls, 0, 4)]++;
+                var p = LayerPropsForClass(cls);
                 return (p.UnitWeightKNPerM3, p.CohesionKPa, p.FrictionDeg);
             }
 
@@ -2272,6 +2299,11 @@ namespace LigniteDesktop
             }
 
             report.PumpedLem = EvaluateColumns3D(x0, y0, x1, y1, 14, 14, ZTop, SlipZ, slideAz, StrengthFn, PumpedU, situation);
+            int domCls = 1, maxCnt = -1;
+            for (int k = 0; k < layerCounts.Length; ++k) {
+                if (layerCounts[k] > maxCnt) { maxCnt = layerCounts[k]; domCls = k; }
+            }
+            report.DominantLayerName = maxCnt > 0 ? LayerDisplayName(domCls) : LayerDisplayName(SampleLayerClassAt(store, bestX, bestY, zMidSlope));
             report.UnpumpedLem = EvaluateColumns3D(x0, y0, x1, y1, 14, 14, ZTop, SlipZ, slideAz, StrengthFn, UnpumpedU, situation);
             report.PumpedLem.SlipCenterX = cx; report.PumpedLem.SlipCenterY = cy; report.PumpedLem.SlipCenterZ = cz;
             report.PumpedLem.RadiusX = rx; report.PumpedLem.RadiusY = ry; report.PumpedLem.RadiusZ = rz;
@@ -2299,11 +2331,18 @@ namespace LigniteDesktop
             if (report.PumpedFemSsr.DegenerateTetCount > 0)
                 report.Diagnostics.Add($"FEM SSR skipped {report.PumpedFemSsr.DegenerateTetCount} degenerate tet(s).");
 
-            // Build 3D slip-surface overlay mesh where SlipZ cuts below terrain
-            const int sn = 20;
+            // Build 3D slip-surface overlay mesh strictly where SlipZ cuts below terrain, color-coded by Bishop Fs
+            const int sn = 28;
             var pos = new System.Numerics.Vector3[(sn + 1) * (sn + 1)];
             var col = new System.Numerics.Vector3[pos.Length];
             var active = new bool[pos.Length];
+            double fs = report.PumpedLem.BishopFs;
+            var baseCol = fs >= 1.30
+                ? new System.Numerics.Vector3(0.18f, 0.78f, 0.36f)
+                : (fs >= 1.00
+                    ? new System.Numerics.Vector3(0.95f, 0.74f, 0.14f)
+                    : new System.Numerics.Vector3(0.92f, 0.22f, 0.18f));
+            var highWaterTint = new System.Numerics.Vector3(0.96f, 0.18f, 0.45f);
             for (int j = 0; j <= sn; ++j) {
                 double y = y0 + (y1 - y0) * j / sn;
                 for (int i = 0; i <= sn; ++i) {
@@ -2311,18 +2350,18 @@ namespace LigniteDesktop
                     double zs = SlipZ(x, y), zt = ZTop(x, y);
                     int k = j * (sn + 1) + i;
                     active[k] = zs < zt - 0.1;
-                    double zDraw = Math.Min(zs, zt) + 1.5;
+                    double zDraw = Math.Min(zs + 0.6, zt);
                     pos[k] = new System.Numerics.Vector3((float)x, (float)y, (float)zDraw);
-                    float uFrac = (float)Math.Clamp(PumpedU(x, y, zs) / Math.Max(50.0, UnpumpedU(x, y, zs) + 1.0), 0f, 1f);
-                    col[k] = System.Numerics.Vector3.Lerp(new System.Numerics.Vector3(0.95f, 0.72f, 0.12f), new System.Numerics.Vector3(0.95f, 0.16f, 0.18f), uFrac);
+                    float uFrac = (float)Math.Clamp(PumpedU(x, y, zs) / Math.Max(80.0, UnpumpedU(x, y, zs) + 1.0), 0f, 1f);
+                    col[k] = System.Numerics.Vector3.Lerp(baseCol, highWaterTint, 0.30f * uFrac);
                 }
             }
             var idx = new List<uint>();
             for (int j = 0; j < sn; ++j)
                 for (int i = 0; i < sn; ++i) {
                     uint a = (uint)(j * (sn + 1) + i), b = a + 1, c = a + (uint)(sn + 1), d = c + 1;
-                    if (active[a] || active[b] || active[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
-                    if (active[a] || active[d] || active[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                    if (active[a] && active[b] && active[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (active[a] && active[d] && active[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
                 }
             report.SlipSurfaceMesh = new SubsurfaceMesh { Positions = pos, Colors = col, Indices = idx.ToArray() };
             return report;

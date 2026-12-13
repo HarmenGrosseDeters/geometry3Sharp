@@ -392,7 +392,9 @@ namespace LigniteDesktop
                 if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
                 Viewport.ShowSlipSurface = showSlip;
                 UpdateSlopeUi(report);
-                WaterExpander?.BringIntoView();
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
+                if (SlopeExpander != null) SlopeExpander.IsExpanded = true;
+                SlopeExpander?.BringIntoView();
                 Say($"Slope 3D (NON-CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
                 return report;
             } catch (Exception ex) {
@@ -422,7 +424,9 @@ namespace LigniteDesktop
                 if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
                 Viewport.ShowSlipSurface = showSlip;
                 UpdateSlopeUi(report);
-                WaterExpander?.BringIntoView();
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
+                if (SlopeExpander != null) SlopeExpander.IsExpanded = true;
+                SlopeExpander?.BringIntoView();
                 Say($"Slope at ({point.X:F0}, {point.Y:F0}) m (NON-CERTIFIED): Bishop Fs={report.PumpedLem.BishopFs:F2}, mu={report.PumpedLem.Geo3Utilization:F2}.");
                 return report;
             } catch (Exception ex) {
@@ -433,6 +437,14 @@ namespace LigniteDesktop
                 _solvingDarcy = false;
                 if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = true;
             }
+        }
+
+        void SlopeInspectBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (ModeSlopeInspect != null) ModeSlopeInspect.IsChecked = true;
+            Say(UiStrings.Current == UiLanguage.De
+                ? "Böschung prüfen: Klicke auf eine beliebige Böschung im 3D-Gelände."
+                : "Inspect slope: click any bench wall in the 3D terrain.");
         }
 
         async Task<McpToolResult> ExecuteSlopeAtPointMcpToolAsync(JsonObject args)
@@ -462,6 +474,11 @@ namespace LigniteDesktop
                     janbuNote = "Simplified Janbu without empirical correction factor f0.",
                     x,
                     y,
+                    centerX = r.CenterX,
+                    centerY = r.CenterY,
+                    localSlopeDeg = r.LocalSlopeDeg,
+                    dominantLayer = r.DominantLayerName,
+                    darcyCoupled = r.DarcyCoupled,
                     situation = r.Situation.ToString(),
                     pumped = new {
                         r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
@@ -494,11 +511,14 @@ namespace LigniteDesktop
         void UpdateSlopeUi(SlopeStabilityReport r)
         {
             if (SlopeMetricsText == null) return;
+            bool de = UiStrings.Current == UiLanguage.De;
             if (r == null) {
-                SlopeMetricsText.Text = "No slope stability evaluation yet (NON-CERTIFIED).";
+                SlopeMetricsText.Text = UiStrings.Get("SlopeEmptyText");
                 return;
             }
-            string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
+            string status = r.PumpedLem.Geo3Utilization <= 1.0
+                ? (de ? "GEO-3 OK (mu<=1)" : "GEO-3 OK (mu<=1)")
+                : (de ? "GEO-3 ÜBERSCHRITTEN (mu>1)" : "GEO-3 EXCEEDED (mu>1)");
             var flags = new List<string>();
             if (!r.PumpedLem.BishopConverged || !r.PumpedLem.JanbuConverged) flags.Add("LEM non-converged");
             if (r.PumpedLem.FsClamped) flags.Add("Fs clamped");
@@ -506,11 +526,20 @@ namespace LigniteDesktop
             if (!r.PumpedFemSsr.Ok) flags.Add("FEM SSR failed");
             if (r.PumpedFemSsr.DegenerateTetCount > 0) flags.Add($"{r.PumpedFemSsr.DegenerateTetCount} degen tets");
             string flagLine = flags.Count > 0 ? "\nFlags: " + string.Join(" · ", flags) : "";
+            string locLine = de
+                ? $"Ort: ({r.CenterX:F0}, {r.CenterY:F0}) m · Neigung {r.LocalSlopeDeg:F1}° · Hauptschicht: {r.DominantLayerName}"
+                : $"Spot: ({r.CenterX:F0}, {r.CenterY:F0}) m · Slope {r.LocalSlopeDeg:F1}° · Governing layer: {r.DominantLayerName}";
+            string waterNote = !r.DarcyCoupled
+                ? (de
+                    ? $"\nPorenwasserdruck u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (Ohne Darcy-3D-Lauf: konservativer Wasserspiegel ~2 m unter Böschung angenommen -> zuerst 'Darcy 3D lösen' für entwässerte Porenwasserdrücke)."
+                    : $"\nPore pressure u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (No Darcy 3D run yet: assumes conservative water table ~2 m below face -> run 'Solve Darcy 3D' for dewatered pore pressures).")
+                : $"\nPore pressure u={r.PumpedLem.MeanPorePressureKPa:F0} kPa (Darcy 3D coupled).";
             SlopeMetricsText.Text =
                 $"{r.Disclaimer}\n" +
+                locLine + waterNote + "\n" +
                 $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(no f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
                 $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(no f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
-                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
+                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms)" + flagLine;
             SlopeMetricsText.BringIntoView();
         }
 
@@ -535,6 +564,11 @@ namespace LigniteDesktop
                     synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
                     janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    centerX = r.CenterX,
+                    centerY = r.CenterY,
+                    localSlopeDeg = r.LocalSlopeDeg,
+                    dominantLayer = r.DominantLayerName,
+                    darcyCoupled = r.DarcyCoupled,
                     situation = r.Situation.ToString(),
                     pumped = new {
                         r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
@@ -851,6 +885,7 @@ namespace LigniteDesktop
             } else {
                 WaterPerWellText.Text = "No active wells (place wells in Well mode or add via JSON/MCP).";
             }
+            if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
             WaterExpander?.BringIntoView();
         }
     }

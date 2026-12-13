@@ -34,6 +34,9 @@ namespace LigniteDesktop
         bool _init, _running, _cancel, _loading;
         Vector3? _lastCursor;
         int _lastFps;
+        double _uiScale = 1.0;
+        bool _sidebarVisible = true;
+        double _savedSidebarWidth = 450.0;
 
         public MainWindow()
         {
@@ -961,6 +964,46 @@ namespace LigniteDesktop
             ApplyLanguage(UiStrings.Current == UiLanguage.En ? UiLanguage.De : UiLanguage.En);
         }
 
+        void UiZoomOut_Click(object sender, RoutedEventArgs e) => ApplyUiScale(_uiScale - 0.10);
+
+        void UiZoomIn_Click(object sender, RoutedEventArgs e) => ApplyUiScale(_uiScale + 0.10);
+
+        void ApplyUiScale(double scale)
+        {
+            _uiScale = Math.Clamp(Math.Round(scale, 2), 0.85, 1.50);
+            if (UiScaleTransform != null) {
+                UiScaleTransform.ScaleX = _uiScale;
+                UiScaleTransform.ScaleY = _uiScale;
+            }
+            if (HudScaleTransform != null) {
+                HudScaleTransform.ScaleX = _uiScale;
+                HudScaleTransform.ScaleY = _uiScale;
+            }
+        }
+
+        void SidebarToggle_Click(object sender, RoutedEventArgs e)
+        {
+            _sidebarVisible = !_sidebarVisible;
+            if (_sidebarVisible) {
+                if (SidebarHost != null) SidebarHost.Visibility = Visibility.Visible;
+                if (SidebarSplitter != null) SidebarSplitter.Visibility = Visibility.Visible;
+                if (SidebarColumn != null) {
+                    SidebarColumn.MinWidth = 340;
+                    SidebarColumn.Width = new GridLength(Math.Clamp(_savedSidebarWidth, 340, 780));
+                }
+            } else {
+                if (SidebarColumn != null) {
+                    if (SidebarColumn.ActualWidth >= 340) _savedSidebarWidth = SidebarColumn.ActualWidth;
+                    SidebarColumn.MinWidth = 0;
+                    SidebarColumn.Width = new GridLength(0);
+                }
+                if (SidebarHost != null) SidebarHost.Visibility = Visibility.Collapsed;
+                if (SidebarSplitter != null) SidebarSplitter.Visibility = Visibility.Collapsed;
+            }
+            if (SidebarToggleBtn != null)
+                SidebarToggleBtn.Content = UiStrings.Get(_sidebarVisible ? "SidebarHideBtn" : "SidebarShowBtn");
+        }
+
         void LegendToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (LegendPanel != null)
@@ -998,6 +1041,14 @@ namespace LigniteDesktop
                 LanguageToggleBtn.Content = UiStrings.Get("LangBtnEn");
                 LanguageToggleBtn.ToolTip = UiStrings.Get("LangTooltip");
             }
+            if (UiZoomInBtn != null) UiZoomInBtn.ToolTip = UiStrings.Get("UiZoomInTip");
+            if (UiZoomOutBtn != null) UiZoomOutBtn.ToolTip = UiStrings.Get("UiZoomOutTip");
+            if (SidebarToggleBtn != null) SidebarToggleBtn.Content = UiStrings.Get(_sidebarVisible ? "SidebarHideBtn" : "SidebarShowBtn");
+            if (TabTerrain != null) TabTerrain.Header = UiStrings.Get("TabTerrain");
+            if (TabMining != null) TabMining.Header = UiStrings.Get("TabMining");
+            if (TabGeotech != null) TabGeotech.Header = UiStrings.Get("TabGeotech");
+            if (TabDeposit != null) TabDeposit.Header = UiStrings.Get("TabDeposit");
+            if (TabBalance != null) TabBalance.Header = UiStrings.Get("TabBalance");
             if (KpiExcavatedLabel != null) KpiExcavatedLabel.Text = UiStrings.Get("KpiExcavated");
             if (KpiCoalLabel != null) KpiCoalLabel.Text = UiStrings.Get("KpiCoal");
             if (KpiSpoilLabel != null) KpiSpoilLabel.Text = UiStrings.Get("KpiSpoil");
@@ -1077,12 +1128,14 @@ namespace LigniteDesktop
             if (TransientPumpCurveCheck != null) TransientPumpCurveCheck.Content = UiStrings.Get("PumpCurveCheck");
             if (_lastWaterMetrics == null && WaterMetricsText != null) WaterMetricsText.Text = UiStrings.Get("WaterMetricsEmpty");
 
+            if (SlopeExpander != null) SlopeExpander.Header = UiStrings.Get("SlopeExpander");
             if (SlopeHeaderText != null) SlopeHeaderText.Text = UiStrings.Get("SlopeHeader");
             if (SlopeSitLabelText != null) SlopeSitLabelText.Text = UiStrings.Get("SlopeSitLabel");
             if (SlopeSitItem0 != null) SlopeSitItem0.Content = UiStrings.Get("SlopeSitP");
             if (SlopeSitItem1 != null) SlopeSitItem1.Content = UiStrings.Get("SlopeSitT");
             if (SlopeSitItem2 != null) SlopeSitItem2.Content = UiStrings.Get("SlopeSitA");
             if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.Content = UiStrings.Get("EvalSlopeBtn");
+            if (SlopeInspectBtn != null) SlopeInspectBtn.Content = UiStrings.Get("SlopeInspectBtn");
             if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.Content = UiStrings.Get("ShowSlipCheck");
             if (_lastSlopeReport == null && SlopeMetricsText != null) SlopeMetricsText.Text = UiStrings.Get("SlopeEmptyText");
 
