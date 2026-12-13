@@ -14,7 +14,7 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
@@ -39,6 +39,9 @@ namespace LigniteDesktop
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             InitializeComponent();
             Viewport.OnTerrainClicked += Viewport_OnTerrainClicked;
+            Viewport.OnTerrainLeftDown += HandleTerrainLeftDown;
+            Viewport.OnTerrainDrag += HandleTerrainDrag;
+            Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
             Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
@@ -150,8 +153,10 @@ namespace LigniteDesktop
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+                _qualityModel = null; UpdateQualityUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
+                SyncWaterUi();
                 Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
                 UpdateTelemetry();
             } catch (Exception ex) {
@@ -189,6 +194,9 @@ namespace LigniteDesktop
                     _dumpZone.Add(p);
                     UpdateZoneInfo();
                     RefreshOverlay();
+                    break;
+                case Mode.Well:
+                    PlaceWellAt(p);
                     break;
             }
         }
@@ -348,12 +356,23 @@ namespace LigniteDesktop
             Viewport.SetTransparentVolumes(sectors, volBoxes);
         }
 
-        /// <summary> the wells of the plan's water section (blue posts) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
+        /// <summary> the wells of the plan's water section (blue posts, selected well cyan, screen depth marker) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
         void AppendWaterOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
         {
             if (_store == null || _water == null) return;
-            foreach (var w in _water.Wells)
-                boxes.Add(new OverlayBox(P3(new Vector2((float)w.X, (float)w.Y), 20f), new Vector3(8, 8, 40), new Vector3(0.1f, 0.45f, 0.95f)));
+            for (int i = 0; i < _water.Wells.Count; ++i) {
+                var w = _water.Wells[i];
+                bool selected = i == _selectedWellIndex;
+                var col = selected ? new Vector3(0.2f, 0.95f, 1.0f) : new Vector3(0.1f, 0.45f, 0.95f);
+                Vector2 wp = new Vector2((float)w.X, (float)w.Y);
+                float surfZ = _store.SampleHeight(wp.X, wp.Y);
+                float headHeight = selected ? 52f : 40f;
+                boxes.Add(new OverlayBox(new Vector3(wp.X, wp.Y, surfZ + headHeight * 0.5f), new Vector3(selected ? 12f : 8f, selected ? 12f : 8f, headHeight), col));
+                float screenTopZ = surfZ - (float)w.ScreenTopM;
+                float screenBotZ = surfZ - (float)Math.Max(w.ScreenTopM + 2.0, w.ScreenBottomM);
+                rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, surfZ + 2f), new Vector3(wp.X, wp.Y, screenTopZ), 1.6f, col));
+                rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, screenTopZ), new Vector3(wp.X, wp.Y, screenBotZ), 3.0f, new Vector3(0.15f, 0.85f, 0.55f)));
+            }
             if (_waterContour == null) return;
             var cyan = new Vector3(0.1f, 0.9f, 0.95f);
             foreach (var seg in _waterContour)
@@ -509,6 +528,7 @@ namespace LigniteDesktop
                 : ModeDump.IsChecked == true ? Mode.Dump
                 : ModeExcZone.IsChecked == true ? Mode.ExcZone
                 : ModeDumpZone.IsChecked == true ? Mode.DumpZone
+                : ModeWell.IsChecked == true ? Mode.Well
                 : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
@@ -516,6 +536,7 @@ namespace LigniteDesktop
                 Mode.Dump => "Kippstrosse setzen: Punkte entlang der Kippenseite setzen (ab 2 Punkten entsteht das Kippstrossenband).",
                 Mode.ExcZone => "Abbau-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Abbaugebiet im Gelände anklicken.",
                 Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
+                Mode.Well => "Well mode: click terrain to place a well, or drag an existing well to move it.",
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -840,7 +861,7 @@ namespace LigniteDesktop
             bool alongY = SectionAlongYCheck.IsChecked == true;
             Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
             Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-            Viewport.SetSection(GeologySurfaces.BuildSection(_store, a, b, Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0)));
             _sectionFor = _store;
         }
 
@@ -870,6 +891,9 @@ namespace LigniteDesktop
             if (name == "evaluate_plan") {
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
+            }
+            if (name == "build_tet_quality_model") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());

@@ -325,7 +325,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         float _segT;
 
         // input state
-        bool _dragging;
+        bool _dragging, _draggingItem;
         int _dragBtn, _lastX, _lastY;
         bool _moved;
         readonly HashSet<System.Windows.Input.Key> _keys = new HashSet<System.Windows.Input.Key>();
@@ -335,6 +335,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         public int CurrentFps { get; private set; }
 
         public event Action<Vector3> OnTerrainClicked;
+        public Func<Vector3, bool> OnTerrainLeftDown;
+        public event Action<Vector3> OnTerrainDrag;
+        public event Action OnTerrainDragEnd;
         public event Action<Vector3> OnCursorMoved;
         public event Action<int> OnFpsUpdated;
 
@@ -373,11 +376,25 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             switch (msg) {
                 case WM_LBUTTONDOWN:
+                    SetFocus(_hwnd);
+                    if (_store != null && OnTerrainLeftDown != null && TryPick(x, y, out Vector3 hitDown) && OnTerrainLeftDown(hitDown)) {
+                        _draggingItem = true;
+                        _dragging = false;
+                        SetCapture(_hwnd);
+                        handled = true;
+                        break;
+                    }
+                    _dragging = true;
+                    _dragBtn = 0;
+                    _lastX = x; _lastY = y; _moved = false;
+                    SetCapture(_hwnd);
+                    handled = true;
+                    break;
                 case WM_RBUTTONDOWN:
                 case WM_MBUTTONDOWN:
                     SetFocus(_hwnd);
                     _dragging = true;
-                    _dragBtn = msg == WM_LBUTTONDOWN ? 0 : (msg == WM_RBUTTONDOWN ? 2 : 1);
+                    _dragBtn = msg == WM_RBUTTONDOWN ? 2 : 1;
                     _lastX = x; _lastY = y; _moved = false;
                     SetCapture(_hwnd);
                     handled = true;
@@ -385,7 +402,11 @@ float4 PSMain(PSIn i) : SV_TARGET
                 case WM_LBUTTONUP:
                 case WM_RBUTTONUP:
                 case WM_MBUTTONUP:
-                    if (_dragging) {
+                    if (_draggingItem) {
+                        _draggingItem = false;
+                        ReleaseCapture();
+                        OnTerrainDragEnd?.Invoke();
+                    } else if (_dragging) {
                         bool wasClick = !_moved && _dragBtn == 0;
                         _dragging = false;
                         ReleaseCapture();
@@ -394,6 +415,11 @@ float4 PSMain(PSIn i) : SV_TARGET
                     handled = true;
                     break;
                 case WM_MOUSEMOVE:
+                    if (_draggingItem) {
+                        if (_store != null && TryPick(x, y, out Vector3 dragHit)) OnTerrainDrag?.Invoke(dragHit);
+                        handled = true;
+                        break;
+                    }
                     if (_dragging) {
                         int dx = x - _lastX, dy = y - _lastY;
                         if (Math.Abs(dx) + Math.Abs(dy) > 3) _moved = true;
