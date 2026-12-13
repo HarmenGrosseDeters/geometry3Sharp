@@ -206,7 +206,7 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
-                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1", AlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_ALIGN_CREASES") == "1", CreaseAngleDegrees = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE_ANGLE") ?? "30", System.Globalization.CultureInfo.InvariantCulture) };
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1", RetryCoarsenBlock = Environment.GetEnvironmentVariable("BENCH_QUAD_BLOCK") == "1", CoarsenBlockCreaseAngle = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_BLOCK_ALIGN") ?? "0", System.Globalization.CultureInfo.InvariantCulture), AlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_ALIGN_CREASES") == "1", CreaseAngleDegrees = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE_ANGLE") ?? "30", System.Globalization.CultureInfo.InvariantCulture) };
                 r["q_align_creases"] = qr.AlignCreases; r["q_crease_angle"] = qr.CreaseAngleDegrees;
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
@@ -214,6 +214,27 @@ class Program
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
                 r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["q_block"] = qr.CoarsenBlockRun; r["q_tierlog"] = qr.TierLog;
+                if (qr.Positions != null) { r["pf_l0_merges"] = qr.Positions.Level0Merges; r["pf_l0_merges_x60"] = qr.Positions.Level0MergesBent; }
+                // BENCH_QUAD_CENSUS_COMMON=1: the census (keys cc_...) on one triangulation for every model: the isotropic copy at half the target edge, default options, no retries
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_COMMON") == "1") {
+                    try {
+                        double tgt = rel * mesh.GetBounds().DiagonalLength;
+                        var work = new DMesh3(qin);
+                        var rem = new Remesher(work) { SmoothSpeedT = 0.5, PreventNormalFlips = true, EnableParallelSmooth = false, EnableParallelProjection = false };
+                        rem.SetProjectionTarget(MeshProjectionTarget.Auto(qin));
+                        rem.SetTargetEdgeLength(0.5 * tgt);
+                        for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
+                        var cc = new DMesh3(work, true);
+                        r["cc_tris"] = cc.TriangleCount; r["cc_closed"] = cc.IsClosed();
+                        var q2 = new QuadRemesher(cc) { TargetEdgeLength = tgt, RemeshRetry = false };
+                        q2.Compute();
+                        r["cc_status"] = q2.Status.ToString();
+                        var rr2 = new System.Collections.Generic.Dictionary<string, object>();
+                        QuadCensus.Run(q2.Positions, q2.Positions == null ? 0 : q2.Positions.TargetEdgeLength, rr2, false, false, q2.Result, q2.Positions == null ? 1.0 : q2.Positions.Mesh.GetBounds().DiagonalLength / mesh.GetBounds().DiagonalLength, false);
+                        foreach (var kv in rr2) r["cc_" + (kv.Key.StartsWith("c_") ? kv.Key.Substring(2) : kv.Key)] = kv.Value;
+                    } catch (Exception ex) { r["cc_exception"] = ex.GetType().Name + ": " + ex.Message; }
+                }
                 // BENCH_QUAD_CENSUS=1: the stage 0 census of the cross and position field of this run (QuadCensus.cs), BENCH_QUAD_CENSUS_FLOW=1: with the integer map of the pure quad repair
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS") == "1") {
                     var csw = Stopwatch.StartNew();

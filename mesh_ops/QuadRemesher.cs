@@ -226,6 +226,21 @@ namespace gs
         public double AdaptedEdgeFloor = 0.01;
         /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
         public double AdaptedEdgeLength { get; private set; }
+        /// <summary>
+        /// Opt-in probe, off by default (#2535, track 5): a closed input that is still refused after everything above (or refused for its coverage) is run once more with
+        /// <see cref="PositionField.CoarsenBlockNormalDot"/> set to <see cref="CoarsenBlockDot"/> (the two sheets of a thin plate are not merged in the coarsening of the position
+        /// field), with AlignCreases at <see cref="CoarsenBlockCreaseAngle"/> degrees if that is above 0. The run is a whole run with its own tiers and is taken if it closes as
+        /// RemeshedRefusal judges it. A result that closes without this tier is unchanged bit for bit; nothing runs if the position field is already blocked.
+        /// </summary>
+        public bool RetryCoarsenBlock = false;
+        /// <summary> the dot product of the unit normals below which the position field does not merge a pair (default 0.5: more than 60 degrees apart); -2 blocks nothing; a probe option, also used by RetryCoarsenBlock </summary>
+        public double CoarsenBlockDot = -2;
+        /// <summary> RetryCoarsenBlock: if above 0, the retry also aligns the cross field to creases at this angle in degrees (default 0: not) </summary>
+        public double CoarsenBlockCreaseAngle = 0;
+        /// <summary> of the last Compute(): whether the result is the run of RetryCoarsenBlock </summary>
+        public bool CoarsenBlockRun { get; private set; }
+        /// <summary> of the last Compute(): the tiers that were tried and why they did not close (R: remeshed copy, F: finer scales, A: adapted edge), for the census </summary>
+        public string TierLog { get; private set; } = "";
 
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
@@ -372,7 +387,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; CoarsenBlockRun = false; TierLog = "";
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -483,6 +498,11 @@ namespace gs
                 open = null;
                 if (Result != null) openOf(Result);
             }
+            // (the opt-in probe: the same input with the two sheets of a thin wall kept apart in the position field)
+            if (RetryCoarsenBlock && CoarsenBlockDot < -1 && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryCoarsenBlockRun(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
+            }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
                     + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
@@ -495,6 +515,11 @@ namespace gs
             // the input missing; a Success of a closed input is closed here, by the backstop)
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
                 Coverage(Result, caller, out double cover);
+                // (the probe also takes a closed input whose result is refused for its coverage: no other tier runs for it)
+                if (!CoversEnough(cover) && RetryCoarsenBlock && CoarsenBlockDot < -1 && guarded && TryCoarsenBlockRun(caller, openOf)) {
+                    if (Result != null) openOf(Result);
+                    Coverage(Result, caller, out cover);
+                }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
@@ -693,13 +718,15 @@ namespace gs
             var sw = System.Diagnostics.Stopwatch.StartNew();
             DMesh3 copy = RemeshedCopy(caller, 0.5 * TargetEdgeLength);
             double remeshSeconds = sw.Elapsed.TotalSeconds;
-            if (copy == null) return false;
+            if (copy == null) { TierLog += "R:nocopy;"; return false; }
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
             second.RemeshRetry = false;
             second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+            second.RetryCoarsenBlock = false;
             second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
+            string why = TierWhy(second, caller, openOf);
+            if (why != null) { TierLog += "R:" + why + ";"; return false; }
             Adopt(second, caller, remeshSeconds);
             RemeshedRun = true;
             return true;
@@ -712,7 +739,7 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge;
+            string tierLog = TierLog; bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, block = RetryCoarsenBlock, align = AlignCreases; double blockDot = CoarsenBlockDot, angleDeg = CreaseAngleDegrees;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -720,6 +747,7 @@ namespace gs
             RemeshRetry = retry;
             RetryFinerScales = finer;
             RetryAdaptedEdge = adapted;
+            TierLog = tierLog; RetryCoarsenBlock = block; AlignCreases = align; CoarsenBlockDot = blockDot; CreaseAngleDegrees = angleDeg;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -736,11 +764,37 @@ namespace gs
             var second = (QuadRemesher)MemberwiseClone();
             second.TargetEdgeLength = edge;
             second.RetryAdaptedEdge = false;     // (no further level)
+            second.RetryCoarsenBlock = false;
             second.ComputeCore();
             AdaptedRunProbe?.Invoke(second);
-            if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
+            string why = TierWhy(second, caller, openOf);
+            if (why != null) { TierLog += "A:" + why + ";"; return false; }
             Adopt(second, caller, 0);
             AdaptedEdgeLength = edge;
+            return true;
+        }
+
+        // null if the run closes as RemeshedRefusal judges it, else its status or the refusal (for TierLog)
+        string TierWhy(QuadRemesher second, DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            if (second.Status != QuadRemeshStatus.Success || second.Result == null) return second.Status.ToString();
+            string refusal = RemeshedRefusal(second.Result, caller, openOf(second.Result));
+            return refusal == null ? null : "refused";
+        }
+
+        /// <summary> The run of RetryCoarsenBlock (see there); false (nothing of this instance changes) if it does not close </summary>
+        bool TryCoarsenBlockRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            var second = (QuadRemesher)MemberwiseClone();
+            second.CoarsenBlockDot = 0.5;
+            second.RetryCoarsenBlock = false;     // (no further level)
+            if (CoarsenBlockCreaseAngle > 0 && !AlignCreases && !PreserveCreases) { second.AlignCreases = true; second.CreaseAngleDegrees = CoarsenBlockCreaseAngle; }
+            second.ComputeCore();
+            string why = TierWhy(second, caller, openOf);
+            if (why != null) { TierLog += "B:" + why + ";"; return false; }
+            Adopt(second, caller, 0);
+            TierLog += "B:ok;";
+            CoarsenBlockRun = true;
             return true;
         }
 
@@ -784,8 +838,10 @@ namespace gs
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
+                second.RetryCoarsenBlock = false;
                 second.ComputeCore();
-                if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
+                string why = TierWhy(second, caller, openOf);
+                if (why != null) { TierLog += "F" + scale.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + why + ";"; continue; }
                 Adopt(second, caller, 0);
                 FinerScale = scale;
                 return true;
@@ -869,7 +925,7 @@ namespace gs
             var pf = new PositionField(Mesh, cf) {
                 TargetEdgeLength = TargetEdgeLength, Sweeps = Sweeps, Parallel = Parallel, CornerAngleDegrees = CornerAngleDegrees,
                 MiddleRegularization = MiddleRegularization, PreserveCreases = PreserveCreases,
-                CreaseAngleDegrees = CreaseAngleDegrees, ChunkSize = ChunkSize
+                CreaseAngleDegrees = CreaseAngleDegrees, ChunkSize = ChunkSize, CoarsenBlockNormalDot = CoarsenBlockDot
             };
             if (SizeAdaptation != SizeAdaptationMode.Off || SizeFunction != null) {
                 if (SizeAdaptation != SizeAdaptationMode.Off && SizeAdaptation != SizeAdaptationMode.Scale && SizeAdaptation != SizeAdaptationMode.ScaleAndRotation) return Fail(QuadRemeshStatus.InvalidInput, "unknown SizeAdaptation");

@@ -44,6 +44,15 @@ namespace gs
     /// </summary>
     public class PositionField
     {
+        /// <summary>
+        /// Opt-in probe (#2535): a pair of vertices is not merged at any level of the coarsening if the dot product of their unit normals is below this value (default -2: every pair
+        /// may merge, as before). 0.5 keeps the two sheets of a thin plate apart (pairs more than 60 degrees apart); the field of an input where no pair is that bent is unchanged.
+        /// </summary>
+        public double CoarsenBlockNormalDot = -2;
+        /// <summary> of the last Compute(): the pairs merged by the first coarsening (the finest level), and how many of them had normals more than 60 degrees apart (dot below 0.5) </summary>
+        public int Level0Merges { get; private set; }
+        public int Level0MergesBent { get; private set; }
+        int coarsenCalls;
         public DMesh3 Mesh;
         public CrossField Field;
         /// <summary> the lattice spacing s (the edge length of the quads), in the units of the mesh </summary>
@@ -151,6 +160,7 @@ namespace gs
                 foreach (int v in ToVertex) if (double.IsNaN(RotationAngles[v]) || double.IsInfinity(RotationAngles[v])) return Fail("RotationAngles must be finite");
             }
 
+            coarsenCalls = 0; Level0Merges = Level0MergesBent = 0;
             Level f = BuildFinest(n);
             var levels = new List<Level> { f };
             while (levels[levels.Count - 1].N > 64 && levels.Count < 32) {
@@ -276,6 +286,7 @@ namespace gs
                     if (j <= i || f.Kind[j] == 2) continue;
                     if (f.Kind[i] != f.Kind[j]) continue;
                     if (f.Kind[i] == 1 && !f.AB[k]) continue;
+                    if (f.Nrm[i].Dot(f.Nrm[j]) < CoarsenBlockNormalDot) continue;
                     cand.Add(new EdgeKey { Len = (f.V[i] - f.V[j]).LengthSquared, I = i, J = j });
                 }
             }
@@ -284,7 +295,11 @@ namespace gs
             for (int i = 0; i < n; ++i) map[i] = -1;
             var pi = new List<int>(); var pj = new List<int>();
             foreach (EdgeKey e in cand)
-                if (map[e.I] < 0 && map[e.J] < 0) { map[e.I] = map[e.J] = pi.Count; pi.Add(e.I); pj.Add(e.J); }
+                if (map[e.I] < 0 && map[e.J] < 0) {
+                    map[e.I] = map[e.J] = pi.Count; pi.Add(e.I); pj.Add(e.J);
+                    if (coarsenCalls == 0) { ++Level0Merges; if (f.Nrm[e.I].Dot(f.Nrm[e.J]) < 0.5) ++Level0MergesBent; }
+                }
+            ++coarsenCalls;
             for (int i = 0; i < n; ++i) if (map[i] < 0) { map[i] = pi.Count; pi.Add(i); pj.Add(-1); }
             int nc = pi.Count;
             var c2 = new Level { N = nc };
