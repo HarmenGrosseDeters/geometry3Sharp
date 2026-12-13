@@ -10,3 +10,5 @@ dotnet run -c Release --project benchmarks/ArapClearanceGuardProbe -- run case=f
 ```
 
 Cases: `far_small` (known gain), `far_bars`, `far_bars_coarse`, `slide_gap` (negative control). `radius` is the stencil search radius in mean edge lengths.
+
+The same measurement is available inside the ARAP module of `RealDataModulesThingi` with the environment variable `ARAP_GUARD_PROBE=1` (off by default; the run 49090382666 used commit d41f291f, where it was on). Stopped 2026-12-13, see the note.

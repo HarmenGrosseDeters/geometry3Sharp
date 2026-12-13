@@ -308,8 +308,8 @@ static partial class Program
                         if (s2.Mesh != null && !SamePositions(r, s2.Mesh)) Defect("prepare_solve_differs_from_compute", 1);
                     }
                 }
-                if (arap && Environment.GetEnvironmentVariable("ARAP_GUARD_PROBE") != "0") {
-                    // spike (research track 4, branch only): the clearance guard against a sweep per frame on the bend case as a drag
+                if (arap && Environment.GetEnvironmentVariable("ARAP_GUARD_PROBE") == "1") {
+                    // spike (research track 4, stopped; off unless ARAP_GUARD_PROBE=1; run 49090382666 used commit d41f291f where it was on): the clearance guard against a sweep per frame on the bend case as a drag
                     var rest = new Dictionary<int, Vector3d>(); foreach (var kv in h) rest[kv.Key] = mesh.GetVertex(kv.Key);
                     Func<double, Dictionary<int, Vector3d>> at = t => { var hh = new Dictionary<int, Vector3d>(); foreach (var kv in h) hh[kv.Key] = rest[kv.Key] + (kv.Value - rest[kv.Key]) * t; return hh; };
                     foreach (var dens in new[] { 0.5, 0.1 }) {

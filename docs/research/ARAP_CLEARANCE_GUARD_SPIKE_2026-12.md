@@ -1,5 +1,7 @@
 # Spike: vertex clearance bound as an intersection guard for ARAP drags (2026-12-13)
 
+**Status: stopped, cause understood** (owner decision 2026-12-13, option A). Reopen if (a) a true drag API for ARAP exists (many small frames), or (b) the use case is clean, sliver-free meshes, where the bound is large (two real models saved 54 and 58 %). The 2-ring variant (option B below) was not measured on real data and stays a reopen path.
+
 Follow-up of [INTERSECTION_FREE_DEFORMATION_2026-12.md](INTERSECTION_FREE_DEFORMATION_2026-12.md) section 6. Probe: [benchmarks/ArapClearanceGuardProbe](../../benchmarks/ArapClearanceGuardProbe/README.md)
 (master c0e52b0 plus the probe; no library change, no default changed). 4 cores, net10.0 Release, serial, one machine, minimum of 3 repetitions.
 Two rounds: round 1 (one scene, unoptimized bound) and round 2 (option B: optimized bound, three scenes, pre-registered criterion, [#2708](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2708)).
