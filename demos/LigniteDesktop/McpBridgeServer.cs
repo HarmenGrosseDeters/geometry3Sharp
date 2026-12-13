@@ -246,7 +246,7 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
                 Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
-                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section [wells: name, x, y, depthM/screenTopM/screenBottomM metadata, qM3PerH, startDay; pumps: name, capacityM3PerH, enabled, wellIndex where >=0 caps well at min(qM3PerH, sum(enabled capacity)) and -1 is pit sump] also the pit water balance, well/pump volumes and energy, drawdown and the 1 m permit line). Same plan, same terrain, same result.",
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section [wells: name, x, y, depthM/screenTopM/screenBottomM metadata, qM3PerH, startDay; pumps: name, capacityM3PerH, enabled, wellIndex where >=0 caps well at min(qM3PerH, sum(enabled capacity)) and -1 is pit sump] also the pit water balance, well/pump volumes and energy, drawdown and the 1 m permit line; the water results are a NON-CERTIFIED / synthetic demo estimate only). Same plan, same terrain, same result.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
                 Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
                 Tool("set_water_well", "Add, update, move, or delete an individual dewatering well without replacing the full mine plan JSON.",
@@ -286,7 +286,7 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap.",
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap (NON-CERTIFIED / synthetic demo estimate only; the subsidence is a toy linear model).",
                     Schema(new JsonObject {
                         ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
@@ -312,7 +312,7 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
-                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
+                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, NON-CERTIFIED / synthetic, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
                     Schema(new JsonObject {
                         ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },
                         ["boreholes"] = new JsonObject { ["type"] = "integer", ["minimum"] = 3, ["maximum"] = 100, ["default"] = 16 },
@@ -321,7 +321,7 @@ namespace LigniteDesktop
                         ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
                         ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
                     })),
-                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu without f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
+                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu with the Janbu 1973 f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
                     Schema(new JsonObject {
                         ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
                         ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
