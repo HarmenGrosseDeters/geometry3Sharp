@@ -904,7 +904,7 @@ namespace geometry3Sharp.Tests
             mExt.AppendTriangle(otherDiag[0], otherDiag[1], apex);
             Assert.NotEqual(DMesh3.InvalidID, mExt.FindEdge(otherDiag[0], otherDiag[1]));
 
-            var rem = new RegionRemesher(mExt, initTris);
+            var rem = new RegionRemesher(mExt, initTris) { MinTriangleQuality = 0 };
             // Flip the single interior diagonal in SubMesh so it now matches the exterior chord (otherDiag[0], otherDiag[1]).
             int subDiag = rem.Region.SubMesh.EdgeIndices().First(e => !rem.Region.SubMesh.IsBoundaryEdge(e));
             Assert.Equal(MeshResult.Ok, rem.Region.SubMesh.FlipEdge(subDiag, out _));

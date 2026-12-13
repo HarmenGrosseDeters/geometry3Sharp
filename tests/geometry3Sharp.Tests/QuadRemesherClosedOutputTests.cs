@@ -68,7 +68,7 @@ namespace geometry3Sharp.Tests
             // whether the extraction of gear/18 drops a face: 7 of the 128 single 1-ulp changes do)
             PortableMath.Pinned("QuadRemesherClosedOutputTests " + name, m, QuadFixtureInputTests.ShapeInputHashes[name]);
             DMesh3 src = new DMesh3(m);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             r.SetTargetEdgeLength(h);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
