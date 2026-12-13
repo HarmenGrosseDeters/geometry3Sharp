@@ -101,6 +101,7 @@ static class Program
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);
+            case "run-labels": return LabelRun.Run(args.Skip(1).ToArray());
             case "run-pipeline": return RunPipeline(args[1], args[2], args[3], args[4], args.Length > 5 ? args[5] : "default");
             case "obb": return ObbRunner.Run(args.Skip(1).ToArray());
             case "eval": return Eval(args[1]);
