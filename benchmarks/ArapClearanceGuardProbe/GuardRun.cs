@@ -10,7 +10,7 @@ using gs;
 // (the median over frames of the largest vertex displacement of the frame, in mean edge lengths).
 static class GuardRun
 {
-    public static Dictionary<string, object> Measure(DMesh3 mesh, Func<double, Dictionary<int, Vector3d>> handles, double density, double deadlineSeconds, string tag)
+    public static Dictionary<string, object> Measure(DMesh3 mesh, Func<double, Dictionary<int, Vector3d>> handles, double density, double deadlineSeconds, string tag, int hops = 0)
     {
         var o = new Dictionary<string, object>();
         var total = Stopwatch.StartNew();
@@ -20,6 +20,8 @@ static class GuardRun
         var triA = tri.ToArray();
         double meanEdge = 0; int ec = 0; foreach (int e in mesh.EdgeIndices()) { var ev = mesh.GetEdgeV(e); meanEdge += (mesh.GetVertex(ev.a) - mesh.GetVertex(ev.b)).Length; ++ec; }
         meanEdge /= Math.Max(1, ec);
+        var near = hops == 0 ? null : Clearance.NearSets(n, tri.ToArray(), hops);
+        o[tag + "hops"] = hops;
         var h1 = handles(1);
         var solver = new ArapMeshDeformer(mesh) { Options = { MaxIterations = 200 } };
         var prep = solver.Prepare(h1.Keys);
@@ -64,7 +66,7 @@ static class GuardRun
         }
         // bound statistics at the start
         {
-            var b0 = Clearance.Compute(states[0], triA, null, 0.45, 1.0);
+            var b0 = Clearance.Compute(states[0], triA, near, 0.45, 1.0);
             var q = b0.B.Select(x => x / (0.45 * meanEdge)).OrderBy(x => x).ToArray();   // clearance in mean edges, capped at the radius 1
             o[tag + "clearance_min"] = q[0]; o[tag + "clearance_1pct"] = q[q.Length / 100]; o[tag + "clearance_median"] = q[q.Length / 2];
             int sliver = 0; foreach (int t in mesh.TriangleIndices()) { var tr = mesh.GetTriangle(t); var A = mesh.GetVertex(tr.a); var B = mesh.GetVertex(tr.b); var C = mesh.GetVertex(tr.c);
@@ -78,7 +80,7 @@ static class GuardRun
             for (int k = 1; k <= frames; ++k) {
                 var A = states[k - 1]; var X = states[k]; int ex; bool ok = bd != null && Clearance.Within(X, bd, out ex);
                 if (!ok) {
-                    if (bd == null || !ReferenceEquals(bd.Ref, A)) { bd = Clearance.Compute(A, triA, null, gamma, 1.0); ++refresh; }
+                    if (bd == null || !ReferenceEquals(bd.Ref, A)) { bd = Clearance.Compute(A, triA, near, gamma, 1.0); ++refresh; }
                     ok = Clearance.Within(X, bd, out ex);
                 }
                 if (ok) { ++cert; certified.Add(k); continue; }
@@ -87,6 +89,25 @@ static class GuardRun
             bestGuard = Math.Min(bestGuard, sw.Elapsed.TotalSeconds); stopG = stop;
             if (total.Elapsed.TotalSeconds > deadlineSeconds) { o[tag + "skip"] = "deadline in guard"; return o; }
         }
+        // variant with a circuit breaker: after a refresh that did not certify its frame, the next 1, 2, 4 ... 16 frames skip the refresh and sweep directly
+        double bestBo = double.MaxValue; int stopBo = 0, certBo = 0, refBo = 0;
+        for (int rep = 0; rep < 2; ++rep) {
+            var sw = Stopwatch.StartNew(); Bounds bd = null; int stop = frames, skip = 0, wait = 1; certBo = refBo = 0;
+            for (int k = 1; k <= frames; ++k) {
+                var A = states[k - 1]; var X = states[k]; int ex; bool ok = bd != null && Clearance.Within(X, bd, out ex);
+                if (!ok && skip > 0) --skip;
+                else if (!ok) {
+                    if (bd == null || !ReferenceEquals(bd.Ref, A)) { bd = Clearance.Compute(A, triA, near, gamma, 1.0); ++refBo; }
+                    ok = Clearance.Within(X, bd, out ex);
+                    if (ok) wait = 1; else { skip = wait; wait = Math.Min(16, wait * 2); }
+                }
+                if (ok) { ++certBo; continue; }
+                if (Sweep(A, X) != MeshSweepStatus.NoCollision) { stop = k - 1; break; }
+            }
+            bestBo = Math.Min(bestBo, sw.Elapsed.TotalSeconds); stopBo = stop;
+            if (total.Elapsed.TotalSeconds > deadlineSeconds) { o[tag + "skip"] = "deadline in backoff"; return o; }
+        }
+        o[tag + "guard_backoff_ms"] = bestBo * 1000; o[tag + "saving_backoff"] = 1 - bestBo / bestBase; o[tag + "refreshes_backoff"] = refBo; o[tag + "certified_backoff"] = certBo; o[tag + "same_stop_backoff"] = stopBo == stopBase;
         int disagree = 0; foreach (int k in certified) if (k <= stopBase && Sweep(states[k - 1], states[k]) != MeshSweepStatus.NoCollision) ++disagree;
         var fin = new DMesh3(mesh); for (int i = 0; i < n; ++i) fin.SetVertex(i, states[stopG][i]);
         bool clean = !MeshRepairMetrics.HasSelfIntersections(fin);
