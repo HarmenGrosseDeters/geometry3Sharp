@@ -313,5 +313,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.AcceptedRemovedComponents);
             Assert.Null(op.Result);
         }
+
+        static MeshMiteredOffset ThinOp(DMesh3 input, int k, Similarity sim = null)
+        {
+            DMesh3 m = sim == null ? new DMesh3(input) : Invariance.Transformed(input, sim);
+            return new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = sim == null ? 0.25 : 0.25 * sim.Scale, ExtraComponentForTests = ThinCubeInWorkFrame(k) };
+        }
+
+        [Fact]
+        public void AcceptedRemovedVolume_IsTheCubeVolume_InTheUnitsOfTheInput_UnderEveryFrame()
+        {
+            const int k = 22;
+            MeshMiteredOffset op0 = ThinOp(LShape(), k);
+            Assert.True(op0.Compute(), op0.Error);
+            double v0 = op0.AcceptedRemovedVolume;
+            Assert.True(v0 > 0);
+            // the cube has the volume e^3 in the work frame; the volume in the units of the input is e^3 * 2^(3 scaleExp): a power of two scale of the input multiplies it by its cube
+            double e3 = Math.Pow(2, -3 * k);
+            double ratio = Math.Log(v0 / e3, 2.0);
+            Assert.Equal(0.0, ratio % 3);
+            foreach (Similarity sim in Similarity.All()) {
+                MeshMiteredOffset op = ThinOp(LShape(), k, sim);
+                Assert.True(op.Compute(), sim.Name + ": " + op.Error);
+                Assert.Equal(1, op.AcceptedRemovedComponents);
+                if (sim.IsExact)
+                    Assert.Equal(v0 * sim.Scale * sim.Scale * sim.Scale, op.AcceptedRemovedVolume);       // (the unit of the input: exactly the cube of the scale)
+                else
+                    Assert.True(op.AcceptedRemovedVolume > 0, sim.Name);      // (a rotation or a shift changes the frame and the rounding of the cube)
+            }
+        }
+
+        [Fact]
+        public void ReusedInstance_ReportsOnlyItsLastCompute()
+        {
+            MeshMiteredOffset op = ThinOp(LShape(), 22);
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.AcceptedRemovedVolume > 0);
+            Assert.Equal(1, op.AcceptedRemovedComponents);
+            op.ExtraComponentForTests = null;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(0, op.AcceptedRemovedVolume);
+            Assert.Equal(0, op.AcceptedRemovedComponents);
+        }
+
+        [Fact]
+        public void AFailureAfterAnAcceptance_LeavesNoReport()
+        {
+            MeshMiteredOffset op = ThinOp(LShape(), 22);
+            // (the result is moved far from the input just before its distances are verified: the verification refuses it)
+            MiteredOffsetHooks.SetVerifyHook(op, (res, input, d) => res.SetVertex(res.VertexIndices().First(), new Vector3d(1e3, 1e3, 1e3)));
+            Assert.False(op.Compute());
+            Assert.NotEqual(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            Assert.Equal(1, op.AcceptThinRuns);
+            Assert.Equal(0, op.AcceptedRemovedVolume);
+            Assert.Equal(0, op.AcceptedRemovedComponents);
+        }
     }
 }

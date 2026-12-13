@@ -331,6 +331,17 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            bool ok = compute_runs();
+            // (the accepted-removal report belongs to a Success only: a refusal, an Empty result or a failure after an acceptance leaves none, #2642)
+            if (!ok || Status != OffsetStatus.Success) {
+                AcceptedRemovedVolume = 0;
+                AcceptedRemovedComponents = 0;
+            }
+            return ok;
+        }
+
+        bool compute_runs()
+        {
             // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
             // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
             // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
@@ -391,7 +402,7 @@ namespace gs
         /// <summary>
         /// the summed volume of the slivers that the rounding removed and the last run of Compute accepted (#2642), 0 when it accepted none; a
         /// result with a value here is a Success whose rounding is clean but whose solid lost these thin components (each at most
-        /// 1e-5 of the offset distance thick). In the units of the input; meaningful when Status is Success (it is 0 when the last run did not accept anything)
+        /// 1e-5 of the offset distance thick). In the units of the input; 0 unless Status is Success and the last run accepted something
         /// </summary>
         public double AcceptedRemovedVolume;
         /// <summary> the number of components behind AcceptedRemovedVolume (#2642) </summary>
