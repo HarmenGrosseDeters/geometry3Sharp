@@ -2,6 +2,7 @@
 import contextlib, io, json, os, re, sys, tempfile, unittest, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scanned_sets as s
+s_mod = s
 
 def meta(**kw):
     m = {"license": "by", "faceCount": 5000, "animationCount": 0}
@@ -151,6 +152,25 @@ class Caps(unittest.TestCase):
                 s.gso_names()
         finally:
             s.read_json = old
+
+    def test_a_404_past_the_last_page_ends_the_listing_but_not_on_the_first(self):
+        import urllib.error
+        def fake(first_fails):
+            def f(url):
+                page = int(url.rsplit("=", 1)[1])
+                if page == 1 and first_fails or page > 2:
+                    raise urllib.error.HTTPError(url, 404, "Page not found", {}, io.BytesIO(b"{}"))
+                return [{"name": f"m{page}"}]
+            return f
+        old = s_mod.read_json
+        try:
+            s_mod.read_json = fake(False)
+            self.assertEqual(s_mod.gso_names(), ["m1", "m2"])
+            s_mod.read_json = fake(True)
+            with self.assertRaises(urllib.error.HTTPError):
+                s_mod.gso_names()
+        finally:
+            s_mod.read_json = old
 
 class Zip(unittest.TestCase):
     def test_model_obj_is_extracted_by_name_not_by_path(self):
