@@ -19,53 +19,95 @@ static partial class Program
     static void Remesh(DMesh3 mesh, double diag, ulong seed)
     {
         if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
-        double target = Math.Max(MeanEdge(mesh), diag / 120);
-        row["target_over_diag"] = target / diag;
+        double target1 = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target1 / diag;
         var topoIn = MeshTopologySummary.Compute(mesh);
-        var sw = Stopwatch.StartNew();
-        foreach (var (name, safe) in new[] { ("default", false), ("safe", true) }) {
-            sw.Restart();
-            DMesh3 res = RemeshOnce(mesh, target, safe, out bool timedOut);
-            row[name + "_ms"] = sw.ElapsedMilliseconds;
-            if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
-            row[name + "_tris"] = res.TriangleCount;
-            bool finite = true;
-            foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
-            if (!finite) { Defect(name + "_nonfinite", 1); continue; }
-            string nc = MeshRobustRepair.NotCleanReason(res, true);
-            if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
-            var topo = MeshTopologySummary.Compute(res);
-            var ch = MeshTopologySummary.Compare(topoIn, topo);
-            if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
-            var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
-            var swh = Stopwatch.StartNew();
-            hd.Compute();
-            if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
-            row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
-            if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
-            if (safe) {
-                DMesh3 res2 = RemeshOnce(mesh, target, true, out bool to2);
-                if (!to2 && !SamePositions(res, res2)) Defect("safe_not_deterministic", 1);
+        // two target edge lengths (the second twice the first), and a refinement target t3_ (diag / 150, only for coarse inputs); three modes: "noguard" (the library default,
+        // MinTriangleQuality 0.2, PreventSelfIntersections false), "guard" (PreventSelfIntersections true: option B of #2664) and "guarded" (GuardedRemesh.Run: option C,
+        // the guard only for a result with a crossing, no rerun above 25000 triangles; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
+        // models (by seed) "guarded" runs a second time: the same bits, and the time of the repeat (_ms2) gives a spread of the timings. A small remesh before the first
+        // timed one takes the JIT out of the timing.
+        bool repeat = seed % 4 == 0;
+        row["repeat"] = repeat;
+        var targets = new List<(string, double)> { ("", target1), ("t2_", 2 * target1) };
+        double meanE = MeanEdge(mesh);
+        if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
+        row["t3_refinement"] = targets.Count == 3;
+        foreach (var (pre, target) in targets) {
+            foreach (var (name0, mode) in pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) }) {
+                string name = pre + name0;
+                var sw = Stopwatch.StartNew();
+                DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus);
+                if (mode == 2) row[name + "_status"] = gstatus.ToString();
+                row[name + "_ms"] = sw.ElapsedMilliseconds;
+                if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
+                row[name + "_tris"] = res.TriangleCount;
+                bool finite = true;
+                foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
+                if (!finite) { Defect(name + "_nonfinite", 1); continue; }
+                var swc = Stopwatch.StartNew();
+                string nc = MeshRobustRepair.NotCleanReason(res, true);
+                row[name + "_check_ms"] = swc.ElapsedMilliseconds;       // (option C: the final check, then a rerun with the guard if it fails)
+                if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
+                var topo = MeshTopologySummary.Compute(res);
+                var ch = MeshTopologySummary.Compare(topoIn, topo);
+                if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
+                var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+                var swh = Stopwatch.StartNew();
+                hd.Compute();
+                if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
+                row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
+                if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
+                if (repeat && mode == 2) {
+                    sw.Restart();
+                    DMesh3 res2 = RemeshOnce(mesh, target, 2, out bool to2, out GuardedRemeshStatus _);
+                    row[name + "_ms2"] = sw.ElapsedMilliseconds;
+                    if (!to2 && !SamePositions(res, res2)) Defect("guarded_not_deterministic", 1);
+                }
             }
         }
     }
 
-    static DMesh3 RemeshOnce(DMesh3 input, double target, bool safe, out bool timedOut)
+    static bool warmedUp;
+
+    // mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing, no rerun above 25000 result triangles)
+    static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status)
     {
-        DMesh3 m = new DMesh3(input);
-        var r = new Remesher(m);
-        r.SmoothSpeedT = 0.5;
-        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
-        if (safe) r.ApplySafePreset();
-        r.SetTargetEdgeLength(target);
-        var sw = Stopwatch.StartNew();
-        timedOut = false;
-        for (int k = 0; k < 10; ++k) {
-            r.BasicRemeshPass();
-            if (sw.Elapsed.TotalSeconds > budgetS) { timedOut = true; break; }
+        if (!warmedUp) {      // (the first remesh of a process pays for the JIT: a small box through all three modes, untimed, so the first timed run is not slower)
+            warmedUp = true;
+            var gen = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)), EdgeVertices = 10 };
+            gen.Generate();
+            DMesh3 box = gen.MakeDMesh();
+            for (int w = 0; w < 3; ++w) RemeshOnce(box, 0.12, w, out bool _t, out GuardedRemeshStatus _s);
         }
-        return m;
+        timedOut = false;
+        status = GuardedRemeshStatus.Unguarded;
+        var sw = Stopwatch.StartNew();
+        bool to = false;
+        Func<DMesh3, Remesher> make = m => {
+            var r = new Remesher(m);
+            r.SmoothSpeedT = 0.5;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(target);
+            return r;
+        };
+        Action<Remesher> run = r => {
+            for (int k = 0; k < 10; ++k) {
+                r.BasicRemeshPass();
+                if (sw.Elapsed.TotalSeconds > budgetS) { to = true; break; }
+            }
+        };
+        DMesh3 mesh = new DMesh3(input);
+        if (mode == 2) {
+            status = GuardedRemesh.Run(mesh, make, run);
+        } else {
+            Remesher r = make(mesh);
+            r.PreventSelfIntersections = mode == 1;
+            run(r);
+        }
+        timedOut = to;
+        return mesh;
     }
 
     // ---------------------------------------------------------------- contour
