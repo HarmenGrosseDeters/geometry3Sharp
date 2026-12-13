@@ -88,6 +88,80 @@ namespace geometry3Sharp.Tests
             CheckOverlapLabels(g, Similarity.Identity, false);
         }
 
+        static DMesh3 OneTriangle(double z)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0, 0, z)); m.AppendVertex(new Vector3d(1, 0, z)); m.AppendVertex(new Vector3d(0, 1, z));
+            m.AppendTriangle(0, 1, 2);
+            return m;
+        }
+
+        // The edited triangle lies on source 1 (distance 0) and 1e-11 from source 0: both contain its centroid within the rounding drift
+        // 1e-9, so the lowest input wins. Kills: orientTol = 0 (only the 2^-40 scale term is left, 9e-13 < 1e-11).
+        [Fact]
+        public void RederiveProvenance_CandidateWithinTheRoundingDrift_LowestInputWins()
+        {
+            DMesh3[] src = { OneTriangle(0), OneTriangle(1e-11) };
+            var res = new DMesh3();
+            res.AppendVertex(new Vector3d(0, 0, 1e-11)); res.AppendVertex(new Vector3d(1, 0, 1e-11)); res.AppendVertex(new Vector3d(0, 1, 1e-11));
+            res.AppendVertex(new Vector3d(5, 5, 5));
+            res.AppendTriangle(0, 1, 2);
+            res.EnableTriangleGroups(0);
+            var p0 = new TriangleProvenance { MeshIndex = 0, SourceTriangle = 0, Reversed = false };
+            var p1 = new TriangleProvenance { MeshIndex = 1, SourceTriangle = 0, Reversed = false };
+            // (the stored before-triangle differs from the result's, so the triangle is re-derived; its vertices 0..2 reach both candidates)
+            Index3i[] beforeTris = { new Index3i(1, 2, 3), new Index3i(0, 1, 3) };
+            TriangleProvenance[] prov = ExactMeshBoolean.RederiveProvenance(res, src, beforeTris, new[] { p1, p0 }, 1e-9);
+            Assert.Equal(p0, prov[0]);
+            // outside the drift (1e-13 tolerance) the nearest one wins as before
+            prov = ExactMeshBoolean.RederiveProvenance(res, src, beforeTris, new[] { p1, p0 }, 0.0);
+            Assert.Equal(p1, prov[0]);
+        }
+
+        // Two source triangles of one input at distance 0 (the centroid on their shared edge): the lower source triangle wins whatever the
+        // order of the candidates. Kills: the equal-distance tie-break (compare_prov) removed.
+        [Fact]
+        public void RederiveProvenance_EqualDistanceInOneInput_LowerSourceTriangleWins()
+        {
+            var src0 = new DMesh3();
+            src0.AppendVertex(new Vector3d(0, 0, 0)); src0.AppendVertex(new Vector3d(1, 0, 0)); src0.AppendVertex(new Vector3d(0, 1, 0)); src0.AppendVertex(new Vector3d(1, 1, 0));
+            src0.AppendTriangle(0, 1, 2); src0.AppendTriangle(1, 3, 2);
+            var res = new DMesh3();
+            res.AppendVertex(new Vector3d(1, 1, 0)); res.AppendVertex(new Vector3d(0.5, 0, 0)); res.AppendVertex(new Vector3d(0, 0.5, 0));
+            res.AppendVertex(new Vector3d(5, 5, 5));
+            res.AppendTriangle(0, 2, 1);   // centroid (0.5, 0.5, 0): on the shared edge x + y = 1
+            res.EnableTriangleGroups(0);
+            var t0 = new TriangleProvenance { MeshIndex = 0, SourceTriangle = 0, Reversed = false };
+            var t1 = new TriangleProvenance { MeshIndex = 0, SourceTriangle = 1, Reversed = false };
+            Index3i[] beforeTris = { new Index3i(1, 2, 3), new Index3i(0, 1, 3) };
+            Assert.Equal(t0, ExactMeshBoolean.RederiveProvenance(res, new[] { src0 }, beforeTris, new[] { t1, t0 }, 1e-9)[0]);
+            Assert.Equal(t0, ExactMeshBoolean.RederiveProvenance(res, new[] { src0 }, beforeTris, new[] { t0, t1 }, 1e-9)[0]);
+        }
+
+        // ExactMeshPartition re-derives its sheet provenance with the same function: the overlap of the #2709 scene belongs to input 1
+        // (the lowest input with a face there) in the plain and the UTM frame.
+        [Fact]
+        public void Partition_CoplanarOverlap_ProvenanceIsTheLowestInput_InTwoFrames()
+        {
+            foreach (Vector3d shift in new[] { Vector3d.Zero, new Vector3d(632117.25, 5712043.5, 113.75) }) {
+                var inputs = new List<DMesh3>();
+                foreach (double[] b in new[] { new[] { 1.6, 1.9, 1.6, 2.5, 2.2, 2.5 }, new[] { 1.0, 2.5, 1.6, 1.9, 3.4, 2.5 }, new[] { 1.6, 2.5, 2.2, 1.9, 3.1, 2.8 } })
+                    inputs.Add(BooleanFuzzShapes.Box(b[0] + shift.x, b[1] + shift.y, b[2] + shift.z, b[3] + shift.x, b[4] + shift.y, b[5] + shift.z));
+                var part = new ExactMeshPartition(inputs) { TrackFaceProvenance = true };
+                Assert.True(part.Compute(), part.Error);
+                int seen = 0;
+                for (int t = 0; t < part.Complex.MaxTriangleID; ++t) {
+                    if (!part.Complex.IsTriangle(t)) continue;
+                    Index3i tv = part.Complex.GetTriangle(t);
+                    Vector3d c = (part.Complex.GetVertex(tv.a) + part.Complex.GetVertex(tv.b) + part.Complex.GetVertex(tv.c)) / 3.0 - shift;
+                    if (Math.Abs(c.y - 2.5) > 1e-6 || c.x < 1.6 || c.x > 1.9 || c.z < 2.2 || c.z > 2.5) continue;
+                    ++seen;
+                    Assert.Equal(1, part.ResultProvenance[t].MeshIndex);
+                }
+                Assert.True(seen > 0);
+            }
+        }
+
         [Fact]
         public void CoplanarOverlap_Reuse_SecondComputeSame()
         {
