@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Tube(16, 4, 1, 0.05, 3);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(input));
             DMesh3 qOnly = new DMesh3(input);
-            var r = new Remesher(qOnly) { MinTriangleQuality = 0.2 };
+            var r = new Remesher(qOnly) { MinTriangleQuality = 0.2, PreventSelfIntersections = false };
             Setup(r, input, 0.8, false, true);
             Run(r, false);
             Assert.True(MeshRepairMetrics.SelfIntersections(qOnly) > 0, "quality 0.2 alone leaves pairs");
