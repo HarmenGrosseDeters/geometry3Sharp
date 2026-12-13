@@ -78,6 +78,7 @@ if (design.Status != TerrainSlopeDesign.Statuses.Success
 | Task | Classes | Notes |
 |---|---|---|
 | Cut/fill volumes per regular XY lattice cell | `gs.TerrainCellVolumes`, `gs.TerrainVolumeDifference` | Exact up to rounding; cell sums match whole-footprint `TerrainVolumeDifference`; reports outside-lattice remainder; deterministic |
+| Y-up or X-up terrain, dug pits with vertical walls | `gs.TerrainVolumeDifference.UpAxis` (`gs.TerrainUpAxis`) | Heights along Y or X without a swizzled copy (exact permutation; equals the swizzled input bit for bit). A vertical wall (zero area in the overlay) is skipped exactly and its neighbours do not overlap, so a pit with straight sides is a valid height field; an overhang is counted in `BeforeOverlaps` / `AfterOverlaps` and `Compute` fails. Not for the cell lattice |
 | 3D blocks: cut/fill per cell and elevation band | `gs.TerrainCellVolumes.BandBoundaries`, `BlockCutVolume`, `BlockFillVolume` | See [3D blocks](#3d-blocks-elevation-bands); exact up to rounding; bands add up to the 2D cell volumes; CLI `cell_volumes --bands` |
 | Terrain dual contouring & safety lines | `gs.TerrainDualContouring`, `gs.TerrainSafetyLines` | Deterministic overlap removal; bounded safety-line certification (`MaxCertifySteps`, `MaxSourcePoints`, `MaxRefinedTriangles`); what `Success` means per mode: see [Safety lines: what Success means](#safety-lines-what-success-means) |
 | LiDAR ground classification | `gs.ClothSimulationFilter` | Separates ground vs. non-ground points from 3D point clouds (Zhang et al. 2016) |
