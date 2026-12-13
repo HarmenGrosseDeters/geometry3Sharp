@@ -45,6 +45,7 @@ static class Profile
         ["safe-rounding"] = (b, on) => { if (b != null) b.SafeRounding = on; },
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
+        ["jump-carry"] = (b, on) => { if (b != null) b.TracedJumpCarry = on; },
         ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
     };
 
@@ -54,7 +55,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
-        bool footprintCounts = false;
+        bool footprintCounts = false, jumpCarry = false;
         string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -66,6 +67,7 @@ static class Profile
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
             else if (args[i] == "--footprint-counts") footprintCounts = true;
+            else if (args[i] == "--jump-carry") jumpCarry = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -150,6 +152,7 @@ static class Profile
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
                     boolean.CountFootprint = footprintCounts;
+                    boolean.TracedJumpCarry = jumpCarry;
                     if (ab != null)
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
@@ -194,6 +197,9 @@ static class Profile
                         ["counts"] = boolean.Counts,
                         ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
+                        ["peak_ws_mb"] = Math.Round(Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0, 1),
+                        ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0), ["gen1"] = GC.CollectionCount(1), ["gen2"] = GC.CollectionCount(2), ["total_alloc_mb"] = Math.Round(GC.GetTotalAllocatedBytes(false) / 1048576.0, 1), ["pause_ms"] = Math.Round(GC.GetTotalPauseDuration().TotalMilliseconds, 0) },
+                        ["jump"] = new Dictionary<string, object> { ["on"] = boolean.TracedJumpCarry, ["carried"] = boolean.TracedJumpCarried, ["nonzero"] = boolean.TracedJumpNonZero, ["fallback_steps"] = boolean.TracedJumpFallbackSteps, ["refused_triangles"] = boolean.TracedJumpRefusedTriangles, ["surface_carried"] = boolean.TracedSurfaceCarried, ["surface_replayed"] = boolean.TracedSurfaceReplayed },
                     };
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;

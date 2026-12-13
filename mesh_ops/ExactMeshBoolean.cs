@@ -746,11 +746,21 @@ namespace g3
         /// </summary>
         internal bool TracedSurfaceCarry = true;
         /// <summary>
+        /// #2409 B2 (docs/design/EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md section 5): carry L2's threshold also across constraint edges of an
+        /// own-mesh input triangle t, where the jump of the winding number is the sum of the signs of the edge's same-mesh partner triangles
+        /// (the arrangement records them, RecordEdgePartners), by the same surface path and margin as the safe edges; a triangle with a
+        /// partner corner exactly in its plane, a coplanar stack or a step without partner data falls back to carried_crossings. Needs
+        /// TracedSurfaceCarry (off: carried_crossings on every such step, for A/B tests)
+        /// </summary>
+        internal bool TracedJumpCarry;
+        /// <summary>
         /// #2409 B1: carried_crossings' CrossingGrid keeps a candidate only where the 2D segment U ∩ plane(t) (padded by the
         /// error bounds of its ends) can meet the step's box, not where U's clipped box does (bit-identical output; off: the
         /// box test alone, for A/B tests; also off with DisableFilters)
         /// </summary>
         internal bool CrossingFootprint = true;
+        /// <summary> #2409 B2 step 1 (internal, default off): the arrangement keeps, per constraint edge of every input triangle, the partner triangles it lies on (EdgePartnersOf); nothing reads them yet </summary>
+        internal bool RecordEdgePartners;
         /// <summary> #2409 B1: count the candidates the footprint dropped and passed (FootprintDropped, FootprintPassed; for tests and benchmarks, off: no shared counter in the hot path) </summary>
         internal bool CountFootprint;
         /// <summary> #2409 B1 (tests): every step of carried_crossings also runs on all box candidates of the grid, and throws where the filtered step's crossings or degenerate flag differ </summary>
@@ -1051,7 +1061,7 @@ namespace g3
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgePartners = RecordEdgePartners || (TracedJumpCarry && TracedSurfaceCarry && TracedOpenWinding), RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 
@@ -1129,6 +1139,7 @@ namespace g3
             TracedStatus1RaySkipped = 0;
             footprintDropped = footprintPassed = 0;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
+            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
@@ -1272,6 +1283,7 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            if (RecordEdgePartners) Counts["edge_partner_pairs"] = arr.EdgePartnerPairs();
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
             // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
             Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
@@ -2139,6 +2151,7 @@ namespace g3
             Result = null;
             ResultProvenance = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
+            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
@@ -4581,6 +4594,10 @@ namespace g3
             byte[] safeEdge = safeSurfaceEdges;
             List<ExactMeshArrangement.OutputTriangle> output = arr.Output;
             int n = output.Count, no = openMeshes.Count;
+            // (#2409 B2: the partner data is there, and the meshes whose own triangles may take the jump)
+            bool jumpOn = TracedJumpCarry && safeEdge != null && arr.HasEdgePartners;
+            sbyte[] jumpState = jumpOn ? new sbyte[arr.Triangles.Count] : null;
+            var jumpMesh = jumpOn ? new bool[arr.Meshes.Count] : null;
             var tr = new Traced() { Value = new int[no][], Has = new bool[no][] };
             for (int j = 0; j < no; ++j)
                 if (antipodalSegments.ContainsKey(openMeshes[j])) {
@@ -4619,6 +4636,10 @@ namespace g3
                     if (TracedAcrossEdges)
                         prepare_projections(openMeshes[j]);
                 }
+            if (jumpOn)
+                for (int j = 0; j < no; ++j)
+                    if (tr.Has[j] != null)
+                        jumpMesh[openMeshes[j]] = true;
             gParallel.ForRange(order.Length, (oc) => {
                 List<int> cb = clusters[order[oc]];
                 int len = -sizes[oc];
@@ -4650,6 +4671,8 @@ namespace g3
                             at[e] = ((long)i << 2) | (uint)k;
                     }
                 }
+                if (jumpOn)
+                    jump_adjacency(cb, blocks, output, loc, adj, jumpMesh, new Dictionary<long, long>(EdgeKeyComparer.Instance));
                 var centers = new Center[len];
                 // (one local frame per input triangle: its corners, far points and boundary ends cached)
                 var frames = new Dictionary<int, LocalFrame>();
@@ -4758,6 +4781,42 @@ namespace g3
                     // (T5: the boundary's terms split at the box of the cluster's pieces, when first needed)
                     ClusterBound cbj = null;
                     Func<ClusterBound> clusterBound = () => ensure_cluster_bound(ref cbj, pcs, boxes, useSurfaceJ ? edgeDists : null, hasBox, loc, bb[j]);
+                    // (#2409 lever 1 and B2: carry thr from p to q across the edge (safe: no crossing; B2: the partners' jump) where p's margin covers
+                    // the Biot-Savart bound along [c_p, m_e] U [m_e, c_q], with lazy chi; false: the step is evaluated by carried_crossings)
+                    Func<int, byte, int, byte, bool, bool, bool> carryAcross = (p0, kp0, q0, kq0, safe0, wanted0) => {
+                        double sStep = surface_step_bound(p0, kp0, q0, kq0, pcs, boxes, edgeDists, hasBox, pieceGrad, loc, bb[j], ref cbj);
+                        if (!(rem[loc[p0]] - sStep > 0)) {
+                            if (safe0 == false) { DbgJump[0]++; if (double.IsInfinity(sStep)) DbgJump[1]++; }
+                            return false;
+                        }
+                        int jump = 0;
+                        if (safe0 == false) {
+                            if (jump_across(p0, kp0, q0, kq0, m, jumpState, stack, out jump) == false) {
+                                System.Threading.Interlocked.Increment(ref TracedJumpFallbackSteps);
+                                return false;
+                            }
+                            System.Threading.Interlocked.Increment(ref TracedJumpCarried);
+                            if (jump != 0)
+                                System.Threading.Interlocked.Increment(ref TracedJumpNonZero);
+                        }
+                        far[loc[q0]] = far[loc[p0]];
+                        thr[loc[q0]] = thr[loc[p0]] - jump;
+                        rem[loc[q0]] = rem[loc[p0]] - sStep;
+                        hasChi[loc[q0]] = false;
+                        stepParent[loc[q0]] = p0;
+                        mySurfaceCarriedJ++;
+                        if (wanted0) {
+                            tr.Value[j][q0] = thr[loc[q0]];
+                            tr.Has[j][q0] = true;
+                            System.Threading.Interlocked.Increment(ref carried);
+                            if (VerifyTracedOpenWinding) {
+                                var vc = new Center(centroid_point(output[q0], false));
+                                vc.Input = arr.ToInputVector(vc.P);
+                                verify_traced(q0, m, j, stack, segments, vc, tr, ref mismatches, margins);
+                            }
+                        }
+                        return true;
+                    };
                     for (int x = 0; x < len; ++x) {
                         int r = pcs[x];
                         if (seen[loc[r]])
@@ -4821,28 +4880,9 @@ namespace g3
                                 // Biot-Savart bound along that path we carry thr without running carried_crossings, and
                                 // defer chi to be materialized from the nearest materialized ancestor only if a later
                                 // step needs it)
-                                if (useSurfaceJ && isSafe && far[loc[p]] >= 0 && rem[loc[p]] > 0) {
-                                    double sStep = surface_step_bound(p, kp, q, kq, pcs, boxes, edgeDists, hasBox, pieceGrad, loc, bb[j], ref cbj);
-                                    if (rem[loc[p]] - sStep > 0) {
-                                        far[loc[q]] = far[loc[p]];
-                                        thr[loc[q]] = thr[loc[p]];
-                                        rem[loc[q]] = rem[loc[p]] - sStep;
-                                        hasChi[loc[q]] = false;
-                                        stepParent[loc[q]] = p;
-                                        mySurfaceCarriedJ++;
-                                        if (wanted) {
-                                            tr.Value[j][q] = thr[loc[q]];
-                                            tr.Has[j][q] = true;
-                                            System.Threading.Interlocked.Increment(ref carried);
-                                            if (VerifyTracedOpenWinding) {
-                                                var vc = new Center(centroid_point(output[q], false));
-                                                vc.Input = arr.ToInputVector(vc.P);
-                                                verify_traced(q, m, j, stack, segments, vc, tr, ref mismatches, margins);
-                                            }
-                                        }
-                                        continue;
-                                    }
-                                }
+                                if (useSurfaceJ && (isSafe || (jumpOn && only < 0 && output[q].Source == output[p].Source && arr.Triangles[output[p].Source].Mesh == m)) && far[loc[p]] >= 0 && rem[loc[p]] > 0
+                                    && carryAcross(p, kp, q, kq, isSafe, wanted))
+                                    continue;
                                 int cur = p;
                                 int replayCount = 0;
                                 if (useSurfaceJ && hasChi[loc[p]] == false) {
@@ -4860,28 +4900,9 @@ namespace g3
                                     if (isReplay) {
                                         cur = sq;
                                         mySurfaceReplayed++;
-                                    } else if (replayCount > 0 && isSafe && far[loc[p]] >= 0 && rem[loc[p]] > 0) {
-                                        double sStep = surface_step_bound(p, kp, q, kq, pcs, boxes, edgeDists, hasBox, pieceGrad, loc, bb[j], ref cbj);
-                                        if (rem[loc[p]] - sStep > 0) {
-                                            far[loc[q]] = far[loc[p]];
-                                            thr[loc[q]] = thr[loc[p]];
-                                            rem[loc[q]] = rem[loc[p]] - sStep;
-                                            hasChi[loc[q]] = false;
-                                            stepParent[loc[q]] = p;
-                                            mySurfaceCarriedJ++;
-                                            if (wanted) {
-                                                tr.Value[j][q] = thr[loc[q]];
-                                                tr.Has[j][q] = true;
-                                                System.Threading.Interlocked.Increment(ref carried);
-                                                if (VerifyTracedOpenWinding) {
-                                                    var vc = new Center(centroid_point(output[q], false));
-                                                    vc.Input = arr.ToInputVector(vc.P);
-                                                    verify_traced(q, m, j, stack, segments, vc, tr, ref mismatches, margins);
-                                                }
-                                            }
-                                            break;
-                                        }
-                                    }
+                                    } else if (replayCount > 0 && (isSafe || (jumpOn && only < 0 && output[q].Source == output[p].Source && arr.Triangles[output[p].Source].Mesh == m)) && far[loc[p]] >= 0 && rem[loc[p]] > 0
+                                        && carryAcross(p, kp, q, kq, isSafe, wanted))
+                                        break;
                                     if (useSurfaceJ) {
                                         hasChi[loc[sq]] = true;
                                         stepParent[loc[sq]] = -1;
@@ -5051,6 +5072,14 @@ namespace g3
                     surfaceReplayedPer[oc] = mySurfaceReplayed;
                 }
             });
+            if (jumpOn) {
+                arr.ReleaseEdgePartners();      // (read only here: the memory goes back before the assembly)
+                long refused = 0;
+                for (int k = 0; k < jumpState.Length; ++k)
+                    if (jumpState[k] == 3)
+                        refused++;
+                TracedJumpRefusedTriangles = refused;
+            }
             tracedCount = traced;
             tracedDirect = direct;
             tracedCarried = carried;
@@ -5079,6 +5108,129 @@ namespace g3
             TracedMismatches = mismatches;
             TracedMismatchMargins = margins;
             return tr;
+        }
+
+        // #2409 B2: the pieces of one own-mesh input triangle t that share a constraint edge with same-mesh partners are linked by their own adjacency
+        // (the cluster's adj keeps the first piece per edge key, which on such an edge can be a piece of the partner triangle: two pieces of t
+        // would then not be linked to each other). Each such edge has exactly two pieces of t, else it is left out
+        void jump_adjacency(List<int> cb, List<int> blocks, List<ExactMeshArrangement.OutputTriangle> output, int[] loc, List<AdjEdge>[] adj, bool[] jumpMesh,
+            Dictionary<long, long> first)
+        {
+            foreach (int b in cb) {
+                int src = output[blocks[b]].Source;
+                long[] keys;
+                int[] partners;
+                if (jumpMesh[arr.Triangles[src].Mesh] == false || blocks[b + 1] - blocks[b] < 2)
+                    continue;
+                bool has = arr.EdgePartnerArrays(src, out keys, out partners);
+                // (the first piece and edge seen per key; a second one links the two, a third spoils the key: -1)
+                first.Clear();
+                for (int i = blocks[b]; i < blocks[b + 1]; ++i) {
+                    var ot = output[i];
+                    for (int k = 0; k < 3; ++k) {
+                        long e = k == 0 ? ExactMeshArrangement.EdgeKey(ot.A, ot.B) : k == 1 ? ExactMeshArrangement.EdgeKey(ot.B, ot.C) : ExactMeshArrangement.EdgeKey(ot.C, ot.A);
+                        bool constraint = false;
+                        if (has) {
+                            int lo = 0, hi = keys.Length;
+                            while (lo < hi) {
+                                int mid = (lo + hi) >> 1;
+                                if (keys[mid] < e) lo = mid + 1; else hi = mid;
+                            }
+                            constraint = lo < keys.Length && keys[lo] == e;
+                        }
+                        if (constraint == false && arr.ConstraintEdges.Contains(e) == false)
+                            continue;
+                        long here = ((long)i << 2) | (uint)k, other;
+                        if (first.TryGetValue(e, out other) == false)
+                            first[e] = here;
+                        else if (other >= 0) {
+                            int a = (int)(other >> 2);
+                            byte ka = (byte)(other & 3);
+                            if (a != i) {
+                                adj[loc[a]].Add(new AdjEdge { Piece = i, KFrom = ka, KTo = (byte)k, Safe = false });
+                                adj[loc[i]].Add(new AdjEdge { Piece = a, KFrom = (byte)k, KTo = ka, Safe = false });
+                            }
+                            first[e] = -1;
+                        } else
+                            first[e] = -1;
+                    }
+                }
+            }
+        }
+
+        // #2409 B2: the sign of the arrangement point v against the plane of input triangle U (0: exactly in it)
+        int vertex_plane_side(ExactMeshArrangement.InputTriangle U, int v)
+        {
+            int s = DisableFilters ? 2 : plane_side_abs(U.PlaneApprox, arr.Approx(v), arr.ApproxError(v));
+            if (s == 2) {
+                ExactPoint3 P = arr.Exact(v);
+                s = ExactLimbSigns.PlaneSide(U.P.A, U.P.B, U.P.C, U.P.D, P.X, P.Y, P.Z, P.W);
+            }
+            return s;
+        }
+
+        // #2409 B2: whether input triangle src (of mesh m, with partner data) may take the jump: no partner has a corner exactly in plane(src) (a
+        // coplanar partner has all three there). state: 0 not decided yet, 1 usable, 2 no partner data, 3 refused for contact; one entry per triangle, written by the cluster of its pieces
+        bool jump_triangle_ok(int src, int m, sbyte[] state)
+        {
+            sbyte st = state[src];
+            if (st == 0) {
+                st = 2;
+                long[] keys = null;
+                int[] partners = null;
+                var T = arr.Triangles[src];
+                if (T.Mesh == m && arr.EdgePartnerArrays(src, out keys, out partners) == false)
+                    st = 1;         // (no same-mesh partner: the constraint edges are other meshes' curves, no sheet of m crosses them)
+                else if (T.Mesh == m) {
+                    st = 1;
+                    for (int k = 0; k < partners.Length && st == 1; ++k) {
+                        if (k > 0 && partners[k] == partners[k - 1])
+                            continue;
+                        var U = arr.Triangles[partners[k]];
+                        for (int c = 0; c < 3; ++c)
+                            if (vertex_plane_side(T, U.Corners[c]) == 0) {
+                                st = 3;
+                                break;
+                            }
+                    }
+                }
+                state[src] = st;
+            }
+            return st == 1;
+        }
+
+        // #2409 B2: the number of M's triangles crossed (signed as carried_crossings counts them) by a path from piece p to its neighbour q of the same
+        // input triangle across their common edge e, the sum over e's same-mesh partners of the side of q's corner opposite e against the partner's
+        // plane (0 for a constraint edge of other meshes' curves only); false where e is no constraint edge, a piece has a coplanar stack, the triangle is refused, or a side is exactly 0
+        internal static int[] DbgJump = new int[8];
+        bool jump_across(int p, byte kp, int q, byte kq, int m, sbyte[] state, List<int>[] stack, out int crossed)
+        {
+            crossed = 0;
+            if (stack[p] != null || stack[q] != null)
+                return false;
+            var op = arr.Output[p];
+            var oq = arr.Output[q];
+            if (jump_triangle_ok(op.Source, m, state) == false)
+                return false;
+            long key = kp == 0 ? ExactMeshArrangement.EdgeKey(op.A, op.B) : kp == 1 ? ExactMeshArrangement.EdgeKey(op.B, op.C) : ExactMeshArrangement.EdgeKey(op.C, op.A);
+            int from, to;
+            int[] partners = arr.EdgePartnersOf(op.Source, key, out from, out to);
+            if (partners == null || from == to) {
+                // (a constraint edge of other meshes' curves only: no sheet of m crosses it; any other edge is not ours)
+                if (arr.ConstraintEdges.Contains(key) == false)
+                    return false;
+                return true;
+            }
+            int v = kq == 0 ? oq.C : kq == 1 ? oq.A : oq.B;
+            int sum = 0;
+            for (int k = from; k < to; ++k) {
+                int s = vertex_plane_side(arr.Triangles[partners[k]], v);
+                if (s == 0)
+                    return false;
+                sum += s;
+            }
+            crossed = sum;
+            return true;
         }
 
         // #1047: return a retired BFS piece's side memo to the cluster pool (dropping oversized tables so they are not pinned)
@@ -7781,6 +7933,8 @@ namespace g3
         internal long TracedStatus1RaySkipped;
         // #2409 lever 1 (test-only counters): steps decided via surface carry before carried_crossings, per-mesh carries, and deferred steps replayed
         internal long TracedSurfaceCarried, TracedSurfaceReplayed;
+        // #2409 B2 (test-only counters): steps carried by the partner jump, steps that fell back (no data, contact or margin), triangles refused for contact or a coplanar partner
+        internal long TracedJumpCarried, TracedJumpFallbackSteps, TracedJumpRefusedTriangles, TracedJumpNonZero;
         internal long[] TracedSurfaceCarriedPerMesh;
         // #2409 lever 1: per-(piece, localEdge 0..2) flag written race-free in join_pieces and consumed by trace_open_winding
         byte[] safeSurfaceEdges;
