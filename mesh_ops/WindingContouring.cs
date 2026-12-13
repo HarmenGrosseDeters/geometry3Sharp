@@ -428,7 +428,7 @@ namespace gs
                 Bounds = new AxisAlignedBox3d(octree.Origin, octree.Origin + octree.LeafCount * octree.LeafCellSize * Vector3d.One),
                 CandidateCells = octree.SurfaceCells,
                 NodeValueF = octree.NodeValue,
-                ExactNodeValueF = octree.ExactNodeValue
+                UnpropagatedNodeValueF = octree.UnpropagatedNodeValue
             };
             // tolerances relative to the grid edge (coarse or fine)
             dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
@@ -1154,7 +1154,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
-                dc.ExactFineNodeValueF = fine.ExactNodeValue;
+                dc.UnpropagatedFineNodeValueF = fine.UnpropagatedNodeValue;
                 if (SkipFinalGapCheck && used >= maxLevels) {
                     dc.HiddenGapF = null;
                     dc.HiddenWallF = null;
@@ -1204,7 +1204,7 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
-                dc.ExactFineNodeValueF = fine.ExactNodeValue;
+                dc.UnpropagatedFineNodeValueF = fine.UnpropagatedNodeValue;
                 if (SkipFinalGapCheck) {
                     // gap refinement has already exited above; callers that set SkipFinalGapCheck do not read hidden edges
                     dc.HiddenGapF = null;

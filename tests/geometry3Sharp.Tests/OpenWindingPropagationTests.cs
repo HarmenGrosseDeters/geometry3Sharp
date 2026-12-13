@@ -166,16 +166,16 @@ namespace geometry3Sharp.Tests
         }
 
         static DMesh3 ContourWithOpenSetting(
-            DMesh3 mesh, int resolution, bool propagateValues, int minTris = 1, bool useLazyAndExact = true)
+            DMesh3 mesh, int resolution, bool propagateValues, int minTris = 1, bool useLazyAndUnpropagated = true, double beta = 2.0)
         {
             DMesh3 copy = WindingContouring.OrientedCopy(mesh);
             var tree = new DMeshAABBTree3(copy, true);
-            tree.FWNBeta = 1.5;
+            tree.FWNBeta = beta;
             tree.FastWindingNumber(Vector3d.Zero);
             double diag = MeshRepairMetrics.TriangleBounds(copy).DiagonalLength;
             double coarse = diag / resolution;
 
-            var wc = new WindingContouring(new[] { copy }, null, 1.5, false) {
+            var wc = new WindingContouring(new[] { copy }, null, beta, false) {
                 Iso = 0.5, MaxEdgeHits = 8, LocalRefinement = true, SkipFinalGapCheck = true
             };
             var octree = new WindingNumberOctree(new[] { copy }, new[] { tree }, null) {
@@ -195,11 +195,11 @@ namespace geometry3Sharp.Tests
                 Bounds = new AxisAlignedBox3d(octree.Origin, octree.Origin + octree.LeafCount * octree.LeafCellSize * Vector3d.One),
                 CandidateCells = octree.SurfaceCells,
                 NodeValueF = octree.NodeValue,
-                ExactNodeValueF = useLazyAndExact ? (Func<Vector3i, double>)octree.ExactNodeValue : null
+                UnpropagatedNodeValueF = useLazyAndUnpropagated ? (Func<Vector3i, double>)octree.UnpropagatedNodeValue : null
             };
             dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d pt, out Vector3d n) =>
                 wc.Hermite(WindingContouring.EdgeLength(a, b), a, b, p, out pt, out n);
-            if (useLazyAndExact) {
+            if (useLazyAndUnpropagated) {
                 dc.HermiteLazyF = (Vector3d a, Vector3d b, Func<Vector3d> pf, out Vector3d pt, out Vector3d n) =>
                     wc.HermiteLazy(WindingContouring.EdgeLength(a, b), a, b, pf, out pt, out n);
             }
@@ -212,17 +212,17 @@ namespace geometry3Sharp.Tests
         }
 
         static DMesh3 ContourWithLocalRefinementOpenSetting(
-            DMesh3 mesh, int resolution, bool propagateValues, int minTris, bool useLazyAndExact,
-            out bool coarseActive, out bool fineActive, out int finePropagated, out int refineFactor)
+            DMesh3 mesh, int resolution, bool propagateValues, int minTris, bool useLazyAndUnpropagated,
+            out bool coarseActive, out bool fineActive, out int finePropagated, out int refineFactor, double beta = 2.0)
         {
             DMesh3 copy = WindingContouring.OrientedCopy(mesh);
             var tree = new DMeshAABBTree3(copy, true);
-            tree.FWNBeta = 1.5;
+            tree.FWNBeta = beta;
             tree.FastWindingNumber(Vector3d.Zero);
             double diag = MeshRepairMetrics.TriangleBounds(copy).DiagonalLength;
             double coarse = diag / resolution;
 
-            var wc = new WindingContouring(new[] { copy }, null, 1.5, false) {
+            var wc = new WindingContouring(new[] { copy }, null, beta, false) {
                 Iso = 0.5, MaxEdgeHits = 8, LocalRefinement = true, SkipFinalGapCheck = true
             };
             var octree = new WindingNumberOctree(new[] { copy }, new[] { tree }, null) {
@@ -244,11 +244,11 @@ namespace geometry3Sharp.Tests
                 Bounds = new AxisAlignedBox3d(octree.Origin, octree.Origin + octree.LeafCount * octree.LeafCellSize * Vector3d.One),
                 CandidateCells = octree.SurfaceCells,
                 NodeValueF = octree.NodeValue,
-                ExactNodeValueF = useLazyAndExact ? (Func<Vector3i, double>)octree.ExactNodeValue : null
+                UnpropagatedNodeValueF = useLazyAndUnpropagated ? (Func<Vector3i, double>)octree.UnpropagatedNodeValue : null
             };
             dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d pt, out Vector3d n) =>
                 wc.Hermite(WindingContouring.EdgeLength(a, b), a, b, p, out pt, out n);
-            if (useLazyAndExact) {
+            if (useLazyAndUnpropagated) {
                 dc.HermiteLazyF = (Vector3d a, Vector3d b, Func<Vector3d> pf, out Vector3d pt, out Vector3d n) =>
                     wc.HermiteLazy(WindingContouring.EdgeLength(a, b), a, b, pf, out pt, out n);
             }
@@ -294,7 +294,7 @@ namespace geometry3Sharp.Tests
             fineActive = fine.OpenPropagationActive;
 
             dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
-            dc.ExactFineNodeValueF = useLazyAndExact ? (Func<Vector3i, double>)fine.ExactNodeValue : null;
+            dc.UnpropagatedFineNodeValueF = useLazyAndUnpropagated ? (Func<Vector3i, double>)fine.UnpropagatedNodeValue : null;
             dc.FindCrossings();
             dc.Generate();
             finePropagated = fine.OpenPropagatedNodes;
@@ -489,6 +489,17 @@ namespace geometry3Sharp.Tests
             Assert.True(farBox >= farExact, $"box shortcut {farBox} < per-edge sum {farExact}");
             Assert.True(farBox <= 0.25);
 
+            // Kills mutant MA (removing -halfSpan from dBox in the O(1) openBounds shortcut):
+            // at boxDist = 2*h above [0,1]^2 x {0}, omitting halfSpan drops the shortcut by (1.5/2)^2 = 0.5625x.
+            Vector3d nearBoxMid = new Vector3d(1.0, 1.0, 2.0 * h);
+            double totalLen = 1.0 + 1.0 + Math.Sqrt(2.0);
+            double dBoxAnalytic = 2.0 * h - 0.5 * h;
+            double analyticBoxWithHalfSpan = (h / dBoxAnalytic) * (totalLen / dBoxAnalytic) / (4.0 * Math.PI);
+            double gotBoxShortcut = oct.EdgeOpenBoundForTests(nearBoxMid, maxAllowed: 100.0);
+            Assert.True(gotBoxShortcut >= analyticBoxWithHalfSpan,
+                $"box shortcut {gotBoxShortcut} < analytic box bound with halfSpan {analyticBoxWithHalfSpan} (MA)");
+            Assert.True(gotBoxShortcut <= 25.0);
+
             // Extreme 2^-600 .. 2^+600 scales (where d*d underflows/overflows, ratio stays finite and exact)
             foreach (int exp in new[] { -600, -200, 200, 600 }) {
                 double s = ExactPoint3.ScaleB(1.0, exp);
@@ -510,11 +521,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenMesh_Solidify_BitIdenticalToMaster_IncludingHoleMultiHitAndLocalRefinement()
         {
-            // 1. Coarse multi-hit open cup: HermiteLazyF+openProp vs HermiteLazyF+noProp vs HermiteF-only+noProp (master path)
+            // 1. Coarse multi-hit open cup at FWNBeta = 2.0: HermiteLazyF+openProp vs HermiteLazyF+noProp vs HermiteF-only+noProp
             DMesh3 cup = ConcentricOpenCup(5.0, 4.3, 8, 3.6);
-            DMesh3 outProp = ContourWithOpenSetting(cup, 24, propagateValues: true, minTris: 1, useLazyAndExact: true);
-            DMesh3 outRefLazy = ContourWithOpenSetting(cup, 24, propagateValues: false, minTris: 1, useLazyAndExact: true);
-            DMesh3 outRefHermiteOnly = ContourWithOpenSetting(cup, 24, propagateValues: false, minTris: 1, useLazyAndExact: false);
+            DMesh3 outProp = ContourWithOpenSetting(cup, 24, propagateValues: true, minTris: 1, useLazyAndUnpropagated: true, beta: 2.0);
+            DMesh3 outRefLazy = ContourWithOpenSetting(cup, 24, propagateValues: false, minTris: 1, useLazyAndUnpropagated: true, beta: 2.0);
+            DMesh3 outRefHermiteOnly = ContourWithOpenSetting(cup, 24, propagateValues: false, minTris: 1, useLazyAndUnpropagated: false, beta: 2.0);
 
             Assert.True(outRefHermiteOnly.TriangleCount > 100);
             Assert.Equal("", Invariance.Difference(outRefHermiteOnly, outProp));
@@ -522,17 +533,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshHash(outRefHermiteOnly), MeshHash(outProp));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(outProp));
 
-            // 2. True F = 2 local refinement with open propagation active on both coarse and fine octrees
-            // (exercises ExactFineNodeValueF, edge_decision, face_decision, and HermiteF-only vs HermiteLazyF equivalence)
+            // 2. True F = 2 local refinement at FWNBeta = 2.0 with open propagation active on both coarse and fine octrees
+            // (exercises UnpropagatedFineNodeValueF, edge_decision, face_decision, and HermiteF-only vs HermiteLazyF equivalence)
             DMesh3 locProp = ContourWithLocalRefinementOpenSetting(
-                cup, 12, propagateValues: true, minTris: 1, useLazyAndExact: true,
-                out bool coarseActP, out bool fineActP, out int finePropP, out int fP);
+                cup, 12, propagateValues: true, minTris: 1, useLazyAndUnpropagated: true,
+                out bool coarseActP, out bool fineActP, out int finePropP, out int fP, beta: 2.0);
             DMesh3 locRefLazy = ContourWithLocalRefinementOpenSetting(
-                cup, 12, propagateValues: false, minTris: 1, useLazyAndExact: true,
-                out bool coarseActRL, out bool fineActRL, out int finePropRL, out int fRL);
+                cup, 12, propagateValues: false, minTris: 1, useLazyAndUnpropagated: true,
+                out bool coarseActRL, out bool fineActRL, out int finePropRL, out int fRL, beta: 2.0);
             DMesh3 locRefMaster = ContourWithLocalRefinementOpenSetting(
-                cup, 12, propagateValues: false, minTris: 1, useLazyAndExact: false,
-                out bool coarseActRM, out bool fineActRM, out int finePropRM, out int fRM);
+                cup, 12, propagateValues: false, minTris: 1, useLazyAndUnpropagated: false,
+                out bool coarseActRM, out bool fineActRM, out int finePropRM, out int fRM, beta: 2.0);
 
             Assert.Equal(2, fP);
             Assert.Equal(2, fRL);
@@ -546,7 +557,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshHash(locRefMaster), MeshHash(locProp));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(locProp));
 
-            // 3. Pin exact origin/master (0ca496771) F = 2 ContourRefined hash & counts on ConcentricOpenCup
+            // 3. Pin exact origin/master (0ca496771) F = 2 ContourRefined hash & counts at default beta = 1.5
             DMesh3 cupCopy = WindingContouring.OrientedCopy(cup);
             var wcCup = new WindingContouring(new[] { cupCopy }, null, 1.5, false) { LocalRefinement = true, Iso = 0.5, MaxEdgeHits = 8 };
             double cupCell = MeshRepairMetrics.TriangleBounds(cupCopy).DiagonalLength / 12.0;
@@ -556,26 +567,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3394, cupRefined.TriangleCount);
             Assert.Equal("C19098E52F1229D2B2306F89EBDAD978001DFBD1C45E39BFA0E88FA5D8BD380C", MeshHash(cupRefined));
 
-            // 4. Production WindingContouring + MeshWindingNumberSolidify at default size gate (>= 32768 tris),
-            // pinned bit-for-bit to origin/master (0ca496771) hashes and vertex/triangle counts
-            DMesh3 largeOpen = OpenSphere(0.5, 56, 0.47); // 35,170 tris -> activates default gate
+            // 4. Production WindingContouring + MeshWindingNumberSolidify at default size gate (>= 32768 tris):
+            //    (a) beta = 2.0 activates certified open propagation and matches PropagateValues = false bit-for-bit
+            //    (b) beta = 1.5 stays gated off and matches origin/master (0ca496771) hashes bit-for-bit
+            DMesh3 largeOpen = OpenSphere(0.5, 56, 0.47); // 35,170 tris -> >= DefaultOpenPropagateMinTriangles
             Assert.True(largeOpen.TriangleCount >= WindingNumberOctree.DefaultOpenPropagateMinTriangles);
             double largeCell = MeshRepairMetrics.TriangleBounds(largeOpen).DiagonalLength / 24.0;
-            var wcProd = new WindingContouring(new[] { largeOpen }, null, 1.5, false);
-            DMesh3 wcProp = wcProd.ContourAdaptive(largeCell);
-            DMesh3 largeRef = ContourWithOpenSetting(largeOpen, 24, propagateValues: false, minTris: WindingNumberOctree.DefaultOpenPropagateMinTriangles, useLazyAndExact: false);
-            Assert.Equal("", Invariance.Difference(largeRef, wcProp));
-            Assert.Equal(904, wcProp.VertexCount);
-            Assert.Equal(1804, wcProp.TriangleCount);
-            Assert.Equal("E48D5844D998F3ED694CF0D40D4155FEB3129C910C759E0E9E1B6CBF8FA405A4", MeshHash(wcProp));
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(wcProp));
 
-            var sol = new MeshWindingNumberSolidify(largeOpen) { Adaptive = true, LocalRefinement = true, GridResolution = 24 };
-            Assert.True(sol.Compute());
-            Assert.Equal(684, sol.Result.VertexCount);
-            Assert.Equal(1364, sol.Result.TriangleCount);
-            Assert.Equal("726923A3F51E1EE1A25D2FEAC99B69F0662D0412BA525ED28B5C42763F1F52D7", MeshHash(sol.Result));
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(sol.Result));
+            var wcProd20 = new WindingContouring(new[] { largeOpen }, null, 2.0, false);
+            DMesh3 wcProp20 = wcProd20.ContourAdaptive(largeCell);
+            DMesh3 largeRef20 = ContourWithOpenSetting(largeOpen, 24, propagateValues: false, minTris: WindingNumberOctree.DefaultOpenPropagateMinTriangles, useLazyAndUnpropagated: false, beta: 2.0);
+            Assert.Equal("", Invariance.Difference(largeRef20, wcProp20));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(wcProp20));
+
+            var sol20 = new MeshWindingNumberSolidify(largeOpen) { Adaptive = true, LocalRefinement = true, GridResolution = 24, FastWindingBeta = 2.0 };
+            Assert.True(sol20.Compute());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sol20.Result));
+
+            var wcProd15 = new WindingContouring(new[] { largeOpen }, null, 1.5, false);
+            DMesh3 wcProp15 = wcProd15.ContourAdaptive(largeCell);
+            DMesh3 largeRef15 = ContourWithOpenSetting(largeOpen, 24, propagateValues: false, minTris: WindingNumberOctree.DefaultOpenPropagateMinTriangles, useLazyAndUnpropagated: false, beta: 1.5);
+            Assert.Equal("", Invariance.Difference(largeRef15, wcProp15));
+            Assert.Equal(904, wcProp15.VertexCount);
+            Assert.Equal(1804, wcProp15.TriangleCount);
+            Assert.Equal("E48D5844D998F3ED694CF0D40D4155FEB3129C910C759E0E9E1B6CBF8FA405A4", MeshHash(wcProp15));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(wcProp15));
+
+            var sol15 = new MeshWindingNumberSolidify(largeOpen) { Adaptive = true, LocalRefinement = true, GridResolution = 24 };
+            Assert.True(sol15.Compute());
+            Assert.Equal(684, sol15.Result.VertexCount);
+            Assert.Equal(1364, sol15.Result.TriangleCount);
+            Assert.Equal("726923A3F51E1EE1A25D2FEAC99B69F0662D0412BA525ED28B5C42763F1F52D7", MeshHash(sol15.Result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sol15.Result));
         }
 
         [Fact]
@@ -664,7 +687,7 @@ namespace geometry3Sharp.Tests
             DMesh3 open = OpenSphere(5.0, 10, 4.2);
             DMesh3 copy = WindingContouring.OrientedCopy(open);
             var tree = new DMeshAABBTree3(copy, true);
-            tree.FWNBeta = 1.5;
+            tree.FWNBeta = 2.0;
             tree.FastWindingNumber(Vector3d.Zero);
             double cellSize = MeshRepairMetrics.TriangleBounds(copy).DiagonalLength / 24.0;
 
@@ -679,7 +702,7 @@ namespace geometry3Sharp.Tests
                     oct.RegionF = witness.Region;
                 oct.Build();
                 Assert.True(oct.OpenPropagationActive);
-                var wc = new WindingContouring(new[] { copy }, null, 1.5, false) { Iso = 0.5, MaxEdgeHits = 8 };
+                var wc = new WindingContouring(new[] { copy }, null, 2.0, false) { Iso = 0.5, MaxEdgeHits = 8 };
                 var dc = new DualContouring() {
                     Implicit = new FieldFuncImplicit(wc),
                     IsoValue = 0.5,
@@ -690,7 +713,7 @@ namespace geometry3Sharp.Tests
                     Bounds = new AxisAlignedBox3d(oct.Origin, oct.Origin + oct.LeafCount * oct.LeafCellSize * Vector3d.One),
                     CandidateCells = oct.SurfaceCells,
                     NodeValueF = oct.NodeValue,
-                    ExactNodeValueF = oct.ExactNodeValue
+                    UnpropagatedNodeValueF = oct.UnpropagatedNodeValue
                 };
                 dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d pt, out Vector3d n) =>
                     wc.Hermite(WindingContouring.EdgeLength(a, b), a, b, p, out pt, out n);
@@ -759,14 +782,37 @@ namespace geometry3Sharp.Tests
             Assert.Equal(firstCells, oct.SurfaceCells);
             Assert.Equal(firstVal, oct.NodeValue(new Vector3i(4, 4, 4)));
 
-            // BuildOnGrid with changed OpenPropagateSafetyMargin invalidates openNodes cache (and RegionF=false leaves 0 nodes)
+            // BuildOnGrid with changed Spatial.FWNBeta or FWNApproxOrder invalidates openNodes cache
             Assert.True(oct.NodeCount > 0 && oct.WindingEvaluations > 0);
-            oct.OpenPropagateSafetyMargin = 0.45;
+            tree.FWNBeta = 2.5;
             oct.RegionF = (_, _) => false;
             oct.BuildOnGrid(oct.Origin, oct.LeafCellSize, oct.MaxDepth);
+            Assert.True(oct.OpenPropagationActive);
             Assert.Equal(0, oct.NodeCount);
             Assert.Equal(0, oct.WindingEvaluations);
             Assert.Equal(0, oct.OpenPropagatedNodes);
+
+            oct.RegionF = null;
+            oct.BuildOnGrid(oct.Origin, oct.LeafCellSize, oct.MaxDepth);
+            oct.NodeValue(new Vector3i(4, 4, 4));
+            Assert.True(oct.NodeCount > 0);
+            tree.FWNBeta = 1.5;
+            oct.RegionF = (_, _) => false;
+            oct.BuildOnGrid(oct.Origin, oct.LeafCellSize, oct.MaxDepth);
+            Assert.False(oct.OpenPropagationActive);
+            Assert.Equal(0, oct.NodeCount);
+
+            tree.FWNBeta = 2.0;
+            oct.RegionF = null;
+            oct.BuildOnGrid(oct.Origin, oct.LeafCellSize, oct.MaxDepth);
+            oct.NodeValue(new Vector3i(4, 4, 4));
+            Assert.True(oct.OpenPropagationActive);
+            tree.FWNApproxOrder = 1;
+            oct.RegionF = (_, _) => false;
+            oct.BuildOnGrid(oct.Origin, oct.LeafCellSize, oct.MaxDepth);
+            Assert.False(oct.OpenPropagationActive);
+            Assert.Equal(0, oct.NodeCount);
+            tree.FWNApproxOrder = 2;
 
             // Switch to PropagateValues = false drops openPropagation cleanly, then false -> true re-enables and clears
             oct.PropagateValues = false;
@@ -857,14 +903,14 @@ namespace geometry3Sharp.Tests
             DMesh3 open = OpenSphere(5.0, 10, 4.2);
             DMesh3 copy = WindingContouring.OrientedCopy(open);
             var tree = new DMeshAABBTree3(copy, true);
-            tree.FWNBeta = 1.5;
+            tree.FWNBeta = 2.0;
             tree.FastWindingNumber(Vector3d.Zero);
             double cellSize = MeshRepairMetrics.TriangleBounds(copy).DiagonalLength / 18.0;
 
             foreach (double iso in new[] { 0.2, 0.8, -0.5 }) {
                 DMesh3 RunIso(bool propagate)
                 {
-                    var wc = new WindingContouring(new[] { copy }, null, 1.5, false) { Iso = iso, MaxEdgeHits = 8 };
+                    var wc = new WindingContouring(new[] { copy }, null, 2.0, false) { Iso = iso, MaxEdgeHits = 8 };
                     var oct = new WindingNumberOctree(copy, tree) {
                         TargetLeafCellSize = cellSize,
                         WindingIso = iso,
@@ -883,7 +929,7 @@ namespace geometry3Sharp.Tests
                         Bounds = new AxisAlignedBox3d(oct.Origin, oct.Origin + oct.LeafCount * oct.LeafCellSize * Vector3d.One),
                         CandidateCells = oct.SurfaceCells,
                         NodeValueF = oct.NodeValue,
-                        ExactNodeValueF = oct.ExactNodeValue
+                        UnpropagatedNodeValueF = oct.UnpropagatedNodeValue
                     };
                     dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d pt, out Vector3d n) =>
                         wc.Hermite(WindingContouring.EdgeLength(a, b), a, b, p, out pt, out n);
@@ -913,12 +959,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DualContouring_IncrementalSetRefinement_InvalidatesWhenExactFineNodeValueFChanges()
+        public void DualContouring_IncrementalSetRefinement_InvalidatesWhenUnpropagatedFineNodeValueFChanges()
         {
             // Bounded coarse cells around (1,1,1) and (2,1,1) with F = 2 and Bounds = [0, 6]^3.
             // On fine edge (2..4, 2, 2) = coarse edge E=(1,1,1) along x, endpoints are +1 and midpoint (3,2,2)
-            // is -0.25, triggering an imposed edge decision whose impose_step uses ExactFineNodeValueF.
-            // Changing ONLY ExactFineNodeValueF across an incremental SetRefinement call must invalidate
+            // is -0.25, triggering an imposed edge decision whose impose_step uses UnpropagatedFineNodeValueF.
+            // Changing ONLY UnpropagatedFineNodeValueF across an incremental SetRefinement call must invalidate
             // can_update_incrementally and recompute the output mesh (kills Finding #5 mutant).
             var candidates = new List<Vector3i> { new Vector3i(1, 1, 1), new Vector3i(2, 1, 1) };
             var r1 = new HashSet<Vector3i> { new Vector3i(1, 1, 1) };
@@ -936,7 +982,7 @@ namespace geometry3Sharp.Tests
                     return -0.25; // negative between +1 coarse endpoints (2,2,2) and (4,2,2) -> imposed edge!
                 return (f.y == 2 && f.z == 2 && f.x >= 2 && f.x <= 4) ? 1.0 : -1.0;
             }
-            double MakeExactFine(Vector3i f, double mag)
+            double MakeUnpropagatedFine(Vector3i f, double mag)
             {
                 if (f.x == 3 && f.y == 2 && f.z == 2)
                     return -mag; // same sign (-), different magnitude -> changes impose_step & cell (1,1,1) crossings
@@ -944,8 +990,8 @@ namespace geometry3Sharp.Tests
             }
             Func<Vector3i, double> nodeF = NodeVal;
             Func<Vector3i, double> fineF = FineVal;
-            Func<Vector3i, double> exact1 = (f) => MakeExactFine(f, 0.01);
-            Func<Vector3i, double> exact2 = (f) => MakeExactFine(f, 50.0);
+            Func<Vector3i, double> unprop1 = (f) => MakeUnpropagatedFine(f, 0.01);
+            Func<Vector3i, double> unprop2 = (f) => MakeUnpropagatedFine(f, 50.0);
 
             DualContouring MakeDc() => new DualContouring() {
                 IsoValue = 0.0,
@@ -954,7 +1000,7 @@ namespace geometry3Sharp.Tests
                 Bounds = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(6, 6, 6)),
                 CandidateCells = candidates,
                 NodeValueF = nodeF,
-                ExactNodeValueF = nodeF,
+                UnpropagatedNodeValueF = nodeF,
                 HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d pt, out Vector3d n) => {
                     pt = p;
                     n = (p - new Vector3d(2.0, 1.5, 1.5)).Normalized;
@@ -965,24 +1011,380 @@ namespace geometry3Sharp.Tests
 
             var fresh1 = MakeDc();
             fresh1.SetRefinement(2, r2, fineCells, fineF);
-            fresh1.ExactFineNodeValueF = exact1;
+            fresh1.UnpropagatedFineNodeValueF = unprop1;
             fresh1.Generate();
 
             var fresh2 = MakeDc();
             fresh2.SetRefinement(2, r2, fineCells, fineF);
-            fresh2.ExactFineNodeValueF = exact2;
+            fresh2.UnpropagatedFineNodeValueF = unprop2;
             fresh2.Generate();
             Assert.NotEqual("", Invariance.Difference(fresh1.Mesh, fresh2.Mesh));
 
-            // Incremental update from r1+exact1 -> r2+exact2 MUST match fresh2 (not reuse stale imposed decision from exact1)
+            // Incremental update from r1+unprop1 -> r2+unprop2 MUST match fresh2 (not reuse stale imposed decision from unprop1)
             var inc = MakeDc();
             inc.SetRefinement(2, r1, fineCells, fineF);
-            inc.ExactFineNodeValueF = exact1;
+            inc.UnpropagatedFineNodeValueF = unprop1;
             inc.Generate();
             inc.SetRefinement(2, r2, fineCells, fineF);
-            inc.ExactFineNodeValueF = exact2;
+            inc.UnpropagatedFineNodeValueF = unprop2;
             inc.Generate();
             Assert.Equal("", Invariance.Difference(fresh2.Mesh, inc.Mesh));
+        }
+
+        static DMesh3 TwoParallelPatches(double areaTotal, int nx = 4)
+        {
+            var m = new DMesh3();
+            int nPairs = 1;
+            while ((areaTotal / (2.0 * nPairs)) > 0.25 * Math.PI) nPairs++;
+            double sqArea = areaTotal / (2.0 * nPairs);
+            double side = Math.Sqrt(sqArea);
+            double h = 0.5 * side;
+            for (int k = 0; k < nPairs; ++k) {
+                double dz = (nPairs == 1) ? 0.0 : (-0.02 + 0.04 * k / (nPairs - 1.0));
+                foreach (double zSign in new[] { -1.0, 1.0 }) {
+                    double z = zSign * 0.90 + dz;
+                    int[,] vids = new int[nx + 1, nx + 1];
+                    for (int iy = 0; iy <= nx; ++iy)
+                        for (int ix = 0; ix <= nx; ++ix)
+                            vids[ix, iy] = m.AppendVertex(new Vector3d(-h + side * ix / nx, -h + side * iy / nx, z));
+                    for (int iy = 0; iy < nx; ++iy)
+                        for (int ix = 0; ix < nx; ++ix) {
+                            m.AppendTriangle(vids[ix, iy], vids[ix + 1, iy], vids[ix + 1, iy + 1]);
+                            m.AppendTriangle(vids[ix, iy], vids[ix + 1, iy + 1], vids[ix, iy + 1]);
+                        }
+                }
+            }
+            return m;
+        }
+
+        [Fact]
+        public void OpenMesh_LowFastWindingBeta_BehavesLikeMaster_AndDeterministicAcrossRepeats()
+        {
+            // Opus finding: at FastWindingBeta <= 0.8 on open spheres, parallel propagation gave 3 different hashes.
+            // Certified open propagation is gated to FWNBeta >= 2.0 && FWNApproxOrder == 2; below 2.0, every run
+            // behaves identically to master and repeats bit-for-bit across parallel executions.
+            DMesh3 open = OpenSphere(5.0, 10, 4.2);
+            foreach (double beta in new[] { 0.5, 0.8, 1.0, 1.5 }) {
+                var tree = new DMeshAABBTree3(open, true) { FWNBeta = beta };
+                var oct = new WindingNumberOctree(open, tree) { MaxDepth = 4, OpenPropagateMinTriangles = 1 };
+                oct.Build();
+                Assert.False(oct.OpenPropagationActive, $"beta={beta} must disable open propagation");
+                Assert.Equal(0, oct.OpenPropagatedNodes);
+
+                DMesh3 refMesh = ContourWithOpenSetting(open, 18, propagateValues: false, minTris: 1, useLazyAndUnpropagated: false, beta: beta);
+                string firstHash = null;
+                for (int r = 0; r < 5; ++r) {
+                    DMesh3 runMesh = ContourWithOpenSetting(open, 18, propagateValues: true, minTris: 1, useLazyAndUnpropagated: true, beta: beta);
+                    string h = MeshHash(runMesh);
+                    if (firstHash == null) firstHash = h;
+                    else Assert.Equal(firstHash, h);
+                    Assert.Equal("", Invariance.Difference(refMesh, runMesh));
+                }
+            }
+
+            // Large open sphere (>= 32768 tris, default gate) with Solidify at FastWindingBeta = 0.8:
+            // repeat parallel runs must be bit-identical.
+            DMesh3 largeOpen = OpenSphere(0.5, 56, 0.47);
+            string solHash0 = null;
+            for (int r = 0; r < 5; ++r) {
+                var sol = new MeshWindingNumberSolidify(largeOpen) {
+                    Adaptive = true, LocalRefinement = true, GridResolution = 16, FastWindingBeta = 0.8
+                };
+                Assert.True(sol.Compute());
+                string h = MeshHash(sol.Result);
+                if (solHash0 == null) solHash0 = h;
+                else Assert.Equal(solHash0, h);
+            }
+
+            // FWNApproxOrder == 1 at FWNBeta = 2.0 must also disable open propagation
+            var treeOrder1 = new DMeshAABBTree3(open, true) { FWNBeta = 2.0, FWNApproxOrder = 1 };
+            var octOrder1 = new WindingNumberOctree(open, treeOrder1) { MaxDepth = 4, OpenPropagateMinTriangles = 1 };
+            octOrder1.Build();
+            Assert.False(octOrder1.OpenPropagationActive);
+            Assert.Equal(0, octOrder1.OpenPropagatedNodes);
+        }
+
+        [Fact]
+        public void OpenMesh_NeighbourEdgeOverlapPadding_KillsMutantMG()
+        {
+            // Construct an open box spanning x,y in [-10, 15], z in [-10, 2.0003], missing ONLY its bottom face z = -10.
+            // Open edges lie at z = -10 (distance >= 11.5 from the probe edges near z = 2), so edge_open_bound is tiny
+            // (< 0.05 << certified margin ~0.49). The closed top face at z = 2.0003 lies strictly outside the
+            // zero-thickness grid edges [(2,2,2)-(3,2,2)] (transverse offset 3e-4 * h) and [(2,2,1)-(2,2,2)]
+            // (longitudinal offset 3e-4 * h past endpoint z = 2), but strictly inside the 1e-3 * h padded overlap box.
+            // Dropping the 1e-3 * h padding (mutant MG) lets propagation cross those edges -> OpenPropagatedNodes > 0 -> FAIL.
+            DMesh3 box = new TrivialBox3Generator() {
+                Box = new Box3d(new Vector3d(2.5, 2.5, -3.99985), new Vector3d(12.5, 12.5, 6.00015))
+            }.Generate().MakeDMesh();
+            foreach (int tid in box.TriangleIndices().ToArray())
+                if (box.GetTriCentroid(tid).z < -9.9)
+                    box.RemoveTriangle(tid, false, false);
+            box = new DMesh3(box, true);
+
+            // 1. Transverse grazing edge: a=(2,2,2) -> b=(3,2,2) at z = 2.0, 3e-4*h below closed top face z = 2.0003
+            var treeT = new DMeshAABBTree3(box, true) { FWNBeta = 2.0 };
+            var octT = new WindingNumberOctree(box, treeT) { OpenPropagateMinTriangles = 1, RegionF = (_, _) => false };
+            octT.BuildOnGrid(Vector3d.Zero, 1.0, 4);
+            Assert.True(octT.OpenPropagationActive);
+            Assert.True(octT.EdgeOpenBoundForTests(new Vector3d(2.5, 2.0, 2.0)) < 0.05);
+            double wa = octT.NodeValue(new Vector3i(2, 2, 2));
+            Assert.True(wa > 0.5);
+            Assert.Equal(0, octT.OpenPropagatedNodes);
+            octT.NodeValue(new Vector3i(3, 2, 2));
+            Assert.Equal(0, octT.OpenPropagatedNodes);
+
+            // Control: one cell deeper inside at z = 1.0 (far from z = 2.0003), transverse propagation MUST succeed
+            double waDeep = octT.NodeValue(new Vector3i(2, 2, 1));
+            Assert.True(waDeep > 0.5);
+            octT.NodeValue(new Vector3i(3, 2, 1));
+            Assert.Equal(1, octT.OpenPropagatedNodes);
+
+            // 2. Longitudinal endpoint-grazing edge: a=(2,2,1) -> b=(2,2,2), top face at z = 2.0003 is 3e-4*h past b
+            var treeL = new DMeshAABBTree3(box, true) { FWNBeta = 2.0 };
+            var octL = new WindingNumberOctree(box, treeL) { OpenPropagateMinTriangles = 1, RegionF = (_, _) => false };
+            octL.BuildOnGrid(Vector3d.Zero, 1.0, 4);
+            Assert.True(octL.OpenPropagationActive);
+            double waL = octL.NodeValue(new Vector3i(2, 2, 1));
+            Assert.True(waL > 0.5);
+            octL.NodeValue(new Vector3i(2, 2, 2));
+            Assert.Equal(0, octL.OpenPropagatedNodes);
+        }
+
+        [Fact]
+        public void OpenMesh_TwoParallelPatchesCanary_BoundSound_AndFixedMarginFails()
+        {
+            // Canary from the analytical FWN bound review: two parallel patches at A = pi and 4*pi.
+            // Verifies: (1) B_signed3_split2 never under-bounds |wCert - wExact| at beta = 2.0;
+            // (2) scale-free 2^k invariance at 2^-100 and 2^+100; (3) split2 reduces the bound;
+            // (4) FastWindingForceScalar matches default; (5) fixed 1e-9 / 0.001 margin (mutant MC) fails on an
+            // adversarial stacked-patch query where |w_FWN - w_exact| > |w_FWN - iso| while B_signed3_split2 refuses.
+            foreach (double area in new[] { Math.PI, 4.0 * Math.PI }) {
+                DMesh3 m = TwoParallelPatches(area);
+                var tree20 = new DMeshAABBTree3(m, true) { FWNBeta = 2.0 };
+                tree20.FastWindingNumber(Vector3d.Zero);
+
+                // Find lowest-z cached cluster center & radius
+                double bestMinZ = double.MaxValue, r0 = 0;
+                Vector3d cen = Vector3d.Zero;
+                for (int i = 0; i < tree20.BoxCountForTests; ++i) {
+                    if (tree20.TryGetFastWindingCoefficients(i, out Vector3d c, out double r, out _, out _) && c.z < bestMinZ) {
+                        bestMinZ = c.z; cen = c; r0 = r;
+                    }
+                }
+
+                Vector3d qOut = cen + new Vector3d(0, 0, -1.02 * 2.0 * r0);
+                double wExact = tree20.WindingNumber(qOut);
+                double wFast = tree20.FastWindingNumber(qOut);
+                double bound = tree20.FastWindingErrorBoundForTests(qOut, 0.5, out double wOrig, out double wCert, out int rounds);
+                Assert.Equal(wFast, wOrig);
+                Assert.True(bound >= Math.Abs(wCert - wExact), $"A={area}: |err|={Math.Abs(wCert - wExact)} > bound={bound}");
+                if (Math.Abs(wCert - 0.5) > bound)
+                    Assert.Equal(wExact > 0.5, wCert > 0.5);
+
+                // FastWindingForceScalar parity
+                tree20.FastWindingForceScalar = true;
+                double boundScalar = tree20.FastWindingErrorBoundForTests(qOut, 0.5, out double wOrigS, out double wCertS, out int roundsS);
+                tree20.FastWindingForceScalar = false;
+                Assert.Equal(wOrig, wOrigS);
+                Assert.Equal(wCert, wCertS);
+                Assert.Equal(bound, boundScalar);
+                Assert.Equal(rounds, roundsS);
+
+                // Verify split2 triggers when iso is near wOrig (e.g. A = pi near 0.5)
+                if (area < 4.0)
+                    Assert.True(rounds >= 1, "Expected split2 to refine near-cutoff cluster on A = pi canary");
+
+                // 2^k scale invariance of certified bound at 2^-100 and 2^+100 (where unnormalized M3/d^5 overflows/underflows)
+                foreach (int exp in new[] { -100, 100 }) {
+                    double s = ExactPoint3.ScaleB(1.0, exp);
+                    DMesh3 scaled = new DMesh3(m);
+                    foreach (int vid in scaled.VertexIndices())
+                        scaled.SetVertex(vid, scaled.GetVertex(vid) * s);
+                    var treeS = new DMeshAABBTree3(scaled, true) { FWNBeta = 2.0 };
+                    double bS = treeS.FastWindingErrorBoundForTests(qOut * s, 0.5, out double wOrigSc, out double wCertSc, out _);
+                    Assert.True(MathUtil.IsFinite(bS));
+                    Assert.Equal(bound, bS, 12);
+                    Assert.Equal(wOrig, wOrigSc, 12);
+                    Assert.Equal(wCert, wCertSc, 12);
+                }
+
+                // beta = 1.5 must stay gated off and return +Infinity bound
+                var tree15 = new DMeshAABBTree3(m, true) { FWNBeta = 1.5 };
+                double b15 = tree15.FastWindingErrorBoundForTests(qOut, 0.5, out _, out _, out _);
+                Assert.True(double.IsPositiveInfinity(b15));
+            }
+
+            // Kills mutant MC (fixed tiny margin like 1e-9 or 0.001 instead of B_signed3_split2):
+            // On TwoParallelPatches(4*pi) at qOut, wFast = 1.00442 < wExact = 1.00784 (|err| = 0.00342).
+            // Setting iso = 0.5*(wFast + wExact) puts wFast and wExact on OPPOSITE sides of iso with
+            // |wFast - iso| ~ 0.00171 >> 1e-9. A fixed 1e-9 margin certifies the WRONG (wFast) sign and
+            // propagates it to a neighbour; B_signed3_split2 refuses to certify the wrong sign.
+            DMesh3 m4 = TwoParallelPatches(4.0 * Math.PI);
+            var t4 = new DMeshAABBTree3(m4, true) { FWNBeta = 2.0 };
+            t4.FastWindingNumber(Vector3d.Zero);
+            double minZ4 = double.MaxValue, r4 = 0;
+            Vector3d cen4 = Vector3d.Zero;
+            for (int i = 0; i < t4.BoxCountForTests; ++i) {
+                if (t4.TryGetFastWindingCoefficients(i, out Vector3d c, out double r, out _, out _) && c.z < minZ4) {
+                    minZ4 = c.z; cen4 = c; r4 = r;
+                }
+            }
+            Vector3d qAdv = cen4 + new Vector3d(0, 0, -1.02 * 2.0 * r4);
+            double wfAdv = t4.FastWindingNumber(qAdv);
+            double weAdv = t4.WindingNumber(qAdv);
+            Assert.True(Math.Abs(wfAdv - weAdv) > 1e-3);
+            double advIso = 0.5 * (wfAdv + weAdv);
+            Assert.NotEqual(wfAdv > advIso, weAdv > advIso);
+            Assert.True(Math.Abs((float)wfAdv - advIso) > 1e-4, "Adversarial margin must exceed 1e-9 (MC)");
+
+            // Place a grid so node (2,2,2) sits at qAdv and neighbour (2,2,1) is 1 small step away along -z
+            double hSmall = 1e-4;
+            var octAdv = new WindingNumberOctree(m4, t4) {
+                WindingIso = advIso,
+                OpenPropagateMinTriangles = 1,
+                RegionF = (_, _) => false
+            };
+            octAdv.BuildOnGrid(qAdv - new Vector3d(2, 2, 2) * hSmall, hSmall, 4);
+            Assert.True(octAdv.OpenPropagationActive);
+            Assert.True(octAdv.EdgeOpenBoundForTests(qAdv - new Vector3d(0, 0, 0.5 * hSmall)) < Math.Abs((float)wfAdv - advIso) - 1e-9);
+
+            double valSeed = octAdv.NodeValue(new Vector3i(2, 2, 2));
+            double valNb = octAdv.NodeValue(new Vector3i(2, 2, 1));
+            // Seed has |w_FWN - advIso| << B_signed3_split2; split2 refuses propagation (0 propagated nodes)
+            Assert.Equal(0, octAdv.OpenPropagatedNodes);
+            double bAdv = t4.FastWindingErrorBoundForTests(qAdv, advIso, out _, out double wCertAdv, out _);
+            Assert.True(bAdv >= Math.Abs(wCertAdv - weAdv));
+            if (Math.Abs(wCertAdv - advIso) > bAdv)
+                Assert.Equal(weAdv > advIso, wCertAdv > advIso);
+            else
+                Assert.Equal((float)wfAdv, (float)valSeed);
+            Assert.True(MathUtil.IsFinite(valNb));
+        }
+
+        [Fact]
+        public void FastWindingErrorBound_RandomProceduralOpenMeshes_ZeroViolations_AndExactSignCertification()
+        {
+            // Verify B_signed3_split2 against exact DMeshAABBTree3.WindingNumber across multiple procedural
+            // open shapes (open sphere, concentric open cup, open box) at beta = 2.0 and 2.5.
+            DMesh3[] shapes = {
+                OpenSphere(5.0, 10, 4.2),
+                ConcentricOpenCup(5.0, 4.3, 8, 3.6),
+                OpenBox(8.0, 3.9)
+            };
+            var rng = new Random(20261213);
+            int totalCertified = 0, totalQueries = 0, totalSplit2 = 0;
+
+            foreach (DMesh3 shape in shapes) {
+                AxisAlignedBox3d bb = MeshRepairMetrics.TriangleBounds(shape);
+                foreach (double beta in new[] { 2.0, 2.5 }) {
+                    var tree = new DMeshAABBTree3(shape, true) { FWNBeta = beta };
+                    tree.EnsureFastWindingBoundCache();
+                    for (int i = 0; i < 120; ++i) {
+                        Vector3d p = new Vector3d(
+                            bb.Min.x + (bb.Width * 1.4) * (rng.NextDouble() - 0.2),
+                            bb.Min.y + (bb.Height * 1.4) * (rng.NextDouble() - 0.2),
+                            bb.Min.z + (bb.Depth * 1.4) * (rng.NextDouble() - 0.2));
+                        double wExact = tree.WindingNumber(p);
+                        double wFast = tree.FastWindingNumber(p);
+                        double b = tree.FastWindingErrorBoundForTests(p, 0.5, out double wOrig, out double wCert, out int rounds);
+                        Assert.Equal(wFast, wOrig);
+                        Assert.True(b + 1e-12 >= Math.Abs(wCert - wExact),
+                            $"Bound violation: |{wCert} - {wExact}| = {Math.Abs(wCert - wExact)} > {b}");
+                        totalQueries++;
+                        if (rounds > 0) totalSplit2++;
+                        if (Math.Abs(wCert - 0.5) > b) {
+                            totalCertified++;
+                            Assert.Equal(wExact > 0.5, wCert > 0.5);
+                        }
+                    }
+                }
+            }
+            Assert.True(totalCertified > totalQueries / 2, $"Expected > 50% certified, got {totalCertified}/{totalQueries}");
+            Assert.True(totalSplit2 > 0, "Expected split2 to trigger on at least some borderline points");
+        }
+
+        [Fact]
+        public void FastWindingErrorBound_FarAsymmetricPatch_RequiresSignedOctupoleTerm()
+        {
+            // At moderate/far distances (rho ~ 0.08..0.2), the signed octupole error |T3| ~ rho^4
+            // dominates the order-4 Legendre remainder B4 ~ rho^5. Both T3 and its -2*suc term
+            // are necessary for soundness (kills M_T3zero and M_T3term).
+            var m = new DMesh3();
+            int n = 4;
+            int[,] vid = new int[n + 1, n + 1];
+            for (int j = 0; j <= n; ++j) {
+                double y = -0.5 + (double)j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = -0.5 + (double)i / n;
+                    double z = 0.25 * (x * x - 0.5 * y * y + 0.8 * x * y) + 0.15 * x * x * y;
+                    vid[i, j] = m.AppendVertex(new Vector3d(x + 0.2 * z, y - 0.15 * z, z));
+                }
+            }
+            for (int j = 0; j < n; ++j) {
+                for (int i = 0; i < n; ++i) {
+                    m.AppendTriangle(vid[i, j], vid[i + 1, j], vid[i + 1, j + 1]);
+                    m.AppendTriangle(vid[i, j], vid[i + 1, j + 1], vid[i, j + 1]);
+                }
+            }
+
+            var tree = new DMeshAABBTree3(m, true) { FWNBeta = 2.0 };
+            tree.EnsureFastWindingBoundCache();
+            double[] radii = { 4.0, 6.0, 9.0, 14.0 };
+            int tested = 0;
+            foreach (double r in radii) {
+                for (int iz = -1; iz <= 1; ++iz) {
+                    for (int iy = -1; iy <= 1; ++iy) {
+                        for (int ix = -1; ix <= 1; ++ix) {
+                            if (ix == 0 && iy == 0 && iz == 0) continue;
+                            Vector3d p = new Vector3d(ix, iy, iz).Normalized * r;
+                            double wExact = tree.WindingNumber(p);
+                            double b = tree.FastWindingErrorBoundForTests(p, 100.0, out double wOrig, out double wCert, out int rounds);
+                            Assert.Equal(0, rounds);
+                            double err = Math.Abs(wCert - wExact);
+                            Assert.True(b + 1e-15 >= err,
+                                $"Far octupole bound violation at r={r} dir=({ix},{iy},{iz}): |{wCert} - {wExact}| = {err} > {b}");
+                            tested++;
+                        }
+                    }
+                }
+            }
+            Assert.Equal(26 * radii.Length, tested);
+
+            // Second case: place both +X-normal quads inside one cached depth-1 child box (forced by a
+            // tiny area-1e-12 dummy pair far away on +X). Then S_1 = S_2 = 0, S_{0,xy} > 0, and u_x = 0
+            // along +/-Y so uc*(5*uSu - trS) vanishes while -2*suc carries the entire leading error
+            // between W_exact != 0 and W_Order2 = 0 (kills M_T3term).
+            var step = new DMesh3();
+            int a0 = step.AppendVertex(new Vector3d(0.4, 0.1, -0.4));
+            int a1 = step.AppendVertex(new Vector3d(0.4, 0.5, -0.4));
+            int a2 = step.AppendVertex(new Vector3d(0.4, 0.5, 0.4));
+            int a3 = step.AppendVertex(new Vector3d(0.4, 0.1, 0.4));
+            step.AppendTriangle(a0, a1, a2);
+            step.AppendTriangle(a0, a2, a3);
+            int b0v = step.AppendVertex(new Vector3d(-0.4, -0.5, -0.4));
+            int b1v = step.AppendVertex(new Vector3d(-0.4, -0.1, -0.4));
+            int b2v = step.AppendVertex(new Vector3d(-0.4, -0.1, 0.4));
+            int b3v = step.AppendVertex(new Vector3d(-0.4, -0.5, 0.4));
+            step.AppendTriangle(b0v, b1v, b2v);
+            step.AppendTriangle(b0v, b2v, b3v);
+            int d0 = step.AppendVertex(new Vector3d(200.0, 0.0, 0.0));
+            int d1 = step.AppendVertex(new Vector3d(200.0, 1e-6, 0.0));
+            int d2 = step.AppendVertex(new Vector3d(200.0, 1e-6, 1e-6));
+            int d3 = step.AppendVertex(new Vector3d(200.0, 0.0, 1e-6));
+            step.AppendTriangle(d0, d1, d2);
+            step.AppendTriangle(d0, d2, d3);
+
+            var stepTree = new DMeshAABBTree3(step, true) { FWNBeta = 2.0 };
+            stepTree.EnsureFastWindingBoundCache();
+            foreach (double y in new[] { 4.0, -4.0, 6.0, -6.0 }) {
+                Vector3d p = new Vector3d(0.0, y, 0.0);
+                double wExact = stepTree.WindingNumber(p);
+                double b = stepTree.FastWindingErrorBoundForTests(p, 100.0, out double wOrig, out double wCert, out int rounds);
+                Assert.Equal(0, rounds);
+                double err = Math.Abs(wCert - wExact);
+                Assert.True(b + 1e-15 >= err,
+                    $"Axis-normal octupole bound violation at y={y}: |{wCert} - {wExact}| = {err} > {b}");
+            }
         }
     }
 }

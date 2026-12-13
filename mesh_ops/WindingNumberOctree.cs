@@ -24,16 +24,15 @@ namespace gs
     /// surface is crossed, so if no triangle touches the grid edge to the neighbour, the value is the same.
     /// With open borders (holes, cracks) or inconsistent orientation (edges whose two triangles run along
     /// them in the same direction act like borders) the winding number varies continuously. When
-    /// FastWindingNumber dominates (large single-mesh inputs with moderate open-edge counts), node signs are
-    /// propagated along triangle-free grid edges while |w_seed - WindingIso| minus the cumulative
-    /// Biot-Savart edge-step bound remains at least OpenPropagateSafetyMargin (an empirical safety margin
-    /// absorbing FastWindingNumber dipole approximation differences); otherwise values are evaluated directly.
+    /// FastWindingNumber dominates (large single-mesh inputs with moderate open-edge counts, FWNBeta >= 2.0,
+    /// FWNApproxOrder == 2), node signs are propagated along triangle-free grid edges only while |w_cert - WindingIso|
+    /// minus the FastWindingNumber order-3/order-4 remainder certificate and the cumulative Biot-Savart edge-step
+    /// bound remains strictly positive; otherwise values are evaluated directly.
     /// Values that may be copied are computed from the winding numbers rounded to integers (closed) or
-    /// canonical inside/outside sentinels (open), so NodeValue returns canonical sentinels when
-    /// |w - WindingIso| >= OpenPropagateSafetyMargin under open propagation (see ExactNodeValue). With
-    /// propagation in closed mode, cached values do not depend on parallel evaluation order; in open mode
-    /// near OpenPropagateSafetyMargin, NodeValue can reflect propagation vs evaluation order while preserving
-    /// any previously observed sign.
+    /// canonical inside/outside sentinels (open), so NodeValue returns canonical sentinels for certified open
+    /// propagation nodes (see UnpropagatedNodeValue). With propagation in closed mode, cached values do not depend
+    /// on parallel evaluation order; in open mode, certified seeds and propagated neighbours preserve any previously
+    /// observed sign.
     ///
     /// With several input meshes, node values are CombineF(winding numbers of all meshes), eg max for a
     /// union (see MeshWindingNumberBoolean); cells overlapping triangles of any mesh are refined.
@@ -99,16 +98,8 @@ namespace gs
         /// </summary>
         internal const int DefaultOpenPropagateMaxOpenEdges = 1024;
 
-        /// <summary>
-        /// Minimum remaining distance from WindingIso required after subtracting the cumulative
-        /// Biot-Savart open-edge bound from |w_seed - WindingIso| when propagating a sign along a
-        /// triangle-free grid edge on an open or inconsistently oriented input.
-        /// </summary>
-        internal const double DefaultOpenPropagateSafetyMargin = 0.05;
-
         internal int OpenPropagateMinTriangles = DefaultOpenPropagateMinTriangles;
         internal int OpenPropagateMaxOpenEdges = DefaultOpenPropagateMaxOpenEdges;
-        internal double OpenPropagateSafetyMargin = DefaultOpenPropagateSafetyMargin;
 
         /// <summary> true when boundary-guarded open-mesh sign propagation is active for the last Build / BuildOnGrid </summary>
         internal bool OpenPropagationActive { get { return openPropagate; } }
@@ -232,9 +223,9 @@ namespace gs
         bool keepCache = false;
         // set by any thread of refine that saw CancelF return true (only ever set to true there, so the writes do not race in effect)
         volatile bool cancelled = false;
-        double cacheIso, cacheMargin, cacheOpenSafetyMargin;
+        double cacheIso, cacheMargin, cacheFwnBeta;
         bool cacheExact;
-        int cacheOpenMinTris, cacheOpenMaxEdges;
+        int cacheOpenMinTris, cacheOpenMaxEdges, cacheFwnOrder;
 
         void build()
         {
@@ -256,18 +247,20 @@ namespace gs
             AxisAlignedBox3d newOpenBounds = AxisAlignedBox3d.Empty;
             double newOpenWeightedLen = 0, newOpenMaxEdgeScale = 0;
             bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1
+                && Spatial.FWNBeta >= 2.0 && !double.IsInfinity(Spatial.FWNBeta) && Spatial.FWNApproxOrder == 2
                 && !double.IsNaN(WindingIso) && !double.IsInfinity(WindingIso)
                 && Math.Abs(WindingIso) < 0.25 * float.MaxValue
                 && Mesh.TriangleCount >= OpenPropagateMinTriangles
                 && OpenPropagateMaxOpenEdges > 0
-                && OpenPropagateSafetyMargin > 0 && !double.IsInfinity(OpenPropagateSafetyMargin)
                 && collect_open_edges(Mesh, OpenPropagateMaxOpenEdges, out newOpenEdges, out newOpenBounds, out newOpenWeightedLen, out newOpenMaxEdgeScale);
+            if (openProp)
+                Spatial.EnsureFastWindingBoundCache();
 
             // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
             keepCache = keepCache && prop == propagate && openProp == openPropagate
                 && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
                 && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
-                && OpenPropagateSafetyMargin == cacheOpenSafetyMargin;
+                && (!openProp || (Spatial.FWNBeta == cacheFwnBeta && Spatial.FWNApproxOrder == cacheFwnOrder));
             if (keepCache == false) {
                 cache = openProp ? null : new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
                 notCopyable = openProp ? null : new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
@@ -291,7 +284,8 @@ namespace gs
             cacheExact = UseExactWinding;
             cacheOpenMinTris = OpenPropagateMinTriangles;
             cacheOpenMaxEdges = OpenPropagateMaxOpenEdges;
-            cacheOpenSafetyMargin = OpenPropagateSafetyMargin;
+            cacheFwnBeta = Spatial.FWNBeta;
+            cacheFwnOrder = Spatial.FWNApproxOrder;
 
             cancelled = false;
             ConcurrentBag<Vector3i> cells = new ConcurrentBag<Vector3i>();
@@ -305,10 +299,10 @@ namespace gs
         /// <summary>
         /// winding number at leaf-grid node (i,j,k), computed (or copied from a neighbour) on first use. With
         /// closed-mesh propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
-        /// winding numbers rounded to integers, so they do not depend on whether they were copied. With open-mesh
-        /// boundary-guarded propagation, canonical sentinels are returned when |w - WindingIso| >=
-        /// OpenPropagateSafetyMargin (or when propagated along a guarded edge); callers needing the unrounded
-        /// FastWindingNumber float near a surface crossing use ExactNodeValue.
+        /// winding numbers rounded to integers, so they do not depend on whether they were copied. With certified
+        /// open-mesh boundary-guarded propagation, canonical sentinels are returned when the seed is certified or
+        /// when propagated along a guarded edge; callers needing the unpropagated FastWindingNumber float near a
+        /// surface crossing use UnpropagatedNodeValue.
         /// </summary>
         public double NodeValue(Vector3i node)
         {
@@ -327,35 +321,42 @@ namespace gs
             return value;
         }
 
-        OpenNode record_exact_open_node(long key, float fv)
+        OpenNode record_certified_open_node(long key, bool inside, float fv, double margin)
         {
-            bool inside = fv > WindingIso;
-            double evalMargin = Math.Abs(fv - WindingIso) - OpenPropagateSafetyMargin;
             // If another thread already stored a propagated (or evaluated) positive-margin sign for this node,
             // keep cur.Inside and cur.Margin so NodeValue(node) never flips a previously observed sign mid-run.
             return openNodes.AddOrUpdate(
                 key,
-                (_) => new OpenNode(inside, true, fv, evalMargin),
-                (_, cur) => cur.HasExact ? cur :
-                    ((cur.Margin >= 0.0) ? new OpenNode(cur.Inside, true, fv, cur.Margin) : new OpenNode(inside, true, fv, evalMargin)));
+                (_) => new OpenNode(inside, true, fv, margin),
+                (_, cur) => cur.HasUnpropagated ? cur :
+                    ((cur.Margin > 0.0) ? new OpenNode(cur.Inside, true, fv, cur.Margin) : new OpenNode(inside, true, fv, margin)));
+        }
+
+        OpenNode record_unpropagated_open_node(long key, float fv)
+        {
+            return openNodes.AddOrUpdate(
+                key,
+                (_) => new OpenNode(fv > WindingIso, true, fv, -1.0),
+                (_, cur) => cur.HasUnpropagated ? cur :
+                    ((cur.Margin > 0.0) ? new OpenNode(cur.Inside, true, fv, cur.Margin) : new OpenNode(fv > WindingIso, true, fv, -1.0)));
         }
 
         /// <summary>
         /// Unpropagated evaluated winding number at leaf-grid node (i,j,k) when open-mesh sign propagation is
-        /// active (returns the exact float evaluate(pos) gives, evaluating and caching it lazily if the node's sign
-        /// was propagated); identical to NodeValue(node) otherwise.
+        /// active (returns the FastWindingNumber float without propagation, evaluating and caching it lazily if
+        /// the node's sign was propagated); identical to NodeValue(node) otherwise.
         /// </summary>
-        internal double ExactNodeValue(Vector3i node)
+        internal double UnpropagatedNodeValue(Vector3i node)
         {
             if (openPropagate == false)
                 return NodeValue(node);
             long key = node_key(node.x, node.y, node.z);
             OpenNode existing;
-            if (openNodes.TryGetValue(key, out existing) && existing.HasExact)
-                return existing.ExactValue;
+            if (openNodes.TryGetValue(key, out existing) && existing.HasUnpropagated)
+                return existing.UnpropagatedValue;
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
             float fv = evaluate(pos);
-            record_exact_open_node(key, fv);
+            record_unpropagated_open_node(key, fv);
             return fv;
         }
 
@@ -364,7 +365,7 @@ namespace gs
             long key = node_key(node.x, node.y, node.z);
             OpenNode entry;
             if (openNodes.TryGetValue(key, out entry))
-                return (entry.Margin >= 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.ExactValue;
+                return (entry.Margin > 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.UnpropagatedValue;
 
             Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
             bool inside;
@@ -376,13 +377,29 @@ namespace gs
                     return inside ? openInsideSentinel : openOutsideSentinel;
                 }
                 if (openNodes.TryGetValue(key, out entry))
-                    return (entry.Margin >= 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.ExactValue;
+                    return (entry.Margin > 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.UnpropagatedValue;
                 return inside ? openInsideSentinel : openOutsideSentinel;
             }
 
-            float fv = evaluate(pos);
-            OpenNode stored = record_exact_open_node(key, fv);
-            return (stored.Margin >= 0.0) ? (stored.Inside ? openInsideSentinel : openOutsideSentinel) : stored.ExactValue;
+            Interlocked.Increment(ref evaluations);
+            double wOrig = Spatial.FastWindingNumberWithBound(pos, WindingIso, out double wCert, out double bound);
+            float fv = (float)wOrig;
+            double margin = Math.Abs(wCert - WindingIso) - bound;
+            bool certified;
+            bool seedInside;
+            if (wCert == wOrig) {
+                margin -= Math.Abs(wOrig - fv);
+                certified = margin > 0.0 && !double.IsInfinity(margin) && ((fv > WindingIso) == (wOrig > WindingIso));
+                seedInside = fv > WindingIso;
+            } else {
+                certified = margin > 0.0 && !double.IsInfinity(margin);
+                seedInside = certified ? (wCert > WindingIso) : (fv > WindingIso);
+            }
+            if (!certified)
+                margin = -1.0;
+
+            OpenNode stored = record_certified_open_node(key, seedInside, fv, margin);
+            return (stored.Margin > 0.0) ? (stored.Inside ? openInsideSentinel : openOutsideSentinel) : stored.UnpropagatedValue;
         }
 
         // With propagation, a node gets either its own value or a copy of a neighbour's, depending on which
@@ -519,12 +536,12 @@ namespace gs
         readonly struct OpenNode
         {
             public readonly bool Inside;
-            public readonly bool HasExact;
-            public readonly float ExactValue;
+            public readonly bool HasUnpropagated;
+            public readonly float UnpropagatedValue;
             public readonly double Margin;
-            public OpenNode(bool inside, bool hasExact, float exactValue, double margin)
+            public OpenNode(bool inside, bool hasUnpropagated, float unpropagatedValue, double margin)
             {
-                Inside = inside; HasExact = hasExact; ExactValue = exactValue; Margin = margin;
+                Inside = inside; HasUnpropagated = hasUnpropagated; UnpropagatedValue = unpropagatedValue; Margin = margin;
             }
         }
 
@@ -656,9 +673,9 @@ namespace gs
         //        covers sum rounding.
         //      - Written via dimensionless ratios (h / d_k) * (w_k L_k / d_k), so scaling the mesh and grid
         //        by any 2^k avoids d^2 overflow/underflow down to ~2^-200 .. 2^+200 and keeps the bound scale-free.
-        //   4. Empirical FastWindingNumber margin: edge_open_bound bounds the exact winding variation;
-        //      OpenPropagateSafetyMargin (0.05) is subtracted at the seed as an empirical safety margin against
-        //      FastWindingNumber dipole approximation differences (see class doc).
+        //   4. Certified FastWindingNumber margin: edge_open_bound bounds the exact winding variation;
+        //      seeds certify |w_cert - WindingIso| minus the signed order-3 + order-4 remainder bound (including
+        //      rounding slop), guaranteeing a strictly positive provable sign margin before propagation.
         double edge_open_bound(Vector3d mid, double maxAllowed)
         {
             if (openEdges.Length == 0)
@@ -711,12 +728,11 @@ namespace gs
         {
             inside = false;
             remMargin = -1.0;
-            bool anyOpenEdges = openEdges.Length > 0;
             int doneMask = 0;
 
             while (doneMask != 63) {
                 int bestK = -1;
-                double bestMargin = -1.0;
+                double bestMargin = 0.0;
                 bool bestInside = false;
                 for (int k = 0; k < 6; ++k) {
                     if ((doneMask & (1 << k)) != 0)
@@ -724,8 +740,7 @@ namespace gs
                     Vector3i nb = node + axis_neighbours[k];
                     OpenNode nbNode;
                     if (openNodes.TryGetValue(node_key(nb.x, nb.y, nb.z), out nbNode) == false
-                        || !(nbNode.Margin >= 0.0) || double.IsInfinity(nbNode.Margin)
-                        || (nbNode.Margin == 0.0 && anyOpenEdges)) {
+                        || !(nbNode.Margin > 0.0) || double.IsInfinity(nbNode.Margin)) {
                         doneMask |= 1 << k;
                         continue;
                     }
@@ -743,7 +758,7 @@ namespace gs
                 Vector3d nbPos = Origin + LeafCellSize * new Vector3d(bestNb.x, bestNb.y, bestNb.z);
                 Vector3d mid = 0.5 * (pos + nbPos);
                 double bound = edge_open_bound(mid, bestMargin);
-                if (!(bound <= bestMargin))
+                if (!(bound < bestMargin))
                     continue;
                 Vector3d halfExtents = 1e-3 * LeafCellSize * Vector3d.One;
                 halfExtents[bestK / 2] = 0.5 * LeafCellSize * (1 + 1e-3);

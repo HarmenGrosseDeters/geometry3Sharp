@@ -129,9 +129,9 @@ namespace g3
         /// Optional unpropagated field value for coarse sparse nodes when NodeValueF may return canonical
         /// sign sentinels (WindingNumberOctree open propagation); identical to NodeValueF when null.
         /// </summary>
-        internal Func<Vector3i, double> ExactNodeValueF = null;
+        internal Func<Vector3i, double> UnpropagatedNodeValueF = null;
         /// <summary> Optional unpropagated field value for fine sparse nodes under SetRefinement. </summary>
-        internal Func<Vector3i, double> ExactFineNodeValueF = null;
+        internal Func<Vector3i, double> UnpropagatedFineNodeValueF = null;
 
         /// <summary>
         /// Sparse mode, optional: called for grid edges whose ends are both inside; return true if the surface
@@ -216,7 +216,7 @@ namespace g3
             }
             fineCandidates = new List<Vector3i>(fineCandidateCells);
             FineNodeValueF = fineNodeValueF;
-            ExactFineNodeValueF = null;
+            UnpropagatedFineNodeValueF = null;
             crossings = null;
         }
         Func<Vector3i, double> FineNodeValueF;
@@ -424,7 +424,7 @@ namespace g3
                     bool haveP = false;
                     Func<Vector3d> getP = () => {
                         if (!haveP) {
-                            double fa = exact_node_value(e.Start), fb = exact_node_value(nb);
+                            double fa = unpropagated_node_value(e.Start), fb = unpropagated_node_value(nb);
                             double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
                             cachedP = Vector3d.Lerp(pa, pb, t);
                             haveP = true;
@@ -444,7 +444,7 @@ namespace g3
                         hasEdgePoint[ci] = true;
                     }
                 } else {
-                    double fa = exact_node_value(e.Start), fb = exact_node_value(nb);
+                    double fa = unpropagated_node_value(e.Start), fb = unpropagated_node_value(nb);
                     double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
                     Vector3d p = Vector3d.Lerp(pa, pb, t);
                     if (HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn)) {
@@ -566,7 +566,7 @@ namespace g3
                             } else {
                                 GridEdge ge = crossings[ci];
                                 Vector3i nb = ge.End(F);
-                                double fa = exact_node_value(ge.Start), fb = exact_node_value(nb);
+                                double fa = unpropagated_node_value(ge.Start), fb = unpropagated_node_value(nb);
                                 double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
                                 ep = Vector3d.Lerp(node_pos(ge.Start), node_pos(nb), t);
                             }
@@ -1097,27 +1097,27 @@ namespace g3
             return real_fine_value(n);
         }
         double real_fine_value(Vector3i n) { return store_value(FineNodeValueF(n)); }
-        double exact_fine_value(Vector3i n) { return (ExactFineNodeValueF != null) ? store_value(ExactFineNodeValueF(n)) : real_fine_value(n); }
+        double unpropagated_fine_value(Vector3i n) { return (UnpropagatedFineNodeValueF != null) ? store_value(UnpropagatedFineNodeValueF(n)) : real_fine_value(n); }
 
-        double exact_node_value(Vector3i n)
+        double unpropagated_node_value(Vector3i n)
         {
-            if (sparse == false || (ExactNodeValueF == null && ExactFineNodeValueF == null))
+            if (sparse == false || (UnpropagatedNodeValueF == null && UnpropagatedFineNodeValueF == null))
                 return node_value(n);
             if (F == 1)
-                return (ExactNodeValueF != null) ? store_value(ExactNodeValueF(n)) : node_value(n);
+                return (UnpropagatedNodeValueF != null) ? store_value(UnpropagatedNodeValueF(n)) : node_value(n);
             int nDiv = 0, freeAxis = -1, divAxis = -1;
             for (int a = 0; a < 3; ++a) {
                 if (fmod(n[a], F) == 0) { nDiv++; divAxis = a; } else freeAxis = a;
             }
             if (nDiv == 3)
-                return (ExactNodeValueF != null) ? store_value(ExactNodeValueF(n / F)) : node_value(n);
+                return (UnpropagatedNodeValueF != null) ? store_value(UnpropagatedNodeValueF(n / F)) : node_value(n);
             if (nDiv == 2) {
                 Vector3i E = fdiv(n, F);
                 if (is_interface_edge(E, freeAxis)) {
                     EdgeDecision ed = edge_decision(E, freeAxis);
                     if (ed.Imposed)
                         return ed.Values[fmod(n[freeAxis], F)];
-                    return exact_fine_value(n);
+                    return unpropagated_fine_value(n);
                 }
             } else if (nDiv == 1) {
                 Vector3i P = fdiv(n, F);
@@ -1128,10 +1128,10 @@ namespace g3
                         int fu = (divAxis + 1) % 3, fv = (divAxis + 2) % 3;
                         return fd.Values[fmod(n[fu], F) + (F + 1) * fmod(n[fv], F)];
                     }
-                    return exact_fine_value(n);
+                    return unpropagated_fine_value(n);
                 }
             }
-            return exact_fine_value(n);
+            return unpropagated_fine_value(n);
         }
 
         // the 4 coarse cells around the coarse edge from coarse node E along axis
@@ -1189,10 +1189,10 @@ namespace g3
                 if (first < 0 && d.Inside[i] != s0) first = i;
             }
             if (changes != (s0 != sF ? 1 : 0)) {
-                if (ExactNodeValueF != null || ExactFineNodeValueF != null) {
+                if (UnpropagatedNodeValueF != null || UnpropagatedFineNodeValueF != null) {
                     for (int i = 0; i <= F; ++i) {
                         Vector3i n = n0 + axis_vec(axis, i);
-                        refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? exact_node_value(n) : exact_fine_value(n));
+                        refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? unpropagated_node_value(n) : unpropagated_fine_value(n));
                     }
                 }
                 double step = impose_step(d.Values);
@@ -1322,16 +1322,16 @@ namespace g3
                         equivalent = false;
             }
             if (equivalent == false) {
-                if (ExactNodeValueF != null || ExactFineNodeValueF != null) {
+                if (UnpropagatedNodeValueF != null || UnpropagatedFineNodeValueF != null) {
                     for (int i = 0; i <= F; ++i) {
-                        if (!e0.Imposed) refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fu, i)) : exact_fine_value(n0 + axis_vec(fu, i)));
-                        if (!e1.Imposed) refresh_decision_value(d.Values, d.Inside, i + N * F, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)) : exact_fine_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)));
-                        if (!e2.Imposed) refresh_decision_value(d.Values, d.Inside, N * i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fv, i)) : exact_fine_value(n0 + axis_vec(fv, i)));
-                        if (!e3.Imposed) refresh_decision_value(d.Values, d.Inside, F + N * i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)) : exact_fine_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)));
+                        if (!e0.Imposed) refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fu, i)) : unpropagated_fine_value(n0 + axis_vec(fu, i)));
+                        if (!e1.Imposed) refresh_decision_value(d.Values, d.Inside, i + N * F, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)) : unpropagated_fine_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)));
+                        if (!e2.Imposed) refresh_decision_value(d.Values, d.Inside, N * i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fv, i)) : unpropagated_fine_value(n0 + axis_vec(fv, i)));
+                        if (!e3.Imposed) refresh_decision_value(d.Values, d.Inside, F + N * i, (i == 0 || i == F) ? unpropagated_node_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)) : unpropagated_fine_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)));
                     }
                     for (int j = 1; j < F; ++j)
                         for (int i = 1; i < F; ++i)
-                            refresh_decision_value(d.Values, d.Inside, i + N * j, exact_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j)));
+                            refresh_decision_value(d.Values, d.Inside, i + N * j, unpropagated_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j)));
                 }
                 // interior nodes outside, unless the whole coarse face is inside: the inside components are
                 // then the runs along the border around the inside corners, the outside one component
@@ -1459,7 +1459,7 @@ namespace g3
         bool incInsideIsLess;
         IEnumerable<Vector3i> incCandidateCells;
         int incCandidateCount;
-        Func<Vector3i, double> incNodeValueF, incFineNodeValueF, incExactNodeValueF, incExactFineNodeValueF;
+        Func<Vector3i, double> incNodeValueF, incFineNodeValueF, incUnpropagatedNodeValueF, incUnpropagatedFineNodeValueF;
         bool incHadHiddenGap, incHadHiddenWall;
         Func<Vector3d, Vector3d, bool> incHiddenGapF, incHiddenWallF;
         HashSet<long> incRefined;
@@ -1483,7 +1483,7 @@ namespace g3
             if (candColl == null || candColl.Count != incCandidateCount)
                 return false;
             if (!Equals(NodeValueF, incNodeValueF) || !Equals(FineNodeValueF, incFineNodeValueF)
-                || !Equals(ExactNodeValueF, incExactNodeValueF) || !Equals(ExactFineNodeValueF, incExactFineNodeValueF))
+                || !Equals(UnpropagatedNodeValueF, incUnpropagatedNodeValueF) || !Equals(UnpropagatedFineNodeValueF, incUnpropagatedFineNodeValueF))
                 return false;
             if (HiddenGapF != null && (!incHadHiddenGap || !Equals(HiddenGapF, incHiddenGapF)))
                 return false;
@@ -1524,8 +1524,8 @@ namespace g3
             incCandidateCount = candColl.Count;
             incNodeValueF = NodeValueF;
             incFineNodeValueF = FineNodeValueF;
-            incExactNodeValueF = ExactNodeValueF;
-            incExactFineNodeValueF = ExactFineNodeValueF;
+            incUnpropagatedNodeValueF = UnpropagatedNodeValueF;
+            incUnpropagatedFineNodeValueF = UnpropagatedFineNodeValueF;
             incHadHiddenGap = HiddenGapF != null;
             incHadHiddenWall = HiddenWallF != null;
             incHiddenGapF = HiddenGapF;
@@ -3165,7 +3165,7 @@ namespace g3
             var pts = new List<Vector3d>(2);
             foreach (int i in segEdges) {
                 int j = (i + 1) % 4;
-                double fi = exact_node_value(corner[i]), fj = exact_node_value(corner[j]);
+                double fi = unpropagated_node_value(corner[i]), fj = unpropagated_node_value(corner[j]);
                 double t = values_differ(fi, fj) ? MathUtil.Clamp((IsoValue - fi) / (fj - fi), 0.25, 0.75) : 0.5;
                 pts.Add(Vector3d.Lerp(c[i], c[j], t));
             }
