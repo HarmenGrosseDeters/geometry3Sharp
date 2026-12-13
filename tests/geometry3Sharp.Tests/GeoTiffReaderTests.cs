@@ -623,6 +623,40 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // hard cap of the decoded bytes of one compressed chunk (64 MiB): inside the Deflate ratio (a zero chunk compresses about 1000:1), but above the cap, so it is
+        // refused before the decode buffer exists; exactly at the cap it reads
+        [Fact]
+        public void GeoTiff_CompressedChunkAboveTheDecodedCap_IsRefusedBeforeAllocation_AtTheCapItReads()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+            const int nx = 4096;
+            byte[] over = BuildGeoTiff(
+                littleEndian: true, nx: nx, ny: 2049, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 2049, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { MaybeCompress(new byte[nx * 2049 * 8], 8) });
+            Assert.True(over.Length < 200 * 1024);   // a small file for 64 MiB + 32 KiB of zeros
+#if NETCOREAPP
+            long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            HeightGridReadResult overRes = GeoTiffReader.Read(over);
+#if NETCOREAPP
+            long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(alloc < 1024 * 1024, $"allocated {alloc} bytes refusing a chunk above the cap");
+#endif
+            Assert.Equal(HeightGridStatus.TooLarge, overRes.Status);
+
+            byte[] atCap = BuildGeoTiff(
+                littleEndian: true, nx: nx, ny: 2048, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 2048, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { MaybeCompress(new byte[nx * 2048 * 8], 8) });
+            HeightGridReadResult atRes = GeoTiffReader.Read(atCap);
+            Assert.Equal(HeightGridStatus.Ok, atRes.Status);
+            Assert.Equal(0.0, atRes.Grid[17, 2000]);
+        }
+
         [Fact]
         public void GeoTiff_KillsDeflateTruncatedTrailingAdler32AndZeroScaleMutants()
         {

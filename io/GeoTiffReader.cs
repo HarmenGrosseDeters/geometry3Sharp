@@ -57,6 +57,9 @@ namespace g3
         const ushort CompressionDeflate = 32946;
         // RFC 1951 theoretical maximum compression ratio (~1032:1 for all-zero blocks).
         const long MaxDeflateExpansionRatio = 1032;
+        // hard cap of the decoded bytes of one compressed strip or tile (the decode buffer is allocated once at this size before a byte is inflated): the
+        // ratio above alone lets a 65 KB file ask for 64 MB and a 520 KB file for 512 MB; GDAL writes strips of a few KB and tiles of 256 x 256 to 512 x 512
+        const long MaxDecodedChunkBytes = 64L * 1024 * 1024;
 
         struct TagEntry
         {
@@ -475,6 +478,11 @@ namespace g3
                 if (byteCount < 6) {
                     status = HeightGridStatus.Truncated;
                     msg = "compressed strip/tile is shorter than zlib header + trailer";
+                    return false;
+                }
+                if (expectedRawBytes > MaxDecodedChunkBytes) {
+                    status = HeightGridStatus.TooLarge;
+                    msg = "compressed strip/tile decodes to more than " + MaxDecodedChunkBytes + " bytes";
                     return false;
                 }
                 if (expectedRawBytes > MaxDeflateExpansionRatio * byteCount + 1024L) {
