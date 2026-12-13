@@ -9,6 +9,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\ArapClearanceGuardProbe\Clearance.cs" Link="GuardProbe\Clearance.cs" />
+    <Compile Include="..\ArapClearanceGuardProbe\GuardRun.cs" Link="GuardProbe\GuardRun.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
     <ProjectReference Include="..\..\addons\geometry3Sharp.Clipper2\geometry3Sharp.Clipper2.csproj" />
   </ItemGroup>
