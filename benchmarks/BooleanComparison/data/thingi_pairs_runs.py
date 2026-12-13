@@ -300,7 +300,7 @@ def labels(base_paths, final_paths, method="ours_labels"):
     valid = bool(keys) and cf[0] and cf[0] == cf[1] and cb[0] != cb[1]
     out = [f"Labels (#2709), method {method}: {len(keys)} pairs in both runs, {n} operations with rows in both.", "",
            "| | operations |", "|---|---|",
-           f"| grouped result not bit-identical to the plain result (either run) | {notident} |",
+           f"| grouped result differs from the plain result (informational, by design: group boundaries are kept) | {notident} |",
            f"| same geometry hash in both runs | {same_geom} |",
            f"| different geometry hash (the libraries differ in geometry) | {len(geomdiff)} |",
            f"| same geometry, different labels | {changed} |", "",

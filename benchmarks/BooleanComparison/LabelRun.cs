@@ -1,6 +1,6 @@
 // run-labels <A> <B> <op> <out>: the boolean with PreserveTriangleGroups and TrackFaceProvenance (A is group 1, B group 2) next to the same
 // boolean without them, for the label check of #2709 (coplanar same-orientation overlap labels after SafeRounding). One JSON line:
-//   geom_identical   the grouped result has the vertices and triangles of the plain result bit for bit (labels never change geometry)
+//   geom_identical   the grouped result equals the plain result bit for bit (informational: PreserveTriangleGroups keeps group boundaries in the planar simplification, so it is false by design on many pairs; the check is geom_hash across the two libraries)
 //   geom_hash        order independent hash of the result's triangles (positions only); label_hash adds the group of each triangle
 //   area_g1/area_g2  area of the triangles per group; prov_mesh0/1 the triangles whose provenance names input A / B
 //   canary_*         the scene of #2709 (three boxes, decimal coordinates, a coplanar same-orientation overlap of boxes 2 and 3):
