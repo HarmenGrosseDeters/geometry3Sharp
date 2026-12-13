@@ -243,9 +243,11 @@ static partial class Program
             int d = tri2.a != a && tri2.a != b ? tri2.a : tri2.b != a && tri2.b != b ? tri2.b : tri2.c;
             // incircle of (a, b, c) for d; sign depends on the orientation of (a, b, c)
             double ic = InCircle(V[a], V[b], V[c], V[d], out double ierr);
-            double o = Orient(V[a], V[b], V[c], out double _);
-            double signed = o > 0 ? ic : -ic;
-            if (Math.Abs(ic) <= ierr) signed = ExactInCircle(V[a], V[b], V[c], V[d]) * (ExactOrient(V[a], V[b], V[c]) > 0 ? 1 : -1);
+            double o = Orient(V[a], V[b], V[c], out double oerr);
+            // (a near collinear triangle: the floating point orientation may have the wrong sign, so it needs the exact one too)
+            double signed = (Math.Abs(ic) <= ierr || Math.Abs(o) <= oerr)
+                ? ExactInCircle(V[a], V[b], V[c], V[d]) * (ExactOrient(V[a], V[b], V[c]) > 0 ? 1 : -1)
+                : (o > 0 ? ic : -ic);
             if (signed > 0) ++nonDelaunay;
         }
     }
