@@ -97,6 +97,48 @@ namespace LigniteDesktop
                 _zRef = flatZ
             };
         }
+        /// <summary>
+        /// Packs full 1 m tiles (north row first, <see cref="TileSize"/> x <see cref="TileSize"/> floats each, index = ty * tilesX + tx with ty counted from the south)
+        /// into a store whose south-west corner is at easting <paramref name="e0Km"/> * 1000, northing <paramref name="n0Km"/> * 1000. Same height range, headroom and packing as the NRW download.
+        /// Samples that are NaN, infinite or outside -1000..9000 m are no data and are packed as the lowest height plus the headroom.
+        /// </summary>
+        internal static DgmTileStore FromRasterTiles(int tilesX, int tilesY, float[][] raw, int e0Km, int n0Km, string description)
+        {
+            int total = tilesX * tilesY;
+            if (tilesX < 1 || tilesY < 1 || raw == null || raw.Length != total) throw new ArgumentException("tile count does not match the rasters");
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            foreach (float[] r in raw) {
+                if (r == null || r.Length != TileSize * TileSize) throw new ArgumentException("every tile must be " + TileSize + " x " + TileSize);
+                for (int k = 0; k < r.Length; ++k) {
+                    float v = r[k];
+                    if (!float.IsNaN(v) && !float.IsInfinity(v) && v > -1000 && v < 9000) {
+                        if (v < zMin) zMin = v;
+                        if (v > zMax) zMax = v;
+                    }
+                }
+            }
+            if (zMin > zMax) { zMin = 0; zMax = 100; }
+            zMin -= 30.0;   // headroom for deep cuts below the pit floor
+            zMax += 60.0;   // headroom for spoil heaps
+            double span = Math.Max(1.0, zMax - zMin);
+            var packed = new ushort[total][];
+            for (int idx = 0; idx < total; ++idx) {
+                float[] src = raw[idx];
+                var dst = new ushort[src.Length];
+                for (int k = 0; k < src.Length; ++k) {
+                    float v = src[k];
+                    double z = (!float.IsNaN(v) && !float.IsInfinity(v) && v > -1000 && v < 9000) ? v : zMin + 30;
+                    dst[k] = (ushort)(Math.Clamp((int)Math.Round((z - zMin) / span * 32767.0), 0, 32767) << 1);
+                }
+                packed[idx] = dst;
+            }
+            return new DgmTileStore {
+                TilesX = tilesX, TilesY = tilesY, ZMin = zMin, ZMax = zMax,
+                OriginEasting = e0Km * 1000.0, OriginNorthing = n0Km * 1000.0, Tiles = packed,
+                Summary = $"{description}, {zMin + 30:F1}..{zMax - 60:F1} m NHN"
+            };
+        }
+
         public int TilesY { get; private set; }
         public double WidthMetres => TilesX * (double)TileSize;
         public double HeightMetres => TilesY * (double)TileSize;
