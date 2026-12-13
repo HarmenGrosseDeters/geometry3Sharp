@@ -306,6 +306,13 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander x:Name="LifecycleExpander" Header="Mine Lifecycle (Sequencing, Subsidence &amp; Pit Lake)" IsExpanded="True">
+                    <StackPanel>
+                        <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
+                        <TextBlock x:Name="LifecycleSummaryText" Text="No mine lifecycle evaluation yet." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,6,0,0" />
+                    </StackPanel>
+                </Expander>
+
                 <Expander Header="Bagger" IsExpanded="False">
                     <StackPanel>
                         <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">

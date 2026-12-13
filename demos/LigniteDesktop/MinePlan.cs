@@ -273,4 +273,237 @@ namespace LigniteDesktop
             return BitConverter.ToString(sha.Hash).Replace("-", "").Substring(0, 16).ToLowerInvariant();
         }
     }
+
+    public sealed class MineLifecycleOptions
+    {
+        public int Periods { get; set; } = 10;
+        public int PeriodDays { get; set; } = 180;
+        public double SkeletalStorageCoeff { get; set; } = 1.5e-3;
+        public int LakeRecoveryYears { get; set; } = 40;
+        public double LakeRainMmPerYear { get; set; } = 720.0;
+        public double LakeEvapMmPerYear { get; set; } = 650.0;
+        public double RiverFeedM3PerYear { get; set; } = 40_000_000.0;
+        public double ConductanceM2PerDay { get; set; } = 8_000.0;
+    }
+
+    public sealed class SequencingPeriod
+    {
+        public int PeriodIndex { get; set; }
+        public double StartDay { get; set; }
+        public double EndDay { get; set; }
+        public double OverburdenM3 { get; set; }
+        public double CoalM3 { get; set; }
+        public double CoalTonnes { get; set; }
+        public double StrippingRatio { get; set; }
+        public double CumulativeCoalTonnes { get; set; }
+        public double PeakSubsidenceM { get; set; }
+    }
+
+    public sealed class LakeRecoveryStep
+    {
+        public int Year { get; set; }
+        public double LakeLevelZ { get; set; }
+        public double LakeVolumeM3 { get; set; }
+        public double LakeAreaKm2 { get; set; }
+        public double GroundwaterInflowM3PerYear { get; set; }
+        public double NetSurfaceFluxM3PerYear { get; set; }
+    }
+
+    public sealed class MineLifecycleReport
+    {
+        public List<SequencingPeriod> Periods { get; } = new List<SequencingPeriod>();
+        public List<LakeRecoveryStep> LakeSteps { get; } = new List<LakeRecoveryStep>();
+        public double TotalOverburdenM3 { get; set; }
+        public double TotalCoalM3 { get; set; }
+        public double TotalCoalTonnes { get; set; }
+        public double OverallStrippingRatio { get; set; }
+        public double PeakSubsidenceM { get; set; }
+        public double MeanSubsidenceM { get; set; }
+        public double EquilibriumLakeZ { get; set; }
+        public double PitFloorZ { get; set; }
+        public double PitRimZ { get; set; }
+        public double FinalLakeVolumeM3 { get; set; }
+        public int YearsTo95PctFill { get; set; }
+        public bool Certified => false;
+        public bool NonCertified => true;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED / synthetic demo estimate only (lake level and subsidence are not for geotechnical, hydrological, or permitting design).";
+        public string SubsidenceDisclaimer { get; set; } = "Toy linear drawdown subsidence model (S_sk * drawdown) without a geotechnical or regional compaction reference.";
+        public string Note { get; set; } = "";
+    }
+
+    public static class MineLifecycleEvaluator
+    {
+        public static MineLifecycleReport Evaluate(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull, MineLifecycleOptions opts = null)
+        {
+            var rep = new MineLifecycleReport();
+            if (store == null || store.Tiles == null) {
+                rep.Note = "No terrain loaded.";
+                return rep;
+            }
+            opts ??= new MineLifecycleOptions();
+            water ??= new PlanWater();
+
+            int nPeriods = Math.Clamp(opts.Periods, 1, 60);
+            int periodDays = Math.Clamp(opts.PeriodDays, 1, 3650);
+            double coalDensity = DgmTileStore.ClassDensity[3];
+
+            // Sample subsurface columns & pit hypsometry over a deterministic 28x28 grid
+            const int gn = 28;
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double cellArea = (w / gn) * (h / gn);
+            double zTargetLake = store.ZRef - water.WaterTableDepthM;
+            double pitThresholdZ = store.ZRef - water.PitMinDepthM;
+
+            var obPerSlice = new double[nPeriods];
+            var coalPerSlice = new double[nPeriods];
+            var pitElevs = new List<double>();
+            double ddSum = 0.0, maxDd = 0.0;
+
+            double SampleDrawdown(double x, double y, double totalDays)
+            {
+                if (darcyOrNull?.Mesh != null && darcyOrNull.DrawdownM != null && darcyOrNull.Mesh.Vertices.Count > 0) {
+                    double wSum = 0.0, dSum = 0.0;
+                    for (int vi = 0; vi < darcyOrNull.Mesh.Vertices.Count; ++vi) {
+                        var v = darcyOrNull.Mesh.Vertices[vi];
+                        double dx = v.x - x, dy = v.y - y, d2 = dx * dx + dy * dy + 25.0;
+                        double wt = 1.0 / d2;
+                        wSum += wt;
+                        dSum += wt * Math.Max(0.0, darcyOrNull.DrawdownM[vi]);
+                    }
+                    return wSum > 0.0 ? dSum / wSum : 0.0;
+                }
+                return MineWater.Drawdown(water, x, y, totalDays);
+            }
+
+            double totalDays = nPeriods * (double)periodDays;
+            for (int j = 0; j < gn; ++j) {
+                double y = (j + 0.5) * (h / gn);
+                for (int i = 0; i < gn; ++i) {
+                    double x = (i + 0.5) * (w / gn);
+                    double zSurf = store.SampleHeight(x, y);
+                    double zRef = store.LocalHorizonZRef(x, y);
+                    double zSeamBase = zRef - 445.0;
+                    double dd = SampleDrawdown(x, y, totalDays);
+                    ddSum += dd;
+                    if (dd > maxDd) maxDd = dd;
+
+                    if (zSurf <= pitThresholdZ) pitElevs.Add(zSurf);
+
+                    // Top-down vertical extraction bench allocation from zSurf down to seam base across nPeriods
+                    if (zSurf > zSeamBase + 0.5) {
+                        double dzTotal = zSurf - zSeamBase;
+                        double dzStep = dzTotal / nPeriods;
+                        for (int p = 0; p < nPeriods; ++p) {
+                            double zTop = zSurf - p * dzStep;
+                            double zBot = zTop - dzStep;
+                            double d0 = zRef - zTop, d1 = zRef - zBot;
+                            double coalH = Math.Max(0.0, Math.Min(d1, 405.0) - Math.Max(d0, 380.0))
+                                         + Math.Max(0.0, Math.Min(d1, 445.0) - Math.Max(d0, 409.0));
+                            double obH = Math.Max(0.0, dzStep - coalH);
+                            obPerSlice[p] += obH * cellArea;
+                            coalPerSlice[p] += coalH * cellArea;
+                        }
+                    }
+                }
+            }
+
+            double ssk = Math.Max(0.0, opts.SkeletalStorageCoeff);
+            rep.MeanSubsidenceM = ssk * (ddSum / (gn * gn));
+            rep.PeakSubsidenceM = ssk * maxDd;
+
+            double cumCoalT = 0.0, totOb = 0.0, totCoal = 0.0;
+            for (int p = 0; p < nPeriods; ++p) {
+                double coalT = coalPerSlice[p] * coalDensity;
+                cumCoalT += coalT;
+                totOb += obPerSlice[p];
+                totCoal += coalPerSlice[p];
+                rep.Periods.Add(new SequencingPeriod {
+                    PeriodIndex = p + 1,
+                    StartDay = p * periodDays,
+                    EndDay = (p + 1) * periodDays,
+                    OverburdenM3 = obPerSlice[p],
+                    CoalM3 = coalPerSlice[p],
+                    CoalTonnes = coalT,
+                    StrippingRatio = coalPerSlice[p] > 1.0 ? obPerSlice[p] / coalPerSlice[p] : 0.0,
+                    CumulativeCoalTonnes = cumCoalT,
+                    PeakSubsidenceM = rep.PeakSubsidenceM * ((p + 1.0) / nPeriods)
+                });
+            }
+            rep.TotalOverburdenM3 = totOb;
+            rep.TotalCoalM3 = totCoal;
+            rep.TotalCoalTonnes = totCoal * coalDensity;
+            rep.OverallStrippingRatio = totCoal > 1.0 ? totOb / totCoal : 0.0;
+
+            // Post-mining pit lake recovery on exact pit cell elevation curve
+            if (pitElevs.Count == 0) {
+                rep.PitFloorZ = store.ZRef;
+                rep.PitRimZ = store.ZRef;
+                rep.EquilibriumLakeZ = store.ZRef;
+                rep.Note = "No open-pit depression below PitMinDepthM; pit lake stage skipped.";
+                return rep;
+            }
+            pitElevs.Sort();
+            double floorZ = pitElevs[0];
+            double rimZ = Math.Max(floorZ + 1.0, Math.Min(store.ZRef, zTargetLake));
+            rep.PitFloorZ = floorZ;
+            rep.PitRimZ = rimZ;
+
+            double LakeVolAt(double z)
+            {
+                double v = 0.0;
+                foreach (double ez in pitElevs) if (z > ez) v += (z - ez) * cellArea;
+                return v;
+            }
+            double LakeAreaAt(double z)
+            {
+                int c = 0;
+                foreach (double ez in pitElevs) if (z > ez) ++c;
+                return Math.Max(cellArea, c * cellArea);
+            }
+            double InvertLakeLevel(double targetVol)
+            {
+                if (targetVol <= 0.0) return floorZ;
+                double lo = floorZ, hi = rimZ;
+                for (int it = 0; it < 36; ++it) {
+                    double mid = 0.5 * (lo + hi);
+                    if (LakeVolAt(mid) < targetVol) lo = mid; else hi = mid;
+                }
+                return 0.5 * (lo + hi);
+            }
+
+            double maxPitVol = LakeVolAt(rimZ);
+            double vol = 0.0, levelZ = floorZ;
+            int years = Math.Clamp(opts.LakeRecoveryYears, 1, 200);
+            double condPerYear = Math.Max(0.0, opts.ConductanceM2PerDay) * 365.0;
+            double rainMPerYear = Math.Max(0.0, opts.LakeRainMmPerYear) / 1000.0;
+            double evapMPerYear = Math.Max(0.0, opts.LakeEvapMmPerYear) / 1000.0;
+            double footprintM2 = pitElevs.Count * cellArea;
+            int year95 = years;
+            bool hit95 = false;
+
+            for (int yr = 1; yr <= years; ++yr) {
+                double lakeArea = LakeAreaAt(levelZ);
+                double gwIn = condPerYear * Math.Max(0.0, zTargetLake - levelZ);
+                double surfFlux = rainMPerYear * footprintM2 + opts.RiverFeedM3PerYear - evapMPerYear * lakeArea;
+                vol = Math.Clamp(vol + gwIn + surfFlux, 0.0, maxPitVol);
+                levelZ = InvertLakeLevel(vol);
+                if (!hit95 && maxPitVol > 0.0 && vol >= 0.95 * maxPitVol) { year95 = yr; hit95 = true; }
+                rep.LakeSteps.Add(new LakeRecoveryStep {
+                    Year = yr,
+                    LakeLevelZ = levelZ,
+                    LakeVolumeM3 = vol,
+                    LakeAreaKm2 = lakeArea / 1e6,
+                    GroundwaterInflowM3PerYear = gwIn,
+                    NetSurfaceFluxM3PerYear = surfFlux
+                });
+            }
+            rep.EquilibriumLakeZ = levelZ;
+            rep.FinalLakeVolumeM3 = vol;
+            rep.YearsTo95PctFill = hit95 ? year95 : years;
+            rep.Note = $"Conserved {nPeriods} extraction slices + {years}-yr lake refill curve.";
+            return rep;
+        }
+    }
 }

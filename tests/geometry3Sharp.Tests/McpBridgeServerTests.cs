@@ -62,5 +62,23 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(" 200 ", head.Split('\n')[0]);
             Assert.DoesNotContain(" 202 ", head.Split('\n')[0]);
         }
+
+        [Fact]
+        public async Task McpBridge_ToolsList_ExposesAllWaterQualityDarcySlopeAndLifecycleTools()
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/mcp");
+            req.Content = new StringContent("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Encoding.UTF8, "application/json");
+            req.Headers.Host = $"127.0.0.1:{_port}";
+            using var resp = await _http.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            string json = await resp.Content.ReadAsStringAsync();
+
+            foreach (string expectedTool in new[] {
+                "get_simulation_state", "evaluate_plan", "build_tet_quality_model",
+                "solve_groundwater_darcy", "solve_groundwater_transient", "evaluate_slope_stability",
+                "set_water_well", "set_water_pump", "set_section_overlay", "evaluate_mine_lifecycle"
+            })
+                Assert.Contains($"\"{expectedTool}\"", json);
+        }
     }
 }
