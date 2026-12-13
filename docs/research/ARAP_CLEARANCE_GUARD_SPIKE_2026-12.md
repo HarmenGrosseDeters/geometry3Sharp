@@ -70,3 +70,8 @@ Excluding pairs within 1 or 2 edges of the stencil from the bound (they would th
 - **B) One step more, not measured:** hops = 2 with a local exact patch check per frame, and a traversal that costs a few ms (the pairs to evaluate are about 12 k). The upper bound is bounds time 20 ms -> a few ms per refresh, i.e. a saving of 60 % or more on the torus if the patch check is cheap. It changes the guarantee (the near field is checked by the patch test, not by the lemma), so it needs its own design and exact review. Costs about two days.
 - **C) Half-space bounds** (idea 3) remove the sliding stall, but do not touch the near-field limit; only worth it after B.
 - **Real data (section above) confirms the stop.** The hops = 2 variant was not measured on real data; with 43 % slivers the 2-ring near field is likely to hold slivers too.
+
+## Follow-up measurements (2026-12-13)
+
+- **hops = 2 is closed.** Run 49096157253 (29 sliver-rich models): median saving -171 % at 0.1 and -138 % at 0.02 edge/frame (breaker: -40 % and -51 %). The variant is also unsound: run 49101638898 shows a certified frame that the sweep flags in every model with a different stop frame, because the 2-ring near field is unguarded. The first disagreement counter missed this (off by one, fixed on the hops2 branch).
+- **How often ARAP on master introduces self-intersections** (run 49095513447, all 2942 clean Thingi10K inputs up to 60000 triangles, canary ok in every row): 55.8 % of 13756 (model, motion) pairs [54.9, 56.6], 2754 of 2942 models in at least one motion. By motion: module bend 72 %, bend 0.45 31 %, bend 1.0 60 %, twist 82 %, stretch 32 %. Solves that end in MaxIterations: 62 %, in Success: 18 %. The exact check costs a median 2.2 % of the solve (p90 7.8 %).
