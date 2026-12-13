@@ -130,6 +130,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [Remesh2Reference](Remesh2Reference/README.md) | Remesh 2.0 step 0 (#2229): `Reducer` / `Remesher` against meshoptimizer and the PMP library (black boxes, built on a runner), judged by one oracle (clean, self-intersections, angles, certified Hausdorff, time) |
 | [UVAtlasBenchmark](UVAtlasBenchmark/README.md) | `UVAtlasGenerator` quality, packing efficiency, and comparison with `xatlas` |
 | [SortedSetReplacementBenchmark](SortedSetReplacementBenchmark/README.md) | end-to-end timing of the sizing field, disc cut, geodesic path and remesher band passes after their `SortedSet`s became heaps and bit arrays |
+| [ArapClearanceGuardProbe](ArapClearanceGuardProbe/README.md) | Spike: per-vertex clearance bound as intersection guard for ARAP drags vs a sweep per frame (research track 4) |
 | [ArapDeformationBenchmark](ArapDeformationBenchmark/README.md) | `ArapMeshDeformer` convergence and runtime on procedural grids |
 | [ArapDeformationProbe](ArapDeformationProbe/README.md) | Micro-probe for ARAP covariance SVD building blocks |
 | `ArapIncrementalTwist` | Incremental twist stress test for `ArapMeshDeformer` (`Program.cs`) |
