@@ -346,6 +346,21 @@ namespace LigniteDesktop
                         ["planA"] = new JsonObject { ["type"] = "object" },
                         ["planB"] = new JsonObject { ["type"] = "object" }
                     })),
+                Tool("design_certified_slope", "Build a certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM.",
+                    Schema(new JsonObject {
+                        ["isCut"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["toePolygon"] = new JsonObject { ["type"] = "array" },
+                        ["faceSlopeDeg"] = new JsonObject { ["type"] = "number", ["minimum"] = 10, ["maximum"] = 70, ["default"] = 38 },
+                        ["toeElevationZ"] = new JsonObject { ["type"] = "number" },
+                        ["toeElevationOffsetM"] = new JsonObject { ["type"] = "number" },
+                        ["benchHeightM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 200, ["default"] = 40 },
+                        ["bermWidthM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 150, ["default"] = 35 },
+                        ["includeRamp"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["rampGradePct"] = new JsonObject { ["type"] = "number", ["minimum"] = 2, ["maximum"] = 20, ["default"] = 8 },
+                        ["safetyDistanceM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 250, ["default"] = 25 },
+                        ["applyToTerrain"] = new JsonObject { ["type"] = "boolean", ["default"] = false }
+                    })),
+                Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

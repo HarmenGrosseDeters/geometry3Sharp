@@ -193,8 +193,9 @@ namespace LigniteDesktop
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false;
+                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
+                _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
                 SyncWaterUi();
@@ -337,6 +338,17 @@ namespace LigniteDesktop
             }
             AppendZoneOutline(rods, boxes, _excZone, new Vector3(0.15f, 0.85f, 0.95f));
             AppendZoneOutline(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f));
+            if (_lastCertSlope != null) {
+                var lime = new Vector3(0.25f, 0.96f, 0.35f);
+                var safetyRed = new Vector3(0.95f, 0.20f, 0.16f);
+                var contourGold = new Vector3(0.96f, 0.82f, 0.16f);
+                foreach (var pl in _lastCertSlope.CatchLinePolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 3.2f, lime, 3.2f);
+                foreach (var pl in _lastCertSlope.SafetyLinePolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 2.8f, safetyRed, 3.5f);
+                foreach (var pl in _lastCertSlope.BenchContourPolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 2.0f, contourGold, 2.5f);
+            }
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             AppendWaterOverlay(rods, boxes);
@@ -1076,6 +1088,21 @@ namespace LigniteDesktop
             if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
             if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
 
+            if (CertTerrainExpander != null) CertTerrainExpander.Header = UiStrings.Get("CertTerrainExpander");
+            if (CertDirLabelText != null) CertDirLabelText.Text = UiStrings.Get("CertDirLabel");
+            if (CertDirItem0 != null) CertDirItem0.Content = UiStrings.Get("CertDirCut");
+            if (CertDirItem1 != null) CertDirItem1.Content = UiStrings.Get("CertDirFill");
+            if (CertSlopeDegLabelText != null) CertSlopeDegLabelText.Text = UiStrings.Get("CertSlopeDegLabel");
+            if (CertBenchHLabelText != null) CertBenchHLabelText.Text = UiStrings.Get("CertBenchHLabel");
+            if (CertBermWLabelText != null) CertBermWLabelText.Text = UiStrings.Get("CertBermWLabel");
+            if (CertRampCheck != null) CertRampCheck.Content = UiStrings.Get("CertRampCheck");
+            if (CertRampGradeLabelText != null) CertRampGradeLabelText.Text = UiStrings.Get("CertRampGradeLabel");
+            if (CertSafetyDistLabelText != null) CertSafetyDistLabelText.Text = UiStrings.Get("CertSafetyDistLabel");
+            if (CertDesignBtn != null) CertDesignBtn.Content = UiStrings.Get("CertDesignBtn");
+            if (CertApplyBtn != null) CertApplyBtn.Content = UiStrings.Get("CertApplyBtn");
+            if (CertClearBtn != null) CertClearBtn.Content = UiStrings.Get("CertClearBtn");
+            if (_lastCertSlope == null && CertTerrainSummaryText != null) CertTerrainSummaryText.Text = UiStrings.Get("CertEmptyText");
+
             if (BaggerExpander != null) BaggerExpander.Header = UiStrings.Get("BaggerExpander");
             if (MethodExpander != null) MethodExpander.Header = UiStrings.Get("MethodExpander");
             if (MethodLabelText != null) MethodLabelText.Text = UiStrings.Get("MethodLabel");
@@ -1301,6 +1328,9 @@ namespace LigniteDesktop
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
+            if (name == "design_certified_slope") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteDesignCertifiedSlopeMcpToolAsync(args));
+            }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());
             return await Dispatcher.InvokeAsync(() => ExecuteMcpToolOnUiThread(name, args));
@@ -1509,6 +1539,7 @@ namespace LigniteDesktop
                 case "set_section_overlay": return ExecuteSetSectionOverlayTool(args);
                 case "evaluate_mine_lifecycle": return ExecuteEvaluateLifecycleTool(args);
                 case "set_lifecycle_overlay": return ExecuteSetLifecycleOverlayTool(args);
+                case "clear_certified_slope": return ExecuteClearCertifiedSlopeTool();
 
                 default:
                     return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };

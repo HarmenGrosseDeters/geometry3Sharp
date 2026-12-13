@@ -409,8 +409,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11ShaderResourceView _shadowSrv;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB;
-        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB, _certVB, _certIB;
+        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx, _certIdx;
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -421,6 +421,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowDrawdownMap;
         /// <summary> 3D critical slip surface (translucent over the pit slope) </summary>
         public bool ShowSlipSurface;
+        /// <summary> 3D certified terrain slope / bench shell (TerrainSlopeDesign) </summary>
+        public bool ShowCertifiedSlope;
         /// <summary> 3D post-mining pit lake water surface </summary>
         public bool ShowPitLake;
         /// <summary> 3D consolidation subsidence heatmap drape </summary>
@@ -791,6 +793,17 @@ float4 PSMain(PSIn i) : SV_TARGET
             _slipIdx = m.Indices.Length;
             _slipVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _slipIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetCertifiedSlope(SubsurfaceMesh m)
+        {
+            _certVB?.Dispose(); _certIB?.Dispose(); _certVB = null; _certIB = null; _certIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _certIdx = m.Indices.Length;
+            _certVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _certIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
         public void SetPitLake(SubsurfaceMesh m)
@@ -1827,6 +1840,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowSection) DrawTranslucentSurface(_secVB, _secIB, _secIdx, 0.85f, true);
             if (ShowWaterTable) DrawTranslucentSurface(_wtVB, _wtIB, _wtIdx, 0.36f, true);
             if (ShowSlipSurface) DrawTranslucentSurface(_slipVB, _slipIB, _slipIdx, 0.72f, true);
+            if (ShowCertifiedSlope) DrawTranslucentSurface(_certVB, _certIB, _certIdx, 0.78f, true);
             if (ShowDrawdownMap) DrawTranslucentSurface(_ddVB, _ddIB, _ddIdx, 0.52f, false);
             if (ShowSubsidenceMap) DrawTranslucentSurface(_subVB, _subIB, _subIdx, 0.48f, false);
             if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
@@ -1986,7 +2000,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
             _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
-            _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose();
+            _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose(); _certVB?.Dispose(); _certIB?.Dispose();
             _lakeVB?.Dispose(); _lakeIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();

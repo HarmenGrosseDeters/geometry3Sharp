@@ -463,6 +463,103 @@ namespace geometry3Sharp.Tests
             Assert.True(diff.Delta.PumpedBishopFs > 0.0);
         }
 
+        [Fact]
+        public void CertifiedTerrainDesigner_CutAndFill_CertifiesSlopeAndComputesStratumVolumes()
+        {
+            var terrain = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
+            var toe = Enumerable.Range(0, 8).Select(k => {
+                double a = 2.0 * Math.PI * k / 8.0;
+                return new System.Numerics.Vector2((float)(500.0 + 90.0 * Math.Cos(a)), (float)(500.0 + 90.0 * Math.Sin(a)));
+            }).ToList();
+
+            var cut = CertifiedTerrainDesigner.Design(terrain, new CertifiedSlopeRequest {
+                IsCut = true, ToePolygon = toe, FaceSlopeDeg = 40.0,
+                ToeElevationOffsetM = -35.0, BenchHeightM = 0.0, BermWidthM = 0.0, SafetyDistanceM = 15.0
+            });
+            Assert.True(cut.Ok && cut.Certified, $"CUT status={cut.Status} kind={cut.StatusKind} tri={cut.SlopeTriangles} msg={cut.Message}");
+            Assert.True(cut.TinTriangles > 0 && cut.SlopeTriangles > 0);
+            Assert.True(cut.CutVolumeM3 > 50_000.0, cut.Message);
+            Assert.True(Math.Abs(cut.CutVolumeM3 - cut.StratumCutM3.Sum()) <= 1.0,
+                $"StratumSum={cut.StratumCutM3.Sum()} CutVol={cut.CutVolumeM3} msg={cut.Message}");
+            Assert.True(cut.CatchLineCount > 0);
+            Assert.NotEmpty(cut.SlopeMesh.Indices);
+
+            var fill = CertifiedTerrainDesigner.Design(terrain, new CertifiedSlopeRequest {
+                IsCut = false, ToePolygon = toe, FaceSlopeDeg = 30.0,
+                ToeElevationOffsetM = 25.0, BenchHeightM = 0.0, BermWidthM = 0.0, SafetyDistanceM = 0.0
+            });
+            Assert.True(fill.Ok && fill.Certified);
+            Assert.True(fill.FillVolumeM3 > 50_000.0);
+        }
+
+        [Fact]
+        public void CertifiedTerrainDesigner_MultiBenchBerms_ReducesInterRampAngleAndBuildsBerms()
+        {
+            var terrain = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
+            var toe = Enumerable.Range(0, 8).Select(k => {
+                double a = 2.0 * Math.PI * k / 8.0;
+                return new System.Numerics.Vector2((float)(500.0 + 80.0 * Math.Cos(a)), (float)(500.0 + 80.0 * Math.Sin(a)));
+            }).ToList();
+
+            var rep = CertifiedTerrainDesigner.Design(terrain, new CertifiedSlopeRequest {
+                IsCut = true, ToePolygon = toe, FaceSlopeDeg = 42.0,
+                ToeElevationOffsetM = -60.0, BenchHeightM = 25.0, BermWidthM = 20.0, SafetyDistanceM = 15.0
+            });
+            Assert.True(rep.Ok && rep.Certified, $"MULTI status={rep.Status} kind={rep.StatusKind} tri={rep.SlopeTriangles} msg={rep.Message}");
+            Assert.True(rep.BenchCount >= 2, $"benches={rep.BenchCount} status={rep.Status} msg={rep.Message}");
+            Assert.True(rep.InterRampAngleDeg < 42.0);
+            Assert.True(rep.MinBermWidthM >= 19.5);
+            Assert.True(rep.SafetyLineCertified && rep.SafetyLineCount > 0);
+            Assert.True(rep.CutVolumeM3 > 100_000.0);
+        }
+
+        [Fact]
+        public void CertifiedTerrainDesigner_WithR1Ramp_AndSafetyLines_IsDeterministic()
+        {
+            var terrain = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
+            var toe = Enumerable.Range(0, 8).Select(k => {
+                double a = 2.0 * Math.PI * k / 8.0;
+                return new System.Numerics.Vector2((float)(500.0 + 130.0 * Math.Cos(a)), (float)(500.0 + 130.0 * Math.Sin(a)));
+            }).ToList();
+            var req = new CertifiedSlopeRequest {
+                IsCut = true, ToePolygon = toe, FaceSlopeDeg = 40.0,
+                ToeElevationOffsetM = -30.0, BenchHeightM = 0.0, BermWidthM = 0.0,
+                IncludeRamp = true, RampGradePct = 8.0, RampWidthM = 20.0, SafetyDistanceM = 18.0
+            };
+
+            var r1 = CertifiedTerrainDesigner.Design(terrain, req);
+            var r2 = CertifiedTerrainDesigner.Design(terrain, req);
+            Assert.True(r1.Ok && r1.Certified, $"RAMP status={r1.Status} kind={r1.StatusKind} tri={r1.SlopeTriangles} msg={r1.Message}");
+            Assert.True(r1.RampBuilt);
+            Assert.True(r1.SafetyLineCertified && r1.MinSafetyDistanceM >= 17.5);
+            Assert.Equal(r1.CutVolumeM3, r2.CutVolumeM3, 6);
+            Assert.Equal(r1.SlopeTriangles, r2.SlopeTriangles);
+            Assert.Equal(r1.CatchLineCount, r2.CatchLineCount);
+        }
+
+        [Fact]
+        public void DgmTileStore_ApplyCertifiedTin_UpdatesHeightsUsingQuadtree()
+        {
+            var terrain = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
+            var toe = Enumerable.Range(0, 8).Select(k => {
+                double a = 2.0 * Math.PI * k / 8.0;
+                return new System.Numerics.Vector2((float)(500.0 + 80.0 * Math.Cos(a)), (float)(500.0 + 80.0 * Math.Sin(a)));
+            }).ToList();
+            var rep = CertifiedTerrainDesigner.Design(terrain, new CertifiedSlopeRequest {
+                IsCut = true, ToePolygon = toe, FaceSlopeDeg = 40.0,
+                ToeElevationOffsetM = -30.0, BenchHeightM = 0.0, BermWidthM = 0.0, SafetyDistanceM = 0.0
+            });
+            Assert.True(rep.Ok && rep.CompositeTin != null, $"APPLY status={rep.Status} kind={rep.StatusKind} comp={rep.CompositeTin != null} msg={rep.Message}");
+
+            var tiles = terrain.ApplyCertifiedTin(rep.CompositeTin, out double removed, out double filled, rep.ShellTin, rep.IsCut);
+            Assert.NotEmpty(tiles);
+            Assert.True(removed > 50_000.0);
+            Assert.Equal(0.0, filled, 6);
+            Assert.Equal(removed, terrain.ExcavatedM3, 6);
+            Assert.True(terrain.SampleHeight(600.0, 500.0) < 80.0f);
+            Assert.Equal(80.0f, terrain.SampleHeight(625.0, 500.0), 1);
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }

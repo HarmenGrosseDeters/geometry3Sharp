@@ -330,6 +330,49 @@
                     </StackPanel>
                 </Expander>
 
+                <Expander x:Name="CertTerrainExpander" Header="Certified Terrain Design (geometry3Sharp)" IsExpanded="False">
+                    <StackPanel>
+                        <TextBlock x:Name="CertDirLabelText" Text="Operation" FontSize="10" Foreground="#94A3B8" />
+                        <ComboBox x:Name="CertDirCombo" SelectedIndex="0" Margin="0,2,0,4">
+                            <ComboBoxItem x:Name="CertDirItem0" Content="Cut pit (upward slope)" />
+                            <ComboBoxItem x:Name="CertDirItem1" Content="Fill dump (downward cone)" />
+                        </ComboBox>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock x:Name="CertSlopeDegLabelText" Text="Face slope (°)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertSlopeDegBox" Text="38" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="CertBenchHLabelText" Text="Bench height (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertBenchHBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="CertBermWLabelText" Text="Berm width (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertBermWBox" Text="35" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <CheckBox x:Name="CertRampCheck" Grid.Column="0" Content="Include R1 haul ramp" VerticalAlignment="Center" Margin="0,12,8,0" />
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock x:Name="CertRampGradeLabelText" Text="Ramp grade (%)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertRampGradeBox" Text="8" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock x:Name="CertSafetyDistLabelText" Text="Crest setback (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="CertSafetyDistBox" Text="25" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel Margin="0,2,0,4">
+                            <Button x:Name="CertDesignBtn" Content="Compute certified design" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
+                            <Button x:Name="CertApplyBtn" Content="Apply to terrain" Click="ApplyCertifiedSlope_Click" />
+                            <Button x:Name="CertClearBtn" Content="Clear overlay" Click="ClearCertifiedSlope_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="CertTerrainSummaryText" Text="Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) &amp; TerrainSafetyLines." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Expander>
+
                 <Expander x:Name="BaggerExpander" Header="Excavator Spec" IsExpanded="False">
                     <StackPanel>
                         <ComboBox x:Name="ExcavatorCombo" SelectedIndex="0" SelectionChanged="Excavator_Changed">
