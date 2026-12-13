@@ -2165,7 +2165,7 @@ namespace geometry3Sharp.Tests
         /// Soundness of the node-level pruning against an item-level oracle. Oracle: the acts the same window gets from an index
         /// of 70 identical copies of itself (every node bound is then tight for it, so the query predicates are the exact
         /// per-window ones). In a mixed random index of 90 windows the BVH must return at least those act bits for each window
-        /// (it may return more: bounds are conservative). Kills dropped tolerances, radii, mask-width and merge-of-bounds mutants.
+        /// (it may return more: bounds are conservative). Kills dropped radii (canDominateW, canCutB). It runs the same QueryBvh/ComputeLeaf code, so it cannot see a fault that all copies of a window share (infinite SigHi, R = 1e-13 guards).
         /// </summary>
         [Fact]
         public void BvhQuery_NeverDropsAnActBit_OfTheItemLevelOracle()
@@ -2236,6 +2236,27 @@ namespace geometry3Sharp.Tests
             var pts = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 });
             var near = ExactMeshGeodesicDistance.HitsForTests(pts, new double[] { 1, 1.0 - 5e-13, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out nodes);
             for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(near, i).Any(a => (a & 1) != 0), $"vertex window {i}");
+        }
+
+        /// <summary>
+        /// Random mixed windows (inner intervals, infinite SigHi, tiny radii, spread SigHi): every node, inner ones included, equals its
+        /// recomputation from the raw windows. Kills a MergeNode that takes a bound from one child only (InMinSigHi, MaxSigLo, near bands).
+        /// </summary>
+        [Fact]
+        public void BvhNodes_OfRandomMixedWindows_EqualTheirRecomputation()
+        {
+            var rnd = new Random(7);
+            double U(double a, double b) => a + (b - a) * rnd.NextDouble();
+            for (int round = 0; round < 20; ++round) {
+                var rows = BvhRows(60 + rnd.Next(80), i => {
+                    double o0 = U(0, 0.6), o1 = o0 + U(0.1, 0.4);
+                    bool inner = rnd.Next(3) > 0;
+                    double i0 = inner ? U(o0, o1 - 0.05) : 1.0, i1 = inner ? U(i0 + 0.02, o1) : 0.0;
+                    double sl = U(0.5, 3.0);
+                    return new double[] { new[] { 7, 40, 101 }[rnd.Next(3)], sl, rnd.Next(8) == 0 ? double.PositiveInfinity : sl + U(0.0, 1.0), U(-1, 1), -U(0.5, 2.0), rnd.Next(3) == 0 ? 0.0 : U(0.0, 0.3), o0, o1, i0, i1, 0 };
+                });
+                Assert.True(ExactMeshGeodesicDistance.BvhConsistentForTests(rows), $"round {round}");
+            }
         }
     }
 }

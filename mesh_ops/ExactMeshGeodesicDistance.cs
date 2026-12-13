@@ -400,7 +400,7 @@ namespace g3
                 };
             }
 
-            /// <summary> Test hook: true when every stored node equals the node recomputed from its items (leaves from the windows, inner nodes from their children). </summary>
+            /// <summary> Test hook: true when every stored node equals the node recomputed from the raw windows of its item range (inner nodes too, independent of MergeNode). </summary>
             public bool IsConsistentForTests(List<Window> windows, double scale)
             {
                 if (NodeCount == 0) return true;
@@ -1290,6 +1290,18 @@ namespace g3
             var hits = new List<long>();
             CollectHits(idx, wins, w, Box(w), segL, segR, 1e-12, hits);
             return hits.ToArray();
+        }
+
+        /// <summary> Test hook: true when the BVH built over the given window rows (as HitsForTests) has every node equal to its recomputation from the raw windows. </summary>
+        internal static bool BvhConsistentForTests(double[][] rows)
+        {
+            var wins = new List<Window>();
+            var idx = new SideIndex();
+            foreach (var r in rows) {
+                wins.Add(new Window { Origin = (int)r[0], SigLo = r[1], SigHi = r[2], Cx = r[3], Cy = r[4], R = r[5], O0 = r[6], O1 = r[7], I0 = r[8], I1 = r[9], Done = r.Length > 10 && r[10] != 0 });
+                idx.Append(wins.Count - 1, wins, 1.0, true);
+            }
+            return idx.NodeCount > 0 && idx.IsConsistentForTests(wins, 1.0);
         }
 
         internal static bool BvhRetainsInfiniteSigHiNearCandidateForTests(double scale)
