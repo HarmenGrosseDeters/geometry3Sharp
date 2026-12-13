@@ -35,7 +35,7 @@ jobs:
       - name: Fetch mesh
         run: |
           mkdir -p /tmp/cls_prof/data
-          echo '[{"id":"${{ matrix.id }}","mode":"Inward","fraction":"0.05"}]' > /tmp/cls_prof/cases.json
+          python3 benchmarks/MeshMiteredOffsetThingi/thingi_offset.py plan /tmp/cls_prof/cases.json --ids "${{ matrix.id }}" --fractions 0.05 --modes Inward
           python3 benchmarks/MeshMiteredOffsetThingi/thingi_offset.py fetch /tmp/cls_prof/data /tmp/cls_prof/cases.json
 
       - name: Build profiler
