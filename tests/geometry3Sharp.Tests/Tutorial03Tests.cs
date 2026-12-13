@@ -61,7 +61,12 @@ namespace geometry3Sharp.Tests
             };
         });
 
+        static readonly Lazy<Tutorial03RemeshingAndRepairExample.RepairEscalationComparison> RepairFixture =
+            new Lazy<Tutorial03RemeshingAndRepairExample.RepairEscalationComparison>(() =>
+                Tutorial03RemeshingAndRepairExample.CompareRepairEscalation(1.0));
+
         [Fact]
+        [Trait("Category", "Slow")] // Runs full Classic vs Safe remesh + TwoSided RemeshQualityPass + two determinism QualityPass checks (~4-6 s isolated)
         public void Tutorial03_CreasedRemeshAndQualityPass_VerifiesMetricsAndDeterminism()
         {
             var r0 = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh(1.0);
@@ -169,9 +174,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")] // Runs full RepairEscalation comparison (~3-6 s when cold/comparing two full runs)
         public void Tutorial03_RepairEscalation_IsDeterministic()
         {
-            var r0 = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation(1.0);
+            var r0 = RepairFixture.Value;
             var r1 = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation(1.0);
 
             output.WriteLine(string.Format(
@@ -198,46 +204,32 @@ namespace geometry3Sharp.Tests
             Assert.True(r0.SoupWrapSnappedHausdorffConverged);
             Assert.Equal("", r0.SoupWrapSnappedNotClean);
 
+            Assert.Equal("", Invariance.Difference(r0.CrackedRobustMesh, r1.CrackedRobustMesh));
             Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, r1.AssemblyRobustRepair));
             Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, r1.SoupRobustSolidify));
             Assert.Equal("", Invariance.Difference(r0.SoupWrapSnapped, r1.SoupWrapSnapped));
         }
 
         [Theory]
+        [Trait("Category", "Slow")] // Tests ExactResolve, Solidify, and snapped MeshAlphaWrap at 2^k scales sharing RepairFixture (~2-5 s on cold row)
         [InlineData(true)]
         [InlineData(false)]
         public void Tutorial03_RepairEscalationAndSnappedWrap_Pow2ScalesBitIdentical(bool useLargeScale)
         {
-            DMesh3 asmBase = Tutorial03RemeshingAndRepairExample.CreateBrokenAssembly(1.0);
-            DMesh3 soupBase = Tutorial03RemeshingAndRepairExample.CreateBrokenSoup(1.0);
-
-            var robustAsmBase = new MeshRobustRepair(new DMesh3(asmBase));
-            Assert.True(robustAsmBase.Apply(), robustAsmBase.ResultReason);
-
-            var robustSoupBase = new MeshRobustRepair(new DMesh3(soupBase)) { SolidifyResolution = 32 };
-            Assert.True(robustSoupBase.Apply(), robustSoupBase.ResultReason);
-
-            double diagBase = soupBase.CachedBounds.DiagonalLength;
-            var wrapBase = new MeshAlphaWrap(soupBase) {
-                Alpha = diagBase / 18.0,
-                Offset = diagBase / 180.0,
-                SnapToInput = true
-            };
-            Assert.True(wrapBase.Compute() && wrapBase.Result != null, wrapBase.Status + " " + wrapBase.Error);
-
+            var r0 = RepairFixture.Value;
             Similarity s = useLargeScale ? Similarity.Pow2Large : Similarity.Pow2Small;
 
-            var robustAsmS = new MeshRobustRepair(Invariance.Transformed(asmBase, s));
+            var robustAsmS = new MeshRobustRepair(Invariance.Transformed(r0.AssemblyInput, s));
             Assert.True(robustAsmS.Apply(), robustAsmS.ResultReason);
-            Assert.Equal(robustAsmBase.ResultPath, robustAsmS.ResultPath);
-            Assert.Equal("", Invariance.Difference(robustAsmBase.Mesh, Invariance.MappedBack(robustAsmS.Mesh, s)));
+            Assert.Equal(r0.AssemblyRobustPath, robustAsmS.ResultPath);
+            Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, Invariance.MappedBack(robustAsmS.Mesh, s)));
 
-            var robustSoupS = new MeshRobustRepair(Invariance.Transformed(soupBase, s)) { SolidifyResolution = 32 };
+            var robustSoupS = new MeshRobustRepair(Invariance.Transformed(r0.SoupInput, s)) { SolidifyResolution = 32 };
             Assert.True(robustSoupS.Apply(), robustSoupS.ResultReason);
-            Assert.Equal(robustSoupBase.ResultPath, robustSoupS.ResultPath);
-            Assert.Equal("", Invariance.Difference(robustSoupBase.Mesh, Invariance.MappedBack(robustSoupS.Mesh, s)));
+            Assert.Equal(r0.SoupSolidifyPath, robustSoupS.ResultPath);
+            Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, Invariance.MappedBack(robustSoupS.Mesh, s)));
 
-            DMesh3 soupS = Invariance.Transformed(soupBase, s);
+            DMesh3 soupS = Invariance.Transformed(r0.SoupInput, s);
             double diagS = soupS.CachedBounds.DiagonalLength;
             var wrapS = new MeshAlphaWrap(soupS) {
                 Alpha = diagS / 18.0,
@@ -245,7 +237,7 @@ namespace geometry3Sharp.Tests
                 SnapToInput = true
             };
             Assert.True(wrapS.Compute() && wrapS.Result != null, wrapS.Status + " " + wrapS.Error);
-            Assert.Equal("", Invariance.Difference(wrapBase.Result, Invariance.MappedBack(wrapS.Result, s)));
+            Assert.Equal("", Invariance.Difference(r0.SoupWrapSnapped, Invariance.MappedBack(wrapS.Result, s)));
         }
 
         [Fact]
@@ -430,9 +422,13 @@ namespace geometry3Sharp.Tests
                         continue;
                     }
                     if (string.IsNullOrEmpty(t) || t.StartsWith("#", StringComparison.Ordinal) || t == "---"
-                        || t.StartsWith(">", StringComparison.Ordinal) || t.StartsWith("- ", StringComparison.Ordinal)
                         || t.StartsWith("![", StringComparison.Ordinal)) {
                         flushPara();
+                        continue;
+                    }
+                    if (t.StartsWith(">", StringComparison.Ordinal) || t.StartsWith("- ", StringComparison.Ordinal)) {
+                        flushPara();
+                        para.Add(t);
                         continue;
                     }
                     para.Add(t);

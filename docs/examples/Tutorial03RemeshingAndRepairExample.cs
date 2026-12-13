@@ -79,6 +79,7 @@ namespace g3.Examples
 
             public int CrackedTriangles;
             public bool CrackedAutoClosed;
+            public DMesh3 CrackedRobustMesh;
             public MeshRobustRepair.ResultPaths CrackedRobustPath;
             public string CrackedRobustNotClean;
 
@@ -241,7 +242,7 @@ namespace g3.Examples
             }.Generate().MakeDMesh();
 
             // Remove both +Z top cap and +X/-X endcaps on frameA to leave a large open channel,
-            // plus an overlapping open diagonal baffle inside the intersection.
+            // plus an overlapping unwelded foil box baffle inside the intersection.
             var removeA = new List<int>();
             foreach (int tid in frameA.TriangleIndices()) {
                 Vector3d c = frameA.GetTriCentroid(tid);
@@ -511,6 +512,7 @@ namespace g3.Examples
 
                 CrackedTriangles = cracked.TriangleCount,
                 CrackedAutoClosed = crackedAuto.Mesh.IsClosed(),
+                CrackedRobustMesh = crackedRobust.Mesh,
                 CrackedRobustPath = crackedRobust.ResultPath,
                 CrackedRobustNotClean = MeshRobustRepair.NotCleanReason(crackedRobust.Mesh),
 
