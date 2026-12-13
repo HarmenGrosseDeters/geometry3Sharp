@@ -116,7 +116,7 @@
                         <TextBlock Text="Darstellung (Shader)" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
                             <ComboBoxItem Content="Geologische Schichten (Realität)" />
-                            <ComboBoxItem Content="Lagerstätte: Flöz-Tiefe &amp; Erftsprung" />
+                            <ComboBoxItem Content="Lagerstätte: Flöz-Tiefe &amp; Erftsprung (synthetisch)" />
                             <ComboBoxItem Content="Höhenlinien (20 m) + Schichten" />
                         </ComboBox>
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
@@ -257,7 +257,7 @@
                         <WrapPanel>
                             <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
                             <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
-                            <CheckBox x:Name="TransientFaultCheck" Content="Erftsprung fault barrier" IsChecked="True" />
+                            <CheckBox x:Name="TransientFaultCheck" Content="Synthetic Erftsprung fault barrier" IsChecked="True" />
                             <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
                         </WrapPanel>
                         <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />

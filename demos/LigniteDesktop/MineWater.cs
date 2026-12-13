@@ -491,6 +491,13 @@ namespace LigniteDesktop
         public int ActiveSeepageCount { get; set; }
         public bool Converged { get; set; }
         public double TetMs { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer => "NON-CERTIFIED / synthetic demo estimate only; not for geotechnical or hydrogeological design.";
         public double SolveMs { get; set; }
         public double MinDihedralDeg { get; set; } = 180.0;
         public double MaxDihedralDeg { get; set; }
@@ -506,6 +513,7 @@ namespace LigniteDesktop
         public double SpecificStoragePerM { get; set; } = 1e-4;
         public double RechargeMmPerYear { get; set; } = 180.0;
         public double EvaporationMmPerYear { get; set; } = 450.0;
+        /// <summary>Enables a synthetic Erftsprung-style low-K fault barrier in the demo hydraulic model.</summary>
         public bool UseFaultBarrier { get; set; } = true;
         public double FaultBarrierKMps { get; set; } = 1e-8;
         public bool UsePumpCurve { get; set; } = true;
@@ -536,6 +544,13 @@ namespace LigniteDesktop
         public bool Converged { get; set; }
         public double TetMs { get; set; }
         public double SolveMs { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer => "NON-CERTIFIED / synthetic demo estimate only; not for geotechnical or hydrogeological design.";
         public double MinDihedralDeg { get; set; } = 180.0;
         public double MaxDihedralDeg { get; set; }
         public SubsurfaceMesh WaterTableSurface { get; set; } = new SubsurfaceMesh();
@@ -564,8 +579,16 @@ namespace LigniteDesktop
         internal static Dictionary<int, double>[] AssembleDarcyMatrix(
             TetMesh3 mesh, IReadOnlyList<double> tetK, double specificStoragePerM, out double[] lumpedStorage)
         {
+            return AssembleDarcyMatrix(mesh, tetK, specificStoragePerM, out lumpedStorage, out _, null);
+        }
+
+        internal static Dictionary<int, double>[] AssembleDarcyMatrix(
+            TetMesh3 mesh, IReadOnlyList<double> tetK, double specificStoragePerM,
+            out double[] lumpedStorage, out int degenerateTetCount, List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             lumpedStorage = new double[n];
+            degenerateTetCount = 0;
             var rows = new Dictionary<int, double>[n];
             for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
             void Accum(int r, int c, double v)
@@ -582,8 +605,16 @@ namespace LigniteDesktop
                 double kElem = idx < tetK.Count ? tetK[idx] : 1e-4;
                 ++idx;
                 pts[0] = mesh.Vertices[tet.a]; pts[1] = mesh.Vertices[tet.b]; pts[2] = mesh.Vertices[tet.c]; pts[3] = mesh.Vertices[tet.d];
+                double maxEdge = 0.0;
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a + 1; b < 4; ++b)
+                        maxEdge = Math.Max(maxEdge, pts[a].Distance(pts[b]));
+                double edgeScale3 = maxEdge * maxEdge * maxEdge;
                 double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
-                if (vol <= 1e-12) continue;
+                if (edgeScale3 <= 0.0 || vol <= 1e-12 * edgeScale3) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 if (specificStoragePerM > 0.0) {
                     double mNode = 0.25 * specificStoragePerM * vol;
@@ -597,16 +628,21 @@ namespace LigniteDesktop
                     var (i, j, k) = opp[a];
                     Vector3d c0 = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
                     double denom = c0.Dot(pts[a] - pts[i]);
-                    if (Math.Abs(denom) <= 1e-18) { okTet = false; break; }
+                    if (Math.Abs(denom) <= 1e-12 * edgeScale3) { okTet = false; break; }
                     grad[a] = c0 / denom;
                 }
-                if (!okTet) continue;
+                if (!okTet) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 int[] nIds = { tet.a, tet.b, tet.c, tet.d };
                 for (int a = 0; a < 4; ++a)
                     for (int b = a; b < 4; ++b)
                         Accum(nIds[a], nIds[b], kElem * vol * grad[a].Dot(grad[b]));
             }
+            if (degenerateTetCount > 0)
+                diagnostics?.Add($"Skipped {degenerateTetCount} degenerate tet(s) during Darcy assembly.");
             return rows;
         }
 
@@ -677,7 +713,8 @@ namespace LigniteDesktop
 
                 if (!chol.Factorize()) {
                     diagnostics?.Add($"SparseCholesky.Factorize failed on {freeCount} free DOFs: {chol.Error}");
-                    break;
+                    converged = false;
+                    return null;
                 }
 
                 var xFree = new double[freeCount];
@@ -744,6 +781,30 @@ namespace LigniteDesktop
             out bool converged,
             List<string> diagnostics = null)
         {
+            return SolveSteadyDarcy(
+                mesh, tetK, dirichletNodes, dirichletHead, nodalSourceM3PerS,
+                seepageNodes, seepageElevZ, maxSeepageIter, seepageTolM,
+                out nodalFluxM3PerS, out activeSeepage, out iterations, out converged,
+                out _, diagnostics);
+        }
+
+        public static double[] SolveSteadyDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            IReadOnlyList<double> nodalSourceM3PerS,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[] nodalFluxM3PerS,
+            out bool[] activeSeepage,
+            out int iterations,
+            out bool converged,
+            out int degenerateTetCount,
+            List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             activeSeepage = new bool[n];
             var fixedMask = new bool[n];
@@ -760,7 +821,7 @@ namespace LigniteDesktop
             }
             if (!double.IsFinite(maxDirHead)) maxDirHead = 0.0;
 
-            var rows = AssembleDarcyMatrix(mesh, tetK, 0.0, out _);
+            var rows = AssembleDarcyMatrix(mesh, tetK, 0.0, out _, out degenerateTetCount, diagnostics);
 
             var seepZ = new double[n];
             var seepList = new List<int>();
@@ -802,10 +863,37 @@ namespace LigniteDesktop
             out bool converged,
             List<string> diagnostics = null)
         {
+            return SolveTransientDarcy(
+                mesh, tetK, specificStoragePerM, initialHeadM, dirichletNodes, dirichletHead,
+                sourceAtStepFn, seepageNodes, seepageElevZ, dtSeconds, timeSteps,
+                maxSeepageIter, seepageTolM,
+                out stepFluxM3PerS, out stepActiveSeepage, out converged, out _, diagnostics);
+        }
+
+        public static double[][] SolveTransientDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            double specificStoragePerM,
+            IReadOnlyList<double> initialHeadM,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            Func<int, double[]> sourceAtStepFn,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            double dtSeconds,
+            int timeSteps,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[][] stepFluxM3PerS,
+            out bool[][] stepActiveSeepage,
+            out bool converged,
+            out int degenerateTetCount,
+            List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             int steps = Math.Max(1, timeSteps);
             double dt = Math.Max(1.0, dtSeconds);
-            var rows = AssembleDarcyMatrix(mesh, tetK, Math.Max(1e-12, specificStoragePerM), out double[] storage);
+            var rows = AssembleDarcyMatrix(mesh, tetK, Math.Max(1e-12, specificStoragePerM), out double[] storage, out degenerateTetCount, diagnostics);
             var mOverDt = new double[n];
             for (int i = 0; i < n; ++i) mOverDt[i] = storage[i] / dt;
 
@@ -849,6 +937,10 @@ namespace LigniteDesktop
                 double[] hNext = SolveDarcyStep(n, rows, fixedMask, fixedVal, src, mOverDt, hPrev,
                     seepList, seepZ, activeSeep, maxSeepageIter, seepageTolM,
                     out double[] flux, out _, out bool stepConv, diagnostics);
+                if (hNext == null) {
+                    converged = false;
+                    return null;
+                }
                 converged &= stepConv;
                 headHistory[step] = hNext;
                 stepFluxM3PerS[step] = flux;
@@ -1062,14 +1154,27 @@ namespace LigniteDesktop
             var swSolve = Stopwatch.StartNew();
             double[] head = SolveSteadyDarcy(mesh, tetK, dirNodes, dirHeads, sources, seepNodes, seepZ,
                 opts.MaxSeepageIterations, opts.SeepageHeadTolM,
-                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, res.Diagnostics);
+                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, out int degenerateTetCount, res.Diagnostics);
             swSolve.Stop();
             res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
-            res.HeadM = head;
+            res.DegenerateTetCount = degenerateTetCount;
             res.NodalFluxM3PerS = flux;
             res.ActiveSeepage = activeSeep;
             res.SeepageIterations = iters;
             res.Converged = conv;
+            if (head == null) {
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.HeadM = null;
+                res.PitWaterLevelZ = double.NaN;
+                res.Ok = false;
+                res.Error = res.Diagnostics.Count > 0
+                    ? res.Diagnostics[res.Diagnostics.Count - 1]
+                    : "Steady Darcy Cholesky factorization failed.";
+                return res;
+            }
+            res.HeadM = head;
+            res.Ok = true;
 
             var dd = new double[nv];
             double maxDd = 0.0;
@@ -1283,10 +1388,24 @@ namespace LigniteDesktop
             double[][] headHist = SolveTransientDarcy(mesh, tetK, opts.SpecificStoragePerM, initialHead,
                 dirNodes, dirHeads, SourceAtStep, seepNodes, seepZ, dtSeconds, steps,
                 Math.Min(6, opts.MaxSeepageIterations), opts.SeepageHeadTolM,
-                out double[][] fluxHist, out bool[][] activeHist, out bool conv, res.Diagnostics);
+                out double[][] fluxHist, out bool[][] activeHist, out bool conv, out int degenerateTetCount, res.Diagnostics);
             swSolve.Stop();
             res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
+            res.DegenerateTetCount = degenerateTetCount;
             res.Converged = conv;
+            if (headHist == null) {
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.FinalHeadM = null;
+                res.FinalDrawdownM = null;
+                res.FinalPitWaterLevelZ = double.NaN;
+                res.Ok = false;
+                res.Error = res.Diagnostics.Count > 0
+                    ? res.Diagnostics[res.Diagnostics.Count - 1]
+                    : "Transient Darcy Cholesky factorization failed.";
+                return res;
+            }
+            res.Ok = true;
 
             double floorRef = double.IsFinite(minPitFloorZ) ? minPitFloorZ : farHead - 20.0;
             for (int step = 0; step < steps; ++step) {
@@ -1437,8 +1556,15 @@ namespace LigniteDesktop
     public sealed class SlopeColumnMethodResult
     {
         public double HovlandFs { get; set; }
+        /// <summary>Simplified Janbu 3D factor of safety (without the empirical correction factor f0).</summary>
         public double JanbuFs { get; set; }
         public double BishopFs { get; set; }
+        public bool BishopConverged { get; set; }
+        public bool JanbuConverged { get; set; }
+        public int BishopIterations { get; set; }
+        public int JanbuIterations { get; set; }
+        public bool FsClamped { get; set; }
+        public bool ZeroDrivingForce { get; set; }
         public double Geo3PartialFactor { get; set; }
         public double Geo3Utilization => BishopFs > 1e-6 ? Geo3PartialFactor / BishopFs : 999.0;
         public int ActiveColumns { get; set; }
@@ -1463,6 +1589,11 @@ namespace LigniteDesktop
         public double MeanPorePressureKPa { get; set; }
         public double SolveMs { get; set; }
         public bool Converged { get; set; }
+        public bool Ok { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public string Error { get; set; }
+        public bool Synthetic => true;
         public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only";
     }
 
@@ -1477,11 +1608,12 @@ namespace LigniteDesktop
         public SubsurfaceMesh SlipSurfaceMesh { get; set; } = new SubsurfaceMesh();
         public List<string> Diagnostics { get; } = new List<string>();
         public bool Certified => false;
+        public bool Synthetic => true;
         public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
     }
 
     /// <summary>
-    /// 3D slope stability (Hovland, Simplified Janbu, Simplified Bishop on 3D columns with DIN 1054 / EC7 GEO-3 utilization,
+    /// 3D slope stability (Hovland, Simplified Janbu without empirical f0 correction, Simplified Bishop on 3D columns with DIN 1054 / EC7 GEO-3 utilization,
     /// plus 3D P1 tetrahedral FEM strength reduction via g3.SparseCholesky) coupled with 3D Darcy groundwater pore pressures.
     /// NON-CERTIFIED for mining authority submission.
     /// </summary>
@@ -1493,6 +1625,39 @@ namespace LigniteDesktop
             DesignSituation.Accidental_BS_A => 1.10,
             _ => 1.25
         };
+
+        /// <summary>
+        /// Strictly parses a GEO-3 design situation token (canonical enum name or BS-P / BS-T / BS-A).
+        /// Rejects arbitrary strings containing P/T/A substrings or numeric digits.
+        /// </summary>
+        public static bool TryParseDesignSituation(string raw, out DesignSituation situation)
+        {
+            situation = DesignSituation.Transient_BS_T;
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            switch (raw.Trim().ToUpperInvariant()) {
+                case "PERMANENT_BS_P":
+                case "PERSISTENT_BS_P":
+                case "BS-P":
+                case "BS_P":
+                case "BSP":
+                    situation = DesignSituation.Permanent_BS_P;
+                    return true;
+                case "TRANSIENT_BS_T":
+                case "BS-T":
+                case "BS_T":
+                case "BST":
+                    situation = DesignSituation.Transient_BS_T;
+                    return true;
+                case "ACCIDENTAL_BS_A":
+                case "BS-A":
+                case "BS_A":
+                case "BSA":
+                    situation = DesignSituation.Accidental_BS_A;
+                    return true;
+                default:
+                    return false;
+            }
+        }
 
         public static GeotechLayerProps LayerPropsForClass(int cls) => cls switch {
             0 => new GeotechLayerProps(19.0, 12.0, 28.0, 35_000.0, 0.32),  // loess/topsoil
@@ -1513,7 +1678,7 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Evaluates Hovland 3D, Simplified Janbu 3D, and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
+        /// Evaluates Hovland 3D, Simplified Janbu 3D (without empirical f0 correction factor), and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
         /// </summary>
         public static SlopeColumnMethodResult EvaluateColumns3D(
             double x0, double y0, double x1, double y1, int nx, int ny,
@@ -1529,6 +1694,7 @@ namespace LigniteDesktop
                 SlideAzimuthRad = slideAzimuthRad
             };
             double dx = (x1 - x0) / Math.Max(1, nx), dy = (y1 - y0) / Math.Max(1, ny), dA = dx * dy;
+            double minHeight = Math.Min(0.25, 1e-3 * Math.Max(dx, dy));
             double dirX = Math.Cos(slideAzimuthRad), dirY = Math.Sin(slideAzimuthRad);
 
             var cols = new List<(double W, double uA, double uS, double dA, double dS, double c, double tanPhi, double sinA, double cosA, double tanA)>();
@@ -1541,7 +1707,7 @@ namespace LigniteDesktop
                     double x = x0 + (i + 0.5) * dx;
                     double zt = zTopFn(x, y), zb = zBaseFn(x, y);
                     double height = zt - zb;
-                    if (!(height > 0.25)) continue;
+                    if (!(height > minHeight)) continue;
 
                     double zxm = zBaseFn(x - hEps, y), zxp = zBaseFn(x + hEps, y);
                     double zym = zBaseFn(x, y - hEps), zyp = zBaseFn(x, y + hEps);
@@ -1569,48 +1735,71 @@ namespace LigniteDesktop
             if (cols.Count == 0) return res;
 
             // Hovland 3D direct force/moment sum
-            double hovNum = 0.0, hovDen = 0.0, janDen = 0.0;
+            double hovNum = 0.0, hovDen = 0.0, janDen = 0.0, totalWeight = 0.0;
             foreach (var c in cols) {
                 double nEffH = Math.Max(0.0, c.W * c.cosA - c.uS);
                 hovNum += c.c * c.dS + nEffH * c.tanPhi;
                 hovDen += c.W * c.sinA;
                 janDen += c.W * c.tanA;
+                totalWeight += c.W;
             }
-            if (hovDen <= 1e-6) {
+            double drvTol = Math.Max(1e-9, totalWeight * 1e-6);
+            if (hovDen <= drvTol) {
+                res.ZeroDrivingForce = true;
+                res.FsClamped = true;
                 res.HovlandFs = 99.0; res.BishopFs = 99.0; res.JanbuFs = 99.0;
                 return res;
             }
-            res.HovlandFs = Math.Clamp(hovNum / hovDen, 0.05, 99.0);
+            double rawHov = hovNum / hovDen;
+            if (rawHov < 0.05 || rawHov > 99.0) res.FsClamped = true;
+            res.HovlandFs = Math.Clamp(rawHov, 0.05, 99.0);
 
             // Simplified Bishop 3D fixed-point iteration
-            double fb = res.HovlandFs;
-            for (int it = 0; it < 25; ++it) {
+            const int maxIter = 25;
+            double fb = res.HovlandFs, rawB = res.HovlandFs;
+            bool bishopConv = false;
+            int bishopIter = 0;
+            for (int it = 0; it < maxIter; ++it) {
+                bishopIter = it + 1;
                 double num = 0.0;
                 foreach (var c in cols) {
                     double mAlpha = Math.Max(0.2, c.cosA + (c.sinA * c.tanPhi) / fb);
                     double effNormalNum = Math.Max(0.0, c.W - c.uA);
                     num += (c.c * c.dA + effNormalNum * c.tanPhi) / mAlpha;
                 }
-                double next = Math.Clamp(num / hovDen, 0.05, 99.0);
-                if (Math.Abs(next - fb) < 1e-5) { fb = next; break; }
+                rawB = num / hovDen;
+                double next = Math.Clamp(rawB, 0.05, 99.0);
+                if (Math.Abs(next - fb) < 1e-5) { fb = next; bishopConv = true; break; }
                 fb = next;
             }
+            if (rawB < 0.05 || rawB > 99.0) res.FsClamped = true;
             res.BishopFs = fb;
+            res.BishopConverged = bishopConv;
+            res.BishopIterations = bishopIter;
 
-            // Simplified Janbu 3D fixed-point iteration
-            double fj = res.HovlandFs;
-            for (int it = 0; it < 25; ++it) {
+            // Simplified Janbu 3D fixed-point iteration (without empirical f0 correction factor)
+            double fj = res.HovlandFs, rawJ = res.HovlandFs;
+            bool janbuConv = false;
+            int janbuIter = 0;
+            if (janDen <= drvTol) res.ZeroDrivingForce = true;
+            double janDenSafe = Math.Max(drvTol, janDen);
+            for (int it = 0; it < maxIter; ++it) {
+                janbuIter = it + 1;
                 double num = 0.0;
                 foreach (var c in cols) {
                     double mAlpha = Math.Max(0.2, c.cosA * (c.cosA + (c.sinA * c.tanPhi) / fj));
                     double effNormalNum = Math.Max(0.0, c.W - c.uA);
                     num += (c.c * c.dA + effNormalNum * c.tanPhi) / mAlpha;
                 }
-                double next = Math.Clamp(num / Math.Max(1e-6, janDen), 0.05, 99.0);
-                if (Math.Abs(next - fj) < 1e-5) { fj = next; break; }
+                rawJ = num / janDenSafe;
+                double next = Math.Clamp(rawJ, 0.05, 99.0);
+                if (Math.Abs(next - fj) < 1e-5) { fj = next; janbuConv = true; break; }
                 fj = next;
             }
+            if (rawJ < 0.05 || rawJ > 99.0) res.FsClamped = true;
             res.JanbuFs = fj;
+            res.JanbuConverged = janbuConv;
+            res.JanbuIterations = janbuIter;
             return res;
         }
 
@@ -1647,7 +1836,10 @@ namespace LigniteDesktop
             IReadOnlyList<double> nodalPorePressureKPa)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0 };
-            if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) return res;
+            if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) {
+                res.Error = "Empty tet mesh.";
+                return res;
+            }
 
             var sw = Stopwatch.StartNew();
             int nv = mesh.Vertices.Count, ndof = nv * 3;
@@ -1657,9 +1849,10 @@ namespace LigniteDesktop
                 if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
                 if (v.z < z0) z0 = v.z;
             }
-            double tolX = Math.Max(1.0, (x1 - x0) * 0.02), tolY = Math.Max(1.0, (y1 - y0) * 0.02);
+            double tolX = Math.Max(1e-9, (x1 - x0) * 0.02), tolY = Math.Max(1e-9, (y1 - y0) * 0.02);
             double maxZ = mesh.Vertices.Max(v => v.z);
-            double tolZ = Math.Max(1.0, (maxZ - z0) * 0.04);
+            double spanZ = Math.Max(1e-9, maxZ - z0);
+            double tolZ = Math.Max(1e-9, spanZ * 0.04);
 
             var fixedDof = new bool[ndof];
             for (int i = 0; i < nv; ++i) {
@@ -1671,7 +1864,10 @@ namespace LigniteDesktop
             int freeCount = 0;
             var freeMap = new int[ndof];
             for (int d = 0; d < ndof; ++d) freeMap[d] = fixedDof[d] ? -1 : freeCount++;
-            if (freeCount == 0) return res;
+            if (freeCount == 0) {
+                res.Error = "No free DOFs after boundary constraints.";
+                return res;
+            }
 
             double uMean = 0.0;
             if (nodalPorePressureKPa != null && nodalPorePressureKPa.Count > 0)
@@ -1691,17 +1887,28 @@ namespace LigniteDesktop
             for (int c = 0; c < nt; ++c) {
                 Index4i t = mesh.Tets[c];
                 pts[0] = mesh.Vertices[t.a]; pts[1] = mesh.Vertices[t.b]; pts[2] = mesh.Vertices[t.c]; pts[3] = mesh.Vertices[t.d];
+                double maxEdge = 0.0;
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a + 1; b < 4; ++b)
+                        maxEdge = Math.Max(maxEdge, pts[a].Distance(pts[b]));
+                double edgeScale3 = maxEdge * maxEdge * maxEdge;
                 double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
-                if (vol <= 1e-12) continue;
+                if (edgeScale3 <= 0.0 || vol <= 1e-12 * edgeScale3) {
+                    res.DegenerateTetCount++;
+                    continue;
+                }
                 bool ok = true;
                 for (int a = 0; a < 4; ++a) {
                     var (i, j, k) = opp[a];
                     Vector3d cp = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
                     double den = cp.Dot(pts[a] - pts[i]);
-                    if (Math.Abs(den) <= 1e-18) { ok = false; break; }
+                    if (Math.Abs(den) <= 1e-12 * edgeScale3) { ok = false; break; }
                     gradBuf[a] = cp / den;
                 }
-                if (!ok) continue;
+                if (!ok) {
+                    res.DegenerateTetCount++;
+                    continue;
+                }
 
                 tetVol[c] = vol;
                 for (int a = 0; a < 4; ++a) tetGrad[c, a] = gradBuf[a];
@@ -1725,6 +1932,7 @@ namespace LigniteDesktop
             var rhsFree = new double[freeCount];
             for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsFree[freeMap[d]] = rhsFull[d];
 
+            bool choleskyFailed = false;
             double[] SolveElasticDisplacements(double[] scaleE)
             {
                 var chol = new SparseCholesky(freeCount);
@@ -1760,7 +1968,10 @@ namespace LigniteDesktop
                         }
                     }
                 }
-                if (!chol.Factorize()) return null;
+                if (!chol.Factorize()) {
+                    choleskyFailed = true;
+                    return null;
+                }
                 var xFree = new double[freeCount];
                 chol.Solve(rhsFree, xFree);
                 var disp = new double[ndof];
@@ -1772,7 +1983,7 @@ namespace LigniteDesktop
             {
                 nextScale = Enumerable.Repeat(1.0, nt).ToArray();
                 double[] disp = SolveElasticDisplacements(nextScale);
-                if (disp == null) return (nt, 1e6);
+                if (disp == null) return (nt, double.NaN);
 
                 for (int sec = 0; sec < 2; ++sec) {
                     int yCount = 0;
@@ -1797,8 +2008,7 @@ namespace LigniteDesktop
                             ? 0.25 * (nodalPorePressureKPa[t.a] + nodalPorePressureKPa[t.b] + nodalPorePressureKPa[t.c] + nodalPorePressureKPa[t.d])
                             : 0.0;
 
-                        // Effective compression-positive stresses S = -sigma - u*I? Wait: effective normal stress from B^T sigma' already includes pore gradient;
-                        // subtract scalar uElem from total mean compressive stress estimate for direct overburden reduction
+                        // Effective compression-positive stresses
                         double sxx = -(lam * tr + 2.0 * mu * exx);
                         double syy = -(lam * tr + 2.0 * mu * eyy);
                         double szz = -(lam * tr + 2.0 * mu * ezz);
@@ -1815,7 +2025,8 @@ namespace LigniteDesktop
                         double fYield = 0.5 * (s1 - s3) - 0.5 * (s1 + s3) * sinPhiF - cF * cosPhiF;
                         if (fYield > 0.0) {
                             ++yCount;
-                            double overload = Math.Min(8.0, fYield / Math.Max(10.0, 0.25 * (Math.Abs(s1) + Math.Abs(s3)) + cF));
+                            double stressScale = Math.Max(1e-6, 1e-4 * props.YoungsKPa);
+                            double overload = Math.Min(8.0, fYield / Math.Max(stressScale, 0.25 * (Math.Abs(s1) + Math.Abs(s3)) + cF));
                             nextScale[c] = Math.Max(0.05, 1.0 / (1.0 + 3.0 * overload));
                         }
                     }
@@ -1840,14 +2051,37 @@ namespace LigniteDesktop
             }
 
             var (_, refMaxD) = EvaluateTrial(0.1, out _);
+            if (choleskyFailed || !double.IsFinite(refMaxD)) {
+                sw.Stop();
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.Ok = false;
+                res.StrengthReductionFactor = double.NaN;
+                res.MaxDisplacementM = double.NaN;
+                res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                res.Error = "FEM SSR Cholesky factorization failed (singular stiffness or degenerate elements).";
+                return res;
+            }
             double lo = 0.4, hi = 4.0;
             int failYieldThresh = Math.Max(2, (int)Math.Ceiling(nt * 0.22));
             int lastY = 0;
             double lastD = refMaxD;
+            double dispLimit = Math.Max(0.0125 * spanZ, 2.5 * refMaxD);
             for (int iter = 0; iter < 10; ++iter) {
                 double mid = 0.5 * (lo + hi);
                 var (yCnt, md) = EvaluateTrial(mid, out _);
-                bool unstable = yCnt >= failYieldThresh || md > Math.Max(0.5, 2.5 * refMaxD);
+                if (choleskyFailed || !double.IsFinite(md)) {
+                    sw.Stop();
+                    res.FactorizationFailed = true;
+                    res.Converged = false;
+                    res.Ok = false;
+                    res.StrengthReductionFactor = double.NaN;
+                    res.MaxDisplacementM = double.NaN;
+                    res.SolveMs = sw.Elapsed.TotalMilliseconds;
+                    res.Error = $"FEM SSR Cholesky factorization failed at SSR trial {mid:F3}.";
+                    return res;
+                }
+                bool unstable = yCnt >= failYieldThresh || md > dispLimit;
                 if (unstable) hi = mid;
                 else { lo = mid; lastY = yCnt; lastD = md; }
             }
@@ -1857,6 +2091,7 @@ namespace LigniteDesktop
             res.MaxDisplacementM = lastD;
             res.SolveMs = sw.Elapsed.TotalMilliseconds;
             res.Converged = true;
+            res.Ok = true;
             return res;
         }
 
@@ -2001,6 +2236,16 @@ namespace LigniteDesktop
             }
             report.PumpedFemSsr = EvaluateFemSsr(femMesh, femProps, uPumpedNodes);
             report.UnpumpedFemSsr = EvaluateFemSsr(femMesh, femProps, uUnpumpedNodes);
+            if (!report.PumpedLem.BishopConverged || !report.PumpedLem.JanbuConverged)
+                report.Diagnostics.Add("LEM fixed-point iteration did not fully converge within 25 steps.");
+            if (report.PumpedLem.FsClamped)
+                report.Diagnostics.Add("LEM safety factor hit clamp bounds [0.05, 99].");
+            if (report.PumpedLem.ZeroDrivingForce)
+                report.Diagnostics.Add("LEM zero/negligible driving force detected.");
+            if (!report.PumpedFemSsr.Ok || !report.UnpumpedFemSsr.Ok)
+                report.Diagnostics.Add(report.PumpedFemSsr.Error ?? report.UnpumpedFemSsr.Error ?? "FEM SSR failed.");
+            if (report.PumpedFemSsr.DegenerateTetCount > 0)
+                report.Diagnostics.Add($"FEM SSR skipped {report.PumpedFemSsr.DegenerateTetCount} degenerate tet(s).");
 
             // Build 3D slip-surface overlay mesh where SlipZ cuts below terrain
             const int sn = 20;
