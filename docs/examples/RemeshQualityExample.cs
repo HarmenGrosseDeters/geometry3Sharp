@@ -15,11 +15,10 @@ namespace g3.Examples
         public static RemeshQualityResult Run(DMesh3 mesh, double targetEdgeLength, double band = 0.005)
         {
             DMesh3 input = new DMesh3(mesh);
-            var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
+            var remesher = new Remesher(mesh);
             remesher.SetTargetEdgeLength(targetEdgeLength);
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, 30);
-            remesher.MinTriangleQuality = 0.2;
             for (int pass = 0; pass < 20; ++pass)
                 remesher.BasicRemeshPass();
 

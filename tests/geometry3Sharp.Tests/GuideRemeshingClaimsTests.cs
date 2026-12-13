@@ -41,8 +41,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // Guide claim: remeshing-and-deformation#remesher (upstream defaults do not guard against flipped normals, slivers or
-        // self-intersections; the safeguards are opt-in; RejectInvertingPasses is on by default; MaxDeviation default 0 = off)
+        // Guide claim: remeshing-and-deformation#remesher (the defaults guard against slivers with MinTriangleQuality 0.2 since #2664, but not against flipped normals or
+        // self-intersections; those safeguards are opt-in; RejectInvertingPasses is on by default; MaxDeviation default 0 = off)
         [Fact]
         public void Guide_Remesher_Defaults_OnlyTheInversionGuardIsOn()
         {

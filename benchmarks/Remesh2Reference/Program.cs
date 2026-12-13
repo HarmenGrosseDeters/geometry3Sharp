@@ -154,7 +154,7 @@ static class Program
     {
         public List<int> AfterOps = new List<int>(), AfterSmooth = new List<int>(), AfterProject = new List<int>(), Splits = new List<int>(), Collapses = new List<int>(), Flips = new List<int>();
         int splits, collapses, flips;
-        public CountingRemesher(DMesh3 m) : base(m) { }
+        public CountingRemesher(DMesh3 m) : base(m) { MinTriangleQuality = 0; }
         int passNo = -1;
         protected override void begin_pass() { base.begin_pass(); splits = collapses = flips = 0; ++passNo; }
 

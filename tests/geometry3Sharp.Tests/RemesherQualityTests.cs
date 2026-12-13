@@ -73,6 +73,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.2, new Remesher(new DMesh3()).MinTriangleQuality);
             Assert.Equal(0.2, Remesher.DefaultMinTriangleQuality);
             Assert.Equal(0.2, new RemesherPro(new DMesh3()).MinTriangleQuality);
+            // the subclasses inherit it (EdgeLoopRemesher, RegionRemesher)
+            var rect = new GriddedRectGenerator { EdgeVertices = 4 }; rect.Generate();
+            DMesh3 patch = rect.MakeDMesh();
+            var loops = new MeshBoundaryLoops(patch);
+            Assert.Equal(0.2, new EdgeLoopRemesher(patch, loops[0]).MinTriangleQuality);
+            Assert.Equal(0.2, new RegionRemesher(patch, new[] { 0, 1 }).MinTriangleQuality);
         }
 
         // #2664: on real meshes the unguarded collapses next to crease vertices left degenerate triangles in 75 % of the results. The procedural
@@ -99,6 +105,33 @@ namespace geometry3Sharp.Tests
             };
             Assert.Equal("", MeshRobustRepair.NotCleanReason(run(null), true));              // the default
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(run(0), true));  // the old default
+        }
+
+        /// <summary> the plain default recipe (no option set: MinTriangleQuality 0.2) over Similarity.All(): the 2^k scales give the same bits, every frame a clean mesh </summary>
+        [Fact]
+        public void DefaultRecipe_Invariance_OverSimilarities()
+        {
+            var gen = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)), EdgeVertices = 12 };
+            gen.Generate();
+            DMesh3 input = gen.MakeDMesh();
+            double target = 0.16;
+            Func<DMesh3, double, DMesh3> run = (inp, t) => {
+                DMesh3 m = new DMesh3(inp);
+                var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = false, EnableParallelProjection = false };
+                r.SetProjectionTarget(MeshProjectionTarget.Auto(inp));
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                r.SetTargetEdgeLength(t);
+                for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
+                return m;
+            };
+            DMesh3 m0 = run(input, target);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m0, true));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 inS = Invariance.Transformed(input, s);
+                DMesh3 m = run(inS, s.ApplyLength(target));
+                if (s.IsExact) Assert.Equal("", Invariance.Difference(m0, Invariance.MappedBack(m, s)));
+                Assert.True(m.IsClosed() && Invariance.AllFinite(m), s.Name);
+            }
         }
 
         [Trait("Category", "Slow")]

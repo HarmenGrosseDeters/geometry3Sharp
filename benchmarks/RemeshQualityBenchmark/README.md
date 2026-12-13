@@ -1,6 +1,6 @@
 # RemeshQualityBenchmark
 
-`Remesher.MinTriangleQuality` (opt-in, default 0 = off) on and off, with the settings of `g3cli remesh` (20 passes,
+`Remesher.MinTriangleQuality` (default 0.2 since #2664; the "off" runs here set 0 explicitly) on and off, with the settings of `g3cli remesh` (20 passes,
 smoothing 0.5, projection onto the input, boundary and 30 degree creases kept by `PreserveBoundaryAndFeatures`,
 target = a multiple of the input's mean edge length; on = 0.2). Per case: poor (q < 0.1) and flat (q < 1e-3)
 triangles, self-intersecting triangle pairs (`MeshRepairMetrics.SelfIntersections`), inside-out components
