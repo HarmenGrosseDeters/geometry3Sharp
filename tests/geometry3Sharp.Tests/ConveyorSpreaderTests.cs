@@ -1095,5 +1095,69 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.StationIndex >= 2, $"Expected progress past Station 1, got StationIndex={unit.StationIndex}.");
             Assert.True(unit.ExcavatedBankM3 > excAtStation1Start + 500.0, "Expected continued excavation at Station 1.");
         }
+
+        [Fact]
+        public void BuildLevelDumpBenchLine_StaysLevelAndNeverCrossesSteepBenchSlope()
+        {
+            // Flat bench at z=50 m bounded by a +30 m steep wall (x >= 560) and a -30 m pit drop (x <= 420)
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            store.DumpTerrace(625.0, 420.0, 80.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(625.0, 580.0, 80.0, 900_000.0, 1.5, out _);
+            store.CarveSector(310.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 100.0, 20.0, 40.0, 1.5, out _);
+
+            var seed = new Vector2(490f, 500f);
+            float seedZ = store.SampleHeight(seed.X, seed.Y);
+            Assert.InRange(seedZ, 49.0f, 51.0f);
+
+            var line = AutoMineCoordinator.BuildLevelDumpBenchLine(store, seed, desiredLenM: 440f);
+            Assert.Equal(2, line.Count);
+            float len = Vector2.Distance(line[0], line[1]);
+            Assert.True(len >= 200f, $"Expected a long north-south level bench along the corridor, got length {len:F1} m.");
+
+            // Every point along the Kippstrossenband must stay strictly level (within +/- 4 m and <= 7.5 deg slope)
+            double maxTan = Math.Tan(7.5 * Math.PI / 180.0);
+            for (int i = 0; i <= 16; ++i) {
+                Vector2 p = Vector2.Lerp(line[0], line[1], i / 16f);
+                float z = store.SampleHeight(p.X, p.Y);
+                Assert.True(MathF.Abs(z - seedZ) <= 4.0f, $"Dump bench climbed/descended at ({p.X:F0},{p.Y:F0}): z={z:F1} vs seed={seedZ:F1}");
+                Assert.True(store.Gradient(p.X, p.Y, 10.0) <= maxTan, $"Dump bench crossed steep slope at ({p.X:F0},{p.Y:F0})");
+            }
+        }
+
+        [Fact]
+        public void Spreader_RefusesToClimbSteepSlope_DuringShiftAndTravel_AndPitchesBoomCorrectly()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            // Steep +28 m wall immediately east of x = 515 (and across the north end of a north-south belt at y >= 570)
+            store.DumpTerrace(580.0, 460.0, 78.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(490.0, 650.0, 78.0, 900_000.0, 1.5, out _);
+
+            var net = new ConveyorNetwork();
+            // Place a dump belt running south->north from flat bench (490, 350) straight into the +28 m wall at (490, 640)
+            var dumpLine = new List<Vector2> { new Vector2(490f, 350f), new Vector2(490f, 640f) };
+            net.BuildTopology(store, new Vector2(200f, 500f), dumpLine);
+
+            var spreader = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, DumpToRight = false };
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            Assert.True(spreader.BoomPitch < 0f, $"Hochschuettung must lift boom UP (negative Y-rot), got {spreader.BoomPitch:F3}");
+
+            // Shifting +24 m east (toward +X, right of south->north belt = negative left-normal) into the +28 m wall MUST be refused
+            Assert.False(spreader.IsShiftTrackLevel(store, net.DumpBenchSegment, -40f),
+                "Shift onto +28 m wall must be rejected by IsShiftTrackLevel.");
+
+            // Drive spreader north along the belt: it must stop & reverse before climbing the +28 m wall at y ~ 570
+            spreader.ReceiveOverburden(1, 500_000.0);
+            double maxVisitedZ = spreader.BswZ;
+            for (int i = 0; i < 600; ++i) {
+                spreader.Step(5.0, store, net.DumpBenchSegment, out _);
+                if (spreader.BswZ > maxVisitedZ) maxVisitedZ = spreader.BswZ;
+            }
+            Assert.True(maxVisitedZ <= 56.5, $"Spreader climbed steep wall! Max BSW Z={maxVisitedZ:F1} m (bench=50 m).");
+
+            // Tiefschuettung boom pitch check
+            spreader.Mode = DumpMode.Tiefschuettung;
+            spreader.SyncPoseFromBsw(store, net.DumpBenchSegment);
+            Assert.True(spreader.BoomPitch > 0f, $"Tiefschuettung should dip boom gently down (positive Y-rot), got {spreader.BoomPitch:F3}");
+        }
     }
 }

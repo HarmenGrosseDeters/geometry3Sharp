@@ -709,7 +709,7 @@ namespace LigniteDesktop
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
-                    if (slopeDeg <= 14f && z < store.ZRef - 30f && z > pitMask.MinZ + 10f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
+                    if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > pitMask.MinZ + 10f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
             Vector2 optBenchCenter = new Vector2(
@@ -753,13 +753,11 @@ namespace LigniteDesktop
                         float score = oppBonus + (recult ? -d.slopeDeg * 4f - MathF.Abs(drop) * 1.5f : MathF.Min(drop, 40f) * 2.5f - d.slopeDeg * 3.5f);
                         if (score > bestScore) { bestScore = score; seed = d.pos; }
                     }
-                    var contour = TraceContourLine(store, seed, 440f, 110f);
-                    var line = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    var line = BuildLevelDumpBenchLine(store, seed, 440f);
                     Vector2 segDir = line[1] - line[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 mid = 0.5f * (line[0] + line[1]);
-                    bool dumpRight = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f)
-                                  <= store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
+                    bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
                     chosenDumps.Add((line, recult, dumpRight));
                 }
             }
@@ -842,7 +840,7 @@ namespace LigniteDesktop
                     float slopeDeg = MathF.Atan(grad.Length()) * 180f / MathF.PI;
                     if (slopeDeg >= 20f && slopeDeg <= 68f && z < store.ZRef - 8f)
                         benchCandidates.Add((new Vector2(x, y), z, slopeDeg, grad));
-                    else if (slopeDeg <= 14f && z < store.ZRef - 30f && z > minZ + 10f)
+                    else if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > minZ + 10f)
                         dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
@@ -979,16 +977,11 @@ namespace LigniteDesktop
                         if (score > bestScore) { bestScore = score; seed = d.pos; }
                     }
 
-                    var contour = TraceContourLine(store, seed, 440f, 110f);
-                    var straightLine = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+                    var straightLine = BuildLevelDumpBenchLine(store, seed, 440f);
                     Vector2 segDir = straightLine[1] - straightLine[0];
                     Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
                     Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
-                    float zR = store.SampleHeight(midDump.X + rightSide.X * 110f, midDump.Y + rightSide.Y * 110f);
-                    float zL = store.SampleHeight(midDump.X - rightSide.X * 110f, midDump.Y - rightSide.Y * 110f);
-                    bool dumpRight = recult
-                        ? MathF.Abs(zR - store.SampleHeight(midDump.X, midDump.Y)) <= MathF.Abs(zL - store.SampleHeight(midDump.X, midDump.Y))
-                        : zR <= zL;
+                    bool dumpRight = ChooseLevelDumpSide(store, midDump, rightSide, recult);
                     chosenDumps.Add((straightLine, recult, dumpRight));
                 }
             }
@@ -1143,16 +1136,19 @@ namespace LigniteDesktop
                 foreach (int t in dt) touched.Add(t);
                 if (agent.ConsumePassWrapped()) {
                     if (agent.Mode == DumpMode.Hochschuettung) {
-                        // Hochschuettung: retreat away from the newly built upper lift
+                        // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
                         float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        net.ShiftDumpConveyor(store, sid, retreatShift);
-                        agent.RefreshBenchPlanum(store, bench);
-                        agent.SyncPoseFromBsw(store, bench);
-                        _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                            net.ShiftDumpConveyor(store, sid, retreatShift);
+                            agent.RefreshBenchPlanum(store, bench);
+                            agent.SyncPoseFromBsw(store, bench);
+                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                        }
                     } else {
-                        // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready
+                        // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
                         float forwardShift = agent.DumpToRight ? -24f : 24f;
-                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)) {
+                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
+                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
                             net.ShiftDumpConveyor(store, sid, forwardShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
@@ -1233,14 +1229,11 @@ namespace LigniteDesktop
         public (List<Vector2> dumpLine, bool dumpRight) RelocateSpreader(
             DgmTileStore store, ConveyorNetwork net, Vector2 point, DumpMode? mode = null)
         {
-            var contour = TraceContourLine(store, point, 440f, 110f);
-            var straightLine = new List<Vector2> { contour[0], contour[contour.Count - 1] };
+            var straightLine = BuildLevelDumpBenchLine(store, point, 440f);
             Vector2 segDir = straightLine[1] - straightLine[0];
             Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
             Vector2 mid = 0.5f * (straightLine[0] + straightLine[1]);
-            float zR = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f);
-            float zL = store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
-            bool dumpRight = zR <= zL;
+            bool dumpRight = ChooseLevelDumpSide(store, mid, rightSide, mode == DumpMode.Hochschuettung);
 
             if (HasMachines && Spreaders.Count > 0 && net != null) {
                 var (sid, label, agent, _) = Spreaders[0];
@@ -1286,6 +1279,89 @@ namespace LigniteDesktop
                 ex.SyncGround(store);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
+        }
+
+        /// <summary>
+        /// Builds a straight, strictly level Kippstrossenband (dump bench conveyor) through <paramref name="seed"/>
+        /// by sweeping 18 straight orientations and marching outward only while elevation stays within
+        /// +/- <paramref name="maxHeightDevM"/> and terrain slope stays &lt;= <paramref name="maxSlopeDeg"/>,
+        /// so a crawler-mounted spreader never climbs or descends a bench slope.
+        /// </summary>
+        public static List<Vector2> BuildLevelDumpBenchLine(
+            DgmTileStore store,
+            Vector2 seed,
+            float desiredLenM = 440f,
+            float maxHeightDevM = 3.5f,
+            float maxSlopeDeg = 7.0f)
+        {
+            float w = (float)(store?.WidthMetres ?? 10000);
+            float h = (float)(store?.HeightMetres ?? 10000);
+            Vector2 s = new Vector2(Math.Clamp(seed.X, 80f, w - 80f), Math.Clamp(seed.Y, 80f, h - 80f));
+            if (store == null) return new List<Vector2> { s - new Vector2(desiredLenM * 0.5f, 0f), s + new Vector2(desiredLenM * 0.5f, 0f) };
+
+            float seedZ = store.SampleHeight(s.X, s.Y);
+            float halfMax = MathF.Max(60f, desiredLenM * 0.5f);
+            const float stepM = 15f;
+
+            (Vector2 a, Vector2 b, float len) Search(float hTol, float sDeg)
+            {
+                double maxTan = Math.Tan(sDeg * Math.PI / 180.0);
+                Vector2 bestA = s, bestB = s;
+                float bestLen = -1f;
+                for (int k = 0; k < 18; ++k) {
+                    float ang = k * (MathF.PI / 18f);
+                    var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                    float Walk(float sign)
+                    {
+                        float dist = 0f;
+                        for (float d = stepM; d <= halfMax; d += stepM) {
+                            Vector2 p = s + dir * (sign * d);
+                            if (p.X < 70f || p.Y < 70f || p.X > w - 70f || p.Y > h - 70f) break;
+                            float z = store.SampleHeight(p.X, p.Y);
+                            if (MathF.Abs(z - seedZ) > hTol) break;
+                            if (store.Gradient(p.X, p.Y, 10.0) > maxTan) break;
+                            dist = d;
+                        }
+                        return dist;
+                    }
+                    float dPos = Walk(1f), dNeg = Walk(-1f);
+                    float len = dPos + dNeg;
+                    if (len > bestLen) {
+                        bestLen = len;
+                        bestA = s - dir * dNeg;
+                        bestB = s + dir * dPos;
+                    }
+                }
+                return (bestA, bestB, bestLen);
+            }
+
+            var res = Search(maxHeightDevM, maxSlopeDeg);
+            if (res.len < 90f) {
+                var relaxed = Search(maxHeightDevM + 2.0f, maxSlopeDeg + 2.5f);
+                if (relaxed.len > res.len) res = relaxed;
+            }
+            if (res.len < 40f) {
+                // Tight local shelf: follow exact local contour tangent for a compact 80 m bench
+                float zx1 = store.SampleHeight(s.X + 15f, s.Y), zx0 = store.SampleHeight(s.X - 15f, s.Y);
+                float zy1 = store.SampleHeight(s.X, s.Y + 15f), zy0 = store.SampleHeight(s.X, s.Y - 15f);
+                var g = new Vector2((zx1 - zx0) / 30f, (zy1 - zy0) / 30f);
+                var dir = g.LengthSquared() > 1e-6f ? Vector2.Normalize(new Vector2(-g.Y, g.X)) : Vector2.UnitX;
+                return new List<Vector2> { s - dir * 40f, s + dir * 40f };
+            }
+            return new List<Vector2> { res.a, res.b };
+        }
+
+        static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
+        {
+            float zMid = store.SampleHeight(mid.X, mid.Y);
+            float zCrawlR = store.SampleHeight(mid.X + rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y + rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
+            float zCrawlL = store.SampleHeight(mid.X - rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y - rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
+            bool crawlROk = MathF.Abs(zCrawlR - zMid) <= 6.0f;
+            bool crawlLOk = MathF.Abs(zCrawlL - zMid) <= 6.0f;
+            if (crawlROk != crawlLOk) return crawlROk;
+            float zR = store.SampleHeight(mid.X + rightSide.X * 110f, mid.Y + rightSide.Y * 110f);
+            float zL = store.SampleHeight(mid.X - rightSide.X * 110f, mid.Y - rightSide.Y * 110f);
+            return recult ? MathF.Abs(zR - zMid) <= MathF.Abs(zL - zMid) : zR <= zL;
         }
 
         public static List<Vector2> TraceContourLine(DgmTileStore store, Vector2 start, float totalLength, float stepLen)

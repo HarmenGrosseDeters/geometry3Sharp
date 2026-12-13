@@ -31,6 +31,8 @@ namespace LigniteDesktop
         public const double BoomLengthM = 100.0;
         public const double BridgeLengthM = 45.0;
         public const double CrestSetbackM = 28.0;
+        /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
+        public const double MaxCrawlerSlopeDeg = 7.0;
         /// <summary> Dump capacity in bank m3 per hour: assumed equal to the 10,000 loose m3/h of the excavator class it is paired with (240,000 m3/day, en.wikipedia.org/wiki/Bagger_288); no published spreader figure was found </summary>
         public double CapacityBankM3PerHour { get; set; } = 10000.0 / SwellFactor;
         double _dumpBudgetM3;
@@ -163,6 +165,71 @@ namespace LigniteDesktop
             return ready >= 5;
         }
 
+        /// <summary>
+        /// Checks whether shifting <paramref name="dumpBench"/> laterally by <paramref name="lateralShiftM"/> keeps both
+        /// the Kippstrossenband and the spreader crawler track on level traversable ground (no climbing/descending bench slopes).
+        /// </summary>
+        public bool IsShiftTrackLevel(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 shift = leftNormal * lateralShiftM;
+            float sideSign = DumpToRight ? -1f : 1f;
+            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
+            double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
+            const int probes = 9;
+            for (int i = 0; i < probes; ++i) {
+                Vector2 pBelt = dumpBench.SamplePointAt(dumpBench.LengthM * i / (probes - 1)) + shift;
+                if (pBelt.X < 60f || pBelt.Y < 60f || pBelt.X > store.WidthMetres - 60.0 || pBelt.Y > store.HeightMetres - 60.0)
+                    return false;
+                double zBelt = store.SampleHeight(pBelt.X, pBelt.Y);
+                if (Math.Abs(zBelt - BenchPlanumZ) > 4.5) return false;
+                if (store.Gradient(pBelt.X, pBelt.Y, 10.0) > maxTan) return false;
+
+                Vector2 pSp = pBelt + crawlerOffset;
+                if (pSp.X >= 30f && pSp.Y >= 30f && pSp.X <= store.WidthMetres - 30.0 && pSp.Y <= store.HeightMetres - 30.0) {
+                    double zSp = store.SampleHeight(pSp.X, pSp.Y);
+                    if (Math.Abs(zSp - BenchPlanumZ) > 6.0) return false;
+                    if (store.Gradient(pSp.X, pSp.Y, 10.0) > maxTan * 1.25) return false;
+                }
+            }
+            return true;
+        }
+
+        bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
+            double d = Math.Clamp(candidateDistM, 0.0, dumpBench.LengthM);
+            Vector2 candBsw = dumpBench.SamplePointAt(d);
+            double candBswZ = store.SampleHeight(
+                Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0),
+                Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0));
+            double stepDist = Math.Max(1.0, Math.Abs(d - BswDistanceM));
+            double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 1.0) * Math.PI / 180.0);
+            // Block climbing or descending a steep bench slope along the belt
+            if (Math.Abs(candBswZ - BswZ) / stepDist > maxTan && Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) - 0.1)
+                return false;
+            if (Math.Abs(candBswZ - BenchPlanumZ) > 5.5 && Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ))
+                return false;
+            if (store.Gradient(Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0), Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0), 10.0) > maxTan * 1.35
+                && Math.Abs(candBswZ - BenchPlanumZ) > 2.5)
+                return false;
+
+            float sideSign = DumpToRight ? -1f : 1f;
+            float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
+            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            double candSpZ = store.SampleHeight(
+                Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0),
+                Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0));
+            if (Math.Abs(candSpZ - BenchPlanumZ) > 6.5 && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ))
+                return false;
+            return true;
+        }
+
         public void SyncPoseFromBsw(DgmTileStore store, ConveyorSegment dumpBench)
         {
             if (dumpBench == null || dumpBench.Points.Count < 2) return;
@@ -191,7 +258,8 @@ namespace LigniteDesktop
                 if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
             }
 
-            BoomPitch = Mode == DumpMode.Hochschuettung ? 0.22f : -0.10f;
+            // Negative Y-rotation lifts the boom UP (Hochschuettung); gentle positive dip lowers it for Tiefschuettung
+            BoomPitch = Mode == DumpMode.Hochschuettung ? -0.22f : 0.08f;
         }
 
         public void ReceiveOverburden(int materialClass, double bankVolumeM3)
@@ -216,14 +284,20 @@ namespace LigniteDesktop
                 if (State == SpreaderState.Idle) State = SpreaderState.DumpingSlew;
 
                 if (State == SpreaderState.AdvancingAlongBelt) {
-                    // Smooth crawler travel along the Kippstrossenband (zero teleporting)
+                    // Smooth crawler travel along the Kippstrossenband (zero teleporting, never climbs/descends steep slopes)
                     double rem = _targetBswDistM - BswDistanceM;
                     double maxStep = Math.Max(0.01, CrawlerSpeedMs) * simDt;
-                    if (Math.Abs(rem) <= maxStep) {
+                    double candDist = Math.Abs(rem) <= maxStep ? _targetBswDistM : BswDistanceM + Math.Sign(rem) * maxStep;
+                    if (!IsBeltPointTraversable(store, dumpBench, candDist)) {
+                        // Safe stop before steep bench slope -> reverse cleanly along the level bench
+                        TravelDirection = -TravelDirection;
+                        _targetBswDistM = BswDistanceM;
+                        State = SpreaderState.DumpingSlew;
+                    } else if (Math.Abs(rem) <= maxStep) {
                         BswDistanceM = _targetBswDistM;
                         State = SpreaderState.DumpingSlew;
                     } else {
-                        BswDistanceM += Math.Sign(rem) * maxStep;
+                        BswDistanceM = candDist;
                     }
                     SyncPoseFromBsw(store, dumpBench);
                 } else {

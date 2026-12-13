@@ -221,7 +221,7 @@ PSIn VSMain(VSIn input)
     return o;
 }
 
-float3 PitColor(float3 wp, float3 n, bool fresh)
+float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
 {
     // 3D tilted geological horizon (NW regional dip + Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
     float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
@@ -254,6 +254,7 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+    float spoilBlend = saturate((dz - 0.15) / 0.45);
     if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
         // Lagerstaette / Coal-seam overburden thickness mode
         float ob = 380.0 - depth;
@@ -274,13 +275,23 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
             c *= 0.65 + 0.35 * lineMask;
         }
         if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
-    } else if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
+    }
+    // Dumped spoil (Kippenmaterial, dz > +0.15 m): homogenized sandy-loamy overburden, never painted with virgin geological strata or coal bands
+    if (spoilBlend > 0.001) {
+        float3 spoilFlat = float3(0.76, 0.65, 0.46);
+        float3 spoilSlope = float3(0.65, 0.53, 0.36);
+        float3 spoilCol = lerp(spoilSlope, spoilFlat, smoothstep(0.86, 0.97, n.z));
+        c = lerp(c * lines, spoilCol, spoilBlend);
+        lines = 1.0;
+    } else if (fresh) {
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.30) * 1.08);   // freshly cut virgin strata
+    }
+    if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
         // Crisp 20 m elevation / bedding contours
         float cz = abs(frac(wp.z / 20.0) - 0.5);
         float cMask = smoothstep(0.025, 0.06, cz);
         c *= 0.55 + 0.45 * cMask;
     }
-    if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
     return c * lines * (0.94 + 0.12 * grain);
 }
 
@@ -311,11 +322,12 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
-    bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
-    float3 albedo = PitColor(input.WorldPos, n, fresh);
+    int2 cell = int2(floor(input.WorldPos.xy));
+    bool fresh = (LoadRaw(cell) & 1u) != 0u;
+    float dz = LoadDelta(cell);
+    float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
     if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
         // cut / fill difference to the original DGM: cut (lowered) warm, fill (raised) blue, untouched ground grey
-        float dz = LoadDelta(int2(floor(input.WorldPos.xy)));
         float t = saturate(sqrt(abs(dz) / 30.0));
         float3 grey = float3(dot(albedo, float3(0.3, 0.59, 0.11)).xxx) * 0.8 + 0.1;
         float3 hot = dz < 0.0 ? float3(0.95, 0.35, 0.10) : float3(0.15, 0.45, 0.95);
