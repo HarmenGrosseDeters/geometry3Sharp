@@ -263,7 +263,7 @@ namespace geometry3Sharp.Tests
             foreach (bool pro in new[] { false, true })
                 AssertSameUnderEveryBudget(() => {
                     var m = new DMesh3(input);
-                    var r = pro ? new RemesherPro(m) : new Remesher(m);
+                    var r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
                     r.SetTargetEdgeLength(0.12);
                     r.SmoothSpeedT = 0.5;
                     for (int i = 0; i < 3; ++i) r.BasicRemeshPass();

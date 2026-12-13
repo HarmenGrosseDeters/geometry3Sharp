@@ -208,7 +208,7 @@ namespace geometry3Sharp.Tests
                 DMesh3 mesh = Grid(4);
                 int nv = mesh.VertexCount, nt = mesh.TriangleCount;
                 int t0 = 0, t1 = mesh.GetTriNeighbourTris(0).array.First(t => t >= 0);
-                var op = new RegionRemesher(mesh, new[] { t0, t1 });
+                var op = new RegionRemesher(mesh, new[] { t0, t1 }) { MinTriangleQuality = 0 };
                 op.BackPropropagate();
                 return Ok(mesh.VertexCount == nv && mesh.TriangleCount == nt, $"{mesh.VertexCount} vertices, {mesh.TriangleCount} triangles after back-propagating the unchanged region ({nv}, {nt} before)");
             });
