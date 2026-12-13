@@ -5,6 +5,17 @@ using g3;
 
 namespace gs
 {
+    /// <summary> the axis along which a terrain surface is a height field (see <see cref="TerrainVolumeDifference.UpAxis"/>) </summary>
+    public enum TerrainUpAxis
+    {
+        /// <summary> heights along z, overlay in xy (default) </summary>
+        Z = 0,
+        /// <summary> heights along y, overlay in zx (Y-up engines) </summary>
+        Y = 1,
+        /// <summary> heights along x, overlay in yz </summary>
+        X = 2
+    }
+
     /// <summary>
     /// Exact cut and fill volumes between two terrain surfaces (TINs / height fields), eg the surveys
     /// before and after excavation or a design surface against the current terrain.
@@ -19,6 +30,19 @@ namespace gs
     /// merged with an overlap, or folds) would be counted twice: they are found with exact orientation
     /// predicates, counted in BeforeOverlaps / AfterOverlaps, and Compute fails (RequireHeightField).
     /// Computed relative to a local origin, so UTM coordinates do not lose precision.
+    ///
+    /// Up axis: heights are read along <see cref="UpAxis"/> (Z by default; Y for Y-up engines such as Godot and Unity, X for an X-up scene)
+    /// and the overlay is in the other two axes, so no swizzled copy is needed. The two other axes are permuted cyclically (Y-up: (x, y, z)
+    /// becomes (z, x, y)), which is exact and keeps the orientation, so the result is bit-identical to Compute on a copy permuted that way.
+    ///
+    /// Vertical walls: a triangle with zero area in the overlay plane (a vertical wall of a dug pit with straight sides) has no footprint and is
+    /// skipped exactly (the exact test <c>Orient2d == 0</c>, also for the overlap count), and its neighbours on the ground and on the floor do
+    /// not overlap in the overlay, so a pit with vertical sides is a valid height field and its volume is the exact one. Recipe: keep the wall
+    /// triangles in the mesh or drop them, both give the same result. An overhang (the surface folds back over itself, or a triangle that is
+    /// only nearly vertical but has positive overlay area on top of another) is not a height field: BeforeOverlaps / AfterOverlaps count
+    /// the pairs of triangles with overlapping overlay and Compute fails with RequireHeightField, so resample such a surface (eg
+    /// <c>TerrainGridTin</c> from a <c>HeightGrid</c>) first. A triangle that is vertical only up to rounding (|normal.up| &lt;= 1e-12 |normal|
+    /// but positive overlay area) is skipped in the volume but counted by the exact overlap test.
     ///
     /// Supported input range (docs/QA.md 2.5a): the coordinates of both surfaces are at most 2^200 in magnitude and the extent of
     /// each is in [2^-8, 2^200]; otherwise Compute() returns false (before, a terrain of extent below 2^-25 or above 2^260
@@ -43,6 +67,8 @@ namespace gs
         public int BeforeOverlaps, AfterOverlaps;
         /// <summary> fail if a surface is not a height field (overlapping triangles in XY) </summary>
         public bool RequireHeightField = true;
+        /// <summary> the axis the heights are read along (Z by default); the overlay is in the other two axes (see the class comment) </summary>
+        public TerrainUpAxis UpAxis = TerrainUpAxis.Z;
 
         /// <summary> optional lattice of cells (<see cref="TerrainCellVolumes"/>): the polygons of the overlay are also split at the cell lines and summed per cell </summary>
         internal CellLattice Lattice;
@@ -67,6 +93,31 @@ namespace gs
 
 
         public bool Compute()
+        {
+            if (UpAxis == TerrainUpAxis.Z)
+                return ComputeZUp(Before, After);
+            if (Lattice != null)
+                throw new InvalidOperationException("UpAxis other than Z is not supported with a cell lattice");
+            if (Enum.IsDefined(typeof(TerrainUpAxis), UpAxis) == false) {
+                CutVolume = FillVolume = OverlapArea = CutArea = FillArea = 0;
+                BeforeOverlaps = AfterOverlaps = 0;
+                return false;
+            }
+            return ComputeZUp(Permuted(Before, UpAxis), Permuted(After, UpAxis));
+        }
+
+        // a copy with the up axis permuted to z by a cyclic permutation (exact, keeps the orientation and the ids)
+        static DMesh3 Permuted(DMesh3 mesh, TerrainUpAxis up)
+        {
+            DMesh3 copy = new DMesh3(mesh, false, false, false, false);
+            foreach (int vid in copy.VertexIndices()) {
+                Vector3d v = copy.GetVertex(vid);
+                copy.SetVertex(vid, up == TerrainUpAxis.Y ? new Vector3d(v.z, v.x, v.y) : new Vector3d(v.y, v.z, v.x));
+            }
+            return copy;
+        }
+
+        bool ComputeZUp(DMesh3 Before, DMesh3 After)
         {
             CutVolume = FillVolume = OverlapArea = CutArea = FillArea = 0;
             BeforeOverlaps = AfterOverlaps = 0;
