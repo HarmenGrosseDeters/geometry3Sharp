@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Remesher.MinTriangleQuality (opt-in quality safeguards) on and off, with the settings of `g3cli remesh` (20 passes,
+// Remesher.MinTriangleQuality (quality safeguards, default 0.2 since #2664) on and off, with the settings of `g3cli remesh` (20 passes,
 // smoothing 0.5, projection onto the input, boundary and 30 degree creases kept): per case the poor and flat
 // triangles, self-intersecting triangle pairs, inside-out components, Hausdorff distance and time, and how many cases
 // get worse. Procedural primitives, gears and thin-walled tubes (targets far above the wall thickness); optionally the
@@ -113,7 +113,7 @@ static class Program
             var sw = Stopwatch.StartNew();
             foreach (var (seed, jit) in inputs) {
                 DMesh3 m = JitteredSphere(seed, jit);
-                var r = new Remesher(m) { EnableParallelSmooth = false, EnableParallelProjection = false };
+                var r = new Remesher(m) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
                 r.SetTargetEdgeLength(0.8 * 2.0 / 7);
                 r.SetProjectionTarget(new UnitSphere());
                 set(r);
@@ -608,7 +608,7 @@ static class Program
     static DMesh3 Remesh(DMesh3 input, double target, double quality, bool prevent, double pinAngle, double sizingFraction, out int rejectedPasses, out int siRejected)
     {
         DMesh3 mesh = new DMesh3(input);
-        Remesher r = sweep ? new SweepRemesher(mesh) : (curvOn && curvLongestFirst ? new LongestFirstRemesher(mesh) : new Remesher(mesh));
+        Remesher r = sweep ? new SweepRemesher(mesh) : (curvOn && curvLongestFirst ? new LongestFirstRemesher(mesh) : new Remesher(mesh) { MinTriangleQuality = 0 });
         r.SmoothSpeedT = 0.5; r.MinTriangleQuality = quality;
         r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
         MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

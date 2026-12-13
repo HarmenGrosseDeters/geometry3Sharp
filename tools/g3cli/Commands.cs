@@ -780,7 +780,7 @@ namespace g3cli
             c.Params.Add(new Param("smooth", ParamType.Number, "smoothing speed per pass, 0..1") { Default = 0.5 });
             c.Params.Add(new Param("project", ParamType.Boolean, "project the vertices onto the input surface") { Default = true });
             c.Params.Add(new Param("min_quality", ParamType.Number, "guard against poor and flat triangles (Remesher.MinTriangleQuality, " +
-                "0..1, 0 = off, the library's default; 0.2 here: fewer flat triangles and self-intersections at equal or better " +
+                "0..1, 0 = off; 0.2 is also the library's default since #2664: fewer flat triangles and self-intersections at equal or better " +
                 "mean fidelity on Thingi10K and CAD-like parts, about 1.5x the time, benchmarks/RemeshQualityBenchmark; 0 for thin walls far below the edge length)") { Default = 0.2 });
             c.Params.Add(new Param("safe", ParamType.Boolean, "opt-in safe preset (Remesher.ApplySafePreset): min_quality 0.2 and Remesher.PreventSelfIntersections; " +
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +

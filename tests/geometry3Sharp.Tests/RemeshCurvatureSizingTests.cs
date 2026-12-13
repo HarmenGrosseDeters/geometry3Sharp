@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double target, Func<Vector3d, double> field, int passes = 10)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { TargetEdgeLengthF = field };
+            var r = new Remesher(m) { MinTriangleQuality = 0, TargetEdgeLengthF = field };
             r.SetTargetEdgeLength(target);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
@@ -325,7 +325,7 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Remesh(input, lmax, f, 4), b = Remesh(input, lmax, f, 4);
             Assert.Equal("", Invariance.Difference(a, b));
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { TargetEdgeLengthF = f };
+            var r = new Remesher(m) { MinTriangleQuality = 0, TargetEdgeLengthF = f };
             r.SetTargetEdgeLength(lmax);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

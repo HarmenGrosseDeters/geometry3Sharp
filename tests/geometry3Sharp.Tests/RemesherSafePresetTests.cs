@@ -48,7 +48,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double edge, bool preset, bool parallel = true, bool pro = false)
         {
             DMesh3 mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             Setup(r, input, edge, preset, parallel);
             Run(r, pro);
             return mesh;
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
         public void Preset_SetsExactlyTheMeasuredOptions()
         {
             var r = new Remesher(new DMesh3());
-            Assert.Equal(0, r.MinTriangleQuality);              // the defaults stay
+            Assert.Equal(0.2, r.MinTriangleQuality);            // the default is the preset's quality since #2664
             Assert.False(r.PreventSelfIntersections);
             Remesher before = new Remesher(new DMesh3());
             r.ApplySafePreset();
@@ -91,7 +91,7 @@ namespace geometry3Sharp.Tests
                          && f.Name != nameof(Remesher.MinTriangleQuality) && f.Name != nameof(Remesher.PreventSelfIntersections)
                          && (f.FieldType.IsPrimitive || f.FieldType.IsEnum)))
                 Assert.True(Equals(f.GetValue(before), f.GetValue(r)), f.Name);
-            var pro = new RemesherPro(new DMesh3());
+            var pro = new RemesherPro(new DMesh3()) { MinTriangleQuality = 0 };
             pro.ApplySafePreset();
             Assert.Equal(0.2, pro.MinTriangleQuality);
             Assert.True(pro.PreventSelfIntersections);
@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Preset_LaterAssignmentOverrides()
         {
-            var r = new Remesher(new DMesh3());
+            var r = new Remesher(new DMesh3()) { MinTriangleQuality = 0 };
             r.ApplySafePreset();
             r.MinTriangleQuality = 0.1;
             r.PreventSelfIntersections = false;
@@ -212,7 +212,7 @@ namespace geometry3Sharp.Tests
             // the remesher has no Compute(): the instance is reused by running 20 more passes on it; the result stays free of pairs
             DMesh3 input = Input();
             DMesh3 mesh = new DMesh3(input);
-            var r = new Remesher(mesh);
+            var r = new Remesher(mesh) { MinTriangleQuality = 0 };
             Setup(r, input, MeanEdge(input), true, true);
             Run(r, false);
             int tris = mesh.TriangleCount;

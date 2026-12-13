@@ -131,6 +131,20 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(cells[9:], ["30", "25000", "25000", "2", "1"])    # median, p90, max over the 8 timed operations; > 5 s, > 20 s
             self.assertIn("| thingi-pairs-size | manifold | 1 | 3 | 3 | 3 | 0 | – |", "\n".join(lines))
 
+    def test_summary_cold_against_warm_only_with_warm_rows(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "results.jsonl")
+            plain = row("p0", ms=(10, 20, 30))
+            warm = row("p1", ms=(100, 200, 300))
+            for op, w, j in zip(run.OPS, (40, 50, 60), (70, 80, 90)):
+                warm[f"{op}_warm_ms"], warm[f"{op}_jit_ms"] = w, j
+            write(p, [plain])
+            self.assertNotIn("Cold against warm", run.summary([p]))
+            write(p, [plain, warm])
+            lines = run.summary([p]).splitlines()
+            cells = [c.strip() for c in next(l for l in lines if l.startswith("| thingi-pairs | ours | 3 |")).split("|")[1:-1]]
+            self.assertEqual(cells, ["thingi-pairs", "ours", "3", "200", "50", "300", "60", "80"])    # only the p1 operations count
+
     def test_compare_finds_regressions_and_slowdowns(self):
         with tempfile.TemporaryDirectory() as d:
             b, f = os.path.join(d, "base.jsonl"), os.path.join(d, "final.jsonl")
