@@ -1760,7 +1760,9 @@ namespace g3
                     skipMesh[m] = nM > 1 && meshHasNeighbor[m] == false && MeshTriangles[m].Count >= LinearProxyMinSize
                         && MeshTriangles[m].Count <= SmallIsolatedMeshMaxTris;
                 bool fallback;
+                dbgClock.Lap("x.pre_choice");
                 selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
+                dbgClock.Lap("x.choice");
                 if (fallback) {
                     PathChoiceFallback = true;
                     gated = false;
