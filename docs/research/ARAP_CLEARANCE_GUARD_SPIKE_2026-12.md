@@ -2,44 +2,54 @@
 
 Follow-up of [INTERSECTION_FREE_DEFORMATION_2026-12.md](INTERSECTION_FREE_DEFORMATION_2026-12.md) section 6. Probe: [benchmarks/ArapClearanceGuardProbe](../../benchmarks/ArapClearanceGuardProbe/README.md)
 (master c0e52b0 plus the probe; no library change, no default changed). 4 cores, net10.0 Release, serial, one machine, minimum of 3 repetitions.
+Two rounds: round 1 (one scene, unoptimized bound) and round 2 (option B: optimized bound, three scenes, pre-registered criterion, [#2708](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2708)).
 
 ## Result in short
 
-- **Not killed, and not yet a feature.** On the main case (a bar bent by far handles next to a static bar, 2356 vertices) the guard saves 51 % at 240 frames and 76 % at 480 frames, and loses 9 % at 120 frames. The saving depends on how many frames a drag has, not on the mesh.
-- **Why:** the number of bound refreshes is set by the path length divided by the bound (63 to 71 refreshes at every frame count), while the baseline pays one sweep per frame (about 19 ms). The guard wins once a refresh (about 30 ms here) is spread over about two or more frames.
-- **The known-gain case behaves as predicted** (1 refresh, 60 and 240 certified frames, 88 % and 97 % saving), so the probe measures the lever.
-- **Soundness:** 0 failures in 89 800 random and 449 adversarial bounded moves against the exact pairwise oracle; the mutant gamma = 0.55 fails 216 of 449 adversarial moves.
-- **Negative control** (two bars 0.02 apart, one slides past the other): the guard loses 193 %. The bound is gamma times the gap (0.009) and a frame moves 0.01, so no frame is certified. This is the stall that half-space bounds (idea 3 of the note) would remove.
+- **Pre-registered verdict: Stop.** Criterion (written before measuring): at the density "median over frames of the largest vertex displacement is at most 0.5 mean edge", at least 30 % saving on all three scenes, else stop. All three scenes lose at that density: bent bar -98 %, dented sphere -136 %, irregular torus -126 %.
+- **Cause understood.** A frame is certified only if every vertex stays within its bound of the reference, and the bound is set by the mesh's own near field, not by other sheets. On the regular meshes it is about 0.27 mean edge (bar) and 0.26 (sphere); on the irregular torus it is 0.026 at the minimum and 0.14 at the median, because sliver neighbours give tiny vertex-triangle distances. A refresh costs about as much as one sweep (19 ms against 11 to 19 ms), so the guard needs several frames per refresh.
+- **Where it does pay:** very dense paths on a regular mesh. The bar saves 44 to 47 % at 0.1 mean edge per frame and 70 % at 240 frames (about 0.2 edge); the sphere saves 4 % at 0.1 and loses at 0.25; the torus never certifies a frame at hops = 0.
+- **Sound throughout:** 0 of 89 800 random and 0 of 449 adversarial bounded moves intersect against the exact oracle; the mutant gamma = 0.55 fails 216 of 449. In every run the guard stops at the baseline's frame, no certified frame disagrees with the sweep, and the final state passes `MeshRepairMetrics.HasSelfIntersections`.
+- **Recommendation:** stop the opt-in guard on this lemma at hops = 0. One lever is left and is not measured to the end (section 5).
 
-## Kill rule and probe validation
+## Optimization of the bound (round 2)
 
-The kill rule of the note: stopped if the guard saves less than 30 % on the plate and sphere cases. Verdict: **not stopped, cause understood.** The sphere case was not run (one more procedural case is needed before a feature decision). Validation of the probe:
+Every vertex-triangle and edge-edge pair is skipped if the boxes of its two primitives lie farther apart than the largest current bound of its vertices (it cannot lower any of them), and the shared-vertex test needs no hash set. The distance evaluations per refresh fall about 100 times (2.9 M to 16 k edge-edge pairs on the known-gain case). One refresh on the bar costs 19 ms (was about 120 ms); 60 % of it is now grid traversal, not distances. Bar with 240 frames: saving 51 % -> 70 %; 120 frames: -9 % -> 34 %.
 
-1. *Matches master.* The ARAP path is master's solver, unchanged. The baseline is `MeshSweepCollision` itself. Every guard run stops at the same frame as the baseline, and every certified frame also gives `NoCollision` in an outside-the-timing sweep (0 disagreements in all runs). The final state passes `MeshRepairMetrics.HasSelfIntersections`.
-2. *A profile explains the time.* Baseline sweep, far_bars with 240 frames (4171 ms): tree preparation 1179 ms, candidate collection 2291 ms, the rest of the pair work 683 ms. So 83 % of a sweep is broad phase, which the guard replaces. Guard (2039 ms): bounds 1967 ms (edge-edge distances 1322, vertex-triangle 291), frame checks 4 ms, three fallback sweeps 68 ms.
-3. *A procedural case with a known gain.* `far_small` bends bar 1 by 1 degree: the total motion (0.012) is below the smallest bound (0.03), so exactly one refresh is predicted. The probe shows one.
+## Table: three scenes, three densities (hops = 0, gamma = 0.45, search radius 1 mean edge)
 
-## Table (hops = 0, the scope of the self sweep; gamma = 0.45)
+Density is the median over frames of the largest vertex displacement of the frame, in mean edge lengths. Baseline = `MeshSweepCollision` (serial) per frame, guard = bound check with a sweep as fallback.
 
-| case | frames | search radius (mean edges) | baseline ms | guard ms | saving | refreshes | certified frames |
+| scene (vertices) | density | frames | baseline ms | guard ms | saving | refreshes | certified |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| far_small | 60 | 4 | 1242 | 148 | 88 % | 1 | 60 of 60 |
-| far_small | 240 | 4 | 4613 | 149 | 97 % | 1 | 240 of 240 |
-| far_bars | 120 | 1 | 2002 | 2191 | -9 % | 71 | 104 of 106 |
-| far_bars | 240 | 1 | 4171 | 2039 | 51 % | 65 | 211 of 213 |
-| far_bars | 240 | 1.5 | 4063 | 2584 | 36 % | 65 | 211 of 213 |
-| far_bars | 480 | 1 | 8044 | 1949 | 76 % | 63 | 424 of 427 |
-| far_bars_coarse (212 vertices) | 60 | 1.5 | 152 | 192 | -26 % | 40 | 27 of 45 |
-| slide_gap (negative control) | 100 | 1 | 1986 | 5823 | -193 % | 100 | 0 of 100 |
+| bent bar next to a static bar (2356) | 0.42 | 32 | 591 | 1168 | -98 % | 29 | 0 of 28 |
+| bent bar | 0.20 | 64 | 1267 | 1436 | -13 % | 58 | 41 of 57 |
+| bent bar | 0.09 | 134 | 2535 | 1425 | 44 % | 74 | 117 of 119 |
+| dented sphere, no contact reached on the path (1736) | 0.27 | 64 | 711 | 1679 | -136 % | 64 | 0 of 64 |
+| dented sphere | 0.14 | 128 | 1412 | 1948 | -38 % | 128 | 124 of 128 |
+| dented sphere | 0.10 | 176 | 2064 | 1987 | 4 % | 130 | 173 of 176 |
+| irregular torus (1800) | 0.44 | 32 | 410 | 926 | -126 % | 32 | 0 of 32 |
+| irregular torus | 0.22 | 64 | 841 | 1979 | -135 % | 64 | 0 of 64 |
+| irregular torus | 0.10 | 140 | 1926 | 4367 | -127 % | 140 | 0 of 140 |
+| known gain: bar bent 1 degree (2356) | 0.002 | 60 | 1324 | 84 | 94 % | 1 | 60 of 60 |
+| negative control: bars 0.02 apart, one slides (2356) | 0.10 | 100 | 1986 | 5823 | -193 % | 100 | 0 of 100 |
 
-## What this says
+Baseline sweep profile (bar, 240 frames, 4171 ms): tree preparation 1158 ms, candidate collection 2288 ms, the rest of the pair work 697 ms: 83 % broad phase, which the guard replaces. Initial bound over the mean edge: bar 0.27 (every vertex), sphere 0.19 to 0.30, torus min 0.026, 1 % 0.046, 10 % 0.093, median 0.14.
 
-- **The bound is set by the mesh's own resolution, not by the distance to other sheets.** With only shared vertices excluded, each vertex's smallest stencil is a near neighbour (the opposite vertex of an adjacent triangle, about 0.07 here), so b is about 0.03 on a mesh with 0.09 edges, whatever the distance to the second bar. Excluding the 1 to 3 ring (hops) would raise it but leaves the near field unguarded between frames; that variant was not measured.
-- **The bound computation is unoptimized** (a dictionary grid, hash-set ring tests, edge-edge pairs are 67 % of its time). A hierarchy with pruning by the current minimum should cut it several times, which moves the break-even frame count down. Not tried.
-- **A guard of this kind pays for dense drags** (interactive frames, small steps) and loses for coarse jumps and for sliding contact.
+## Probe validation
 
-## Options for the owner
+1. *Matches master.* The ARAP path is master's solver, unchanged; the baseline is `MeshSweepCollision` itself; every guard run stops at the baseline's frame; 0 certified frames disagree with an outside-the-timing sweep; final states are clean.
+2. *A profile explains the time.* The sweep split above, and per guard run the split into vertex-triangle, edge-edge, check and fallback-sweep time (checks are 3 ms; fallback sweeps are the 3 to 4 frames near contact).
+3. *A procedural case with a known gain.* One predicted refresh, one measured (94 %).
 
-- **A. Stop here.** Keep the note and the probe; no feature.
-- **B. One more step (recommended):** an optimized bound computation (hierarchy, pruning by the current minimum) and the sphere case, then decide on a feature `ArapMeshDeformer` option "guard path". Risk: the gain exists only for dense paths.
-- **C. Half-space bounds** (idea 3) to remove the sliding stall, after B.
+## The near-field effect, measured (hops variants, not equivalent in scope)
+
+Excluding pairs within 1 or 2 edges of the stencil from the bound (they would then need a local exact check, not built) raises the bound: irregular torus at 0.22 density, hops = 0: 0 of 64 certified, -124 %; hops = 1: 55 of 64, -95 %; hops = 2: 64 of 64, +11 %, bound 0.45 mean edge for every vertex (the cap). At hops = 2 only 12 k vertex-triangle pairs are evaluated, yet a refresh still takes 20 ms: grid traversal dominates.
+
+## What this says and the options
+
+- **The lemma is sound but its bound is a property of the mesh, not of the scene.** On an irregular or fine mesh the near field leaves no room. This is why the guard does not beat a sweep at realistic densities with hops = 0.
+- **A) Stop (recommended, by the pre-registered rule).** Keep note and probe; no feature. The result is a clean negative with a known cause.
+- **B) One step more, not measured:** hops = 2 with a local exact patch check per frame, and a traversal that costs a few ms (the pairs to evaluate are about 12 k). The upper bound is bounds time 20 ms -> a few ms per refresh, i.e. a saving of 60 % or more on the torus if the patch check is cheap. It changes the guarantee (the near field is checked by the patch test, not by the lemma), so it needs its own design and exact review. Costs about two days.
+- **C) Half-space bounds** (idea 3) remove the sliding stall, but do not touch the near-field limit; only worth it after B.
+- **Thingi10K real data** was not used: the rule allows it on GitHub runners only, and a new workflow is owner-only.
