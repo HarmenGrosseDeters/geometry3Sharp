@@ -90,6 +90,45 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // an irregular Z-up terrain: jittered plan vertices with non-dyadic offsets, smooth sin / cos heights, a few missing cells (holes)
+        static DMesh3 Irregular(int n, double step, double phase, double x0)
+        {
+            var m = new DMesh3();
+            var id = new int[n + 1, n + 1];
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    double x = x0 + i * step + 0.013 * ((i * 7 + j * 3) % 5) + 0.0071 * j, y = j * step * 1.07 + 0.011 * ((i * 5 + j * 11) % 7) - 0.0043 * i;
+                    id[i, j] = m.AppendVertex(new Vector3d(x, y, 0.6 * Math.Sin(0.9 * x + phase) * Math.Cos(0.7 * y) + 0.05 * i - 0.1 * phase));
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    if ((i * 3 + j * 5) % 11 == 4) continue;   // a hole
+                    int a = id[i, j], b = id[i + 1, j], c = id[i + 1, j + 1], d = id[i, j + 1];
+                    if ((i + j) % 2 == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            return m;
+        }
+
+        // the plan-axis swaps are mirror images on a lattice (same bits), but not on jittered vertices: a mirrored permutation differs by 1 to 2 ulp there
+        [Fact]
+        public void UpAxis_EqualsSwizzledZUpCopy_BitForBit_OnAnIrregularTerrainWithHoles()
+        {
+            DMesh3 beforeZ = Irregular(9, 0.37, 0.0, 0.0), afterZ = Irregular(7, 0.43, 0.8, 0.05);
+            var zUp = new TerrainVolumeDifference(beforeZ, afterZ);
+            Assert.True(zUp.Compute());
+            Assert.True(zUp.CutVolume != 0 && zUp.FillVolume != 0);
+            foreach (TerrainUpAxis up in new[] { TerrainUpAxis.Y, TerrainUpAxis.X }) {
+                var v = new TerrainVolumeDifference(Swizzle(beforeZ, up), Swizzle(afterZ, up)) { UpAxis = up };
+                Assert.True(v.Compute());
+                Assert.Equal(BitConverter.DoubleToInt64Bits(zUp.CutVolume), BitConverter.DoubleToInt64Bits(v.CutVolume));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(zUp.FillVolume), BitConverter.DoubleToInt64Bits(v.FillVolume));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(zUp.OverlapArea), BitConverter.DoubleToInt64Bits(v.OverlapArea));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(zUp.CutArea), BitConverter.DoubleToInt64Bits(v.CutArea));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(zUp.FillArea), BitConverter.DoubleToInt64Bits(v.FillArea));
+            }
+        }
+
         static DMesh3 Swizzle(DMesh3 z, TerrainUpAxis up)
         {
             var m = new DMesh3(z);
