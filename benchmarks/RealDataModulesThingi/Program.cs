@@ -372,6 +372,7 @@ static class Program
     {
         var rng = new Rng(seed);
         var orig = new DMeshAABBTree3(mesh, true);
+        row["orig_not_clean"] = MeshRobustRepair.NotCleanReason(mesh, true);   // (#2657: is the input itself clean, self-intersections included)
         int[] sizes = { 20, 200, 2000 };
         int holesDone = 0;
         foreach (int target in sizes) {
@@ -413,6 +414,13 @@ static class Program
                     switch (filler) {
                         case "minimal": {
                             var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles;
+                            {   // (#2657: is the unchecked Minimal fill the same on a second run)
+                                string K(DMesh3 q) => string.Join(";", q.TriangleIndices().Select(t => q.GetTriangle(t)).Select(t => t.a + "," + t.b + "," + t.c).OrderBy(x => x, StringComparer.Ordinal));
+                                var u1 = new DMesh3(punched); var u2 = new DMesh3(punched);
+                                new MinimalHoleFill(u1, new MeshBoundaryLoops(u1).Loops[0]) { CheckFill = false }.Apply();
+                                new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
+                                row[k + "_repeat_same"] = K(u1) == K(u2);
+                            }
                             if (!ok) {   // (#2657: why declined, and what the unchecked fill would have been)
                                 row[k + "_reason"] = Head(f.FailureReason);
                                 var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
