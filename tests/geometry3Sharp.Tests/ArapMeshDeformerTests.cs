@@ -721,11 +721,19 @@ namespace geometry3Sharp.Tests
             var handles = RingHandles(mesh, 16, 7, BendMotion(35, center), p => p);
             var reference = new ArapMeshDeformer(mesh).Compute(handles);
             AssertSuccessPath(mesh, reference, handles);
-            const int corruptAt = 4;
+            const int corruptAt = 2;
             Assert.True(reference.Iterations > corruptAt + 2, "the bend must still iterate after the corrupted step: " + reference.Iterations);
 
+            var corruptedFull = new ArapMeshDeformer(mesh);
+            corruptedFull.Options.MaxIterations = reference.Iterations + 10;
+            corruptedFull.CandidateProbe = (iter, history, candidate) => { if (iter == corruptAt) candidate[0] = corruption; };
+            var fullRes = corruptedFull.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, fullRes.Status);
+            Assert.True(fullRes.Iterations <= reference.Iterations + 4, "rejected step cost too many iterations: " + fullRes.Iterations + " vs " + reference.Iterations);
+            Assert.True(Math.Abs(fullRes.Energy - reference.Energy) <= 1e-6 * reference.Energy + 1e-12, fullRes.Energy.ToString("R") + " vs " + reference.Energy.ToString("R"));
+
             double previous = double.PositiveInfinity;
-            for (int budget = 1; budget <= reference.Iterations + 2; ++budget) {
+            for (int budget = 1; budget <= fullRes.Iterations + 2; ++budget) {
                 int fired = 0, historyBefore = -1, historyAfter = -1;
                 var d = new ArapMeshDeformer(mesh);
                 d.Options.MaxIterations = budget;
@@ -734,7 +742,7 @@ namespace geometry3Sharp.Tests
                     else if (iter == corruptAt + 1) historyAfter = history;
                 };
                 var r = d.Compute(handles);
-                Assert.Equal(budget < reference.Iterations ? ArapMeshDeformer.Status.MaxIterations : ArapMeshDeformer.Status.Success, r.Status);
+                Assert.Equal(budget < fullRes.Iterations ? ArapMeshDeformer.Status.MaxIterations : ArapMeshDeformer.Status.Success, r.Status);
                 Assert.NotNull(r.Mesh);
                 Assert.True(r.Mesh.CheckValidity());
                 foreach (int v in mesh.VertexIndices()) Assert.True(r.Mesh.GetVertex(v).IsFinite);
@@ -751,7 +759,7 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(1, historyAfter);
                     }
                 }
-                if (budget == reference.Iterations + 2) {
+                if (budget == fullRes.Iterations + 2) {
                     // The rejected step costs at most a few iterations; the iteration still reaches the same minimum.
                     Assert.Equal(ArapMeshDeformer.Status.Success, r.Status);
                     Assert.True(Math.Abs(r.Energy - reference.Energy) <= 1e-6 * reference.Energy + 1e-12, r.Energy.ToString("R") + " vs " + reference.Energy.ToString("R"));

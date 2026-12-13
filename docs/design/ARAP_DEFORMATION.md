@@ -102,3 +102,18 @@ Incremental twist (`benchmarks/ArapIncrementalTwist`, the 1178-vertex bar, 10-de
 
 Up to 140 degrees the incremental path stays on the round branch (radius 0.350 to 0.337) with 22 to 29 iterations per 10-degree step, against 22 to 48 for the cold jump to the same angle; both reach the same state to the last digit. At 150 degrees it does not stay on the branch: the bar necks (mid radius 0.061) at a lower energy than the round state the cold solve still holds there (0.0111 against 0.0132), the same transition as in the twist findings above, now one step earlier than the cold solve. The incremental path therefore gives no protection against it, the cold path does not reach the tolerance at 170 degrees and neither path does at 180 degrees (budget 1000). The sum of the incremental iterations of the 18 steps is 1885 against 2773 for the cold jumps of the same angles.
 
+## Anderson residual-growth guard (#2655)
+
+Near a saddle or slow fold on non-rigid bends, the fixed-point residual norm `||f_k||_2 = ||G(p_k) - p_k||_2` can grow over the previous iterate. Extrapolating immediately on a growing residual proposes an uphill step that is rejected by the energy safeguard, wastes an extra `LocalStep` SVD pass, and wipes the secant history back to zero. `SolveCore` now computes `||f_k||_2` scaled by `motion` (avoiding intermediate overflow or underflow, invariant under `2^k` `Similarity.All()`) and, when `||f_k||_2 > ||f_{k-1}||_2`, skips `TryAndersonCandidate` and takes the monotone plain `G` step **without** clearing `historyF`/`historyG`. Energy-rejected or non-finite candidates when `||f_k||_2 <= ||f_{k-1}||_2` still clear the history as before (`CorruptedAndersonCandidate_IsRejectedWithoutChangingTheResult`).
+
+Measured on the 5 slow bend models from #2655 (`benchmarks/RealDataModulesThingi` bend setup, `SEED = 20261212`, `MaxIterations = 2000` for `<= 8000` tris and `1000` otherwise, `depth = 5`):
+
+| Model | Tris | MaxIter | Conv iter (before -> after) | AA rejections (before -> after) | `LocalStep` calls (before -> after) | `E50` (before -> after) | `Efin` (before -> after) | Wall ms (before -> after) |
+| ---: | ---: | ---: | --- | --- | --- | --- | --- | --- |
+| 98567 | 1944 | 2000 | >2000 -> >2000 | 1915 -> 1 | 3916 -> 2002 | 1.05883e-3 -> 1.05849e-3 | 1.05713e-3 -> 1.05712e-3 | 13888 -> 6975 |
+| 99468 | 3132 | 2000 | 1634 -> 1098 | 1459 -> 48 | 3093 -> 1146 | 6.58169e-3 -> 6.58169e-3 | 6.56996e-3 -> 6.56996e-3 | 18062 -> 6792 |
+| 1315832 | 7480 | 2000 | >2000 -> 1866 | 1741 -> 46 | 3742 -> 1912 | 3.87800e-4 -> 3.87259e-4 | 3.21533e-4 -> 3.21532e-4 | 52421 -> 27572 |
+| 121869 | 10236 | 1000 | >1000 -> >1000 | 820 -> 11 | 1821 -> 1012 | 3.55055e-4 -> 3.54637e-4 | 3.26393e-4 -> 3.26374e-4 | 38260 -> 22055 |
+| 49208 | 12828 | 1000 | >1000 -> >1000 | 717 -> 28 | 1718 -> 1029 | 1.41630e-5 -> 1.40829e-5 | 1.12172e-5 -> 1.12163e-5 | 40027 -> 25460 |
+
+Across all 36 Thingi10K models (`benchmarks/RealDataModulesThingi`, default `MaxIterations = 50`), every previously converging case matches (`271300` rigid `Success` at `6.28e-8`, `237630` bend `Success` in `45` iters, `36/36` translations bit-identical); on non-converged bends at 50 iterations, `12` reach lower energy (`> 0.01 %`, up to `-0.76 %`) and `6` are higher (up to `+0.35 %`).

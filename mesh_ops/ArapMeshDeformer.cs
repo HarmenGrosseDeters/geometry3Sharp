@@ -488,11 +488,14 @@ namespace g3
 
             // Anderson acceleration (Walker and Ni 2011) of the local/global fixed-point map G, safeguarded by the
             // energy as in Peng et al. 2018: a candidate that does not lower the energy is discarded, the history is
-            // cleared and the plain G step is taken, so the energy never increases.
+            // cleared and the plain G step is taken, so the energy never increases. When ||f_k||_2 grows over the
+            // previous iterate (e.g. near a saddle or slow fold), extrapolation is skipped without clearing the
+            // history so the plain step advances without wasting a rejected trial local step (#2655).
             int depth = Options.AccelerationDepth;
             var historyF = new List<double[]>(); var historyG = new List<double[]>();
             var plain = new double[3 * count]; var residual = new double[3 * count];
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
+            double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
             double energyNow;
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
@@ -512,6 +515,18 @@ namespace g3
                     result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                     return result;
                 }
+                bool residualGrew = false;
+                if (depth > 0) {
+                    // Scale by motion (> 0, finite) to avoid intermediate overflow or underflow in ||f_k||_2.
+                    double scaledSumSq = 0;
+                    for (int k = 0; k < residual.Length; ++k) {
+                        double s = residual[k] / motion;
+                        scaledSumSq += s * s;
+                    }
+                    double residualNorm = motion * Math.Sqrt(scaledSumSq);
+                    residualGrew = havePrevious && residualNorm > previousResidualNorm;
+                    previousResidualNorm = residualNorm;
+                }
                 if (depth > 0 && havePrevious) {
                     double[] dF = historyF.Count == depth ? Take(historyF) : new double[3 * count];
                     double[] dG = historyG.Count == depth ? Take(historyG) : new double[3 * count];
@@ -520,7 +535,7 @@ namespace g3
                 }
                 Array.Copy(residual, previousF, 3 * count); Array.Copy(plain, previousG, 3 * count); havePrevious = depth > 0;
                 bool accelerated = false;
-                if (historyF.Count > 0 && TryAndersonCandidate(historyF, historyG, residual, plain, candidate)) {
+                if (!residualGrew && historyF.Count > 0 && TryAndersonCandidate(historyF, historyG, residual, plain, candidate)) {
                     if (CandidateProbe != null) CandidateProbe(iter, historyF.Count, candidate);
                     Store(candidate, trial);
                     double energyCandidate;
@@ -535,7 +550,7 @@ namespace g3
                     }
                 }
                 if (!accelerated) {
-                    if (historyF.Count > 0) { historyF.Clear(); historyG.Clear(); }
+                    if (!residualGrew && historyF.Count > 0) { historyF.Clear(); historyG.Clear(); }
                     Array.Copy(plain, current, 3 * count);
                     Store(current, positions);
                     if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
