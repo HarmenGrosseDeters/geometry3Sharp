@@ -657,6 +657,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, atRes.Grid[17, 2000]);
         }
 
+        // the Adler-32 of a stream that decodes 20 bytes, computed over the first 16 only: the "decoded more bytes than expected" check is the only one that refuses it
+        [Fact]
+        public void GeoTiff_DeflateWithExtraBytesAndAMatchingAdlerOfTheFirstOnes_IsRefused()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+            byte[] chunk = MaybeCompress(new byte[20], 8);
+            uint adler16 = (16u << 16) | 1u;   // 16 zero bytes: s1 = 1, s2 = 16
+            chunk[chunk.Length - 4] = (byte)(adler16 >> 24); chunk[chunk.Length - 3] = (byte)(adler16 >> 16);
+            chunk[chunk.Length - 2] = (byte)(adler16 >> 8); chunk[chunk.Length - 1] = (byte)adler16;
+            HeightGridReadResult r = GeoTiffReader.Read(BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 2, pixelScale: scale, tiepoint: tie, overrideChunks: new[] { chunk }));
+            Assert.Equal(HeightGridStatus.BadValue, r.Status);
+            Assert.Contains("more bytes", r.Message);
+        }
+
+        // an uncompressed strip or tile of 8 bytes for 16 expected, with padding after it inside the file: refused as truncated, the padding is not read as data
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GeoTiff_UncompressedChunkShorterThanExpected_IsTruncatedEvenWithPaddingAfterIt(bool tiled)
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+            byte[] file = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 1,
+                rowsPerStrip: tiled ? 0 : 2, tileW: tiled ? 2 : 0, tileH: tiled ? 2 : 0, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { new byte[8] });
+            var padded = new byte[file.Length + 64];
+            Array.Copy(file, padded, file.Length);
+            HeightGridReadResult r = GeoTiffReader.Read(padded);
+            Assert.Equal(HeightGridStatus.Truncated, r.Status);
+            Assert.Contains("shorter", r.Message);
+        }
+
         [Fact]
         public void GeoTiff_KillsDeflateTruncatedTrailingAdler32AndZeroScaleMutants()
         {
