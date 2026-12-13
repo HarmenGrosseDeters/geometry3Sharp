@@ -36,7 +36,9 @@ namespace g3
         /// <summary> ESRI ASCII: fewer values than ncols * nrows </summary>
         Truncated,
         /// <summary> ESRI ASCII: more values than ncols * nrows </summary>
-        ExtraData
+        ExtraData,
+        /// <summary> GeoTIFF: unsupported compression, predictor, sample format, bit depth, multi-band, rotation, or BigTIFF </summary>
+        UnsupportedFormat
     }
 
     public struct HeightGridReadResult
@@ -81,6 +83,9 @@ namespace g3
     /// one regular square lattice; nodes without a point are NaN (gaps). Otherwise the status says why not.</item>
     /// <item>ESRI ASCII Grid (.asc): the header ncols, nrows, xllcorner | xllcenter, yllcorner | yllcenter, cellsize
     /// (or dx = dy), optional NODATA_value, then nrows rows of ncols values, north row first.</item>
+    /// <item>GeoTIFF (.tif / .tiff): uncompressed or Deflate-compressed 32-bit or 64-bit IEEE floating-point single-band
+    /// rasters (stripped or tiled) with ModelPixelScaleTag + ModelTiepointTag or axis-aligned ModelTransformationTag
+    /// and optional GDAL_NODATA / GTRasterTypeGeoKey.</item>
     /// </list>
     /// </summary>
     public static class HeightGridReader
@@ -105,6 +110,30 @@ namespace g3
             } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) {
                 return HeightGridReadResult.Fail(HeightGridStatus.IoError, e.Message);
             }
+        }
+
+        /// <summary>
+        /// Reads a single-band floating-point GeoTIFF DEM file into a <see cref="HeightGrid"/>.
+        /// </summary>
+        public static HeightGridReadResult ReadGeoTiffFile(string path, HeightGridReadOptions options = null)
+        {
+            return GeoTiffReader.ReadFile(path, options);
+        }
+
+        /// <summary>
+        /// Reads a single-band floating-point GeoTIFF DEM from <paramref name="stream"/>.
+        /// </summary>
+        public static HeightGridReadResult ReadGeoTiff(Stream stream, HeightGridReadOptions options = null)
+        {
+            return GeoTiffReader.Read(stream, options);
+        }
+
+        /// <summary>
+        /// Reads a single-band floating-point GeoTIFF DEM from an in-memory buffer <paramref name="bytes"/>.
+        /// </summary>
+        public static HeightGridReadResult ReadGeoTiff(byte[] bytes, HeightGridReadOptions options = null)
+        {
+            return GeoTiffReader.Read(bytes, options);
         }
 
         static bool TryNumber(string s, out double v)

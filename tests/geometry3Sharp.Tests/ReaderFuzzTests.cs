@@ -657,5 +657,57 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
+
+        static string CheckGeoTiffFile(byte[] data)
+        {
+            HeightGridReadResult r = default(HeightGridReadResult);
+            long allocated = 0;
+            Exception thrown = null;
+            bool finished = Timed.Finishes(() => {
+                try {
+#if NETCOREAPP
+                    long before = GC.GetAllocatedBytesForCurrentThread();
+#endif
+                    r = HeightGridReader.ReadGeoTiff(data);
+#if NETCOREAPP
+                    allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+#endif
+                } catch (Exception e) {
+                    thrown = e;
+                }
+            }, TimeBudget);
+            if (!finished) return "no result within " + TimeBudget.TotalSeconds + " s";
+            if (thrown != null) return "threw " + thrown.GetType().Name + ": " + thrown.Message;
+            if (allocated > 64L * 1024 * 1024 + 4000L * data.Length)
+                return $"allocated {allocated / (1024 * 1024)} MB for {data.Length} bytes ({r.Status})";
+            if (r.Status == HeightGridStatus.Ok) {
+                HeightGrid g = r.Grid;
+                if (g == null || g.Z == null || g.Z.Length != (long)g.NX * g.NY || g.NX < 1 || g.NY < 1) return "Ok with an inconsistent grid";
+                if (!(g.CellSize > 0) || double.IsInfinity(g.CellSize) || double.IsNaN(g.X0) || double.IsInfinity(g.X0) || double.IsNaN(g.Y0) || double.IsInfinity(g.Y0)) return "Ok with a non-finite origin or cell size";
+                if (g.Z.Any(double.IsInfinity)) return "Ok with an infinite height";
+            } else if (r.Grid != null || r.Message == null) {
+                return "a failure " + r.Status + " with a grid or without a message";
+            }
+            return "";
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        public void MutatedGeoTiffFiles_ReadSafely(bool compressed, bool tiled)
+        {
+            byte[] valid = GeoTiffReaderTests.BuildSampleGeoTiff(compressed, tiled);
+            Assert.Equal("", CheckGeoTiffFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + (compressed ? 101 : 0) + (tiled ? 211 : 0) + 53);
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckGeoTiffFile(data);
+                if (failure != "") failures.Add($"geotiff(comp={compressed},tiled={tiled}) seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
     }
 }

@@ -1,0 +1,896 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+
+namespace g3
+{
+    /// <summary>
+    /// Clean-room Baseline TIFF 6.0 / OGC GeoTIFF 1.1 reader for single-band IEEE floating-point height rasters.
+    /// Supports little-endian (<c>II</c>) and big-endian (<c>MM</c>) classic TIFFs, 32-bit and 64-bit floats,
+    /// uncompressed and zlib/Deflate payloads, stripped and tiled layouts, <c>ModelPixelScaleTag</c> +
+    /// <c>ModelTiepointTag</c> or axis-aligned <c>ModelTransformationTag</c>, <c>GTRasterTypeGeoKey</c>, and
+    /// <c>GDAL_NODATA</c>. Returns a structured <see cref="HeightGridReadResult"/> without throwing on malformed input.
+    /// </summary>
+    public static class GeoTiffReader
+    {
+        const ushort TagImageWidth = 256;
+        const ushort TagImageLength = 257;
+        const ushort TagBitsPerSample = 258;
+        const ushort TagCompression = 259;
+        const ushort TagStripOffsets = 273;
+        const ushort TagOrientation = 274;
+        const ushort TagSamplesPerPixel = 277;
+        const ushort TagRowsPerStrip = 278;
+        const ushort TagStripByteCounts = 279;
+        const ushort TagPlanarConfiguration = 284;
+        const ushort TagPredictor = 317;
+        const ushort TagTileWidth = 322;
+        const ushort TagTileLength = 323;
+        const ushort TagTileOffsets = 324;
+        const ushort TagTileByteCounts = 325;
+        const ushort TagSampleFormat = 339;
+        const ushort TagModelPixelScale = 33550;
+        const ushort TagModelTiepoint = 33922;
+        const ushort TagModelTransformation = 34264;
+        const ushort TagGeoKeyDirectory = 34735;
+        const ushort TagGdalNoData = 42113;
+
+        const ushort GeoKeyRasterType = 1025;
+
+        const ushort TypeByte = 1;
+        const ushort TypeAscii = 2;
+        const ushort TypeShort = 3;
+        const ushort TypeLong = 4;
+        const ushort TypeRational = 5;
+        const ushort TypeSByte = 6;
+        const ushort TypeUndefined = 7;
+        const ushort TypeSShort = 8;
+        const ushort TypeSLong = 9;
+        const ushort TypeSRational = 10;
+        const ushort TypeFloat = 11;
+        const ushort TypeDouble = 12;
+
+        const ushort CompressionNone = 1;
+        const ushort CompressionAdobeDeflate = 8;
+        const ushort CompressionDeflate = 32946;
+
+        struct TagEntry
+        {
+            public ushort Type;
+            public uint Count;
+            public int PayloadOffset;
+        }
+
+        /// <summary>
+        /// Reads a GeoTIFF file from <paramref name="path"/> into a <see cref="HeightGrid"/>.
+        /// </summary>
+        public static HeightGridReadResult ReadFile(string path, HeightGridReadOptions options = null)
+        {
+            if (path == null)
+                return HeightGridReadResult.Fail(HeightGridStatus.IoError, "path is null");
+            try {
+                using (var fs = File.OpenRead(path))
+                    return Read(fs, options);
+            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException) {
+                return HeightGridReadResult.Fail(HeightGridStatus.IoError, e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Reads a GeoTIFF raster from <paramref name="stream"/> into a <see cref="HeightGrid"/>.
+        /// </summary>
+        public static HeightGridReadResult Read(Stream stream, HeightGridReadOptions options = null)
+        {
+            if (stream == null) throw new ArgumentNullException(nameof(stream));
+            try {
+                byte[] bytes = ReadAllBytes(stream);
+                return Read(bytes, options);
+            } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) {
+                return HeightGridReadResult.Fail(HeightGridStatus.IoError, e.Message);
+            }
+        }
+
+        /// <summary>
+        /// Reads a GeoTIFF raster from the in-memory byte array <paramref name="bytes"/>.
+        /// </summary>
+        public static HeightGridReadResult Read(byte[] bytes, HeightGridReadOptions options = null)
+        {
+            if (bytes == null) throw new ArgumentNullException(nameof(bytes));
+            if (options == null) options = new HeightGridReadOptions();
+
+            if (bytes.Length < 8)
+                return HeightGridReadResult.Fail(HeightGridStatus.Truncated, "GeoTIFF header is shorter than 8 bytes");
+
+            bool le;
+            if (bytes[0] == (byte)'I' && bytes[1] == (byte)'I')
+                le = true;
+            else if (bytes[0] == (byte)'M' && bytes[1] == (byte)'M')
+                le = false;
+            else
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "invalid TIFF byte-order marker");
+
+            ushort version = ReadUInt16(bytes, 2, le);
+            if (version == 43)
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "BigTIFF is not supported");
+            if (version != 42)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "unsupported TIFF version " + version);
+
+            uint ifdOffset = ReadUInt32(bytes, 4, le);
+            if (ifdOffset < 8)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "IFD offset points inside TIFF header");
+            if ((long)ifdOffset + 2L > bytes.Length)
+                return HeightGridReadResult.Fail(HeightGridStatus.Truncated, "IFD offset exceeds file length");
+
+            ushort entryCount = ReadUInt16(bytes, (int)ifdOffset, le);
+            long ifdEnd = (long)ifdOffset + 2L + 12L * entryCount;
+            if (ifdEnd > bytes.Length)
+                return HeightGridReadResult.Fail(HeightGridStatus.Truncated, "IFD entries extend past end of file");
+
+            var tags = new Dictionary<ushort, TagEntry>();
+            for (int i = 0; i < entryCount; ++i) {
+                int entryPos = (int)ifdOffset + 2 + i * 12;
+                ushort tagId = ReadUInt16(bytes, entryPos, le);
+                if (!IsRelevantTag(tagId) || tags.ContainsKey(tagId))
+                    continue;
+
+                ushort fieldType = ReadUInt16(bytes, entryPos + 2, le);
+                uint count = ReadUInt32(bytes, entryPos + 4, le);
+                int elemSize = FieldTypeSize(fieldType);
+                if (elemSize <= 0)
+                    return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tag " + tagId + " has invalid TIFF type " + fieldType);
+                if (count == 0)
+                    return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tag " + tagId + " has zero count");
+
+                long totalBytes = (long)elemSize * count;
+                int payloadOffset;
+                if (totalBytes <= 4) {
+                    payloadOffset = entryPos + 8;
+                } else {
+                    uint offset = ReadUInt32(bytes, entryPos + 8, le);
+                    if (offset < 8)
+                        return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tag " + tagId + " offset points inside header");
+                    if ((long)offset + totalBytes > bytes.Length)
+                        return HeightGridReadResult.Fail(HeightGridStatus.Truncated, "tag " + tagId + " payload extends past end of file");
+                    payloadOffset = (int)offset;
+                }
+
+                tags[tagId] = new TagEntry { Type = fieldType, Count = count, PayloadOffset = payloadOffset };
+            }
+
+            if (!TryGetUInt32Scalar(tags, TagImageWidth, bytes, le, out uint widthU, out HeightGridStatus status, out string msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing ImageWidth tag");
+            if (!TryGetUInt32Scalar(tags, TagImageLength, bytes, le, out uint heightU, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing ImageLength tag");
+
+            if (widthU == 0 || heightU == 0)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooSmall, "raster width and height must be positive");
+
+            long maxNodes = Math.Min(options.MaxNodes, 1L << 27);
+            long nodesLong = (long)widthU * heightU;
+            if (nodesLong > maxNodes || widthU > int.MaxValue || heightU > int.MaxValue)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, widthU + "x" + heightU + " exceeds MaxNodes");
+            int nx = (int)widthU;
+            int ny = (int)heightU;
+
+            if (tags.ContainsKey(TagSamplesPerPixel)) {
+                if (!TryGetUInt32Scalar(tags, TagSamplesPerPixel, bytes, le, out uint spp, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (spp != 1)
+                    return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "only single-band rasters are supported (SamplesPerPixel=" + spp + ")");
+            }
+
+            if (!TryGetUInt32Scalar(tags, TagBitsPerSample, bytes, le, out uint bitsPerSample, out status, out msg))
+                return HeightGridReadResult.Fail(status == HeightGridStatus.Ok ? HeightGridStatus.BadHeader : status, msg ?? "missing BitsPerSample tag");
+            if (bitsPerSample != 32 && bitsPerSample != 64)
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "only 32-bit or 64-bit samples are supported (BitsPerSample=" + bitsPerSample + ")");
+            int bytesPerSample = (int)(bitsPerSample / 8);
+
+            if (!tags.ContainsKey(TagSampleFormat))
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "only IEEE floating-point SampleFormat=3 is supported (default unsigned integer SampleFormat=1)");
+            if (!TryGetUInt32Scalar(tags, TagSampleFormat, bytes, le, out uint sampleFormat, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "invalid SampleFormat tag");
+            if (sampleFormat != 3)
+                return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "only IEEE floating-point SampleFormat=3 is supported (got " + sampleFormat + ")");
+
+            ushort compression = CompressionNone;
+            if (tags.ContainsKey(TagCompression)) {
+                if (!TryGetUInt32Scalar(tags, TagCompression, bytes, le, out uint compU, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (compU != CompressionNone && compU != CompressionAdobeDeflate && compU != CompressionDeflate)
+                    return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported TIFF compression " + compU);
+                compression = (ushort)compU;
+            }
+
+            if (tags.ContainsKey(TagPredictor)) {
+                if (!TryGetUInt32Scalar(tags, TagPredictor, bytes, le, out uint predictor, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (predictor != 1)
+                    return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported TIFF predictor " + predictor);
+            }
+
+            if (tags.ContainsKey(TagPlanarConfiguration)) {
+                if (!TryGetUInt32Scalar(tags, TagPlanarConfiguration, bytes, le, out uint planar, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (planar != 1)
+                    return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported PlanarConfiguration " + planar);
+            }
+
+            if (tags.ContainsKey(TagOrientation)) {
+                if (!TryGetUInt32Scalar(tags, TagOrientation, bytes, le, out uint orient, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (orient != 1)
+                    return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported TIFF Orientation " + orient);
+            }
+
+            if (!TryResolvePlacement(tags, bytes, le, nx, ny, options, out double x0, out double y0, out double cellSize, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg);
+
+            double? noData = options.NoDataValue;
+            if (tags.TryGetValue(TagGdalNoData, out TagEntry noDataTag)) {
+                if (noDataTag.Type != TypeAscii)
+                    return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "GDAL_NODATA tag must be ASCII");
+                string rawNoData = Encoding.ASCII.GetString(bytes, noDataTag.PayloadOffset, (int)noDataTag.Count).Trim('\0', ' ', '\t', '\r', '\n');
+                if (rawNoData.Length > 0) {
+                    if (!MeshIOUtil.TryParseDouble(rawNoData, out double parsedNd) || double.IsInfinity(parsedNd))
+                        return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "invalid GDAL_NODATA value '" + rawNoData + "'");
+                    if (!double.IsNaN(parsedNd))
+                        noData = parsedNd;
+                }
+            }
+
+            bool hasStrips = tags.ContainsKey(TagStripOffsets) || tags.ContainsKey(TagStripByteCounts) || tags.ContainsKey(TagRowsPerStrip);
+            bool hasTiles = tags.ContainsKey(TagTileWidth) || tags.ContainsKey(TagTileLength) || tags.ContainsKey(TagTileOffsets) || tags.ContainsKey(TagTileByteCounts);
+            if (hasStrips && hasTiles)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "TIFF cannot mix strip and tile layout tags");
+            if (!hasStrips && !hasTiles)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "missing strip or tile raster layout tags");
+
+            if (hasStrips) {
+                return DecodeStrips(
+                    tags, bytes, le, nx, ny, bytesPerSample, compression, noData, x0, y0, cellSize);
+            }
+
+            return DecodeTiles(
+                tags, bytes, le, nx, ny, bytesPerSample, compression, maxNodes, noData, x0, y0, cellSize);
+        }
+
+        static HeightGridReadResult DecodeStrips(
+            Dictionary<ushort, TagEntry> tags,
+            byte[] bytes,
+            bool le,
+            int nx,
+            int ny,
+            int bytesPerSample,
+            ushort compression,
+            double? noData,
+            double x0,
+            double y0,
+            double cellSize)
+        {
+            if (!TryGetUInt32Array(tags, TagStripOffsets, bytes, le, out uint[] offsets, out HeightGridStatus status, out string msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing StripOffsets tag");
+            if (!TryGetUInt32Array(tags, TagStripByteCounts, bytes, le, out uint[] byteCounts, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing StripByteCounts tag");
+
+            uint rowsPerStrip = (uint)ny;
+            if (tags.ContainsKey(TagRowsPerStrip)) {
+                if (!TryGetUInt32Scalar(tags, TagRowsPerStrip, bytes, le, out uint rps, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+                if (rps == 0)
+                    return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "RowsPerStrip must be positive");
+                rowsPerStrip = Math.Min(rps, (uint)ny);
+            }
+
+            long expectedStrips = ((long)ny + rowsPerStrip - 1) / rowsPerStrip;
+            if (offsets.Length != expectedStrips || byteCounts.Length != expectedStrips)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "strip offset/byteCount array length mismatch");
+
+            for (int s = 0; s < offsets.Length; ++s) {
+                int rowsInStrip = (int)Math.Min(rowsPerStrip, ny - (long)s * rowsPerStrip);
+                long expectedRawBytes = (long)rowsInStrip * nx * bytesPerSample;
+                if (!ValidateChunkRange(bytes, offsets[s], byteCounts[s], compression, expectedRawBytes, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+            }
+
+            double[] z = null;
+            byte[] scratch = new byte[8];
+            byte[] decodedReuse = null;
+
+            for (int s = 0; s < offsets.Length; ++s) {
+                int rowStart = (int)((long)s * rowsPerStrip);
+                int rowsInStrip = Math.Min((int)rowsPerStrip, ny - rowStart);
+                int expectedRawBytes = checked(rowsInStrip * nx * bytesPerSample);
+
+                byte[] srcBuf;
+                int srcOffset;
+                if (compression == CompressionNone) {
+                    srcBuf = bytes;
+                    srcOffset = (int)offsets[s];
+                } else {
+                    if (!DecompressZlibExact(bytes, (int)offsets[s], (int)byteCounts[s], expectedRawBytes, ref decodedReuse, out status, out msg))
+                        return HeightGridReadResult.Fail(status, msg);
+                    srcBuf = decodedReuse;
+                    srcOffset = 0;
+                }
+
+                if (z == null)
+                    z = new double[nx * ny];
+
+                for (int rLocal = 0; rLocal < rowsInStrip; ++rLocal) {
+                    int r = rowStart + rLocal;
+                    int dstRow = nx * (ny - 1 - r);
+                    int srcRow = srcOffset + rLocal * nx * bytesPerSample;
+                    for (int c = 0; c < nx; ++c) {
+                        double val = ReadSample(srcBuf, srcRow + c * bytesPerSample, bytesPerSample, le, scratch);
+                        if (double.IsInfinity(val))
+                            return HeightGridReadResult.Fail(HeightGridStatus.BadValue, "non-finite infinite elevation in GeoTIFF");
+                        z[dstRow + c] = IsNoData(val, noData, bytesPerSample) ? double.NaN : val;
+                    }
+                }
+            }
+
+            return new HeightGridReadResult {
+                Status = HeightGridStatus.Ok,
+                Message = "",
+                Grid = new HeightGrid(z, nx, ny, x0, y0, cellSize)
+            };
+        }
+
+        static HeightGridReadResult DecodeTiles(
+            Dictionary<ushort, TagEntry> tags,
+            byte[] bytes,
+            bool le,
+            int nx,
+            int ny,
+            int bytesPerSample,
+            ushort compression,
+            long maxNodes,
+            double? noData,
+            double x0,
+            double y0,
+            double cellSize)
+        {
+            if (!TryGetUInt32Scalar(tags, TagTileWidth, bytes, le, out uint tileWU, out HeightGridStatus status, out string msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing TileWidth tag");
+            if (!TryGetUInt32Scalar(tags, TagTileLength, bytes, le, out uint tileLU, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing TileLength tag");
+            if (tileWU == 0 || tileLU == 0)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile dimensions must be positive");
+            if ((long)tileWU * tileLU > maxNodes)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile size exceeds MaxNodes");
+            int tileW = (int)tileWU;
+            int tileH = (int)tileLU;
+
+            if (!TryGetUInt32Array(tags, TagTileOffsets, bytes, le, out uint[] offsets, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing TileOffsets tag");
+            if (!TryGetUInt32Array(tags, TagTileByteCounts, bytes, le, out uint[] byteCounts, out status, out msg))
+                return HeightGridReadResult.Fail(status, msg ?? "missing TileByteCounts tag");
+
+            long tilesX = ((long)nx + tileW - 1) / tileW;
+            long tilesY = ((long)ny + tileH - 1) / tileH;
+            long expectedTiles = tilesX * tilesY;
+            if (offsets.Length != expectedTiles || byteCounts.Length != expectedTiles)
+                return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile offset/byteCount array length mismatch");
+
+            long expectedRawBytesLong = (long)tileW * tileH * bytesPerSample;
+            if (expectedRawBytesLong > int.MaxValue)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile byte size exceeds integer limit");
+            int expectedRawBytes = (int)expectedRawBytesLong;
+
+            for (int t = 0; t < offsets.Length; ++t) {
+                if (!ValidateChunkRange(bytes, offsets[t], byteCounts[t], compression, expectedRawBytes, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
+            }
+
+            double[] z = null;
+            byte[] scratch = new byte[8];
+            byte[] decodedReuse = null;
+
+            for (int ty = 0; ty < tilesY; ++ty) {
+                int yStart = ty * tileH;
+                int yCount = Math.Min(tileH, ny - yStart);
+                for (int tx = 0; tx < tilesX; ++tx) {
+                    int tIndex = ty * (int)tilesX + tx;
+                    int xStart = tx * tileW;
+                    int xCount = Math.Min(tileW, nx - xStart);
+
+                    byte[] srcBuf;
+                    int srcOffset;
+                    if (compression == CompressionNone) {
+                        srcBuf = bytes;
+                        srcOffset = (int)offsets[tIndex];
+                    } else {
+                        if (!DecompressZlibExact(bytes, (int)offsets[tIndex], (int)byteCounts[tIndex], expectedRawBytes, ref decodedReuse, out status, out msg))
+                            return HeightGridReadResult.Fail(status, msg);
+                        srcBuf = decodedReuse;
+                        srcOffset = 0;
+                    }
+
+                    if (z == null)
+                        z = new double[nx * ny];
+
+                    for (int rLocal = 0; rLocal < yCount; ++rLocal) {
+                        int r = yStart + rLocal;
+                        int dstRow = nx * (ny - 1 - r) + xStart;
+                        int srcRow = srcOffset + rLocal * tileW * bytesPerSample;
+                        for (int cLocal = 0; cLocal < xCount; ++cLocal) {
+                            double val = ReadSample(srcBuf, srcRow + cLocal * bytesPerSample, bytesPerSample, le, scratch);
+                            if (double.IsInfinity(val))
+                                return HeightGridReadResult.Fail(HeightGridStatus.BadValue, "non-finite infinite elevation in GeoTIFF");
+                            z[dstRow + cLocal] = IsNoData(val, noData, bytesPerSample) ? double.NaN : val;
+                        }
+                    }
+                }
+            }
+
+            return new HeightGridReadResult {
+                Status = HeightGridStatus.Ok,
+                Message = "",
+                Grid = new HeightGrid(z, nx, ny, x0, y0, cellSize)
+            };
+        }
+
+        static bool ValidateChunkRange(
+            byte[] bytes, uint offset, uint byteCount, ushort compression, long expectedRawBytes,
+            out HeightGridStatus status, out string msg)
+        {
+            status = HeightGridStatus.Ok;
+            msg = null;
+            if (offset < 8) {
+                status = HeightGridStatus.BadHeader;
+                msg = "raster payload offset points inside TIFF header";
+                return false;
+            }
+            if ((long)offset + byteCount > bytes.Length) {
+                status = HeightGridStatus.Truncated;
+                msg = "raster payload extends past end of file";
+                return false;
+            }
+            if (compression == CompressionNone) {
+                if (byteCount < expectedRawBytes) {
+                    status = HeightGridStatus.Truncated;
+                    msg = "uncompressed strip/tile is shorter than expected";
+                    return false;
+                }
+            } else {
+                if (byteCount < 2) {
+                    status = HeightGridStatus.Truncated;
+                    msg = "compressed strip/tile is shorter than zlib header";
+                    return false;
+                }
+                byte cmf = bytes[offset];
+                byte flg = bytes[offset + 1];
+                if ((cmf & 0x0F) != 8 || (((cmf << 8) | flg) % 31) != 0) {
+                    status = HeightGridStatus.BadValue;
+                    msg = "invalid zlib header in compressed strip/tile";
+                    return false;
+                }
+                if ((flg & 0x20) != 0) {
+                    status = HeightGridStatus.UnsupportedFormat;
+                    msg = "preset zlib dictionary is not supported";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        static bool DecompressZlibExact(
+            byte[] src, int offset, int byteCount, int expectedRawBytes, ref byte[] reuseBuffer,
+            out HeightGridStatus status, out string msg)
+        {
+            status = HeightGridStatus.Ok;
+            msg = null;
+            if (expectedRawBytes == 0)
+                return true;
+
+            try {
+                using (var ms = new MemoryStream(src, offset + 2, byteCount - 2, false))
+                using (var ds = new DeflateStream(ms, CompressionMode.Decompress, false)) {
+                    if (reuseBuffer != null && reuseBuffer.Length >= expectedRawBytes) {
+                        int totalRead = 0;
+                        while (totalRead < expectedRawBytes) {
+                            int n = ds.Read(reuseBuffer, totalRead, expectedRawBytes - totalRead);
+                            if (n == 0) {
+                                status = HeightGridStatus.Truncated;
+                                msg = "compressed strip/tile decoded fewer bytes than expected";
+                                return false;
+                            }
+                            totalRead += n;
+                        }
+                        int extra = ds.ReadByte();
+                        if (extra >= 0) {
+                            status = HeightGridStatus.BadValue;
+                            msg = "compressed strip/tile decoded more bytes than expected";
+                            return false;
+                        }
+                        return true;
+                    }
+
+                    byte[] chunk = new byte[Math.Min(expectedRawBytes, 8192)];
+                    using (var outMs = new MemoryStream(Math.Min(expectedRawBytes, Math.Max(4096, byteCount * 4)))) {
+                        int totalRead = 0;
+                        while (totalRead < expectedRawBytes) {
+                            int want = Math.Min(chunk.Length, expectedRawBytes - totalRead);
+                            int n = ds.Read(chunk, 0, want);
+                            if (n == 0) {
+                                status = HeightGridStatus.Truncated;
+                                msg = "compressed strip/tile decoded fewer bytes than expected";
+                                return false;
+                            }
+                            outMs.Write(chunk, 0, n);
+                            totalRead += n;
+                        }
+                        int extra = ds.ReadByte();
+                        if (extra >= 0) {
+                            status = HeightGridStatus.BadValue;
+                            msg = "compressed strip/tile decoded more bytes than expected";
+                            return false;
+                        }
+                        reuseBuffer = outMs.ToArray();
+                        return true;
+                    }
+                }
+            } catch (InvalidDataException e) {
+                status = HeightGridStatus.BadValue;
+                msg = "corrupt Deflate stream: " + e.Message;
+                return false;
+            }
+        }
+
+        static bool TryResolvePlacement(
+            Dictionary<ushort, TagEntry> tags,
+            byte[] bytes,
+            bool le,
+            int nx,
+            int ny,
+            HeightGridReadOptions options,
+            out double x0,
+            out double y0,
+            out double cellSize,
+            out HeightGridStatus status,
+            out string msg)
+        {
+            x0 = 0;
+            y0 = 0;
+            cellSize = 0;
+            status = HeightGridStatus.BadHeader;
+            msg = null;
+
+            double sx, sy, xTL, yTL;
+
+            if (tags.TryGetValue(TagModelPixelScale, out TagEntry scaleTag) && tags.TryGetValue(TagModelTiepoint, out TagEntry tieTag)) {
+                if (!TryReadDoubleArray(scaleTag, bytes, le, 2, out double[] scale, out status, out msg))
+                    return false;
+                if (!TryReadDoubleArray(tieTag, bytes, le, 6, out double[] tie, out status, out msg))
+                    return false;
+
+                sx = scale[0];
+                sy = scale[1];
+                if (!IsFinite(sx) || !IsFinite(sy) || sx <= 0 || sy <= 0) {
+                    status = sx < 0 || sy < 0 ? HeightGridStatus.UnsupportedFormat : HeightGridStatus.BadHeader;
+                    msg = "ModelPixelScaleTag must have positive finite X and Y scales";
+                    return false;
+                }
+
+                double iTie = tie[0], jTie = tie[1], xTie = tie[3], yTie = tie[4];
+                if (!IsFinite(iTie) || !IsFinite(jTie) || !IsFinite(xTie) || !IsFinite(yTie)) {
+                    status = HeightGridStatus.BadHeader;
+                    msg = "ModelTiepointTag contains non-finite coordinates";
+                    return false;
+                }
+
+                xTL = xTie - iTie * sx;
+                yTL = yTie + jTie * sy;
+            } else if (tags.TryGetValue(TagModelTransformation, out TagEntry xformTag)) {
+                if (xformTag.Count != 16) {
+                    status = HeightGridStatus.BadHeader;
+                    msg = "ModelTransformationTag must contain 16 values";
+                    return false;
+                }
+                if (!TryReadDoubleArray(xformTag, bytes, le, 16, out double[] m, out status, out msg))
+                    return false;
+                for (int k = 0; k < 12; ++k) {
+                    if (!IsFinite(m[k])) {
+                        status = HeightGridStatus.BadHeader;
+                        msg = "ModelTransformationTag contains non-finite entries";
+                        return false;
+                    }
+                }
+                if (Math.Abs(m[1]) > 1e-9 || Math.Abs(m[4]) > 1e-9 || Math.Abs(m[2]) > 1e-9 ||
+                    Math.Abs(m[6]) > 1e-9 || Math.Abs(m[8]) > 1e-9 || Math.Abs(m[9]) > 1e-9) {
+                    status = HeightGridStatus.UnsupportedFormat;
+                    msg = "rotated or sheared ModelTransformationTag is not supported";
+                    return false;
+                }
+                sx = m[0];
+                sy = -m[5];
+                if (sx == 0 || sy == 0) {
+                    status = HeightGridStatus.BadHeader;
+                    msg = "ModelTransformationTag has zero scale";
+                    return false;
+                }
+                if (sx < 0 || sy < 0) {
+                    status = HeightGridStatus.UnsupportedFormat;
+                    msg = "negative or inverted axis in ModelTransformationTag is not supported";
+                    return false;
+                }
+                xTL = m[3];
+                yTL = m[7];
+            } else {
+                status = HeightGridStatus.BadHeader;
+                msg = "missing GeoTIFF placement tags (ModelPixelScaleTag+ModelTiepointTag or ModelTransformationTag)";
+                return false;
+            }
+
+            if (Math.Abs(sx - sy) > options.GridTolerance * Math.Max(sx, sy)) {
+                status = HeightGridStatus.NonSquareCells;
+                msg = "non-square GeoTIFF pixels: dx=" + sx + ", dy=" + sy;
+                return false;
+            }
+            cellSize = sx == sy ? sx : 0.5 * (sx + sy);
+
+            bool pixelIsPoint = false;
+            if (tags.TryGetValue(TagGeoKeyDirectory, out TagEntry geoKeysTag)) {
+                if (geoKeysTag.Type != TypeShort || geoKeysTag.Count < 4) {
+                    status = HeightGridStatus.BadHeader;
+                    msg = "GeoKeyDirectoryTag must be a SHORT array with at least 4 entries";
+                    return false;
+                }
+                ushort numberOfKeys = ReadUInt16(bytes, geoKeysTag.PayloadOffset + 6, le);
+                if ((long)geoKeysTag.Count < 4L + 4L * numberOfKeys) {
+                    status = HeightGridStatus.BadHeader;
+                    msg = "GeoKeyDirectoryTag length is smaller than key count declares";
+                    return false;
+                }
+                for (int k = 0; k < numberOfKeys; ++k) {
+                    int pos = geoKeysTag.PayloadOffset + (4 + 4 * k) * 2;
+                    ushort keyId = ReadUInt16(bytes, pos, le);
+                    ushort tiffLoc = ReadUInt16(bytes, pos + 2, le);
+                    ushort count = ReadUInt16(bytes, pos + 4, le);
+                    ushort valOff = ReadUInt16(bytes, pos + 6, le);
+                    if (keyId == GeoKeyRasterType) {
+                        if (tiffLoc != 0 || count != 1) {
+                            status = HeightGridStatus.UnsupportedFormat;
+                            msg = "GTRasterTypeGeoKey must be an inline single SHORT value";
+                            return false;
+                        }
+                        if (valOff == 1)
+                            pixelIsPoint = false;
+                        else if (valOff == 2)
+                            pixelIsPoint = true;
+                        else {
+                            status = HeightGridStatus.UnsupportedFormat;
+                            msg = "unsupported GTRasterTypeGeoKey value " + valOff;
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            if (pixelIsPoint) {
+                x0 = xTL;
+                y0 = yTL - (ny - 1) * cellSize;
+            } else {
+                x0 = xTL + 0.5 * cellSize;
+                y0 = yTL - (ny - 0.5) * cellSize;
+            }
+
+            if (!IsFinite(x0) || !IsFinite(y0) || !IsFinite(cellSize) || cellSize <= 0) {
+                status = HeightGridStatus.BadHeader;
+                msg = "non-finite grid origin computed from GeoTIFF metadata";
+                return false;
+            }
+
+            status = HeightGridStatus.Ok;
+            return true;
+        }
+
+        static bool IsRelevantTag(ushort tagId)
+        {
+            switch (tagId) {
+                case TagImageWidth:
+                case TagImageLength:
+                case TagBitsPerSample:
+                case TagCompression:
+                case TagStripOffsets:
+                case TagOrientation:
+                case TagSamplesPerPixel:
+                case TagRowsPerStrip:
+                case TagStripByteCounts:
+                case TagPlanarConfiguration:
+                case TagPredictor:
+                case TagTileWidth:
+                case TagTileLength:
+                case TagTileOffsets:
+                case TagTileByteCounts:
+                case TagSampleFormat:
+                case TagModelPixelScale:
+                case TagModelTiepoint:
+                case TagModelTransformation:
+                case TagGeoKeyDirectory:
+                case TagGdalNoData:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        static int FieldTypeSize(ushort fieldType)
+        {
+            switch (fieldType) {
+                case TypeByte:
+                case TypeAscii:
+                case TypeSByte:
+                case TypeUndefined:
+                    return 1;
+                case TypeShort:
+                case TypeSShort:
+                    return 2;
+                case TypeLong:
+                case TypeSLong:
+                case TypeFloat:
+                    return 4;
+                case TypeRational:
+                case TypeSRational:
+                case TypeDouble:
+                    return 8;
+                default:
+                    return 0;
+            }
+        }
+
+        static bool TryGetUInt32Scalar(
+            Dictionary<ushort, TagEntry> tags, ushort tagId, byte[] bytes, bool le,
+            out uint value, out HeightGridStatus status, out string msg)
+        {
+            value = 0;
+            if (!tags.TryGetValue(tagId, out TagEntry tag)) {
+                status = HeightGridStatus.BadHeader;
+                msg = null;
+                return false;
+            }
+            if (tag.Count != 1) {
+                status = HeightGridStatus.UnsupportedFormat;
+                msg = "tag " + tagId + " expected scalar count=1 but got " + tag.Count;
+                return false;
+            }
+            if (tag.Type == TypeShort) {
+                value = ReadUInt16(bytes, tag.PayloadOffset, le);
+                status = HeightGridStatus.Ok;
+                msg = null;
+                return true;
+            }
+            if (tag.Type == TypeLong) {
+                value = ReadUInt32(bytes, tag.PayloadOffset, le);
+                status = HeightGridStatus.Ok;
+                msg = null;
+                return true;
+            }
+            status = HeightGridStatus.BadHeader;
+            msg = "tag " + tagId + " has unexpected integer field type " + tag.Type;
+            return false;
+        }
+
+        static bool TryGetUInt32Array(
+            Dictionary<ushort, TagEntry> tags, ushort tagId, byte[] bytes, bool le,
+            out uint[] values, out HeightGridStatus status, out string msg)
+        {
+            values = null;
+            if (!tags.TryGetValue(tagId, out TagEntry tag)) {
+                status = HeightGridStatus.BadHeader;
+                msg = null;
+                return false;
+            }
+            if (tag.Type != TypeShort && tag.Type != TypeLong) {
+                status = HeightGridStatus.BadHeader;
+                msg = "tag " + tagId + " must be SHORT or LONG array";
+                return false;
+            }
+            if (tag.Count > int.MaxValue) {
+                status = HeightGridStatus.TooLarge;
+                msg = "tag " + tagId + " array count exceeds limit";
+                return false;
+            }
+            int n = (int)tag.Count;
+            values = new uint[n];
+            int step = tag.Type == TypeShort ? 2 : 4;
+            for (int i = 0; i < n; ++i) {
+                int p = tag.PayloadOffset + i * step;
+                values[i] = step == 2 ? ReadUInt16(bytes, p, le) : ReadUInt32(bytes, p, le);
+            }
+            status = HeightGridStatus.Ok;
+            msg = null;
+            return true;
+        }
+
+        static bool TryReadDoubleArray(
+            TagEntry tag, byte[] bytes, bool le, int minCount,
+            out double[] values, out HeightGridStatus status, out string msg)
+        {
+            values = null;
+            if (tag.Type != TypeDouble || tag.Count < minCount || tag.Count > int.MaxValue) {
+                status = HeightGridStatus.BadHeader;
+                msg = "expected DOUBLE array with at least " + minCount + " elements";
+                return false;
+            }
+            int n = (int)tag.Count;
+            values = new double[n];
+            byte[] scratch = new byte[8];
+            for (int i = 0; i < n; ++i)
+                values[i] = ReadDouble(bytes, tag.PayloadOffset + i * 8, le, scratch);
+            status = HeightGridStatus.Ok;
+            msg = null;
+            return true;
+        }
+
+        static double ReadSample(byte[] buf, int pos, int bytesPerSample, bool le, byte[] scratch)
+        {
+            return bytesPerSample == 4 ? ReadSingle(buf, pos, le, scratch) : ReadDouble(buf, pos, le, scratch);
+        }
+
+        static float ReadSingle(byte[] buf, int pos, bool le, byte[] scratch)
+        {
+            if (BitConverter.IsLittleEndian == le)
+                return BitConverter.ToSingle(buf, pos);
+            scratch[0] = buf[pos + 3];
+            scratch[1] = buf[pos + 2];
+            scratch[2] = buf[pos + 1];
+            scratch[3] = buf[pos];
+            return BitConverter.ToSingle(scratch, 0);
+        }
+
+        static double ReadDouble(byte[] buf, int pos, bool le, byte[] scratch)
+        {
+            if (BitConverter.IsLittleEndian == le)
+                return BitConverter.ToDouble(buf, pos);
+            for (int i = 0; i < 8; ++i)
+                scratch[i] = buf[pos + 7 - i];
+            return BitConverter.ToDouble(scratch, 0);
+        }
+
+        static ushort ReadUInt16(byte[] buf, int pos, bool le)
+        {
+            return le
+                ? (ushort)(buf[pos] | (buf[pos + 1] << 8))
+                : (ushort)((buf[pos] << 8) | buf[pos + 1]);
+        }
+
+        static uint ReadUInt32(byte[] buf, int pos, bool le)
+        {
+            return le
+                ? (uint)(buf[pos] | (buf[pos + 1] << 8) | (buf[pos + 2] << 16) | (buf[pos + 3] << 24))
+                : (uint)((buf[pos] << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]);
+        }
+
+        static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+        static bool IsNoData(double v, double? noData, int bytesPerSample)
+        {
+            if (double.IsNaN(v))
+                return true;
+            if (!noData.HasValue)
+                return false;
+            if (v == noData.Value)
+                return true;
+            return bytesPerSample == 4 && v == (double)(float)noData.Value;
+        }
+
+        static byte[] ReadAllBytes(Stream stream)
+        {
+            if (stream is MemoryStream ms && ms.TryGetBuffer(out ArraySegment<byte> seg)) {
+                int remaining = seg.Count - (int)ms.Position;
+                if (remaining <= 0)
+                    return new byte[0];
+                byte[] copy = new byte[remaining];
+                Buffer.BlockCopy(seg.Array, seg.Offset + (int)ms.Position, copy, 0, remaining);
+                return copy;
+            }
+            using (var copy = new MemoryStream()) {
+                stream.CopyTo(copy);
+                return copy.ToArray();
+            }
+        }
+    }
+}
