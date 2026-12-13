@@ -1668,6 +1668,11 @@ namespace geometry3Sharp.Tests
             Assert.True(part.UsedPartition);
             Assert.Equal(0, part.ParallelVsSerialBitMismatches);
             Assert.Equal("", part.PartitionedNotCleanReason);
+
+            var warmed = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
+                44, 1e-6, warmupRuns: 1, timedRuns: 1);
+            Assert.Equal(0, warmed.ParallelVsSerialBitMismatches);
+            Assert.True(warmed.PartitionedParallelMs > 0);
         }
     }
 }
