@@ -403,6 +403,17 @@ static class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
+            foreach (string stage in new[] { "fan", "minimal_noopt" }) {   // (#2657 diagnosis: where do the intersections come from)
+                var dm = new DMesh3(punched);
+                var dl = new MeshBoundaryLoops(dm).Loops[0];
+                try {
+                    int[] nt;
+                    if (stage == "fan") { var sf = new SimpleHoleFiller(dm, dl); if (!sf.Fill(1)) continue; nt = sf.NewTriangles; }
+                    else { var mf = new MinimalHoleFill(dm, dl) { OptimizeDevelopability = false, OptimizeTriangles = false }; if (!mf.Apply()) continue; nt = NewTriangles(punched, dm); }
+                    var r = gs.HoleFillIntersections.Find(dm, nt, false);
+                    row[key + "_" + stage + "_int_nn"] = r.NewNew; row[key + "_" + stage + "_int_no"] = r.NewOld;
+                } catch (Exception e) { row[key + "_" + stage + "_error"] = Head(e.Message); }
+            }
             foreach (string filler in new[] { "minimal", "smoothed", "liepa", "biharmonic", "auto" }) {
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
@@ -424,6 +435,8 @@ static class Program
                 fillTris = NewTriangles(punched, m);   // (not the filler's own list: AutoHoleFill never sets it; a triangle is new when no triangle of the punched mesh has its vertices)
                 if (fillTris.Length == 0) { Defect(filler + "_ok_without_triangles", 1); continue; }
                 if (!m.IsClosed()) { Defect(filler + "_not_closed", 1); continue; }
+                var ints = gs.HoleFillIntersections.Find(m, fillTris, false);   // (which pairs: two new triangles, or a new one and the rest; #2657)
+                row[k + "_int_nn"] = ints.NewNew; row[k + "_int_no"] = ints.NewOld;
                 string nc = MeshRobustRepair.NotCleanReason(m, true);
                 if (nc != "") { Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc); continue; }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
