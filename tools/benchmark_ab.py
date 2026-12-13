@@ -98,16 +98,26 @@ def exit_code(rows):
 def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     """One `profile` process. On a failure only the exit code is reported: the command (runner paths) and stderr (an exception
     message could carry coordinates) are not echoed."""
-    cmd = ["dotnet", dll, "profile", "--repeat", str(repeat), "--ops", ops] + shlex.split(common) + shlex.split(extra) + cases
+    env = dict(os.environ)
+    toks = shlex.split(extra)
+    for tk in list(toks):   # AUDIT (throwaway): --gc-conserve=N sets DOTNET_GCConserveMemory for this process only
+        if tk.startswith("--gc-conserve="):
+            env["DOTNET_GCConserveMemory"] = tk.split("=", 1)[1]
+            toks.remove(tk)
+    cmd = ["dotnet", dll, "profile", "--repeat", str(repeat), "--ops", ops] + shlex.split(common) + toks + cases
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         sys.stderr.write("profile timed out after %d s\n" % timeout)
         raise SystemExit(2)
     if p.returncode != 0:
         sys.stderr.write("profile failed with exit code %d\n" % p.returncode)
         raise SystemExit(2)
+    for line in p.stdout.splitlines():   # MEASUREMENT (B2 step 1, remove before merge): numbers only
+        if line.startswith("{") and '"peak_ws_mb"' in line:
+            r = json.loads(line)
+            print("ROW", extra, r.get("op"), r.get("ms"), r.get("peak_ws_mb"), json.dumps(r.get("gc")), json.dumps(r.get("phases_ms")), json.dumps({k: v for k, v in r.get("counts", {}).items() if k.startswith("l2_") or k in ("pieces", "edge_partner_pairs")}), flush=True)
     return p.stdout, time.time() - t0
 
 

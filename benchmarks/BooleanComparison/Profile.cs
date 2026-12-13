@@ -46,7 +46,17 @@ static class Profile
         ["keep-local-after-grow"] = (_, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
         ["footprint"] = (b, on) => { if (b != null) b.CrossingFootprint = on; },
         ["local-first-search"] = (_, on) => MeshRoundingRepair.NoLocalFirstSearchOnThisThread = on == false,
+        ["edge-partners"] = (b, on) => { if (b != null) b.RecordEdgePartners = on; },
     };
+
+    static Dictionary<string, object> gc_info()
+    {
+        var i = GC.GetGCMemoryInfo(GCKind.Any);
+        return new Dictionary<string, object> { ["g0"] = GC.CollectionCount(0), ["g1"] = GC.CollectionCount(1), ["g2"] = GC.CollectionCount(2),
+            ["heap_mb"] = i.HeapSizeBytes >> 20, ["committed_mb"] = i.TotalCommittedBytes >> 20, ["frag_mb"] = i.FragmentedBytes >> 20,
+            ["pause_ms"] = (long)GC.GetTotalPauseDuration().TotalMilliseconds, ["alloc_mb"] = GC.GetTotalAllocatedBytes() >> 20,
+            ["conserve"] = Environment.GetEnvironmentVariable("DOTNET_GCConserveMemory") ?? "" };
+    }
 
     public static int Run(string[] args)
     {
@@ -54,7 +64,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
-        bool footprintCounts = false;
+        bool footprintCounts = false, edgePartners = false;
         string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
@@ -66,6 +76,8 @@ static class Profile
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
             else if (args[i] == "--footprint-counts") footprintCounts = true;
+            else if (args[i] == "--edge-partners") edgePartners = true;
+            else if (args[i] == "--partner-mode") { edgePartners = true; g3.ExactMeshArrangement.PartnerMode = int.Parse(args[++i]); }
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
@@ -159,6 +171,7 @@ static class Profile
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
                     boolean.CountFootprint = footprintCounts;
+                    boolean.RecordEdgePartners = edgePartners;
                     if (ab != null)
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
@@ -203,6 +216,8 @@ static class Profile
                         ["counts"] = boolean.Counts,
                         ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
+                        ["peak_ws_mb"] = Math.Round(Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0, 1),
+                        ["gc"] = gc_info(),
                     };
                     if (nearStats != null)
                         best["near"] = nearStats;
