@@ -1050,7 +1050,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             });
             _shadowDsv = _device.CreateDepthStencilView(_shadowTex, new DepthStencilViewDescription(_shadowTex, DepthStencilViewDimension.Texture2D, Format.D32_Float, 0));
             _shadowSrv = _device.CreateShaderResourceView(_shadowTex, new ShaderResourceViewDescription(_shadowTex, ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
-            _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
+            _blendAlpha = _device.CreateBlendState(BlendDescription.NonPremultiplied);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
             _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
 
