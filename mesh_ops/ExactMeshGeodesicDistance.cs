@@ -46,6 +46,7 @@ namespace g3
         // the compaction of the dead (emptied) windows of a side list: speed only, the scan skips dead windows anyway.
         // Internal so a test can force it on every dead window (terrain 41^2 reaches at most 7 dead windows on one side).
         internal bool ForceCompaction;
+        internal bool DisableCannotDominateForTests;
         internal int Compactions;
 
         /// <summary> per vertex id: a lower and an upper bound of the polyhedral distance to the nearest source. NaN for
@@ -478,6 +479,55 @@ namespace g3
             return new ExactInterval(slo, shi);
         }
 
+        static bool IsFiniteDouble(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
+
+        // Certified witness check for Dominated(a, sa, b, sb, l, r): if some valid pair (pa in sa, pb in sb) with
+        // (aSigLo, bSigHi) satisfies dist(pa, (t, 0)) + aSigLo <= dist(pb, (t, 0)) + bSigHi for every t in [l, r],
+        // then no outward-rounded interval or Clarke MV check in Dominated can ever prove Fn(a) > Fn(b) on any
+        // sub-interval of [l, r]. Here ya = sa.Y.Hi <= 0, yb = sb.Y.Lo <= 0 minimize |t - pa| - |t - pb| on y <= 0
+        // against worst-case (y_b), and f(t) = dist(pa, t) - dist(pb, t) + (aSigLo - bSigHi) has at most one interior
+        // local maximum (at the line through pa and pb when ya < yb < 0, or the cusp t = xb when yb == 0).
+        internal static bool CannotDominate(double aSigLo, P2 sa, double bSigHi, P2 sb, double l, double r)
+        {
+            double ya = sa.Y.Hi, yb = sb.Y.Lo;
+            if (!(ya <= 0 && yb <= 0) || !IsFiniteDouble(ya) || !IsFiniteDouble(yb)) return false;
+            if (!IsFiniteDouble(sa.X.Lo) || !IsFiniteDouble(sa.X.Hi) || !IsFiniteDouble(sb.X.Lo) || !IsFiniteDouble(sb.X.Hi)) return false;
+            if (!IsFiniteDouble(aSigLo) || !IsFiniteDouble(bSigHi)) return false;
+
+            double xa, xb;
+            if (r <= sa.X.Lo && r <= sb.X.Lo) {
+                xa = sa.X.Lo; xb = sb.X.Hi;
+            } else if (l >= sa.X.Hi && l >= sb.X.Hi) {
+                xa = sa.X.Hi; xb = sb.X.Lo;
+            } else {
+                double ovLo = Math.Max(sa.X.Lo, sb.X.Lo), ovHi = Math.Min(sa.X.Hi, sb.X.Hi);
+                if (ovLo <= ovHi) {
+                    double m = 0.5 * l + 0.5 * r;
+                    double xm = Math.Min(ovHi, Math.Max(ovLo, m));
+                    xa = xm; xb = xm;
+                } else if (sa.X.Hi < sb.X.Lo) {
+                    xa = sa.X.Hi; xb = sb.X.Lo;
+                } else {
+                    xa = sa.X.Lo; xb = sb.X.Hi;
+                }
+            }
+
+            if (xa == xb && ya == yb && aSigLo <= bSigHi) return true;
+
+            ExactInterval sigDiff = I(aSigLo) - I(bSigHi);
+            ExactInterval pairDist = Sqrt(Sq(I(xa) - I(xb)) + Sq(I(ya) - I(yb)));
+            if ((pairDist + sigDiff).Hi <= 0) return true;
+
+            P2 pa = new P2(I(xa), I(ya)), pb = new P2(I(xb), I(yb));
+            if (((Dist(pa, I(l), I(0)) - Dist(pb, I(l), I(0))) + sigDiff).Hi > 0) return false;
+            if (((Dist(pa, I(r), I(0)) - Dist(pb, I(r), I(0))) + sigDiff).Hi > 0) return false;
+
+            if (yb < 0 && ya >= yb) return true;
+            if (yb == 0) return xb <= l || xb >= r;
+            ExactInterval ts = (I(ya) * I(xb) - I(yb) * I(xa)) / (I(ya) - I(yb));
+            return ts.Hi <= l || ts.Lo >= r;
+        }
+
         // the parts of [l, r] (inside b's inner interval) where a is certainly worse than b, to resolution (r - l) / 2^depth
         // (Hansen-Walster monotonicity + depth-step 1D bisection and Clarke Mean-Value Form in ExactInterval)
         void Dominated(Window a, P2 sa, Window b, P2 sb, double l, double r, int depth, List<(double l, double r)> rem)
@@ -487,6 +537,7 @@ namespace g3
             ExactInterval fa = Fn(a, sa, l, r), fb = Fn(b, sb, l, r);
             if (fa.Lo > fb.Hi) { rem.Add((l, r)); return; }
             if (fa.Hi <= fb.Lo) return;
+            if (!DisableCannotDominateForTests && CannotDominate(a.SigLo, sa, b.SigHi, sb, l, r)) return;
             ExactInterval dg = Slope(sa, l, r) - Slope(sb, l, r);
             if (dg.Lo >= 0) {
                 if (Fn(a, sa, l, l).Lo > Fn(b, sb, l, l).Hi) { rem.Add((l, r)); return; }

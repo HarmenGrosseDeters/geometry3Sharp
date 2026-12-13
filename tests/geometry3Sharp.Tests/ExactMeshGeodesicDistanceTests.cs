@@ -1271,11 +1271,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { (0.5, 2.5) }, remAInf.ToArray());
             Assert.Equal(1, cAInf);
 
-            // 5) End-to-end saddle 21x21: DominatedCalls pinned (125,108 vs ~1.5M naive 127-node tree) and scales bit-for-bit under 2^k
+            // 5) End-to-end saddle 21x21: DominatedCalls pinned (28,380 with CannotDominate vs 125,108 before and ~1.5M naive 127-node tree) and scales bit-for-bit under 2^k
             DMesh3 m0 = Family("saddle", 0.3, 21);
             int src = FamilySource("centre", 21);
             var g0 = Run(m0, src);
-            Assert.Equal(125108, g0.DominatedCalls);
+            Assert.Equal(28380, g0.DominatedCalls);
             foreach (double sc in new[] { Math.Pow(2, -10), Math.Pow(2, 10) }) {
                 DMesh3 ms = new DMesh3(m0);
                 MeshTransforms.Scale(ms, sc);
@@ -1382,6 +1382,182 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(removedPieces > 500, $"removedPieces={removedPieces}");
+        }
+
+        static List<(double l, double r)> RunDominated(ExactMeshGeodesicDistance g, double sigLoA, double sigHiA, ExactMeshGeodesicDistance.P2 sa, double sigLoB, double sigHiB, ExactMeshGeodesicDistance.P2 sb, double l, double r, int depth)
+        {
+            Type wt = typeof(ExactMeshGeodesicDistance).GetNestedType("Window", System.Reflection.BindingFlags.NonPublic);
+            var dom = typeof(ExactMeshGeodesicDistance).GetMethod("Dominated", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            object a = Activator.CreateInstance(wt, true), b = Activator.CreateInstance(wt, true);
+            wt.GetField("SigLo").SetValue(a, sigLoA); wt.GetField("SigHi").SetValue(a, sigHiA);
+            wt.GetField("SigLo").SetValue(b, sigLoB); wt.GetField("SigHi").SetValue(b, sigHiB);
+            var rem = new List<(double l, double r)>();
+            g.DominatedCalls = 0;
+            dom.Invoke(g, new object[] { a, sa, b, sb, l, r, depth, rem });
+            return rem;
+        }
+
+        [Fact]
+        public void CannotDominate_DominatedCases_ReturnFalseAndPrune()
+        {
+            DMesh3 m = Grid(1, 3, (x, y) => 0);
+            var gPatched = new ExactMeshGeodesicDistance(m);
+            var gPlain = new ExactMeshGeodesicDistance(m) { DisableCannotDominateForTests = true };
+
+            // 1. Interior local maximum (ya < yb < 0): endpoints negative (-0.208), midpoint t = 0 positive (+0.2) — kills M1 (dropped ya >= yb).
+            var sa1 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-2));
+            var sb1 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0, sa1, 0.8, sb1, -2, 2));
+            var remP1 = RunDominated(gPatched, 0, 0, sa1, 0.8, 0.8, sb1, -2, 2, 6);
+            var remU1 = RunDominated(gPlain, 0, 0, sa1, 0.8, 0.8, sb1, -2, 2, 6);
+            Assert.NotEmpty(remP1);
+            Assert.Equal(remU1, remP1);
+
+            // 2. Strictly dominated with y uncertainty — kills M2 (wrong-side witness ya/yb swap).
+            var sa2 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), new ExactInterval(-2.0, -1.5));
+            var sb2 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), new ExactInterval(-1.0, -0.5));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0, sa2, 0.2, sb2, -0.5, 0.5));
+            var remP2 = RunDominated(gPatched, 0, 0, sa2, 0.2, 0.2, sb2, -0.5, 0.5, 6);
+            Assert.Single(remP2);
+            Assert.Equal((-0.5, 0.5), remP2[0]);
+
+            // 3. Edge-line cusp at xb = 0 inside (l, r) when yb == 0 — kills M5 (dropped yb == 0 cusp guard).
+            var sa3 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            var sb3 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(0));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0, sa3, 0.5, sb3, -2, 2));
+            var remP3 = RunDominated(gPatched, 0, 0, sa3, 0.5, 0.5, sb3, -2, 2, 6);
+            var remU3 = RunDominated(gPlain, 0, 0, sa3, 0.5, 0.5, sb3, -2, 2, 6);
+            Assert.NotEmpty(remP3);
+            Assert.Equal(remU3, remP3);
+        }
+
+        [Fact]
+        public void CannotDominate_NotDominatedCases_ReturnTrueAndSkipRecursion()
+        {
+            DMesh3 m = Grid(1, 3, (x, y) => 0);
+            var g = new ExactMeshGeodesicDistance(m);
+
+            // 1. Overlapping boxes of nonzero radius with slightly separated sigmas: without CannotDominate, depth=6 executes 127 calls.
+            var sa1 = new ExactMeshGeodesicDistance.P2(new ExactInterval(-1e-4, 1e-4), new ExactInterval(-1.0001, -0.9999));
+            var sb1 = sa1;
+            Assert.True(ExactMeshGeodesicDistance.CannotDominate(1.0, sa1, 1.0 + 1e-9, sb1, 0, 1));
+            var rem1 = RunDominated(g, 1.0, 1.0001, sa1, 1.0, 1.0 + 1e-9, sb1, 0, 1, 6);
+            Assert.Empty(rem1);
+            Assert.Equal(1, g.DominatedCalls);
+
+            // 2. Non-overlapping boxes on both sides of the interval with ya >= yb (yb < 0).
+            var sa2 = new ExactMeshGeodesicDistance.P2(new ExactInterval(-0.2, 0.0), new ExactInterval(-1.1, -1.0));
+            var sb2 = new ExactMeshGeodesicDistance.P2(new ExactInterval(1.0, 1.2), new ExactInterval(-2.1, -2.0));
+            Assert.True(ExactMeshGeodesicDistance.CannotDominate(0.5, sa2, 0.5, sb2, 0, 1));
+            var rem2 = RunDominated(g, 0.5, 0.6, sa2, 0.4, 0.5, sb2, 0, 1, 6);
+            Assert.Empty(rem2);
+            Assert.Equal(1, g.DominatedCalls);
+
+            // 3. ya < yb < 0 with collinear ray crossing ts strictly outside (l, r): ts = 0 outside [1.5, 3.0], max on [1.5, 3.0] is at t = 1.5 (2.5 - sqrt(3.25) ~= 0.6972 < 0.75).
+            var sa3 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-2));
+            var sb3 = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            Assert.True(ExactMeshGeodesicDistance.CannotDominate(0, sa3, 0.75, sb3, 1.5, 3.0));
+            var rem3 = RunDominated(g, 0, 0.05, sa3, 0.7, 0.75, sb3, 1.5, 3.0, 6);
+            Assert.Empty(rem3);
+            Assert.Equal(1, g.DominatedCalls);
+        }
+
+        [Fact]
+        public void CannotDominate_ExactTieCases_ReturnTrue()
+        {
+            DMesh3 m = Grid(1, 3, (x, y) => 0);
+            var g = new ExactMeshGeodesicDistance(m);
+
+            // 1. Exact witness tie: identical point (pa == pb) and identical sigma (aSigLo == bSigHi) — kills M3 (<= vs <).
+            var sTie = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            Assert.True(ExactMeshGeodesicDistance.CannotDominate(1.0, sTie, 1.0, sTie, 0, 1));
+            var remPair = RunDominated(g, 1.0, 1.1, sTie, 0.9, 1.0, sTie, 0, 1, 6);
+            Assert.Empty(remPair);
+            Assert.Equal(1, g.DominatedCalls);
+
+            // 2. Endpoint cusp tie on y = 0 (yb == 0, xb == l == 0 exact): dist(pa, 0) + 0 == 1.0 == dist(pb, 0) + 1.0 (with 1e-14 slack for interval rounding).
+            var saEnd = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            var sbEnd = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(0));
+            Assert.True(ExactMeshGeodesicDistance.CannotDominate(0.0, saEnd, 1.0 + 1e-14, sbEnd, 0.0, 2.0));
+            var remEnd = RunDominated(g, 0.0, 0.1, saEnd, 1.0, 1.0 + 1e-14, sbEnd, 0.0, 2.0, 6);
+            Assert.Empty(remEnd);
+            Assert.Equal(1, g.DominatedCalls);
+        }
+
+        // Procedural thin-strip saddle mesh that generates thousands of windows and overlapping interval-box comparisons.
+        static DMesh3 ThinStripSaddleMesh()
+        {
+            int nx = 21, ny = 7;
+            return Grid(-1.0, -0.02, 1.0, 0.02, nx, ny, (x, y) => 0.3 * (x * x - 400.0 * y * y), alternate: true);
+        }
+
+        [Theory]
+        [InlineData(-40)]
+        [InlineData(40)]
+        public void CannotDominate_Pow2ScaleInvariance_OnManyWindowProceduralMesh(int k)
+        {
+            DMesh3 m0 = ThinStripSaddleMesh();
+            double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
+            var ms = new DMesh3(m0);
+            foreach (int v in ms.VertexIndices()) ms.SetVertex(v, m0.GetVertex(v) * f);
+
+            int src = (7 / 2) * 21 + 2;
+            var g0 = new ExactMeshGeodesicDistance(m0) { MaxWindows = 15_000 };
+            var gk = new ExactMeshGeodesicDistance(ms) { MaxWindows = 15_000 };
+            Assert.Equal(g0.Compute(new[] { src }), gk.Compute(new[] { src }));
+            Assert.Equal(g0.Windows, gk.Windows);
+            Assert.Equal(g0.Iterations, gk.Iterations);
+            Assert.Equal(g0.Emissions, gk.Emissions);
+            Assert.Equal(g0.Merges, gk.Merges);
+            Assert.Equal(g0.DominatedCalls, gk.DominatedCalls);
+
+            // Also at Ok completion on an un-capped saddle
+            DMesh3 s0 = Grid(4, 15, (x, y) => 0.1 * (x * x - y * y));
+            var sk = new DMesh3(s0);
+            foreach (int v in sk.VertexIndices()) sk.SetVertex(v, s0.GetVertex(v) * f);
+            var o0 = Run(s0, 15 * 7 + 7);
+            var ok = Run(sk, 15 * 7 + 7);
+            Assert.Equal(o0.Windows, ok.Windows);
+            Assert.Equal(o0.DominatedCalls, ok.DominatedCalls);
+            foreach (int v in s0.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(o0.Lower[v] * f), BitConverter.DoubleToInt64Bits(ok.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(o0.Upper[v] * f), BitConverter.DoubleToInt64Bits(ok.Upper[v]));
+            }
+        }
+
+        [Fact]
+        public void CannotDominate_BitIdenticalToUnpatched_DeterministicAndReusable_OnManyWindows()
+        {
+            // Kills M4 (early exit returning true) and checks determinism + instance reuse on a procedural mesh with > 10k windows.
+            foreach (var (mesh, srcA, srcB, cap) in new[] {
+                (Grid(10, 21, Terrain), 0, 21 * 20 + 20, 300_000),
+                (ThinStripSaddleMesh(), 3 * 21 + 2, 3 * 21 + 18, 25_000)
+            }) {
+                var plain = new ExactMeshGeodesicDistance(mesh) { MaxWindows = cap, DisableCannotDominateForTests = true };
+                var patched = new ExactMeshGeodesicDistance(mesh) { MaxWindows = cap };
+                Assert.Equal(plain.Compute(new[] { srcA }), patched.Compute(new[] { srcA }));
+                Assert.Equal(plain.Windows, patched.Windows);
+                Assert.Equal(plain.Iterations, patched.Iterations);
+                Assert.Equal(plain.Emissions, patched.Emissions);
+                Assert.Equal(plain.Merges, patched.Merges);
+                Assert.Equal(plain.Compactions, patched.Compactions);
+                Assert.True(patched.DominatedCalls < plain.DominatedCalls, $"expected fewer DominatedCalls ({patched.DominatedCalls} vs {plain.DominatedCalls})");
+                for (int v = 0; v < mesh.MaxVertexID; ++v) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(plain.Lower[v]), BitConverter.DoubleToInt64Bits(patched.Lower[v]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(plain.Upper[v]), BitConverter.DoubleToInt64Bits(patched.Upper[v]));
+                }
+
+                // Determinism & reuse on the same instance with srcB, matching a fresh instance
+                Assert.Equal(plain.Compute(new[] { srcB }), patched.Compute(new[] { srcB }));
+                var fresh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = cap };
+                Assert.Equal(patched.Status, fresh.Compute(new[] { srcB }));
+                Assert.Equal(patched.DominatedCalls, fresh.DominatedCalls);
+                for (int v = 0; v < mesh.MaxVertexID; ++v) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(plain.Lower[v]), BitConverter.DoubleToInt64Bits(patched.Lower[v]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(patched.Lower[v]), BitConverter.DoubleToInt64Bits(fresh.Lower[v]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(patched.Upper[v]), BitConverter.DoubleToInt64Bits(fresh.Upper[v]));
+                }
+            }
         }
     }
 }
