@@ -199,6 +199,7 @@ static partial class Program
             var res = new ConstrainedDelaunayMesh2 { SnapTolerance = snap }.Compute(input);
             row[name + "_ms"] = sw.ElapsedMilliseconds;
             row[name + "_status"] = res.Status.ToString();
+            if (res.Status == Triangulation2Status.Empty) { row[name + "_empty"] = true; refused = "cdt: empty mesh"; continue; }     // (a refusal, owner 2026-12-13)
             if (res.Status != Triangulation2Status.Success) {
                 row[name + "_detail"] = Head(res.FailureDetail ?? res.FailureKind.ToString());
                 Defect(name + "_status_" + res.Status + "_" + res.FailureKind, 1);
