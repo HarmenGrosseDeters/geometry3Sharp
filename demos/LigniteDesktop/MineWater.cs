@@ -491,6 +491,13 @@ namespace LigniteDesktop
         public int ActiveSeepageCount { get; set; }
         public bool Converged { get; set; }
         public double TetMs { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer => "NON-CERTIFIED / synthetic demo estimate only; not for geotechnical or hydrogeological design.";
         public double SolveMs { get; set; }
         public double MinDihedralDeg { get; set; } = 180.0;
         public double MaxDihedralDeg { get; set; }
@@ -529,11 +536,36 @@ namespace LigniteDesktop
             out bool converged,
             List<string> diagnostics = null)
         {
+            return SolveSteadyDarcy(
+                mesh, tetK, dirichletNodes, dirichletHead, nodalSourceM3PerS,
+                seepageNodes, seepageElevZ, maxSeepageIter, seepageTolM,
+                out nodalFluxM3PerS, out activeSeepage, out iterations, out converged,
+                out _, diagnostics);
+        }
+
+        public static double[] SolveSteadyDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            IReadOnlyList<double> nodalSourceM3PerS,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[] nodalFluxM3PerS,
+            out bool[] activeSeepage,
+            out int iterations,
+            out bool converged,
+            out int degenerateTetCount,
+            List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             nodalFluxM3PerS = new double[n];
             activeSeepage = new bool[n];
             iterations = 0;
             converged = false;
+            degenerateTetCount = 0;
 
             var fixedMask = new bool[n];
             var fixedVal = new double[n];
@@ -567,18 +599,29 @@ namespace LigniteDesktop
                 ++idx;
                 if (!(kElem > 0.0)) continue;
                 pts[0] = mesh.Vertices[tet.a]; pts[1] = mesh.Vertices[tet.b]; pts[2] = mesh.Vertices[tet.c]; pts[3] = mesh.Vertices[tet.d];
+                double maxEdge = 0.0;
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a + 1; b < 4; ++b)
+                        maxEdge = Math.Max(maxEdge, pts[a].Distance(pts[b]));
+                double edgeScale3 = maxEdge * maxEdge * maxEdge;
                 double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
-                if (vol <= 1e-12) continue;
+                if (edgeScale3 <= 0.0 || vol <= 1e-12 * edgeScale3) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 bool okTet = true;
                 for (int a = 0; a < 4; ++a) {
                     var (i, j, k) = opp[a];
                     Vector3d c0 = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
                     double denom = c0.Dot(pts[a] - pts[i]);
-                    if (Math.Abs(denom) <= 1e-18) { okTet = false; break; }
+                    if (Math.Abs(denom) <= 1e-12 * edgeScale3) { okTet = false; break; }
                     grad[a] = c0 / denom;
                 }
-                if (!okTet) continue;
+                if (!okTet) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 int[] nIds = { tet.a, tet.b, tet.c, tet.d };
                 for (int a = 0; a < 4; ++a)
@@ -587,6 +630,8 @@ namespace LigniteDesktop
                         Accum(nIds[a], nIds[b], kv);
                     }
             }
+            if (degenerateTetCount > 0)
+                diagnostics?.Add($"Skipped {degenerateTetCount} degenerate tet(s) during steady Darcy assembly.");
 
             // Initialize active seepage set: non-Dirichlet seepage candidates below regional head start active
             var isSeepCandidate = new bool[n];
@@ -644,7 +689,8 @@ namespace LigniteDesktop
 
                 if (!chol.Factorize()) {
                     diagnostics?.Add($"SparseCholesky.Factorize failed on {freeCount} free DOFs: {chol.Error}");
-                    break;
+                    converged = false;
+                    return null;
                 }
 
                 var xFree = new double[freeCount];
@@ -895,14 +941,27 @@ namespace LigniteDesktop
             var swSolve = Stopwatch.StartNew();
             double[] head = SolveSteadyDarcy(mesh, tetK, dirNodes, dirHeads, sources, seepNodes, seepZ,
                 opts.MaxSeepageIterations, opts.SeepageHeadTolM,
-                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, res.Diagnostics);
+                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, out int degenerateTetCount, res.Diagnostics);
             swSolve.Stop();
             res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
-            res.HeadM = head;
+            res.DegenerateTetCount = degenerateTetCount;
             res.NodalFluxM3PerS = flux;
             res.ActiveSeepage = activeSeep;
             res.SeepageIterations = iters;
             res.Converged = conv;
+            if (head == null) {
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.HeadM = null;
+                res.PitWaterLevelZ = double.NaN;
+                res.Ok = false;
+                res.Error = res.Diagnostics.Count > 0
+                    ? res.Diagnostics[res.Diagnostics.Count - 1]
+                    : "Steady Darcy Cholesky factorization failed.";
+                return res;
+            }
+            res.HeadM = head;
+            res.Ok = true;
 
             var dd = new double[nv];
             double maxDd = 0.0;
