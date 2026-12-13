@@ -115,5 +115,49 @@ namespace geometry3Sharp.Tests
             GuardedRemesh.Run(b, Make(input, 0.8), Passes, 0);
             Assert.Equal("", Invariance.Difference(a, b));
         }
+
+        static Func<DMesh3, Remesher> MakeP(DMesh3 input, double edge, bool parallel) => m => {
+            var r = new Remesher(m) { MinTriangleQuality = 0.2 };
+            RemesherSafePresetTests.Setup(r, input, edge, false, parallel);
+            return r;
+        };
+
+        [Fact]
+        public void WorkBudget_StopsTheRerunAtExactlyTheWork_AndKeepsTheUnguardedResult()
+        {
+            DMesh3 input = FoldedTube();
+            DMesh3 plain = Plain(input, 0.8, false);
+            var full = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(full, Make(input, 0.8), Passes, 0, 0, out long work));
+            Assert.True(work > 0);
+            // a budget equal to the work is not exceeded (the guarded result), one below it is
+            var atWork = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(atWork, Make(input, 0.8), Passes, 0, work, out long w1));
+            Assert.Equal(work, w1);
+            Assert.Equal("", Invariance.Difference(full, atWork));
+            var below = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.RerunBudgetExceeded, GuardedRemesh.Run(below, Make(input, 0.8), Passes, 0, work - 1, out long w2));
+            Assert.True(w2 > work - 1);
+            Assert.Equal("", Invariance.Difference(plain, below));
+            Assert.True(MeshRepairMetrics.SelfIntersections(below) > 0);
+        }
+
+        [Fact]
+        public void GuardWork_IsTheSame_SerialAndParallel_RepeatedAndOverSimilarities()
+        {
+            DMesh3 input = FoldedTube();
+            Func<DMesh3, double, bool, long> work = (inp, e, par) => {
+                var m = new DMesh3(inp);
+                GuardedRemesh.Run(m, MakeP(inp, e, par), Passes, 0, 0, out long w);
+                return w;
+            };
+            long w0 = work(input, 0.8, false);
+            Assert.Equal(47729L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(w0, work(input, 0.8, false));
+            Assert.Equal(w0, work(input, 0.8, true));
+            foreach (Similarity s in Similarity.All())
+                if (s.IsExact)
+                    Assert.Equal(w0, work(Invariance.Transformed(input, s), s.ApplyLength(0.8), false));
+        }
     }
 }

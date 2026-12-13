@@ -27,17 +27,26 @@ static partial class Program
         // the guard only for a result with a crossing, no rerun above 25000 triangles; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
         // models (by seed) "guarded" runs a second time: the same bits, and the time of the repeat (_ms2) gives a spread of the timings. A small remesh before the first
         // timed one takes the JIT out of the timing.
+        // untimed warm-up on the model itself at the second target (cheap): the first remesh of a process pays for static tables, the thread pool and the JIT of the paths
+        // this model takes (a box did not warm them: the first mode was 60 times slower than the same mode afterwards)
+        for (int w = 0; w < 3; ++w) RemeshOnce(mesh, 2 * target1, w, out bool _t, out GuardedRemeshStatus _s, out long _g);
         bool repeat = seed % 4 == 0;
         row["repeat"] = repeat;
         var targets = new List<(string, double)> { ("", target1), ("t2_", 2 * target1) };
         double meanE = MeanEdge(mesh);
         if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
         row["t3_refinement"] = targets.Count == 3;
+        int targetIx = 0;
         foreach (var (pre, target) in targets) {
-            foreach (var (name0, mode) in pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) }) {
+            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
+            int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
+            modes = modes.Skip(rot).Concat(modes.Take(rot)).ToArray();
+            row[pre + "mode_order"] = string.Join(",", modes.Select(m => m.Item1));
+            foreach (var (name0, mode) in modes) {
                 string name = pre + name0;
                 var sw = Stopwatch.StartNew();
-                DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus);
+                DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
+                if (mode != 0) row[name + "_work"] = gwork;
                 if (mode == 2) row[name + "_status"] = gstatus.ToString();
                 row[name + "_ms"] = sw.ElapsedMilliseconds;
                 if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
@@ -60,7 +69,7 @@ static partial class Program
                 if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
                 if (repeat && mode == 2) {
                     sw.Restart();
-                    DMesh3 res2 = RemeshOnce(mesh, target, 2, out bool to2, out GuardedRemeshStatus _);
+                    DMesh3 res2 = RemeshOnce(mesh, target, 2, out bool to2, out GuardedRemeshStatus _, out long _w);
                     row[name + "_ms2"] = sw.ElapsedMilliseconds;
                     if (!to2 && !SamePositions(res, res2)) Defect("guarded_not_deterministic", 1);
                 }
@@ -68,19 +77,11 @@ static partial class Program
         }
     }
 
-    static bool warmedUp;
-
     // mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing, no rerun above 25000 result triangles)
-    static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status)
+    static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
-        if (!warmedUp) {      // (the first remesh of a process pays for the JIT: a small box through all three modes, untimed, so the first timed run is not slower)
-            warmedUp = true;
-            var gen = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)), EdgeVertices = 10 };
-            gen.Generate();
-            DMesh3 box = gen.MakeDMesh();
-            for (int w = 0; w < 3; ++w) RemeshOnce(box, 0.12, w, out bool _t, out GuardedRemeshStatus _s);
-        }
         timedOut = false;
+        guardWork = 0;
         status = GuardedRemeshStatus.Unguarded;
         var sw = Stopwatch.StartNew();
         bool to = false;
@@ -100,11 +101,12 @@ static partial class Program
         };
         DMesh3 mesh = new DMesh3(input);
         if (mode == 2) {
-            status = GuardedRemesh.Run(mesh, make, run);
+            status = GuardedRemesh.Run(mesh, make, run, 0, 0, out guardWork);       // (always rerun here: the size and work limits are simulated from the rows, guard_work and the sizes)
         } else {
             Remesher r = make(mesh);
             r.PreventSelfIntersections = mode == 1;
             run(r);
+            guardWork = r.GuardWork;
         }
         timedOut = to;
         return mesh;

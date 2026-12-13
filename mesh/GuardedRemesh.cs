@@ -13,7 +13,9 @@ namespace g3
         /// <summary> the run without the guard left a self-intersection, but the result has more triangles than MaxRerunTriangles: the unguarded result is kept (it has self-intersections) </summary>
         TooLargeForRerun,
         /// <summary> the input already had self-intersections: a guard cannot remove them, so the unguarded result is kept </summary>
-        InputIntersecting
+        InputIntersecting,
+        /// <summary> the unguarded result has a crossing, but the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped: the unguarded result is kept (it has self-intersections) </summary>
+        RerunBudgetExceeded
     }
 
     /// <summary>
@@ -42,6 +44,18 @@ namespace g3
         /// <param name="maxRerunTriangles">no rerun if the unguarded result has more triangles than this (0 or less: always rerun)</param>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles = DefaultMaxRerunTriangles)
         {
+            return Run(mesh, make, run, maxRerunTriangles, 0, out long _);
+        }
+
+        /// <summary>
+        /// As above, with a work budget for the rerun: it is stopped as soon as Remesher.GuardWork (the exact triangle pair tests of its edge operations, the
+        /// same on every run) exceeds <paramref name="maxRerunWork"/> (0 or less: no budget), the result of the first run is kept and the status is
+        /// RerunBudgetExceeded. The stop is at an edge, so the result depends on the work and not on the clock. <paramref name="rerunWork"/> is the
+        /// GuardWork of the rerun (0 if there was none). The rerun's own Progress (set by make) is replaced while a budget is given.
+        /// </summary>
+        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork)
+        {
+            rerunWork = 0;
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             if (make == null) throw new ArgumentNullException(nameof(make));
             if (run == null) throw new ArgumentNullException(nameof(run));
@@ -58,7 +72,12 @@ namespace g3
             DMesh3 again = new DMesh3(original);
             Remesher r2 = make(again);
             r2.PreventSelfIntersections = true;
+            if (maxRerunWork > 0)
+                r2.Progress = new ProgressCancel(() => r2.GuardWork > maxRerunWork);
             run(r2);
+            rerunWork = r2.GuardWork;
+            if (maxRerunWork > 0 && r2.GuardWork > maxRerunWork)
+                return GuardedRemeshStatus.RerunBudgetExceeded;
             mesh.Copy(again);
             return GuardedRemeshStatus.GuardedRerun;
         }
