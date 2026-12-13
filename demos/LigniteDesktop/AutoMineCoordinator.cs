@@ -220,7 +220,7 @@ namespace LigniteDesktop
         public Vector2 FindRimPivot(DgmTileStore store, Vector2 fallback)
         {
             if (!HasPit || store == null) return fallback;
-            float maxRimM = MathF.Min(520f, MathF.Min(_w, _h) * 0.16f);
+            float maxRimM = MathF.Min(950f, MathF.Min(_w, _h) * 0.14f);
             int maxRimCells = Math.Max(3, (int)MathF.Ceiling(maxRimM / _cellSize));
             float probeSpan = Math.Clamp(_cellSize * 0.35f, 8f, 25f);
             float bestScore = float.MinValue;
@@ -235,7 +235,7 @@ namespace LigniteDesktop
                     float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
                     float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
                     float z = store.SampleHeight(x, y);
-                    if (z < store.ZRef - 18f) continue;
+                    if (z < store.ZRef - 38f) continue;
 
                     float zx1 = store.SampleHeight(Math.Min(_w - 1f, x + probeSpan), y);
                     float zx0 = store.SampleHeight(Math.Max(0f, x - probeSpan), y);
@@ -248,7 +248,7 @@ namespace LigniteDesktop
 
                     float swPref = -((x - PitFloor.X) + (y - PitFloor.Y)) / Math.Max(200f, PitRadiusM);
                     float distM = distCells * _cellSize;
-                    float score = swPref - slopeDeg * 0.2f - MathF.Abs(distM - 220f) * 0.004f;
+                    float score = swPref - slopeDeg * 0.2f - MathF.Abs(distM - 350f) * 0.003f;
                     if (score > bestScore) { bestScore = score; best = new Vector2(x, y); foundFlatRim = true; }
                 }
             }
@@ -319,7 +319,9 @@ namespace LigniteDesktop
                 }
             }
             var pitFloor = new Vector2((minIx + 0.5f) * cellSize, (minIy + 0.5f) * cellSize);
-            double cutoff = store.ZRef - depthThresholdM;
+            double pitRelief = Math.Max(0.0, store.ZRef - minZ);
+            double adaptiveDrop = Math.Clamp(pitRelief * 0.22, depthThresholdM, 85.0);
+            double cutoff = store.ZRef - adaptiveDrop;
             var inPit = new bool[nx, ny];
             var inPitOrRim = new bool[nx, ny];
             var dist = new int[nx, ny];
@@ -364,12 +366,13 @@ namespace LigniteDesktop
                 for (int ix = 0; ix < nx; ++ix)
                     if (inPit[ix, iy]) rq.Enqueue((ix, iy));
 
-            float rimHaloM = MathF.Min(240f, minDim * 0.08f);
+            float rimHaloM = MathF.Min(750f, minDim * 0.10f);
             int rimHaloCells = Math.Max(2, (int)MathF.Ceiling(rimHaloM / cellSize));
+            int maxSearchCells = Math.Max(rimHaloCells, (int)MathF.Ceiling(MathF.Min(950f, minDim * 0.14f) / cellSize));
             while (rq.Count > 0) {
                 var (cx, cy) = rq.Dequeue();
                 int dNext = dist[cx, cy] + 1;
-                if (dNext > rimHaloCells) continue;
+                if (dNext > maxSearchCells) continue;
                 for (int dy = -1; dy <= 1; ++dy) {
                     for (int dx = -1; dx <= 1; ++dx) {
                         if (dx == 0 && dy == 0) continue;
