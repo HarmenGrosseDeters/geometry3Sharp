@@ -49,7 +49,7 @@ jobs:
               <Nullable>disable</Nullable>
             </PropertyGroup>
             <ItemGroup>
-              <ProjectReference Include="${{ github.workspace }}/geometry3Sharp.csproj" />
+              <ProjectReference Include="${{ github.workspace }}/geometry3Sharp_netstandard.csproj" />
             </ItemGroup>
           </Project>
           XML
