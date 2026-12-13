@@ -1,0 +1,161 @@
+name: Real-data checks on Objaverse and Google Scanned Objects
+
+# Issue #2729 (pre-registered hypotheses and kill rules there): the repair, and on request the other modules of benchmarks/RealDataModulesThingi, on two sets that Thingi10K and
+# ABC do not cover: Objaverse (artist scenes, polygon soups; only objects whose licence is CC-BY or CC0 are taken, the licence is read from the object's metadata) and the
+# Google Scanned Objects (CC-BY 4.0; scans; downloaded from the primary source, Gazebo Fuel). Manual only (workflow_dispatch, no other trigger): the models are fetched at run
+# time on a GitHub-hosted runner into a directory outside the repository; no model is committed, uploaded or pushed, a row holds no geometry. Read-only token, no secrets.
+# Every run has a canary case (two overlapping boxes, union volume 1.5); the report job fails when it is wrong, and lib_sha.txt names the checked-out commit.
+# Status: proposed by a PR, to be run only after the owner's OK (workflows are owner-only).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts (a full SHA)'
+        default: 'master'
+      dataset:
+        description: 'objaverse or gso'
+        default: 'objaverse'
+      modules:
+        description: 'Comma list of repair, remesh, holefill (gso also: arap, geodesic, biharmonic, tpms, contour, slice2d)'
+        default: 'repair'
+      count:
+        description: 'Objects in the seeded order (0: all that pass the filters)'
+        default: '400'
+      meta_shard:
+        description: 'Objaverse metadata shard (000-000 to 159-xxx; 5000 objects each)'
+        default: '000-000'
+      max_faces:
+        description: 'Objaverse: only objects with at most this many faces (1000 to 1000000)'
+        default: '50000'
+      shards:
+        description: 'Number of shards (1 to 64); the cases go round robin over them'
+        default: '32'
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900)'
+        default: '300'
+      budget_s:
+        description: 'Seconds per long step inside a case (5 to 300)'
+        default: '60'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: real-data-scanned-sets-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          DATASET: ${{ inputs.dataset }}
+          MODULES: ${{ inputs.modules }}
+          COUNT: ${{ inputs.count }}
+          META_SHARD: ${{ inputs.meta_shard }}
+          MAX_FACES: ${{ inputs.max_faces }}
+          SHARDS: ${{ inputs.shards }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_FACES", 1000, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
+          if e["DATASET"] not in ("objaverse", "gso"):
+              sys.exit("dataset must be objaverse or gso")
+          if not re.fullmatch(r"[0-9]{3}-[0-9]{3}", e["META_SHARD"]):
+              sys.exit("meta_shard must look like 000-000")
+          if not re.fullmatch(r"(repair|remesh|holefill|arap|geodesic|biharmonic|tpms|contour|slice2d)(,(repair|remesh|holefill|arap|geodesic|biharmonic|tpms|contour|slice2d)){0,8}", e["MODULES"]):
+              sys.exit("modules must be a comma list of the module names")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; echo "dataset ${{ inputs.dataset }}"; } > lib_sha.txt
+      - name: Plan and fetch the shard's objects (outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          DATASET: ${{ inputs.dataset }}
+          MODULES: ${{ inputs.modules }}
+          COUNT: ${{ inputs.count }}
+          META_SHARD: ${{ inputs.meta_shard }}
+          MAX_FACES: ${{ inputs.max_faces }}
+        run: |
+          S=benchmarks/RealDataModulesThingi/scanned_sets.py
+          python3 -I $S plan cases.jsonl --dataset "$DATASET" --modules "$MODULES" --count "$COUNT" --meta-shard "$META_SHARD" --max-faces "$MAX_FACES" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases (every row is printed to the log)
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+          G3_WELD: ${{ inputs.dataset == 'gso' && '1' || '0' }}   # (the OBJ files of the scans have an open seam per texture border: weld them first)
+        run: |
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log); fails when the canary is wrong
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl

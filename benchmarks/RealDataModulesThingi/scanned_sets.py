@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Plan, fetch and summary for the scanned-sets workflow (issue #2729): Objaverse (CC-BY and CC0 objects only) and Google Scanned Objects (CC-BY 4.0).
+
+The cases run through the driver of thingi_modules.py (one process per case, one JSON row, no geometry); only the planning and the fetching differ:
+  objaverse  one metadata shard of allenai/objaverse (huggingface; the licence of every object is in the metadata, only 'by' and 'cc0' are taken), glb files
+  gso        the models of the Google Research collection on Gazebo Fuel (the primary source), meshes/model.obj of each zip
+Every set also gets a canary case (canary-boxes, shard 0): two overlapping unit boxes whose union has volume 1.5; a wrong result makes the run invalid (summary
+exit code 2). No mesh is committed or uploaded; the data directory must be outside the repository.
+"""
+import argparse, gzip, json, math, os, re, sys, urllib.request, zipfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import thingi_modules as tm
+
+tp = tm.tp
+SEED = 20261213
+HF = "https://huggingface.co/datasets/allenai/objaverse/resolve/main"
+FUEL = "https://fuel.gazebosim.org/1.0/GoogleResearch/models"
+OBJAVERSE_LICENSES = ("by", "cc0")      # (not by-sa, by-nc, by-nc-sa: only licences without a share-alike or non-commercial term)
+SETS = ("objaverse", "gso")
+CANARY = "canary-boxes"
+CANARY_VOLUME = 1.5
+
+def read_json(url):
+    with urllib.request.urlopen(url, timeout=120) as r:
+        data = r.read()
+    return json.loads(gzip.decompress(data) if url.endswith(".gz") else data)
+
+def seeded(ids, seed=SEED):
+    pool = sorted(ids)
+    rng = tp.SplitMix64(seed)
+    for i in range(len(pool) - 1, 0, -1):
+        j = rng.below(i + 1)
+        pool[i], pool[j] = pool[j], pool[i]
+    return pool
+
+def select_objaverse(meta, paths, min_faces, max_faces):
+    """uid -> path of the objects that may be used: licence by or cc0, no animation, faces in range, a path known"""
+    out = {}
+    for uid, m in meta.items():
+        if m.get("license") in OBJAVERSE_LICENSES and not m.get("animationCount") and min_faces <= int(m.get("faceCount") or 0) <= max_faces and uid in paths:
+            out[uid] = (paths[uid], int(m["faceCount"]))
+    return out
+
+def safe_id(s):
+    return re.sub(r"[^A-Za-z0-9_-]", "_", s)
+
+def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, shards, ids=None, meta=None, paths=None, names=None):
+    """the cases of this shard; meta/paths/names are only injected by the tests (no network)"""
+    cases = []
+    if dataset == "objaverse":
+        meta = meta if meta is not None else read_json(f"{HF}/metadata/{meta_shard}.json.gz")
+        paths = paths if paths is not None else read_json(f"{HF}/object-paths.json.gz")
+        sel = select_objaverse(meta, paths, min_faces, max_faces)
+        pool = ids or seeded(sel)
+        unknown = [k for k in pool if k not in sel]
+        if unknown:
+            sys.exit(f"ids not usable (licence, size or unknown): {unknown[:5]}")
+        pool = pool[:count] if count > 0 else pool
+        for k in pool:
+            for m in modules:
+                cases.append({"case": f"{k}-{m}", "id": k, "module": m, "tris": sel[k][1], "path": sel[k][0], "license": meta[k]["license"]})
+    elif dataset == "gso":
+        names = names if names is not None else gso_names()
+        pool = ids or seeded(names)
+        pool = pool[:count] if count > 0 else pool
+        for k in pool:
+            for m in modules:
+                cases.append({"case": f"{safe_id(k)}-{m}", "id": safe_id(k), "module": m, "tris": 0, "name": k})
+    else:
+        sys.exit("dataset must be objaverse or gso")
+    cases = cases[shard::shards]
+    if shard == 0:
+        cases.insert(0, {"case": f"{CANARY}-repair", "id": CANARY, "module": "repair", "tris": 12})
+    with open(out, "w") as w:
+        for c in cases:
+            w.write(json.dumps(c) + "\n")
+    print(len(cases), "cases")
+    return cases
+
+def gso_names():
+    names, page = [], 1
+    while True:
+        got = read_json(f"{FUEL}?per_page=100&page={page}")
+        if not got:
+            return sorted(set(names))
+        names += [m["name"] for m in got]
+        page += 1
+
+def canary_obj():
+    """two closed unit boxes, the second moved by 0.5 in x (they overlap); the union has the volume 1.5"""
+    lines, f = [], []
+    for k, dx in enumerate((0.0, 0.5)):
+        for z in (0, 1):
+            for y in (0, 1):
+                for x in (0, 1):
+                    lines.append(f"v {x + dx} {y} {z}")
+        b = 8 * k
+        for q in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
+            a, b2, c, d = (b + i + 1 for i in q)
+            f.append(f"f {a} {b2} {c}\nf {a} {c} {d}")
+    return "\n".join(lines + f) + "\n"
+
+
+def extract_model(zf, dest):
+    """meshes/model.obj of a Fuel zip, written to dest (the member is chosen by name, never extracted by its path)"""
+    name = next((n for n in zf.namelist() if n.replace("\\", "/").lower().endswith("meshes/model.obj")), None)
+    if name is None:
+        raise ValueError("no meshes/model.obj in the zip")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with zf.open(name) as src, open(dest + ".part", "wb") as w:
+        w.write(src.read())
+    os.replace(dest + ".part", dest)
+
+def fetch(d, cases):
+    if not tm.outside_repository(d):
+        sys.exit(f"fetch: {d} is inside the repository; use a directory outside it (models are never committed)")
+    os.makedirs(os.path.join(d, "meshes"), exist_ok=True)
+    cs = tm.load_cases(cases)
+    todo = {c["id"]: c for c in cs}
+    n = 0
+    for k, c in sorted(todo.items()):
+        if k == CANARY:
+            with open(os.path.join(d, "meshes", CANARY + ".obj"), "w") as w:
+                w.write(canary_obj())
+        elif "path" in c:        # objaverse
+            tp.fetch_file(f"{HF}/{c['path']}", os.path.join(d, "meshes", k + ".glb"))
+        elif "name" in c:        # gso
+            z = os.path.join(d, "zips", k + ".zip")
+            tp.fetch_file(f"{FUEL}/{c['name']}.zip", z)
+            with zipfile.ZipFile(z) as zf:
+                extract_model(zf, os.path.join(d, "meshes", k + ".obj"))
+            os.remove(z)
+        n += 1
+    print(n, "models fetched")
+
+def canary_ok(rows):
+    r = [x for x in rows if x.get("id") == CANARY]
+    if not r:
+        return None
+    v = tm.num(r[0], "vol_out")
+    return v is not None and abs(v - CANARY_VOLUME) < 1e-9 and r[0].get("verdict") == "ok"
+
+def wilson(k, n, z=1.96):
+    if n == 0:
+        return (float("nan"), float("nan"))
+    p = k / n
+    den = 1 + z * z / n
+    c = p + z * z / (2 * n)
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return ((c - h) / den, (c + h) / den)
+
+def summary(paths):
+    rows = tm.load_rows(paths)
+    ok = canary_ok(rows)
+    print(f"canary {CANARY}: " + ("not in the rows (a shard other than 0 only)" if ok is None else "PASS (union volume 1.5)" if ok else "FAIL: the run is invalid"))
+    real = [r for r in rows if r.get("id") != CANARY]
+    if real:
+        seen = {}
+        for r in real:
+            seen.setdefault(r.get("case"), r)
+        rs = list(seen.values())
+        for m in sorted({r.get("module") for r in rs}):
+            mr = [r for r in rs if r.get("module") == m]
+            bad = [r for r in mr if r.get("verdict") in ("refused", "defects", "exception", "timeout", "process failed", "load-failed", "not run")]
+            lo, hi = wilson(len(bad), len(mr))
+            print(f"\n{m}: {len(mr)} cases, {len(bad)} refused or failed ({100.0 * len(bad) / len(mr):.1f} %, 95 % Wilson {100 * lo:.1f} to {100 * hi:.1f} %)")
+    print()
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:       # (the table below is about the objects, not the canary)
+        f = os.path.join(td, "rows.jsonl")
+        with open(f, "w") as w:
+            for r in real:
+                w.write(json.dumps(r) + "\n")
+        tm.summary([f])
+    return 0 if ok in (None, True) else 2
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--dataset", required=True, choices=SETS); p.add_argument("--modules", default="repair")
+    p.add_argument("--count", type=int, default=0); p.add_argument("--meta-shard", default="000-000"); p.add_argument("--min-faces", type=int, default=1000)
+    p.add_argument("--max-faces", type=int, default=50000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
+    p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    a = ap.parse_args()
+    if a.cmd == "plan":
+        if not re.fullmatch(r"[0-9]{3}-[0-9]{3}", a.meta_shard):
+            sys.exit("meta-shard must look like 000-000")
+        mods = a.modules.split(",")
+        if any(m not in tm.MODULES for m in mods):
+            sys.exit("unknown module")
+        plan(a.out, a.dataset, mods, a.count, a.meta_shard, a.min_faces, a.max_faces, a.shard, a.shards, [i for i in a.ids.split(",") if i])
+    elif a.cmd == "fetch":
+        fetch(a.dir, a.cases)
+    else:
+        sys.exit(summary(a.paths))
+
+if __name__ == "__main__":
+    main()
