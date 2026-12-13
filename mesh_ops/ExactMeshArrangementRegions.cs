@@ -212,8 +212,6 @@ namespace g3
         /// <summary> the last Compute(): candidate planes, the planes selected, their triangles; fell back to every plane </summary>
         internal int PathChoiceCandidatePlanes, PathChoiceSelectedPlanes, PathChoiceSelectedTriangles;
         internal bool PathChoiceFallback;
-        /// <summary> experiment (#2230): a path-choice fallback takes the legacy path instead of putting up every plane </summary>
-        internal bool LinearProxyFallbackToLegacy = true;
 
         // the triangles of the planes that pass the choice (null: no plane passes; all true is not returned: the fallback is signalled by
         // PathChoiceFallback and a null mask). skip[m]: meshes that Step 2 skips (small isolated meshes)
@@ -1765,8 +1763,6 @@ namespace g3
                 selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
                 if (fallback) {
                     PathChoiceFallback = true;
-                    if (LinearProxyFallbackToLegacy)
-                        return false;   // (experiment, #2230: the path before Stage 5 for a fallback)
                     gated = false;
                 } else if (selected == null) {
                     PathChoiceEarlyExit = true;
