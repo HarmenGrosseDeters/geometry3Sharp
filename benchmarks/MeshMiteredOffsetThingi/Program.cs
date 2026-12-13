@@ -8,6 +8,7 @@
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
 // refused (a status other than Success/Empty: the status name is in "status"), error (an exception), load-failed.
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -48,11 +49,13 @@ static class Program
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
-                SafeRounding = true, SimplifyFlatRegions = true
+                SafeRounding = true, SimplifyFlatRegions = false
             };
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
+            (ExactMeshBoolean bo, byte[] k0, byte[] k1)? lastBool = null;
+            MiteredOffsetHooks.SetProvenanceHook(op, (bo, k0, k1) => { lastBool = (bo, k0, k1); });
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
@@ -64,6 +67,7 @@ static class Program
                     // 0.9 copies the verifier's bound (verify_result_distances_core minFactor)
                     var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
                     if (below.Count > 0) row["below"] = below;
+                    if (lastBool != null) row["below_kinds"] = KindDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, lastBool.Value);
                 }
                 Emit(row, "refused");
                 return 0;
@@ -97,6 +101,37 @@ static class Program
             Emit(row, "error");
         }
         return 0;
+    }
+
+    // (diag #2640) per result vertex below 0.9 d: the primitive kinds (W work mesh, P prism, E wedge, C corner, S corner slab, F filler) and operand (0/1) of the
+    // arrangement triangles around it, as counts; no coordinate. The vertex is matched to the boolean's result by its coordinates.
+    static List<string> KindDiagnostics(DMesh3 input, DMesh3 verified, double d, (ExactMeshBoolean bo, byte[] k0, byte[] k1) b)
+    {
+        var lines = new List<string>();
+        DMesh3 boolRes = b.bo.Result;
+        var prov = b.bo.ResultProvenance;
+        if (boolRes == null || prov == null) { lines.Add("no provenance"); return lines; }
+        var byPos = new Dictionary<(double, double, double), int>();
+        foreach (int v in boolRes.VertexIndices()) { Vector3d q = boolRes.GetVertex(v); byPos[(q.x, q.y, q.z)] = v; }
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        const string letters = "WPECSF";
+        foreach (int vid in verified.VertexIndices()) {
+            Vector3d p = verified.GetVertex(vid);
+            tree.FindNearestTriangle(p, out double dsq);
+            if (Math.Sqrt(dsq) >= 0.9 * d) continue;
+            if (lines.Count >= 12) break;
+            if (!byPos.TryGetValue((p.x, p.y, p.z), out int bv)) { lines.Add("vertex not in the boolean result (moved after it)"); continue; }
+            var counts = new SortedDictionary<string, int>();
+            foreach (int t in boolRes.VtxTrianglesItr(bv)) {
+                var pr = prov[t];
+                if (!pr.IsValid) { counts["none"] = counts.GetValueOrDefault("none") + 1; continue; }
+                byte[] kinds = pr.MeshIndex == 0 ? b.k0 : b.k1;
+                string key = "m" + pr.MeshIndex + ":" + (kinds != null && pr.SourceTriangle < kinds.Length ? letters[kinds[pr.SourceTriangle]].ToString() : "?");
+                counts[key] = counts.GetValueOrDefault(key) + 1;
+            }
+            lines.Add(string.Join(" ", counts.Select(kv => kv.Key + "x" + kv.Value)));
+        }
+        return lines;
     }
 
     // Where the result is closer than 0.98 d to the input: one coordinate-free line per vertex (worst first, at most 12): the deficit
