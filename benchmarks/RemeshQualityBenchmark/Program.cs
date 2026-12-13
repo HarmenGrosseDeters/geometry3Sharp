@@ -113,7 +113,7 @@ static class Program
             var sw = Stopwatch.StartNew();
             foreach (var (seed, jit) in inputs) {
                 DMesh3 m = JitteredSphere(seed, jit);
-                var r = new Remesher(m) { EnableParallelSmooth = false, EnableParallelProjection = false };
+                var r = new Remesher(m) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
                 r.SetTargetEdgeLength(0.8 * 2.0 / 7);
                 r.SetProjectionTarget(new UnitSphere());
                 set(r);
@@ -608,7 +608,7 @@ static class Program
     static DMesh3 Remesh(DMesh3 input, double target, double quality, bool prevent, double pinAngle, double sizingFraction, out int rejectedPasses, out int siRejected)
     {
         DMesh3 mesh = new DMesh3(input);
-        Remesher r = sweep ? new SweepRemesher(mesh) : (curvOn && curvLongestFirst ? new LongestFirstRemesher(mesh) : new Remesher(mesh));
+        Remesher r = sweep ? new SweepRemesher(mesh) : (curvOn && curvLongestFirst ? new LongestFirstRemesher(mesh) : new Remesher(mesh) { MinTriangleQuality = 0 });
         r.SmoothSpeedT = 0.5; r.MinTriangleQuality = quality;
         r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
         MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

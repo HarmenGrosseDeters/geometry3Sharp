@@ -502,7 +502,7 @@ namespace geometry3Sharp.Tests
             double target = 0.08 * input.CachedBounds.DiagonalLength;
             CurvatureSizingExample.Run(m, target, 1e-3, walls: true);
             // the same remesh without the fields
-            var rem = new Remesher(plain);
+            var rem = new Remesher(plain) { MinTriangleQuality = 0 };
             rem.SetTargetEdgeLength(target);
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, 30);

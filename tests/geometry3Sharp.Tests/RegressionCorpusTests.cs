@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
             ["exact resolve"] = (m, s) => Outcome(ExactMeshBoolean.Resolve(m), s),
             // (in place, as DefectInputTests runs them: three passes at the mean edge length, half the triangles)
             ["remesh"] = (m, s) => {
-                var r = new Remesher(m);
+                var r = new Remesher(m) { MinTriangleQuality = 0 };
                 r.SetTargetEdgeLength(MeanEdgeLength(m));
                 for (int k = 0; k < 3; ++k) r.BasicRemeshPass();
                 return Outcome(m, s);

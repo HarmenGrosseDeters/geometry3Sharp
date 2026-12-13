@@ -125,7 +125,7 @@ namespace geometry3Sharp.Tests
         /// <summary> options as g3cli remesh: smoothing 0.5, projection onto a copy of the input, creases at 30 degrees </summary>
         static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             if (input != null)
@@ -360,7 +360,7 @@ namespace geometry3Sharp.Tests
             // partial: RegionRemesher
             DMesh3 mesh = new DMesh3(input);
             int[] region = mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).z > 0.5).ToArray();
-            var rr = new RegionRemesher(mesh, region);
+            var rr = new RegionRemesher(mesh, region) { MinTriangleQuality = 0 };
             rr.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(input)));
             rr.SmoothSpeedT = 0.5;
             rr.SetTargetEdgeLength(0.15);
