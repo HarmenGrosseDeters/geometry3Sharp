@@ -1,5 +1,0 @@
-# TEMPORARY (stage 0 census of research track 5, removed before the PR is ready): the settings of run 48966412729 plus the census
-BENCH_QUAD_FINER=1
-BENCH_QUAD_ADAPTED=1
-BENCH_QUAD_CENSUS=1
-BENCH_QUAD_CENSUS_FLOW=1

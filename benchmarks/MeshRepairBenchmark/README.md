@@ -58,6 +58,8 @@ is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced,
 models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids only; the models are fetched at run time on GitHub-hosted runners, never committed). Results and the method:
 [docs/perf/QUAD_REMESHER_THINGI10K.md](../../docs/perf/QUAD_REMESHER_THINGI10K.md).
 
+`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](../../docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master.
+
 ### Reference comparison (`quad_reference.py`, `quad-reference.yml`)
 
 `.github/workflows/quad-reference.yml` (manual, GitHub-hosted runners) runs `QuadRemesher` and the black-box binaries of Instant Meshes and QuadriFlow on the same 850 models, with the target `area / edge²` quads and

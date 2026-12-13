@@ -1,6 +1,6 @@
 # Cone placement and integer seams for quad remeshing (literature study and spike proposal)
 
-Status: literature and repository reading only (2026-12-13, research track 5 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)). No code, no runs, no library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
+Status: literature and repository reading (2026-12-13, research track 5 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)), plus the stage 0 census of section 8 (run 49084735928). No library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
 
 ## Question
 
@@ -108,6 +108,34 @@ Common frame: benchmark project only (`benchmarks/QuadIntegerSeamSpike`, no libr
 - Robust practice for thin inputs elsewhere is to fix the input first (remesh, thicken, or treat a wall as a double cover); our `RemeshRetry`, `RetryFinerScales` and `RetryAdaptedEdge` are exactly that and gave +10 points. H-slit is the next step in that direction.
 
 **Recommendation.** Run stage 0 now (a day of work, no solver, falsifies three hypotheses at once). Go to stage 1 only if it does not kill the line. Keep the 99 % target open but report the ceiling (a global step plausibly adds 5 to 10 points, not 18).
+
+## 8. Stage 0 results (run 49084735928, 2026-12-13)
+
+**Setup.** `BENCH_QUAD_CENSUS=1` in `MeshRepairBenchmark` (`QuadCensus.cs`, a probe; no library change) reads the cross field and the position field that a `QuadRemesher` run used (`qr.Positions`), with the settings of run 48966412729 (`RetryFinerScales`, `RetryAdaptedEdge`), on all 850 models (687 closed, 163 open); the benchmark driver reads optional `BENCH_QUAD_*` settings from `cases/quad_ours_env.txt` (absent on master). Run on GitHub runners at ref `2814ede6`; rows on the data branch `runs/quad-reference`, `run-49084735928`.
+
+**The probe matches master.** All 850 rows have the same status and outcome as run 48966412729 (687 closed, 163 `NoFaces`; 0 differences). Procedural self-test (`--quad-census-selftest`, all 14 checks pass): the field's index sum equals chi on a sphere (8 cones), a torus and a thin slab; the probe's quarter-turn sign convention agrees with the field's index on the smooth shapes (0 mismatches; the flipped convention gives 247 to 545 dislocations instead of 41 to 61); a lattice turned by 30 degrees at every 9th vertex raises the dislocation count 41 -> 372 (sphere), 61 -> 287 (torus), 20 -> 91 (slab); the thin share is 0 on sphere and torus and 0.87 on the slab (its four rim walls are not thin). Limits: the census describes the last position field of the run (the first attempt for a failing model, the taken retry for a closed one), at the target of that attempt; the transport check disagrees with the field at sharp rims (the slab has 43 such faces).
+
+**Result: thin walls decide, genus does not.** A face is thin if the ray along its inward normal hits the surface within half the target edge. 209 models have at least 5 % thin faces; 140 of them fail (67 %). Of the 641 others only 23 fail (3.6 %); 140 of the 163 failures (86 %) are thin models. Genus looks like a driver only because it correlates with thinness:
+
+| genus | thin share below 5 %: fail / models | thin share 5 % or more: fail / models |
+|---|---|---|
+| 0 to 1 | 5 / 376 (1.3 %) | 26 / 77 (34 %) |
+| 2 to 3 | 6 / 76 (7.9 %) | 10 / 14 (71 %) |
+| 4 to 7 | 8 / 64 (12.5 %) | 14 / 18 (78 %) |
+| 8 or more | 3 / 40 (7.5 %) | 46 / 46 (100 %) |
+
+The failure predictors by the area under the ROC curve (failing against closed, 163 and 687 models): thin share 0.93, transport inconsistency (quarter turns around a triangle that do not sum to zero where the field has no cone, per face) 0.91, singular faces per face 0.87, opposite-sign partner within 3 rings 0.85, `|IndexSum - chi|` 0.78, genus 0.74, singular faces over the minimum 4 |chi| 0.72, dislocations per face 0.67, lattice area ratio after the flow 0.64.
+
+**What each hypothesis does now.**
+
+- **H-cones: alive, and larger than expected.** The index sum equals chi on only 55 of the 163 failures (34 %; 576 of 687 closed, 84 %), so on two thirds of the failing models the field violates the Poincare-Hopf sum, before any integer step. The median failing model has 662 singular faces against a minimum of 40 (13.5 times the larger of 4 |chi| and 8; 159 of 163 are above 1.5 times); the closed ones have 64 against 8 (4.5 times). 86 % of the singular faces of a failing model have an opposite-sign partner within three triangle rings (39 % on closed models): dipoles, not cones. The kill rule of section 6 (a consistent field and at most 1.5 times the minimum) holds for 4 of 163, so it does not stop the track.
+- **The position field's own matching is inconsistent on the failures.** The quarter turns of the transport around a triangle disagree with the field's index on 12 % of the faces of a failing model (median 1057 faces) against 0.4 % on closed ones. The nearest-rotation matching of `PositionField` is not cycle consistent there, which a global map (one cut graph, one transition per cut) would not allow.
+- **H-handle: not tested, and the stage 0 test was ill posed.** The integer offsets are integers by construction, so a cycle sum is an integer whether or not the lattice is consistent; what is lost is a real-valued translation that the local rounding cannot represent, and that shows as dislocations near the cycle. The dislocation count is a weak discriminator (0.67; median 26 per 1000 faces on failures against 12 on closed ones, but 0.4 per cone against 1.8), the lattice area ratio after the flow is below 0.75 on 80 of 162 failures (49 %) and on 105 of 687 closed ones (15 %). A direct test needs the real-valued holonomy of a tree-cotree generator (stage 1).
+- **H-thin: the data point at it.** The thin share is the best predictor, 86 % of failures are thin models, and without thin walls even genus 8 or more fails only 7.5 %. Not yet a cause: a test that separates the extraction from the field (an intrinsic extraction on the same position field) is needed.
+
+**Flow diagnostics.** On the failures the pure-quad flow ends `BudgetExceeded` on 161 of 163, on the closed models on 330 of 687 (`FlippedFaces` 210, `Success` 60): not a discriminator, the repair is outside its contract on most inputs.
+
+**Consequence for the spike.** The expensive route (stage 1, a global seamless solve, about a week) would first need a field that satisfies the index sum, which two thirds of the failing models do not have. Cheaper first: (a) a field with prescribed cones and consistent holonomy by one linear solve (trivial connections, section 3) on the 140 thin failures, measuring whether the index sum and the transport consistency come out right (no integer step); (b) the intrinsic extraction test of H-thin. Both run on the same census rows as controls. Open for the owner: which of (a), (b) and stage 1 first; the recommendation is (a) then (b).
 
 ## Sources
 
