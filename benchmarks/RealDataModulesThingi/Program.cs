@@ -46,7 +46,7 @@ static partial class Program
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
-                case "arap": Deform(mesh, diag, seed, true); break;
+                case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
@@ -306,6 +306,17 @@ static partial class Program
                     if (prep.Status == ArapMeshDeformer.Status.Success) {
                         var s2 = d.Solve(prep, h);
                         if (s2.Mesh != null && !SamePositions(r, s2.Mesh)) Defect("prepare_solve_differs_from_compute", 1);
+                    }
+                }
+                if (arap && Environment.GetEnvironmentVariable("ARAP_GUARD_PROBE") == "1") {
+                    // spike (research track 4, stopped; off unless ARAP_GUARD_PROBE=1; run 49090382666 used commit d41f291f where it was on): the clearance guard against a sweep per frame on the bend case as a drag
+                    var rest = new Dictionary<int, Vector3d>(); foreach (var kv in h) rest[kv.Key] = mesh.GetVertex(kv.Key);
+                    Func<double, Dictionary<int, Vector3d>> at = t => { var hh = new Dictionary<int, Vector3d>(); foreach (var kv in h) hh[kv.Key] = rest[kv.Key] + (kv.Value - rest[kv.Key]) * t; return hh; };
+                    foreach (var dens in new[] { 0.5, 0.1 }) {
+                        string tag = "guard_d" + (dens == 0.5 ? "05" : "01") + "_";
+                        var gr = GuardRun.Measure(mesh, at, dens, 200, tag);
+                        foreach (var kv in gr) row[kv.Key] = kv.Value;
+                        if (gr.TryGetValue(tag + "same_stop", out object ss) && (!(bool)ss || (int)gr[tag + "disagree"] != 0 || !(bool)gr[tag + "final_clean"])) Defect("arap_guard_unsound_" + tag.Trim('_'), 1);
                     }
                 }
             }
