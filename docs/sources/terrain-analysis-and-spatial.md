@@ -319,3 +319,16 @@ Desk and data study 2026-12-11. No code of any project was read. The scenario in
 | Bagger 293: 225 m long, 46 m wide, 96 m high, wheel about 21.3 m, 14,200 t, 18 buckets; a lignite excavator class of the 1950s near Cologne: over 180 m long, wheel over 16 m, 5,000 t; a 13,000 t machine with an 80 m boom | Wikipedia "Bagger 293" and "Bucket-wheel excavator" (<https://en.wikipedia.org/wiki/Bagger_293>, <https://en.wikipedia.org/wiki/Bucket-wheel_excavator>, retrieved 2026-12-11); the presets `ExcavatorSpec.Bagger293` and `Class1950s` (the second also assumes width 30 m, height 60 m, 12 buckets) |
 | Reach of the wheel boom (85, 88 and 60 m to the wheel centre), a pass one wheel diameter deep, a working bench of 1.8 wheel diameters (39 m for the 288), a berm of 1.1 chassis widths | **Model assumptions, not published figures** (reach and working height of these machines are not in the sources above; the 80 m boom of the 13,000 t class is the only hint for the reach). `ExcavatorSpec` states for each preset what is published and what is assumed; the berm of the scenario is 2.25 units = 56 m, the 288's 1.1 chassis widths rounded up. Tests: `ExcavatorSpec_DerivesTheCutFromTheMachine`, `HambachScenario_KeepsRealProportions_ExcavatorFitsOnTheBerms` |
 | Water management of the demo (wells, pit balance): RWE pumping figures, the 2022 Hambach groundwater model report (kf, recharge, volumes), Theis (1935), Thiem, Sichardt, Abramowitz and Stegun 5.1 (E1) | See the table in `docs/design/MINE_WATER_MANAGEMENT.md` (section 2), which also lists the assumed values. Prior art only, no code read: MODFLOW (USGS), FEFLOW |
+
+---
+
+## Clean-room GeoTIFF height-grid reader (`GeoTiffReader`)
+
+Implemented from public specifications without reading external TIFF/GeoTIFF libraries.
+
+| Part | Source |
+|---|---|
+| Classic TIFF v42 container, IFD directory, strip & tile offsets, IEEE float sample format | Aldus / Adobe, *TIFF Revision 6.0*, 1992 |
+| Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
+| No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
+| Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |
