@@ -101,12 +101,14 @@ public class ArchetypesAndMissionsTests
         foreach (ArenaPreset preset in Enum.GetValues<ArenaPreset>())
         {
             var game = GameState.CreateMatch(preset, seed: 101);
-            foreach (MaterialKind kind in Enum.GetValues<MaterialKind>())
+            Assert.True(game.World.SolidTerrain.TriangleCount > 0);
+            Assert.True(game.World.SolidTerrain.HasTriangleGroups);
+            string solidReason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(solidReason), $"{preset} SolidTerrain unclean: {solidReason}");
+            if (game.World.WaterMesh.TriangleCount > 0)
             {
-                var mesh = game.World.Meshes[kind];
-                if (mesh.TriangleCount == 0) continue;
-                string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
-                Assert.True(string.IsNullOrEmpty(reason), $"{preset} {kind} unclean: {reason}");
+                string waterReason = MeshRobustRepair.NotCleanReason(game.World.WaterMesh, checkSelfIntersections: true);
+                Assert.True(string.IsNullOrEmpty(waterReason), $"{preset} WaterMesh unclean: {waterReason}");
             }
         }
 

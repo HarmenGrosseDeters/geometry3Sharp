@@ -37,7 +37,7 @@ public class StructuralFallTests
         // Unit underneath should take landing damage
         Assert.True(crag3.Hp < crag3.MaxHp, "Unit beneath falling bridge should take crush damage");
 
-        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Wood], true);
+        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, true);
         Assert.True(string.IsNullOrEmpty(cleanReason), cleanReason);
     }
 
@@ -54,14 +54,17 @@ public class StructuralFallTests
         // Stone arch: pillars at X=20..21 and X=23..24, Z=11..12, Y=2..4.2; lintel at Y=4.2..5.2
         // Cut away both pillars cleanly so the lintel loses all support
         DMesh3 pillarCutBox = TerrainMeshOps.CreateBox(19.5, 2.0, 10.5, 24.5, 4.2, 12.5);
-        DMesh3 cutStone = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            game.World.Meshes[MaterialKind.Stone],
+        BooleanResult cutRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            game.World.SolidTerrain,
             pillarCutBox,
             ExactMeshBoolean.Operations.Difference,
             MaterialKind.Stone,
             "TestRemoveArchPillars",
-            game.World.Log);
-        game.World.SetMesh(MaterialKind.Stone, cutStone);
+            game.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+        Assert.True(cutRes.Success && cutRes.Mesh != null, cutRes.ErrorMessage);
+        game.World.SetSolidTerrain(cutRes.Mesh!);
         game.World.RebuildAllTrees();
 
         var falls = StructuralAnalysis.ResolveUnsupported(game);
@@ -81,17 +84,17 @@ public class StructuralFallTests
         var kael = game.GetUnit("kael")!;
         kael.Position = new GridCoord(15, 17);
         game.SnapAllUnitsToSurface();
-        double stoneVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Stone]);
+        double solidVolBefore = game.World.ComputeSolidVolume();
 
         var res = TerrainActions.Blast(game, "kael", new GridCoord(17, 17));
         Assert.True(res.Success, res.Message);
         Assert.Equal(1, kael.BlastCharges);
         Assert.Equal(kael.MaxAp - TerrainActions.BlastApCost, kael.Ap);
 
-        double stoneVolAfter = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Stone]);
-        Assert.True(stoneVolAfter < stoneVolBefore - 1.0, "Blast should carve a crater out of the stone wall");
+        double solidVolAfter = game.World.ComputeSolidVolume();
+        Assert.True(solidVolAfter < solidVolBefore - 1.0, "Blast should carve a crater out of the stone wall");
 
-        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Stone], true);
+        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, true);
         Assert.True(string.IsNullOrEmpty(cleanReason), cleanReason);
     }
 }

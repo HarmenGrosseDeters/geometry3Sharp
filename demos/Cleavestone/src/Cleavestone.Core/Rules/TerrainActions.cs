@@ -133,23 +133,39 @@ public static class TerrainActions
         if (hitMat == MaterialKind.Earth && surfaceY <= -1.90)
             return new ActionResult(false, "Reached Bedrock floor.");
 
-        state.PushUndoSnapshot();
-        DMesh3? earthBefore = hitMat == MaterialKind.Earth && state.World.Meshes[MaterialKind.Earth].TriangleCount > 0
-            ? new DMesh3(state.World.Meshes[MaterialKind.Earth])
+        TurnSnapshot snap = state.BeginRollbackableAction();
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
+        {
+            BooleanResult bedrockClipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                tool,
+                state.World.BedrockClipMesh,
+                ExactMeshBoolean.Operations.Difference,
+                hitMat,
+                "Dig:ClipBedrock",
+                state.World.Log);
+            if (!bedrockClipRes.Success || bedrockClipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, bedrockClipRes.ErrorMessage);
+            tool = bedrockClipRes.Mesh;
+        }
+
+        DMesh3? earthBefore = hitMat == MaterialKind.Earth && state.World.CountMaterialTriangles(MaterialKind.Earth) > 0
+            ? state.World.ExtractMaterialMesh(MaterialKind.Earth)
             : null;
 
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Ice })
+        if (tool.TriangleCount > 0 && state.World.SolidTerrain.TriangleCount > 0)
         {
-            if (state.World.Meshes[mat].TriangleCount == 0)
-                continue;
-            DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[mat],
+            BooleanResult digRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 tool,
                 ExactMeshBoolean.Operations.Difference,
-                mat,
+                hitMat,
                 "Dig",
-                state.World.Log);
-            state.World.SetMesh(mat, updated);
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!digRes.Success || digRes.Mesh == null)
+                return state.RollbackFailedAction(snap, digRes.ErrorMessage);
+            state.World.SetSolidTerrain(digRes.Mesh);
         }
 
         if (earthBefore != null)
@@ -157,7 +173,8 @@ public static class TerrainActions
             var cropXZ = new AxisAlignedBox3d(
                 new Vector3d(cell.X - 0.5, -3.0, cell.Z - 0.5),
                 new Vector3d(cell.X + 1.5, 6.0, cell.Z + 1.5));
-            var (cutVol, _) = TerrainAnalysis.ComputeCutFillVolumes(earthBefore, state.World.Meshes[MaterialKind.Earth], cropXZ, state.World.Log);
+            DMesh3 earthAfter = state.World.ExtractMaterialMesh(MaterialKind.Earth);
+            var (cutVol, _) = TerrainAnalysis.ComputeCutFillVolumes(earthBefore, earthAfter, cropXZ, state.World.Log);
             if (cutVol > 0.05)
                 state.EarthReserve += Math.Min(4.0, cutVol);
         }
@@ -166,6 +183,8 @@ public static class TerrainActions
         state.TerrainEditsCount++;
         state.World.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
+
+        var aliveEnemiesBeforeEnv = state.CaptureAliveEnemyIds();
         StructuralAnalysis.ResolveUnsupported(state);
 
         // Apply ARAP physical bowing to surviving wood bridges or nearby non-beacon pillars
@@ -186,9 +205,13 @@ public static class TerrainActions
             state.SnapAllUnitsToSurface();
         }
 
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+            return state.RollbackFailedAction(snap, aqFail);
 
+        state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Dig collapse/flood");
+        state.EvaluateVictoryDefeat();
         state.Emit(new TerrainEditEvent("Dig", cell, hitMat, new Vector3d(cell.X + 0.5, surfaceY, cell.Z + 0.5)));
         state.Log($"{unit.Name} dug {hitMat} at {cell} (-{DigApCost} AP).");
         state.CaptureReplayFrame();
@@ -214,40 +237,50 @@ public static class TerrainActions
         if (state.GetAliveUnitAt(cell) != null)
             return new ActionResult(false, "Cannot raise terrain directly onto an occupied cell.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         if (useReserve)
             state.EarthReserve = Math.Max(0.0, state.EarthReserve - 2.0);
         DMesh3 tool = BuildRaiseTool(state.World, cell, isRamp, facing);
-        if (state.World.Meshes[MaterialKind.Bedrock].TriangleCount > 0)
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            tool = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
                 tool,
-                state.World.Meshes[MaterialKind.Bedrock],
+                state.World.BedrockClipMesh,
                 ExactMeshBoolean.Operations.Difference,
                 MaterialKind.Earth,
                 "Raise:ClipBedrock",
                 state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            tool = clipRes.Mesh;
         }
 
-        DMesh3 updatedEarth = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            state.World.Meshes[MaterialKind.Earth],
-            tool,
+        DMesh3 taggedTool = TerrainMeshOps.TagMaterialGroup(tool, MaterialKind.Earth);
+        BooleanResult unionRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            state.World.SolidTerrain,
+            taggedTool,
             ExactMeshBoolean.Operations.Union,
             MaterialKind.Earth,
             isRamp ? "RaiseRamp" : "RaiseWall",
-            state.World.Log);
-        state.World.SetMesh(MaterialKind.Earth, updatedEarth);
+            state.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, 0 });
+        if (!unionRes.Success || unionRes.Mesh == null)
+            return state.RollbackFailedAction(snap, unionRes.ErrorMessage);
+        state.World.SetSolidTerrain(unionRes.Mesh);
 
-        if (state.World.Meshes[MaterialKind.Water].TriangleCount > 0)
+        if (state.World.WaterMesh.TriangleCount > 0)
         {
-            DMesh3 updatedWater = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[MaterialKind.Water],
+            BooleanResult waterRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.WaterMesh,
                 tool,
                 ExactMeshBoolean.Operations.Difference,
                 MaterialKind.Water,
                 "Raise:DisplaceWater",
                 state.World.Log);
-            state.World.SetMesh(MaterialKind.Water, updatedWater);
+            if (!waterRes.Success || waterRes.Mesh == null)
+                return state.RollbackFailedAction(snap, waterRes.ErrorMessage);
+            state.World.SetWaterMesh(waterRes.Mesh);
         }
 
         state.World.FireCells.Remove((cell.X, cell.Z));
@@ -280,20 +313,36 @@ public static class TerrainActions
         if (!IsInsideArena(state.World, cell))
             return new ActionResult(false, "Cannot blast outside arena bounds.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 sphere = BuildBlastTool(state.World, cell, out double centerY);
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Ice })
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            if (state.World.Meshes[mat].TriangleCount == 0)
-                continue;
-            DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[mat],
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                sphere,
+                state.World.BedrockClipMesh,
+                ExactMeshBoolean.Operations.Difference,
+                MaterialKind.Stone,
+                "Blast:ClipBedrock",
+                state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            sphere = clipRes.Mesh;
+        }
+
+        if (sphere.TriangleCount > 0 && state.World.SolidTerrain.TriangleCount > 0)
+        {
+            BooleanResult blastRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 sphere,
                 ExactMeshBoolean.Operations.Difference,
-                mat,
+                MaterialKind.Stone,
                 "Blast",
-                state.World.Log);
-            state.World.SetMesh(mat, updated);
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!blastRes.Success || blastRes.Mesh == null)
+                return state.RollbackFailedAction(snap, blastRes.ErrorMessage);
+            state.World.SetSolidTerrain(blastRes.Mesh);
         }
 
         unit.Ap -= BlastApCost;
@@ -322,22 +371,23 @@ public static class TerrainActions
 
         state.World.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
+        var aliveEnemiesBeforeCollapse = state.CaptureAliveEnemyIds();
         StructuralAnalysis.ResolveUnsupported(state);
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+            return state.RollbackFailedAction(snap, aqFail);
+        state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeCollapse, "Blast collapse/flood");
 
-        // Imprint scorch ring onto surviving Earth & Stone crater edges
+        // Imprint scorch ring onto surviving terrain crater edges
         DMesh3 scorchCutter = TerrainMeshOps.CreateSphere(center, BlastRadius + 0.35, edgeVertices: 4);
         var scorchParts = new List<DMesh3>();
         if (state.World.ScorchOverlay.TriangleCount > 0)
             scorchParts.Add(state.World.ScorchOverlay);
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Stone })
-        {
-            DMesh3 patch = TerrainMeshOps.ImprintSurfacePatch(
-                state.World.Meshes[mat], scorchCutter, mat, "Blast:ImprintScorch", state.World.Log);
-            if (patch.TriangleCount > 0)
-                scorchParts.Add(patch);
-        }
+        DMesh3 patch = TerrainMeshOps.ImprintSurfacePatch(
+            state.World.SolidTerrain, scorchCutter, MaterialKind.Stone, "Blast:ImprintScorch", state.World.Log);
+        if (patch.TriangleCount > 0)
+            scorchParts.Add(patch);
         if (scorchParts.Count > 0)
             state.World.ScorchOverlay = TerrainMeshOps.CombineComponents(scorchParts);
 
@@ -363,26 +413,43 @@ public static class TerrainActions
         if (!IsInsideArena(state.World, cell))
             return new ActionResult(false, "Cannot cut outside arena bounds.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 slab = BuildCutTool(state.World, cell, orientation);
-        foreach (MaterialKind mat in new[] { MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Earth, MaterialKind.Ice })
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            if (state.World.Meshes[mat].TriangleCount == 0)
-                continue;
-            DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[mat],
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                slab,
+                state.World.BedrockClipMesh,
+                ExactMeshBoolean.Operations.Difference,
+                MaterialKind.Wood,
+                "Cut:ClipBedrock",
+                state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            slab = clipRes.Mesh;
+        }
+
+        if (slab.TriangleCount > 0 && state.World.SolidTerrain.TriangleCount > 0)
+        {
+            BooleanResult cutRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 slab,
                 ExactMeshBoolean.Operations.Difference,
-                mat,
+                MaterialKind.Wood,
                 "Cut",
-                state.World.Log);
-            state.World.SetMesh(mat, updated);
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!cutRes.Success || cutRes.Mesh == null)
+                return state.RollbackFailedAction(snap, cutRes.ErrorMessage);
+            state.World.SetSolidTerrain(cutRes.Mesh);
         }
 
         unit.Ap -= CutApCost;
         state.TerrainEditsCount++;
         state.World.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
+        var aliveEnemiesBeforeEnv = state.CaptureAliveEnemyIds();
         StructuralAnalysis.ResolveUnsupported(state);
 
         // Apply ARAP physical bowing to surviving wood bridges or nearby non-beacon pillars
@@ -403,9 +470,13 @@ public static class TerrainActions
             state.SnapAllUnitsToSurface();
         }
 
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+            return state.RollbackFailedAction(snap, aqFail);
 
+        state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Cut collapse/flood");
+        state.EvaluateVictoryDefeat();
         double cy = state.World.TryGetTopSolidSurface(cell.X + 0.5, cell.Z + 0.5, out var ch) ? ch.Y : 0.0;
         state.Emit(new TerrainEditEvent("Cut", cell, ch?.Material ?? MaterialKind.Wood, new Vector3d(cell.X + 0.5, cy, cell.Z + 0.5)));
         state.Log($"{unit.Name} sliced {orientation} at {cell} (-{CutApCost} AP).");
@@ -415,19 +486,44 @@ public static class TerrainActions
 
     public static void ExecuteFreeTrapCut(GameState state, GridCoord cell, CutOrientation orientation)
     {
+        TurnSnapshot snap = TurnSnapshot.Capture(state);
         DMesh3 slab = BuildCutTool(state.World, cell, orientation);
-        foreach (MaterialKind mat in new[] { MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Earth, MaterialKind.Ice })
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            if (state.World.Meshes[mat].TriangleCount == 0)
-                continue;
-            DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[mat],
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                slab,
+                state.World.BedrockClipMesh,
+                ExactMeshBoolean.Operations.Difference,
+                MaterialKind.Wood,
+                "TrapCut:ClipBedrock",
+                state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+            {
+                state.RestoreSnapshot(snap);
+                state.Log($"Action failed: {clipRes.ErrorMessage}");
+                return;
+            }
+            slab = clipRes.Mesh;
+        }
+
+        if (slab.TriangleCount > 0 && state.World.SolidTerrain.TriangleCount > 0)
+        {
+            BooleanResult trapRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 slab,
                 ExactMeshBoolean.Operations.Difference,
-                mat,
+                MaterialKind.Wood,
                 "TrapCut",
-                state.World.Log);
-            state.World.SetMesh(mat, updated);
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!trapRes.Success || trapRes.Mesh == null)
+            {
+                state.RestoreSnapshot(snap);
+                state.Log($"Action failed: {trapRes.ErrorMessage}");
+                return;
+            }
+            state.World.SetSolidTerrain(trapRes.Mesh);
         }
         state.TerrainEditsCount++;
         state.World.RebuildAllTrees();
@@ -452,8 +548,17 @@ public static class TerrainActions
             state.SnapAllUnitsToSurface();
         }
 
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string wfFail))
+        {
+            state.RestoreSnapshot(snap);
+            state.Log($"Action failed: {wfFail}");
+            return;
+        }
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+        {
+            state.RestoreSnapshot(snap);
+            state.Log($"Action failed: {aqFail}");
+        }
     }
 
     public static ActionResult Push(GameState state, string unitId, GridCoord targetCell)
@@ -479,6 +584,7 @@ public static class TerrainActions
             return new ActionResult(false, "Invalid push direction.");
 
         state.PushUndoSnapshot();
+        var aliveEnemiesBeforePush = state.CaptureAliveEnemyIds();
         pusher.Ap -= PushApCost;
         GridCoord startPos = target.Position;
         double startY = target.WorldY;
@@ -563,6 +669,7 @@ public static class TerrainActions
         }
 
         state.Emit(new PushEvent(target.Id, startPos, target.Position, startY, target.WorldY, totalDmg));
+        state.AwardEnvironmentalKillRefund(pusher, aliveEnemiesBeforePush, "Push hazard");
         state.EvaluateVictoryDefeat();
         state.Log($"{pusher.Name} pushed {target.Name} (-{PushApCost} AP).");
         state.CaptureReplayFrame();
@@ -590,7 +697,7 @@ public static class TerrainActions
             return new ActionResult(false, "Reinforce requires Earth, Wood, Stone, or Ice.");
         }
 
-        DMesh3 targetMesh = state.World.Meshes[hit.Material];
+        DMesh3 targetMesh = state.World.ExtractMaterialMesh(hit.Material);
         if (targetMesh.TriangleCount == 0)
             return new ActionResult(false, "No reinforceable component found.");
 
@@ -616,16 +723,34 @@ public static class TerrainActions
         if (bestComp == null || bestDist > 0.75)
             return new ActionResult(false, "No distinct terrain component to reinforce at cell.");
 
-        // For massive ground layers, reinforce a localized 1.6m patch box instead of offsetting the whole terrain floor
-        DMesh3 seedPatch = bestComp.TriangleCount <= 80
+        // For large or non-closed material subsets, reinforce a closed 1.6m patch box instead
+        DMesh3 seedPatch = bestComp.TriangleCount <= 80 && bestComp.IsClosed()
             ? bestComp
             : CreateBoxPatchAround(cell, hit.Y);
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 shell = TerrainMeshOps.CreateReinforceShell(seedPatch, distance: 0.22, log: state.World.Log);
-        DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            targetMesh, shell, ExactMeshBoolean.Operations.Union, hit.Material, "Reinforce:Union", state.World.Log);
-        state.World.SetMesh(hit.Material, updated);
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
+        {
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                shell, state.World.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, hit.Material, "Reinforce:ClipBedrock", state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            shell = clipRes.Mesh;
+        }
+        shell = TerrainMeshOps.TagMaterialGroup(shell, hit.Material);
+        BooleanResult reinfRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            state.World.SolidTerrain,
+            shell,
+            ExactMeshBoolean.Operations.Union,
+            hit.Material,
+            "Reinforce:Union",
+            state.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, 0 });
+        if (!reinfRes.Success || reinfRes.Mesh == null)
+            return state.RollbackFailedAction(snap, reinfRes.ErrorMessage);
+        state.World.SetSolidTerrain(reinfRes.Mesh);
 
         unit.Ap -= ReinforceApCost;
         state.TerrainEditsCount++;
@@ -689,7 +814,7 @@ public static class TerrainActions
         if (!IsInsideArena(state.World, cell))
             return new ActionResult(false, "Cannot target outside arena.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         unit.Ap -= TremorApCost;
 
         var stressed = TerrainAnalysis.ComputeStructuralStressMap(state.World, 1.30);
@@ -699,9 +824,28 @@ public static class TerrainActions
             if (sc.Cell.EuclideanDistance(cell) > 2.5)
                 continue;
             DMesh3 smashBox = TerrainMeshOps.CreateBox(sc.Cell.X - 0.1, sc.WorldPos.y - 1.2, sc.Cell.Z - 0.1, sc.Cell.X + 1.1, sc.WorldPos.y + 1.5, sc.Cell.Z + 1.1);
-            DMesh3 updated = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[sc.Material], smashBox, ExactMeshBoolean.Operations.Difference, sc.Material, "Tremor:Crack", state.World.Log);
-            state.World.SetMesh(sc.Material, updated);
+            if (state.World.BedrockClipMesh.TriangleCount > 0)
+            {
+                BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                    smashBox, state.World.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, sc.Material, "Tremor:ClipBedrock", state.World.Log);
+                if (!clipRes.Success || clipRes.Mesh == null)
+                    return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+                smashBox = clipRes.Mesh;
+            }
+            if (smashBox.TriangleCount == 0)
+                continue;
+            BooleanResult crackRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
+                smashBox,
+                ExactMeshBoolean.Operations.Difference,
+                sc.Material,
+                "Tremor:Crack",
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!crackRes.Success || crackRes.Mesh == null)
+                return state.RollbackFailedAction(snap, crackRes.ErrorMessage);
+            state.World.SetSolidTerrain(crackRes.Mesh);
             shatteredCount++;
             if (shatteredCount >= 2) break;
         }
@@ -709,6 +853,7 @@ public static class TerrainActions
         state.TerrainEditsCount++;
         state.World.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
+        var aliveEnemiesBeforeEnv = state.CaptureAliveEnemyIds();
         StructuralAnalysis.ResolveUnsupported(state);
 
         // Apply ARAP physical bowing to surviving wood bridges or nearby non-beacon pillars
@@ -729,8 +874,11 @@ public static class TerrainActions
             state.SnapAllUnitsToSurface();
         }
 
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+            return state.RollbackFailedAction(snap, aqFail);
+        state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Tremor collapse/flood");
 
         int hits = 0;
         foreach (var e in state.Units)
@@ -787,8 +935,10 @@ public static class TerrainActions
         target.Position = casterOld;
         state.SnapAllUnitsToSurface();
 
+        var aliveEnemiesBeforeTrap = state.CaptureAliveEnemyIds();
         state.TryTriggerSpringTraps(caster);
         state.TryTriggerSpringTraps(target);
+        state.AwardEnvironmentalKillRefund(caster, aliveEnemiesBeforeTrap, "Phase Swap trap");
 
         state.Emit(new PushEvent(target.Id, targetOld, target.Position, target.WorldY, target.WorldY, 0));
         state.Emit(new FloatingTextEvent(new Vector3d(caster.Position.X + 0.5, caster.WorldY + 1.8, caster.Position.Z + 0.5), "PHASE SWAP!", "cyan"));
@@ -869,16 +1019,29 @@ public static class TerrainActions
         if (!IsInsideArena(state.World, cell))
             return new ActionResult(false, "Cannot build bridge outside arena bounds.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 slab = BuildSpireBridgeTool(state.World, caster, cell, orientation);
-        if (state.World.Meshes[MaterialKind.Bedrock].TriangleCount > 0)
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            slab = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                slab, state.World.Meshes[MaterialKind.Bedrock], ExactMeshBoolean.Operations.Difference, MaterialKind.Stone, "SpireBridge:ClipBedrock", state.World.Log);
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                slab, state.World.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, MaterialKind.Stone, "SpireBridge:ClipBedrock", state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            slab = clipRes.Mesh;
         }
-        DMesh3 updatedStone = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            state.World.Meshes[MaterialKind.Stone], slab, ExactMeshBoolean.Operations.Union, MaterialKind.Stone, "SpireBridge", state.World.Log);
-        state.World.SetMesh(MaterialKind.Stone, updatedStone);
+        slab = TerrainMeshOps.TagMaterialGroup(slab, MaterialKind.Stone);
+        BooleanResult bridgeRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            state.World.SolidTerrain,
+            slab,
+            ExactMeshBoolean.Operations.Union,
+            MaterialKind.Stone,
+            "SpireBridge",
+            state.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, 0 });
+        if (!bridgeRes.Success || bridgeRes.Mesh == null)
+            return state.RollbackFailedAction(snap, bridgeRes.ErrorMessage);
+        state.World.SetSolidTerrain(bridgeRes.Mesh);
 
         caster.Ap -= SpireBridgeApCost;
         state.TerrainEditsCount++;
@@ -923,17 +1086,30 @@ public static class TerrainActions
         if (state.GetAliveUnitAt(cell) != null)
             return new ActionResult(false, "Cannot raise tectonic mound directly under a unit.");
 
-        state.PushUndoSnapshot();
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 mound = BuildTectonicSurgeTool(state.World, cell, state.World.Log);
-        if (state.World.Meshes[MaterialKind.Bedrock].TriangleCount > 0)
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
         {
-            mound = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                mound, state.World.Meshes[MaterialKind.Bedrock], ExactMeshBoolean.Operations.Difference, MaterialKind.Earth, "TectonicSurge:ClipBedrock", state.World.Log);
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                mound, state.World.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, MaterialKind.Earth, "TectonicSurge:ClipBedrock", state.World.Log);
+            if (!clipRes.Success || clipRes.Mesh == null)
+                return state.RollbackFailedAction(snap, clipRes.ErrorMessage);
+            mound = clipRes.Mesh;
         }
 
-        DMesh3 updatedEarth = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            state.World.Meshes[MaterialKind.Earth], mound, ExactMeshBoolean.Operations.Union, MaterialKind.Earth, "TectonicSurge", state.World.Log);
-        state.World.SetMesh(MaterialKind.Earth, updatedEarth);
+        mound = TerrainMeshOps.TagMaterialGroup(mound, MaterialKind.Earth);
+        BooleanResult surgeRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            state.World.SolidTerrain,
+            mound,
+            ExactMeshBoolean.Operations.Union,
+            MaterialKind.Earth,
+            "TectonicSurge",
+            state.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, 0 });
+        if (!surgeRes.Success || surgeRes.Mesh == null)
+            return state.RollbackFailedAction(snap, surgeRes.ErrorMessage);
+        state.World.SetSolidTerrain(surgeRes.Mesh);
 
         caster.Ap -= TectonicSurgeApCost;
         state.TerrainEditsCount++;
@@ -954,8 +1130,12 @@ public static class TerrainActions
             }
         }
 
-        ElementalSimulation.UpdateWaterFill(state);
-        ElementalSimulation.CheckAndTriggerAqueductBreach(state, cell);
+        var aliveEnemiesBeforeEnv = state.CaptureAliveEnemyIds();
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
+            return state.RollbackFailedAction(snap, aqFail);
+        state.AwardEnvironmentalKillRefund(caster, aliveEnemiesBeforeEnv, "Tectonic Surge flood/collapse");
 
         double cy = state.World.TryGetTopSolidSurface(cell.X + 0.5, cell.Z + 0.5, out var ch) ? ch.Y : caster.WorldY;
         state.Emit(new TerrainEditEvent("TectonicSurge", cell, MaterialKind.Earth, new Vector3d(cell.X + 0.5, cy, cell.Z + 0.5)));

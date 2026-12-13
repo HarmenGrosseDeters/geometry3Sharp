@@ -104,7 +104,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 0, 2, 2.8, 2),
             TerrainMeshOps.CreateBox(13, -2.0, 19, 14, 2.4, 20),
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "ArenaInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "ArenaInit:Bedrock", log);
 
         ExactMesh earthExpr =
             ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(1, -2.0, 1, 17, 0.0, 29))
@@ -115,7 +115,6 @@ public static class ProceduralArenaBuilder
                 .Difference(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(4, -1.0, 15, 7, 0.5, 17)));
 
         DMesh3 earthFinal = TerrainMeshOps.EvaluateLazyExactChain(earthExpr, MaterialKind.Earth, "ArenaInit:EarthLazyChain", log);
-        world.SetMesh(MaterialKind.Earth, earthFinal);
 
         var stoneParts = new List<DMesh3>
         {
@@ -125,7 +124,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(23, 2.0, 11, 24, 4.2, 12),
             TerrainMeshOps.CreateBox(20, 4.2, 11, 24, 5.2, 12),
         };
-        world.SetMesh(MaterialKind.Stone, TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "ArenaInit:Stone", log));
+        DMesh3 stone = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "ArenaInit:Stone", log);
 
         var woodParts = new List<DMesh3>
         {
@@ -142,11 +141,23 @@ public static class ProceduralArenaBuilder
             int cz = 20 + rng.Next(0, 4);
             woodParts.Add(TerrainMeshOps.CreateBox(cx, 2.0, cz, cx + 1, 3.0, cz + 1));
         }
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "ArenaInit:Wood", log));
+        DMesh3 wood = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "ArenaInit:Wood", log);
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stone, MaterialKind.Stone),
+                (wood, MaterialKind.Wood),
+            },
+            "ArenaInit:SolidTerrain",
+            log));
 
         DMesh3 waterEnvelope = TerrainMeshOps.CreateBox(8, -1.25, 9, 16, world.WaterLevel, 17);
-        DMesh3 water = TerrainMeshOps.ExecuteExactBoolean(waterEnvelope, earthFinal, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "ArenaInit:WaterFill", log);
-        world.SetMesh(MaterialKind.Water, water);
+        DMesh3 water = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnvelope, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "ArenaInit:WaterFill", log), "ArenaInit:WaterFill");
+        world.SetWaterMesh(water);
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(water);
         world.DrainCells.Add((3, 15));
         world.DrainCells.Add((3, 16));
@@ -169,7 +180,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 29, 29, 0.5, 30),
             TerrainMeshOps.CreateBox(5, -2.0, 14, 6, 2.2, 15),
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "QuarryInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "QuarryInit:Bedrock", log);
 
         // Elevated Earth rim + sunken central quarry (-1.3m) + twin water reservoirs separated by 1m dikes
         ExactMesh earthExpr =
@@ -181,7 +192,6 @@ public static class ProceduralArenaBuilder
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(16, -1.3, 14, 19, 1.5, 16, RampFacing.PosX)));
 
         DMesh3 earthFinal = TerrainMeshOps.EvaluateLazyExactChain(earthExpr, MaterialKind.Earth, "QuarryInit:EarthLazyChain", log);
-        world.SetMesh(MaterialKind.Earth, earthFinal);
 
         // Two target Stone Beacons inside the quarry + cover walls
         var stoneParts = new List<DMesh3>
@@ -191,7 +201,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(9, 1.5, 9, 10, 3.2, 13),
             TerrainMeshOps.CreateBox(20, 1.5, 17, 21, 3.2, 21),
         };
-        world.SetMesh(MaterialKind.Stone, TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "QuarryInit:Stone", log));
+        DMesh3 stone = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "QuarryInit:Stone", log);
         world.BeaconCells.Add(new GridCoord(15, 9));
         world.BeaconCells.Add(new GridCoord(15, 20));
 
@@ -203,7 +213,19 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(17, -1.3, 16, 18, -0.3, 17),
             TerrainMeshOps.CreateBox(6, 1.5, 19, 7, 2.5, 20),
         };
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "QuarryInit:Wood", log));
+        DMesh3 wood = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "QuarryInit:Wood", log);
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stone, MaterialKind.Stone),
+                (wood, MaterialKind.Wood),
+            },
+            "QuarryInit:SolidTerrain",
+            log));
 
         DMesh3 waterEnv = TerrainMeshOps.UnionMany(new[]
         {
@@ -211,8 +233,8 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(16, -1.35, 23, 23, world.WaterLevel, 27),
         }, MaterialKind.Water, "QuarryInit:WaterEnv", log);
 
-        DMesh3 water = TerrainMeshOps.ExecuteExactBoolean(waterEnv, earthFinal, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "QuarryInit:WaterFill", log);
-        world.SetMesh(MaterialKind.Water, water);
+        DMesh3 water = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "QuarryInit:WaterFill", log), "QuarryInit:WaterFill");
+        world.SetWaterMesh(water);
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(water);
         world.DrainCells.Add((15, 2));
         return world;
@@ -232,7 +254,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 1, 1, 0.5, 29),
             TerrainMeshOps.CreateBox(0, -2.0, 29, 29, 0.5, 30),
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "CausewayInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "CausewayInit:Bedrock", log);
 
         ExactMesh earthExpr =
             ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(1, -2.0, 1, 10, 0.0, 29))
@@ -242,15 +264,13 @@ public static class ProceduralArenaBuilder
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(19, -0.15, 19, 20.5, 1.0, 22, RampFacing.PosX)));
 
         DMesh3 earthFinal = TerrainMeshOps.EvaluateLazyExactChain(earthExpr, MaterialKind.Earth, "CausewayInit:EarthLazyChain", log);
-        world.SetMesh(MaterialKind.Earth, earthFinal);
 
-        // Pre-frozen Ice causeway spans across the river
+        // Pre-frozen Ice causeway spans across the river (flush with banks)
         DMesh3 ice = TerrainMeshOps.UnionMany(new[]
         {
             TerrainMeshOps.CreateBox(10, -0.50, 7, 19.2, world.WaterLevel, 10),
             TerrainMeshOps.CreateBox(10, -0.50, 19, 19.2, world.WaterLevel, 22),
         }, MaterialKind.Ice, "CausewayInit:Ice", log);
-        world.SetMesh(MaterialKind.Ice, ice);
 
         // Two wooden watchtowers on stilts (west and east banks) + crates
         var woodParts = new List<DMesh3>
@@ -267,19 +287,31 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(5, 0.0, 8, 6, 1.0, 9),
             TerrainMeshOps.CreateBox(5, 0.0, 20, 6, 1.0, 21),
         };
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "CausewayInit:Wood", log));
+        DMesh3 wood = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "CausewayInit:Wood", log);
 
         var stoneParts = new List<DMesh3>
         {
             TerrainMeshOps.CreateBox(24, 1.0, 10, 25, 3.0, 13),
             TerrainMeshOps.CreateBox(24, 1.0, 16, 25, 3.0, 19),
         };
-        world.SetMesh(MaterialKind.Stone, TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "CausewayInit:Stone", log));
+        DMesh3 stone = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "CausewayInit:Stone", log);
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stone, MaterialKind.Stone),
+                (wood, MaterialKind.Wood),
+                (ice, MaterialKind.Ice),
+            },
+            "CausewayInit:SolidTerrain",
+            log));
 
         DMesh3 waterEnv = TerrainMeshOps.CreateBox(10, -1.45, 1, 20, world.WaterLevel, 29);
-        DMesh3 solidBlockers = TerrainMeshOps.UnionMany(new[] { earthFinal, ice }, MaterialKind.Water, "CausewayInit:WaterBlockers", log);
-        DMesh3 water = TerrainMeshOps.ExecuteExactBoolean(waterEnv, solidBlockers, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "CausewayInit:WaterFill", log);
-        world.SetMesh(MaterialKind.Water, water);
+        DMesh3 water = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "CausewayInit:WaterFill", log), "CausewayInit:WaterFill");
+        world.SetWaterMesh(water);
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(water);
         return world;
     }
@@ -299,7 +331,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 29, 29, 0.6, 30),
             TerrainMeshOps.CreateBox(14, -2.0, 14, 16, -0.25, 16), // Deep submerged foundation pedestal
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "SpireInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "SpireInit:Bedrock", log);
 
         // West staging shelf, eastern high ridge, sunken central moat (-1.3m), ramps & dikes
         ExactMesh earthExpr =
@@ -311,7 +343,6 @@ public static class ProceduralArenaBuilder
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(19, -1.3, 13, 22, 1.0, 17, RampFacing.PosX)));
 
         DMesh3 earthFinal = TerrainMeshOps.EvaluateLazyExactChain(earthExpr, MaterialKind.Earth, "SpireInit:EarthLazyChain", log);
-        world.SetMesh(MaterialKind.Earth, earthFinal);
 
         // 4 corner wooden stilts extending to clickable perimeter cells (12,12), (17,12), (12,17), (17,17)
         // plus West & East access bridges crossing the moat cleanly + crates
@@ -326,7 +357,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(5, 0.0, 9, 6, 1.0, 10),
             TerrainMeshOps.CreateBox(5, 0.0, 20, 6, 1.0, 21),
         };
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "SpireInit:Wood", log));
+        DMesh3 wood = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "SpireInit:Wood", log);
 
         // Central Stone Spire slab sitting on the wooden stilts + flank stone cover walls
         var stoneParts = new List<DMesh3>
@@ -335,11 +366,23 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(10, -1.3, 7, 11, 0.8, 10),
             TerrainMeshOps.CreateBox(19, -1.3, 20, 20, 0.8, 23),
         };
-        world.SetMesh(MaterialKind.Stone, TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "SpireInit:Stone", log));
+        DMesh3 stone = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "SpireInit:Stone", log);
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stone, MaterialKind.Stone),
+                (wood, MaterialKind.Wood),
+            },
+            "SpireInit:SolidTerrain",
+            log));
 
         DMesh3 waterEnv = TerrainMeshOps.CreateBox(8, -1.35, 1, 22, world.WaterLevel, 29);
-        DMesh3 water = TerrainMeshOps.ExecuteExactBoolean(waterEnv, earthFinal, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "SpireInit:WaterFill", log);
-        world.SetMesh(MaterialKind.Water, water);
+        DMesh3 water = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "SpireInit:WaterFill", log), "SpireInit:WaterFill");
+        world.SetWaterMesh(water);
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(water);
         world.DrainCells.Add((15, 2));
         return world;
@@ -367,60 +410,44 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 1, 1, 1.2, 59),
             TerrainMeshOps.CreateBox(0, -2.0, 59, 59, 2.8, 60),
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "CitadelInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "CitadelInit:Bedrock", log);
 
-        // Spatially chunked Earth sectors (0.02 m expansion gaps keep components independent for fast booleans)
-        var earthSectors = new List<DMesh3>
+        // Flush Earth zones merged with ExactMesh.Union (zero hairline expansion gaps)
+        var earthParts = new List<DMesh3>
         {
-            // Zone 1: West Courtyard (Y = 0.0m, 3 sectors)
-            TerrainMeshOps.CreateBox(1, -2.0, 1, 15.99, 0.0, 19.99),
-            TerrainMeshOps.CreateBox(1, -2.0, 20.01, 15.99, 0.0, 39.99),
-            TerrainMeshOps.CreateBox(1, -2.0, 40.01, 15.99, 0.0, 59),
+            // Zone 1: West Courtyard (Y = 0.0m)
+            TerrainMeshOps.CreateBox(1, -2.0, 1, 16.0, 0.0, 59),
 
-            // Zone 2: Sunken Flood Canyon (Y = -1.5m) + Dry Spillway Weir (Z=30..31, Y=-0.10m)
-            TerrainMeshOps.CreateBox(16.01, -2.0, 1, 33.99, -1.5, 29.99),
-            TerrainMeshOps.CreateBox(16.01, -2.0, 30.01, 33.99, -0.10, 30.99),
-            TerrainMeshOps.CreateBox(16.01, -2.0, 31.01, 33.99, -1.5, 59),
+            // Zone 2: Sunken Flood Canyon (Y = -1.5m) + Dry Spillway Weir (Z=30.2..31.2, Y=-0.10m, offset past RampCBase at Z=30)
+            TerrainMeshOps.CreateBox(16.0, -2.0, 1, 34.0, -1.5, 30.2),
+            TerrainMeshOps.CreateBox(16.0, -2.0, 30.2, 34.0, -0.10, 31.2),
+            TerrainMeshOps.CreateBox(16.0, -2.0, 31.2, 34.0, -1.5, 59),
+
+            // Zone 4: Switchback Cliff Terraces (X = 34..45, Y = +2.0m) + ramps
+            TerrainMeshOps.CreateBox(37.0, -2.0, 1, 45.0, 2.0, 59),
+            TerrainMeshOps.CreateBox(34.0, -2.0, 10, 37.0, -0.10, 13),
+            TerrainMeshOps.CreateWedgeRamp(34.0, -0.10, 10, 37.0, 2.0, 13, RampFacing.PosX),
+            TerrainMeshOps.CreateBox(34.0, -2.0, 27, 37.0, -0.10, 30),
+            TerrainMeshOps.CreateWedgeRamp(34.0, -0.10, 27, 37.0, 2.0, 30, RampFacing.PosX),
+            TerrainMeshOps.CreateWedgeRamp(42.0, 2.0, 21, 45.0, 4.0, 24, RampFacing.PosX),
+            TerrainMeshOps.CreateWedgeRamp(42.0, 2.0, 36, 45.0, 4.0, 39, RampFacing.PosX),
+            TerrainMeshOps.CreateBox(34.0, -2.0, 47, 37.0, -0.25, 50),
+            TerrainMeshOps.CreateWedgeRamp(34.0, -0.25, 47, 37.0, 2.0, 50, RampFacing.PosX),
+
+            // Zone 5: Upper Citadel Sanctum (X = 45..59, Y = +4.0m)
+            TerrainMeshOps.CreateBox(45.0, -2.0, 1, 59, 4.0, 59),
         };
+        DMesh3 earthFinal = TerrainMeshOps.UnionMany(earthParts, MaterialKind.Earth, "CitadelInit:Earth", log);
 
-        // Zone 4: Switchback Cliff Terraces (X = 34.01..44.99, Y = +2.0m) in 3 clean sectors
-        ExactMesh northTerrace =
-            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(37.0, -2.0, 1, 44.99, 2.0, 19.99))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(34.01, -2.0, 10, 37.02, -0.10, 13)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(34.01, -0.12, 10, 37.02, 2.0, 13, RampFacing.PosX)));
-        earthSectors.Add(TerrainMeshOps.EvaluateLazyExactChain(northTerrace, MaterialKind.Earth, "CitadelInit:NorthTerrace", log));
-
-        ExactMesh centralTerrace =
-            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(37.0, -2.0, 20.01, 44.99, 2.0, 39.99))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(34.01, -2.0, 27, 37.02, -0.10, 30)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(34.01, -0.12, 27, 37.02, 2.0, 30, RampFacing.PosX)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(41.98, 1.98, 21, 44.99, 4.0, 24, RampFacing.PosX)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(41.98, 1.98, 36, 44.99, 4.0, 39, RampFacing.PosX)));
-        earthSectors.Add(TerrainMeshOps.EvaluateLazyExactChain(centralTerrace, MaterialKind.Earth, "CitadelInit:CentralTerrace", log));
-
-        ExactMesh southTerrace =
-            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(37.0, -2.0, 40.01, 44.99, 2.0, 59))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(34.01, -2.0, 47, 37.02, -0.35, 50)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(34.01, -0.37, 47, 37.02, 2.0, 50, RampFacing.PosX)));
-        earthSectors.Add(TerrainMeshOps.EvaluateLazyExactChain(southTerrace, MaterialKind.Earth, "CitadelInit:SouthTerrace", log));
-
-        // Zone 5: Upper Citadel Sanctum (X = 45.01..59, Y = +4.0m, 3 sectors)
-        earthSectors.Add(TerrainMeshOps.CreateBox(45.01, -2.0, 1, 59, 4.0, 19.99));
-        earthSectors.Add(TerrainMeshOps.CreateBox(45.01, -2.0, 20.01, 59, 4.0, 39.99));
-        earthSectors.Add(TerrainMeshOps.CreateBox(45.01, -2.0, 40.01, 59, 4.0, 59));
-
-        DMesh3 earthFinal = TerrainMeshOps.CombineComponents(earthSectors);
-        world.SetMesh(MaterialKind.Earth, earthFinal);
-
-        // Zone 3: Elevated Stone Aqueduct Trough (X = 16.05..44.95, Z = 17..20, Y = 3.50..4.95m)
+        // Zone 3: Elevated Stone Aqueduct Trough (X = 16..45, Z = 17..20, Y = 3.50..4.95m)
         // with gap on South channel wall at X=24.4..25.6 filled by a destructible Wooden Sluice Gate!
         ExactMesh aqueductExpr =
-            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.05, 3.45, 17.0, 44.95, 3.75, 20.0))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.05, 3.72, 17.0, 44.95, 4.95, 17.6)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.05, 3.72, 19.4, 24.4, 4.95, 20.0)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(25.6, 3.72, 19.4, 44.95, 4.95, 20.0)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.05, 3.72, 17.5, 16.8, 4.95, 19.5)))
-                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(44.2, 3.72, 17.5, 44.95, 4.95, 19.5)))
+            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.0, 3.45, 17.0, 45.0, 3.75, 20.0))
+                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.0, 3.72, 17.0, 45.0, 4.95, 17.6)))
+                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.0, 3.72, 19.4, 24.4, 4.95, 20.0)))
+                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(25.6, 3.72, 19.4, 45.0, 4.95, 20.0)))
+                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(16.0, 3.72, 17.5, 16.8, 4.95, 19.5)))
+                .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(44.2, 3.72, 17.5, 45.0, 4.95, 19.5)))
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(19.0, -2.0, 17.5, 20.0, 3.48, 19.5)))
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(30.0, -2.0, 17.5, 31.0, 3.48, 19.5)))
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(37.0, 1.98, 17.5, 38.0, 3.48, 19.5)));
@@ -435,7 +462,7 @@ public static class ProceduralArenaBuilder
                 .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(26.5, 0.22, 29.6, 28.5, 1.25, 30.0)));
         DMesh3 viaductMesh = TerrainMeshOps.EvaluateLazyExactChain(viaductExpr, MaterialKind.Stone, "CitadelInit:Viaduct", log);
 
-        // Disjoint Stone cover walls, outer gatehouse, citadel arch, and 3 Citadel Power Beacons
+        // Stone cover walls, outer gatehouse, citadel arch, and 3 Citadel Power Beacons
         var stoneParts = new List<DMesh3>
         {
             aqueductMesh,
@@ -448,14 +475,14 @@ public static class ProceduralArenaBuilder
             // Zone 4 Battlement cover
             TerrainMeshOps.CreateBox(39.0, 2.0, 25.0, 40.0, 3.5, 27.5),
             TerrainMeshOps.CreateBox(39.0, 2.0, 32.5, 40.0, 3.5, 35.0),
-            // Upper Citadel Archway + 3 Power Beacons (disjoint monoliths)
+            // Upper Citadel Archway + 3 Power Beacons
             TerrainMeshOps.CreateBox(46.0, 4.0, 24.5, 47.0, 6.2, 26.5),
             TerrainMeshOps.CreateBox(46.0, 4.0, 32.5, 47.0, 6.2, 34.5),
             TerrainMeshOps.CreateBox(48.0, 4.0, 12.0, 49.0, 6.4, 13.0), // Beacon 1
             TerrainMeshOps.CreateBox(53.0, 4.0, 29.0, 54.0, 6.4, 30.0), // Beacon 2
             TerrainMeshOps.CreateBox(48.0, 4.0, 46.0, 49.0, 6.4, 47.0), // Beacon 3
         };
-        world.SetMesh(MaterialKind.Stone, TerrainMeshOps.CombineComponents(stoneParts));
+        DMesh3 stoneFinal = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "CitadelInit:Stone", log);
 
         world.BeaconCells.Add(new GridCoord(48, 12));
         world.BeaconCells.Add(new GridCoord(53, 29));
@@ -478,9 +505,9 @@ public static class ProceduralArenaBuilder
         var woodParts = new List<DMesh3>
         {
             northBridgeMesh,
-            // Aqueduct Wooden Sluice Gate (X=24.4..25.6, Z=19.4..20.0) & pier tower underneath
-            TerrainMeshOps.CreateBox(24.4, 3.76, 19.4, 25.6, 4.95, 20.0),
-            TerrainMeshOps.CreateBox(24.2, -1.5, 17.5, 25.8, 3.45, 19.35),
+            // Aqueduct Wooden Sluice Gate (X=24.4..25.6, Z=19.42..19.98, Y=3.75..4.90) & pier tower underneath
+            TerrainMeshOps.CreateBox(24.4, 3.75, 19.42, 25.6, 4.90, 19.98),
+            TerrainMeshOps.CreateBox(24.2, -1.5, 17.5, 25.8, 3.45, 19.4),
             // West courtyard watchtowers & barricades
             TerrainMeshOps.CreateBox(7.0, 0.0, 12.0, 8.0, 1.1, 13.0),
             TerrainMeshOps.CreateBox(8.0, 0.0, 24.0, 9.0, 1.0, 25.0),
@@ -489,22 +516,33 @@ public static class ProceduralArenaBuilder
             // Random flanking crate in Upper Citadel
             TerrainMeshOps.CreateBox(50 + (seed % 2), 4.0, 20 + rng.Next(0, 2), 51 + (seed % 2), 5.0, 21 + rng.Next(0, 2)),
         };
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.CombineComponents(woodParts));
+        DMesh3 woodFinal = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "CitadelInit:Wood", log);
 
-        // South Frozen Ice Causeway (splittable into floes!)
-        DMesh3 iceSpan = TerrainMeshOps.CreateBox(16.02, -0.55, 47.0, 34.0, -0.25, 50.0);
-        world.SetMesh(MaterialKind.Ice, iceSpan);
+        // South Frozen Ice Causeway (flush with X=16 and X=34 canyon banks, splittable into floes!)
+        DMesh3 iceSpan = TerrainMeshOps.CreateBox(16.0, -0.55, 47.0, 34.0, -0.25, 50.0);
 
-        // Lower Reservoir Water (North canyon Z=1..30) + Suspended Upper Aqueduct Water (Y=3.77..4.82m)
-        DMesh3 lowerWaterEnv = TerrainMeshOps.CreateBox(16.02, -1.55, 1.05, 33.98, world.WaterLevel, 29.95);
-        DMesh3 lowerBlockers = TerrainMeshOps.CombineComponents(new[] { earthFinal, world.Meshes[MaterialKind.Stone], world.Meshes[MaterialKind.Wood] });
-        DMesh3 lowerWater = TerrainMeshOps.ExecuteExactBoolean(lowerWaterEnv, lowerBlockers, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "CitadelInit:LowerWaterFill", log);
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stoneFinal, MaterialKind.Stone),
+                (woodFinal, MaterialKind.Wood),
+                (iceSpan, MaterialKind.Ice),
+            },
+            "CitadelInit:SolidTerrain",
+            log));
+
+        // Lower Reservoir Water (North canyon Z=1..30.2) + Suspended Upper Aqueduct Water (Y=3.77..4.82m)
+        DMesh3 lowerWaterEnv = TerrainMeshOps.CreateBox(16.0, -1.55, 1.0, 34.0, world.WaterLevel, 30.2);
+        DMesh3 lowerWater = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(lowerWaterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "CitadelInit:LowerWaterFill", log), "CitadelInit:LowerWaterFill");
 
         DMesh3 upperWater = TerrainMeshOps.CreateBox(16.85, 3.77, 17.65, 44.15, world.UpperWaterLevel, 19.35);
         world.UpperWaterVolume = TerrainMeshOps.ComputeSignedVolume(upperWater);
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(lowerWater);
 
-        world.SetMesh(MaterialKind.Water, TerrainMeshOps.CombineComponents(new[] { lowerWater, upperWater }));
+        world.SetWaterMesh(TerrainMeshOps.UnionMany(new[] { lowerWater, upperWater }, MaterialKind.Water, "CitadelInit:WaterCombine", log));
         world.DrainCells.Add((15, 55));
         return world;
     }
@@ -529,7 +567,7 @@ public static class ProceduralArenaBuilder
             TerrainMeshOps.CreateBox(0, -2.0, 1, 1, 0.8, size - 1),
             TerrainMeshOps.CreateBox(0, -2.0, size - 1, size - 1, 0.8, size),
         };
-        world.SetMesh(MaterialKind.Bedrock, TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "SkirmishInit:Bedrock", log));
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "SkirmishInit:Bedrock", log);
 
         double eastHeight = config.ElevationTiers >= 2 ? (config.Complexity >= 3 ? 2.0 : 1.5) : 0.5;
         int midX = size / 2;
@@ -549,41 +587,20 @@ public static class ProceduralArenaBuilder
         DMesh3 earthFinal;
         if (size >= 48)
         {
-            // Spatially chunk Earth into North/Center/South sectors for fast <100ms edits on large maps
             int split1 = size / 3;
-            int split2 = (2 * size) / 3;
-
-            DMesh3 eastNorth = TerrainMeshOps.EvaluateLazyExactChain(
-                ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 2.0, -2.0, 1, size - 1, eastHeight, split1 - 0.01))
-                    .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 0.01, -2.0, 1, channelMaxX + 2.02, -0.05, split1 - 0.01))),
-                MaterialKind.Earth, "SkirmishInit:EastNorth", log);
-
-            int rampZ0 = Math.Max(split1 + 1, size / 2 - 2);
-            int rampZ1 = Math.Min(split2 - 1, size / 2 + 2);
-            DMesh3 eastCenter = TerrainMeshOps.EvaluateLazyExactChain(
-                ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 2.0, -2.0, split1 + 0.01, size - 1, eastHeight, split2 - 0.01))
-                    .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 0.01, -2.0, split1 + 0.01, channelMaxX + 2.02, -0.05, split2 - 0.01)))
-                    .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(channelMaxX + 0.01, -0.07, rampZ0, channelMaxX + 2.02, eastHeight, rampZ1, RampFacing.PosX))),
-                MaterialKind.Earth, "SkirmishInit:EastCenter", log);
-
-            DMesh3 eastSouth = TerrainMeshOps.EvaluateLazyExactChain(
-                ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 2.0, -2.0, split2 + 0.01, size - 1, eastHeight, size - 1))
-                    .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(channelMaxX + 0.01, -2.0, split2 + 0.01, channelMaxX + 2.02, -0.05, size - 1))),
-                MaterialKind.Earth, "SkirmishInit:EastSouth", log);
-
-            var sectors = new List<DMesh3>
+            int rampZ0 = Math.Max(split1 + 2, size / 2 - 2);
+            int rampZ1 = Math.Min((2 * size) / 3 - 1, size / 2 + 2);
+            var earthParts = new List<DMesh3>
             {
-                TerrainMeshOps.CreateBox(1, -2.0, 1, channelMinX - 0.01, 0.0, split1 - 0.01),
-                TerrainMeshOps.CreateBox(1, -2.0, split1 + 0.01, channelMinX - 0.01, 0.0, split2 - 0.01),
-                TerrainMeshOps.CreateBox(1, -2.0, split2 + 0.01, channelMinX - 0.01, 0.0, size - 1),
-                TerrainMeshOps.CreateBox(channelMinX + 0.01, -2.0, 1, channelMaxX - 0.01, -1.35, split1 - 0.01),
-                TerrainMeshOps.CreateBox(channelMinX + 0.01, -2.0, split1 + 0.01, channelMaxX - 0.01, -0.10, split1 + 1.0),
-                TerrainMeshOps.CreateBox(channelMinX + 0.01, -2.0, split1 + 1.02, channelMaxX - 0.01, -1.35, size - 1),
-                eastNorth,
-                eastCenter,
-                eastSouth,
+                TerrainMeshOps.CreateBox(1, -2.0, 1, channelMinX, 0.0, size - 1),
+                TerrainMeshOps.CreateBox(channelMinX, -2.0, 1, channelMaxX, -1.35, split1),
+                TerrainMeshOps.CreateBox(channelMinX, -2.0, split1, channelMaxX, -0.10, split1 + 1.0),
+                TerrainMeshOps.CreateBox(channelMinX, -2.0, split1 + 1.0, channelMaxX, -1.35, size - 1),
+                TerrainMeshOps.CreateBox(channelMaxX, -2.0, 1, channelMaxX + 2.0, -0.05, size - 1),
+                TerrainMeshOps.CreateBox(channelMaxX + 2.0, -2.0, 1, size - 1, eastHeight, size - 1),
+                TerrainMeshOps.CreateWedgeRamp(channelMaxX, -0.05, rampZ0, channelMaxX + 2.0, eastHeight, rampZ1, RampFacing.PosX),
             };
-            earthFinal = TerrainMeshOps.CombineComponents(sectors);
+            earthFinal = TerrainMeshOps.UnionMany(earthParts, MaterialKind.Earth, "SkirmishInit:Earth", log);
         }
         else
         {
@@ -594,7 +611,6 @@ public static class ProceduralArenaBuilder
                     .Union(ExactMesh.FromDMesh(TerrainMeshOps.CreateWedgeRamp(channelMaxX - 2, -0.1, size / 2 - 2, channelMaxX + 0.5, eastHeight, size / 2 + 1, RampFacing.PosX)));
             earthFinal = TerrainMeshOps.EvaluateLazyExactChain(earthExpr, MaterialKind.Earth, "SkirmishInit:Earth", log);
         }
-        world.SetMesh(MaterialKind.Earth, earthFinal);
 
         var woodParts = new List<DMesh3>();
         foreach (int bz in bridgeZs)
@@ -619,7 +635,9 @@ public static class ProceduralArenaBuilder
                 break;
             }
         }
-        world.SetMesh(MaterialKind.Wood, TerrainMeshOps.CombineComponents(woodParts));
+        DMesh3 woodFinal = woodParts.Count > 0
+            ? TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "SkirmishInit:Wood", log)
+            : new DMesh3();
 
         var stoneParts = new List<DMesh3>();
         if (config.Objective is MissionObjective.DestroyStoneBeacons or MissionObjective.SiegeCitadel)
@@ -662,19 +680,39 @@ public static class ProceduralArenaBuilder
             world.AqueductTriggerCells.Add(new GridCoord(sluiceX, aqZ + 2));
         }
 
-        if (stoneParts.Count > 0)
-            world.SetMesh(MaterialKind.Stone, TerrainMeshOps.CombineComponents(stoneParts));
+        DMesh3 stoneFinal = stoneParts.Count > 0
+            ? TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "SkirmishInit:Stone", log)
+            : new DMesh3();
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stoneFinal, MaterialKind.Stone),
+                (woodFinal, MaterialKind.Wood),
+            },
+            "SkirmishInit:SolidTerrain",
+            log));
 
         int lowerEndZ = size >= 48 ? size / 3 : size - 1;
-        DMesh3 waterEnv = TerrainMeshOps.CreateBox(channelMinX + 0.02, -1.40, 1.05, channelMaxX - 0.02, world.WaterLevel, lowerEndZ - 0.05);
-        DMesh3 lowerWater = TerrainMeshOps.ExecuteExactBoolean(waterEnv, earthFinal, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "SkirmishInit:WaterFill", log);
+        DMesh3 waterEnv = TerrainMeshOps.CreateBox(channelMinX, -1.40, 1.0, channelMaxX, world.WaterLevel, lowerEndZ);
+        DMesh3 lowerWater = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "SkirmishInit:WaterFill", log), "SkirmishInit:WaterFill");
         world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(lowerWater);
         if (skirmishUpperWater != null)
-            world.SetMesh(MaterialKind.Water, TerrainMeshOps.CombineComponents(new[] { lowerWater, skirmishUpperWater }));
+            world.SetWaterMesh(TerrainMeshOps.UnionMany(new[] { lowerWater, skirmishUpperWater }, MaterialKind.Water, "SkirmishInit:WaterCombine", log));
         else
-            world.SetMesh(MaterialKind.Water, lowerWater);
+            world.SetWaterMesh(lowerWater);
         world.DrainCells.Add((channelMinX + 1, 2));
         return world;
+    }
+
+    private static DMesh3 RequireBoolean(BooleanResult result, string operationName)
+    {
+        if (!result.Success || result.Mesh == null)
+            throw new InvalidOperationException($"{operationName} failed: {result.ErrorMessage}");
+        return result.Mesh;
     }
 
     public static bool IsExitCell(int gx, int gz, ArenaPreset preset = ArenaPreset.TimberGorge)

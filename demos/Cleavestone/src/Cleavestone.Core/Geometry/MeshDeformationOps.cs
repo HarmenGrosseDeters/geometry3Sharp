@@ -338,18 +338,34 @@ public static class MeshDeformationOps
         Vector3d? leanOffset = null,
         double twistRadians = 0.0)
     {
-        DMesh3 full = world.Meshes[mat];
+        DMesh3 full = world.SolidTerrain;
         if (full.TriangleCount == 0)
             return false;
 
         var cellBox = new AxisAlignedBox3d(cell.X - 0.4, -10.0, cell.Z - 0.4, cell.X + 1.4, 20.0, cell.Z + 1.4);
         var components = MeshConnectedComponents.Separate(full).ToList();
         int targetIdx = -1;
+        int matGroup = (int)mat;
         for (int i = 0; i < components.Count; i++)
         {
-            if (components[i].TriangleCount == 0 || !components[i].CachedBounds.Intersects(cellBox))
+            DMesh3 compCand = components[i];
+            if (compCand.TriangleCount == 0 || !compCand.CachedBounds.Intersects(cellBox))
                 continue;
-            var b = components[i].CachedBounds;
+            if (compCand.HasTriangleGroups)
+            {
+                bool allSameGroup = true;
+                foreach (int tid in compCand.TriangleIndices())
+                {
+                    if (compCand.GetTriangleGroup(tid) != matGroup)
+                    {
+                        allSameGroup = false;
+                        break;
+                    }
+                }
+                if (!allSameGroup)
+                    continue;
+            }
+            var b = compCand.CachedBounds;
             if (sagMeters > 0 && Math.Max(b.Width, b.Depth) >= 2.2)
             {
                 targetIdx = i;
@@ -367,6 +383,25 @@ public static class MeshDeformationOps
 
         DMesh3 comp = components[targetIdx];
         AxisAlignedBox3d cb = comp.CachedBounds;
+        // Skip downward bridge sag if the component already rests on or near ground/basin floor
+        if (sagMeters > 0)
+        {
+            double minClearance = double.PositiveInfinity;
+            for (int i = 0; i < components.Count; i++)
+            {
+                if (i == targetIdx || components[i].TriangleCount == 0) continue;
+                AxisAlignedBox3d ob = components[i].CachedBounds;
+                if (ob.Max.x < cb.Min.x || ob.Min.x > cb.Max.x || ob.Max.z < cb.Min.z || ob.Min.z > cb.Max.z)
+                    continue;
+                if (ob.Max.y <= cb.Min.y + 0.05)
+                    minClearance = Math.Min(minClearance, cb.Min.y - ob.Max.y);
+                else if (ob.Min.y < cb.Min.y && ob.Max.y > cb.Min.y - sagMeters)
+                    minClearance = 0.0;
+            }
+            if (minClearance <= sagMeters + 0.05)
+                return false;
+        }
+
         DMesh3 work = comp.VertexCount < 48
             ? CreateSubdividedBox(cb.Min.x, cb.Min.y, cb.Min.z, cb.Max.x, cb.Max.y, cb.Max.z, edgeVertices: 6)
             : comp;
@@ -378,8 +413,11 @@ public static class MeshDeformationOps
         if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(deformed, checkSelfIntersections: true)))
             return false;
 
-        components[targetIdx] = deformed;
-        world.SetMesh(mat, TerrainMeshOps.CombineComponents(components));
+        components[targetIdx] = TerrainMeshOps.TagMaterialGroup(deformed, mat);
+        DMesh3 recombined = TerrainMeshOps.CombineComponents(components);
+        if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(recombined, checkSelfIntersections: true)))
+            return false;
+        world.SetSolidTerrain(recombined);
         return true;
     }
 }

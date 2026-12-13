@@ -90,11 +90,12 @@ public class PlaytestAuditTests
                 g.AliveEnemies.Count(e => reached.Contains(e.Position) || e.Position.Neighbors4().Any(n => reached.Contains(n))));
             Assert.DoesNotContain(g.World.Log.Issues, i => i.Material == MaterialKind.Wood);
 
-            foreach (var kv in g.World.Meshes)
+            string solidClean = MeshRobustRepair.NotCleanReason(g.World.SolidTerrain, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(solidClean), $"Skirmish {cfg.Seed} SolidTerrain unclean: {solidClean}");
+            if (g.World.WaterMesh.TriangleCount > 0)
             {
-                if (kv.Value.TriangleCount == 0) continue;
-                string clean = MeshRobustRepair.NotCleanReason(kv.Value, checkSelfIntersections: true);
-                Assert.True(string.IsNullOrEmpty(clean), $"Skirmish {cfg.Seed} {kv.Key} unclean: {clean}");
+                string waterClean = MeshRobustRepair.NotCleanReason(g.World.WaterMesh, checkSelfIntersections: true);
+                Assert.True(string.IsNullOrEmpty(waterClean), $"Skirmish {cfg.Seed} WaterMesh unclean: {waterClean}");
             }
         }
     }

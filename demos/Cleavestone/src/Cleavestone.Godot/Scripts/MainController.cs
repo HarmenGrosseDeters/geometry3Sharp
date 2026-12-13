@@ -66,6 +66,8 @@ public partial class MainController : Node3D
 
     private VerbMode _verbMode = VerbMode.Move;
     private TacticalLensMode _lensMode = TacticalLensMode.None;
+    private string? _actionErrorBannerText;
+    private float _actionErrorTimer;
     private bool _raiseAsRamp;
     private RampFacing _raiseFacing = RampFacing.PosX;
     private CutOrientation _cutOrientation = CutOrientation.NorthSouth;
@@ -243,6 +245,8 @@ public partial class MainController : Node3D
     private void ResetTransientState()
     {
         _verbMode = VerbMode.Move;
+        _actionErrorBannerText = null;
+        _actionErrorTimer = 0f;
         _hoveredCell = null;
         InvalidatePreviewCache();
         _anim.ClearAll();
@@ -317,7 +321,9 @@ public partial class MainController : Node3D
 
     private void ExportProfilerReport()
     {
-        var counts = _game.World.Meshes.ToDictionary(kv => kv.Key, kv => kv.Value.TriangleCount);
+        var counts = Enum.GetValues<MaterialKind>().ToDictionary(
+            m => m,
+            m => m == MaterialKind.Water ? _game.World.WaterMesh.TriangleCount : _game.World.CountMaterialTriangles(m));
         string md = _game.World.Log.FormatMarkdownReport(counts);
         File.WriteAllText(ReportFilePath, md);
         _game.Log("Exported geometry3Sharp telemetry report.");
@@ -328,7 +334,7 @@ public partial class MainController : Node3D
     private void ToggleMute()
     {
         _audio.Muted = !_audio.Muted;
-        _audio.UpdateAmbience(_game.World.FireCells.Count, _game.World.Meshes[MaterialKind.Water].TriangleCount > 0);
+        _audio.UpdateAmbience(_game.World.FireCells.Count, _game.World.WaterMesh.TriangleCount > 0);
         RefreshAllVisuals();
     }
 
@@ -1100,7 +1106,10 @@ public partial class MainController : Node3D
         float wl = (float)_game.World.WaterLevel;
         foreach (var kv in _terrainNodes)
         {
-            kv.Value.Mesh = MeshConverter.ToGodotArrayMesh(_game.World.Meshes[kv.Key]);
+            DMesh3 layerMesh = kv.Key == MaterialKind.Water
+                ? _game.World.WaterMesh
+                : _game.World.ExtractMaterialMesh(kv.Key);
+            kv.Value.Mesh = MeshConverter.ToGodotArrayMesh(layerMesh);
             if (kv.Value.MaterialOverride is ShaderMaterial sm)
                 sm.SetShaderParameter("u_water_level", wl);
         }
@@ -1119,8 +1128,8 @@ public partial class MainController : Node3D
         SyncDynamicLights();
         _unitVisualizer.Sync(_game, showReachable: _verbMode == VerbMode.Move, showLosLines: true, _hoveredCell, _verbMode, instantUnits);
         UpdateGhostPreview();
-        _audio.UpdateAmbience(_game.World.FireCells.Count, _game.World.Meshes[MaterialKind.Water].TriangleCount > 0);
-        _hud.Refresh(_game, _campaign, _verbMode, _lensMode, _raiseAsRamp, _raiseFacing, _cutOrientation, _hoveredCell, _cachedPreview, _audio.Muted, new Vector2(_camTarget.X, _camTarget.Z));
+        _audio.UpdateAmbience(_game.World.FireCells.Count, _game.World.WaterMesh.TriangleCount > 0);
+        _hud.Refresh(_game, _campaign, _verbMode, _lensMode, _raiseAsRamp, _raiseFacing, _cutOrientation, _hoveredCell, _cachedPreview, _audio.Muted, new Vector2(_camTarget.X, _camTarget.Z), _actionErrorBannerText);
     }
 
     private void SyncDynamicLights()
@@ -1297,7 +1306,7 @@ public partial class MainController : Node3D
         if (_lensMode != TacticalLensMode.UvAtlasCharts)
             return;
 
-        string key = $"{_game.Preset}:{_game.Seed}:{_game.TerrainEditsCount}:{_game.World.Meshes[MaterialKind.Stone].TriangleCount}:{_game.World.Meshes[MaterialKind.Wood].TriangleCount}";
+        string key = $"{_game.Preset}:{_game.Seed}:{_game.TerrainEditsCount}:{_game.World.CountMaterialTriangles(MaterialKind.Stone)}:{_game.World.CountMaterialTriangles(MaterialKind.Wood)}";
         if (_uvLensCacheKey == key && _uvLensCachedTriMesh != null)
             return;
 
@@ -1309,7 +1318,7 @@ public partial class MainController : Node3D
 
         foreach (MaterialKind mat in new[] { MaterialKind.Stone, MaterialKind.Wood })
         {
-            DMesh3 src = _game.World.Meshes[mat];
+            DMesh3 src = _game.World.ExtractMaterialMesh(mat);
             if (src.TriangleCount == 0 || src.TriangleCount > 1400)
                 continue;
 
@@ -1630,6 +1639,16 @@ public partial class MainController : Node3D
                 _fireLights[i].LightEnergy = 2.0f + 0.5f * Mathf.Sin(_ambienceClock * 11f + i * 1.7f);
         }
 
+        if (_actionErrorTimer > 0f)
+        {
+            _actionErrorTimer -= dt;
+            if (_actionErrorTimer <= 0f)
+            {
+                _actionErrorBannerText = null;
+                _hud.Refresh(_game, _campaign, _verbMode, _lensMode, _raiseAsRamp, _raiseFacing, _cutOrientation, _hoveredCell, _cachedPreview, _audio.Muted, new Vector2(_camTarget.X, _camTarget.Z), null);
+            }
+        }
+
         if (_inReplay && _replayPlaying && _liveGameBackup != null)
         {
             _replayTimer += dt;
@@ -1696,21 +1715,21 @@ public partial class MainController : Node3D
             if (_hud.IsTitleVisible || _hud.IsPauseVisible)
                 return;
 
-            if (key.Keycode == Key.Key1) { _verbMode = VerbMode.Move; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key2) { _verbMode = VerbMode.Attack; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key3) { _verbMode = VerbMode.Dig; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key4) { _verbMode = VerbMode.Raise; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key5) { _verbMode = VerbMode.Blast; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key6) { _verbMode = VerbMode.Cut; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key7) { _verbMode = VerbMode.Freeze; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key8) { _verbMode = VerbMode.Ignite; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key9) { _verbMode = VerbMode.Shock; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.Key0) { _verbMode = VerbMode.Push; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.V) { _verbMode = VerbMode.Reinforce; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.O) { _verbMode = VerbMode.Overwatch; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.T) { _verbMode = VerbMode.SpringCut; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.U) { _verbMode = VerbMode.TectonicSurge; InvalidatePreviewCache(); RefreshAllVisuals(); }
-            else if (key.Keycode == Key.F) { _verbMode = VerbMode.HeroSpecial; InvalidatePreviewCache(); RefreshAllVisuals(); }
+            if (key.Keycode == Key.Key1) { SelectHeroSlot(0); }
+            else if (key.Keycode == Key.Key2) { SelectHeroSlot(1); }
+            else if (key.Keycode == Key.Key3) { SelectHeroSlot(2); }
+            else if (key.Keycode == Key.Key4) { SelectHeroSlot(3); }
+            else if (key.Keycode == Key.Key5) { SelectHeroSlot(4); }
+            else if (key.Keycode == Key.F)
+            {
+                Unit? sel = _game.GetUnit(_game.SelectedUnitId);
+                if (HeroLoadouts.HasVerb(sel, CombatVerb.HeroSpecial))
+                {
+                    _verbMode = VerbMode.HeroSpecial;
+                    InvalidatePreviewCache();
+                    RefreshAllVisuals();
+                }
+            }
             else if (key.Keycode == Key.G) { ExecuteDash(); }
             else if (key.Keycode == Key.C) { ToggleOverview(); }
             else if (key.Keycode == Key.L) { CycleLensMode(); }
@@ -1758,9 +1777,84 @@ public partial class MainController : Node3D
                     _hoveredCell = picked;
                     _unitVisualizer.Sync(_game, showReachable: _verbMode == VerbMode.Move, showLosLines: true, _hoveredCell, _verbMode);
                     UpdateGhostPreview();
-                    _hud.Refresh(_game, _campaign, _verbMode, _lensMode, _raiseAsRamp, _raiseFacing, _cutOrientation, _hoveredCell, _cachedPreview, _audio.Muted, new Vector2(_camTarget.X, _camTarget.Z));
+                    _hud.Refresh(_game, _campaign, _verbMode, _lensMode, _raiseAsRamp, _raiseFacing, _cutOrientation, _hoveredCell, _cachedPreview, _audio.Muted, new Vector2(_camTarget.X, _camTarget.Z), _actionErrorBannerText);
                 }
             }
+        }
+    }
+
+    private void SelectHeroSlot(int slotIndex)
+    {
+        Unit? sel = _game.GetUnit(_game.SelectedUnitId);
+        if (sel == null) return;
+        var loadout = HeroLoadouts.GetLoadout(sel.Archetype);
+        if (slotIndex < 0 || slotIndex >= loadout.Count) return;
+
+        _verbMode = CombatToVerb(loadout[slotIndex]);
+        InvalidatePreviewCache();
+        RefreshAllVisuals();
+    }
+
+    private void ClampVerbToSelectedHero()
+    {
+        Unit? sel = _game.GetUnit(_game.SelectedUnitId);
+        if (sel != null && !HeroLoadouts.HasVerb(sel, VerbToCombat(_verbMode)))
+            _verbMode = VerbMode.Move;
+    }
+
+    private static CombatVerb VerbToCombat(VerbMode mode) => mode switch
+    {
+        VerbMode.Move => CombatVerb.Move,
+        VerbMode.Attack => CombatVerb.Attack,
+        VerbMode.Dig => CombatVerb.Dig,
+        VerbMode.Raise => CombatVerb.Raise,
+        VerbMode.Blast => CombatVerb.Blast,
+        VerbMode.Cut => CombatVerb.Cut,
+        VerbMode.Freeze => CombatVerb.Freeze,
+        VerbMode.Ignite => CombatVerb.Ignite,
+        VerbMode.Shock => CombatVerb.Shock,
+        VerbMode.Push => CombatVerb.Push,
+        VerbMode.Reinforce => CombatVerb.Reinforce,
+        VerbMode.Overwatch => CombatVerb.Overwatch,
+        VerbMode.SpringCut => CombatVerb.SpringCut,
+        VerbMode.TectonicSurge => CombatVerb.TectonicSurge,
+        VerbMode.HeroSpecial => CombatVerb.HeroSpecial,
+        _ => CombatVerb.Move
+    };
+
+    private static VerbMode CombatToVerb(CombatVerb verb) => verb switch
+    {
+        CombatVerb.Move => VerbMode.Move,
+        CombatVerb.Attack => VerbMode.Attack,
+        CombatVerb.Dig => VerbMode.Dig,
+        CombatVerb.Raise => VerbMode.Raise,
+        CombatVerb.Blast => VerbMode.Blast,
+        CombatVerb.Cut => VerbMode.Cut,
+        CombatVerb.Freeze => VerbMode.Freeze,
+        CombatVerb.Ignite => VerbMode.Ignite,
+        CombatVerb.Shock => VerbMode.Shock,
+        CombatVerb.Push => VerbMode.Push,
+        CombatVerb.Reinforce => VerbMode.Reinforce,
+        CombatVerb.Overwatch => VerbMode.Overwatch,
+        CombatVerb.SpringCut => VerbMode.SpringCut,
+        CombatVerb.TectonicSurge => VerbMode.TectonicSurge,
+        CombatVerb.HeroSpecial => VerbMode.HeroSpecial,
+        _ => VerbMode.Move
+    };
+
+    private void RecordActionFeedback(ActionResult res)
+    {
+        if (!res.Success)
+        {
+            _actionErrorBannerText = res.Message.StartsWith("Action failed", StringComparison.OrdinalIgnoreCase)
+                ? res.Message
+                : $"Action failed: {res.Message}";
+            _actionErrorTimer = 3.5f;
+        }
+        else
+        {
+            _actionErrorBannerText = null;
+            _actionErrorTimer = 0f;
         }
     }
 
@@ -1769,6 +1863,7 @@ public partial class MainController : Node3D
         if (_inReplay || _game.SelectedUnitId == null) return;
         var res = _game.Dash(_game.SelectedUnitId);
         GD.Print(res.Message);
+        RecordActionFeedback(res);
         InvalidatePreviewCache();
         ProcessGameEvents(instant: !string.IsNullOrEmpty(_captureStepPath));
         RefreshAllVisuals();
@@ -1841,6 +1936,7 @@ public partial class MainController : Node3D
         if (_inReplay) return;
         InvalidatePreviewCache();
         _game.EndPlayerTurn(EnemyAI.ExecuteEnemyTurn);
+        ClampVerbToSelectedHero();
         ProcessGameEvents(instant: !string.IsNullOrEmpty(_captureStepPath));
         RefreshAllVisuals();
     }
@@ -1852,6 +1948,7 @@ public partial class MainController : Node3D
         int idx = players.FindIndex(u => u.Id == _game.SelectedUnitId);
         var nextUnit = players[(idx + 1) % players.Count];
         _game.SelectedUnitId = nextUnit.Id;
+        ClampVerbToSelectedHero();
         if (_game.World.Width > 36)
         {
             _overviewActive = false;
@@ -1872,6 +1969,7 @@ public partial class MainController : Node3D
         if (clickedUnit != null && clickedUnit.Team == Team.Player && _verbMode == VerbMode.Move)
         {
             _game.SelectedUnitId = clickedUnit.Id;
+            ClampVerbToSelectedHero();
             InvalidatePreviewCache();
             _audio.Play(SoundCue.UiClick);
             RefreshAllVisuals();
@@ -1879,6 +1977,12 @@ public partial class MainController : Node3D
         }
 
         Unit? selected = _game.GetUnit(_game.SelectedUnitId);
+        if (!HeroLoadouts.HasVerb(selected, VerbToCombat(_verbMode)))
+        {
+            RecordActionFeedback(new ActionResult(false, $"{selected?.Name ?? "Unit"} does not have {_verbMode} in combat loadout."));
+            RefreshAllVisuals();
+            return;
+        }
         ActionResult res = _verbMode switch
         {
             VerbMode.Move when clickedUnit != null && clickedUnit.Team == Team.Enemy =>
@@ -1911,6 +2015,7 @@ public partial class MainController : Node3D
         };
 
         GD.Print(res.Message);
+        RecordActionFeedback(res);
         InvalidatePreviewCache();
         ProcessGameEvents(instant: !string.IsNullOrEmpty(_captureStepPath));
         RefreshAllVisuals();

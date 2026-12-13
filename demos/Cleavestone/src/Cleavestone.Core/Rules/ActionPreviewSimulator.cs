@@ -161,7 +161,7 @@ public static class ActionPreviewSimulator
                     cancelledIntents.Add(intent.EnemyId);
                     continue;
                 }
-                if (enemyAfter.Position.EuclideanDistance(targetAfter.Position) > GameState.AttackRange ||
+                if (enemyAfter.Position.EuclideanDistance(targetAfter.Position) > sandbox.GetEffectiveAttackRange(enemyAfter, targetAfter) ||
                     !LineOfSight.Evaluate(sandbox.World, enemyAfter, targetAfter).HasLineOfSight)
                 {
                     cancelledIntents.Add(intent.EnemyId);
@@ -194,7 +194,7 @@ public static class ActionPreviewSimulator
     private static HashSet<GridCoord> CollectWaterCells(TerrainWorld world)
     {
         var cells = new HashSet<GridCoord>();
-        if (world.Meshes[MaterialKind.Water].TriangleCount == 0)
+        if (world.WaterMesh.TriangleCount == 0)
             return cells;
 
         for (int gx = 1; gx < world.Width - 1; gx++)

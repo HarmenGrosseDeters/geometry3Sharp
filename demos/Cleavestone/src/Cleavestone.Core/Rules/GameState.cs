@@ -36,6 +36,7 @@ public sealed class GameState
 {
     public const int AttackApCost = 2;
     public const int OverwatchApCost = 2;
+    public const int EnvironmentalKillApRefund = 2;
     public const double AttackRange = 8.0;
     public const double RangerAttackRange = 11.0;
     public const double ColossusAttackRange = 9.5;
@@ -242,6 +243,66 @@ public sealed class GameState
         ReplayFramesJson.Add(SaveLoadSystem.SerializeToJson(this, includeReplayFrames: false));
     }
 
+    public TurnSnapshot BeginRollbackableAction()
+    {
+        TurnSnapshot snap = TurnSnapshot.Capture(this);
+        if (Phase == TurnPhase.PlayerTurn)
+            _undoStack.Push(snap);
+        return snap;
+    }
+
+    public ActionResult RollbackFailedAction(TurnSnapshot rollbackSnap, string detail)
+    {
+        if (Phase == TurnPhase.PlayerTurn && _undoStack.Count > 0)
+            _undoStack.Pop();
+
+        RestoreSnapshot(rollbackSnap);
+        string msg = detail.StartsWith("Action failed", StringComparison.OrdinalIgnoreCase)
+            ? detail
+            : $"Action failed: {detail}";
+        Log(msg);
+
+        Unit? actor = GetUnit(SelectedUnitId) ?? AlivePlayers.FirstOrDefault();
+        if (actor != null && actor.IsAlive)
+        {
+            Emit(new FloatingTextEvent(
+                new g3.Vector3d(actor.Position.X + 0.5, actor.WorldY + 2.1, actor.Position.Z + 0.5),
+                "ACTION FAILED",
+                "red"));
+        }
+
+        return new ActionResult(false, msg);
+    }
+
+    public HashSet<string> CaptureAliveEnemyIds() =>
+        Units.Where(u => u.Team == Team.Enemy && u.IsAlive).Select(u => u.Id).ToHashSet();
+
+    public int AwardEnvironmentalKillRefund(Unit? actor, HashSet<string> aliveEnemiesBefore, string cause)
+    {
+        if (actor == null || !actor.IsAlive || actor.Team != Team.Player || aliveEnemiesBefore.Count == 0)
+            return 0;
+
+        int kills = 0;
+        foreach (string id in aliveEnemiesBefore)
+        {
+            Unit? u = GetUnit(id);
+            if (u != null && !u.IsAlive)
+                kills++;
+        }
+
+        if (kills <= 0)
+            return 0;
+
+        int refund = kills * EnvironmentalKillApRefund;
+        actor.Ap += refund;
+        Emit(new FloatingTextEvent(
+            new g3.Vector3d(actor.Position.X + 0.5, actor.WorldY + 2.2, actor.Position.Z + 0.5),
+            $"ENV KILL +{refund} AP!",
+            "gold"));
+        Log($"{actor.Name} earned +{refund} AP refund for {kills} environmental kill(s) ({cause})!");
+        return refund;
+    }
+
     public void PushUndoSnapshot()
     {
         if (Phase == TurnPhase.PlayerTurn)
@@ -255,7 +316,12 @@ public sealed class GameState
         if (Phase != TurnPhase.PlayerTurn || _undoStack.Count == 0)
             return false;
 
-        TurnSnapshot snap = _undoStack.Pop();
+        RestoreSnapshot(_undoStack.Pop());
+        return true;
+    }
+
+    public void RestoreSnapshot(TurnSnapshot snap)
+    {
         World = snap.World;
         Units.Clear();
         Units.AddRange(snap.Units);
@@ -279,7 +345,6 @@ public sealed class GameState
         DestroyedBeaconsProcessed = snap.DestroyedBeaconsProcessed;
         RecentEvents.Clear();
         ElementalSimulation.LastShockArcs.Clear();
-        return true;
     }
 
     public void Log(string message)
@@ -497,7 +562,7 @@ public sealed class GameState
         {
             if (!watcher.IsAlive || !watcher.IsOverwatch || watcher.Team == movingUnit.Team)
                 continue;
-            if (watcher.Position.EuclideanDistance(movingUnit.Position) > AttackRange)
+            if (watcher.Position.EuclideanDistance(movingUnit.Position) > GetEffectiveAttackRange(watcher, movingUnit))
                 continue;
 
             int dmg = ComputeExpectedAttackDamage(watcher, movingUnit, out LosResult los);
@@ -562,6 +627,15 @@ public sealed class GameState
         return new ActionResult(true, $"{unit.Name} dashed (+3 AP)");
     }
 
+    public double GetEffectiveAttackRange(Unit attacker, Unit target)
+    {
+        double baseRange = attacker.Archetype == UnitArchetype.Colossus
+            ? ColossusAttackRange
+            : (attacker.Archetype == UnitArchetype.Ranger ? RangerAttackRange : AttackRange);
+        var los = LineOfSight.Evaluate(World, attacker, target);
+        return Math.Max(2.0, baseRange + los.ElevationRangeModifier);
+    }
+
     public int ComputeExpectedAttackDamage(Unit attacker, Unit target, out LosResult los)
     {
         los = LineOfSight.Evaluate(World, attacker, target);
@@ -570,7 +644,7 @@ public sealed class GameState
         int baseDmg = attacker.Team == Team.Enemy && attacker.Archetype != UnitArchetype.Colossus
             ? EnemyBaseAttackDamage
             : BaseAttackDamage;
-        return Math.Max(1, baseDmg - los.DamageReduction - target.RangedArmor);
+        return Math.Max(1, baseDmg + los.ElevationDamageModifier - los.DamageReduction - target.RangedArmor);
     }
 
     public ActionResult Attack(string attackerId, string targetId)
@@ -587,12 +661,10 @@ public sealed class GameState
         if (attacker.Ap < AttackApCost)
             return new ActionResult(false, $"Need {AttackApCost} AP to attack.");
 
-        double maxRange = attacker.Archetype == UnitArchetype.Colossus
-            ? ColossusAttackRange
-            : (attacker.Archetype == UnitArchetype.Ranger ? RangerAttackRange : AttackRange);
+        double maxRange = GetEffectiveAttackRange(attacker, target);
         double dist = attacker.Position.EuclideanDistance(target.Position);
         if (dist > maxRange)
-            return new ActionResult(false, $"Target out of range ({dist:F1}m > {maxRange:F0}m).");
+            return new ActionResult(false, $"Target out of range ({dist:F1}m > {maxRange:F1}m).");
 
         int damage = ComputeExpectedAttackDamage(attacker, target, out LosResult los);
         if (!los.HasLineOfSight)
@@ -613,7 +685,8 @@ public sealed class GameState
         string armorNote = target.Archetype == UnitArchetype.Colossus && !target.IsStaggered
             ? ", Colossus Armor blocked! Use Blast/Collapse/Shock"
             : (target.RangedArmor > 0 ? ", Shield -1" : "");
-        Log($"{attacker.Name} shot {target.Name} for {damage} dmg ({los.Cover} cover{armorNote}, {target.Hp}/{target.MaxHp} HP).");
+        string elevNote = los.HasHighGround ? ", High Ground +1 dmg/+2m" : (los.HasLowGround ? ", Low Ground -1 dmg/-1.5m" : "");
+        Log($"{attacker.Name} shot {target.Name} for {damage} dmg ({los.Cover} cover{elevNote}{armorNote}, {target.Hp}/{target.MaxHp} HP).");
         EvaluateVictoryDefeat();
         CaptureReplayFrame();
         return new ActionResult(true, damage == 0 ? $"{target.Name} armor deflected shot (Stagger via Blast/Collapse/Shock)" : $"Hit {target.Name} for {damage} dmg ({los.Cover} cover)");
@@ -625,17 +698,32 @@ public sealed class GameState
             hit.Material != MaterialKind.Stone)
             return false;
 
-        double floorY = -1.5;
-        var earthMesh = World.Meshes[MaterialKind.Earth];
-        if (earthMesh.TriangleCount > 0)
+        // Because ExactMesh.Union dissolves the interior horizontal seam beneath a beacon,
+        // sample the 4 surrounding points outside the 1m column to determine its platform floor.
+        double floorY = double.NegativeInfinity;
+        ReadOnlySpan<(double x, double z)> probes =
+        [
+            (b.X - 0.35, b.Z + 0.5),
+            (b.X + 1.35, b.Z + 0.5),
+            (b.X + 0.5, b.Z - 0.35),
+            (b.X + 0.5, b.Z + 1.35),
+        ];
+        foreach (var (px, pz) in probes)
         {
-            var ray = new g3.Ray3d(new g3.Vector3d(b.X + 0.5, 12.0, b.Z + 0.5), new g3.Vector3d(0, -1, 0));
-            int tid = World.Trees[MaterialKind.Earth].FindNearestHitTriangle(ray);
-            if (tid != g3.DMesh3.InvalidID)
+            if (World.TryGetTopSolidSurface(px, pz, out var neighborHit) &&
+                neighborHit.Material != MaterialKind.Stone &&
+                neighborHit.Y < hit.Y - 0.1 &&
+                neighborHit.Y > floorY)
             {
-                var intr = g3.MeshQueries.TriangleIntersection(earthMesh, tid, ray);
-                floorY = 12.0 - intr.RayParameter;
+                floorY = neighborHit.Y;
             }
+        }
+
+        if (double.IsNegativeInfinity(floorY))
+        {
+            floorY = World.TryGetUnderlyingSurfaceY(b.X + 0.5, b.Z + 0.5, MaterialKind.Stone, out double underY)
+                ? underY
+                : -1.5;
         }
         return hit.Y > floorY + 1.65;
     }

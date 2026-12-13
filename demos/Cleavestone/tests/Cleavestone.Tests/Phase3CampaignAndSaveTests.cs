@@ -117,9 +117,10 @@ public class Phase3CampaignAndSaveTests
         Assert.True(TerrainActions.Blast(game, "kael", new GridCoord(17, 17)).Success);
         EnemyAI.PlanIntents(game);
 
-        double earthVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
-        double stoneVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Stone]);
-        double waterVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double solidVolBefore = game.World.ComputeSolidVolume();
+        double waterVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
+        int earthTrisBefore = game.World.CountMaterialTriangles(MaterialKind.Earth);
+        int stoneTrisBefore = game.World.CountMaterialTriangles(MaterialKind.Stone);
         int scorchTrisBefore = game.World.ScorchOverlay.TriangleCount;
 
         string json = SaveLoadSystem.SerializeToJson(game, campaign);
@@ -133,9 +134,10 @@ public class Phase3CampaignAndSaveTests
         Assert.Equal(game.PendingEnemyIntents.Count, restored.PendingEnemyIntents.Count);
         Assert.Equal(scorchTrisBefore, restored.World.ScorchOverlay.TriangleCount);
 
-        Assert.Equal(earthVolBefore, TerrainMeshOps.ComputeSignedVolume(restored.World.Meshes[MaterialKind.Earth]), 10);
-        Assert.Equal(stoneVolBefore, TerrainMeshOps.ComputeSignedVolume(restored.World.Meshes[MaterialKind.Stone]), 10);
-        Assert.Equal(waterVolBefore, TerrainMeshOps.ComputeSignedVolume(restored.World.Meshes[MaterialKind.Water]), 10);
+        Assert.Equal(solidVolBefore, restored.World.ComputeSolidVolume(), 10);
+        Assert.Equal(earthTrisBefore, restored.World.CountMaterialTriangles(MaterialKind.Earth));
+        Assert.Equal(stoneTrisBefore, restored.World.CountMaterialTriangles(MaterialKind.Stone));
+        Assert.Equal(waterVolBefore, TerrainMeshOps.ComputeSignedVolume(restored.World.WaterMesh), 10);
     }
 
     [Fact]
@@ -151,12 +153,12 @@ public class Phase3CampaignAndSaveTests
         string json = SaveLoadSystem.SerializeToJson(game);
         var (restored, _) = SaveLoadSystem.DeserializeFromJson(json);
 
-        foreach (MaterialKind kind in new[] { MaterialKind.Bedrock, MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Water })
+        string solidReason = MeshRobustRepair.NotCleanReason(restored.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(solidReason), $"SolidTerrain unclean after load: {solidReason}");
+        if (restored.World.WaterMesh.TriangleCount > 0)
         {
-            var mesh = restored.World.Meshes[kind];
-            if (mesh.TriangleCount == 0) continue;
-            string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
-            Assert.True(string.IsNullOrEmpty(reason), $"{kind} unclean after load: {reason}");
+            string waterReason = MeshRobustRepair.NotCleanReason(restored.World.WaterMesh, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(waterReason), $"WaterMesh unclean after load: {waterReason}");
         }
 
         // Continue issuing terrain & movement actions on restored state

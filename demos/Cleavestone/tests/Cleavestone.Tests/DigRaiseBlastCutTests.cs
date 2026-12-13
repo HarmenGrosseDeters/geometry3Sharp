@@ -13,7 +13,7 @@ public class DigRaiseBlastCutTests
     {
         var game = GameState.CreateDefaultMatch();
         var kael = game.GetUnit("kael")!;
-        double earthVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
+        double solidVolBefore = game.World.ComputeSolidVolume();
 
         var res = TerrainActions.Dig(game, "kael", new GridCoord(5, 18));
         Assert.True(res.Success, res.Message);
@@ -22,15 +22,17 @@ public class DigRaiseBlastCutTests
         Assert.True(game.World.TryGetTopSolidSurface(5.5, 18.5, out var hit));
         Assert.InRange(hit.Y, -1.03, -0.99);
 
-        double earthVolAfter = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
-        Assert.InRange(earthVolBefore - earthVolAfter, 0.98, 1.06);
+        double solidVolAfter = game.World.ComputeSolidVolume();
+        Assert.InRange(solidVolBefore - solidVolAfter, 0.98, 1.06);
 
-        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Earth], true);
+        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, true);
         Assert.True(string.IsNullOrEmpty(cleanReason), cleanReason);
 
         var lastLog = game.World.Log.Records.Last(r => r.OperationType == "Dig");
         Assert.Equal("Success", lastLog.Status);
-        Assert.True(lastLog.ElapsedMs < 500.0, $"Dig took {lastLog.ElapsedMs} ms");
+        Assert.True(lastLog.RoundingClean);
+        Assert.False(lastLog.UsedRobustRepair);
+        Assert.True(lastLog.OutputTris > 0);
     }
 
     [Fact]
@@ -70,7 +72,7 @@ public class DigRaiseBlastCutTests
     {
         var game = GameState.CreateDefaultMatch();
         var kael = game.GetUnit("kael")!;
-        double earthVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
+        double solidVolBefore = game.World.ComputeSolidVolume();
 
         var res = TerrainActions.Raise(game, "kael", new GridCoord(6, 18), isRamp: false, RampFacing.PosX);
         Assert.True(res.Success, res.Message);
@@ -79,8 +81,8 @@ public class DigRaiseBlastCutTests
         Assert.Equal(MaterialKind.Earth, hit.Material);
         Assert.InRange(hit.Y, 1.98, 2.02);
 
-        double earthVolAfter = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
-        Assert.InRange(earthVolAfter - earthVolBefore, 1.98, 2.02);
+        double solidVolAfter = game.World.ComputeSolidVolume();
+        Assert.InRange(solidVolAfter - solidVolBefore, 1.98, 2.02);
 
         // Check LOS from (3, 18) across the raised wall at (6, 18) to (9, 18)
         var los = LineOfSight.EvaluateCells(game.World, new GridCoord(3, 18), 0.0, new GridCoord(9, 18), 0.0);

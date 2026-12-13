@@ -19,11 +19,11 @@ public static class TerrainAnalysis
     public static List<GridCoord> FindThinDikeCells(TerrainWorld world, double maxThickness = 1.25)
     {
         var result = new List<GridCoord>();
-        DMesh3 earth = world.Meshes[MaterialKind.Earth];
-        if (earth.TriangleCount == 0 || world.Meshes[MaterialKind.Water].TriangleCount == 0)
+        DMesh3 solid = world.SolidTerrain;
+        if (solid.TriangleCount == 0 || world.WaterMesh.TriangleCount == 0)
             return result;
 
-        var wt = new MeshWallThickness(earth)
+        var wt = new MeshWallThickness(solid)
         {
             Method = MeshWallThickness.Methods.Ray,
             MaxDistance = 4.0,
@@ -34,18 +34,21 @@ public static class TerrainAnalysis
             return result;
 
         var candidateCells = new HashSet<GridCoord>();
-        foreach (int tid in earth.TriangleIndices())
+        foreach (int tid in solid.TriangleIndices())
         {
+            if (world.GetTriangleMaterial(tid) != MaterialKind.Earth)
+                continue;
+
             double thick = wt.TriangleThickness[tid];
             if (double.IsNaN(thick) || thick > maxThickness || thick <= 0.05)
                 continue;
 
-            Vector3d n = earth.GetTriNormal(tid);
+            Vector3d n = solid.GetTriNormal(tid);
             // Focus on vertical wall faces (dike sides)
             if (Math.Abs(n.y) > 0.35)
                 continue;
 
-            Vector3d c = earth.GetTriCentroid(tid);
+            Vector3d c = solid.GetTriCentroid(tid);
             if (c.y < -1.5 || c.y > 0.8)
                 continue;
 
@@ -210,12 +213,10 @@ public static class TerrainAnalysis
         sweptBounds.Expand(0.15);
 
         var obstacles = new List<DMesh3>();
-        foreach (MaterialKind mat in new[] { MaterialKind.Bedrock, MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Ice })
+        DMesh3 solid = world.SolidTerrain;
+        if (solid.TriangleCount > 0 && solid.CachedBounds.Intersects(sweptBounds))
         {
-            DMesh3 m = world.Meshes[mat];
-            if (m.TriangleCount == 0 || !m.CachedBounds.Intersects(sweptBounds))
-                continue;
-            foreach (var comp in MeshConnectedComponents.Separate(m))
+            foreach (var comp in MeshConnectedComponents.Separate(solid))
             {
                 if (comp.TriangleCount > 0 && comp.CachedBounds.Intersects(sweptBounds))
                     obstacles.Add(comp);
@@ -375,7 +376,7 @@ public static class TerrainAnalysis
 
         foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Stone })
         {
-            DMesh3 mesh = world.Meshes[mat];
+            DMesh3 mesh = world.ExtractMaterialMesh(mat);
             if (mesh.TriangleCount == 0) continue;
 
             foreach (var (level, isWaterline) in levels)
@@ -454,43 +455,44 @@ public static class TerrainAnalysis
     {
         var stressed = new List<StressedCell>();
         var seenCells = new HashSet<(GridCoord, MaterialKind)>();
+        DMesh3 solid = world.SolidTerrain;
+        if (solid.TriangleCount == 0)
+            return stressed;
 
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone })
+        var wt = new MeshWallThickness(solid)
         {
-            DMesh3 mesh = world.Meshes[mat];
-            if (mesh.TriangleCount == 0) continue;
+            Method = MeshWallThickness.Methods.Ray,
+            MaxDistance = 4.0,
+            ComputeVertices = false,
+            ComputeTriangles = true
+        };
+        if (!wt.Compute() || wt.TriangleThickness == null)
+            return stressed;
 
-            var wt = new MeshWallThickness(mesh)
-            {
-                Method = MeshWallThickness.Methods.Ray,
-                MaxDistance = 4.0,
-                ComputeVertices = false,
-                ComputeTriangles = true
-            };
-            if (!wt.Compute() || wt.TriangleThickness == null)
+        foreach (int tid in solid.TriangleIndices())
+        {
+            MaterialKind mat = world.GetTriangleMaterial(tid);
+            if (mat is not (MaterialKind.Earth or MaterialKind.Wood or MaterialKind.Stone))
                 continue;
 
-            foreach (int tid in mesh.TriangleIndices())
+            double thick = wt.TriangleThickness[tid];
+            if (double.IsNaN(thick) || thick > maxThickness || thick <= 0.04)
+                continue;
+
+            Vector3d n = solid.GetTriNormal(tid);
+            Vector3d c = solid.GetTriCentroid(tid);
+            Vector3d inside = c - n * 0.25;
+            var cell = new GridCoord((int)Math.Floor(inside.x), (int)Math.Floor(inside.z));
+            if (!TerrainActions.IsInsideArena(world, cell))
+                continue;
+
+            // Elevated spans or thin vertical walls above floor base
+            if (c.y < -1.2 && mat == MaterialKind.Earth)
+                continue;
+
+            if (seenCells.Add((cell, mat)))
             {
-                double thick = wt.TriangleThickness[tid];
-                if (double.IsNaN(thick) || thick > maxThickness || thick <= 0.04)
-                    continue;
-
-                Vector3d n = mesh.GetTriNormal(tid);
-                Vector3d c = mesh.GetTriCentroid(tid);
-                Vector3d inside = c - n * 0.25;
-                var cell = new GridCoord((int)Math.Floor(inside.x), (int)Math.Floor(inside.z));
-                if (!TerrainActions.IsInsideArena(world, cell))
-                    continue;
-
-                // Elevated spans or thin vertical walls above floor base
-                if (c.y < -1.2 && mat == MaterialKind.Earth)
-                    continue;
-
-                if (seenCells.Add((cell, mat)))
-                {
-                    stressed.Add(new StressedCell(cell, new Vector3d(cell.X + 0.5, Math.Max(0.2, c.y), cell.Z + 0.5), thick, mat));
-                }
+                stressed.Add(new StressedCell(cell, new Vector3d(cell.X + 0.5, Math.Max(0.2, c.y), cell.Z + 0.5), thick, mat));
             }
         }
 

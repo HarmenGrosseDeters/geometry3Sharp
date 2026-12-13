@@ -15,6 +15,7 @@ public static class SaveLoadSystem
     {
         public double[] Vertices { get; set; } = Array.Empty<double>();
         public int[] Triangles { get; set; } = Array.Empty<int>();
+        public int[]? Groups { get; set; }
     }
 
     private sealed class DtoUnit
@@ -47,6 +48,7 @@ public static class SaveLoadSystem
         public int TargetZ { get; set; }
         public string? TargetUnitId { get; set; }
         public string Summary { get; set; } = "";
+        public int CutDir { get; set; }
     }
 
     private sealed class DtoCellInt
@@ -104,6 +106,9 @@ public static class SaveLoadSystem
         public DtoSkirmish? Skirmish { get; set; }
         public double WaterLevel { get; set; }
         public double ConservedWaterVolume { get; set; }
+        public DtoMesh? SolidTerrain { get; set; }
+        public DtoMesh? WaterMesh { get; set; }
+        public DtoMesh? BedrockClipMesh { get; set; }
         public Dictionary<string, DtoMesh> Meshes { get; set; } = new();
         public DtoMesh ScorchOverlay { get; set; } = new();
         public DtoMesh FrostOverlay { get; set; } = new();
@@ -237,18 +242,23 @@ public static class SaveLoadSystem
         }
 
         var tris = new List<int>(mesh.TriangleCount * 3);
+        int[]? groups = mesh.HasTriangleGroups ? new int[mesh.TriangleCount] : null;
+        int gIdx = 0;
         foreach (int tid in mesh.TriangleIndices())
         {
             Index3i t = mesh.GetTriangle(tid);
             tris.Add(vMap[t.a]);
             tris.Add(vMap[t.b]);
             tris.Add(vMap[t.c]);
+            if (groups != null)
+                groups[gIdx++] = mesh.GetTriangleGroup(tid);
         }
 
         return new DtoMesh
         {
             Vertices = verts.ToArray(),
-            Triangles = tris.ToArray()
+            Triangles = tris.ToArray(),
+            Groups = groups
         };
     }
 
@@ -265,11 +275,17 @@ public static class SaveLoadSystem
             mesh.AppendVertex(new Vector3d(dto.Vertices[o], dto.Vertices[o + 1], dto.Vertices[o + 2]));
         }
 
+        bool hasGroups = dto.Groups != null && dto.Groups.Length == dto.Triangles.Length / 3;
+        if (hasGroups)
+            mesh.EnableTriangleGroups(0);
+
         int tCount = dto.Triangles.Length / 3;
         for (int i = 0; i < tCount; i++)
         {
             int o = i * 3;
-            mesh.AppendTriangle(dto.Triangles[o], dto.Triangles[o + 1], dto.Triangles[o + 2]);
+            int tid = mesh.AppendTriangle(dto.Triangles[o], dto.Triangles[o + 1], dto.Triangles[o + 2]);
+            if (hasGroups && tid >= 0)
+                mesh.SetTriangleGroup(tid, dto.Groups![i]);
         }
 
         return mesh;
@@ -337,12 +353,12 @@ public static class SaveLoadSystem
             },
             WaterLevel = s.World.WaterLevel,
             ConservedWaterVolume = s.World.ConservedWaterVolume,
+            SolidTerrain = EncodeMesh(s.World.SolidTerrain),
+            WaterMesh = EncodeMesh(s.World.WaterMesh),
+            BedrockClipMesh = EncodeMesh(s.World.BedrockClipMesh),
             ScorchOverlay = EncodeMesh(s.World.ScorchOverlay),
             FrostOverlay = EncodeMesh(s.World.FrostOverlay)
         };
-
-        foreach (var kv in s.World.Meshes)
-            dto.Meshes[kv.Key.ToString()] = EncodeMesh(kv.Value);
 
         foreach (var (x, z) in s.World.FireCells)
             dto.FireCells.Add(new DtoCellInt { X = x, Z = z });
@@ -390,7 +406,8 @@ public static class SaveLoadSystem
                 TargetX = i.TargetCell.X,
                 TargetZ = i.TargetCell.Z,
                 TargetUnitId = i.TargetUnitId,
-                Summary = i.Summary
+                Summary = i.Summary,
+                CutDir = (int)i.CutDir
             });
         }
 
@@ -429,12 +446,29 @@ public static class SaveLoadSystem
             FrostOverlay = DecodeMesh(dto.FrostOverlay)
         };
 
-        foreach (MaterialKind kind in Enum.GetValues<MaterialKind>())
+        if (dto.SolidTerrain != null)
         {
-            if (dto.Meshes.TryGetValue(kind.ToString(), out var mDto))
-                world.SetMesh(kind, DecodeMesh(mDto));
-            else
-                world.SetMesh(kind, new DMesh3());
+            world.SetSolidTerrain(DecodeMesh(dto.SolidTerrain));
+            world.SetWaterMesh(DecodeMesh(dto.WaterMesh));
+            world.BedrockClipMesh = DecodeMesh(dto.BedrockClipMesh);
+        }
+        else
+        {
+            var legacyParts = new List<(DMesh3 Mesh, MaterialKind Material)>();
+            foreach (MaterialKind kind in new[] { MaterialKind.Bedrock, MaterialKind.Earth, MaterialKind.Stone, MaterialKind.Wood, MaterialKind.Ice })
+            {
+                if (dto.Meshes.TryGetValue(kind.ToString(), out var mDto))
+                {
+                    DMesh3 decoded = DecodeMesh(mDto);
+                    if (decoded.TriangleCount > 0)
+                        legacyParts.Add((decoded, kind));
+                    if (kind == MaterialKind.Bedrock)
+                        world.BedrockClipMesh = decoded;
+                }
+            }
+            world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(legacyParts, "SaveLoad:LegacySolid", world.Log));
+            if (dto.Meshes.TryGetValue(MaterialKind.Water.ToString(), out var wDto))
+                world.SetWaterMesh(DecodeMesh(wDto));
         }
 
         foreach (var f in dto.FireCells) world.FireCells.Add((f.X, f.Z));
@@ -495,7 +529,8 @@ public static class SaveLoadSystem
                 (IntentKind)i.Kind,
                 new GridCoord(i.TargetX, i.TargetZ),
                 i.TargetUnitId,
-                i.Summary));
+                i.Summary,
+                (CutOrientation)i.CutDir));
         }
 
         foreach (var tr in dto.SpringTraps)

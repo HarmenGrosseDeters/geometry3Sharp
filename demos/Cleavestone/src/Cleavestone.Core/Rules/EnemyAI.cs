@@ -11,16 +11,34 @@ public static class EnemyAI
     public static void PlanIntents(GameState state)
     {
         state.PendingEnemyIntents.Clear();
-        var players = state.AlivePlayers.ToList();
+        var players = state.AlivePlayers.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
         if (players.Count == 0) return;
 
         List<GridCoord>? thinDikes = null;
 
-        foreach (var enemy in state.AliveEnemies)
+        foreach (var enemy in state.AliveEnemies.OrderBy(e => e.Id, StringComparer.Ordinal))
         {
             if (enemy.IsStunned) continue;
 
-            // 1. EnemySapper: look for a thin dike to breach if a player is near a dry lower basin
+            // 1. Push adjacent player off ledge / into deep water / wall slam
+            if (TryFindPushTarget(state, enemy, players, out Unit? pushTarget))
+            {
+                state.PendingEnemyIntents.Add(new EnemyIntent(
+                    enemy.Id, IntentKind.Push, pushTarget!.Position, pushTarget.Id,
+                    $"{enemy.Name} -> Push {pushTarget.Name} at {pushTarget.Position}"));
+                continue;
+            }
+
+            // 2. Cut bridge/catwalk under or beside an enemy-crossed span
+            if (TryFindCutBridgeTarget(state, enemy, players, out GridCoord bridgeCutCell, out CutOrientation cutDir, out string bridgeNote))
+            {
+                state.PendingEnemyIntents.Add(new EnemyIntent(
+                    enemy.Id, IntentKind.CutBridge, bridgeCutCell, null,
+                    $"{enemy.Name} -> Cut {bridgeNote} {bridgeCutCell}", cutDir));
+                continue;
+            }
+
+            // 3. EnemySapper: look for a thin dike to breach if a player is near a dry lower basin
             if (enemy.Archetype == UnitArchetype.EnemySapper &&
                 players.Any(p => p.Position.EuclideanDistance(enemy.Position) <= 18.0))
             {
@@ -43,24 +61,17 @@ public static class EnemyAI
                 }
             }
 
-            // 2. Pyromancer: ignite Wood under or adjacent to a player if in range
-            if (enemy.Archetype == UnitArchetype.Pyromancer)
+            // 4. Pyromancer: ignite Wood under or on a wooden bridge near a player
+            if (TryFindBurnBridgeTarget(state, enemy, players, out GridCoord burnCell, out Unit? burnUnit))
             {
-                foreach (var p in players)
-                {
-                    if (enemy.Position.EuclideanDistance(p.Position) <= ElementalSimulation.IgniteRange &&
-                        state.World.TryGetTopSolidSurface(p.Position.X + 0.5, p.Position.Z + 0.5, out var pHit) &&
-                        pHit.Material == MaterialKind.Wood)
-                    {
-                        state.PendingEnemyIntents.Add(new EnemyIntent(
-                            enemy.Id, IntentKind.Ignite, p.Position, p.Id,
-                            $"{enemy.Name} -> Ignite {p.Name} at {p.Position}"));
-                        goto nextEnemy;
-                    }
-                }
+                string tgtText = burnUnit != null ? $"{burnUnit.Name} at {burnCell}" : $"bridge {burnCell}";
+                state.PendingEnemyIntents.Add(new EnemyIntent(
+                    enemy.Id, IntentKind.Ignite, burnCell, burnUnit?.Id,
+                    $"{enemy.Name} -> Burn {tgtText}"));
+                continue;
             }
 
-            // 3. Shoot if in range with LOS
+            // 5. Shoot if in effective range with LOS
             Unit? shootTarget = FindBestTarget(state, enemy, players);
             if (shootTarget != null)
             {
@@ -71,7 +82,7 @@ public static class EnemyAI
                 continue;
             }
 
-            // 4. Otherwise telegraph Advance toward nearest player
+            // 6. Otherwise telegraph Advance toward nearest player
             Unit nearest = players.OrderBy(p => enemy.Position.EuclideanDistance(p.Position)).First();
             state.PendingEnemyIntents.Add(new EnemyIntent(
                 enemy.Id, IntentKind.Advance, nearest.Position, nearest.Id,
@@ -84,7 +95,7 @@ public static class EnemyAI
     public static void ExecuteEnemyTurn(GameState state)
     {
         var intentsById = state.PendingEnemyIntents.ToDictionary(i => i.EnemyId);
-        var enemies = state.AliveEnemies.ToList();
+        var enemies = state.AliveEnemies.OrderBy(e => e.Id, StringComparer.Ordinal).ToList();
         foreach (var enemy in enemies)
         {
             if (!enemy.IsAlive || enemy.Ap <= 0)
@@ -99,7 +110,7 @@ public static class EnemyAI
 
     private static void RunSingleEnemy(GameState state, Unit enemy, EnemyIntent? plannedIntent)
     {
-        var players = state.AlivePlayers.ToList();
+        var players = state.AlivePlayers.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
         if (players.Count == 0) return;
 
         bool actedOffensively = false;
@@ -109,6 +120,16 @@ public static class EnemyAI
         {
             switch (plannedIntent.Kind)
             {
+                case IntentKind.Push:
+                    if (TerrainActions.Push(state, enemy.Id, plannedIntent.TargetCell).Success)
+                        actedOffensively = true;
+                    break;
+
+                case IntentKind.CutBridge:
+                    if (TerrainActions.Cut(state, enemy.Id, plannedIntent.TargetCell, plannedIntent.CutDir).Success)
+                        actedOffensively = true;
+                    break;
+
                 case IntentKind.DigDike:
                     if (TerrainActions.Dig(state, enemy.Id, plannedIntent.TargetCell).Success)
                         actedOffensively = true;
@@ -132,7 +153,27 @@ public static class EnemyAI
             }
         }
 
-        // If didn't shoot yet and has an open shot while in cover, take it
+        // If didn't act yet: check adjacent Push, bridge cut/burn, or open covered shot
+        if (!actedOffensively && enemy.IsAlive && state.Phase == TurnPhase.EnemyTurn)
+        {
+            players = state.AlivePlayers.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
+            if (TryFindPushTarget(state, enemy, players, out Unit? pushTgt) &&
+                TerrainActions.Push(state, enemy.Id, pushTgt!.Position).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (TryFindCutBridgeTarget(state, enemy, players, out GridCoord bCell, out CutOrientation bDir, out _) &&
+                     TerrainActions.Cut(state, enemy.Id, bCell, bDir).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (TryFindBurnBridgeTarget(state, enemy, players, out GridCoord fireCell, out _) &&
+                     ElementalSimulation.Ignite(state, enemy.Id, fireCell).Success)
+            {
+                actedOffensively = true;
+            }
+        }
+
         if (!actedOffensively && enemy.IsAlive && enemy.Ap >= GameState.AttackApCost)
         {
             Unit? bestImmediateTarget = FindBestTarget(state, enemy, players);
@@ -161,14 +202,29 @@ public static class EnemyAI
             }
         }
 
-        // Shoot after moving only if haven't attacked this turn yet
-        if (!actedOffensively && enemy.IsAlive && enemy.Ap >= GameState.AttackApCost && state.Phase == TurnPhase.EnemyTurn)
+        // Post-move offensive action: push, bridge cut/burn, or shot if haven't acted yet
+        if (!actedOffensively && enemy.IsAlive && state.Phase == TurnPhase.EnemyTurn)
         {
-            players = state.AlivePlayers.ToList();
-            Unit? targetAfterMove = FindBestTarget(state, enemy, players);
-            if (targetAfterMove != null)
+            players = state.AlivePlayers.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
+            if (TryFindPushTarget(state, enemy, players, out Unit? postPush) &&
+                TerrainActions.Push(state, enemy.Id, postPush!.Position).Success)
             {
-                if (state.Attack(enemy.Id, targetAfterMove.Id).Success)
+                actedOffensively = true;
+            }
+            else if (TryFindCutBridgeTarget(state, enemy, players, out GridCoord postCutCell, out CutOrientation postCutDir, out _) &&
+                     TerrainActions.Cut(state, enemy.Id, postCutCell, postCutDir).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (TryFindBurnBridgeTarget(state, enemy, players, out GridCoord postFireCell, out _) &&
+                     ElementalSimulation.Ignite(state, enemy.Id, postFireCell).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (enemy.Ap >= GameState.AttackApCost)
+            {
+                Unit? targetAfterMove = FindBestTarget(state, enemy, players);
+                if (targetAfterMove != null && state.Attack(enemy.Id, targetAfterMove.Id).Success)
                     actedOffensively = true;
             }
         }
@@ -176,7 +232,7 @@ public static class EnemyAI
         // Terrain manipulation fallback if blocked or exposed
         if (!actedOffensively && enemy.IsAlive && enemy.Ap >= TerrainActions.DigApCost && state.Phase == TurnPhase.EnemyTurn)
         {
-            players = state.AlivePlayers.ToList();
+            players = state.AlivePlayers.OrderBy(p => p.Id, StringComparer.Ordinal).ToList();
             Unit? nearest = players.OrderBy(p => enemy.Position.EuclideanDistance(p.Position)).FirstOrDefault();
             if (nearest != null)
             {
@@ -188,15 +244,224 @@ public static class EnemyAI
         }
     }
 
+    private static bool TryFindPushTarget(GameState state, Unit enemy, List<Unit> players, out Unit? target)
+    {
+        target = null;
+        if (enemy.Ap < TerrainActions.PushApCost)
+            return false;
+
+        foreach (var p in players)
+        {
+            if (!p.IsAlive || p.Position == enemy.Position) continue;
+            if (enemy.Position.EuclideanDistance(p.Position) > TerrainActions.PushRange) continue;
+
+            int dx = Math.Sign(p.Position.X - enemy.Position.X);
+            int dz = Math.Sign(p.Position.Z - enemy.Position.Z);
+            if (dx == 0 && dz == 0) continue;
+
+            var next = new GridCoord(p.Position.X + dx, p.Position.Z + dz);
+            bool wallSlam = !TerrainActions.IsInsideArena(state.World, next) || state.GetAliveUnitAt(next) != null;
+            bool ledgeDrop = false;
+            bool waterOrFire = false;
+            if (!wallSlam && state.World.TryGetTopSolidSurface(next.X + 0.5, next.Z + 0.5, out var nextHit))
+            {
+                if (nextHit.Y - p.WorldY > GameState.MaxStepHeight)
+                    wallSlam = true;
+                else if (p.WorldY - nextHit.Y >= 1.2)
+                    ledgeDrop = true;
+
+                double wDepth = nextHit.Material == MaterialKind.Ice ? 0.0 : state.World.GetWaterDepthAboveSurface(next.X + 0.5, next.Z + 0.5, nextHit.Y);
+                if (wDepth > 0.5 || state.World.FireCells.Contains((next.X, next.Z)))
+                    waterOrFire = true;
+            }
+
+            if (wallSlam || ledgeDrop || waterOrFire)
+            {
+                target = p;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool TryFindCutBridgeTarget(
+        GameState state,
+        Unit enemy,
+        List<Unit> players,
+        out GridCoord targetCell,
+        out CutOrientation orientation,
+        out string note)
+    {
+        targetCell = default;
+        orientation = CutOrientation.NorthSouth;
+        note = "bridge";
+
+        if (enemy.Archetype is not (UnitArchetype.EnemySapper or UnitArchetype.Sentinel))
+            return false;
+        if (enemy.Ap < TerrainActions.CutApCost)
+            return false;
+
+        int maxR = (int)Math.Ceiling(TerrainActions.CutRange);
+        var bestInterior = default((GridCoord Cell, CutOrientation Dir, string Note, double PlayerDist, bool HasTarget)?);
+        var bestFallback = default((GridCoord Cell, CutOrientation Dir, string Note, double PlayerDist, bool HasTarget)?);
+
+        for (int dx = -maxR; dx <= maxR; dx++)
+        {
+            for (int dz = -maxR; dz <= maxR; dz++)
+            {
+                var c = new GridCoord(enemy.Position.X + dx, enemy.Position.Z + dz);
+                if (!TerrainActions.IsInsideArena(state.World, c)) continue;
+                if (enemy.Position.EuclideanDistance(c) > TerrainActions.CutRange) continue;
+
+                Unit? occ = state.GetAliveUnitAt(c);
+                if (occ != null && occ.Team == Team.Enemy) continue;
+
+                if (!state.World.TryGetTopSolidSurface(c.X + 0.5, c.Z + 0.5, out var hit)) continue;
+                bool isBridgeWood = hit.Material == MaterialKind.Wood &&
+                                    (hit.Y > state.World.WaterLevel + 0.15 || state.World.TryGetWaterSurface(c.X + 0.5, c.Z + 0.5, out _));
+                bool isIceSpan = hit.Material == MaterialKind.Ice;
+                if (!isBridgeWood && !isIceSpan) continue;
+
+                // Never drop the cutter itself
+                if (Math.Abs(enemy.WorldY - hit.Y) <= 0.45 && enemy.Position.EuclideanDistance(c) <= 1.2)
+                    continue;
+
+                double minPlayerDist = double.PositiveInfinity;
+                foreach (var p in players)
+                {
+                    if (!p.IsAlive || Math.Abs(p.WorldY - hit.Y) > 1.25) continue;
+                    double pd = p.Position.EuclideanDistance(c);
+                    if (pd > 4.0) continue;
+                    if (state.World.TryGetTopSolidSurface(p.Position.X + 0.5, p.Position.Z + 0.5, out var pHit) &&
+                        (pHit.Material == MaterialKind.Wood || pHit.Material == MaterialKind.Ice) &&
+                        pd < minPlayerDist)
+                    {
+                        minPlayerDist = pd;
+                    }
+                }
+                if (double.IsInfinity(minPlayerDist)) continue;
+
+                int xSpan = CountMaterialNeighborsAlongAxis(state.World, c, hit.Material, axisX: true);
+                int zSpan = CountMaterialNeighborsAlongAxis(state.World, c, hit.Material, axisX: false);
+                CutOrientation dir = xSpan >= zSpan ? CutOrientation.NorthSouth : CutOrientation.EastWest;
+                string candNote = hit.Material == MaterialKind.Ice ? "ice span" : "bridge";
+
+                bool isInterior = dir == CutOrientation.NorthSouth
+                    ? (HasSameMaterialNeighbor(state.World, c, hit.Material, -1, 0) && HasSameMaterialNeighbor(state.World, c, hit.Material, 1, 0))
+                    : (HasSameMaterialNeighbor(state.World, c, hit.Material, 0, -1) && HasSameMaterialNeighbor(state.World, c, hit.Material, 0, 1));
+
+                var candidate = (Cell: c, Dir: dir, Note: candNote, PlayerDist: minPlayerDist, HasTarget: true);
+                if (isInterior)
+                {
+                    if (!bestInterior.HasValue || candidate.PlayerDist < bestInterior.Value.PlayerDist)
+                        bestInterior = candidate;
+                }
+                else if (!bestFallback.HasValue || candidate.PlayerDist < bestFallback.Value.PlayerDist)
+                {
+                    bestFallback = candidate;
+                }
+            }
+        }
+
+        var chosen = bestInterior ?? bestFallback;
+        if (chosen.HasValue)
+        {
+            targetCell = chosen.Value.Cell;
+            orientation = chosen.Value.Dir;
+            note = chosen.Value.Note;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasSameMaterialNeighbor(TerrainWorld world, GridCoord c, MaterialKind mat, int dx, int dz)
+    {
+        var n = new GridCoord(c.X + dx, c.Z + dz);
+        return TerrainActions.IsInsideArena(world, n) &&
+               world.TryGetTopSolidSurface(n.X + 0.5, n.Z + 0.5, out var nh) &&
+               nh.Material == mat;
+    }
+
+    private static int CountMaterialNeighborsAlongAxis(TerrainWorld world, GridCoord c, MaterialKind mat, bool axisX)
+    {
+        int count = 0;
+        for (int s = -2; s <= 2; s++)
+        {
+            if (s == 0) continue;
+            var n = axisX ? new GridCoord(c.X + s, c.Z) : new GridCoord(c.X, c.Z + s);
+            if (!TerrainActions.IsInsideArena(world, n)) continue;
+            if (world.TryGetTopSolidSurface(n.X + 0.5, n.Z + 0.5, out var nh) && nh.Material == mat)
+                count++;
+        }
+        return count;
+    }
+
+    private static bool TryFindBurnBridgeTarget(
+        GameState state,
+        Unit enemy,
+        List<Unit> players,
+        out GridCoord targetCell,
+        out Unit? directPlayer)
+    {
+        targetCell = default;
+        directPlayer = null;
+        if (enemy.Archetype != UnitArchetype.Pyromancer)
+            return false;
+        if (enemy.Ap < ElementalSimulation.IgniteApCost)
+            return false;
+
+        foreach (var p in players)
+        {
+            if (p.IsAlive &&
+                !state.World.FireCells.Contains((p.Position.X, p.Position.Z)) &&
+                enemy.Position.EuclideanDistance(p.Position) <= ElementalSimulation.IgniteRange &&
+                state.World.TryGetTopSolidSurface(p.Position.X + 0.5, p.Position.Z + 0.5, out var pHit) &&
+                pHit.Material == MaterialKind.Wood)
+            {
+                targetCell = p.Position;
+                directPlayer = p;
+                return true;
+            }
+        }
+
+        int maxR = (int)Math.Ceiling(ElementalSimulation.IgniteRange);
+        for (int dx = -maxR; dx <= maxR; dx++)
+        {
+            for (int dz = -maxR; dz <= maxR; dz++)
+            {
+                var c = new GridCoord(enemy.Position.X + dx, enemy.Position.Z + dz);
+                if (!TerrainActions.IsInsideArena(state.World, c)) continue;
+                if (state.World.FireCells.Contains((c.X, c.Z))) continue;
+                if (enemy.Position.EuclideanDistance(c) > ElementalSimulation.IgniteRange) continue;
+                if (!state.World.TryGetTopSolidSurface(c.X + 0.5, c.Z + 0.5, out var hit)) continue;
+                if (hit.Material != MaterialKind.Wood || hit.Y <= state.World.WaterLevel + 0.05) continue;
+
+                bool playerOnWood = players.Any(p =>
+                    p.IsAlive &&
+                    p.Position.EuclideanDistance(c) <= 3.0 &&
+                    state.World.TryGetTopSolidSurface(p.Position.X + 0.5, p.Position.Z + 0.5, out var pHit) &&
+                    pHit.Material == MaterialKind.Wood);
+                if (!playerOnWood) continue;
+
+                targetCell = c;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static Unit? FindBestTarget(GameState state, Unit attacker, List<Unit> players)
     {
         Unit? best = null;
         int bestScore = int.MinValue;
-        double range = attacker.Archetype == UnitArchetype.Colossus ? GameState.ColossusAttackRange : GameState.AttackRange;
 
         foreach (var p in players)
         {
             if (!p.IsAlive) continue;
+            double range = state.GetEffectiveAttackRange(attacker, p);
             double dist = attacker.Position.EuclideanDistance(p.Position);
             if (dist > range) continue;
 

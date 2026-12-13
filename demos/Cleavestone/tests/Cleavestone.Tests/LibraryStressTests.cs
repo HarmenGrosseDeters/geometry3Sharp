@@ -30,7 +30,9 @@ public class LibraryStressTests
 
         // Eager sequence
         DMesh3 eagerAdd = TerrainMeshOps.UnionMany(new[] { lower, upper, ramp }, MaterialKind.Earth, "EagerAdd", log);
-        DMesh3 eagerFinal = TerrainMeshOps.ExecuteExactBoolean(eagerAdd, pond, ExactMeshBoolean.Operations.Difference, MaterialKind.Earth, "EagerDiff", log);
+        var eagerFinalRes = TerrainMeshOps.ExecuteExactBoolean(eagerAdd, pond, ExactMeshBoolean.Operations.Difference, MaterialKind.Earth, "EagerDiff", log);
+        Assert.True(eagerFinalRes.Success && eagerFinalRes.Mesh != null, eagerFinalRes.ErrorMessage);
+        DMesh3 eagerFinal = eagerFinalRes.Mesh!;
 
         // Lazy single-rounding ExactMesh chain
         ExactMesh lazyExpr = ExactMesh.FromDMesh(lower)
@@ -94,7 +96,7 @@ public class LibraryStressTests
         Assert.True(TerrainActions.Dig(game, "kael", new GridCoord(7, 16)).Success);
 
         double geoDist = TerrainAnalysis.ComputeWaterGeodesicDistance(
-            game.World.Meshes[MaterialKind.Water],
+            game.World.WaterMesh,
             new Vector3d(5.0, game.World.WaterLevel, 16.0),
             new Vector3d(14.0, game.World.WaterLevel, 11.0));
 

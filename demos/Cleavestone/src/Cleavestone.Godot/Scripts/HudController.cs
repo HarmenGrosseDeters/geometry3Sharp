@@ -25,6 +25,7 @@ public sealed class HudController
     private readonly PanelContainer _intentPanel;
     private readonly PanelContainer _rightPanel;
     private readonly PanelContainer _bottomPanel;
+    private readonly PanelContainer _utilityPanel;
     private readonly Label _headerLabel;
     private readonly Label _telemetryLabel;
     private readonly Label _unitLabel;
@@ -120,10 +121,10 @@ public sealed class HudController
             Text =
                 "CLEAVESTONE — TACTICAL TERRAIN GUIDE\n" +
                 "CAMPAIGN: 5 missions (culminating in 60x60 Iron Aqueduct Citadel) + Upgrades.\n" +
-                "CONTROLS: Click Act | Tab Unit | R Rotate | Z Undo | G Dash | C Bird's-Eye | L Lens | F3 Prof\n" +
-                "MINIMAP: Click anywhere on bottom-right minimap to pan across large maps.\n" +
-                "VERBS: V Reinforce | O Overwatch | T Spring-Cut Trap | Push on Ice/Slope slides +1\n" +
-                "4 HEROES [F]: Kael=Tremor | Mira=Phase Swap | Vex=Grapple | Orin=Spire Bridge\n" +
+                "COMBAT BAR [1-5]: Each hero brings 5 signature terrain/combat verbs (plus +2 AP on env kills).\n" +
+                "HIGH GROUND: >=1.5m higher grants +1 dmg & +2m range; shooting uphill takes -1 dmg & -1.5m range.\n" +
+                "UTILITY BAR: R Rotate | Z Undo | G Dash | C Bird's-Eye | Space End Turn | L Lens | F3 Prof\n" +
+                "4 HEROES [5/F]: Kael=Tremor | Mira=Phase Swap | Vex=Grapple | Orin=Spire Bridge\n" +
                 "AQUEDUCT & BOSS: Break Sluice (25,19) or piers to flood canyon! Break Beacons to weaken Colossus.\n" +
                 "MENUS: F5/F9 Quick Save/Load | Esc Pause & Slots 1-3 | M Mute"
         };
@@ -243,8 +244,8 @@ public sealed class HudController
         _previewBannerLabel.Modulate = new Color(0.45f, 0.96f, 0.88f);
         _previewBanner.AddChild(_previewBannerLabel);
 
-        // Bottom Verb Bar
-        _bottomPanel = CreatePanel(new Vector2(12, 792), new Vector2(1416, 98));
+        // Bottom Combat Bar (strictly the active hero's 4-5 combat verbs)
+        _bottomPanel = CreatePanel(new Vector2(12, 792), new Vector2(860, 98));
         _layer.AddChild(_bottomPanel);
         var bottomVBox = new VBoxContainer();
         bottomVBox.AddThemeConstantOverride("separation", 4);
@@ -256,46 +257,62 @@ public sealed class HudController
         bottomVBox.AddChild(_modeDetailLabel);
 
         var verbRow = new HBoxContainer();
-        verbRow.AddThemeConstantOverride("separation", 4);
+        verbRow.AddThemeConstantOverride("separation", 6);
         bottomVBox.AddChild(verbRow);
 
         AddVerbButton(verbRow, VerbMode.Move, "1 Move");
         AddVerbButton(verbRow, VerbMode.Attack, "2 Shoot");
-        AddVerbButton(verbRow, VerbMode.Dig, "3 Dig");
-        AddVerbButton(verbRow, VerbMode.Raise, "4 Raise");
-        AddVerbButton(verbRow, VerbMode.Blast, "5 Blast");
-        AddVerbButton(verbRow, VerbMode.Cut, "6 Cut");
-        AddVerbButton(verbRow, VerbMode.Freeze, "7 Freeze");
-        AddVerbButton(verbRow, VerbMode.Ignite, "8 Ignite");
-        AddVerbButton(verbRow, VerbMode.Shock, "9 Shock");
-        AddVerbButton(verbRow, VerbMode.Push, "0 Push");
-        AddVerbButton(verbRow, VerbMode.Reinforce, "V Reinf");
-        AddVerbButton(verbRow, VerbMode.Overwatch, "O Overw");
-        AddVerbButton(verbRow, VerbMode.SpringCut, "T Trap");
-        AddVerbButton(verbRow, VerbMode.TectonicSurge, "U Surge");
-        AddVerbButton(verbRow, VerbMode.HeroSpecial, "F Skill");
+        AddVerbButton(verbRow, VerbMode.Dig, "Dig");
+        AddVerbButton(verbRow, VerbMode.Raise, "Raise");
+        AddVerbButton(verbRow, VerbMode.Blast, "Blast");
+        AddVerbButton(verbRow, VerbMode.Cut, "Cut");
+        AddVerbButton(verbRow, VerbMode.Freeze, "Freeze");
+        AddVerbButton(verbRow, VerbMode.Ignite, "Ignite");
+        AddVerbButton(verbRow, VerbMode.Shock, "Shock");
+        AddVerbButton(verbRow, VerbMode.Push, "Push");
+        AddVerbButton(verbRow, VerbMode.Reinforce, "Reinf");
+        AddVerbButton(verbRow, VerbMode.Overwatch, "Overw");
+        AddVerbButton(verbRow, VerbMode.SpringCut, "Trap");
+        AddVerbButton(verbRow, VerbMode.TectonicSurge, "Surge");
+        AddVerbButton(verbRow, VerbMode.HeroSpecial, "Skill");
+
+        // Separate Utility & Turn Control Panel (moved off the combat verb bar)
+        _utilityPanel = CreatePanel(new Vector2(884, 792), new Vector2(544, 98));
+        _layer.AddChild(_utilityPanel);
+        var utilVBox = new VBoxContainer();
+        utilVBox.AddThemeConstantOverride("separation", 4);
+        _utilityPanel.AddChild(utilVBox);
+
+        var utilHeader = new Label { Text = "UTILITY & TURN CONTROLS" };
+        utilHeader.AddThemeFontSizeOverride("font_size", 11);
+        utilHeader.Modulate = new Color(0.72f, 0.86f, 0.98f);
+        utilVBox.AddChild(utilHeader);
+
+        var utilRow = new HBoxContainer();
+        utilRow.AddThemeConstantOverride("separation", 6);
+        utilVBox.AddChild(utilRow);
 
         var rotateBtn = new Button { Text = "R Rot" };
         rotateBtn.Pressed += () => RotateRequested?.Invoke();
-        verbRow.AddChild(rotateBtn);
+        utilRow.AddChild(rotateBtn);
 
         var undoBtn = new Button { Text = "Z Undo" };
         undoBtn.Pressed += () => UndoRequested?.Invoke();
-        verbRow.AddChild(undoBtn);
+        utilRow.AddChild(undoBtn);
 
         var dashBtn = new Button { Text = "G Dash" };
         dashBtn.Modulate = new Color(0.55f, 0.92f, 1.0f);
         dashBtn.Pressed += () => DashRequested?.Invoke();
-        verbRow.AddChild(dashBtn);
+        utilRow.AddChild(dashBtn);
 
         var viewBtn = new Button { Text = "C View" };
         viewBtn.Pressed += () => OverviewToggled?.Invoke();
-        verbRow.AddChild(viewBtn);
+        utilRow.AddChild(viewBtn);
 
-        var endTurnBtn = new Button { Text = "Space End" };
+        var endTurnBtn = new Button { Text = "Space End Turn" };
         endTurnBtn.Modulate = new Color(1.0f, 0.85f, 0.45f);
         endTurnBtn.Pressed += () => EndTurnRequested?.Invoke();
-        verbRow.AddChild(endTurnBtn);
+        utilRow.AddChild(endTurnBtn);
 
         // F3 Geometry Profiler Panel
         _profilerPanel = CreatePanel(new Vector2(305, 66), new Vector2(540, 325));
@@ -584,6 +601,7 @@ public sealed class HudController
         _intentPanel.Visible = hudVisible;
         _rightPanel.Visible = hudVisible;
         _bottomPanel.Visible = hudVisible;
+        _utilityPanel.Visible = hudVisible;
         _minimapPanel.Visible = hudVisible;
         if (visible)
             _previewBanner.Visible = false;
@@ -653,6 +671,53 @@ public sealed class HudController
         row.AddChild(btn);
         _verbButtons[mode] = btn;
     }
+
+    private static CombatVerb ToCombatVerb(VerbMode mode) => mode switch
+    {
+        VerbMode.Move => CombatVerb.Move,
+        VerbMode.Attack => CombatVerb.Attack,
+        VerbMode.Dig => CombatVerb.Dig,
+        VerbMode.Raise => CombatVerb.Raise,
+        VerbMode.Blast => CombatVerb.Blast,
+        VerbMode.Cut => CombatVerb.Cut,
+        VerbMode.Freeze => CombatVerb.Freeze,
+        VerbMode.Ignite => CombatVerb.Ignite,
+        VerbMode.Shock => CombatVerb.Shock,
+        VerbMode.Push => CombatVerb.Push,
+        VerbMode.Reinforce => CombatVerb.Reinforce,
+        VerbMode.Overwatch => CombatVerb.Overwatch,
+        VerbMode.SpringCut => CombatVerb.SpringCut,
+        VerbMode.TectonicSurge => CombatVerb.TectonicSurge,
+        VerbMode.HeroSpecial => CombatVerb.HeroSpecial,
+        _ => CombatVerb.Move
+    };
+
+    private static string GetShortVerbLabel(VerbMode mode, UnitArchetype arch) => mode switch
+    {
+        VerbMode.Move => "Move",
+        VerbMode.Attack => "Shoot",
+        VerbMode.Dig => "Dig",
+        VerbMode.Raise => "Raise",
+        VerbMode.Blast => "Blast",
+        VerbMode.Cut => "Cut",
+        VerbMode.Freeze => "Freeze",
+        VerbMode.Ignite => "Ignite",
+        VerbMode.Shock => "Shock",
+        VerbMode.Push => "Push",
+        VerbMode.Reinforce => "Reinf",
+        VerbMode.Overwatch => "Overw",
+        VerbMode.SpringCut => "Trap",
+        VerbMode.TectonicSurge => "Surge",
+        VerbMode.HeroSpecial => arch switch
+        {
+            UnitArchetype.Vanguard => "Tremor",
+            UnitArchetype.Sapper => "Swap",
+            UnitArchetype.Ranger => "Grapple",
+            UnitArchetype.Geomancer => "Bridge",
+            _ => "Skill"
+        },
+        _ => mode.ToString()
+    };
 
     private static readonly Theme UiTheme = BuildUiTheme();
 
@@ -728,7 +793,8 @@ public sealed class HudController
         GridCoord? hoveredCell,
         ConsequencePreview? preview,
         bool audioMuted,
-        Vector2? camTargetXZ = null)
+        Vector2? camTargetXZ = null,
+        string? actionError = null)
     {
         int presetIdx = _presetSelector.GetItemIndex((int)state.Preset);
         if (presetIdx >= 0)
@@ -780,16 +846,19 @@ public sealed class HudController
             if (sel.IsOverwatch) status += "OVERWATCH ";
             if (status == "") status = "Ready";
 
-            if (_verbButtons.TryGetValue(VerbMode.HeroSpecial, out var specBtn))
+            if (!string.IsNullOrEmpty(sel.Archetype.ToString()))
             {
-                specBtn.Text = sel.Archetype switch
+                var loadout = HeroLoadouts.GetLoadout(sel.Archetype);
+                foreach (var (mode, btn) in _verbButtons)
                 {
-                    UnitArchetype.Vanguard => "F Tremor",
-                    UnitArchetype.Sapper => "F Swap",
-                    UnitArchetype.Ranger => "F Grapple",
-                    UnitArchetype.Geomancer => "F Bridge",
-                    _ => "F Skill"
-                };
+                    CombatVerb cv = ToCombatVerb(mode);
+                    int slotIdx = HeroLoadouts.GetSlotIndex(sel.Archetype, cv);
+                    btn.Visible = slotIdx >= 0;
+                    if (slotIdx >= 0)
+                    {
+                        btn.Text = $"{slotIdx + 1} {GetShortVerbLabel(mode, sel.Archetype)}";
+                    }
+                }
             }
 
             string upgText = campaign.AppliedUpgrades.Count == 0
@@ -834,7 +903,13 @@ public sealed class HudController
 
         _logLabel.Text = "COMBAT LOG:\n" + string.Join("\n", state.CombatLog.TakeLast(8));
 
-        if (preview != null && preview.Valid && !_titleOverlay.Visible)
+        if (!string.IsNullOrEmpty(actionError) && !_titleOverlay.Visible)
+        {
+            _previewBanner.Visible = true;
+            _previewBannerLabel.Text = actionError;
+            _previewBannerLabel.Modulate = new Color(1.0f, 0.36f, 0.32f);
+        }
+        else if (preview != null && preview.Valid && !_titleOverlay.Visible)
         {
             _previewBanner.Visible = true;
             _previewBannerLabel.Text = "PREVIEW CASCADE: " + preview.Summary;
@@ -858,29 +933,31 @@ public sealed class HudController
         string raiseDesc = raiseAsRamp ? $"Ramp ({raiseFacing}, {(state.EarthReserve >= 2.0 ? "2AP+Reserve" : "3AP")})" : "Wall (1x1x2m, 2AP)";
         string specialDesc = sel?.Archetype switch
         {
-            UnitArchetype.Vanguard => "[F] Tremor (3AP, 5m — snaps thin supports & staggers Colossus)",
-            UnitArchetype.Sapper => "[F] Phase Swap (2AP, 6m — swap positions via LOS)",
-            UnitArchetype.Ranger => "[F] Grapple (2AP, 9m — scale any high cliff/citadel tile)",
-            UnitArchetype.Geomancer => $"[F] Spire Bridge {cutOrientation} (2AP, 6m — spawn 3x1m stone slab, R rotate)",
-            _ => "[F] Hero Special"
+            UnitArchetype.Vanguard => "[5/F] Tremor (3AP, 5m — snaps thin supports & staggers Colossus)",
+            UnitArchetype.Sapper => "[5/F] Phase Swap (2AP, 6m — swap positions via LOS)",
+            UnitArchetype.Ranger => "[5/F] Grapple (2AP, 9m — scale high cliffs/citadel)",
+            UnitArchetype.Geomancer => $"[5/F] Spire Bridge {cutOrientation} (2AP, 6m — 3x1m stone slab, R rotate)",
+            _ => "[5/F] Hero Special"
         };
+        int activeSlot = sel != null ? HeroLoadouts.GetSlotIndex(sel.Archetype, ToCombatVerb(activeMode)) + 1 : 0;
+        string slotTag = activeSlot > 0 ? $"[{activeSlot}] " : "";
         string shootRange = sel?.Archetype == UnitArchetype.Ranger ? "11m" : "8m";
         _modeDetailLabel.Text = (activeMode switch
         {
-            VerbMode.Move => "[1] Move (Click cyan tile or enemy to shoot)",
-            VerbMode.Attack => $"[2] Shoot (2AP, {shootRange} range, 4 dmg - cover)",
-            VerbMode.Dig => "[3] Dig (2AP, 5m — 1m pit, harvests Earth Reserve)",
-            VerbMode.Raise => $"[4] Raise {raiseDesc} (R rotate)",
-            VerbMode.Blast => "[5] Blast (4AP, 6m — 2m sphere cuts Stone & staggers)",
-            VerbMode.Cut => $"[6] Cut {cutOrientation} (3AP, 5m — R rotate)",
-            VerbMode.Freeze => "[7] Freeze (2AP, 6m — 3x3 water -> Ice)",
-            VerbMode.Ignite => "[8] Ignite (2AP, 6m — burns Wood / Water -> Steam)",
-            VerbMode.Shock => "[9] Shock (3AP, 7m — chains 7 hops in Water)",
-            VerbMode.Push => "[0] Push (2AP, adj — slam/drop, slides on Ice/Slopes)",
-            VerbMode.Reinforce => "[V] Reinforce (2AP, 5m — MeshOffset shell)",
-            VerbMode.Overwatch => "[O] Overwatch (2AP — click any cell to arm reaction shot)",
-            VerbMode.SpringCut => $"[T] Spring-Cut Trap {cutOrientation} (2AP, Wood/Ice)",
-            VerbMode.TectonicSurge => "[U] Tectonic Surge (2AP, 6m — Biharmonic organic hill + Colossus stagger)",
+            VerbMode.Move => $"{slotTag}Move (Click cyan tile or enemy to shoot)",
+            VerbMode.Attack => $"{slotTag}Shoot (2AP, {shootRange} base, +1 dmg/+2m High Ground)",
+            VerbMode.Dig => $"{slotTag}Dig (2AP, 5m — 1m pit, harvests Earth Reserve)",
+            VerbMode.Raise => $"{slotTag}Raise {raiseDesc} (R rotate)",
+            VerbMode.Blast => $"{slotTag}Blast (4AP, 6m — 2m sphere cuts Stone & staggers)",
+            VerbMode.Cut => $"{slotTag}Cut {cutOrientation} (3AP, 5m — R rotate)",
+            VerbMode.Freeze => $"{slotTag}Freeze (2AP, 6m — 3x3 water -> Ice)",
+            VerbMode.Ignite => $"{slotTag}Ignite (2AP, 6m — burns Wood / Water -> Steam)",
+            VerbMode.Shock => $"{slotTag}Shock (3AP, 7m — chains 7 hops in Water)",
+            VerbMode.Push => $"{slotTag}Push (2AP, adj — slam/drop, slides on Ice/Slopes)",
+            VerbMode.Reinforce => $"{slotTag}Reinforce (2AP, 5m — MeshOffset shell)",
+            VerbMode.Overwatch => $"{slotTag}Overwatch (2AP — click any cell to arm reaction shot)",
+            VerbMode.SpringCut => $"{slotTag}Spring-Cut Trap {cutOrientation} (2AP, Wood/Ice)",
+            VerbMode.TectonicSurge => $"{slotTag}Tectonic Surge (2AP, 6m — Biharmonic hill + Colossus stagger)",
             VerbMode.HeroSpecial => specialDesc,
             _ => ""
         }) + $" | Undo:{state.UndoCount}{hoverInfo}";
@@ -943,7 +1020,7 @@ public sealed class HudController
                     {
                         double wDepth = hit.Material == MaterialKind.Ice ? 0.0 : world.GetWaterDepthAboveSurface(x + 0.5, z + 0.5, hit.Y);
                         bool hasUpperWater = !world.AqueductBreached && !double.IsNaN(world.UpperWaterLevel) && hit.Y > 3.2 &&
-                            world.Meshes[MaterialKind.Water].TriangleCount > 0 && world.Meshes[MaterialKind.Water].CachedBounds.Contains(new g3.Vector3d(x + 0.5, 4.7, z + 0.5));
+                            world.WaterMesh.TriangleCount > 0 && world.WaterMesh.CachedBounds.Contains(new g3.Vector3d(x + 0.5, 4.7, z + 0.5));
                         if (wDepth > 0.05 || hasUpperWater)
                         {
                             r = 0.14f; g = 0.50f; b = 0.88f;
@@ -1039,7 +1116,7 @@ public sealed class HudController
         var log = state.World.Log;
         string matSummary = string.Join("  ",
             new[] { MaterialKind.Earth, MaterialKind.Stone, MaterialKind.Wood, MaterialKind.Water, MaterialKind.Ice, MaterialKind.Bedrock }
-                .Select(m => $"{m}:{state.World.Meshes[m].TriangleCount}t"));
+                .Select(m => $"{m}:{(m == MaterialKind.Water ? state.World.WaterMesh.TriangleCount : state.World.CountMaterialTriangles(m))}t"));
         string recent = string.Join("\n", log.Records.TakeLast(10).Select(r =>
             string.Create(inv, $"  {r.OperationType,-24} | {r.Material,-7} | {r.ElapsedMs,6:F2}ms | out:{r.OutputTris,5}t | {r.Status}{(r.UsedRobustRepair ? " [Repair]" : "")}")));
         _profilerLabel.Text =

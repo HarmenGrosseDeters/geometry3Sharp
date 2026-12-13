@@ -32,43 +32,61 @@ public static class StructuralAnalysis
     {
         var world = state.World;
         var events = new List<FallEvent>();
+        if (world.SolidTerrain.TriangleCount == 0)
+            return events;
 
-        DMesh3 bedrock = world.Meshes[MaterialKind.Bedrock];
-        var bedrockTree = world.Trees[MaterialKind.Bedrock];
-        DMesh3 water = world.Meshes[MaterialKind.Water];
-        var waterTree = world.Trees[MaterialKind.Water];
+        // Step A: Detach cantilevered Wood / Stone overhangs from solid supports inside SolidTerrain
+        var cantileverCenters = DetachCantileversInSolidTerrain(world);
 
-        var nodes = new List<ComponentNode>();
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Ice })
+        // Step B: Connected-component grounding check across unified SolidTerrain
+        DMesh3 water = world.WaterMesh;
+        DMeshAABBTree3 waterTree = world.WaterTree;
+        DMeshAABBTree3? bedrockTree = world.BedrockClipMesh.TriangleCount > 0
+            ? new DMeshAABBTree3(world.BedrockClipMesh, autoBuild: true)
+            : null;
+
+        DMesh3[] comps = MeshConnectedComponents.Separate(world.SolidTerrain);
+        var nodes = new List<ComponentNode>(comps.Length);
+        foreach (var comp in comps)
         {
-            DMesh3 matMesh = world.Meshes[mat];
-            if (matMesh.TriangleCount == 0)
-                continue;
+            if (comp.TriangleCount == 0) continue;
+            var tree = new DMeshAABBTree3(comp, autoBuild: true);
+            var bounds = comp.CachedBounds;
+            ClassifyComponentGroups(comp, out MaterialKind domMat, out bool hasBedrock, out bool hasIce);
 
-            DMesh3[] comps = MeshConnectedComponents.Separate(matMesh);
-            foreach (var comp in comps)
+            bool grounded = hasBedrock;
+            if (!grounded && bedrockTree != null)
             {
-                if (comp.TriangleCount == 0) continue;
-                var tree = new DMeshAABBTree3(comp, autoBuild: true);
-                var bounds = comp.CachedBounds;
-                bool grounded = bedrock.TriangleCount > 0 && AreMeshesTouching(comp, tree, bedrock, bedrockTree);
-
-                // Ice floats on water
-                if (!grounded && mat == MaterialKind.Ice && water.TriangleCount > 0)
-                {
-                    if (AreMeshesTouching(comp, tree, water, waterTree, tolerance: 0.12))
-                        grounded = true;
-                }
-
-                nodes.Add(new ComponentNode
-                {
-                    Material = mat,
-                    Mesh = comp,
-                    Tree = tree,
-                    Bounds = bounds,
-                    Grounded = grounded
-                });
+                // Component touching external BedrockClipMesh reference is anchored
+                if (AreMeshesTouching(comp, tree, world.BedrockClipMesh, bedrockTree))
+                    grounded = true;
             }
+            if (!grounded && hasIce && water.TriangleCount > 0)
+            {
+                if (AreMeshesTouching(comp, tree, water, waterTree, tolerance: 0.12))
+                    grounded = true;
+            }
+
+            bool isCantilever = false;
+            Vector3d compCenter = bounds.Center;
+            foreach (var cc in cantileverCenters)
+            {
+                if (cc.Distance(compCenter) <= Math.Max(1.0, bounds.DiagonalLength))
+                {
+                    isCantilever = true;
+                    break;
+                }
+            }
+
+            nodes.Add(new ComponentNode
+            {
+                Material = domMat,
+                Mesh = comp,
+                Tree = tree,
+                Bounds = bounds,
+                Grounded = grounded,
+                IsCantilever = isCantilever
+            });
         }
 
         // Propagate support across touching solid components via BFS
@@ -99,26 +117,8 @@ public static class StructuralAnalysis
             }
         }
 
-        // Cantilever / overhang check: elevated spans whose XZ centroid falls well outside their support base topple
-        for (int i = 0; i < nodes.Count; i++)
-        {
-            var node = nodes[i];
-            if (!node.Grounded) continue;
-            if (node.Material is not (MaterialKind.Wood or MaterialKind.Stone)) continue;
-            double span = Math.Max(node.Bounds.Width, node.Bounds.Depth);
-            if (node.Bounds.Min.y <= 0.45 || span <= 2.5) continue;
-
-            if (IsCantileverUnstable(node, i, nodes, bedrock, bedrockTree))
-            {
-                node.Grounded = false;
-                node.IsCantilever = true;
-            }
-        }
-
         var unsupported = new List<ComponentNode>();
         var groundedTrees = new List<(DMesh3 Mesh, DMeshAABBTree3 Tree)>();
-        if (bedrock.TriangleCount > 0)
-            groundedTrees.Add((bedrock, bedrockTree));
 
         foreach (var n in nodes)
         {
@@ -156,7 +156,6 @@ public static class StructuralAnalysis
 
                 if (unit.WorldY >= oldBounds.Max.y - 0.35)
                 {
-                    // Riding on top of falling component
                     int fallDmg = 2 + (int)Math.Ceiling(drop);
                     unit.Hp = Math.Max(0, unit.Hp - fallDmg);
                     if (unit.Archetype == UnitArchetype.Colossus)
@@ -167,7 +166,6 @@ public static class StructuralAnalysis
                 }
                 else if (unit.WorldY <= oldBounds.Min.y + 0.25)
                 {
-                    // Crushed beneath falling component
                     int crushDmg = 3 + (int)Math.Ceiling(drop * 1.5);
                     unit.Hp = Math.Max(0, unit.Hp - crushDmg);
                     if (unit.Archetype == UnitArchetype.Colossus)
@@ -202,7 +200,7 @@ public static class StructuralAnalysis
                     node.ReplacedByShards = true;
                     for (int s = 0; s < shards.Count; s++)
                     {
-                        DMesh3 shard = shards[s];
+                        DMesh3 shard = TerrainMeshOps.TagMaterialGroup(shards[s], MaterialKind.Stone);
                         double dx = (rng.NextDouble() - 0.5) * 0.55;
                         double dz = (rng.NextDouble() - 0.5) * 0.55;
                         MeshTransforms.Translate(shard, dx, 0.0, dz);
@@ -221,22 +219,43 @@ public static class StructuralAnalysis
             }
         }
 
-        // Recombine per material and rebuild spatial trees
-        foreach (MaterialKind mat in new[] { MaterialKind.Earth, MaterialKind.Wood, MaterialKind.Stone, MaterialKind.Ice })
+        // Union dropped/sharded components back into grounded SolidTerrain via ExactMesh.Union
+        var groundedParts = new List<DMesh3>(nodes.Count);
+        var landedParts = new List<(DMesh3 Mesh, MaterialKind Material)>();
+        foreach (var n in nodes)
         {
-            var matComps = new List<DMesh3>();
-            foreach (var n in nodes)
-            {
-                if (n.Material == mat && !n.ReplacedByShards && n.Mesh.TriangleCount > 0)
-                    matComps.Add(n.Mesh);
-            }
-            foreach (var r in addedRubble)
-            {
-                if (r.Material == mat && r.Mesh.TriangleCount > 0)
-                    matComps.Add(r.Mesh);
-            }
-            world.SetMesh(mat, TerrainMeshOps.CombineComponents(matComps));
+            if (n.ReplacedByShards || n.Mesh.TriangleCount == 0)
+                continue;
+            if (n.Grounded)
+                groundedParts.Add(n.Mesh);
+            else
+                landedParts.Add((n.Mesh, n.Material));
         }
+        foreach (var r in addedRubble)
+        {
+            if (r.Mesh.TriangleCount > 0)
+                landedParts.Add((r.Mesh, r.Material));
+        }
+
+        DMesh3 solidResult = TerrainMeshOps.CombineComponents(groundedParts);
+        foreach (var (partMesh, partMat) in landedParts)
+        {
+            DMesh3 taggedPart = TerrainMeshOps.TagMaterialGroup(partMesh, partMat);
+            BooleanResult landUnionRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                solidResult,
+                taggedPart,
+                ExactMeshBoolean.Operations.Union,
+                partMat,
+                "Structural:LandUnion",
+                world.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, 0 });
+            if (landUnionRes.Success && landUnionRes.Mesh != null)
+                solidResult = landUnionRes.Mesh;
+            else
+                solidResult = TerrainMeshOps.CombineComponents(new[] { solidResult, taggedPart });
+        }
+        world.SetSolidTerrain(solidResult);
 
         world.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
@@ -245,69 +264,203 @@ public static class StructuralAnalysis
         return events;
     }
 
-    private static bool IsCantileverUnstable(
-        ComponentNode node,
-        int selfIndex,
-        List<ComponentNode> allNodes,
-        DMesh3 bedrock,
-        DMeshAABBTree3 bedrockTree)
+    private static List<Vector3d> DetachCantileversInSolidTerrain(TerrainWorld world)
     {
-        var supportTrees = new List<(DMesh3 Mesh, DMeshAABBTree3 Tree)>();
-        if (bedrock.TriangleCount > 0)
-            supportTrees.Add((bedrock, bedrockTree));
+        var detachedCenters = new List<Vector3d>();
+        DMesh3 solid = world.SolidTerrain;
+        if (!solid.HasTriangleGroups || solid.TriangleCount == 0)
+            return detachedCenters;
 
-        var expanded = node.Bounds;
-        expanded.Expand(0.18);
-        for (int j = 0; j < allNodes.Count; j++)
+        var visited = new HashSet<int>();
+        var cutSlabs = new List<DMesh3>();
+
+        foreach (int startTid in solid.TriangleIndices())
         {
-            if (j == selfIndex || !allNodes[j].Grounded) continue;
-            if (!expanded.Intersects(allNodes[j].Bounds)) continue;
-            supportTrees.Add((allNodes[j].Mesh, allNodes[j].Tree));
-        }
+            if (visited.Contains(startTid)) continue;
+            MaterialKind mat = world.GetTriangleMaterial(startTid);
+            if (mat is not (MaterialKind.Wood or MaterialKind.Stone))
+                continue;
 
-        double supMinX = double.PositiveInfinity, supMaxX = double.NegativeInfinity;
-        double supMinZ = double.PositiveInfinity, supMaxZ = double.NegativeInfinity;
-        int supportVerts = 0;
+            int targetGroup = solid.GetTriangleGroup(startTid);
+            var patchTris = new List<int>();
+            var queue = new Queue<int>();
+            visited.Add(startTid);
+            queue.Enqueue(startTid);
 
-        foreach (int vid in node.Mesh.VertexIndices())
-        {
-            Vector3d v = node.Mesh.GetVertex(vid);
-            bool nearSupport = false;
-            foreach (var (sMesh, sTree) in supportTrees)
+            while (queue.Count > 0)
             {
-                if (sTree.IsInside(v))
+                int cur = queue.Dequeue();
+                patchTris.Add(cur);
+                Index3i nbrs = solid.GetTriNeighbourTris(cur);
+                for (int k = 0; k < 3; k++)
                 {
-                    nearSupport = true;
-                    break;
-                }
-                int tid = sTree.FindNearestTriangle(v, ContactTolerance + 0.02);
-                if (tid != DMesh3.InvalidID && MeshQueries.TriangleDistance(sMesh, tid, v).Get() <= ContactTolerance)
-                {
-                    nearSupport = true;
-                    break;
+                    int nTid = nbrs[k];
+                    if (nTid == DMesh3.InvalidID || visited.Contains(nTid) || !solid.IsTriangle(nTid))
+                        continue;
+                    if (solid.GetTriangleGroup(nTid) == targetGroup)
+                    {
+                        visited.Add(nTid);
+                        queue.Enqueue(nTid);
+                    }
                 }
             }
 
-            if (nearSupport)
+            if (patchTris.Count < 4)
+                continue;
+
+            AxisAlignedBox3d patchBounds = AxisAlignedBox3d.Empty;
+            var patchTriSet = new HashSet<int>(patchTris);
+            var patchVerts = new HashSet<int>();
+            foreach (int tid in patchTris)
             {
+                patchBounds.Contain(solid.GetTriBounds(tid));
+                Index3i tri = solid.GetTriangle(tid);
+                patchVerts.Add(tri.a);
+                patchVerts.Add(tri.b);
+                patchVerts.Add(tri.c);
+            }
+
+            double span = Math.Max(patchBounds.Width, patchBounds.Depth);
+            if (patchBounds.Min.y <= 0.45 || span <= 2.5)
+                continue;
+
+            double supMinX = double.PositiveInfinity, supMaxX = double.NegativeInfinity;
+            double supMinY = double.PositiveInfinity, supMaxY = double.NegativeInfinity;
+            double supMinZ = double.PositiveInfinity, supMaxZ = double.NegativeInfinity;
+            int supportVerts = 0;
+
+            foreach (int vid in patchVerts)
+            {
+                bool touchesOtherMaterial = false;
+                foreach (int vTid in solid.VtxTrianglesItr(vid))
+                {
+                    if (patchTriSet.Contains(vTid))
+                        continue;
+                    MaterialKind otherMat = world.GetTriangleMaterial(vTid);
+                    if (otherMat == MaterialKind.Bedrock || otherMat == MaterialKind.Earth ||
+                        (mat == MaterialKind.Stone && otherMat == MaterialKind.Wood))
+                    {
+                        touchesOtherMaterial = true;
+                        break;
+                    }
+                }
+
+                if (!touchesOtherMaterial)
+                    continue;
+
+                Vector3d v = solid.GetVertex(vid);
                 supportVerts++;
                 if (v.x < supMinX) supMinX = v.x;
                 if (v.x > supMaxX) supMaxX = v.x;
+                if (v.y < supMinY) supMinY = v.y;
+                if (v.y > supMaxY) supMaxY = v.y;
                 if (v.z < supMinZ) supMinZ = v.z;
                 if (v.z > supMaxZ) supMaxZ = v.z;
             }
+
+            if (supportVerts == 0)
+                continue;
+
+            Vector3d center = patchBounds.Center;
+            double dx = center.x < supMinX ? supMinX - center.x : (center.x > supMaxX ? center.x - supMaxX : 0.0);
+            double dz = center.z < supMinZ ? supMinZ - center.z : (center.z > supMaxZ ? center.z - supMaxZ : 0.0);
+            double outsideDist = Math.Sqrt(dx * dx + dz * dz);
+            if (outsideDist <= 0.22 * span)
+                continue;
+
+            // Construct a clean 0.10m neck-slice box right past the support contact so it detaches without grazing Earth/Bedrock
+            DMesh3 neckCut;
+            if (supMaxY - supMinY <= 0.08 &&
+                supMaxY <= patchBounds.Min.y + 0.08 &&
+                (supMaxX - supMinX > 0.25 || supMaxZ - supMinZ > 0.25))
+            {
+                // Flat bottom stilt/pier support (e.g. Stone Spire on single surviving corner stilt)
+                neckCut = TerrainMeshOps.CreateBox(
+                    supMinX - 0.04, supMaxY - 0.01, supMinZ - 0.04,
+                    supMaxX + 0.04, supMaxY + 0.08, supMaxZ + 0.04);
+            }
+            else if (dx >= dz)
+            {
+                double sliceX0 = center.x >= supMaxX ? supMaxX + 0.01 : supMinX - 0.11;
+                double sliceX1 = sliceX0 + 0.10;
+                neckCut = TerrainMeshOps.CreateBox(
+                    sliceX0, patchBounds.Min.y - 0.05, patchBounds.Min.z - 0.05,
+                    sliceX1, patchBounds.Max.y + 0.05, patchBounds.Max.z + 0.05);
+            }
+            else
+            {
+                double sliceZ0 = center.z >= supMaxZ ? supMaxZ + 0.01 : supMinZ - 0.11;
+                double sliceZ1 = sliceZ0 + 0.10;
+                neckCut = TerrainMeshOps.CreateBox(
+                    patchBounds.Min.x - 0.05, patchBounds.Min.y - 0.05, sliceZ0,
+                    patchBounds.Max.x + 0.05, patchBounds.Max.y + 0.05, sliceZ1);
+            }
+
+            cutSlabs.Add(neckCut);
+            detachedCenters.Add(center);
         }
 
-        if (supportVerts == 0)
-            return true;
+        if (cutSlabs.Count == 0)
+            return detachedCenters;
 
-        Vector3d center = node.Bounds.Center;
-        double dx = center.x < supMinX ? supMinX - center.x : (center.x > supMaxX ? center.x - supMaxX : 0.0);
-        double dz = center.z < supMinZ ? supMinZ - center.z : (center.z > supMaxZ ? center.z - supMaxZ : 0.0);
-        double outsideDist = Math.Sqrt(dx * dx + dz * dz);
-        double span = Math.Max(node.Bounds.Width, node.Bounds.Depth);
+        DMesh3 cutter = TerrainMeshOps.UnionMany(cutSlabs, MaterialKind.Stone, "Structural:DetachCantileverEnv", world.Log);
+        if (world.BedrockClipMesh.TriangleCount > 0)
+        {
+            BooleanResult clipRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                cutter, world.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, MaterialKind.Stone, "Structural:ClipBedrock", world.Log);
+            if (clipRes.Success && clipRes.Mesh != null)
+                cutter = clipRes.Mesh;
+        }
+        if (cutter.TriangleCount > 0)
+        {
+            BooleanResult cutRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                world.SolidTerrain,
+                cutter,
+                ExactMeshBoolean.Operations.Difference,
+                MaterialKind.Stone,
+                "Structural:DetachCantilever",
+                world.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (cutRes.Success && cutRes.Mesh != null)
+                world.SetSolidTerrain(cutRes.Mesh);
+        }
 
-        return outsideDist > 0.22 * span;
+        return detachedCenters;
+    }
+
+    private static void ClassifyComponentGroups(
+        DMesh3 mesh,
+        out MaterialKind dominantMaterial,
+        out bool hasBedrock,
+        out bool hasIce)
+    {
+        hasBedrock = false;
+        hasIce = false;
+        dominantMaterial = MaterialKind.Earth;
+        if (!mesh.HasTriangleGroups || mesh.TriangleCount == 0)
+            return;
+
+        Span<int> counts = stackalloc int[6];
+        foreach (int tid in mesh.TriangleIndices())
+        {
+            int g = mesh.GetTriangleGroup(tid);
+            if (g >= 0 && g < counts.Length)
+                counts[g]++;
+        }
+
+        hasBedrock = counts[(int)MaterialKind.Bedrock] > 0;
+        hasIce = counts[(int)MaterialKind.Ice] > 0;
+
+        int bestCount = -1;
+        foreach (MaterialKind m in new[] { MaterialKind.Bedrock, MaterialKind.Stone, MaterialKind.Wood, MaterialKind.Earth, MaterialKind.Ice })
+        {
+            if (counts[(int)m] > bestCount)
+            {
+                bestCount = counts[(int)m];
+                dominantMaterial = m;
+            }
+        }
     }
 
     private static bool AreMeshesTouching(

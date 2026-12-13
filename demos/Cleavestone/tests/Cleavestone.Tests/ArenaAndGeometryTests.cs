@@ -19,25 +19,31 @@ public class ArenaAndGeometryTests
                      MaterialKind.Earth,
                      MaterialKind.Stone,
                      MaterialKind.Wood,
-                     MaterialKind.Water
                  })
         {
-            DMesh3 mesh = world.Meshes[kind];
-            Assert.True(mesh.TriangleCount > 0, $"{kind} should have triangles");
-            Assert.True(mesh.CheckValidity(eFailMode: FailMode.ReturnOnly), $"{kind} failed CheckValidity");
-            string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
-            Assert.True(string.IsNullOrEmpty(reason), $"{kind} not clean: {reason}");
-
-            double volume = TerrainMeshOps.ComputeSignedVolume(mesh);
-            Assert.True(volume > 0.0, $"{kind} should have positive volume, got {volume}");
+            Assert.True(world.CountMaterialTriangles(kind) > 0, $"{kind} should have triangles in SolidTerrain");
         }
+
+        Assert.True(world.SolidTerrain.TriangleCount > 0);
+        Assert.True(world.SolidTerrain.HasTriangleGroups);
+        Assert.True(world.SolidTerrain.CheckValidity(eFailMode: FailMode.ReturnOnly), "SolidTerrain failed CheckValidity");
+        string solidReason = MeshRobustRepair.NotCleanReason(world.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(solidReason), $"SolidTerrain not clean: {solidReason}");
+        Assert.True(world.ComputeSolidVolume() > 0.0, "SolidTerrain should have positive volume");
+
+        DMesh3 water = world.WaterMesh;
+        Assert.True(water.TriangleCount > 0, "Water should have triangles");
+        Assert.True(water.CheckValidity(eFailMode: FailMode.ReturnOnly), "Water failed CheckValidity");
+        string waterReason = MeshRobustRepair.NotCleanReason(water, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(waterReason), $"Water not clean: {waterReason}");
+        Assert.True(TerrainMeshOps.ComputeSignedVolume(water) > 0.0, "Water should have positive volume");
     }
 
     [Fact]
     public void BuildArena_PondWaterVolume_MatchesExactExcavatedBasin()
     {
         TerrainWorld world = ProceduralArenaBuilder.BuildArena();
-        DMesh3 water = world.Meshes[MaterialKind.Water];
+        DMesh3 water = world.WaterMesh;
 
         double volume = TerrainMeshOps.ComputeSignedVolume(water);
         // Pond footprint 8m x 8m (X: 8..16, Z: 9..17), depth from -1.2 to -0.15 = 1.05m -> 67.2 m^3

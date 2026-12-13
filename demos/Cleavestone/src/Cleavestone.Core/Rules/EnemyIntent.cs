@@ -6,7 +6,9 @@ public enum IntentKind
     Ignite = 1,
     DigDike = 2,
     Blast = 3,
-    Advance = 4
+    Advance = 4,
+    Push = 5,
+    CutBridge = 6
 }
 
 public sealed record EnemyIntent(
@@ -14,5 +16,6 @@ public sealed record EnemyIntent(
     IntentKind Kind,
     GridCoord TargetCell,
     string? TargetUnitId,
-    string Summary
+    string Summary,
+    CutOrientation CutDir = CutOrientation.NorthSouth
 );

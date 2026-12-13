@@ -16,8 +16,8 @@ public class UndoAndDeterminismTests
         game.SnapAllUnitsToSurface();
         game.ClearUndoStack();
 
-        double earthBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
-        double waterBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double solidBefore = game.World.ComputeSolidVolume();
+        double waterBefore = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         double waterLevelBefore = game.World.WaterLevel;
 
         Assert.True(TerrainActions.Dig(game, "kael", new GridCoord(7, 15)).Success);
@@ -33,9 +33,9 @@ public class UndoAndDeterminismTests
         Assert.False(game.World.TryGetWaterSurface(5.5, 16.5, out _));
         Assert.InRange(game.World.WaterLevel, waterLevelBefore - 1e-6, waterLevelBefore + 1e-6);
 
-        double earthRestored = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]);
-        double waterRestored = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
-        Assert.InRange(earthRestored, earthBefore - 1e-6, earthBefore + 1e-6);
+        double solidRestored = game.World.ComputeSolidVolume();
+        double waterRestored = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
+        Assert.InRange(solidRestored, solidBefore - 1e-6, solidBefore + 1e-6);
         Assert.InRange(waterRestored, waterBefore - 1e-6, waterBefore + 1e-6);
     }
 
@@ -54,7 +54,7 @@ public class UndoAndDeterminismTests
     [Fact]
     public void ScriptedTerrainSequence_IsDeterministicAcrossRuns()
     {
-        var volumes = new List<(double Earth, double Wood, double Stone, double Water, int EarthTris)>();
+        var volumes = new List<(double Solid, int EarthTris, int WoodTris, int StoneTris, double Water, int TotalSolidTris)>();
 
         for (int run = 0; run < 2; run++)
         {
@@ -77,11 +77,12 @@ public class UndoAndDeterminismTests
             game.EndPlayerTurn(EnemyAI.ExecuteEnemyTurn);
 
             volumes.Add((
-                TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]),
-                TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Wood]),
-                TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Stone]),
-                TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]),
-                game.World.Meshes[MaterialKind.Earth].TriangleCount
+                game.World.ComputeSolidVolume(),
+                game.World.CountMaterialTriangles(MaterialKind.Earth),
+                game.World.CountMaterialTriangles(MaterialKind.Wood),
+                game.World.CountMaterialTriangles(MaterialKind.Stone),
+                TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh),
+                game.World.SolidTerrain.TriangleCount
             ));
         }
 

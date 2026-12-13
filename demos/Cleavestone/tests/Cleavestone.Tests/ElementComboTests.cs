@@ -17,7 +17,7 @@ public class ElementComboTests
         game.SnapAllUnitsToSurface();
         kael.Ap = 10;
 
-        double volBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double volBefore = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         Assert.False(game.World.TryGetWaterSurface(5.5, 16.0, out _));
 
         // Dig away the 1m Earth dike at (7, 15) and (7, 16)
@@ -30,10 +30,10 @@ public class ElementComboTests
         Assert.InRange(trenchWaterY, -0.28, -0.20);
         Assert.True(game.World.GetWaterDepthAt(5.5, 16.5) > 0.70);
 
-        double volAfter = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double volAfter = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         Assert.InRange(volAfter, volBefore - 0.5, volBefore + 0.5);
 
-        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Water], true);
+        string cleanReason = MeshRobustRepair.NotCleanReason(game.World.WaterMesh, true);
         Assert.True(string.IsNullOrEmpty(cleanReason), cleanReason);
     }
 
@@ -51,14 +51,14 @@ public class ElementComboTests
 
         var freezeRes = ElementalSimulation.Freeze(game, "mira", new GridCoord(10, 11));
         Assert.True(freezeRes.Success, freezeRes.Message);
-        Assert.True(game.World.Meshes[MaterialKind.Ice].TriangleCount > 0);
+        Assert.True(game.World.CountMaterialTriangles(MaterialKind.Ice) > 0);
         Assert.True(game.GetCellInfo(new GridCoord(10, 11)).Walkable);
 
         // Cut the frozen ice slab to split it into two floating floes
         var cutRes = TerrainActions.Cut(game, "mira", new GridCoord(10, 11), CutOrientation.NorthSouth);
         Assert.True(cutRes.Success, cutRes.Message);
 
-        DMesh3[] iceFloes = MeshConnectedComponents.Separate(game.World.Meshes[MaterialKind.Ice]);
+        DMesh3[] iceFloes = MeshConnectedComponents.Separate(game.World.ExtractMaterialMesh(MaterialKind.Ice));
         Assert.True(iceFloes.Length >= 2, $"Expected >= 2 floating ice floes after Cut, got {iceFloes.Length}");
     }
 
@@ -136,10 +136,14 @@ public class ElementComboTests
         kael.Ap = 15;
 
         // Simulate a burning wood plank/crate placed inside the dry trench at (5, 16)
-        DMesh3 crateInTrench = TerrainMeshOps.CreateBox(5.0, -1.0, 16.0, 6.0, -0.3, 17.0);
-        game.World.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(
-            new[] { game.World.Meshes[MaterialKind.Wood], crateInTrench },
-            MaterialKind.Wood, "TestAddTrenchCrate", game.World.Log));
+        DMesh3 crateInTrench = TerrainMeshOps.TagMaterialGroup(
+            TerrainMeshOps.CreateBox(5.0, -1.0, 16.0, 6.0, -0.3, 17.0), MaterialKind.Wood);
+        BooleanResult addCrate = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            game.World.SolidTerrain, crateInTrench, ExactMeshBoolean.Operations.Union,
+            MaterialKind.Wood, "TestAddTrenchCrate", game.World.Log,
+            preserveTriangleGroups: true, groupOffsets: new[] { 0, 0 });
+        Assert.True(addCrate.Success && addCrate.Mesh != null);
+        game.World.SetSolidTerrain(addCrate.Mesh!);
         game.World.RebuildAllTrees();
 
         Assert.True(ElementalSimulation.Ignite(game, "kael", new GridCoord(5, 16)).Success);
@@ -162,10 +166,10 @@ public class ElementComboTests
         mira.Ap = 10;
 
         Assert.True(ElementalSimulation.Freeze(game, "mira", new GridCoord(10, 11)).Success);
-        double waterAfterFreeze = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double waterAfterFreeze = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
 
         Assert.True(ElementalSimulation.Ignite(game, "mira", new GridCoord(10, 11)).Success);
-        double waterAfterMelt = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double waterAfterMelt = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
 
         Assert.True(waterAfterMelt > waterAfterFreeze + 0.25, "Melting ice should restore water volume");
         Assert.False(game.GetCellInfo(new GridCoord(10, 11)).Walkable);

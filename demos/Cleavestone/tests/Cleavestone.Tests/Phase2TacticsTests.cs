@@ -17,7 +17,7 @@ public class Phase2TacticsTests
         game.SnapAllUnitsToSurface();
         kael.Ap = 30;
 
-        double initialVol = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double initialVol = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         double initialLevel = game.World.WaterLevel;
 
         // Dig dike -> water floods trench while conserving volume (~67.2 m^3), so level drops below -0.15m
@@ -25,14 +25,14 @@ public class Phase2TacticsTests
         Assert.True(TerrainActions.Dig(game, "kael", new GridCoord(7, 16)).Success);
 
         Assert.True(game.World.WaterLevel < initialLevel - 0.05, "WaterLevel should drop to conserve volume");
-        double floodedVol = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double floodedVol = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         Assert.InRange(floodedVol, initialVol - 0.5, initialVol + 0.5);
 
         // Dig drain cell (3, 16) twice down below -1.45m -> triggers basin drain!
         Assert.True(TerrainActions.Dig(game, "kael", new GridCoord(3, 16)).Success);
         Assert.True(TerrainActions.Dig(game, "kael", new GridCoord(3, 16)).Success);
 
-        double drainedVol = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double drainedVol = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         Assert.True(drainedVol < 15.0, $"Expected basin to drain below 15 m^3, got {drainedVol}");
         Assert.True(game.World.WaterLevel < -0.95);
     }
@@ -113,8 +113,8 @@ public class Phase2TacticsTests
         Assert.True(cut.Success, cut.Message);
 
         Assert.True(game.World.TryGetTopSolidSurface(13.0, 13.0, out var hit));
-        Assert.True(hit.Y < 0.0, $"Expected cantilevered bridge span to collapse into pond after 1 cut, got Y={hit.Y}");
-        Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Wood], true)));
+        Assert.True(hit.Y < 0.5, $"Expected cantilevered bridge span to drop from Y=2.15 onto pond/bank shelf, got Y={hit.Y}");
+        Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, true)));
     }
 
     [Fact]

@@ -84,13 +84,13 @@ public class Phase4ExpansionTests
         kael.Position = new GridCoord(9, 8);
         game.SnapAllUnitsToSurface();
 
-        double iceVolBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Ice]);
+        double solidVolBefore = game.World.ComputeSolidVolume();
         Assert.True(TerrainActions.Reinforce(game, "kael", new GridCoord(11, 8)).Success);
-        double iceVolAfter = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Ice]);
-        Assert.True(iceVolAfter > iceVolBefore, "Reinforce should thicken the Ice span volume");
+        double solidVolAfter = game.World.ComputeSolidVolume();
+        Assert.True(solidVolAfter > solidVolBefore, "Reinforce should thicken the Ice span volume");
 
-        string reason = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Ice], checkSelfIntersections: true);
-        Assert.True(string.IsNullOrEmpty(reason), $"Reinforced Ice unclean: {reason}");
+        string reason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(reason), $"Reinforced SolidTerrain unclean: {reason}");
 
         DMesh3 wrap = TerrainMeshOps.CreateRubbleDomeWrap(new[]
         {
@@ -110,7 +110,7 @@ public class Phase4ExpansionTests
         Assert.Contains(contours, c => c.IsWaterline);
 
         var path = TerrainAnalysis.ComputeSurfaceGeodesicPolyline(
-            game.World.Meshes[MaterialKind.Earth],
+            game.World.SolidTerrain,
             new Vector3d(3.5, 0.0, 18.5),
             new Vector3d(7.0, 0.0, 19.5),
             game.World.Log);
@@ -126,13 +126,13 @@ public class Phase4ExpansionTests
         kael.Ap = 6;
         game.SnapAllUnitsToSurface();
 
-        double liveWaterBefore = TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]);
+        double liveWaterBefore = TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh);
         int liveApBefore = kael.Ap;
 
         var floodPreview = ActionPreviewSimulator.Simulate(game, "kael", PreviewVerb.Dig, new GridCoord(7, 15));
         Assert.True(floodPreview.Valid);
         Assert.Contains(new GridCoord(7, 15), floodPreview.NewFloodedCells);
-        Assert.Equal(liveWaterBefore, TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Water]), 10);
+        Assert.Equal(liveWaterBefore, TerrainMeshOps.ComputeSignedVolume(game.World.WaterMesh), 10);
         Assert.Equal(liveApBefore, kael.Ap);
 
         var mira = game.GetUnit("mira")!;
@@ -201,8 +201,8 @@ public class Phase4ExpansionTests
         var bossGame = GameState.CreateMatch(ArenaPreset.SunkenSpire, 303);
         var colossus = bossGame.GetUnit("colossus")!;
         var kael = bossGame.GetUnit("kael")!;
-        // Shoot from high east ridge (22, 15) where LOS clears the 2.5m spire lip
-        kael.Position = new GridCoord(22, 15);
+        // Shoot from east ramp (21, 15) within uphill range (8.0 - 1.5 = 6.5m) where LOS clears the 2.5m spire lip
+        kael.Position = new GridCoord(21, 15);
         kael.Ap = 10;
         bossGame.SnapAllUnitsToSurface();
 
@@ -217,7 +217,7 @@ public class Phase4ExpansionTests
         Assert.True(TerrainActions.Tremor(bossGame, "kael", colossus.Position).Success);
         Assert.True(colossus.IsStaggered);
 
-        kael.Position = new GridCoord(22, 15);
+        kael.Position = new GridCoord(21, 15);
         bossGame.SnapAllUnitsToSurface();
         int hpAfterTremor = colossus.Hp;
         Assert.True(bossGame.Attack("kael", "colossus").Success);
@@ -237,17 +237,17 @@ public class Phase4ExpansionTests
         var g1 = GameState.CreateSkirmish(daily);
         var g2 = GameState.CreateSkirmish(daily);
 
-        Assert.Equal(g1.World.Meshes[MaterialKind.Earth].TriangleCount, g2.World.Meshes[MaterialKind.Earth].TriangleCount);
+        Assert.Equal(g1.World.SolidTerrain.TriangleCount, g2.World.SolidTerrain.TriangleCount);
         Assert.Equal(
-            TerrainMeshOps.ComputeSignedVolume(g1.World.Meshes[MaterialKind.Water]),
-            TerrainMeshOps.ComputeSignedVolume(g2.World.Meshes[MaterialKind.Water]),
+            TerrainMeshOps.ComputeSignedVolume(g1.World.WaterMesh),
+            TerrainMeshOps.ComputeSignedVolume(g2.World.WaterMesh),
             10);
 
-        foreach (var kv in g1.World.Meshes)
+        Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(g1.World.SolidTerrain, checkSelfIntersections: true)));
+        if (g1.World.WaterMesh.TriangleCount > 0)
         {
-            if (kv.Value.TriangleCount == 0) continue;
-            string reason = MeshRobustRepair.NotCleanReason(kv.Value, checkSelfIntersections: true);
-            Assert.True(string.IsNullOrEmpty(reason), $"Skirmish {kv.Key} unclean: {reason}");
+            string waterReason = MeshRobustRepair.NotCleanReason(g1.World.WaterMesh, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(waterReason), $"Skirmish Water unclean: {waterReason}");
         }
     }
 
@@ -292,7 +292,9 @@ public class Phase4ExpansionTests
     {
         var game = GameState.CreateDefaultMatch();
         TerrainActions.Dig(game, "kael", new GridCoord(5, 18));
-        var counts = game.World.Meshes.ToDictionary(kv => kv.Key, kv => kv.Value.TriangleCount);
+        var counts = Enum.GetValues<MaterialKind>().ToDictionary(
+            m => m,
+            m => m == MaterialKind.Water ? game.World.WaterMesh.TriangleCount : game.World.CountMaterialTriangles(m));
         string report = game.World.Log.FormatMarkdownReport(counts);
 
         Assert.Contains("# geometry3Sharp Telemetry Report", report);

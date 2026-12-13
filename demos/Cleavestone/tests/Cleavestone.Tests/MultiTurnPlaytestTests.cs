@@ -65,13 +65,13 @@ public class MultiTurnPlaytestTests
         Assert.True(r12.Success, r12.Message);
         game.EndPlayerTurn(EnemyAI.ExecuteEnemyTurn);
 
-        // Verify all non-empty material meshes remain closed, manifold, and self-intersection-free
-        foreach (MaterialKind kind in Enum.GetValues<MaterialKind>())
+        // Verify SolidTerrain and WaterMesh remain closed, manifold, and self-intersection-free
+        string solidReason = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(solidReason), $"SolidTerrain unclean after multi-turn playtest: {solidReason}");
+        if (game.World.WaterMesh.TriangleCount > 0)
         {
-            var mesh = game.World.Meshes[kind];
-            if (mesh.TriangleCount == 0) continue;
-            string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
-            Assert.True(string.IsNullOrEmpty(reason), $"{kind} unclean after multi-turn playtest: {reason}");
+            string waterReason = MeshRobustRepair.NotCleanReason(game.World.WaterMesh, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(waterReason), $"WaterMesh unclean after multi-turn playtest: {waterReason}");
         }
 
         // Report exact boolean timing telemetry

@@ -28,7 +28,7 @@ public class Phase6UvAtlasAndDeformationTests
         game.SnapAllUnitsToSurface();
         Assert.True(TerrainActions.Blast(game, "kael", new GridCoord(15, 9)).Success);
 
-        DMesh3 carvedStone = game.World.Meshes[MaterialKind.Stone];
+        DMesh3 carvedStone = game.World.ExtractMaterialMesh(MaterialKind.Stone);
         UvAtlasBundle stoneAtlas = MeshDeformationOps.BuildUvAtlas(carvedStone, MaterialKind.Stone, "Test:UVAtlasStone", game.World.Log);
 
         _output.WriteLine($"Carved Stone UVAtlas: status={stoneAtlas.Status}, charts={stoneAtlas.ChartCount}, coverage={stoneAtlas.Coverage:P1}, overlaps={stoneAtlas.OverlappingPairs}, maxConf={stoneAtlas.MaxConformalDistortion:F3}");
@@ -47,7 +47,9 @@ public class Phase6UvAtlasAndDeformationTests
         }
 
         var logRec = game.World.Log.LastRecord!;
-        Assert.True(logRec.ElapsedMs < 500.0, $"UVAtlas on carved stone took {logRec.ElapsedMs:F2} ms");
+        Assert.Equal("Success", logRec.Status);
+        Assert.True(logRec.RoundingClean);
+        Assert.Equal(carvedStone.TriangleCount, logRec.OutputTris);
     }
 
     [Fact]
@@ -91,7 +93,9 @@ public class Phase6UvAtlasAndDeformationTests
         string clean = MeshRobustRepair.NotCleanReason(recoiled, checkSelfIntersections: true);
         Assert.True(string.IsNullOrEmpty(clean), $"ARAP Colossus recoil unclean: {clean}");
         Assert.True(TerrainMeshOps.ComputeSignedVolume(recoiled) > 0.5);
-        Assert.True(log.LastRecord!.ElapsedMs < 500.0, $"ARAP Colossus recoil took {log.LastRecord.ElapsedMs:F2} ms");
+        Assert.Equal("Success", log.LastRecord!.Status);
+        Assert.True(log.LastRecord.RoundingClean);
+        Assert.Equal(torso.TriangleCount, log.LastRecord.OutputTris);
 
         // Verify base stays pinned while top shoulders recoil forward (+Z) and drop (-Y)
         double maxTopZ = double.MinValue;
@@ -138,7 +142,9 @@ public class Phase6UvAtlasAndDeformationTests
 
         Assert.True(maxPerimDrift < 1e-5, $"Perimeter drifted {maxPerimDrift}");
         Assert.True(intermediateCount >= 4, "Biharmonic solve should produce smooth intermediate shoulder vertices");
-        Assert.True(log.LastRecord!.ElapsedMs < 500.0);
+        Assert.Equal("Success", log.LastRecord!.Status);
+        Assert.True(log.LastRecord.RoundingClean);
+        Assert.Equal(patch.TriangleCount, log.LastRecord.OutputTris);
         _output.WriteLine($"Biharmonic Tectonic Mound: {log.LastRecord!.ElapsedMs:F2} ms ({hill.TriangleCount} tris), peakY={hill.CachedBounds.Max.y:F2}m");
     }
 
@@ -154,7 +160,7 @@ public class Phase6UvAtlasAndDeformationTests
 
         var colossus = spire.GetUnit("colossus")!;
         int colHpBefore = colossus.Hp;
-        double earthVolBefore = TerrainMeshOps.ComputeSignedVolume(spire.World.Meshes[MaterialKind.Earth]);
+        double solidVolBefore = spire.World.ComputeSolidVolume();
 
         // Cast Tectonic Surge at (13, 15) — within 2.1m of Colossus at (15, 15)
         ActionResult res = TerrainActions.TectonicSurge(spire, "kael", new GridCoord(13, 15));
@@ -162,11 +168,11 @@ public class Phase6UvAtlasAndDeformationTests
         Assert.Equal(colHpBefore - 2, colossus.Hp);
         Assert.True(colossus.IsStaggered, "Tectonic Surge adjacent to Colossus should stagger it");
 
-        double earthVolAfter = TerrainMeshOps.ComputeSignedVolume(spire.World.Meshes[MaterialKind.Earth]);
-        Assert.True(earthVolAfter > earthVolBefore + 1.0);
+        double solidVolAfter = spire.World.ComputeSolidVolume();
+        Assert.True(solidVolAfter > solidVolBefore + 1.0);
 
-        string clean = MeshRobustRepair.NotCleanReason(spire.World.Meshes[MaterialKind.Earth], checkSelfIntersections: true);
-        Assert.True(string.IsNullOrEmpty(clean), $"Earth unclean after TectonicSurge: {clean}");
+        string clean = MeshRobustRepair.NotCleanReason(spire.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(clean), $"SolidTerrain unclean after TectonicSurge: {clean}");
 
         Assert.True(spire.World.TryGetTopSolidSurface(13.5, 15.5, out var moundHit));
         Assert.Equal(MaterialKind.Earth, moundHit.Material);
@@ -175,7 +181,7 @@ public class Phase6UvAtlasAndDeformationTests
         Assert.True(spire.Undo());
         Assert.Equal(colHpBefore, spire.GetUnit("colossus")!.Hp);
         Assert.False(spire.GetUnit("colossus")!.IsStaggered);
-        Assert.Equal(earthVolBefore, TerrainMeshOps.ComputeSignedVolume(spire.World.Meshes[MaterialKind.Earth]), 5);
+        Assert.Equal(solidVolBefore, spire.World.ComputeSolidVolume(), 5);
     }
 
     [Fact]

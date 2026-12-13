@@ -30,10 +30,22 @@ public static class ElementalSimulation
     /// </summary>
     public static int UpdateWaterFill(GameState state, bool forceRebuild = false)
     {
+        TryUpdateWaterFill(state, out int floodedCount, out _, forceRebuild);
+        return floodedCount;
+    }
+
+    public static bool TryUpdateWaterFill(
+        GameState state,
+        out int floodedCount,
+        out string failureReason,
+        bool forceRebuild = false)
+    {
+        floodedCount = 0;
+        failureReason = "";
         TerrainWorld world = state.World;
-        DMesh3 waterMesh = world.Meshes[MaterialKind.Water];
+        DMesh3 waterMesh = world.WaterMesh;
         if (waterMesh.TriangleCount == 0 && world.ConservedWaterVolume <= 0.05)
-            return 0;
+            return true;
 
         // Preserve any upper aqueduct water reservoirs (above Y=2.0) when regenerating the lower basin
         var preservedUpperWater = new List<DMesh3>();
@@ -73,7 +85,7 @@ public static class ElementalSimulation
         }
 
         // Also seed from lower-basin Ice-capped cells so water can flood past frozen patches
-        if (world.Meshes[MaterialKind.Ice].TriangleCount > 0)
+        if (world.CountMaterialTriangles(MaterialKind.Ice) > 0)
         {
             for (int gx = 1; gx < world.Width - 1; gx++)
             {
@@ -140,7 +152,7 @@ public static class ElementalSimulation
         }
 
         if (!forceRebuild && newlyFlooded.Count == 0 && !drainTriggered)
-            return 0;
+            return true;
 
         if (drainTriggered && world.ConservedWaterVolume > 12.0)
         {
@@ -219,33 +231,43 @@ public static class ElementalSimulation
 
         if (envelopes.Count > 0)
         {
-            DMesh3 combinedEnv = TerrainMeshOps.UnionMany(envelopes, MaterialKind.Water, "WaterFlood:Envelope", world.Log);
-            DMesh3 carvedWater = combinedEnv;
-            foreach (MaterialKind solid in new[] { MaterialKind.Bedrock, MaterialKind.Earth, MaterialKind.Stone, MaterialKind.Wood, MaterialKind.Ice })
+            BooleanResult envRes = TerrainMeshOps.TryUnionMany(envelopes, MaterialKind.Water, "WaterFlood:Envelope", world.Log);
+            if (!envRes.Success || envRes.Mesh == null)
             {
-                if (world.Meshes[solid].TriangleCount == 0) continue;
-                carvedWater = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                failureReason = envRes.ErrorMessage;
+                return false;
+            }
+
+            DMesh3 carvedWater = envRes.Mesh;
+            if (world.SolidTerrain.TriangleCount > 0)
+            {
+                BooleanResult carveRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
                     carvedWater,
-                    world.Meshes[solid],
+                    world.SolidTerrain,
                     ExactMeshBoolean.Operations.Difference,
                     MaterialKind.Water,
-                    $"WaterFlood:Minus{solid}",
+                    "WaterFlood:MinusSolid",
                     world.Log);
-                if (carvedWater.TriangleCount == 0)
-                    break;
+                if (!carveRes.Success || carveRes.Mesh == null)
+                {
+                    failureReason = carveRes.ErrorMessage;
+                    return false;
+                }
+                carvedWater = carveRes.Mesh;
             }
             if (preservedUpperWater.Count > 0)
             {
-                preservedUpperWater.Add(carvedWater);
-                carvedWater = TerrainMeshOps.CombineComponents(preservedUpperWater);
+                if (carvedWater.TriangleCount > 0)
+                    preservedUpperWater.Add(carvedWater);
+                carvedWater = TerrainMeshOps.UnionMany(preservedUpperWater, MaterialKind.Water, "WaterFlood:CombineUpper", world.Log);
             }
-            world.SetMesh(MaterialKind.Water, carvedWater);
+            world.SetWaterMesh(carvedWater);
         }
 
         world.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
 
-        double totalVol = TerrainMeshOps.ComputeSignedVolume(world.Meshes[MaterialKind.Water]);
+        double totalVol = TerrainMeshOps.ComputeSignedVolume(world.WaterMesh);
         if (newlyFlooded.Count > 0)
         {
             var c0 = newlyFlooded[0];
@@ -253,7 +275,8 @@ public static class ElementalSimulation
             state.Emit(new FloatingTextEvent(new Vector3d(c0.X + 0.5, solvedLevel + 1.2, c0.Z + 0.5), "FLOOD!", "cyan"));
         }
         state.Log($"Water adjusted to {solvedLevel:F2}m across {visited.Count} cells (volume: {totalVol:F2} m³).");
-        return newlyFlooded.Count;
+        floodedCount = newlyFlooded.Count;
+        return true;
     }
 
     public static DMesh3 BuildFreezeTool(TerrainWorld world, GridCoord cell)
@@ -277,41 +300,53 @@ public static class ElementalSimulation
         if (unit.Position.EuclideanDistance(cell) > freezeRange)
             return new ActionResult(false, $"Target cell {cell} is out of Freeze range ({freezeRange:F0}m).");
 
-        DMesh3 water = state.World.Meshes[MaterialKind.Water];
+        DMesh3 water = state.World.WaterMesh;
         if (water.TriangleCount == 0)
             return new ActionResult(false, "No water to freeze.");
 
+        TurnSnapshot snap = state.BeginRollbackableAction();
         DMesh3 freezeBox = BuildFreezeTool(state.World, cell);
-        DMesh3 icePatch = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+        BooleanResult icePatchRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
             water,
             freezeBox,
             ExactMeshBoolean.Operations.Intersection,
             MaterialKind.Ice,
             "Freeze:IntersectWater",
             state.World.Log);
+        if (!icePatchRes.Success || icePatchRes.Mesh == null)
+            return state.RollbackFailedAction(snap, icePatchRes.ErrorMessage);
 
+        DMesh3 icePatch = TerrainMeshOps.TagMaterialGroup(icePatchRes.Mesh, MaterialKind.Ice);
         double iceVol = TerrainMeshOps.ComputeSignedVolume(icePatch);
         if (icePatch.TriangleCount == 0 || iceVol < 0.05)
+        {
+            state.Undo();
             return new ActionResult(false, "No water in target 3x3 area to freeze.");
+        }
 
-        state.PushUndoSnapshot();
-        DMesh3 remainingWater = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+        BooleanResult remWaterRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
             water,
             icePatch,
             ExactMeshBoolean.Operations.Difference,
             MaterialKind.Water,
             "Freeze:RemoveWater",
             state.World.Log);
-        state.World.SetMesh(MaterialKind.Water, remainingWater);
+        if (!remWaterRes.Success || remWaterRes.Mesh == null)
+            return state.RollbackFailedAction(snap, remWaterRes.ErrorMessage);
+        state.World.SetWaterMesh(remWaterRes.Mesh);
 
-        DMesh3 updatedIce = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-            state.World.Meshes[MaterialKind.Ice],
+        BooleanResult addIceRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            state.World.SolidTerrain,
             icePatch,
             ExactMeshBoolean.Operations.Union,
             MaterialKind.Ice,
             "Freeze:AddIce",
-            state.World.Log);
-        state.World.SetMesh(MaterialKind.Ice, updatedIce);
+            state.World.Log,
+            preserveTriangleGroups: true,
+            groupOffsets: new[] { 0, 0 });
+        if (!addIceRes.Success || addIceRes.Mesh == null)
+            return state.RollbackFailedAction(snap, addIceRes.ErrorMessage);
+        state.World.SetSolidTerrain(addIceRes.Mesh);
         state.World.ConservedWaterVolume = Math.Max(0.0, state.World.ConservedWaterVolume - iceVol);
 
         for (int dx = -1; dx <= 1; dx++)
@@ -322,15 +357,19 @@ public static class ElementalSimulation
         state.World.RebuildAllTrees();
         state.SnapAllUnitsToSurface();
 
-        // Imprint frost rim on adjacent Earth/Wood shore
-        DMesh3 frostCutter = TerrainMeshOps.CreateBox(cell.X - 1.2, state.World.WaterLevel - 0.5, cell.Z - 1.2, cell.X + 2.2, state.World.WaterLevel + 0.35, cell.Z + 2.2);
-        DMesh3 frostPatch = TerrainMeshOps.ImprintSurfacePatch(
-            state.World.Meshes[MaterialKind.Earth], frostCutter, MaterialKind.Earth, "Freeze:ImprintFrost", state.World.Log);
-        if (frostPatch.TriangleCount > 0)
+        // Imprint frost rim on adjacent Earth shore
+        DMesh3 earthMesh = state.World.ExtractMaterialMesh(MaterialKind.Earth);
+        if (earthMesh.TriangleCount > 0)
         {
-            state.World.FrostOverlay = state.World.FrostOverlay.TriangleCount > 0
-                ? TerrainMeshOps.CombineComponents(new[] { state.World.FrostOverlay, frostPatch })
-                : frostPatch;
+            DMesh3 frostCutter = TerrainMeshOps.CreateBox(cell.X - 1.2, state.World.WaterLevel - 0.5, cell.Z - 1.2, cell.X + 2.2, state.World.WaterLevel + 0.35, cell.Z + 2.2);
+            DMesh3 frostPatch = TerrainMeshOps.ImprintSurfacePatch(
+                earthMesh, frostCutter, MaterialKind.Earth, "Freeze:ImprintFrost", state.World.Log);
+            if (frostPatch.TriangleCount > 0)
+            {
+                state.World.FrostOverlay = state.World.FrostOverlay.TriangleCount > 0
+                    ? TerrainMeshOps.CombineComponents(new[] { state.World.FrostOverlay, frostPatch })
+                    : frostPatch;
+            }
         }
 
         state.Emit(new ElementEvent("Freeze", cell, new Vector3d(cell.X + 0.5, state.World.WaterLevel, cell.Z + 0.5), 1));
@@ -362,36 +401,52 @@ public static class ElementalSimulation
         // Fire melts Ice back into Water and emits a Steam cloud
         if (hasSolid && hit!.Material == MaterialKind.Ice)
         {
-            state.PushUndoSnapshot();
-            DMesh3 meltBox = TerrainMeshOps.CreateBox(cell.X - 0.05, state.World.WaterLevel - 0.6, cell.Z - 0.05, cell.X + 1.05, state.World.WaterLevel + 0.2, cell.Z + 1.05);
-            DMesh3 melted = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[MaterialKind.Ice],
+            TurnSnapshot snap = state.BeginRollbackableAction();
+            DMesh3 meltBox = BuildClampedMaterialCutterBox(
+                state.World,
+                cell,
+                MaterialKind.Ice,
+                0.05,
+                Math.Max(state.World.WaterLevel - 0.6, FindHighestNonMaterialYBelow(state.World, cell, MaterialKind.Ice, hit.Y, state.World.WaterLevel - 0.6)),
+                Math.Max(state.World.WaterLevel + 0.2, hit.Y + 0.2));
+
+            BooleanResult meltedRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 meltBox,
                 ExactMeshBoolean.Operations.Intersection,
                 MaterialKind.Ice,
                 "FireMeltIce:Slice",
                 state.World.Log);
+            if (!meltedRes.Success || meltedRes.Mesh == null)
+                return state.RollbackFailedAction(snap, meltedRes.ErrorMessage);
+            DMesh3 melted = meltedRes.Mesh;
 
-            DMesh3 remainingIce = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[MaterialKind.Ice],
+            BooleanResult remainingSolidRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
                 meltBox,
                 ExactMeshBoolean.Operations.Difference,
                 MaterialKind.Ice,
                 "FireMeltIce:RemoveIce",
-                state.World.Log);
-            state.World.SetMesh(MaterialKind.Ice, remainingIce);
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!remainingSolidRes.Success || remainingSolidRes.Mesh == null)
+                return state.RollbackFailedAction(snap, remainingSolidRes.ErrorMessage);
+            state.World.SetSolidTerrain(remainingSolidRes.Mesh);
 
             if (melted.TriangleCount > 0)
             {
                 double meltedVol = TerrainMeshOps.ComputeSignedVolume(melted);
-                DMesh3 restoredWater = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                    state.World.Meshes[MaterialKind.Water],
+                BooleanResult restoredWaterRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                    state.World.WaterMesh,
                     melted,
                     ExactMeshBoolean.Operations.Union,
                     MaterialKind.Water,
                     "FireMeltIce:RestoreWater",
                     state.World.Log);
-                state.World.SetMesh(MaterialKind.Water, restoredWater);
+                if (!restoredWaterRes.Success || restoredWaterRes.Mesh == null)
+                    return state.RollbackFailedAction(snap, restoredWaterRes.ErrorMessage);
+                state.World.SetWaterMesh(restoredWaterRes.Mesh);
                 state.World.ConservedWaterVolume += meltedVol;
             }
 
@@ -450,14 +505,18 @@ public static class ElementalSimulation
         }
 
         // Imprint scorch patch onto Wood
-        DMesh3 scorchBox = TerrainMeshOps.CreateBox(cell.X - 0.1, hit.Y - 0.4, cell.Z - 0.1, cell.X + 1.1, hit.Y + 0.2, cell.Z + 1.1);
-        DMesh3 woodScorch = TerrainMeshOps.ImprintSurfacePatch(
-            state.World.Meshes[MaterialKind.Wood], scorchBox, MaterialKind.Wood, "Ignite:ImprintScorch", state.World.Log);
-        if (woodScorch.TriangleCount > 0)
+        DMesh3 woodMesh = state.World.ExtractMaterialMesh(MaterialKind.Wood);
+        if (woodMesh.TriangleCount > 0)
         {
-            state.World.ScorchOverlay = state.World.ScorchOverlay.TriangleCount > 0
-                ? TerrainMeshOps.CombineComponents(new[] { state.World.ScorchOverlay, woodScorch })
-                : woodScorch;
+            DMesh3 scorchBox = TerrainMeshOps.CreateBox(cell.X - 0.1, hit.Y - 0.4, cell.Z - 0.1, cell.X + 1.1, hit.Y + 0.2, cell.Z + 1.1);
+            DMesh3 woodScorch = TerrainMeshOps.ImprintSurfacePatch(
+                woodMesh, scorchBox, MaterialKind.Wood, "Ignite:ImprintScorch", state.World.Log);
+            if (woodScorch.TriangleCount > 0)
+            {
+                state.World.ScorchOverlay = state.World.ScorchOverlay.TriangleCount > 0
+                    ? TerrainMeshOps.CombineComponents(new[] { state.World.ScorchOverlay, woodScorch })
+                    : woodScorch;
+            }
         }
 
         unit.Ap -= IgniteApCost;
@@ -511,9 +570,9 @@ public static class ElementalSimulation
                 continue;
             }
 
-            burnBoxes.Add(TerrainMeshOps.CreateBox(fx - 0.02, hit.Y - 0.55, fz - 0.02, fx + 1.02, hit.Y + 0.15, fz + 1.02));
-
             var coord = new GridCoord(fx, fz);
+            double minY = Math.Max(hit.Y - 0.55, FindHighestNonMaterialYBelow(state.World, coord, MaterialKind.Wood, hit.Y, hit.Y - 0.55));
+            burnBoxes.Add(BuildClampedMaterialCutterBox(state.World, coord, MaterialKind.Wood, 0.02, minY, hit.Y + 0.15));
             foreach (var nbr in coord.Neighbors4())
             {
                 if (!TerrainActions.IsInsideArena(state.World, nbr)) continue;
@@ -528,20 +587,39 @@ public static class ElementalSimulation
             }
         }
 
-        if (burnBoxes.Count > 0 && state.World.Meshes[MaterialKind.Wood].TriangleCount > 0)
+        if (burnBoxes.Count > 0 && state.World.CountMaterialTriangles(MaterialKind.Wood) > 0)
         {
-            DMesh3 burnUnion = TerrainMeshOps.UnionMany(burnBoxes, MaterialKind.Wood, "FireBurn:Union", state.World.Log);
-            DMesh3 remainingWood = TerrainMeshOps.ApplyBooleanWithComponentFilter(
-                state.World.Meshes[MaterialKind.Wood],
-                burnUnion,
-                ExactMeshBoolean.Operations.Difference,
-                MaterialKind.Wood,
-                "FireBurn:Subtract",
-                state.World.Log);
-            state.World.SetMesh(MaterialKind.Wood, remainingWood);
-            state.World.RebuildAllTrees();
-            state.SnapAllUnitsToSurface();
-            StructuralAnalysis.ResolveUnsupported(state);
+            TurnSnapshot burnSnap = TurnSnapshot.Capture(state);
+            BooleanResult burnUnionRes = TerrainMeshOps.TryUnionMany(burnBoxes, MaterialKind.Wood, "FireBurn:Union", state.World.Log);
+            if (!burnUnionRes.Success || burnUnionRes.Mesh == null)
+            {
+                state.RestoreSnapshot(burnSnap);
+                state.Log($"Action failed: {burnUnionRes.ErrorMessage}");
+            }
+            else
+            {
+                BooleanResult remSolidRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                    state.World.SolidTerrain,
+                    burnUnionRes.Mesh,
+                    ExactMeshBoolean.Operations.Difference,
+                    MaterialKind.Wood,
+                    "FireBurn:Subtract",
+                    state.World.Log,
+                    preserveTriangleGroups: true,
+                    groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+                if (!remSolidRes.Success || remSolidRes.Mesh == null)
+                {
+                    state.RestoreSnapshot(burnSnap);
+                    state.Log($"Action failed: {remSolidRes.ErrorMessage}");
+                }
+                else
+                {
+                    state.World.SetSolidTerrain(remSolidRes.Mesh);
+                    state.World.RebuildAllTrees();
+                    state.SnapAllUnitsToSurface();
+                    StructuralAnalysis.ResolveUnsupported(state);
+                }
+            }
         }
 
         state.World.FireCells.Clear();
@@ -590,9 +668,13 @@ public static class ElementalSimulation
         LastShockArcs.Add(new ShockArc(casterOrigin, strikePoint));
 
         var hitUnits = new HashSet<string>();
+        var waterConductedEnemies = new HashSet<string>();
         Unit? directTarget = state.GetAliveUnitAt(cell);
+        bool directHitInWater = state.World.TryGetWaterSurface(cell.X + 0.5, cell.Z + 0.5, out _) || (directTarget?.IsWet == true);
         if (directTarget != null)
         {
+            if (directHitInWater && directTarget.Team == Team.Enemy && directTarget.IsAlive)
+                waterConductedEnemies.Add(directTarget.Id);
             directTarget.Hp = Math.Max(0, directTarget.Hp - dmg);
             if (directTarget.IsWet)
             {
@@ -606,7 +688,7 @@ public static class ElementalSimulation
         }
 
         // Conduction capped at MaxShockChainHops along connected water cells
-        DMesh3 waterMesh = state.World.Meshes[MaterialKind.Water];
+        DMesh3 waterMesh = state.World.WaterMesh;
         if (waterMesh.TriangleCount > 0)
         {
             bool cellInWater = state.World.TryGetWaterSurface(cell.X + 0.5, cell.Z + 0.5, out _) ||
@@ -648,6 +730,9 @@ public static class ElementalSimulation
 
                     if (!inSameWater) continue;
 
+                    if (other.Team == Team.Enemy && other.IsAlive)
+                        waterConductedEnemies.Add(other.Id);
+
                     if (!hitUnits.Contains(other.Id))
                     {
                         other.Hp = Math.Max(0, other.Hp - dmg);
@@ -667,6 +752,7 @@ public static class ElementalSimulation
         }
 
         unit.Ap -= ShockApCost;
+        state.AwardEnvironmentalKillRefund(unit, waterConductedEnemies, "Shock water conduction");
         state.Emit(new ElementEvent("Shock", cell, strikePoint, hitUnits.Count));
         state.EvaluateVictoryDefeat();
         return new ActionResult(true, $"Shock at {cell} hit {hitUnits.Count} unit(s)");
@@ -698,8 +784,12 @@ public static class ElementalSimulation
         return visited;
     }
 
-    public static bool CheckAndTriggerAqueductBreach(GameState state, GridCoord? editedCell = null)
+    public static bool CheckAndTriggerAqueductBreach(GameState state, GridCoord? editedCell = null) =>
+        TryCheckAndTriggerAqueductBreach(state, out _, editedCell);
+
+    public static bool TryCheckAndTriggerAqueductBreach(GameState state, out string failureReason, GridCoord? editedCell = null)
     {
+        failureReason = "";
         TerrainWorld world = state.World;
         if (world.AqueductBreached || world.AqueductTriggerCells.Count == 0 || world.UpperWaterVolume <= 0.1)
             return false;
@@ -729,7 +819,7 @@ public static class ElementalSimulation
         double releaseVol = world.UpperWaterVolume;
 
         // Strip elevated aqueduct water components and surge lower canyon basin
-        DMesh3 waterMesh = world.Meshes[MaterialKind.Water];
+        DMesh3 waterMesh = world.WaterMesh;
         if (waterMesh.TriangleCount > 0)
         {
             var lowerOnly = new List<DMesh3>();
@@ -738,13 +828,14 @@ public static class ElementalSimulation
                 if (comp.TriangleCount > 0 && comp.CachedBounds.Min.y <= 2.0)
                     lowerOnly.Add(comp);
             }
-            world.SetMesh(MaterialKind.Water, TerrainMeshOps.CombineComponents(lowerOnly));
+            world.SetWaterMesh(TerrainMeshOps.UnionMany(lowerOnly, MaterialKind.Water, "AqueductBreach:LowerWater", world.Log));
         }
 
         world.ConservedWaterVolume += releaseVol;
         // Surge water level over the spillway weir (-0.10m) so UpdateWaterFill floods the dry canyon trenches!
         world.WaterLevel = Math.Max(world.WaterLevel + 0.55, 0.05);
-        UpdateWaterFill(state, forceRebuild: true);
+        if (!TryUpdateWaterFill(state, out _, out failureReason, forceRebuild: true))
+            return false;
 
         // Wash & stun units standing inside the flooded canyon
         foreach (var u in state.Units)
@@ -768,5 +859,56 @@ public static class ElementalSimulation
         state.Log($"AQUEDUCT BREACHED! {releaseVol:F1} m³ thundered into the lower canyon (Water level {world.WaterLevel:F2}m)!");
         state.EvaluateVictoryDefeat();
         return true;
+    }
+
+    private static DMesh3 BuildClampedMaterialCutterBox(
+        TerrainWorld world,
+        GridCoord cell,
+        MaterialKind targetMaterial,
+        double margin,
+        double minY,
+        double maxY)
+    {
+        double minX = IsNeighborTargetMaterial(world, cell.X - 1, cell.Z, targetMaterial) ? cell.X - margin : cell.X;
+        double maxX = IsNeighborTargetMaterial(world, cell.X + 1, cell.Z, targetMaterial) ? cell.X + 1.0 + margin : cell.X + 1.0;
+        double minZ = IsNeighborTargetMaterial(world, cell.X, cell.Z - 1, targetMaterial) ? cell.Z - margin : cell.Z;
+        double maxZ = IsNeighborTargetMaterial(world, cell.X, cell.Z + 1, targetMaterial) ? cell.Z + 1.0 + margin : cell.Z + 1.0;
+        if (maxY <= minY + 0.02) maxY = minY + 0.05;
+        return TerrainMeshOps.CreateBox(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    private static bool IsNeighborTargetMaterial(TerrainWorld world, int gx, int gz, MaterialKind targetMaterial)
+    {
+        if (gx <= 0 || gz <= 0 || gx >= world.Width - 1 || gz >= world.Depth - 1)
+            return false;
+        return world.TryGetTopSolidSurface(gx + 0.5, gz + 0.5, out var hit) && hit.Material == targetMaterial;
+    }
+
+    private static double FindHighestNonMaterialYBelow(
+        TerrainWorld world,
+        GridCoord cell,
+        MaterialKind targetMaterial,
+        double topY,
+        double fallbackMinY)
+    {
+        double bestY = fallbackMinY;
+        DMesh3 solid = world.SolidTerrain;
+        double x0 = cell.X + 0.02, x1 = cell.X + 0.98;
+        double z0 = cell.Z + 0.02, z1 = cell.Z + 0.98;
+        double maxAllowedY = topY - 0.02;
+
+        foreach (int tid in solid.TriangleIndices())
+        {
+            if (world.GetTriangleMaterial(tid) == targetMaterial)
+                continue;
+            AxisAlignedBox3d tb = solid.GetTriBounds(tid);
+            if (tb.Max.x < x0 || tb.Min.x > x1 || tb.Max.z < z0 || tb.Min.z > z1)
+                continue;
+            if (tb.Max.y > maxAllowedY || tb.Max.y < fallbackMinY)
+                continue;
+            if (tb.Max.y > bestY)
+                bestY = tb.Max.y;
+        }
+        return bestY;
     }
 }

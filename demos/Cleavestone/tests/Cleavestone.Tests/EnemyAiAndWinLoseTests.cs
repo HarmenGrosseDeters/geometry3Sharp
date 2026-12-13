@@ -44,10 +44,14 @@ public class EnemyAiAndWinLoseTests
         game.SnapAllUnitsToSurface();
 
         // Put a crate right in front of Crag-3 at (6, 22) by adding a box, or move near existing crate (4, 19)
-        DMesh3 blocker = TerrainMeshOps.CreateBox(6.0, 0.0, 21.0, 7.0, 2.0, 23.0);
-        game.World.SetMesh(MaterialKind.Wood, TerrainMeshOps.UnionMany(
-            new[] { game.World.Meshes[MaterialKind.Wood], blocker },
-            MaterialKind.Wood, "TestAddBlocker", game.World.Log));
+        DMesh3 blocker = TerrainMeshOps.TagMaterialGroup(
+            TerrainMeshOps.CreateBox(6.0, 0.0, 21.0, 7.0, 2.0, 23.0), MaterialKind.Wood);
+        BooleanResult addBlocker = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            game.World.SolidTerrain, blocker, ExactMeshBoolean.Operations.Union,
+            MaterialKind.Wood, "TestAddBlocker", game.World.Log,
+            preserveTriangleGroups: true, groupOffsets: new[] { 0, 0 });
+        Assert.True(addBlocker.Success && addBlocker.Mesh != null);
+        game.World.SetSolidTerrain(addBlocker.Mesh!);
         game.World.RebuildAllTrees();
 
         // Ensure Crag-3 cannot walk around quickly (only 4 AP, blocker covers Z=21..23)

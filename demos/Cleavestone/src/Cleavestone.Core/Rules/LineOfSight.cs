@@ -12,9 +12,24 @@ public enum CoverLevel
     Blocked = 3
 }
 
-public sealed record LosResult(CoverLevel Cover, int BlockedRays, int TotalRays, string Summary)
+public sealed record LosResult(
+    CoverLevel Cover,
+    int BlockedRays,
+    int TotalRays,
+    string Summary,
+    double ElevationDelta = 0.0)
 {
     public bool HasLineOfSight => Cover != CoverLevel.Blocked;
+    public bool HasHighGround => ElevationDelta >= LineOfSight.HighGroundThreshold;
+    public bool HasLowGround => ElevationDelta <= -LineOfSight.HighGroundThreshold;
+
+    public int ElevationDamageModifier =>
+        HasHighGround ? LineOfSight.HighGroundDamageBonus
+        : (HasLowGround ? LineOfSight.LowGroundDamagePenalty : 0);
+
+    public double ElevationRangeModifier =>
+        HasHighGround ? LineOfSight.HighGroundRangeBonus
+        : (HasLowGround ? LineOfSight.LowGroundRangePenalty : 0.0);
 
     public int DamageReduction => Cover switch
     {
@@ -26,6 +41,12 @@ public sealed record LosResult(CoverLevel Cover, int BlockedRays, int TotalRays,
 
 public static class LineOfSight
 {
+    public const double HighGroundThreshold = 1.5;
+    public const int HighGroundDamageBonus = 1;
+    public const int LowGroundDamagePenalty = -1;
+    public const double HighGroundRangeBonus = 2.0;
+    public const double LowGroundRangePenalty = -1.5;
+
     private static readonly double[] TargetSampleHeights = { 0.55, 1.00, 1.45 };
 
     public static LosResult Evaluate(TerrainWorld world, Unit attacker, Unit target) =>
@@ -38,8 +59,9 @@ public static class LineOfSight
         GridCoord to,
         double toY)
     {
+        double elevDelta = fromY - toY;
         if (from == to)
-            return new LosResult(CoverLevel.None, 0, TargetSampleHeights.Length, "Same cell");
+            return new LosResult(CoverLevel.None, 0, TargetSampleHeights.Length, "Same cell", elevDelta);
 
         Vector3d origin = new(from.X + 0.5, fromY + 1.35, from.Z + 0.5);
         int blocked = 0;
@@ -69,7 +91,9 @@ public static class LineOfSight
             _ => CoverLevel.Blocked
         };
 
-        return new LosResult(cover, blocked, TargetSampleHeights.Length, $"{cover} ({blocked}/3 rays blocked)");
+        string elevTag = elevDelta >= HighGroundThreshold ? " [+HG]"
+            : (elevDelta <= -HighGroundThreshold ? " [-LG]" : "");
+        return new LosResult(cover, blocked, TargetSampleHeights.Length, $"{cover} ({blocked}/3 rays blocked){elevTag}", elevDelta);
     }
 
     private static bool RayHitsAnySteamCloud(TerrainWorld world, Ray3d ray, double maxDist)

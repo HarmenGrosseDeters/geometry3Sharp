@@ -302,7 +302,7 @@ public sealed class UnitVisualizer
             if (tryGeodesic)
             {
                 var geoPts = TerrainAnalysis.ComputeSurfaceGeodesicPolyline(
-                    state.World.Meshes[MaterialKind.Earth],
+                    state.World.SolidTerrain,
                     new g3.Vector3d(selected.Position.X + 0.5, selected.WorldY, selected.Position.Z + 0.5),
                     new g3.Vector3d(cell.X + 0.5, endY, cell.Z + 0.5),
                     state.World.Log);
@@ -337,16 +337,17 @@ public sealed class UnitVisualizer
         Unit? hoveredEnemy = state.GetAliveUnitAt(cell);
         if (hoveredEnemy != null && hoveredEnemy.Team == Team.Enemy && activeMode is VerbMode.Move or VerbMode.Attack)
         {
-            double maxRange = selected.Archetype == UnitArchetype.Ranger ? GameState.RangerAttackRange : GameState.AttackRange;
+            double maxRange = state.GetEffectiveAttackRange(selected, hoveredEnemy);
             double dist = selected.Position.EuclideanDistance(hoveredEnemy.Position);
             int dmg = state.ComputeExpectedAttackDamage(selected, hoveredEnemy, out var los);
             string shieldNote = hoveredEnemy.Archetype == UnitArchetype.Colossus && !hoveredEnemy.IsStaggered
                 ? " (ARMORED: Stagger w/ Blast/Collapse/Shock)"
                 : (hoveredEnemy.RangedArmor > 0 ? " (Armor -1)" : "");
+            string elevNote = los.HasHighGround ? " [+HG]" : (los.HasLowGround ? " [-LG]" : "");
             string text = dist > maxRange
-                ? $"OUT OF RANGE ({dist:F1}m)"
+                ? $"OUT OF RANGE ({dist:F1}m > {maxRange:F1}m)"
                 : (los.HasLineOfSight
-                    ? $"{dmg} DMG [{los.Cover}]{shieldNote}"
+                    ? $"{dmg} DMG [{los.Cover}]{elevNote}{shieldNote}"
                     : "BLOCKED (No LOS)");
 
             _hoverTipLabel.Text = text;

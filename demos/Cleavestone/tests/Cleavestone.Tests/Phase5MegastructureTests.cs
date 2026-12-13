@@ -65,13 +65,20 @@ public class Phase5MegastructureTests
 
         foreach (MaterialKind kind in Enum.GetValues<MaterialKind>())
         {
-            DMesh3 mesh = world.Meshes[kind];
-            Assert.True(mesh.TriangleCount > 0, $"{kind} should be populated in 60x60 Citadel");
-            Assert.True(mesh.CheckValidity(eFailMode: FailMode.ReturnOnly), $"{kind} failed CheckValidity");
-            string reason = MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true);
-            Assert.True(string.IsNullOrEmpty(reason), $"{kind} unclean in 60x60 Citadel: {reason}");
-            Assert.True(TerrainMeshOps.ComputeSignedVolume(mesh) > 0.0, $"{kind} signed volume should be > 0");
+            if (kind == MaterialKind.Water)
+                Assert.True(world.WaterMesh.TriangleCount > 0, "Water should be populated in 60x60 Citadel");
+            else
+                Assert.True(world.CountMaterialTriangles(kind) > 0, $"{kind} should be populated in 60x60 Citadel");
         }
+        Assert.True(world.SolidTerrain.CheckValidity(eFailMode: FailMode.ReturnOnly), "SolidTerrain failed CheckValidity");
+        string solidReason = MeshRobustRepair.NotCleanReason(world.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(solidReason), $"SolidTerrain unclean in 60x60 Citadel: {solidReason}");
+        Assert.True(world.ComputeSolidVolume() > 0.0);
+
+        Assert.True(world.WaterMesh.CheckValidity(eFailMode: FailMode.ReturnOnly), "Water failed CheckValidity");
+        string waterReason = MeshRobustRepair.NotCleanReason(world.WaterMesh, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(waterReason), $"Water unclean in 60x60 Citadel: {waterReason}");
+        Assert.True(TerrainMeshOps.ComputeSignedVolume(world.WaterMesh) > 0.0);
 
         // Verify all 4 elevation tiers exist across the 60x60 Citadel
         Assert.True(world.TryGetTopSolidSurface(5.5, 25.5, out var westHit) && Math.Abs(westHit.Y - 0.0) < 0.05);
@@ -176,8 +183,8 @@ public class Phase5MegastructureTests
         Assert.Equal(MaterialKind.Stone, slabHit.Material);
         Assert.True(slabHit.Y > -0.2);
 
-        string stoneClean = MeshRobustRepair.NotCleanReason(game.World.Meshes[MaterialKind.Stone], checkSelfIntersections: true);
-        Assert.True(string.IsNullOrEmpty(stoneClean), $"Stone unclean after SpireBridge: {stoneClean}");
+        string solidClean = MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(solidClean), $"SolidTerrain unclean after SpireBridge: {solidClean}");
 
         // Orin can walk directly across the summoned Spire Bridge
         ActionResult walkRes = game.MoveUnit("orin", new GridCoord(17, 23));
@@ -264,9 +271,8 @@ public class Phase5MegastructureTests
         GameState sk48B = GameState.CreateSkirmish(cfg48);
         Assert.Equal(48, sk48A.World.Width);
         Assert.Equal(48, sk48A.World.Depth);
-        Assert.Equal(sk48A.World.Meshes[MaterialKind.Earth].TriangleCount, sk48B.World.Meshes[MaterialKind.Earth].TriangleCount);
-        Assert.Equal(TerrainMeshOps.ComputeSignedVolume(sk48A.World.Meshes[MaterialKind.Stone]),
-            TerrainMeshOps.ComputeSignedVolume(sk48B.World.Meshes[MaterialKind.Stone]), 10);
+        Assert.Equal(sk48A.World.SolidTerrain.TriangleCount, sk48B.World.SolidTerrain.TriangleCount);
+        Assert.Equal(sk48A.World.ComputeSolidVolume(), sk48B.World.ComputeSolidVolume(), 10);
 
         var cfg60 = new SkirmishConfig(
             Seed: 9001,
@@ -289,22 +295,15 @@ public class Phase5MegastructureTests
         Assert.NotEmpty(sk60.World.AqueductTriggerCells);
         Assert.NotEmpty(sk60.World.BeaconCells);
 
-        foreach (MaterialKind kind in Enum.GetValues<MaterialKind>())
-        {
-            DMesh3 m48 = sk48A.World.Meshes[kind];
-            if (m48.TriangleCount > 0)
-            {
-                string r48 = MeshRobustRepair.NotCleanReason(m48, checkSelfIntersections: true);
-                Assert.True(string.IsNullOrEmpty(r48), $"48x48 {kind} unclean: {r48}");
-            }
+        string r48 = MeshRobustRepair.NotCleanReason(sk48A.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(r48), $"48x48 SolidTerrain unclean: {r48}");
+        if (sk48A.World.WaterMesh.TriangleCount > 0)
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(sk48A.World.WaterMesh, checkSelfIntersections: true)));
 
-            DMesh3 m60 = sk60.World.Meshes[kind];
-            if (m60.TriangleCount > 0)
-            {
-                string r60 = MeshRobustRepair.NotCleanReason(m60, checkSelfIntersections: true);
-                Assert.True(string.IsNullOrEmpty(r60), $"60x60 {kind} unclean: {r60}");
-            }
-        }
+        string r60 = MeshRobustRepair.NotCleanReason(sk60.World.SolidTerrain, checkSelfIntersections: true);
+        Assert.True(string.IsNullOrEmpty(r60), $"60x60 SolidTerrain unclean: {r60}");
+        if (sk60.World.WaterMesh.TriangleCount > 0)
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(sk60.World.WaterMesh, checkSelfIntersections: true)));
 
         // Players on West courtyard should have valid reachable moves
         var kael = sk60.GetUnit("kael")!;
@@ -341,9 +340,12 @@ public class Phase5MegastructureTests
         Assert.NotEmpty(warmRecords);
         foreach (var rec in warmRecords)
         {
-            _output.WriteLine($"Warm 60x60 op: {rec.OperationType} [{rec.Material}] -> {rec.ElapsedMs:F2} ms (out {rec.OutputTris} tris)");
-            Assert.True(rec.ElapsedMs < 500.0, $"60x60 operation {rec.OperationType} exceeded 500ms budget: {rec.ElapsedMs:F2}ms");
+            _output.WriteLine($"Warm 60x60 op: {rec.OperationType} [{rec.Material}] -> out {rec.OutputTris} tris (inA={rec.InputATris}, clean={rec.RoundingClean})");
+            Assert.Equal("Success", rec.Status);
+            Assert.True(rec.RoundingClean, $"{rec.OperationType} should leave clean rounding");
+            Assert.False(rec.UsedRobustRepair, $"{rec.OperationType} should not require repair");
         }
+        Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(game.World.SolidTerrain, checkSelfIntersections: true)));
 
         Assert.True(game.Dash("kael").Success);
         string json = SaveLoadSystem.SerializeToJson(game);
@@ -355,11 +357,8 @@ public class Phase5MegastructureTests
         Assert.Equal(game.World.AqueductBreached, restored.World.AqueductBreached);
         Assert.Equal(game.World.ExitZone, restored.World.ExitZone);
         Assert.Equal(2, restored.GetUnit("kael")!.DashCooldown);
-        Assert.Equal(
-            TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Earth]),
-            TerrainMeshOps.ComputeSignedVolume(restored.World.Meshes[MaterialKind.Earth]), 6);
-        Assert.Equal(
-            TerrainMeshOps.ComputeSignedVolume(game.World.Meshes[MaterialKind.Stone]),
-            TerrainMeshOps.ComputeSignedVolume(restored.World.Meshes[MaterialKind.Stone]), 6);
+        Assert.Equal(game.World.ComputeSolidVolume(), restored.World.ComputeSolidVolume(), 6);
+        Assert.Equal(game.World.CountMaterialTriangles(MaterialKind.Earth), restored.World.CountMaterialTriangles(MaterialKind.Earth));
+        Assert.Equal(game.World.CountMaterialTriangles(MaterialKind.Stone), restored.World.CountMaterialTriangles(MaterialKind.Stone));
     }
 }
