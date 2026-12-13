@@ -359,7 +359,7 @@ namespace gs
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
-                RegionRemesher remesh = new RegionRemesher(Mesh, tris);
+                RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
                 remesh.SmoothSpeedT = SmoothAlpha;
@@ -526,7 +526,7 @@ namespace gs
             if (RemeshAfterSmooth) {
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris);
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
@@ -556,7 +556,7 @@ namespace gs
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
                 MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
 
-                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris);
+                RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
                 remesh2.SmoothSpeedT = 1.0;
                 remesh2.SetProjectionTarget(target);
