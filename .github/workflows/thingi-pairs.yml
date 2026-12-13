@@ -34,9 +34,9 @@ on:
         description: 'Timeout per boolean in seconds for the size class (README.md: 900)'
         default: '900'
       methods:
-        description: 'Methods: ours, manifold, cgal_epeck (cgal_epeck runs only on the CGAL sample)'
+        description: 'Methods: ours, manifold, cgal_epeck (cgal_epeck runs only on the CGAL sample); ours_labels: the label check of #2709 (BooleanComparison run-labels)'
         type: choice
-        options: ['ours,manifold,cgal_epeck', 'ours,manifold', 'ours', 'cgal_epeck']
+        options: ['ours,manifold,cgal_epeck', 'ours,manifold', 'ours', 'cgal_epeck', 'ours_labels']
         default: 'ours,manifold,cgal_epeck'
       classes:
         description: 'Which lists: normal (pairs.csv), size (pairs_size.csv), cgal (pairs_cgal_sample.csv)'
