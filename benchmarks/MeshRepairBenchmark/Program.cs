@@ -206,7 +206,7 @@ class Program
                 }
                 var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1" };
                 // AUDIT (throwaway, #2535 kill audit): variant of a retry on the refused models only
-                const string AuditVariant = "base";
+                const string AuditVariant = "floor005";
                 r["audit_variant"] = AuditVariant;
                 if (AuditVariant.StartsWith("floor")) qr.AdaptedEdgeFloor = double.Parse("0." + AuditVariant.Substring(5), System.Globalization.CultureInfo.InvariantCulture);
                 if (AuditVariant.StartsWith("wall")) {
