@@ -21,7 +21,7 @@ namespace g3
             public int AccelerationDepth = 5;
             /// <summary>
             /// When true, the returned mesh of a <c>Success</c> or <c>MaxIterations</c> result is checked for self-intersections
-            /// (<see cref="MeshRepairMetrics.HasSelfIntersections"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
+            /// (<see cref="gs.MeshRepairMetrics.HasSelfIntersections(DMesh3)"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
             /// Default false: nothing is checked and the result is bit for bit that without this option. ARAP minimizes a smooth energy and has
             /// no contact term, so on real meshes a deformation of a few edge lengths often crosses the surface through itself
             /// (docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md: 56 % of the motions of a Thingi10K sample, also when the solve converged).
