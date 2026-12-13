@@ -264,6 +264,221 @@ public static class StructuralAnalysis
         return events;
     }
 
+    /// <summary>
+    /// Hinged rigid-body toppling for slender Stone/Wood columns: detaches the base, sweep-rotates in 5 deg
+    /// steps around the base hinge axis toward pushDir until contact with SolidTerrain, crushes units under
+    /// the arc, unions the felled column into SolidTerrain as a walkable bridge/ramp, and chains domino impacts.
+    /// </summary>
+    public static bool TryToppleTallPillar(GameState state, GridCoord impactCell, Vector3d pushDir, Unit? actor = null, int depth = 0)
+    {
+        if (depth >= 3)
+            return false;
+
+        TerrainWorld world = state.World;
+        DMesh3 solid = world.SolidTerrain;
+        if (!solid.HasTriangleGroups || solid.TriangleCount == 0)
+            return false;
+
+        if (pushDir.LengthSquared < 1e-6)
+            pushDir = new Vector3d(1, 0, 0);
+        var dirXZ = new Vector3d(pushDir.x, 0, pushDir.z);
+        if (dirXZ.LengthSquared < 1e-6)
+            dirXZ = new Vector3d(1, 0, 0);
+        dirXZ.Normalize();
+
+        var searchBox = new AxisAlignedBox3d(
+            impactCell.X - 0.65, -8.0, impactCell.Z - 0.65,
+            impactCell.X + 1.65, 24.0, impactCell.Z + 1.65);
+
+        // Locate a tall slender Stone/Wood cluster overlapping impactCell
+        var visited = new HashSet<int>();
+        List<int>? targetTris = null;
+        MaterialKind targetMat = MaterialKind.Stone;
+        AxisAlignedBox3d targetBounds = AxisAlignedBox3d.Empty;
+
+        foreach (int startTid in solid.TriangleIndices())
+        {
+            if (visited.Contains(startTid)) continue;
+            MaterialKind mat = world.GetTriangleMaterial(startTid);
+            if (mat is not (MaterialKind.Stone or MaterialKind.Wood)) continue;
+
+            int grp = solid.GetTriangleGroup(startTid);
+            var patchTris = new List<int>();
+            var patchBounds = AxisAlignedBox3d.Empty;
+            var q = new Queue<int>();
+            visited.Add(startTid);
+            q.Enqueue(startTid);
+
+            while (q.Count > 0)
+            {
+                int cur = q.Dequeue();
+                patchTris.Add(cur);
+                patchBounds.Contain(solid.GetTriBounds(cur));
+                Index3i nbrs = solid.GetTriNeighbourTris(cur);
+                for (int k = 0; k < 3; k++)
+                {
+                    int n = nbrs[k];
+                    if (n == DMesh3.InvalidID || visited.Contains(n) || !solid.IsTriangle(n)) continue;
+                    if (solid.GetTriangleGroup(n) == grp)
+                    {
+                        visited.Add(n);
+                        q.Enqueue(n);
+                    }
+                }
+            }
+
+            if (!patchBounds.Intersects(searchBox)) continue;
+            double baseDim = Math.Max(0.4, Math.Min(patchBounds.Width, patchBounds.Depth));
+            if (patchBounds.Height >= 2.2 && patchBounds.Height >= 1.8 * baseDim && Math.Max(patchBounds.Width, patchBounds.Depth) <= 2.4)
+            {
+                targetTris = patchTris;
+                targetMat = mat;
+                targetBounds = patchBounds;
+                break;
+            }
+        }
+
+        if (targetTris == null)
+            return false;
+
+        // Avoid toppling active mission beacons unless explicitly targeted
+        foreach (var b in world.BeaconCells)
+        {
+            if (b.EuclideanDistance(impactCell) <= 0.8 && targetMat == MaterialKind.Stone)
+                return false;
+        }
+
+        // Slice a 0.14m notch cleanly at the column base so the upper shaft becomes an isolated component
+        DMesh3 baseSlice = TerrainMeshOps.CreateBox(
+            targetBounds.Min.x - 0.08, targetBounds.Min.y - 0.02, targetBounds.Min.z - 0.08,
+            targetBounds.Max.x + 0.08, targetBounds.Min.y + 0.14, targetBounds.Max.z + 0.08);
+        if (world.BedrockClipMesh.TriangleCount > 0)
+        {
+            BooleanResult clip = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                baseSlice, world.BedrockClipMesh, ExactMeshBoolean.Operations.Difference, targetMat, "Topple:ClipBedrock", world.Log);
+            if (clip.Success && clip.Mesh != null)
+                baseSlice = clip.Mesh;
+        }
+
+        BooleanResult cutRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            solid, baseSlice, ExactMeshBoolean.Operations.Difference, targetMat, "Topple:DetachBase", world.Log,
+            preserveTriangleGroups: true, groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+        if (!cutRes.Success || cutRes.Mesh == null)
+            return false;
+
+        DMesh3[] comps = MeshConnectedComponents.Separate(cutRes.Mesh);
+        DMesh3? pillarComp = null;
+        var restParts = new List<DMesh3>();
+        foreach (var comp in comps)
+        {
+            if (comp.TriangleCount == 0) continue;
+            var cb = comp.CachedBounds;
+            if (pillarComp == null &&
+                cb.Intersects(searchBox) &&
+                cb.Height >= 1.9 &&
+                Math.Max(cb.Width, cb.Depth) <= 2.5 &&
+                cb.Min.y >= targetBounds.Min.y + 0.05)
+            {
+                pillarComp = comp;
+            }
+            else
+            {
+                restParts.Add(comp);
+            }
+        }
+
+        if (pillarComp == null || restParts.Count == 0)
+            return false;
+
+        DMesh3 baseMesh = TerrainMeshOps.CombineComponents(restParts);
+        var baseTree = new DMeshAABBTree3(baseMesh, autoBuild: true);
+        AxisAlignedBox3d pb = pillarComp.CachedBounds;
+
+        // Hinge sits on the base edge facing dirXZ; axis = (dirZ, 0, -dirX) rotates +Y cleanly toward +dirXZ
+        Vector3d hingeOrigin = new(
+            pb.Center.x + dirXZ.x * (pb.Width * 0.45),
+            pb.Min.y + 0.04,
+            pb.Center.z + dirXZ.z * (pb.Depth * 0.45));
+        Vector3d hingeAxis = new Vector3d(dirXZ.z, 0.0, -dirXZ.x).Normalized;
+
+        double chosenDeg = 90.0;
+        for (int deg = 10; deg <= 90; deg += 5)
+        {
+            Quaterniond q = Quaterniond.AxisAngleD(hingeAxis, deg);
+            bool hitGround = false;
+            foreach (int vid in pillarComp.VertexIndices())
+            {
+                Vector3d v = pillarComp.GetVertex(vid);
+                if (v.y < pb.Min.y + pb.Height * 0.40) continue;
+                Vector3d rotV = hingeOrigin + q * (v - hingeOrigin);
+                int nearTid = baseTree.FindNearestTriangle(rotV, 0.08);
+                if (nearTid != DMesh3.InvalidID && MeshQueries.TriangleDistance(baseMesh, nearTid, rotV).Get() <= 0.06)
+                {
+                    hitGround = true;
+                    break;
+                }
+            }
+            if (hitGround || deg == 90)
+            {
+                chosenDeg = deg;
+                break;
+            }
+        }
+
+        Quaterniond finalRot = Quaterniond.AxisAngleD(hingeAxis, chosenDeg);
+        MeshTransforms.Rotate(pillarComp, hingeOrigin, finalRot);
+        DMesh3 taggedFelled = TerrainMeshOps.TagMaterialGroup(pillarComp, targetMat);
+
+        BooleanResult mergeRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+            baseMesh, taggedFelled, ExactMeshBoolean.Operations.Union, targetMat, "Topple:LandUnion", world.Log,
+            preserveTriangleGroups: true, groupOffsets: new[] { 0, 0 });
+        world.SetSolidTerrain(mergeRes.Success && mergeRes.Mesh != null
+            ? mergeRes.Mesh
+            : TerrainMeshOps.CombineComponents(new[] { baseMesh, taggedFelled }));
+
+        // Crush any unit standing along the swept impact corridor
+        var damaged = new List<(string UnitId, int Damage)>();
+        var aliveEnemiesBefore = actor != null ? state.CaptureAliveEnemyIds() : null;
+        double spanLen = pb.Height;
+        foreach (var u in state.Units)
+        {
+            if (!u.IsAlive) continue;
+            var uPt = new Vector3d(u.Position.X + 0.5, u.WorldY, u.Position.Z + 0.5);
+            Vector3d rel = new(uPt.x - hingeOrigin.x, 0, uPt.z - hingeOrigin.z);
+            double proj = rel.Dot(dirXZ);
+            if (proj < 0.4 || proj > spanLen + 0.8) continue;
+            double perp = Math.Abs(rel.x * (-dirXZ.z) + rel.z * dirXZ.x);
+            if (perp <= 1.05 && Math.Abs(uPt.y - hingeOrigin.y) <= spanLen)
+            {
+                int dmg = 4 + (int)Math.Ceiling(pb.Height);
+                u.Hp = Math.Max(0, u.Hp - dmg);
+                if (u.Archetype == UnitArchetype.Colossus)
+                    u.IsStaggered = true;
+                damaged.Add((u.Id, dmg));
+                state.Emit(new FloatingTextEvent(uPt + new Vector3d(0, 1.8, 0), $"TIMBER -{dmg}!", "red"));
+                state.Log($"{u.Name} crushed by toppling {targetMat} column (-{dmg} HP)!");
+            }
+        }
+
+        world.RebuildAllTrees();
+        state.SnapAllUnitsToSurface();
+        state.CollapsesCount++;
+        state.Emit(new PillarToppleEvent(impactCell, hingeOrigin, dirXZ, chosenDeg, damaged));
+        state.Emit(new FloatingTextEvent(hingeOrigin + dirXZ * (spanLen * 0.5) + new Vector3d(0, 1.4, 0), "TOPPLED!", "gold"));
+        state.Log($"Tall {targetMat} column toppled ({chosenDeg:F0} deg) across {impactCell}, forming a walkable span!");
+
+        if (actor != null && aliveEnemiesBefore != null)
+            state.AwardEnvironmentalKillRefund(actor, aliveEnemiesBefore, "Toppling pillar");
+
+        // Chain domino topple at tip cell
+        var tipCell = new GridCoord(
+            (int)Math.Floor(hingeOrigin.x + dirXZ.x * (spanLen * 0.85)),
+            (int)Math.Floor(hingeOrigin.z + dirXZ.z * (spanLen * 0.85)));
+        TryToppleTallPillar(state, tipCell, dirXZ, actor, depth + 1);
+        state.EvaluateVictoryDefeat();
+        return true;
+    }
+
     private static List<Vector3d> DetachCantileversInSolidTerrain(TerrainWorld world)
     {
         var detachedCenters = new List<Vector3d>();

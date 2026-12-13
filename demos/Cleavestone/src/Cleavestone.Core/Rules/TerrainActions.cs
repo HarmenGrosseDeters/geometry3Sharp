@@ -211,11 +211,105 @@ public static class TerrainActions
             return state.RollbackFailedAction(snap, aqFail);
 
         state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Dig collapse/flood");
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, unit);
         state.EvaluateVictoryDefeat();
         state.Emit(new TerrainEditEvent("Dig", cell, hitMat, new Vector3d(cell.X + 0.5, surfaceY, cell.Z + 0.5)));
         state.Log($"{unit.Name} dug {hitMat} at {cell} (-{DigApCost} AP).");
         state.CaptureReplayFrame();
         return new ActionResult(true, $"Dug {hitMat} at {cell}");
+    }
+
+    /// <summary>
+    /// Carves a 1.0 x 2.1 x 1.0 m walk-through tunnel bore at the caster's vertical elevation
+    /// without removing any cliff plateau or bridge overhead.
+    /// </summary>
+    public static ActionResult DigTunnel(GameState state, string unitId, GridCoord cell)
+    {
+        if (state.Phase is TurnPhase.Victory or TurnPhase.Defeat)
+            return new ActionResult(false, "Match is already over.");
+
+        Unit? unit = state.GetUnit(unitId);
+        if (unit == null || !unit.IsAlive)
+            return new ActionResult(false, "Unit not found or defeated.");
+        if (unit.Ap < DigApCost)
+            return new ActionResult(false, $"Need {DigApCost} AP to Dig Tunnel.");
+        if (unit.Position.EuclideanDistance(cell) > DigRange)
+            return new ActionResult(false, $"Target cell {cell} is out of Dig Tunnel range ({DigRange:F0}m).");
+        if (!IsInsideArena(state.World, cell))
+            return new ActionResult(false, "Cannot dig tunnel outside arena.");
+
+        double boreMinY = unit.WorldY - 0.05;
+        double boreMaxY = unit.WorldY + 2.10;
+        double wx = cell.X + 0.5;
+        double wz = cell.Z + 0.5;
+        double chestY = unit.WorldY + 1.05;
+
+        // Odd-even vertical ray parity probe to confirm solid rock at caster chest height
+        int crossingsAbove = 0;
+        MaterialKind wallMaterial = MaterialKind.Earth;
+        double rayY = 26.0;
+        for (int iter = 0; iter < 16; iter++)
+        {
+            var probe = new Ray3d(new Vector3d(wx, rayY, wz), new Vector3d(0, -1, 0));
+            int tid = state.World.SolidTerrainTree.FindNearestHitTriangle(probe, 56.0);
+            if (tid == DMesh3.InvalidID) break;
+            var intr = MeshQueries.TriangleIntersection(state.World.SolidTerrain, tid, probe);
+            double hitY = rayY - intr.RayParameter;
+            if (hitY <= chestY) break;
+            crossingsAbove++;
+            wallMaterial = state.World.GetTriangleMaterial(tid);
+            rayY = hitY - 0.04;
+        }
+        if ((crossingsAbove & 1) == 0)
+            return new ActionResult(false, "No tunnel wall at target cell.");
+        if (!MaterialProperties.IsDiggable(wallMaterial))
+            return new ActionResult(false, $"Cannot tunnel through {wallMaterial}.");
+
+        TurnSnapshot snap = state.BeginRollbackableAction();
+        DMesh3 boreBox = TerrainMeshOps.CreateBox(cell.X, boreMinY, cell.Z, cell.X + 1.0, boreMaxY, cell.Z + 1.0);
+        if (state.World.BedrockClipMesh.TriangleCount > 0)
+        {
+            BooleanResult clip = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                boreBox, state.World.BedrockClipMesh, ExactMeshBoolean.Operations.Difference,
+                wallMaterial, "DigTunnel:ClipBedrock", state.World.Log);
+            if (!clip.Success || clip.Mesh == null)
+                return state.RollbackFailedAction(snap, clip.ErrorMessage);
+            boreBox = clip.Mesh;
+        }
+
+        if (boreBox.TriangleCount > 0 && state.World.SolidTerrain.TriangleCount > 0)
+        {
+            BooleanResult boreRes = TerrainMeshOps.ApplyBooleanWithComponentFilter(
+                state.World.SolidTerrain,
+                boreBox,
+                ExactMeshBoolean.Operations.Difference,
+                wallMaterial,
+                "DigTunnel",
+                state.World.Log,
+                preserveTriangleGroups: true,
+                groupOffsets: new[] { 0, TerrainMeshOps.CutterGroupSentinel });
+            if (!boreRes.Success || boreRes.Mesh == null)
+                return state.RollbackFailedAction(snap, boreRes.ErrorMessage);
+            state.World.SetSolidTerrain(boreRes.Mesh);
+        }
+
+        unit.Ap -= DigApCost;
+        state.TerrainEditsCount++;
+        state.World.RebuildAllTrees();
+        state.SnapAllUnitsToSurface();
+
+        var aliveEnemiesBeforeEnv = state.CaptureAliveEnemyIds();
+        StructuralAnalysis.ResolveUnsupported(state);
+        if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
+            return state.RollbackFailedAction(snap, waterFail);
+        state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Tunnel excavation");
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, unit);
+        state.EvaluateVictoryDefeat();
+
+        state.Emit(new TerrainEditEvent("DigTunnel", cell, wallMaterial, new Vector3d(wx, unit.WorldY + 1.0, wz)));
+        state.Log($"{unit.Name} excavated a cliff tunnel at {cell} (Y={unit.WorldY:F1}m, -{DigApCost} AP).");
+        state.CaptureReplayFrame();
+        return new ActionResult(true, $"Dug tunnel at {cell}");
     }
 
     public static ActionResult Raise(GameState state, string unitId, GridCoord cell, bool isRamp, RampFacing facing)
@@ -304,7 +398,7 @@ public static class TerrainActions
         Unit? unit = state.GetUnit(unitId);
         if (unit == null || !unit.IsAlive)
             return new ActionResult(false, "Unit not found or defeated.");
-        if (unit.BlastCharges <= 0)
+        if (state.GetAvailableBlastCharges(unit) <= 0)
             return new ActionResult(false, "No Blast charges remaining.");
         if (unit.Ap < BlastApCost)
             return new ActionResult(false, $"Need {BlastApCost} AP to Blast.");
@@ -346,7 +440,7 @@ public static class TerrainActions
         }
 
         unit.Ap -= BlastApCost;
-        unit.BlastCharges--;
+        state.TryConsumeBlastCharge(unit);
         state.TerrainEditsCount++;
 
         // AoE blast damage to units within 1.85m
@@ -373,6 +467,9 @@ public static class TerrainActions
         state.SnapAllUnitsToSurface();
         var aliveEnemiesBeforeCollapse = state.CaptureAliveEnemyIds();
         StructuralAnalysis.ResolveUnsupported(state);
+        StructuralAnalysis.TryToppleTallPillar(state, cell, new Vector3d(cell.X - unit.Position.X, 0, cell.Z - unit.Position.Z), unit);
+        NaturalTrapSimulation.TriggerSinkholesNear(state, cell, 2.2, unit);
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, unit);
         if (!ElementalSimulation.TryUpdateWaterFill(state, out _, out string waterFail))
             return state.RollbackFailedAction(snap, waterFail);
         if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
@@ -393,7 +490,7 @@ public static class TerrainActions
 
         state.EvaluateVictoryDefeat();
 
-        state.Log($"{unit.Name} blasted {cell} (-{BlastApCost} AP, {unit.BlastCharges} charges left).");
+        state.Log($"{unit.Name} blasted {cell} (-{BlastApCost} AP, {state.GetAvailableBlastCharges(unit)} charges left).");
         state.CaptureReplayFrame();
         return new ActionResult(true, $"Blasted {cell}");
     }
@@ -476,6 +573,7 @@ public static class TerrainActions
             return state.RollbackFailedAction(snap, aqFail);
 
         state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Cut collapse/flood");
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, unit);
         state.EvaluateVictoryDefeat();
         double cy = state.World.TryGetTopSolidSurface(cell.X + 0.5, cell.Z + 0.5, out var ch) ? ch.Y : 0.0;
         state.Emit(new TerrainEditEvent("Cut", cell, ch?.Material ?? MaterialKind.Wood, new Vector3d(cell.X + 0.5, cy, cell.Z + 0.5)));
@@ -588,9 +686,31 @@ public static class TerrainActions
         pusher.Ap -= PushApCost;
         GridCoord startPos = target.Position;
         double startY = target.WorldY;
-        int totalDmg = 0;
+        int totalDmg = LaunchUnitAlongVector(state, target, dx, dz, 2, $"{pusher.Name} pushed {target.Name}", pusher);
 
-        int maxSteps = 2;
+        state.Emit(new PushEvent(target.Id, startPos, target.Position, startY, target.WorldY, totalDmg));
+        state.AwardEnvironmentalKillRefund(pusher, aliveEnemiesBeforePush, "Push hazard");
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, pusher);
+        state.EvaluateVictoryDefeat();
+        state.Log($"{pusher.Name} pushed {target.Name} (-{PushApCost} AP).");
+        state.CaptureReplayFrame();
+        return new ActionResult(true, $"Pushed {target.Name}");
+    }
+
+    public static int LaunchUnitAlongVector(
+        GameState state,
+        Unit target,
+        int dx,
+        int dz,
+        int distance,
+        string sourceLabel,
+        Unit? actor = null)
+    {
+        if (!target.IsAlive || (dx == 0 && dz == 0))
+            return 0;
+
+        int totalDmg = 0;
+        int maxSteps = Math.Max(1, distance);
         bool slidedBonus = false;
         for (int step = 0; step < maxSteps; step++)
         {
@@ -600,13 +720,13 @@ public static class TerrainActions
                 state.World, curCenter, new Vector3d(dx, 0.0, dz), state.World.Log);
 
             var next = new GridCoord(target.Position.X + dx, target.Position.Z + dz);
-            if (!IsInsideArena(state.World, next) || state.GetAliveUnitAt(next) != null ||
+            if (!IsInsideArena(state.World, next) || state.GetAliveUnitAt(next, nearY: target.WorldY) != null ||
                 (sweptHit.HitWall && sweptHit.ImpactFraction < 0.82))
             {
                 target.Hp = Math.Max(0, target.Hp - 2);
                 totalDmg += 2;
                 state.Emit(new FloatingTextEvent(new Vector3d(target.Position.X + 0.5, target.WorldY + 2.0, target.Position.Z + 0.5), "SLAM -2", "orange"));
-                state.Log($"{target.Name} slammed into obstacle (-2 HP).");
+                state.Log($"{target.Name} slammed into obstacle from {sourceLabel} (-2 HP).");
                 break;
             }
 
@@ -618,12 +738,14 @@ public static class TerrainActions
                 target.Hp = Math.Max(0, target.Hp - 2);
                 totalDmg += 2;
                 state.Emit(new FloatingTextEvent(new Vector3d(target.Position.X + 0.5, target.WorldY + 2.0, target.Position.Z + 0.5), "SLAM -2", "orange"));
-                state.Log($"{target.Name} slammed into {nextHit.Material} wall (-2 HP).");
+                state.Log($"{target.Name} slammed into {nextHit.Material} wall from {sourceLabel} (-2 HP).");
                 break;
             }
 
             double drop = target.WorldY - nextHit.Y;
             target.Position = next;
+            target.WorldY = nextHit.Y;
+            target.LastSnappedPosition = next;
             state.SnapAllUnitsToSurface();
 
             if (drop >= 1.2)
@@ -651,12 +773,12 @@ public static class TerrainActions
                 break;
             }
 
-            if (state.World.FireCells.Contains((next.X, next.Z)))
+            if (state.World.FireCells.Contains((next.X, next.Z)) || state.World.BurningOilCells.ContainsKey((next.X, next.Z)))
             {
                 target.IsOnFire = true;
                 target.IsWet = false;
                 state.Emit(new FloatingTextEvent(new Vector3d(target.Position.X + 0.5, target.WorldY + 2.0, target.Position.Z + 0.5), "ON FIRE!", "orange"));
-                state.Log($"{target.Name} was shoved into Fire!");
+                state.Log($"{target.Name} was launched into Fire!");
             }
 
             if (step == maxSteps - 1 && !slidedBonus &&
@@ -668,12 +790,8 @@ public static class TerrainActions
             }
         }
 
-        state.Emit(new PushEvent(target.Id, startPos, target.Position, startY, target.WorldY, totalDmg));
-        state.AwardEnvironmentalKillRefund(pusher, aliveEnemiesBeforePush, "Push hazard");
-        state.EvaluateVictoryDefeat();
-        state.Log($"{pusher.Name} pushed {target.Name} (-{PushApCost} AP).");
-        state.CaptureReplayFrame();
-        return new ActionResult(true, $"Pushed {target.Name}");
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, actor);
+        return totalDmg;
     }
 
     public static ActionResult Reinforce(GameState state, string unitId, GridCoord cell)
@@ -879,6 +997,9 @@ public static class TerrainActions
         if (!ElementalSimulation.TryCheckAndTriggerAqueductBreach(state, out string aqFail, cell) && !string.IsNullOrEmpty(aqFail))
             return state.RollbackFailedAction(snap, aqFail);
         state.AwardEnvironmentalKillRefund(unit, aliveEnemiesBeforeEnv, "Tremor collapse/flood");
+        StructuralAnalysis.TryToppleTallPillar(state, cell, new Vector3d(cell.X - unit.Position.X, 0, cell.Z - unit.Position.Z), unit);
+        NaturalTrapSimulation.TriggerSinkholesNear(state, cell, 2.2, unit);
+        NaturalTrapSimulation.ResolveTriggeredTraps(state, unit);
 
         int hits = 0;
         foreach (var e in state.Units)

@@ -61,7 +61,16 @@ public static class EnemyAI
                 }
             }
 
-            // 4. Pyromancer: ignite Wood under or on a wooden bridge near a player
+            // 3b. Break perched boulder chock when a hero stands in the downhill rockfall lane
+            if (TryFindTriggerTrapTarget(state, enemy, players, out GridCoord trapCell, out string trapNote))
+            {
+                state.PendingEnemyIntents.Add(new EnemyIntent(
+                    enemy.Id, IntentKind.TriggerTrap, trapCell, null,
+                    $"{enemy.Name} -> Release {trapNote} at {trapCell}"));
+                continue;
+            }
+
+            // 4. Pyromancer: ignite Wood under/near hero OR connected Oil slick near hero
             if (TryFindBurnBridgeTarget(state, enemy, players, out GridCoord burnCell, out Unit? burnUnit))
             {
                 string tgtText = burnUnit != null ? $"{burnUnit.Name} at {burnCell}" : $"bridge {burnCell}";
@@ -140,6 +149,11 @@ public static class EnemyAI
                         actedOffensively = true;
                     break;
 
+                case IntentKind.TriggerTrap:
+                    if (TerrainActions.Dig(state, enemy.Id, plannedIntent.TargetCell).Success)
+                        actedOffensively = true;
+                    break;
+
                 case IntentKind.Shoot when plannedIntent.TargetUnitId != null:
                     Unit? t = state.GetUnit(plannedIntent.TargetUnitId);
                     if (t != null && t.IsAlive && state.Attack(enemy.Id, t.Id).Success)
@@ -164,6 +178,11 @@ public static class EnemyAI
             }
             else if (TryFindCutBridgeTarget(state, enemy, players, out GridCoord bCell, out CutOrientation bDir, out _) &&
                      TerrainActions.Cut(state, enemy.Id, bCell, bDir).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (TryFindTriggerTrapTarget(state, enemy, players, out GridCoord trapCellNow, out _) &&
+                     TerrainActions.Dig(state, enemy.Id, trapCellNow).Success)
             {
                 actedOffensively = true;
             }
@@ -213,6 +232,11 @@ public static class EnemyAI
             }
             else if (TryFindCutBridgeTarget(state, enemy, players, out GridCoord postCutCell, out CutOrientation postCutDir, out _) &&
                      TerrainActions.Cut(state, enemy.Id, postCutCell, postCutDir).Success)
+            {
+                actedOffensively = true;
+            }
+            else if (TryFindTriggerTrapTarget(state, enemy, players, out GridCoord postTrapCell, out _) &&
+                     TerrainActions.Dig(state, enemy.Id, postTrapCell).Success)
             {
                 actedOffensively = true;
             }
@@ -271,7 +295,11 @@ public static class EnemyAI
                     ledgeDrop = true;
 
                 double wDepth = nextHit.Material == MaterialKind.Ice ? 0.0 : state.World.GetWaterDepthAboveSurface(next.X + 0.5, next.Z + 0.5, nextHit.Y);
-                if (wDepth > 0.5 || state.World.FireCells.Contains((next.X, next.Z)))
+                if (wDepth > 0.5 || state.World.FireCells.Contains((next.X, next.Z)) || state.World.BurningOilCells.ContainsKey((next.X, next.Z)))
+                    waterOrFire = true;
+                bool trapHazard = state.World.Geysers.Any(g => g.IsPrimed && g.Cell == next) ||
+                                  state.World.Sinkholes.Any(s => !s.Collapsed && s.Cell == next);
+                if (trapHazard)
                     waterOrFire = true;
             }
 
@@ -398,6 +426,55 @@ public static class EnemyAI
         return count;
     }
 
+    private static bool TryFindTriggerTrapTarget(
+        GameState state,
+        Unit enemy,
+        List<Unit> players,
+        out GridCoord chockCell,
+        out string note)
+    {
+        chockCell = default;
+        note = "boulder";
+        if (enemy.Ap < TerrainActions.DigApCost || state.World.Boulders.Count == 0)
+            return false;
+
+        foreach (var b in state.World.Boulders)
+        {
+            if (b.Released) continue;
+            if (enemy.Position.EuclideanDistance(b.ChockCell) > TerrainActions.DigRange) continue;
+            if (!state.World.TryGetTopSolidSurface(b.ChockCell.X + 0.5, b.ChockCell.Z + 0.5, out var chHit) ||
+                !MaterialProperties.IsDiggable(chHit.Material))
+                continue;
+
+            Vector3d dir = new Vector3d(b.InitialRollDir.x, 0.0, b.InitialRollDir.z);
+            if (dir.LengthSquared < 1e-6) continue;
+            dir.Normalize();
+
+            bool enemyInLane = state.AliveEnemies.Any(ae =>
+                InBoulderLane(ae.Position, b.Position, dir, b.Radius + 1.4));
+            if (enemyInLane) continue;
+
+            bool heroInLane = players.Any(p =>
+                p.IsAlive && InBoulderLane(p.Position, b.Position, dir, b.Radius + 1.8));
+            if (!heroInLane) continue;
+
+            chockCell = b.ChockCell;
+            note = $"rockfall {b.Id}";
+            return true;
+        }
+        return false;
+    }
+
+    private static bool InBoulderLane(GridCoord cell, Vector3d origin, Vector3d dirXZ, double maxLateral)
+    {
+        double rx = (cell.X + 0.5) - origin.x;
+        double rz = (cell.Z + 0.5) - origin.z;
+        double proj = rx * dirXZ.x + rz * dirXZ.z;
+        if (proj < 1.0 || proj > 14.0) return false;
+        double perp = Math.Abs(rx * (-dirXZ.z) + rz * dirXZ.x);
+        return perp <= maxLateral;
+    }
+
     private static bool TryFindBurnBridgeTarget(
         GameState state,
         Unit enemy,
@@ -411,6 +488,21 @@ public static class EnemyAI
             return false;
         if (enemy.Ap < ElementalSimulation.IgniteApCost)
             return false;
+
+        foreach (var (ox, oz) in state.World.OilCells)
+        {
+            if (state.World.BurningOilCells.ContainsKey((ox, oz))) continue;
+            var oc = new GridCoord(ox, oz);
+            if (enemy.Position.EuclideanDistance(oc) > ElementalSimulation.IgniteRange) continue;
+            var slick = NaturalTrapSimulation.CollectConnectedOilCells(state.World, oc);
+            bool heroOnSlick = slick.Any(s => players.Any(p => p.IsAlive && p.Position == s));
+            if (heroOnSlick)
+            {
+                targetCell = oc;
+                directPlayer = players.FirstOrDefault(p => p.IsAlive && slick.Contains(p.Position));
+                return true;
+            }
+        }
 
         foreach (var p in players)
         {
@@ -487,7 +579,7 @@ public static class EnemyAI
         bool canStillAttackAfter)
     {
         Unit nearest = players.OrderBy(p => enemy.Position.EuclideanDistance(p.Position)).First();
-        double currentScore = ScorePosition(state, enemy.Position, enemy.WorldY, players, nearest, canAttackAfter: true);
+        double currentScore = ScorePosition(state, enemy, enemy.Position, enemy.WorldY, players, nearest, canAttackAfter: true);
 
         GridCoord? bestCell = null;
         double bestScore = currentScore + 2.0;
@@ -498,7 +590,7 @@ public static class EnemyAI
             if (!surface.Exists || !surface.Walkable) continue;
 
             bool hasAttackAp = canStillAttackAfter && (enemy.Ap - info.ApCost >= GameState.AttackApCost);
-            double score = ScorePosition(state, cell, surface.Y, players, nearest, hasAttackAp) - info.ApCost * 0.5;
+            double score = ScorePosition(state, enemy, cell, surface.Y, players, nearest, hasAttackAp) - info.ApCost * 0.5;
             if (score > bestScore)
             {
                 bestScore = score;
@@ -511,6 +603,7 @@ public static class EnemyAI
 
     private static double ScorePosition(
         GameState state,
+        Unit enemy,
         GridCoord cell,
         double cellY,
         List<Unit> players,
@@ -521,6 +614,12 @@ public static class EnemyAI
 
         if (state.World.FireCells.Contains((cell.X, cell.Z)))
             score -= 100.0;
+        if (state.World.BurningOilCells.ContainsKey((cell.X, cell.Z)))
+            score -= 95.0;
+        if (state.World.Geysers.Any(g => g.IsPrimed && g.Cell == cell && Math.Abs(g.SurfaceY - cellY) <= 0.8))
+            score -= 85.0;
+        if (enemy.IsHeavyUnit && state.World.Sinkholes.Any(s => !s.Collapsed && s.Cell == cell && Math.Abs(s.SurfaceY - cellY) <= 0.8))
+            score -= 80.0;
         if (state.World.GetWaterDepthAboveSurface(cell.X + 0.5, cell.Z + 0.5, cellY) > 0.05)
             score -= 18.0;
 

@@ -98,3 +98,31 @@ public sealed record GrappleEvent(
     Vector3d From,
     Vector3d To
 ) : GameEvent;
+
+public sealed record BoulderRollEvent(
+    string BoulderId,
+    IReadOnlyList<Vector3d> Path,
+    double Radius,
+    IReadOnlyList<(string UnitId, int Damage)> DamagedUnits
+) : GameEvent;
+
+public sealed record SinkholeCollapseEvent(
+    GridCoord Cell,
+    Vector3d Center,
+    IReadOnlyList<string> DroppedUnitIds
+) : GameEvent;
+
+public sealed record GeyserEruptEvent(
+    GridCoord Cell,
+    Vector3d Origin,
+    Vector3d Direction,
+    IReadOnlyList<(string UnitId, GridCoord LandedCell)> LaunchedUnits
+) : GameEvent;
+
+public sealed record PillarToppleEvent(
+    GridCoord BaseCell,
+    Vector3d HingeOrigin,
+    Vector3d FallDirection,
+    double ToppleAngleDeg,
+    IReadOnlyList<(string UnitId, int Damage)> DamagedUnits
+) : GameEvent;

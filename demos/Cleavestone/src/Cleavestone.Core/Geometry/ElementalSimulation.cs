@@ -459,6 +459,35 @@ public static class ElementalSimulation
             return new ActionResult(true, $"Melted Ice at {cell}");
         }
 
+        // Igniting any natural Oil slick cell sets the entire connected slick ablaze for 2 turns
+        if (state.World.OilCells.Contains((cell.X, cell.Z)))
+        {
+            state.PushUndoSnapshot();
+            var slick = NaturalTrapSimulation.CollectConnectedOilCells(state.World, cell);
+            int hitCount = 0;
+            foreach (var oc in slick)
+            {
+                state.World.BurningOilCells[(oc.X, oc.Z)] = 2;
+                state.World.SteamClouds[(oc.X, oc.Z)] = 2;
+                var victim = state.GetAliveUnitAt(oc);
+                if (victim != null)
+                {
+                    int oilDmg = 3 + state.ElementBonusDamage;
+                    victim.Hp = Math.Max(0, victim.Hp - oilDmg);
+                    victim.IsOnFire = true;
+                    victim.IsWet = false;
+                    hitCount++;
+                    state.Emit(new FloatingTextEvent(new Vector3d(oc.X + 0.5, victim.WorldY + 1.8, oc.Z + 0.5), $"OIL FIRE -{oilDmg}!", "orange"));
+                }
+            }
+            unit.Ap -= IgniteApCost;
+            state.EvaluateVictoryDefeat();
+            state.Emit(new ElementEvent("OilFire", cell, new Vector3d(cell.X + 0.5, state.World.WaterLevel + 0.1, cell.Z + 0.5), slick.Count));
+            state.Emit(new FloatingTextEvent(new Vector3d(cell.X + 0.5, state.World.WaterLevel + 1.2, cell.Z + 0.5), $"OIL SLICK IGNITED x{slick.Count}!", "orange"));
+            state.Log($"{unit.Name} ignited an oil slick at {cell} ({slick.Count} cells, {hitCount} unit(s) scorched, -{IgniteApCost} AP).");
+            return new ActionResult(true, $"Ignited {slick.Count} connected oil slick cells");
+        }
+
         // Fire hitting submerged water flash-boils a 3-cell Steam screen
         if (submerged)
         {
@@ -549,6 +578,7 @@ public static class ElementalSimulation
 
         if (state.World.FireCells.Count == 0)
         {
+            NaturalTrapSimulation.TickRoundTraps(state);
             state.EvaluateVictoryDefeat();
             return;
         }
@@ -640,6 +670,7 @@ public static class ElementalSimulation
             }
         }
 
+        NaturalTrapSimulation.TickRoundTraps(state);
         state.EvaluateVictoryDefeat();
     }
 
@@ -837,8 +868,8 @@ public static class ElementalSimulation
         if (!TryUpdateWaterFill(state, out _, out failureReason, forceRebuild: true))
             return false;
 
-        // Wash & stun units standing inside the flooded canyon
-        foreach (var u in state.Units)
+        // Wash, stun & hydro-push units standing inside the flooded canyon downstream
+        foreach (var u in state.Units.ToList())
         {
             if (!u.IsAlive) continue;
             if (u.WorldY <= world.WaterLevel + 0.25 &&
@@ -851,6 +882,15 @@ public static class ElementalSimulation
                 if (u.Archetype == UnitArchetype.Colossus)
                     u.IsStaggered = true;
                 state.Emit(new FloatingTextEvent(new Vector3d(u.Position.X + 0.5, u.WorldY + 2.0, u.Position.Z + 0.5), "TORRENT -2 STUN!", "cyan"));
+
+                double dx = u.Position.X + 0.5 - breachPt.x;
+                double dz = u.Position.Z + 0.5 - breachPt.z;
+                int pushDx = 0, pushDz = 0;
+                if (Math.Abs(dx) > Math.Abs(dz))
+                    pushDx = Math.Sign(dx);
+                else
+                    pushDz = dz == 0 ? 1 : Math.Sign(dz);
+                TerrainActions.LaunchUnitAlongVector(state, u, pushDx, pushDz, 1, "Aqueduct Torrent");
             }
         }
 

@@ -68,6 +68,18 @@ public class Phase3CampaignAndSaveTests
         Assert.NotNull(m5.GetUnit("colossus"));
 
         campaign.CompleteCurrentMission(m5, null);
+        Assert.Equal(5, campaign.CurrentMissionIndex);
+        Assert.False(campaign.IsCampaignComplete);
+
+        // Mission 6: Vertical Spire Cavern (24m multi-floor pinnacle)
+        GameState m6 = campaign.CreateCurrentMissionState();
+        Assert.Equal(ArenaPreset.SpireCavern, m6.Preset);
+        Assert.Equal(MissionObjective.SiegeCitadel, m6.Objective);
+        Assert.Equal(40, m6.World.Width);
+        Assert.Equal(40, m6.World.Depth);
+        Assert.NotNull(m6.GetUnit("colossus"));
+
+        campaign.CompleteCurrentMission(m6, null);
         Assert.True(campaign.IsCampaignComplete);
     }
 

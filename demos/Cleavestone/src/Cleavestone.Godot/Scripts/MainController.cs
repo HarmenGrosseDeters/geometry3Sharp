@@ -40,6 +40,7 @@ public partial class MainController : Node3D
     private MeshInstance3D _frostOverlayNode = null!;
     private MeshInstance3D _shockArcsNode = null!;
     private MeshInstance3D _trapsNode = null!;
+    private Node3D _naturalTrapsRoot = null!;
     private MeshInstance3D _lensOverlayNode = null!;
     private MeshInstance3D _uvAtlasOverlayNode = null!;
     private MeshInstance3D _previewNode = null!;
@@ -66,6 +67,8 @@ public partial class MainController : Node3D
 
     private VerbMode _verbMode = VerbMode.Move;
     private TacticalLensMode _lensMode = TacticalLensMode.None;
+    private int _cutawayTierIndex;
+    private static readonly float[] CutawayHeights = { 999f, 12.0f, 7.2f, 2.6f };
     private string? _actionErrorBannerText;
     private float _actionErrorTimer;
     private bool _raiseAsRamp;
@@ -648,6 +651,32 @@ public partial class MainController : Node3D
             _camYawDeg = -32.0f;
             UpdateCameraTransform();
         }
+        else if (_demoState == "p7_spire_cavern")
+        {
+            _campaign = CampaignState.StartNewCampaign();
+            _campaign.CurrentMissionIndex = 5; // Vertical Spire Cavern (24m vertical relief)
+            _game = _campaign.CreateCurrentMissionState();
+            var kael = _game.GetUnit("kael")!;
+            kael.Position = new GridCoord(13, 19);
+            kael.FloorLayer = 1;
+            kael.WorldY = 4.0;
+            kael.Ap = 10;
+            var vex = _game.GetUnit("vex")!;
+            vex.Position = new GridCoord(9, 13);
+            var orin = _game.GetUnit("orin")!;
+            orin.Position = new GridCoord(12, 16);
+            _game.SnapAllUnitsToSurface();
+            ElementalSimulation.Ignite(_game, "orin", new GridCoord(14, 15));
+            _game.DrainEvents();
+            _anim.SpawnFloatingText(new Vector3(14.5f, 5.2f, 19.5f), "MULTI-FLOOR VIADUCT + TUNNEL!", AnimationManager.ColorFromTag("cyan"), persistForCapture: true);
+            _anim.SpawnFloatingText(new Vector3(22.6f, 10.9f, 14.5f), "ROCKFALL TRAP!", AnimationManager.ColorFromTag("orange"), persistForCapture: true);
+            _game.SelectedUnitId = "kael";
+            _camTarget = new Vector3(22.0f, 5.2f, 19.0f);
+            _camDistance = 36.0f;
+            _camPitchDeg = 34.0f;
+            _camYawDeg = -38.0f;
+            UpdateCameraTransform();
+        }
     }
 
     private void ParseCliArgs()
@@ -691,6 +720,19 @@ public partial class MainController : Node3D
             AdjustmentEnabled = true,
             AdjustmentContrast = 1.06f,
             AdjustmentSaturation = 1.10f,
+            SsaoEnabled = true,
+            SsaoRadius = 1.25f,
+            SsaoIntensity = 1.35f,
+            SsilEnabled = true,
+            SsilRadius = 3.5f,
+            SsilIntensity = 1.15f,
+            SdfgiEnabled = true,
+            SdfgiUseOcclusion = true,
+            SdfgiMinCellSize = 0.42f,
+            SdfgiCascades = 4,
+            VolumetricFogEnabled = true,
+            VolumetricFogDensity = 0.0055f,
+            VolumetricFogAlbedo = new Color(0.76f, 0.84f, 0.94f),
             FogEnabled = true,
             FogMode = global::Godot.Environment.FogModeEnum.Depth,
             FogLightColor = new Color(0.45f, 0.56f, 0.70f),
@@ -771,6 +813,17 @@ public partial class MainController : Node3D
                 _worldEnv.FogLightColor = new Color(0.46f, 0.56f, 0.70f);
                 _worldEnv.FogDepthBegin = 54f;
                 _worldEnv.FogDepthEnd = 210f;
+                break;
+
+            case ArenaPreset.SpireCavern:
+                _skyMat.SkyTopColor = new Color(0.08f, 0.14f, 0.28f);
+                _skyMat.SkyHorizonColor = new Color(0.52f, 0.42f, 0.36f);
+                _sunLight.LightColor = new Color(1.0f, 0.88f, 0.74f);
+                _sunLight.LightEnergy = 1.18f;
+                _worldEnv.FogLightColor = new Color(0.38f, 0.42f, 0.54f);
+                _worldEnv.VolumetricFogAlbedo = new Color(0.68f, 0.66f, 0.78f);
+                _worldEnv.FogDepthBegin = 48f;
+                _worldEnv.FogDepthEnd = 190f;
                 break;
 
             default:
@@ -892,6 +945,9 @@ public partial class MainController : Node3D
         };
         AddChild(_trapsNode);
 
+        _naturalTrapsRoot = new Node3D { Name = "NaturalTrapsAndSlicks" };
+        AddChild(_naturalTrapsRoot);
+
         _lensOverlayNode = new MeshInstance3D
         {
             Name = "TacticalLensOverlay",
@@ -1006,10 +1062,12 @@ public partial class MainController : Node3D
                             break;
                         case "Blast":
                             _anim.SpawnBlastRing(new Vector3((float)te.Center.x, (float)te.Center.y, (float)te.Center.z));
+                            if (!instant) _anim.SpawnDebrisBurst(new Vector3((float)te.Center.x, (float)te.Center.y, (float)te.Center.z), te.Material, 8);
                             _audio.Play(SoundCue.Blast);
                             break;
                         case "Cut":
                             _anim.TriggerShake(0.14f, 0.18f);
+                            if (!instant) _anim.SpawnDebrisBurst(new Vector3((float)te.Center.x, (float)te.Center.y, (float)te.Center.z), te.Material, 5);
                             _audio.Play(SoundCue.Cut);
                             break;
                         case "Reinforce":
@@ -1018,6 +1076,7 @@ public partial class MainController : Node3D
                         case "Tremor":
                             _anim.TriggerShake(0.28f, 0.35f);
                             _anim.SpawnFlashLight(new Vector3((float)te.Center.x, (float)te.Center.y + 0.5f, (float)te.Center.z), new Color(1.0f, 0.72f, 0.2f), 4.0f, 8.0f, 0.35f);
+                            if (!instant) _anim.SpawnDebrisBurst(new Vector3((float)te.Center.x, (float)te.Center.y, (float)te.Center.z), MaterialKind.Stone, 7);
                             _audio.Play(SoundCue.Tremor);
                             break;
                         case "SpireBridge":
@@ -1058,7 +1117,37 @@ public partial class MainController : Node3D
 
                 case RubbleShatterEvent rs:
                     _anim.SpawnFlashLight(new Vector3((float)rs.Center.x, (float)rs.Center.y + 0.5f, (float)rs.Center.z), new Color(1.0f, 0.65f, 0.25f), 3.0f, 6.0f, 0.28f);
+                    if (!instant) _anim.SpawnDebrisBurst(new Vector3((float)rs.Center.x, (float)rs.Center.y, (float)rs.Center.z), rs.Material, 8);
                     _audio.Play(SoundCue.RubbleShatter);
+                    break;
+
+                case BoulderRollEvent br:
+                    _anim.TriggerShake(0.26f, 0.35f);
+                    if (!instant && br.Path.Count > 0)
+                        _anim.SpawnDebrisBurst(new Vector3((float)br.Path[^1].x, (float)br.Path[^1].y, (float)br.Path[^1].z), MaterialKind.Stone, 8);
+                    _audio.Play(SoundCue.Collapse);
+                    break;
+
+                case SinkholeCollapseEvent sc:
+                    _anim.TriggerShake(0.22f, 0.28f);
+                    if (!instant) _anim.SpawnDebrisBurst(new Vector3((float)sc.Center.x, (float)sc.Center.y, (float)sc.Center.z), MaterialKind.Earth, 7);
+                    _audio.Play(SoundCue.Collapse);
+                    break;
+
+                case GeyserEruptEvent ge2:
+                    _anim.SpawnBlastRing(new Vector3((float)ge2.Origin.x, (float)ge2.Origin.y + 0.2f, (float)ge2.Origin.z), 1.8f);
+                    _anim.TriggerShake(0.18f, 0.22f);
+                    _audio.Play(SoundCue.WaterSplash);
+                    break;
+
+                case PillarToppleEvent pt:
+                    _anim.TriggerShake(0.28f, 0.36f);
+                    if (!instant)
+                    {
+                        var impact = pt.HingeOrigin + pt.FallDirection * 2.0;
+                        _anim.SpawnDebrisBurst(new Vector3((float)impact.x, (float)impact.y, (float)impact.z), MaterialKind.Stone, 9);
+                    }
+                    _audio.Play(SoundCue.Collapse);
                     break;
 
                 case PushEvent pe:
@@ -1104,6 +1193,7 @@ public partial class MainController : Node3D
     {
         ApplyArenaAtmosphere(_game.Preset);
         float wl = (float)_game.World.WaterLevel;
+        float cutMaxY = CutawayHeights[Math.Clamp(_cutawayTierIndex, 0, CutawayHeights.Length - 1)];
         foreach (var kv in _terrainNodes)
         {
             DMesh3 layerMesh = kv.Key == MaterialKind.Water
@@ -1111,7 +1201,10 @@ public partial class MainController : Node3D
                 : _game.World.ExtractMaterialMesh(kv.Key);
             kv.Value.Mesh = MeshConverter.ToGodotArrayMesh(layerMesh);
             if (kv.Value.MaterialOverride is ShaderMaterial sm)
+            {
                 sm.SetShaderParameter("u_water_level", wl);
+                sm.SetShaderParameter("u_cutaway_max_y", cutMaxY);
+            }
         }
 
         _gridNode.Mesh = GridOverlayRenderer.BuildSurfaceGridMesh(_game);
@@ -1121,6 +1214,7 @@ public partial class MainController : Node3D
         _fireMarkersNode.Mesh = BuildFireMarkersMesh();
         _shockArcsNode.Mesh = BuildShockArcsMesh();
         _trapsNode.Mesh = BuildTrapsMesh();
+        SyncNaturalTrapVisuals();
         EnsureUvAtlasLensCache();
         _uvAtlasOverlayNode.Mesh = _lensMode == TacticalLensMode.UvAtlasCharts ? _uvLensCachedTriMesh : null;
         _lensOverlayNode.Mesh = BuildLensMesh();
@@ -1211,6 +1305,81 @@ public partial class MainController : Node3D
         arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Lines, arrays);
         return mesh;
+    }
+
+    private void SyncNaturalTrapVisuals()
+    {
+        foreach (Node ch in _naturalTrapsRoot.GetChildren())
+            ch.QueueFree();
+
+        TerrainWorld w = _game.World;
+        var boulderMat = new StandardMaterial3D { AlbedoColor = new Color(0.46f, 0.44f, 0.40f), Roughness = 0.84f, Metallic = 0.08f };
+        foreach (var b in w.Boulders)
+        {
+            if (b.Settled) continue;
+            DMesh3 rock = TerrainMeshOps.CreateFacetedRock(new g3.Vector3d(0, 0, 0), b.Radius, b.Seed);
+            _naturalTrapsRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = MeshConverter.ToGodotArrayMesh(rock),
+                Position = new Vector3((float)b.Position.x, (float)b.Position.y, (float)b.Position.z),
+                MaterialOverride = boulderMat
+            });
+        }
+
+        var sinkMat = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            AlbedoColor = new Color(0.95f, 0.65f, 0.22f, 0.80f),
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha
+        };
+        foreach (var sk in w.Sinkholes)
+        {
+            if (sk.Collapsed) continue;
+            _naturalTrapsRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = new TorusMesh { InnerRadius = 0.30f, OuterRadius = 0.42f, Rings = 12, RingSegments = 6 },
+                Position = new Vector3(sk.Cell.X + 0.5f, (float)sk.SurfaceY + 0.05f, sk.Cell.Z + 0.5f),
+                MaterialOverride = sinkMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+        }
+
+        foreach (var gy in w.Geysers)
+        {
+            var coneMat = new StandardMaterial3D
+            {
+                AlbedoColor = gy.IsPrimed ? new Color(0.32f, 0.90f, 1.0f) : new Color(0.35f, 0.32f, 0.30f),
+                EmissionEnabled = gy.IsPrimed,
+                Emission = new Color(0.24f, 0.85f, 1.0f),
+                EmissionEnergyMultiplier = gy.IsPrimed ? 2.4f : 0f,
+                Roughness = 0.72f
+            };
+            _naturalTrapsRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 0.24f, BottomRadius = 0.42f, Height = 0.22f, RadialSegments = 10 },
+                Position = new Vector3(gy.Cell.X + 0.5f, (float)gy.SurfaceY + 0.09f, gy.Cell.Z + 0.5f),
+                MaterialOverride = coneMat
+            });
+        }
+
+        var oilMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(0.06f, 0.05f, 0.08f, 0.92f),
+            Metallic = 0.35f,
+            Roughness = 0.08f,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha
+        };
+        foreach (var (ox, oz) in w.OilCells)
+        {
+            double oy = w.TryGetTopSolidSurface(ox + 0.5, oz + 0.5, out var oh) ? oh.Y + 0.035 : 0.04;
+            _naturalTrapsRoot.AddChild(new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 0.44f, BottomRadius = 0.46f, Height = 0.03f, RadialSegments = 12 },
+                Position = new Vector3(ox + 0.5f, (float)oy, oz + 0.5f),
+                MaterialOverride = oilMat,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+        }
     }
 
     private ArrayMesh? BuildLensMesh()
@@ -1580,10 +1749,10 @@ public partial class MainController : Node3D
 
     private ArrayMesh? BuildFireMarkersMesh()
     {
-        if (_game.World.FireCells.Count == 0) return null;
+        if (_game.World.FireCells.Count == 0 && _game.World.BurningOilCells.Count == 0) return null;
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
-        foreach (var (fx, fz) in _game.World.FireCells)
+        foreach (var (fx, fz) in _game.World.FireCells.Concat(_game.World.BurningOilCells.Keys).Distinct())
         {
             double y = _game.World.TryGetTopSolidSurface(fx + 0.5, fz + 0.5, out var h) ? h.Y : 0.0;
             Vector3 c = new(fx + 0.5f, (float)y + 0.05f, fz + 0.5f);
@@ -1733,6 +1902,16 @@ public partial class MainController : Node3D
             else if (key.Keycode == Key.G) { ExecuteDash(); }
             else if (key.Keycode == Key.C) { ToggleOverview(); }
             else if (key.Keycode == Key.L) { CycleLensMode(); }
+            else if (key.Keycode == Key.Pageup)
+            {
+                _cutawayTierIndex = Math.Max(0, _cutawayTierIndex - 1);
+                RefreshAllVisuals();
+            }
+            else if (key.Keycode == Key.Pagedown)
+            {
+                _cutawayTierIndex = Math.Min(CutawayHeights.Length - 1, _cutawayTierIndex + 1);
+                RefreshAllVisuals();
+            }
             else if (key.Keycode == Key.F3) { _hud.ToggleProfiler(); RefreshAllVisuals(); }
             else if (key.Keycode == Key.R) { RotateActiveTool(); InvalidatePreviewCache(); RefreshAllVisuals(); }
             else if (key.Keycode == Key.Z) { UndoLastAction(); }

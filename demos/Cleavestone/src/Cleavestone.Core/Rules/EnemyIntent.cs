@@ -8,7 +8,8 @@ public enum IntentKind
     Blast = 3,
     Advance = 4,
     Push = 5,
-    CutBridge = 6
+    CutBridge = 6,
+    TriggerTrap = 7
 }
 
 public sealed record EnemyIntent(

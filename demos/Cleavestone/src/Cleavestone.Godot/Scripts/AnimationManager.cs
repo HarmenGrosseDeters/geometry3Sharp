@@ -305,6 +305,53 @@ public sealed class AnimationManager
         });
     }
 
+    public void SpawnDebrisBurst(Vector3 center, MaterialKind matKind, int count = 6)
+    {
+        var col = matKind switch
+        {
+            MaterialKind.Wood => new Color(0.54f, 0.32f, 0.14f),
+            MaterialKind.Stone => new Color(0.45f, 0.48f, 0.52f),
+            MaterialKind.Ice => new Color(0.62f, 0.88f, 0.98f),
+            _ => new Color(0.42f, 0.30f, 0.20f)
+        };
+        var mat = new StandardMaterial3D { AlbedoColor = col, Roughness = matKind == MaterialKind.Ice ? 0.16f : 0.82f };
+        var chipMesh = new BoxMesh { Size = new Vector3(0.22f, 0.16f, 0.20f) };
+        var rng = new Random((int)(center.X * 73 + center.Z * 37) ^ System.Environment.TickCount);
+
+        for (int i = 0; i < count; i++)
+        {
+            double ang = (i / (double)count) * Math.PI * 2.0 + rng.NextDouble() * 0.5;
+            float spd = 2.2f + (float)rng.NextDouble() * 3.0f;
+            var rb = new RigidBody3D
+            {
+                Position = center + new Vector3(MathF.Cos((float)ang) * 0.25f, 0.35f, MathF.Sin((float)ang) * 0.25f),
+                LinearVelocity = new Vector3(MathF.Cos((float)ang) * spd, 3.2f + (float)rng.NextDouble() * 2.4f, MathF.Sin((float)ang) * spd),
+                AngularVelocity = new Vector3((float)(rng.NextDouble() * 10 - 5), (float)(rng.NextDouble() * 10 - 5), (float)(rng.NextDouble() * 10 - 5)),
+                GravityScale = 1.25f,
+                CollisionLayer = 0,
+                CollisionMask = 0
+            };
+            var mi = new MeshInstance3D
+            {
+                Mesh = chipMesh,
+                MaterialOverride = mat,
+                Scale = Vector3.One * (0.65f + (float)rng.NextDouble() * 0.65f)
+            };
+            rb.AddChild(mi);
+            _root.AddChild(rb);
+            _active.Add(new ActiveFx
+            {
+                Node = rb,
+                Duration = 0.90f,
+                Update = t =>
+                {
+                    if (t > 0.65f)
+                        mi.Scale = Vector3.One * Math.Max(0.05f, 1.0f - (t - 0.65f) / 0.35f);
+                }
+            });
+        }
+    }
+
     public void ClearAll()
     {
         foreach (var fx in _active)

@@ -12,13 +12,17 @@ public sealed class EnvironmentDresser
     private readonly Node3D _root;
     private readonly Node3D _staticRoot;
     private readonly Node3D _dynamicRoot;
+    private readonly Node3D _surfaceScatterRoot;
     private readonly List<(Node3D Node, Vector3 BasePos, float Phase, float Speed)> _crystals = new();
     private readonly List<(MeshInstance3D Node, Vector3 BasePos, float Phase, float Speed, float Drift)> _motes = new();
 
     private string _staticKey = "";
     private string _beaconKey = "";
+    private string _scatterKey = "";
     private float _clock;
     private static ArrayMesh? _bentTrunkMesh;
+    private static readonly ArrayMesh?[] _mountainPeakMeshes = new ArrayMesh?[4];
+    private static ArrayMesh? _screeRockMesh;
 
     private static ArrayMesh EnsureBentTrunkMesh()
     {
@@ -31,6 +35,28 @@ public sealed class EnvironmentDresser
         return _bentTrunkMesh;
     }
 
+    private static ArrayMesh EnsureMountainPeakMesh(int variant)
+    {
+        int idx = Math.Clamp(variant, 0, _mountainPeakMeshes.Length - 1);
+        if (_mountainPeakMeshes[idx] != null)
+            return _mountainPeakMeshes[idx]!;
+
+        DMesh3 rock = TerrainMeshOps.CreateFacetedRock(new g3.Vector3d(0, 0.45, 0), radius: 1.0, seed: 300 + idx * 37);
+        MeshTransforms.Scale(rock, 1.15, 1.45, 1.05);
+        _mountainPeakMeshes[idx] = MeshConverter.ToGodotArrayMesh(rock);
+        return _mountainPeakMeshes[idx]!;
+    }
+
+    private static ArrayMesh EnsureScreeRockMesh()
+    {
+        if (_screeRockMesh != null)
+            return _screeRockMesh;
+        DMesh3 pebble = TerrainMeshOps.CreateFacetedRock(new g3.Vector3d(0, 0.08, 0), radius: 0.18, seed: 511);
+        MeshTransforms.Scale(pebble, 1.25, 0.65, 1.10);
+        _screeRockMesh = MeshConverter.ToGodotArrayMesh(pebble);
+        return _screeRockMesh;
+    }
+
     public EnvironmentDresser(Node3D parent)
     {
         _root = new Node3D { Name = "EnvironmentDiorama" };
@@ -41,6 +67,9 @@ public sealed class EnvironmentDresser
 
         _dynamicRoot = new Node3D { Name = "DynamicProps" };
         _root.AddChild(_dynamicRoot);
+
+        _surfaceScatterRoot = new Node3D { Name = "SurfaceMultiMeshScatter" };
+        _root.AddChild(_surfaceScatterRoot);
     }
 
     public void Rebuild(GameState state)
@@ -61,6 +90,13 @@ public sealed class EnvironmentDresser
         {
             _beaconKey = bKey;
             RebuildBeacons(state);
+        }
+
+        string scKey = $"{sKey}:{state.TerrainEditsCount}:{state.World.WaterLevel:F2}";
+        if (_scatterKey != scKey)
+        {
+            _scatterKey = scKey;
+            RebuildSurfaceScatter(state);
         }
     }
 
@@ -111,39 +147,39 @@ public sealed class EnvironmentDresser
         };
         _staticRoot.AddChild(floor);
 
-        // Stylized mountain ridges surrounding the battlefield
+        // Sculpted procedural geometry3Sharp mountain peaks surrounding the battlefield
         float cx = w * 0.5f;
         float cz = d * 0.5f;
-        int ridgeCount = w > 36 ? 42 : 30;
+        int ridgeCount = w > 36 ? 44 : 32;
         for (int i = 0; i < ridgeCount; i++)
         {
             float angle = (i / (float)ridgeCount) * MathF.PI * 2f + (float)(rng.NextDouble() - 0.5) * 0.10f;
             float dist = Math.Max(w, d) * 0.74f + rng.Next(12, 42);
             float mx = cx + MathF.Cos(angle) * dist;
             float mz = cz + MathF.Sin(angle) * dist;
-            float bw = rng.Next(14, 34);
-            float bd = rng.Next(14, 34);
+            float bw = rng.Next(8, 20);
+            float bd = rng.Next(8, 20);
             float bh = rng.Next(9, 26);
 
             var ridge = new MeshInstance3D
             {
-                Mesh = new BoxMesh { Size = new Vector3(bw, bh, bd) },
-                Position = new Vector3(mx, -5.1f + bh * 0.5f, mz),
-                RotationDegrees = new Vector3(0f, (float)rng.NextDouble() * 45f, 0f),
+                Mesh = EnsureMountainPeakMesh(i % 4),
+                Position = new Vector3(mx, -5.8f, mz),
+                RotationDegrees = new Vector3(0f, (float)rng.NextDouble() * 360f, 0f),
+                Scale = new Vector3(bw, bh * 0.65f, bd),
                 MaterialOverride = canyonMat,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             };
             _staticRoot.AddChild(ridge);
 
-            // Second stepped spire on larger peaks
             if (i % 2 == 0)
             {
-                float topH = bh * 0.45f;
                 _staticRoot.AddChild(new MeshInstance3D
                 {
-                    Mesh = new BoxMesh { Size = new Vector3(bw * 0.55f, topH, bd * 0.55f) },
-                    Position = new Vector3(mx + rng.Next(-2, 3), -5.1f + bh + topH * 0.45f, mz + rng.Next(-2, 3)),
-                    RotationDegrees = new Vector3(0f, (float)rng.NextDouble() * 45f, 0f),
+                    Mesh = EnsureMountainPeakMesh((i + 1) % 4),
+                    Position = new Vector3(mx + rng.Next(-4, 5), -5.8f, mz + rng.Next(-4, 5)),
+                    RotationDegrees = new Vector3(0f, (float)rng.NextDouble() * 360f, 0f),
+                    Scale = new Vector3(bw * 0.65f, bh * 0.92f, bd * 0.65f),
                     MaterialOverride = canyonMat,
                     CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
                 });
@@ -336,6 +372,103 @@ public sealed class EnvironmentDresser
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             });
             idx++;
+        }
+    }
+
+    private void RebuildSurfaceScatter(GameState state)
+    {
+        foreach (Node ch in _surfaceScatterRoot.GetChildren())
+            ch.QueueFree();
+
+        TerrainWorld world = state.World;
+        bool snowy = state.Preset == ArenaPreset.FrozenCauseway;
+        var rng = new Random(state.Seed ^ 0x1357);
+
+        var screeTransforms = new List<Transform3D>();
+        var tuftTransforms = new List<Transform3D>();
+
+        for (int gx = 1; gx < world.Width - 1; gx++)
+        {
+            for (int gz = 1; gz < world.Depth - 1; gz++)
+            {
+                if (!world.TryGetTopSolidSurface(gx + 0.5, gz + 0.5, out var hit))
+                    continue;
+                if (hit.Normal.y < 0.78 || hit.Material == MaterialKind.Bedrock || hit.Material == MaterialKind.Ice)
+                    continue;
+
+                double waterDepth = world.GetWaterDepthAboveSurface(gx + 0.5, gz + 0.5, hit.Y);
+                if (waterDepth > 0.08)
+                    continue;
+
+                if ((hit.Material is MaterialKind.Stone or MaterialKind.Earth) && rng.NextDouble() < 0.24)
+                {
+                    float ox = (float)(rng.NextDouble() * 0.65 - 0.325);
+                    float oz = (float)(rng.NextDouble() * 0.65 - 0.325);
+                    if (Math.Abs(ox) < 0.14f && Math.Abs(oz) < 0.14f) ox = 0.32f;
+                    var pos = new Vector3(gx + 0.5f + ox, (float)hit.Y, gz + 0.5f + oz);
+                    var basis = new Basis(Vector3.Up, (float)(rng.NextDouble() * Math.PI * 2.0))
+                        .Scaled(Vector3.One * (0.70f + (float)rng.NextDouble() * 0.65f));
+                    screeTransforms.Add(new Transform3D(basis, pos));
+                }
+
+                if (hit.Material == MaterialKind.Earth && hit.Y > world.WaterLevel + 0.05 && hit.Y < world.WaterLevel + 1.2 && rng.NextDouble() < 0.30)
+                {
+                    float ox = (float)(rng.NextDouble() * 0.62 - 0.31);
+                    float oz = (float)(rng.NextDouble() * 0.62 - 0.31);
+                    if (Math.Abs(ox) < 0.12f && Math.Abs(oz) < 0.12f) oz = 0.30f;
+                    var pos = new Vector3(gx + 0.5f + ox, (float)hit.Y + 0.14f, gz + 0.5f + oz);
+                    var basis = new Basis(Vector3.Up, (float)(rng.NextDouble() * Math.PI * 2.0))
+                        .Scaled(new Vector3(0.8f, 0.7f + (float)rng.NextDouble() * 0.8f, 0.8f));
+                    tuftTransforms.Add(new Transform3D(basis, pos));
+                }
+            }
+        }
+
+        if (screeTransforms.Count > 0)
+        {
+            var mm = new MultiMesh
+            {
+                Mesh = EnsureScreeRockMesh(),
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                InstanceCount = screeTransforms.Count
+            };
+            for (int i = 0; i < screeTransforms.Count; i++)
+                mm.SetInstanceTransform(i, screeTransforms[i]);
+            _surfaceScatterRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ScreeMultiMesh",
+                Multimesh = mm,
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = snowy ? new Color(0.42f, 0.46f, 0.52f) : new Color(0.36f, 0.37f, 0.40f),
+                    Roughness = 0.82f
+                },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.On
+            });
+        }
+
+        if (tuftTransforms.Count > 0)
+        {
+            var bladeMesh = new BoxMesh { Size = new Vector3(0.08f, 0.32f, 0.08f) };
+            var mm = new MultiMesh
+            {
+                Mesh = bladeMesh,
+                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+                InstanceCount = tuftTransforms.Count
+            };
+            for (int i = 0; i < tuftTransforms.Count; i++)
+                mm.SetInstanceTransform(i, tuftTransforms[i]);
+            _surfaceScatterRoot.AddChild(new MultiMeshInstance3D
+            {
+                Name = "ReedTuftMultiMesh",
+                Multimesh = mm,
+                MaterialOverride = new StandardMaterial3D
+                {
+                    AlbedoColor = snowy ? new Color(0.45f, 0.52f, 0.46f) : new Color(0.22f, 0.42f, 0.18f),
+                    Roughness = 0.78f
+                },
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
         }
     }
 }

@@ -42,6 +42,11 @@ public sealed class TerrainWorld
     public Dictionary<(int X, int Z), int> SteamClouds { get; } = new();
     public HashSet<(int X, int Z)> DrainCells { get; } = new();
     public List<GridCoord> BeaconCells { get; } = new();
+    public HashSet<(int X, int Z)> OilCells { get; } = new();
+    public Dictionary<(int X, int Z), int> BurningOilCells { get; } = new();
+    public List<NaturalBoulder> Boulders { get; } = new();
+    public List<SinkholeTrap> Sinkholes { get; } = new();
+    public List<ThermalGeyser> Geysers { get; } = new();
 
     public DMesh3 ScorchOverlay { get; set; } = new();
     public DMesh3 FrostOverlay { get; set; } = new();
@@ -137,7 +142,7 @@ public sealed class TerrainWorld
             : MaterialKind.Earth;
     }
 
-    public bool TryGetTopSolidSurface(double x, double z, out SurfaceHit hit, double startY = 12.0)
+    public bool TryGetTopSolidSurface(double x, double z, out SurfaceHit hit, double startY = 26.0)
     {
         if (SolidTerrain.TriangleCount == 0)
         {
@@ -159,16 +164,107 @@ public sealed class TerrainWorld
     }
 
     /// <summary>
+    /// Collects all upward-facing walkable surfaces at (x, z) sorted ascending by elevation,
+    /// enforcing vertical headroom (&gt;= minHeadroom) below any ceiling directly overhead.
+    /// Enables true multi-floor 3D navigation under bridges, inside cliff tunnels, and atop towers.
+    /// </summary>
+    public List<SurfaceHit> GetWalkableSurfaces(double x, double z, double minHeadroom = 1.8, double startY = 26.0)
+    {
+        var result = new List<SurfaceHit>();
+        if (SolidTerrain.TriangleCount == 0)
+            return result;
+
+        var rawHits = new List<SurfaceHit>();
+        double curStartY = startY;
+        for (int iter = 0; iter < 16; iter++)
+        {
+            var ray = new Ray3d(new Vector3d(x, curStartY, z), new Vector3d(0, -1, 0));
+            int tid = SolidTerrainTree.FindNearestHitTriangle(ray, 56.0);
+            if (tid == DMesh3.InvalidID)
+                break;
+
+            var intr = MeshQueries.TriangleIntersection(SolidTerrain, tid, ray);
+            double hitY = curStartY - intr.RayParameter;
+            rawHits.Add(new SurfaceHit(hitY, GetTriangleMaterial(tid), SolidTerrain.GetTriNormal(tid)));
+            curStartY = hitY - 0.04;
+            if (curStartY < -7.5)
+                break;
+        }
+
+        for (int i = 0; i < rawHits.Count; i++)
+        {
+            SurfaceHit cand = rawHits[i];
+            if (cand.Normal.y < 0.42)
+                continue;
+
+            // Closest downward-facing ceiling above cand (indices < i) must leave >= minHeadroom
+            double ceilingY = double.PositiveInfinity;
+            for (int j = i - 1; j >= 0; j--)
+            {
+                if (rawHits[j].Normal.y < -0.25 && rawHits[j].Y > cand.Y + 0.05)
+                {
+                    ceilingY = rawHits[j].Y;
+                    break;
+                }
+            }
+
+            if (double.IsPositiveInfinity(ceilingY) || ceilingY - cand.Y >= minHeadroom)
+                result.Add(cand);
+        }
+
+        result.Sort((a, b) => a.Y.CompareTo(b.Y));
+        return result;
+    }
+
+    public bool TryGetSurfaceForLayer(double x, double z, int layer, out SurfaceHit hit)
+    {
+        var layers = GetWalkableSurfaces(x, z);
+        if (layers.Count == 0)
+        {
+            hit = default!;
+            return false;
+        }
+        int clamped = Math.Clamp(layer, 0, layers.Count - 1);
+        hit = layers[clamped];
+        return true;
+    }
+
+    public bool TryGetNearestWalkableSurface(double x, double z, double targetY, out SurfaceHit hit, out int layer)
+    {
+        var layers = GetWalkableSurfaces(x, z);
+        if (layers.Count == 0)
+        {
+            layer = 0;
+            return TryGetTopSolidSurface(x, z, out hit);
+        }
+
+        int bestIdx = 0;
+        double bestDiff = double.PositiveInfinity;
+        for (int i = 0; i < layers.Count; i++)
+        {
+            double diff = Math.Abs(layers[i].Y - targetY);
+            if (diff < bestDiff)
+            {
+                bestDiff = diff;
+                bestIdx = i;
+            }
+        }
+        layer = bestIdx;
+        hit = layers[bestIdx];
+        return true;
+    }
+
+    /// <summary>
     /// Casts downward skipping triangles of <paramref name="skipMaterial"/> to find the underlying floor elevation.
     /// </summary>
     public bool TryGetUnderlyingSurfaceY(double x, double z, MaterialKind skipMaterial, out double y)
     {
         y = -2.0;
-        double curStartY = 12.0;
+        double curStartY = 26.0;
         for (int step = 0; step < 8; step++)
         {
             var ray = new Ray3d(new Vector3d(x, curStartY, z), new Vector3d(0, -1, 0));
-            int tid = SolidTerrainTree.FindNearestHitTriangle(ray, 30.0);
+            int tid = SolidTerrainTree.FindNearestHitTriangle(ray, 56.0);
             if (tid == DMesh3.InvalidID)
                 return false;
 
@@ -185,7 +281,7 @@ public sealed class TerrainWorld
         return false;
     }
 
-    public bool TryGetWaterSurface(double x, double z, out double waterTopY, double startY = 12.0)
+    public bool TryGetWaterSurface(double x, double z, out double waterTopY, double startY = 26.0)
     {
         waterTopY = 0.0;
         if (WaterMesh.TriangleCount == 0)
@@ -269,6 +365,16 @@ public sealed class TerrainWorld
             copy.DrainCells.Add(cell);
         copy.BeaconCells.AddRange(BeaconCells);
         copy.AqueductTriggerCells.AddRange(AqueductTriggerCells);
+        foreach (var o in OilCells)
+            copy.OilCells.Add(o);
+        foreach (var kv in BurningOilCells)
+            copy.BurningOilCells[kv.Key] = kv.Value;
+        foreach (var b in Boulders)
+            copy.Boulders.Add(b.Clone());
+        foreach (var s in Sinkholes)
+            copy.Sinkholes.Add(s.Clone());
+        foreach (var g in Geysers)
+            copy.Geysers.Add(g.Clone());
         return copy;
     }
 }

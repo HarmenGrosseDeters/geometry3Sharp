@@ -27,3 +27,18 @@ public readonly record struct GridCoord(int X, int Z)
 
     public override string ToString() => $"({X}, {Z})";
 }
+
+public readonly record struct GridNode(int X, int Z, int Layer)
+{
+    public GridCoord Coord => new(X, Z);
+
+    public IEnumerable<GridCoord> Neighbors4()
+    {
+        yield return new GridCoord(X + 1, Z);
+        yield return new GridCoord(X - 1, Z);
+        yield return new GridCoord(X, Z + 1);
+        yield return new GridCoord(X, Z - 1);
+    }
+
+    public override string ToString() => $"({X}, {Z}, L{Layer})";
+}

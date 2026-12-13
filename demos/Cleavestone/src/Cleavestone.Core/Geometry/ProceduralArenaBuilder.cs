@@ -12,7 +12,8 @@ public enum ArenaPreset
     FrozenCauseway = 2,
     SunkenSpire = 3,
     CustomSkirmish = 4,
-    IronAqueductCitadel = 5
+    IronAqueductCitadel = 5,
+    SpireCavern = 6
 }
 
 public enum MissionObjective
@@ -63,6 +64,7 @@ public static class ProceduralArenaBuilder
             ArenaPreset.SunkenSpire => BuildSunkenSpire(seed),
             ArenaPreset.CustomSkirmish => BuildSkirmish(new SkirmishConfig(seed)),
             ArenaPreset.IronAqueductCitadel => BuildIronAqueductCitadel(seed),
+            ArenaPreset.SpireCavern => BuildSpireCavern(seed),
             _ => BuildTimberGorge(seed)
         };
         if (preset != ArenaPreset.CustomSkirmish)
@@ -76,6 +78,7 @@ public static class ProceduralArenaBuilder
         ArenaPreset.SunkenSpire => (26, 28, 13, 15),
         ArenaPreset.CustomSkirmish => (25, 27, 13, 16),
         ArenaPreset.IronAqueductCitadel => (54, 57, 27, 31),
+        ArenaPreset.SpireCavern => (36, 38, 18, 21),
         _ => DefaultExitZone
     };
 
@@ -84,6 +87,7 @@ public static class ProceduralArenaBuilder
         ArenaPreset.FloodedQuarry => MissionObjective.DestroyStoneBeacons,
         ArenaPreset.SunkenSpire => MissionObjective.DefeatColossus,
         ArenaPreset.IronAqueductCitadel => MissionObjective.SiegeCitadel,
+        ArenaPreset.SpireCavern => MissionObjective.SiegeCitadel,
         _ => MissionObjective.EliminateOrExtract
     };
 
@@ -705,6 +709,147 @@ public static class ProceduralArenaBuilder
         else
             world.SetWaterMesh(lowerWater);
         world.DrainCells.Add((channelMinX + 1, 2));
+        return world;
+    }
+
+    /// <summary>
+    /// 40x40 m multi-floor vertical arena (-6.0 m flooded catacomb -> +18.0 m bell tower = 24 m total relief)
+    /// featuring under-walkable Stone Viaduct, Rock Cliff Tunnel, Thin-Crust Sinkholes, Thermal Geysers,
+    /// perched Rockfall Boulders, Oil Slicks, and toppling Stone Obelisks.
+    /// </summary>
+    private static TerrainWorld BuildSpireCavern(int seed)
+    {
+        var world = new TerrainWorld
+        {
+            Width = 40,
+            Depth = 40,
+            WaterLevel = -4.20,
+            ExitZone = (36, 38, 18, 21)
+        };
+        var log = world.Log;
+        _ = seed;
+
+        var bedrockParts = new List<DMesh3>
+        {
+            TerrainMeshOps.CreateBox(0, -6.5, 0, 40, -6.0, 40),
+            TerrainMeshOps.CreateBox(0, -6.0, 0, 40, 2.0, 1),
+            TerrainMeshOps.CreateBox(39, -6.0, 1, 40, 19.2, 40),
+            TerrainMeshOps.CreateBox(0, -6.0, 1, 1, 1.5, 39),
+            TerrainMeshOps.CreateBox(0, -6.0, 39, 39, 2.0, 40),
+        };
+        DMesh3 bedrock = TerrainMeshOps.UnionMany(bedrockParts, MaterialKind.Bedrock, "SpireCavernInit:Bedrock", log);
+
+        // Tier 3 cliff block with walk-through Rock Tunnel (X=21..28, Z=18..22, Y=4.0..7.0 -> 3.0m headroom, +9.0m plateau overhead)
+        ExactMesh cliffWithTunnel =
+            ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(21.0, 0.0, 8.0, 28.0, 9.0, 32.0))
+                .Difference(ExactMesh.FromDMesh(TerrainMeshOps.CreateBox(20.9, 4.0, 18.0, 28.1, 7.0, 22.0)));
+        DMesh3 cliffMesh = TerrainMeshOps.EvaluateLazyExactChain(cliffWithTunnel, MaterialKind.Earth, "SpireCavernInit:CliffTunnel", log);
+
+        var earthParts = new List<DMesh3>
+        {
+            // Tier 1: West Plaza (Y=0.0) & East Terraces (Y=0.0)
+            TerrainMeshOps.CreateBox(1, -6.0, 1, 11.0, 0.0, 39),
+            TerrainMeshOps.CreateBox(21.0, -6.0, 1, 39, 0.0, 39),
+
+            // West Ramp up to +4.0m Stone Viaduct (overlaps Z=16..19 cleanly onto Viaduct Z=17..23)
+            TerrainMeshOps.CreateWedgeRamp(6.0, 0.0, 16.0, 11.0, 4.0, 19.0, RampFacing.PosX),
+
+            // Thin-Crust Sinkhole bridge over the -6.0m catacomb abyss (X=11..14, Z=12..14, 0.30m thick)
+            TerrainMeshOps.CreateBox(11.0, -0.30, 12.0, 14.0, 0.0, 14.0),
+
+            cliffMesh,
+
+            // Tier 2 Sunken Courtyard (X=28..31, Z=8..32, Y=0.0..4.0) receiving tunnel exit + South Switchback Ramp (+4 -> +9m)
+            TerrainMeshOps.CreateBox(28.0, 0.0, 8.0, 31.0, 4.0, 32.0),
+            TerrainMeshOps.CreateWedgeRamp(25.0, 4.0, 24.0, 30.0, 9.0, 27.0, RampFacing.NegX),
+
+            // Tier 4 Hanging Citadel Balcony (+14.0m) + Ramp (+9 -> +14m)
+            TerrainMeshOps.CreateBox(31.0, 0.0, 8.0, 36.0, 14.0, 32.0),
+            TerrainMeshOps.CreateBox(28.0, 4.0, 10.0, 31.0, 9.0, 13.0),
+            TerrainMeshOps.CreateWedgeRamp(26.5, 9.0, 10.0, 31.5, 14.0, 13.0, RampFacing.PosX),
+
+            // Tier 5 Bell Tower Summit (+18.0m, 24m total relief above -6.0m floor) + Summit Ramp (+14 -> +18m)
+            TerrainMeshOps.CreateBox(36.0, 0.0, 15.0, 39.0, 18.0, 25.0),
+            TerrainMeshOps.CreateWedgeRamp(32.0, 14.0, 16.0, 36.2, 18.0, 19.0, RampFacing.PosX),
+        };
+        DMesh3 earthFinal = TerrainMeshOps.UnionMany(earthParts, MaterialKind.Earth, "SpireCavernInit:Earth", log);
+
+        // Tier 2 Under-Walkable Stone Viaduct (+4.0m, Y=3.6..4.0 leaving 3.6m clear headroom underneath)
+        // + Viaduct piers + 2 Toppling Stone Obelisks (1x1x4.5m) + 2 Stone Beacons on Tier 4 (+14.0m)
+        var stoneParts = new List<DMesh3>
+        {
+            TerrainMeshOps.CreateBox(9.0, 3.6, 17.0, 21.0, 4.0, 23.0),
+            TerrainMeshOps.CreateBox(13.5, -6.0, 17.5, 14.5, 3.6, 19.0),
+            TerrainMeshOps.CreateBox(17.5, -6.0, 21.0, 18.5, 3.6, 22.5),
+            // Two slender toppling obelisks
+            TerrainMeshOps.CreateBox(19.5, 0.0, 10.5, 20.5, 4.5, 11.5),
+            TerrainMeshOps.CreateBox(29.0, 9.0, 28.0, 30.0, 13.5, 29.0),
+            // Two Citadel Beacons on Tier 4 (+14.0m)
+            TerrainMeshOps.CreateBox(33.0, 14.0, 10.0, 34.0, 16.4, 11.0),
+            TerrainMeshOps.CreateBox(33.0, 14.0, 28.0, 34.0, 16.4, 29.0),
+        };
+        DMesh3 stoneFinal = TerrainMeshOps.UnionMany(stoneParts, MaterialKind.Stone, "SpireCavernInit:Stone", log);
+        world.BeaconCells.Add(new GridCoord(33, 10));
+        world.BeaconCells.Add(new GridCoord(33, 28));
+
+        // Wood Gorge Bridge (Z=25..27, Y=0.0..0.35) + Perched Boulder Chock posts on Tier 3 ridge (X=21..22, Y=9.0..9.8)
+        var woodParts = new List<DMesh3>
+        {
+            TerrainMeshOps.CreateBox(10.5, 0.0, 25.0, 21.5, 0.35, 27.0),
+            TerrainMeshOps.CreateBox(21.0, 9.0, 14.0, 22.0, 9.8, 15.0),
+            TerrainMeshOps.CreateBox(21.0, 9.0, 22.5, 22.0, 9.8, 23.5),
+            TerrainMeshOps.CreateBox(5.0, 0.0, 21.0, 6.0, 1.0, 22.0),
+            TerrainMeshOps.CreateBox(5.0, 0.0, 15.0, 6.0, 1.0, 16.0),
+        };
+        DMesh3 woodFinal = TerrainMeshOps.UnionMany(woodParts, MaterialKind.Wood, "SpireCavernInit:Wood", log);
+
+        // Register Natural Symmetric Traps
+        world.Sinkholes.Add(new SinkholeTrap { Cell = new GridCoord(12, 12), SurfaceY = 0.0, Thickness = 0.30 });
+        world.Sinkholes.Add(new SinkholeTrap { Cell = new GridCoord(12, 13), SurfaceY = 0.0, Thickness = 0.30 });
+
+        world.Geysers.Add(new ThermalGeyser { Cell = new GridCoord(8, 25), SurfaceY = 0.0, LaunchDx = 1, LaunchDz = 0, LaunchDistance = 3, CycleOffset = 0 });
+        world.Geysers.Add(new ThermalGeyser { Cell = new GridCoord(29, 21), SurfaceY = 4.0, LaunchDx = -1, LaunchDz = 0, LaunchDistance = 3, CycleOffset = 1 });
+
+        world.Boulders.Add(new NaturalBoulder
+        {
+            Id = "North-Rockfall",
+            Position = new Vector3d(22.6, 9.72, 14.5),
+            Radius = 0.72,
+            ChockCell = new GridCoord(21, 14),
+            InitialRollDir = new Vector3d(-1.0, 0.0, 0.0),
+            Seed = 11
+        });
+        world.Boulders.Add(new NaturalBoulder
+        {
+            Id = "South-Rockfall",
+            Position = new Vector3d(22.6, 9.72, 23.0),
+            Radius = 0.72,
+            ChockCell = new GridCoord(21, 23),
+            InitialRollDir = new Vector3d(-1.0, 0.0, 0.0),
+            Seed = 23
+        });
+
+        for (int ox = 14; ox <= 16; ox++)
+            for (int oz = 15; oz <= 16; oz++)
+                world.OilCells.Add((ox, oz));
+
+        world.BedrockClipMesh = bedrock;
+        world.SetSolidTerrain(TerrainMeshOps.UnionMultiMaterialExactChain(
+            new[]
+            {
+                (bedrock, MaterialKind.Bedrock),
+                (earthFinal, MaterialKind.Earth),
+                (stoneFinal, MaterialKind.Stone),
+                (woodFinal, MaterialKind.Wood),
+            },
+            "SpireCavernInit:SolidTerrain",
+            log));
+
+        DMesh3 waterEnv = TerrainMeshOps.CreateBox(11.0, -6.05, 1.0, 21.0, world.WaterLevel, 39.0);
+        DMesh3 water = RequireBoolean(TerrainMeshOps.ExecuteExactBoolean(waterEnv, world.SolidTerrain, ExactMeshBoolean.Operations.Difference, MaterialKind.Water, "SpireCavernInit:WaterFill", log), "SpireCavernInit:WaterFill");
+        world.SetWaterMesh(water);
+        world.ConservedWaterVolume = TerrainMeshOps.ComputeSignedVolume(water);
+        world.DrainCells.Add((15, 2));
         return world;
     }
 

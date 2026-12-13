@@ -27,6 +27,8 @@ public sealed class Unit
     public UnitArchetype Archetype { get; }
     public GridCoord Position { get; set; }
     public double WorldY { get; set; }
+    public int FloorLayer { get; set; } = -1;
+    internal GridCoord? LastSnappedPosition { get; set; }
     public int MaxHp { get; set; }
     public int Hp { get; set; }
     public int MaxAp { get; set; }
@@ -41,6 +43,7 @@ public sealed class Unit
 
     public bool IsAlive => Hp > 0;
     public int FootprintRadius => Archetype == UnitArchetype.Colossus ? 1 : 0;
+    public bool IsHeavyUnit => Archetype is UnitArchetype.Vanguard or UnitArchetype.Shieldbearer or UnitArchetype.Colossus;
     public int RangedArmor => Archetype switch
     {
         UnitArchetype.Colossus => IsStaggered ? 0 : 99,
@@ -73,6 +76,8 @@ public sealed class Unit
     public Unit Clone() => new(Id, Name, Team, Position, MaxHp, MaxAp, BlastCharges, Archetype)
     {
         WorldY = WorldY,
+        FloorLayer = FloorLayer,
+        LastSnappedPosition = LastSnappedPosition,
         Hp = Hp,
         Ap = Ap,
         IsWet = IsWet,

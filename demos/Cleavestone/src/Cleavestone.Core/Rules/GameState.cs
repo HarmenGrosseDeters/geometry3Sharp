@@ -66,6 +66,7 @@ public sealed class GameState
     public HazardKind ActiveHazard { get; set; } = HazardKind.None;
     public int HazardCountdown { get; set; }
     public int DestroyedBeaconsProcessed { get; set; }
+    public int SquadBlastPool { get; set; } = -1;
     public SkirmishConfig? ActiveSkirmish { get; set; }
     public bool RecordReplayFrames { get; set; } = true;
     public List<string> ReplayFramesJson { get; } = new();
@@ -156,6 +157,25 @@ public sealed class GameState
                 state.ActiveHazard = HazardKind.Aftershock;
                 state.HazardCountdown = 3;
                 state.Log("Iron Aqueduct Citadel (60x60): Breach the Aqueduct to flood the canyon, shatter the 3 Beacons, or fell the Citadel Colossus!");
+                break;
+
+            case ArenaPreset.SpireCavern:
+                state.SquadBlastPool = 6;
+                state.Units.Add(new Unit("kael", "Kael", Team.Player, new GridCoord(4, 18), 14, 6, 2, UnitArchetype.Vanguard));
+                state.Units.Add(new Unit("mira", "Mira", Team.Player, new GridCoord(4, 21), 12, 6, 2, UnitArchetype.Sapper));
+                state.Units.Add(new Unit("vex", "Vex", Team.Player, new GridCoord(7, 13), 10, 7, 1, UnitArchetype.Ranger));
+                state.Units.Add(new Unit("orin", "Orin", Team.Player, new GridCoord(7, 25), 12, 6, 1, UnitArchetype.Geomancer));
+
+                state.Units.Add(new Unit("crag1", "Under-Guard", Team.Enemy, new GridCoord(10, 19), 9, 4, 1, UnitArchetype.Shieldbearer) { FloorLayer = 0, WorldY = 0.0, LastSnappedPosition = new GridCoord(10, 19) });
+                state.Units.Add(new Unit("crag2", "Bridge-Sapper", Team.Enemy, new GridCoord(17, 26), 8, 4, 1, UnitArchetype.EnemySapper));
+                state.Units.Add(new Unit("crag3", "Tunnel-Watch", Team.Enemy, new GridCoord(25, 20), 9, 4, 1, UnitArchetype.Sentinel) { FloorLayer = 0, WorldY = 4.0, LastSnappedPosition = new GridCoord(25, 20) });
+                state.Units.Add(new Unit("crag4", "Ridge-Pyro", Team.Enemy, new GridCoord(24, 14), 10, 4, 1, UnitArchetype.Pyromancer));
+                state.Units.Add(new Unit("crag5", "Balcony-Guard", Team.Enemy, new GridCoord(32, 15), 10, 4, 1, UnitArchetype.Shieldbearer));
+                state.Units.Add(new Unit("colossus", "Bell-Tower Colossus", Team.Enemy, new GridCoord(37, 19), 30, 4, 1, UnitArchetype.Colossus));
+
+                state.ActiveHazard = HazardKind.RisingTide;
+                state.HazardCountdown = 4;
+                state.Log("Vertical Spire Cavern (-6m to +18m): Climb via viaduct/tunnel or geysers, release perched boulders, and shatter the Beacons or Bell-Tower Colossus!");
                 break;
 
             default:
@@ -343,8 +363,25 @@ public sealed class GameState
         ActiveHazard = snap.ActiveHazard;
         HazardCountdown = snap.HazardCountdown;
         DestroyedBeaconsProcessed = snap.DestroyedBeaconsProcessed;
+        SquadBlastPool = snap.SquadBlastPool;
         RecentEvents.Clear();
         ElementalSimulation.LastShockArcs.Clear();
+    }
+
+    public int GetAvailableBlastCharges(Unit unit) =>
+        SquadBlastPool >= 0 && unit.Team == Team.Player ? SquadBlastPool : unit.BlastCharges;
+
+    public bool TryConsumeBlastCharge(Unit unit)
+    {
+        if (SquadBlastPool >= 0 && unit.Team == Team.Player)
+        {
+            if (SquadBlastPool <= 0) return false;
+            SquadBlastPool--;
+            return true;
+        }
+        if (unit.BlastCharges <= 0) return false;
+        unit.BlastCharges--;
+        return true;
     }
 
     public void Log(string message)
@@ -357,8 +394,15 @@ public sealed class GameState
     public Unit? GetUnit(string? id) =>
         string.IsNullOrEmpty(id) ? null : Units.FirstOrDefault(u => u.Id == id);
 
-    public Unit? GetAliveUnitAt(GridCoord cell) =>
-        Units.FirstOrDefault(u => u.IsAlive && u.Position == cell);
+    public Unit? GetAliveUnitAt(GridCoord cell, int? layer = null, double? nearY = null)
+    {
+        if (layer == null && nearY == null)
+            return Units.FirstOrDefault(u => u.IsAlive && u.Position == cell);
+
+        return Units.FirstOrDefault(u => u.IsAlive && u.Position == cell &&
+            ((nearY.HasValue && Math.Abs(u.WorldY - nearY.Value) <= 1.25) ||
+             (layer.HasValue && u.FloorLayer == layer.Value)));
+    }
 
     public IEnumerable<Unit> AlivePlayers => Units.Where(u => u.IsAlive && u.Team == Team.Player);
     public IEnumerable<Unit> AliveEnemies => Units.Where(u => u.IsAlive && u.Team == Team.Enemy);
@@ -368,19 +412,91 @@ public sealed class GameState
         foreach (var unit in Units)
         {
             if (!unit.IsAlive) continue;
-            if (World.TryGetTopSolidSurface(unit.Position.X + 0.5, unit.Position.Z + 0.5, out var hit))
+            double wx = unit.Position.X + 0.5;
+            double wz = unit.Position.Z + 0.5;
+            bool isTeleportOrUnplaced = unit.FloorLayer < 0 ||
+                (unit.LastSnappedPosition.HasValue && unit.Position.ManhattanDistance(unit.LastSnappedPosition.Value) > 1);
+
+            var layers = World.GetWalkableSurfaces(wx, wz);
+            SurfaceHit hit;
+            if (layers.Count > 0)
             {
-                unit.WorldY = hit.Y;
-                double waterDepth = hit.Material == MaterialKind.Ice
-                    ? 0.0
-                    : World.GetWaterDepthAboveSurface(unit.Position.X + 0.5, unit.Position.Z + 0.5, hit.Y);
-                if (waterDepth > 0.05)
+                var walkable = new List<SurfaceHit>(layers.Count);
+                foreach (var h in layers)
                 {
-                    unit.IsWet = true;
-                    unit.IsOnFire = false;
+                    double wd = h.Material == MaterialKind.Ice ? 0.0 : World.GetWaterDepthAboveSurface(wx, wz, h.Y);
+                    if (wd <= MaxWadableWaterDepth && (h.Material != MaterialKind.Bedrock || h.Y <= 0.6))
+                        walkable.Add(h);
                 }
+                var candidates = walkable.Count > 0 ? walkable : layers;
+
+                if (isTeleportOrUnplaced)
+                {
+                    hit = candidates[^1];
+                }
+                else
+                {
+                    hit = candidates[0];
+                    double bestDiff = Math.Abs(hit.Y - unit.WorldY);
+                    for (int i = 1; i < candidates.Count; i++)
+                    {
+                        double d = Math.Abs(candidates[i].Y - unit.WorldY);
+                        if (d < bestDiff)
+                        {
+                            bestDiff = d;
+                            hit = candidates[i];
+                        }
+                    }
+                }
+
+                int chosenIdx = layers.IndexOf(hit);
+                unit.FloorLayer = chosenIdx >= 0 ? chosenIdx : 0;
+            }
+            else if (World.TryGetTopSolidSurface(wx, wz, out var topHit))
+            {
+                hit = topHit;
+                unit.FloorLayer = 0;
+            }
+            else
+            {
+                continue;
+            }
+
+            unit.WorldY = hit.Y;
+            unit.LastSnappedPosition = unit.Position;
+            double waterDepth = hit.Material == MaterialKind.Ice
+                ? 0.0
+                : World.GetWaterDepthAboveSurface(wx, wz, hit.Y);
+            if (waterDepth > 0.05)
+            {
+                unit.IsWet = true;
+                unit.IsOnFire = false;
             }
         }
+    }
+
+    public CellSurfaceInfo GetCellInfoAtLayer(GridCoord cell, int layer)
+    {
+        if (cell.X < 1 || cell.X >= World.Width - 1 ||
+            cell.Z < 1 || cell.Z >= World.Depth - 1)
+        {
+            return new CellSurfaceInfo(false, 0, MaterialKind.Bedrock, 0, false);
+        }
+
+        double wx = cell.X + 0.5;
+        double wz = cell.Z + 0.5;
+        if (!World.TryGetSurfaceForLayer(wx, wz, layer, out var hit))
+            return new CellSurfaceInfo(false, 0, MaterialKind.Bedrock, 0, false);
+
+        double waterDepth = hit.Material == MaterialKind.Ice
+            ? 0.0
+            : World.GetWaterDepthAboveSurface(wx, wz, hit.Y);
+
+        bool slopeOk = hit.Normal.y >= 0.42;
+        bool notDeepWater = waterDepth <= MaxWadableWaterDepth;
+        bool notTallWall = hit.Material != MaterialKind.Bedrock || hit.Y <= 0.6;
+        bool walkable = slopeOk && notDeepWater && notTallWall;
+        return new CellSurfaceInfo(true, hit.Y, hit.Material, waterDepth, walkable);
     }
 
     public CellSurfaceInfo GetCellInfo(GridCoord cell)
@@ -409,21 +525,29 @@ public sealed class GameState
         return new CellSurfaceInfo(true, hit.Y, hit.Material, waterDepth, walkable);
     }
 
-    public Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)> ComputeReachableCells(Unit unit)
+    public Dictionary<GridNode, (int ApCost, List<GridNode> Path)> ComputeReachableNodes(Unit unit)
     {
-        var result = new Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)>();
+        var result = new Dictionary<GridNode, (int ApCost, List<GridNode> Path)>();
         if (!unit.IsAlive || unit.Ap <= 0)
             return result;
 
-        var startInfo = GetCellInfo(unit.Position);
-        if (!startInfo.Exists)
-            return result;
+        double startWx = unit.Position.X + 0.5;
+        double startWz = unit.Position.Z + 0.5;
+        int startLayer = unit.FloorLayer >= 0
+            ? unit.FloorLayer
+            : (World.TryGetNearestWalkableSurface(startWx, startWz, unit.WorldY, out _, out int nl) ? nl : 0);
 
-        var dist = new Dictionary<GridCoord, int> { [unit.Position] = 0 };
-        var prev = new Dictionary<GridCoord, GridCoord>();
-        var heights = new Dictionary<GridCoord, double> { [unit.Position] = startInfo.Y };
-        var pq = new PriorityQueue<GridCoord, int>();
-        pq.Enqueue(unit.Position, 0);
+        var startNode = new GridNode(unit.Position.X, unit.Position.Z, startLayer);
+        var startLayers = World.GetWalkableSurfaces(startWx, startWz);
+        double startY = startLayers.Count > 0
+            ? startLayers[Math.Clamp(startLayer, 0, startLayers.Count - 1)].Y
+            : unit.WorldY;
+
+        var dist = new Dictionary<GridNode, int> { [startNode] = 0 };
+        var prev = new Dictionary<GridNode, GridNode>();
+        var heights = new Dictionary<GridNode, double> { [startNode] = startY };
+        var pq = new PriorityQueue<GridNode, int>();
+        pq.Enqueue(startNode, 0);
 
         while (pq.Count > 0)
         {
@@ -431,41 +555,57 @@ public sealed class GameState
             int curCost = dist[cur];
             double curY = heights[cur];
 
-            foreach (var next in cur.Neighbors4())
+            foreach (var nextCoord in cur.Coord.Neighbors4())
             {
-                if (GetAliveUnitAt(next) != null)
+                if (nextCoord.X < 1 || nextCoord.X >= World.Width - 1 ||
+                    nextCoord.Z < 1 || nextCoord.Z >= World.Depth - 1)
                     continue;
 
-                var info = GetCellInfo(next);
-                if (!info.Exists || !info.Walkable)
-                    continue;
-
-                if (Math.Abs(info.Y - curY) > MaxStepHeight)
-                    continue;
-
-                int stepCost = info.WaterDepth > 0.1 ? 2 : 1;
-                int newCost = curCost + stepCost;
-                if (newCost > unit.Ap)
-                    continue;
-
-                if (!dist.TryGetValue(next, out int best) || newCost < best)
+                double nx = nextCoord.X + 0.5;
+                double nz = nextCoord.Z + 0.5;
+                var layers = World.GetWalkableSurfaces(nx, nz);
+                for (int layerIdx = 0; layerIdx < layers.Count; layerIdx++)
                 {
-                    dist[next] = newCost;
-                    prev[next] = cur;
-                    heights[next] = info.Y;
-                    pq.Enqueue(next, newCost);
+                    SurfaceHit layerHit = layers[layerIdx];
+                    if (Math.Abs(layerHit.Y - curY) > MaxStepHeight)
+                        continue;
+
+                    double waterDepth = layerHit.Material == MaterialKind.Ice
+                        ? 0.0
+                        : World.GetWaterDepthAboveSurface(nx, nz, layerHit.Y);
+                    if (waterDepth > MaxWadableWaterDepth)
+                        continue;
+                    if (layerHit.Material == MaterialKind.Bedrock && layerHit.Y > 0.6)
+                        continue;
+
+                    var nextNode = new GridNode(nextCoord.X, nextCoord.Z, layerIdx);
+                    if (GetAliveUnitAt(nextCoord, layer: layerIdx, nearY: layerHit.Y) != null)
+                        continue;
+
+                    int stepCost = waterDepth > 0.1 ? 2 : 1;
+                    int newCost = curCost + stepCost;
+                    if (newCost > unit.Ap)
+                        continue;
+
+                    if (!dist.TryGetValue(nextNode, out int best) || newCost < best)
+                    {
+                        dist[nextNode] = newCost;
+                        prev[nextNode] = cur;
+                        heights[nextNode] = layerHit.Y;
+                        pq.Enqueue(nextNode, newCost);
+                    }
                 }
             }
         }
 
         foreach (var kv in dist)
         {
-            if (kv.Key == unit.Position)
+            if (kv.Key == startNode)
                 continue;
 
-            var path = new List<GridCoord>();
+            var path = new List<GridNode>();
             var c = kv.Key;
-            while (c != unit.Position)
+            while (c != startNode)
             {
                 path.Add(c);
                 c = prev[c];
@@ -477,7 +617,50 @@ public sealed class GameState
         return result;
     }
 
+    public Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)> ComputeReachableCells(Unit unit)
+    {
+        var nodes = ComputeReachableNodes(unit);
+        var result = new Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)>();
+        foreach (var kv in nodes)
+        {
+            GridCoord c = kv.Key.Coord;
+            if (!result.TryGetValue(c, out var existing) || kv.Value.ApCost < existing.ApCost)
+                result[c] = (kv.Value.ApCost, kv.Value.Path.ConvertAll(n => n.Coord));
+        }
+        return result;
+    }
+
     public ActionResult MoveUnit(string unitId, GridCoord destination)
+    {
+        Unit? unit = GetUnit(unitId);
+        if (unit == null || !unit.IsAlive)
+            return new ActionResult(false, "Unit not found or defeated.");
+
+        var nodes = ComputeReachableNodes(unit);
+        GridNode? bestNode = null;
+        int bestCost = int.MaxValue;
+        double bestYDiff = double.PositiveInfinity;
+        foreach (var kv in nodes)
+        {
+            if (kv.Key.Coord != destination) continue;
+            double yDiff = World.TryGetSurfaceForLayer(destination.X + 0.5, destination.Z + 0.5, kv.Key.Layer, out var h)
+                ? Math.Abs(h.Y - unit.WorldY)
+                : 0.0;
+            if (kv.Value.ApCost < bestCost || (kv.Value.ApCost == bestCost && yDiff < bestYDiff))
+            {
+                bestCost = kv.Value.ApCost;
+                bestYDiff = yDiff;
+                bestNode = kv.Key;
+            }
+        }
+
+        if (bestNode == null)
+            return new ActionResult(false, $"Cell {destination} is unreachable with {unit.Ap} AP.");
+
+        return MoveUnitToNode(unitId, bestNode.Value);
+    }
+
+    public ActionResult MoveUnitToNode(string unitId, GridNode destination)
     {
         if (Phase is TurnPhase.Victory or TurnPhase.Defeat)
             return new ActionResult(false, "Match is already over.");
@@ -486,9 +669,9 @@ public sealed class GameState
         if (unit == null || !unit.IsAlive)
             return new ActionResult(false, "Unit not found or defeated.");
 
-        var reachable = ComputeReachableCells(unit);
+        var reachable = ComputeReachableNodes(unit);
         if (!reachable.TryGetValue(destination, out var step))
-            return new ActionResult(false, $"Cell {destination} is unreachable with {unit.Ap} AP.");
+            return new ActionResult(false, $"Node {destination} is unreachable with {unit.Ap} AP.");
 
         PushUndoSnapshot();
         GridCoord oldPos = unit.Position;
@@ -497,16 +680,23 @@ public sealed class GameState
         var executedPath = new List<GridCoord>(step.Path.Count);
         var pathHeights = new List<double>(step.Path.Count);
 
-        foreach (var p in step.Path)
+        foreach (var node in step.Path)
         {
             if (!unit.IsAlive || Phase is TurnPhase.Victory or TurnPhase.Defeat)
                 break;
 
-            unit.Position = p;
+            unit.Position = node.Coord;
+            unit.FloorLayer = node.Layer;
+            unit.LastSnappedPosition = node.Coord;
+            if (World.TryGetSurfaceForLayer(node.X + 0.5, node.Z + 0.5, node.Layer, out var layerHit))
+                unit.WorldY = layerHit.Y;
             SnapAllUnitsToSurface();
-            executedPath.Add(p);
+            executedPath.Add(node.Coord);
             pathHeights.Add(unit.WorldY);
 
+            NaturalTrapSimulation.ResolveTriggeredTraps(this, unit);
+            if (!unit.IsAlive || Phase is TurnPhase.Victory or TurnPhase.Defeat)
+                break;
             if (TryTriggerSpringTraps(unit))
                 break;
             if (TryTriggerOverwatch(unit) && !unit.IsAlive)
@@ -526,6 +716,12 @@ public sealed class GameState
             unit.IsOnFire = true;
             unit.IsWet = false;
             Emit(new FloatingTextEvent(new g3.Vector3d(unit.Position.X + 0.5, unit.WorldY + 1.8, unit.Position.Z + 0.5), "BURNING!", "orange"));
+        }
+        if (unit.IsAlive && World.BurningOilCells.ContainsKey((unit.Position.X, unit.Position.Z)))
+        {
+            unit.IsOnFire = true;
+            unit.Hp = Math.Max(0, unit.Hp - 2);
+            Emit(new FloatingTextEvent(new g3.Vector3d(unit.Position.X + 0.5, unit.WorldY + 1.8, unit.Position.Z + 0.5), "OIL FIRE -2", "orange"));
         }
 
         Log($"{unit.Name} moved to {unit.Position} (-{step.ApCost} AP).");
@@ -886,6 +1082,8 @@ public sealed class GameState
         HazardCountdown = 2;
         if (ActiveHazard == HazardKind.RisingTide)
         {
+            if (Preset == ArenaPreset.SpireCavern)
+                HazardCountdown = 4;
             double boostVol = Math.Max(4.0, World.ConservedWaterVolume * 0.12);
             World.ConservedWaterVolume += boostVol;
             World.WaterLevel += 0.18;

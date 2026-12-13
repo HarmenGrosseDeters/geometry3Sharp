@@ -27,6 +27,7 @@ public static class SaveLoadSystem
         public int X { get; set; }
         public int Z { get; set; }
         public double WorldY { get; set; }
+        public int FloorLayer { get; set; } = -1;
         public int MaxHp { get; set; }
         public int Hp { get; set; }
         public int MaxAp { get; set; }
@@ -66,6 +67,44 @@ public static class SaveLoadSystem
         public int Orientation { get; set; }
     }
 
+    private sealed class DtoBoulder
+    {
+        public string Id { get; set; } = "";
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+        public double Radius { get; set; }
+        public int ChockX { get; set; }
+        public int ChockZ { get; set; }
+        public double DirX { get; set; }
+        public double DirY { get; set; }
+        public double DirZ { get; set; }
+        public bool Released { get; set; }
+        public bool Settled { get; set; }
+        public int Seed { get; set; }
+    }
+
+    private sealed class DtoSinkhole
+    {
+        public int X { get; set; }
+        public int Z { get; set; }
+        public double SurfaceY { get; set; }
+        public double Thickness { get; set; }
+        public bool Collapsed { get; set; }
+    }
+
+    private sealed class DtoGeyser
+    {
+        public int X { get; set; }
+        public int Z { get; set; }
+        public double SurfaceY { get; set; }
+        public int LaunchDx { get; set; }
+        public int LaunchDz { get; set; }
+        public int LaunchDistance { get; set; }
+        public int CycleOffset { get; set; }
+        public bool IsPrimed { get; set; }
+    }
+
     private sealed class DtoSkirmish
     {
         public int Seed { get; set; }
@@ -97,6 +136,7 @@ public static class SaveLoadSystem
         public int ActiveHazard { get; set; }
         public int HazardCountdown { get; set; }
         public int DestroyedBeaconsProcessed { get; set; }
+        public int SquadBlastPool { get; set; } = -1;
         public int Width { get; set; } = 30;
         public int Depth { get; set; } = 30;
         public double? UpperWaterLevel { get; set; }
@@ -117,6 +157,11 @@ public static class SaveLoadSystem
         public List<DtoCellInt> DrainCells { get; set; } = new();
         public List<DtoCellInt> BeaconCells { get; set; } = new();
         public List<DtoCellInt> AqueductTriggerCells { get; set; } = new();
+        public List<DtoCellInt> OilCells { get; set; } = new();
+        public List<DtoCellInt> BurningOilCells { get; set; } = new();
+        public List<DtoBoulder> Boulders { get; set; } = new();
+        public List<DtoSinkhole> Sinkholes { get; set; } = new();
+        public List<DtoGeyser> Geysers { get; set; } = new();
         public List<DtoUnit> Units { get; set; } = new();
         public List<string> CombatLog { get; set; } = new();
         public List<DtoIntent> PendingEnemyIntents { get; set; } = new();
@@ -332,6 +377,7 @@ public static class SaveLoadSystem
             ActiveHazard = (int)s.ActiveHazard,
             HazardCountdown = s.HazardCountdown,
             DestroyedBeaconsProcessed = s.DestroyedBeaconsProcessed,
+            SquadBlastPool = s.SquadBlastPool,
             Width = s.World.Width,
             Depth = s.World.Depth,
             UpperWaterLevel = double.IsNaN(s.World.UpperWaterLevel) ? null : s.World.UpperWaterLevel,
@@ -370,6 +416,27 @@ public static class SaveLoadSystem
             dto.BeaconCells.Add(new DtoCellInt { X = b.X, Z = b.Z });
         foreach (var a in s.World.AqueductTriggerCells)
             dto.AqueductTriggerCells.Add(new DtoCellInt { X = a.X, Z = a.Z });
+        foreach (var (ox, oz) in s.World.OilCells)
+            dto.OilCells.Add(new DtoCellInt { X = ox, Z = oz });
+        foreach (var (ok, ov) in s.World.BurningOilCells)
+            dto.BurningOilCells.Add(new DtoCellInt { X = ok.X, Z = ok.Z, Value = ov });
+        foreach (var b in s.World.Boulders)
+            dto.Boulders.Add(new DtoBoulder
+            {
+                Id = b.Id, X = b.Position.x, Y = b.Position.y, Z = b.Position.z,
+                Radius = b.Radius, ChockX = b.ChockCell.X, ChockZ = b.ChockCell.Z,
+                DirX = b.InitialRollDir.x, DirY = b.InitialRollDir.y, DirZ = b.InitialRollDir.z,
+                Released = b.Released, Settled = b.Settled, Seed = b.Seed
+            });
+        foreach (var sk in s.World.Sinkholes)
+            dto.Sinkholes.Add(new DtoSinkhole { X = sk.Cell.X, Z = sk.Cell.Z, SurfaceY = sk.SurfaceY, Thickness = sk.Thickness, Collapsed = sk.Collapsed });
+        foreach (var gy in s.World.Geysers)
+            dto.Geysers.Add(new DtoGeyser
+            {
+                X = gy.Cell.X, Z = gy.Cell.Z, SurfaceY = gy.SurfaceY,
+                LaunchDx = gy.LaunchDx, LaunchDz = gy.LaunchDz, LaunchDistance = gy.LaunchDistance,
+                CycleOffset = gy.CycleOffset, IsPrimed = gy.IsPrimed
+            });
 
         foreach (var u in s.Units)
         {
@@ -382,6 +449,7 @@ public static class SaveLoadSystem
                 X = u.Position.X,
                 Z = u.Position.Z,
                 WorldY = u.WorldY,
+                FloorLayer = u.FloorLayer,
                 MaxHp = u.MaxHp,
                 Hp = u.Hp,
                 MaxAp = u.MaxAp,
@@ -476,6 +544,24 @@ public static class SaveLoadSystem
         foreach (var d in dto.DrainCells) world.DrainCells.Add((d.X, d.Z));
         foreach (var b in dto.BeaconCells) world.BeaconCells.Add(new GridCoord(b.X, b.Z));
         foreach (var a in dto.AqueductTriggerCells) world.AqueductTriggerCells.Add(new GridCoord(a.X, a.Z));
+        foreach (var o in dto.OilCells) world.OilCells.Add((o.X, o.Z));
+        foreach (var bo in dto.BurningOilCells) world.BurningOilCells[(bo.X, bo.Z)] = bo.Value;
+        foreach (var b in dto.Boulders)
+            world.Boulders.Add(new NaturalBoulder
+            {
+                Id = b.Id, Position = new Vector3d(b.X, b.Y, b.Z), Radius = b.Radius,
+                ChockCell = new GridCoord(b.ChockX, b.ChockZ), InitialRollDir = new Vector3d(b.DirX, b.DirY, b.DirZ),
+                Released = b.Released, Settled = b.Settled, Seed = b.Seed
+            });
+        foreach (var sk in dto.Sinkholes)
+            world.Sinkholes.Add(new SinkholeTrap { Cell = new GridCoord(sk.X, sk.Z), SurfaceY = sk.SurfaceY, Thickness = sk.Thickness, Collapsed = sk.Collapsed });
+        foreach (var gy in dto.Geysers)
+            world.Geysers.Add(new ThermalGeyser
+            {
+                Cell = new GridCoord(gy.X, gy.Z), SurfaceY = gy.SurfaceY,
+                LaunchDx = gy.LaunchDx, LaunchDz = gy.LaunchDz, LaunchDistance = gy.LaunchDistance,
+                CycleOffset = gy.CycleOffset, IsPrimed = gy.IsPrimed
+            });
 
         var state = new GameState(world, (ArenaPreset)dto.Preset, (MissionObjective)dto.Objective, dto.Seed)
         {
@@ -491,6 +577,7 @@ public static class SaveLoadSystem
             ActiveHazard = (HazardKind)dto.ActiveHazard,
             HazardCountdown = dto.HazardCountdown,
             DestroyedBeaconsProcessed = dto.DestroyedBeaconsProcessed,
+            SquadBlastPool = dto.SquadBlastPool,
             ActiveSkirmish = dto.Skirmish == null ? null : new SkirmishConfig(
                 dto.Skirmish.Seed,
                 dto.Skirmish.WaterRatio,
@@ -509,6 +596,7 @@ public static class SaveLoadSystem
             var unit = new Unit(u.Id, u.Name, (Team)u.Team, new GridCoord(u.X, u.Z), u.MaxHp, u.MaxAp, u.BlastCharges, (UnitArchetype)u.Archetype)
             {
                 WorldY = u.WorldY,
+                FloorLayer = u.FloorLayer,
                 Hp = u.Hp,
                 Ap = u.Ap,
                 IsWet = u.IsWet,

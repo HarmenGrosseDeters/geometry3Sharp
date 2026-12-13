@@ -54,6 +54,9 @@ float triplanarFbm(vec3 p, vec3 n) {
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back;
 uniform float u_water_level = -0.15;
+uniform float u_cutaway_max_y = 999.0;
+uniform sampler2D u_depth_tex : hint_depth_texture, filter_linear_mipmap;
+uniform sampler2D u_screen_tex : hint_screen_texture, filter_linear_mipmap;
 varying vec3 wpos;
 varying vec3 wnorm;
 varying float vao;
@@ -62,7 +65,7 @@ void vertex() {
     vec3 wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     vec3 wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
     if (wn.y > 0.65) {
-        float w = sin(wp.x * 2.2 + TIME * 2.1) * cos(wp.z * 2.0 - TIME * 1.6) * 0.024;
+        float w = sin(wp.x * 2.1 + TIME * 2.0) * cos(wp.z * 1.9 - TIME * 1.55) * 0.022;
         VERTEX.y += w;
         wp.y += w;
     }
@@ -72,6 +75,8 @@ void vertex() {
 }
 
 void fragment() {
+    if (wpos.y > u_cutaway_max_y) discard;
+
     vec2 uv1 = wpos.xz * 1.15 + vec2(TIME * 0.14, -TIME * 0.11);
     vec2 uv2 = wpos.xz * 2.35 + vec2(-TIME * 0.18, TIME * 0.16);
     float h1 = fbm2(uv1);
@@ -80,34 +85,50 @@ void fragment() {
     float dhz = (fbm2(uv1 + vec2(0.0, 0.06)) - h1) + (fbm2(uv2 + vec2(0.0, 0.06)) - h2) * 0.7;
 
     vec3 n_world = wnorm.y > 0.45
-        ? normalize(wnorm + vec3(-dhx * 1.35, 0.0, -dhz * 1.35))
+        ? normalize(wnorm + vec3(-dhx * 1.45, 0.0, -dhz * 1.45))
         : wnorm;
     NORMAL = normalize((VIEW_MATRIX * vec4(n_world, 0.0)).xyz);
+
+    // Depth-based Beer-Lambert absorption & screen-space refraction (Forward+ / Vulkan)
+    float raw_depth = textureLod(u_depth_tex, SCREEN_UV, 0.0).r;
+    vec4 scene_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, raw_depth, 1.0);
+    scene_view.xyz /= max(0.0001, abs(scene_view.w)) * sign(scene_view.w);
+    vec4 frag_view = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, FRAGCOORD.z, 1.0);
+    frag_view.xyz /= max(0.0001, abs(frag_view.w)) * sign(frag_view.w);
+    float water_depth = clamp(frag_view.z - scene_view.z, 0.02, 8.0);
+
+    vec2 refr_uv = clamp(SCREEN_UV + vec2(-dhx, -dhz) * 0.024 * clamp(water_depth, 0.0, 1.4), vec2(0.002), vec2(0.998));
+    vec3 under_col = textureLod(u_screen_tex, refr_uv, 0.0).rgb;
 
     float ndotv = clamp(dot(NORMAL, VIEW), 0.0, 1.0);
     float fresnel = pow(1.0 - ndotv, 4.0);
 
-    // Underwater turquoise caustics shimmer
+    // Underwater turquoise caustics & shoreline foam
     float c1 = vnoise2(wpos.xz * 3.8 + vec2(TIME * 0.45, TIME * 0.30));
     float c2 = vnoise2(wpos.xz * 4.4 - vec2(TIME * 0.35, TIME * 0.52));
     float caustics = smoothstep(0.62, 0.92, 1.0 - abs(c1 - c2) * 2.4);
 
-    vec3 deep = vec3(0.04, 0.28, 0.48);
-    vec3 shallow = vec3(0.11, 0.56, 0.70);
-    vec3 skyReflect = vec3(0.58, 0.84, 0.98);
-    vec3 col = mix(deep, shallow, clamp(h1 * 0.65 + 0.32, 0.0, 1.0));
-    col += vec3(0.10, 0.32, 0.36) * caustics;
-    col = mix(col, skyReflect, clamp(fresnel * 0.62, 0.0, 0.65));
+    vec3 deep = vec3(0.03, 0.22, 0.40);
+    vec3 shallow = vec3(0.10, 0.52, 0.66);
+    float absorb = exp(-water_depth * 0.72);
+    vec3 water_tint = mix(deep, shallow, clamp(absorb * 0.85 + h1 * 0.22, 0.0, 1.0));
+    vec3 refracted = mix(water_tint, under_col * vec3(0.72, 0.90, 0.96), absorb * 0.62);
+    refracted += vec3(0.10, 0.30, 0.34) * caustics * (0.35 + absorb * 0.65);
 
-    // Delicate specular crest sparkle
-    float crest = smoothstep(0.68, 0.88, h1 * 0.6 + h2 * 0.5);
-    col += vec3(0.16, 0.24, 0.26) * crest;
-    col *= mix(0.82, 1.05, vao);
+    vec3 skyReflect = vec3(0.56, 0.82, 0.98);
+    vec3 col = mix(refracted, skyReflect, clamp(fresnel * 0.58, 0.0, 0.62));
+
+    // Shoreline contact foam + crest sparkle
+    float foamNoise = vnoise2(wpos.xz * 6.0 + vec2(TIME * 0.3, -TIME * 0.2));
+    float shoreFoam = (1.0 - smoothstep(0.04, 0.34, water_depth)) * smoothstep(0.35, 0.75, foamNoise + h2 * 0.4);
+    float crest = smoothstep(0.70, 0.90, h1 * 0.6 + h2 * 0.5);
+    col = mix(col, vec3(0.82, 0.94, 0.98), clamp(shoreFoam * 0.72 + crest * 0.18, 0.0, 0.85));
+    col *= mix(0.84, 1.05, vao);
 
     ALBEDO = col;
-    ROUGHNESS = 0.06;
-    SPECULAR = 0.92;
-    ALPHA = mix(0.74, 0.86, fresnel * 0.7 + crest * 0.3);
+    ROUGHNESS = mix(0.05, 0.22, shoreFoam);
+    SPECULAR = 0.94;
+    ALPHA = mix(0.86, 0.96, clamp(1.0 - absorb * 0.55 + fresnel * 0.35 + shoreFoam * 0.4, 0.0, 1.0));
 }
 "
             };
@@ -122,6 +143,7 @@ void fragment() {
 shader_type spatial;
 render_mode blend_mix, cull_back;
 uniform float u_water_level = -0.15;
+uniform float u_cutaway_max_y = 999.0;
 varying vec3 wpos;
 varying vec3 wnorm;
 varying float vao;
@@ -135,6 +157,7 @@ void vertex() {
 }
 
 void fragment() {
+    if (wpos.y > u_cutaway_max_y) discard;
     float n1 = triplanarFbm(wpos * 2.6, wnorm);
     float n2 = triplanarFbm(wpos * 6.5 + vec3(5.2, 1.7, 8.4), wnorm);
     float crack = smoothstep(0.03, 0.14, abs(n1 - 0.5));
@@ -290,6 +313,7 @@ void fragment() {
 shader_type spatial;
 render_mode cull_back, depth_draw_opaque;
 uniform float u_water_level = -0.15;
+uniform float u_cutaway_max_y = 999.0;
 varying vec3 wpos;
 varying vec3 wnorm;
 varying float vao;
@@ -302,7 +326,11 @@ void vertex() {{
     vwear = clamp(COLOR.g, 0.0, 1.0);
 }}
 void fragment() {{
+    if (wpos.y > u_cutaway_max_y) discard;
 {fragBody}
+    float cutBand = smoothstep(u_cutaway_max_y - 0.14, u_cutaway_max_y, wpos.y);
+    ALBEDO = mix(ALBEDO, vec3(0.95, 0.62, 0.24), cutBand * 0.55);
+    EMISSION += vec3(0.45, 0.22, 0.04) * cutBand;
 }}
 "
         };

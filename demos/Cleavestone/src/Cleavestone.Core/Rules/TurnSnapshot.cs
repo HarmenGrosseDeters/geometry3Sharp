@@ -23,6 +23,7 @@ public sealed class TurnSnapshot
     public HazardKind ActiveHazard { get; }
     public int HazardCountdown { get; }
     public int DestroyedBeaconsProcessed { get; }
+    public int SquadBlastPool { get; }
 
     private TurnSnapshot(
         TerrainWorld world,
@@ -41,7 +42,8 @@ public sealed class TurnSnapshot
         List<SpringTrap> springTraps,
         HazardKind activeHazard,
         int hazardCountdown,
-        int destroyedBeaconsProcessed)
+        int destroyedBeaconsProcessed,
+        int squadBlastPool)
     {
         World = world;
         Units = units;
@@ -60,6 +62,7 @@ public sealed class TurnSnapshot
         ActiveHazard = activeHazard;
         HazardCountdown = hazardCountdown;
         DestroyedBeaconsProcessed = destroyedBeaconsProcessed;
+        SquadBlastPool = squadBlastPool;
     }
 
     public static TurnSnapshot Capture(GameState state) => new(
@@ -79,5 +82,6 @@ public sealed class TurnSnapshot
         new List<SpringTrap>(state.SpringTraps),
         state.ActiveHazard,
         state.HazardCountdown,
-        state.DestroyedBeaconsProcessed);
+        state.DestroyedBeaconsProcessed,
+        state.SquadBlastPool);
 }

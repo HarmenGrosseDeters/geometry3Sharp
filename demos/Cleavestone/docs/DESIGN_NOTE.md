@@ -38,4 +38,20 @@
    - Flush-joint structures and plateaus merge directly through `ExactMesh.Union` instead of `CombineComponents` appends or artificial expansion gaps, and solid materials (`Bedrock`, `Earth`, `Wood`, `Stone`, `Ice`) share one unified closed manifold mesh (`TerrainWorld.SolidTerrain`) tracked via `ExactMeshBoolean.PreserveTriangleGroups` and `GroupOffsets`, while separate upper/lower hydraulic tiers let shattering the wooden Sluice Gate cascade upper reservoir water into the lower canyon.
 
 7. **UV Atlas Baking, ARAP Bowing & Biharmonic Surge (`UVAtlasGenerator`, `ArapMeshDeformer`, `BiharmonicMeshDeformer`)**
-   - Subdivided Stone Colossus armor, surviving bridges, and pillars unwrap with zero-overlap UV atlases (`UVAtlasGenerator`) and deform cleanly under `ArapMeshDeformer` while preserving baked `[0, 1]²` rune textures (`ProceduralAtlasBaker`), paired with **`Tectonic Surge`** (`BiharmonicMeshDeformer` organic uplift hills).
+   - Subdivided Stone Colossus armor, hero chestplates, surviving bridges, and pillars unwrap with zero-overlap UV atlases (`UVAtlasGenerator`) and deform cleanly under `ArapMeshDeformer` while preserving baked `[0, 1]²` rune/heraldic textures (`ProceduralAtlasBaker`), paired with **`Tectonic Surge`** (`BiharmonicMeshDeformer` organic uplift hills).
+
+---
+
+## Multi-Floor Verticality, Symmetric Natural Traps & Rigid-Body Geometry
+
+8. **Multi-Layer 3D Navigation & Tunneling (`GridNode`, `DigTunnel`)**
+   - `TerrainWorld.GetWalkableSurfaces` samples upward-facing layers filtered by headroom (`>= 1.8 m`), letting heroes and enemies walk directly underneath the Stone Viaduct or inside the `+4 m` Rock Cliff Tunnel (`+9 m` plateau intact overhead) and even share identical `(X, Z)` coordinates on distinct `FloorLayer` elevations. `DigTunnel` cuts a `2.1 m` cliff passage via vertical odd-even ray parity without collapsing overhead bridges.
+
+9. **100% Symmetric Natural Traps (`NaturalBoulder`, `SinkholeTrap`, `ThermalGeyser`, Connected `OilCells`)**
+   - **Perched Boulders:** Destroying a downhill wooden chock (by hero OR enemy AI) launches a deterministic downhill rockfall rolling along mesh normals, smashing wood barricades, crushing any unit in path, and unioning as permanent faceted Stone cover via `ExactMesh.Union`.
+   - **Weight-Sensitive Sinkholes:** Light archetypes (`Ranger`, `Sapper`) cross intact crust safely while heavy units (`Vanguard`, `Shieldbearer`, `Colossus`) or adjacent explosions trigger collapse.
+   - **Telegraphed Thermal Geysers & Connected Oil Slicks:** Geysers prime with a cyan glow 1 turn before erupting and launching occupants upward/outward; igniting any cell in a connected oil pool cascades fire & LOS-blocking smoke across every contiguous cell.
+
+10. **Hinged Pillar Toppling, Shared Blast Pool & Forward+ Visuals**
+    - Under-supported tall slender pillars detach at the base and rotate incrementally around their base hinge until colliding with terrain, crushing units beneath and fusing as walkable bridges (`ExactMesh.Union`) with chained domino impacts.
+    - **Arena 6 (`SpireCavern`, `40×40 m`, `-6 m` to `+18 m`, `24 m` relief)** introduces a shared `SquadBlastPool` (`6` charges) so heavy demolition is a squad-level trade-off, visualized in Godot 4.8 **Vulkan `forward_plus`** with depth/screen-space water refraction, SSAO/SSIL/SDFGI lighting, `PgUp`/`PgDn` architectural cutaway slicing, and GPU `MultiMeshInstance3D` scree/flora scatter.

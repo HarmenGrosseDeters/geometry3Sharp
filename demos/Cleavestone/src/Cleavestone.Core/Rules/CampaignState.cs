@@ -29,7 +29,8 @@ public sealed class CampaignState
         new(1, ArenaPreset.FloodedQuarry, 101, "Flooded Quarry", 0),
         new(2, ArenaPreset.FrozenCauseway, 202, "Frozen Causeway", 2),
         new(3, ArenaPreset.SunkenSpire, 303, "The Sunken Spire", 0),
-        new(4, ArenaPreset.IronAqueductCitadel, 505, "Iron Aqueduct Citadel", 0)
+        new(4, ArenaPreset.IronAqueductCitadel, 505, "Iron Aqueduct Citadel", 0),
+        new(5, ArenaPreset.SpireCavern, 606, "Vertical Spire Cavern", 0)
     };
 
     public int CurrentMissionIndex { get; set; }

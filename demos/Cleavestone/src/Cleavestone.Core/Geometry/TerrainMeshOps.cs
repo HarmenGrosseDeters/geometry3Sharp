@@ -103,6 +103,23 @@ public static class TerrainMeshOps
         }.Generate().MakeDMesh();
     }
 
+    public static DMesh3 CreateFacetedRock(Vector3d center, double radius, int seed = 7)
+    {
+        DMesh3 sphere = CreateSphere(center, radius, edgeVertices: 3);
+        foreach (int vid in sphere.VertexIndices())
+        {
+            Vector3d d = sphere.GetVertex(vid) - center;
+            double len = d.Length;
+            if (len < 1e-8) continue;
+            d /= len;
+            double h = Math.Sin(d.x * (12.9898 + seed) + d.y * 78.233 + d.z * 37.719) * 43758.5453;
+            double frac = h - Math.Floor(h);
+            double scale = 0.84 + 0.28 * frac;
+            sphere.SetVertex(vid, center + d * (radius * scale));
+        }
+        return sphere;
+    }
+
     /// <summary>
     /// Creates a closed, manifold triangular-prism ramp rising from minY to maxY in the specified direction.
     /// </summary>

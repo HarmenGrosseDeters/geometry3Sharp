@@ -166,6 +166,7 @@ public sealed class HudController
         _presetSelector.AddItem("The Sunken Spire", (int)ArenaPreset.SunkenSpire);
         _presetSelector.AddItem("Custom Skirmish", (int)ArenaPreset.CustomSkirmish);
         _presetSelector.AddItem("5: Citadel 60x60", (int)ArenaPreset.IronAqueductCitadel);
+        _presetSelector.AddItem("6: Spire Cavern (24m)", (int)ArenaPreset.SpireCavern);
         _presetSelector.ItemSelected += idx => PresetSelected?.Invoke((ArenaPreset)_presetSelector.GetItemId((int)idx));
         topRow.AddChild(_presetSelector);
 
@@ -875,22 +876,24 @@ public sealed class HudController
                     ? "\nAqueduct: BREACHED (Canyon Flooded!)"
                     : $"\nAqueduct: INTACT ({state.World.UpperWaterVolume:F0}m3 @ +4.8m)");
 
+            int blastLeft = state.GetAvailableBlastCharges(sel);
+            string blastTag = state.SquadBlastPool >= 0 ? $"{blastLeft} (Squad)" : $"{blastLeft}";
             string dashCd = sel.DashCooldown == 0 ? "Ready" : $"CD {sel.DashCooldown}t";
 
             _unitLabel.Text =
-                $"SELECTED: {sel.Name} ({sel.Position})\n" +
+                $"SELECTED: {sel.Name} ({sel.Position} L{Math.Max(0, sel.FloorLayer)} Y={sel.WorldY:F1}m)\n" +
                 $"HP: {sel.Hp}/{sel.MaxHp}   AP: {sel.Ap}/{sel.MaxAp}   Dash[G]: {dashCd}\n" +
-                string.Create(inv, $"Blasts: {sel.BlastCharges}   Earth: {state.EarthReserve:F1} m3\n") +
+                string.Create(inv, $"Blasts: {blastTag}   Earth: {state.EarthReserve:F1} m3\n") +
                 $"Status: {status} | Hazard: {hazardText}" +
                 aqueductText +
                 $"\nUpgrades: {upgText}\n\n" +
                 "SQUAD:\n" +
                 string.Join("\n", state.Units.Where(u => u.Team == Team.Player)
-                    .Select(u => $"  {u.Name}: {(u.IsAlive ? $"{u.Hp}/{u.MaxHp}HP {u.Ap}AP ({u.BlastCharges}B)" : "DOWN")}")) +
-                "\n\nMATERIALS:\n" +
-                "  Earth: Dig(+Reserve)/Raise | Wood: Burns/Cuts\n" +
-                "  Stone: Blast/Cut/Spire     | Ice: Walk/Slide/Floes\n" +
-                "  Steam: Smoke LOS           | Traps: " + state.SpringTraps.Count;
+                    .Select(u => $"  {u.Name}: {(u.IsAlive ? $"{u.Hp}/{u.MaxHp}HP {u.Ap}AP ({state.GetAvailableBlastCharges(u)}B)" : "DOWN")}")) +
+                "\n\nMATERIALS & TRAPS:\n" +
+                "  Earth: Dig/Tunnel/Raise | Wood: Burns/Cuts\n" +
+                "  Stone: Blast/Cut/Topple  | Ice: Slide/Floes\n" +
+                $"  PgUp/PgDn: Cutaway | Oil:{state.World.OilCells.Count} | Traps:{state.SpringTraps.Count}";
         }
 
         int intentCount = state.PendingEnemyIntents.Count;

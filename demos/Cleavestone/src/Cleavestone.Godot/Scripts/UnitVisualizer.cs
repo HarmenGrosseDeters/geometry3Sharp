@@ -23,6 +23,32 @@ public sealed class UnitVisualizer
     private static ArrayMesh? _colossusStaggeredMesh;
     private static StandardMaterial3D? _colossusArmoredMat;
     private static StandardMaterial3D? _colossusStaggeredMat;
+    private static ArrayMesh? _heroCuirassMesh;
+    private static UvAtlasBundle? _heroCuirassAtlas;
+    private static readonly Dictionary<UnitArchetype, StandardMaterial3D> _heroArmorMats = new();
+
+    private static (ArrayMesh Mesh, StandardMaterial3D Material) EnsureHeroCuirassAsset(
+        UnitArchetype archetype,
+        Color primary,
+        Color armor,
+        Color accent)
+    {
+        if (_heroCuirassMesh == null || _heroCuirassAtlas == null)
+        {
+            DMesh3 rest = MeshDeformationOps.CreateSubdividedBox(-0.22, 0.67, -0.155, 0.22, 1.02, 0.155, edgeVertices: 5);
+            _heroCuirassAtlas = MeshDeformationOps.BuildUvAtlas(rest, MaterialKind.Stone, "HeroCuirass:UvAtlas");
+            DMesh3 tapered = MeshDeformationOps.DeformPillarLeanArap(rest, new g3.Vector3d(0.0, 0.0, -0.02), twistRadians: 0.0);
+            DMesh3 atlasMesh = MeshDeformationOps.ApplyPositionsToAtlas(tapered, _heroCuirassAtlas);
+            _heroCuirassMesh = MeshConverter.ToGodotArrayMeshWithAtlasUvs(atlasMesh, _heroCuirassAtlas.Uvs);
+        }
+
+        if (!_heroArmorMats.TryGetValue(archetype, out var mat))
+        {
+            mat = ProceduralAtlasBaker.BakeCharacterArmorAtlas(_heroCuirassAtlas, primary, armor, accent);
+            _heroArmorMats[archetype] = mat;
+        }
+        return (_heroCuirassMesh, mat);
+    }
 
     private static void EnsureColossusAssets()
     {
@@ -196,8 +222,14 @@ public sealed class UnitVisualizer
         Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)>? reachable = null;
         if (showReachable && selected != null && selected.IsAlive && selected.Team == Team.Player)
         {
-            reachable = state.ComputeReachableCells(selected);
-            _reachableNode.Mesh = BuildReachableMesh(state.World, reachable.Keys);
+            var reachableNodes = state.ComputeReachableNodes(selected);
+            reachable = new Dictionary<GridCoord, (int ApCost, List<GridCoord> Path)>();
+            foreach (var kv in reachableNodes)
+            {
+                if (!reachable.TryGetValue(kv.Key.Coord, out var ex) || kv.Value.ApCost < ex.ApCost)
+                    reachable[kv.Key.Coord] = (kv.Value.ApCost, kv.Value.Path.ConvertAll(n => n.Coord));
+            }
+            _reachableNode.Mesh = BuildReachableNodesMesh(state.World, reachableNodes.Keys);
         }
         else
         {
@@ -454,7 +486,8 @@ public sealed class UnitVisualizer
             root.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.14f, 0.40f, 0.16f) }, Position = new Vector3(-0.11f, 0.30f, 0), MaterialOverride = darkMat });
             root.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.14f, 0.40f, 0.16f) }, Position = new Vector3(0.11f, 0.30f, 0), MaterialOverride = darkMat });
             root.AddChild(new MeshInstance3D { Mesh = new CylinderMesh { TopRadius = 0.22f, BottomRadius = 0.18f, Height = 0.54f, RadialSegments = 12 }, Position = new Vector3(0, 0.74f, 0), MaterialOverride = clothMat });
-            root.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.42f, 0.32f, 0.30f) }, Position = new Vector3(0, 0.84f, 0), MaterialOverride = metalMat });
+            var (cuirassMesh, cuirassMat) = EnsureHeroCuirassAsset(unit.Archetype, primary, armor, visorCol);
+            root.AddChild(new MeshInstance3D { Name = "CuirassAtlas", Mesh = cuirassMesh, MaterialOverride = cuirassMat });
 
             // Twin shoulder pauldrons
             root.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(0.16f, 0.18f, 0.24f) }, Position = new Vector3(-0.26f, 0.96f, 0), RotationDegrees = new Vector3(0, 0, 12), MaterialOverride = metalMat });
@@ -596,6 +629,45 @@ public sealed class UnitVisualizer
         });
 
         return root;
+    }
+
+    private static ArrayMesh BuildReachableNodesMesh(TerrainWorld world, IEnumerable<GridNode> nodes)
+    {
+        var mesh = new ArrayMesh();
+        var verts = new List<Vector3>();
+        var indices = new List<int>();
+        int idx = 0;
+
+        foreach (var n in nodes)
+        {
+            if (!world.TryGetSurfaceForLayer(n.X + 0.5, n.Z + 0.5, n.Layer, out var hit))
+                continue;
+
+            float y = (float)hit.Y + 0.04f;
+            float x0 = n.X + 0.08f;
+            float x1 = n.X + 0.92f;
+            float z0 = n.Z + 0.08f;
+            float z1 = n.Z + 0.92f;
+
+            verts.Add(new Vector3(x0, y, z0));
+            verts.Add(new Vector3(x1, y, z0));
+            verts.Add(new Vector3(x1, y, z1));
+            verts.Add(new Vector3(x0, y, z1));
+
+            indices.Add(idx); indices.Add(idx + 1); indices.Add(idx + 2);
+            indices.Add(idx); indices.Add(idx + 2); indices.Add(idx + 3);
+            idx += 4;
+        }
+
+        if (verts.Count == 0)
+            return mesh;
+
+        var arrays = new global::Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = verts.ToArray();
+        arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
     }
 
     private static ArrayMesh BuildReachableMesh(TerrainWorld world, IEnumerable<GridCoord> cells)
