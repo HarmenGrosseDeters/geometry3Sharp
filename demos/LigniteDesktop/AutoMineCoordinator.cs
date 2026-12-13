@@ -6,6 +6,15 @@ using G3Demos.Demos;
 
 namespace LigniteDesktop
 {
+    public enum ExcavatorPhase
+    {
+        Positioning,
+        Cutting,
+        SteppingTerrace,
+        Advancing,
+        Bandruecken
+    }
+
     public sealed class AutoExcavatorUnit
     {
         public string Id { get; }
@@ -28,14 +37,31 @@ namespace LigniteDesktop
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
+        public ExcavatorPhase Phase { get; private set; } = ExcavatorPhase.Positioning;
+        public bool IsCuttingNow => Phase == ExcavatorPhase.Cutting && _activeCuttingContact;
+        public int TerraceIndex { get; private set; }
+        public int TerraceCount { get; private set; } = 1;
+        public double ActiveTerraceFloorZ { get; private set; }
+        public double ActiveTerraceTopZ { get; private set; }
+        public double StationCrestZ { get; private set; }
+        public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
+        public bool IsCoalTargeted { get; set; }
 
+        readonly List<double> _terraceFloors = new List<double>();
         float _slewDir = 1f;
         int _stationDir = 1;
-        bool _advancing;
-        float _prevBoomSlew;
+        float _cutFrontSlew;
+        float _stripStartSlew;
+        double _lastStripVol;
         double _digBudgetBankM3;
+        double _lastCapBankPerSec;
         int _slicesSinceBeltShift;
-        public float CooldownSeconds => _cooldown;
+        bool _terracesInitialized;
+        bool _hasEverPositioned;
+        bool _activeCuttingContact;
+        public float CooldownSeconds => _cooldown + (_digBudgetBankM3 < 0.0 && _lastCapBankPerSec > 0.0 && !double.IsInfinity(_lastCapBankPerSec)
+            ? (float)(-_digBudgetBankM3 / _lastCapBankPerSec)
+            : 0f);
         float _cooldown;       // remaining downtime (e.g. Bandruecken) before next crawler advance
         MiningOptions _opts;
 
@@ -53,164 +79,335 @@ namespace LigniteDesktop
                 Yaw = stations[0].TravelHeading;
                 float axisRel0 = Wrap(stations[0].Axis - Yaw);
                 BoomSlew = axisRel0 - stations[0].Lo;
-                _prevBoomSlew = BoomSlew;
+                _cutFrontSlew = BoomSlew;
+                _stripStartSlew = BoomSlew;
             } else if (benchLine.Count > 0) {
                 Pos = benchLine[0];
             }
         }
 
+        /// <summary>
+        /// Exact inverse kinematics for the Dx11Viewport bucket-wheel boom:
+        /// returns the Y-rotation angle (rad, negative = boom lifted UP, positive = dipped DOWN)
+        /// that places the bucket wheel bottom cleanly on <paramref name="terraceFloorZ"/>.
+        /// </summary>
+        public static float ComputeBoomPitchForTerrace(ExcavatorSpec spec, double standZ, double terraceFloorZ)
+        {
+            double reach = spec?.Reach ?? 85.0;
+            double wheel = spec?.Wheel ?? 21.6;
+            double dx = Math.Max(10.0, reach - 4.0);
+            double dz0 = wheel * 0.5 + 1.0 - 30.0;
+            double R = Math.Sqrt(dx * dx + dz0 * dz0);
+            double alpha0 = Math.Atan2(dz0, dx);
+            double targetHubRelZ = (terraceFloorZ - standZ) + wheel * 0.5 + 0.5;
+            double sinArg = Math.Clamp((targetHubRelZ - 30.0) / R, -0.58, 0.58);
+            return (float)Math.Clamp(alpha0 - Math.Asin(sinArg), -0.46, 0.34);
+        }
+
         public void SyncGround(DgmTileStore store)
         {
-            if (store != null) Z = store.SampleHeight(Pos.X, Pos.Y);
+            if (store == null) return;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+            if (Stations.Count > 0) {
+                Station st = Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)];
+                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
+            }
+        }
+
+        void SetupStationTerraces(DgmTileStore store, Station st, bool snapPose)
+        {
+            double standZ = store.SampleHeight(Pos.X, Pos.Y);
+            double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
+            double deep = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
+            double floorZ = standZ - deep;
+            double maxTopZ = standZ + high;
+
+            // Sample actual terrain crest across this station's cut sector so terraces always start at the real top of the face
+            double rIn = MiningPlan.ClearanceRadius(_opts);
+            double rOut = MiningPlan.OuterRadius(_opts);
+            double zCrest = floorZ;
+            const int angSteps = 11, radSteps = 7;
+            for (int ia = 0; ia < angSteps; ++ia) {
+                double a = st.Axis - st.Lo + (st.Lo + st.Hi) * ((double)ia / (angSteps - 1));
+                double ca = Math.Cos(a), sa = Math.Sin(a);
+                for (int ir = 0; ir < radSteps; ++ir) {
+                    double r = rIn + (rOut - rIn) * ((double)ir / (radSteps - 1));
+                    double px = Pos.X + ca * r;
+                    double py = Pos.Y + sa * r;
+                    if (px < 1.0 || py < 1.0 || px >= store.WidthMetres - 1.0 || py >= store.HeightMetres - 1.0) continue;
+                    double h = store.SampleHeight(px, py);
+                    if (h > zCrest) zCrest = h;
+                }
+            }
+            zCrest = Math.Clamp(zCrest, floorZ, maxTopZ);
+
+            // Real BWE top-down terrace height (Scheibenhöhe ≈ 0.50 * wheel diameter, ~10.8 m for Bagger 288)
+            double hSlice = Math.Clamp((Spec?.Wheel ?? 21.6) * 0.50, 7.0, 12.0);
+            int nTerraces = _opts.Terraces > 1
+                ? Math.Clamp(_opts.Terraces, 1, 6)
+                : (zCrest - floorZ <= 1.0 ? 1 : Math.Clamp((int)Math.Ceiling((zCrest - floorZ) / hSlice), 1, 5));
+
+            _terraceFloors.Clear();
+            double stepH = (zCrest - floorZ) / nTerraces;
+            for (int k = 0; k < nTerraces; ++k) {
+                double tf = (k == nTerraces - 1) ? floorZ : zCrest - (k + 1) * stepH;
+                _terraceFloors.Add(tf);
+            }
+
+            TerraceIndex = 0;
+            TerraceCount = _terraceFloors.Count;
+            StationCrestZ = zCrest;
+            ActiveTerraceTopZ = zCrest;
+            ActiveTerraceFloorZ = _terraceFloors[0];
+            _terracesInitialized = true;
+
+            float axisRel = Wrap(st.Axis - Yaw);
+            float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
+            _cutFrontSlew = _slewDir > 0 ? lo : hi;
+            _stripStartSlew = _cutFrontSlew;
+            _lastStripVol = 0.0;
+            _activeCuttingContact = false;
+
+            float targetPitch = ComputeBoomPitchForTerrace(Spec, standZ, ActiveTerraceFloorZ);
+            if (snapPose) {
+                BoomSlew = _cutFrontSlew;
+                BoomPitch = targetPitch;
+                _hasEverPositioned = true;
+                Phase = ExcavatorPhase.Cutting;
+            } else {
+                Phase = ExcavatorPhase.Positioning;
+            }
         }
 
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
-            WheelSpin += realDt * 4.5f;
             if (Stations.Count == 0 || store == null) return;
             if (StationIndex >= Stations.Count) StationIndex = 0;
-
             Station st = Stations[StationIndex];
-            if (_advancing) {
-                Vector2 diff = st.Pivot - Pos;
-                float dist = diff.Length();
-                float step = MathF.Min(dist, 0.12f * simDt);
-                if (dist > 0.5f) {
-                    Yaw = MathF.Atan2(diff.Y, diff.X);
-                    Pos += Vector2.Normalize(diff) * step;
-                }
-                if (dist <= 1.0f) {
-                    Pos = st.Pivot;
-                    Yaw = st.TravelHeading;
-                    _advancing = false;
-                    float axisRel0 = Wrap(st.Axis - Yaw);
-                    BoomSlew = _slewDir > 0 ? axisRel0 - st.Lo : axisRel0 + st.Hi;
-                    _prevBoomSlew = BoomSlew;
-                    _digBudgetBankM3 = 0.0;
-                }
-                Z = store.SampleHeight(Pos.X, Pos.Y);
-                return;
-            }
+            if (!_terracesInitialized)
+                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
 
-            if (_cooldown > 0f) {
+            _activeCuttingContact = false;
+            Z = store.SampleHeight(Pos.X, Pos.Y);
+
+            // 1. Bandruecken downtime: wheel stopped, boom parked clear of the slope
+            if (Phase == ExcavatorPhase.Bandruecken || _cooldown > 0f) {
+                Phase = ExcavatorPhase.Bandruecken;
+                float parkPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 4.0);
+                BoomPitch = MoveToward(BoomPitch, parkPitch, 0.045f * simDt);
                 _cooldown -= simDt;
                 if (_cooldown <= 0f) {
                     _cooldown = 0f;
-                    _advancing = true;
+                    Phase = ExcavatorPhase.Advancing;
                 }
-                Z = store.SampleHeight(Pos.X, Pos.Y);
                 return;
             }
 
-            // Accrue bank-volume digging budget strictly at nominal hourly capacity (never exceeds 1.0x utilization).
-            // Batch small ticks (up to ~15 s of digging) so CarveSector is not invoked for tiny 2 s slivers.
-            double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
-                ? Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
-                : double.PositiveInfinity;
-            if (!double.IsInfinity(capBankPerSec))
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0f, simDt), Math.Max(capBankPerSec * 20.0, 2.0));
-            else
-                _digBudgetBankM3 = double.PositiveInfinity;
+            // 2. Crawler travel between stations: realistic speed (7.2 m/min), smooth turning radius, world-stabilized boom
+            if (Phase == ExcavatorPhase.Advancing) {
+                float travelPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 3.0);
+                BoomPitch = MoveToward(BoomPitch, travelPitch, 0.045f * simDt);
+
+                Vector2 diff = st.Pivot - Pos;
+                float dist = diff.Length();
+                if (dist > 1.0f) {
+                    float desiredYaw = MathF.Atan2(diff.Y, diff.X);
+                    float yawDelta = Wrap(desiredYaw - Yaw);
+                    float maxTurn = MathF.Max(0.002f, 0.025f * simDt);
+                    float appliedYaw = Math.Clamp(yawDelta, -maxTurn, maxTurn);
+                    Yaw = Wrap(Yaw + appliedYaw);
+                    // Compensate BoomSlew for crawler turn so the 83 m boom stays steady in world space
+                    BoomSlew = Wrap(BoomSlew - appliedYaw);
+
+                    float alignFactor = MathF.Max(0.25f, MathF.Cos(MathF.Min(MathF.Abs(yawDelta), MathF.PI * 0.5f)));
+                    float step = MathF.Min(dist, 0.12f * alignFactor * simDt);
+                    Pos += Vector2.Normalize(diff) * step;
+                    Z = store.SampleHeight(Pos.X, Pos.Y);
+                    return;
+                }
+
+                // Final station alignment: smooth yaw turn to st.TravelHeading without whipping the boom
+                Pos = st.Pivot;
+                float finalYawDiff = Wrap(st.TravelHeading - Yaw);
+                float alignStep = MathF.Max(0.004f, 0.03f * simDt);
+                if (MathF.Abs(finalYawDiff) > alignStep) {
+                    float dYaw = Math.Clamp(finalYawDiff, -alignStep, alignStep);
+                    Yaw = Wrap(Yaw + dYaw);
+                    BoomSlew = Wrap(BoomSlew - dYaw);
+                    Z = store.SampleHeight(Pos.X, Pos.Y);
+                    return;
+                }
+                BoomSlew = Wrap(BoomSlew - finalYawDiff);
+                Yaw = st.TravelHeading;
+                _digBudgetBankM3 = 0.0;
+                SetupStationTerraces(store, st, snapPose: false);
+                Z = store.SampleHeight(Pos.X, Pos.Y);
+                return;
+            }
 
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
-            BoomPitch = _opts.Kind == CutKind.Deep ? -0.18f : 0.14f;
+            float targetPitch = ComputeBoomPitchForTerrace(Spec, Z, ActiveTerraceFloorZ);
 
-            double minCarveBatch = double.IsInfinity(capBankPerSec) ? 0.0 : Math.Min(120.0, Math.Max(1.0, capBankPerSec * 12.0));
-            if (_digBudgetBankM3 < minCarveBatch) {
-                // Visual slow creep across the active face while accumulating the next bucket-wheel slice batch
-                BoomSlew = Math.Clamp(BoomSlew + _slewDir * 0.008f * simDt, lo, hi);
-                Z = store.SampleHeight(Pos.X, Pos.Y);
+            // 3. Boom hoist & empty slew positioning (top terrace start or terrace step-down)
+            if (Phase == ExcavatorPhase.Positioning || Phase == ExcavatorPhase.SteppingTerrace) {
+                WheelSpin -= MathF.Min(realDt * 1.2f, MathF.Max(realDt * 0.25f, simDt * 0.08f));
+                BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
+                BoomSlew = MoveToward(BoomSlew, _cutFrontSlew, 0.018f * simDt);
+                if (MathF.Abs(BoomPitch - targetPitch) <= 0.015f && MathF.Abs(BoomSlew - _cutFrontSlew) <= 0.015f) {
+                    BoomPitch = targetPitch;
+                    BoomSlew = _cutFrontSlew;
+                    _stripStartSlew = _cutFrontSlew;
+                    _lastStripVol = 0.0;
+                    _hasEverPositioned = true;
+                    Phase = ExcavatorPhase.Cutting;
+                }
                 return;
             }
 
-            // Advance a small candidate angular window and carve progressively at <= _digBudgetBankM3.
-            // BoomSlew only moves forward once the current angular wedge is completely cleared down to floorZ.
-            float targetSlew = Math.Clamp(_prevBoomSlew + _slewDir * MathF.Min(0.08f, 0.035f * MathF.Max(1.0f, simDt * 4f)), lo, hi);
-            float a0 = MathF.Max(lo, MathF.Min(_prevBoomSlew, targetSlew) - 0.01f);
-            float a1 = MathF.Min(hi, MathF.Max(_prevBoomSlew, targetSlew) + 0.01f);
-            bool wedgeCleared = true;
+            // 4. Active top-down terrace cutting: overshot upward wheel spin (negative Y-rot) + exact volume-paced sweep front
+            WheelSpin -= MathF.Min(realDt * 7.5f, MathF.Max(realDt * 1.1f, simDt * 0.35f));
+            BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
 
-            if (a1 > a0 + 1e-4f && _digBudgetBankM3 > 1e-4) {
-                double standZ = store.SampleHeight(Pos.X, Pos.Y);
-                double high = _opts.Kind == CutKind.Deep ? 0 : _opts.HighWindow;
-                double deep = _opts.Kind == CutKind.High ? 0 : _opts.DeepWindow;
-                double floor = standZ - deep, window = Math.Max(2.0, high + deep);
+            double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
+                ? Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                : double.PositiveInfinity;
+            _lastCapBankPerSec = capBankPerSec;
 
+            if (!double.IsInfinity(capBankPerSec)) {
+                double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0f, simDt), maxReserve);
+            } else {
+                _digBudgetBankM3 = double.PositiveInfinity;
+            }
+
+            double window = Math.Max(1.0, ActiveTerraceTopZ - ActiveTerraceFloorZ + 0.5);
+            double rIn = MiningPlan.ClearanceRadius(_opts);
+            double rOut = MiningPlan.OuterRadius(_opts);
+            double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+
+            // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
+            // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
+            // thin-shaving quantization loss) and exact signed capacity accounting.
+            float stripRad = double.IsInfinity(_digBudgetBankM3)
+                ? 0.14f
+                : Math.Clamp(0.025f * (float)Math.Sqrt(Math.Max(1.0, _digBudgetBankM3 / 120.0)), 0.025f, 0.14f);
+            float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
+            int maxStrips = 32;
+
+            while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
+                bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);
+                if (reachedEnd) break;
+
+                float prevFront = _cutFrontSlew;
+                float nextFront = Math.Clamp(prevFront + _slewDir * stripRad, lo, hi);
+                float a0 = MathF.Min(prevFront, nextFront) - 0.003f;
+                float a1 = MathF.Max(prevFront, nextFront) + 0.003f;
                 float midWorld = Wrap(Yaw + 0.5f * (a0 + a1));
-                float halfArc = MathF.Max(0.01f, 0.5f * (a1 - a0));
+                float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
-                double budgetBefore = _digBudgetBankM3;
                 double[] before = (double[])store.RemovedByClass.Clone();
                 var cutTiles = store.CarveSector(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    MiningPlan.ClearanceRadius(_opts), MiningPlan.OuterRadius(_opts),
-                    floor, window, Math.Tan(_opts.BatterDeg * Math.PI / 180.0), out double removed,
-                    maxVolumeM3: budgetBefore);
+                    rIn, rOut, ActiveTerraceFloorZ, window, tanB, out double removed,
+                    maxVolumeM3: double.PositiveInfinity);
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
-                if (!double.IsInfinity(_digBudgetBankM3))
-                    _digBudgetBankM3 = Math.Max(0.0, _digBudgetBankM3 - removed);
-                // If this wedge consumed >= 95% of the available tick budget, stay on this wedge until it is fully carved down to floorZ
-                if (!double.IsInfinity(budgetBefore) && removed >= budgetBefore * 0.95 && budgetBefore > 0.1)
-                    wedgeCleared = false;
 
                 if (removed > 0.05) {
+                    _activeCuttingContact = true;
+                    _stripStartSlew = prevFront;
+                    _cutFrontSlew = nextFront;
+                    _lastStripVol = removed;
+                    if (!double.IsInfinity(_digBudgetBankM3))
+                        _digBudgetBankM3 -= removed;
+
                     ExcavatedBankM3 += removed;
                     PassCutBankM3 += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? coalAssayFn(Pos.X, Pos.Y, standZ)
+                        ? coalAssayFn(Pos.X, Pos.Y, Z)
                         : null;
-                    net.EnqueueCut(delta, Id, AssignedSpreaderId,
+                    net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
+                } else {
+                    // Empty air in this strip: glide across at realistic empty-slew speed without hoarding cut budget
+                    float stepRad = MathF.Abs(nextFront - prevFront);
+                    _stripStartSlew = prevFront;
+                    _cutFrontSlew = nextFront;
+                    _lastStripVol = 0.0;
+                    if (!double.IsInfinity(capBankPerSec))
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0);
+                    airBudgetRad -= stepRad;
+                    if (airBudgetRad <= 0f) break;
                 }
-            } else if (a1 > a0 + 1e-4f) {
-                wedgeCleared = false;
             }
 
-            if (wedgeCleared) {
-                BoomSlew = targetSlew;
-                _prevBoomSlew = targetSlew;
+            // Smooth monotonic visual BoomSlew tracking (zero backward jitter while chewing off a strip)
+            if (_digBudgetBankM3 < 0.0 && _lastStripVol > 0.05) {
+                _activeCuttingContact = true;
+                float frac = Math.Clamp(1f - (float)(-_digBudgetBankM3 / _lastStripVol), 0f, 1f);
+                float targetVis = _stripStartSlew + (_cutFrontSlew - _stripStartSlew) * frac;
+                BoomSlew = _slewDir > 0
+                    ? Math.Clamp(MathF.Max(BoomSlew, targetVis), lo, hi)
+                    : Math.Clamp(MathF.Min(BoomSlew, targetVis), lo, hi);
             } else {
-                // Visual micro-oscillation / slow creep across active cutting face while digging down the wedge
-                BoomSlew = 0.5f * (_prevBoomSlew + targetSlew);
+                BoomSlew = Math.Clamp(_cutFrontSlew, lo, hi);
             }
 
-            bool finishedSweep = wedgeCleared && ((_slewDir > 0 && BoomSlew >= hi - 1e-4f) || (_slewDir < 0 && BoomSlew <= lo + 1e-4f));
+            bool finishedSweep = ((_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f))
+                              && _digBudgetBankM3 >= -0.05;
             if (finishedSweep) {
-                BoomSlew = Math.Clamp(BoomSlew, lo, hi);
-                _prevBoomSlew = BoomSlew;
+                BoomSlew = Math.Clamp(_cutFrontSlew, lo, hi);
                 _slewDir = -_slewDir;
 
-                int nextIdx = StationIndex + _stationDir;
-                float extraDowntime = 0f;
-                if (nextIdx < 0 || nextIdx >= Stations.Count) {
-                    _stationDir = -_stationDir;
-                    if (PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
-                        // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
-                        AdvanceSliceIntoFace(store);
-                        _slicesSinceBeltShift++;
-                        PassCutBankM3 = 0.0;
-                        int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
-                        if (_slicesSinceBeltShift >= slicesPerShift) {
-                            PerformBandruecken(store, net, _slicesSinceBeltShift * _opts.CutDepth);
-                            CompletedPasses++;
-                            BeltShiftCount++;
-                            _slicesSinceBeltShift = 0;
-                            extraDowntime = BandrueckenDowntimeSeconds;
+                if (TerraceIndex + 1 < TerraceCount) {
+                    // Step DOWN to the next horizontal terrace (Scheibe) at the same station
+                    TerraceIndex++;
+                    ActiveTerraceTopZ = ActiveTerraceFloorZ;
+                    ActiveTerraceFloorZ = _terraceFloors[TerraceIndex];
+                    _cutFrontSlew = BoomSlew;
+                    _stripStartSlew = BoomSlew;
+                    _lastStripVol = 0.0;
+                    Phase = ExcavatorPhase.SteppingTerrace;
+                } else {
+                    // All top-down terraces finished at this station -> advance to the next station along the bench
+                    int nextIdx = StationIndex + _stationDir;
+                    float extraDowntime = 0f;
+                    if (nextIdx < 0 || nextIdx >= Stations.Count) {
+                        _stationDir = -_stationDir;
+                        if (PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
+                            // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
+                            AdvanceSliceIntoFace(store);
+                            _slicesSinceBeltShift++;
+                            PassCutBankM3 = 0.0;
+                            int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
+                            if (_slicesSinceBeltShift >= slicesPerShift) {
+                                PerformBandruecken(store, net, _slicesSinceBeltShift * _opts.CutDepth);
+                                CompletedPasses++;
+                                BeltShiftCount++;
+                                _slicesSinceBeltShift = 0;
+                                extraDowntime = BandrueckenDowntimeSeconds;
+                            }
+                            nextIdx = Math.Clamp(StationIndex, 0, Stations.Count - 1);
+                        } else {
+                            nextIdx = Math.Clamp(StationIndex + _stationDir, 0, Stations.Count - 1);
                         }
-                        nextIdx = Math.Clamp(StationIndex, 0, Stations.Count - 1);
-                    } else {
-                        nextIdx = Math.Clamp(StationIndex + _stationDir, 0, Stations.Count - 1);
                     }
+                    StationIndex = nextIdx;
+                    _terracesInitialized = false;
+                    _cooldown = extraDowntime;
+                    Phase = _cooldown > 0f ? ExcavatorPhase.Bandruecken : ExcavatorPhase.Advancing;
                 }
-                StationIndex = nextIdx;
-                _cooldown = extraDowntime;
-                if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        static float MoveToward(float current, float target, float maxDelta)
+        {
+            if (MathF.Abs(target - current) <= maxDelta) return target;
+            return current + MathF.Sign(target - current) * maxDelta;
         }
 
         /// <summary> Shortest time (s) in which a machine of this spec can dig <paramref name="bankM3"/> of bank volume: the material swells by SpreaderAgent.SwellFactor and the loose volume per hour is bounded by the spec's capacity. </summary>
@@ -592,7 +789,9 @@ namespace LigniteDesktop
             for (int i = 0; i < opt.SelectedBenches.Count; ++i) {
                 var b = opt.SelectedBenches[i];
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
-                var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options);
+                var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options) {
+                    IsCoalTargeted = b.CoalBankM3 > b.OverburdenBankM3 * 0.12
+                };
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 Excavators.Add(unit);
@@ -837,8 +1036,8 @@ namespace LigniteDesktop
                     HighWindow = (float)Math.Min(baseOpts.HighWindow, spec.MaxBench),
                     DeepWindow = baseOpts.DeepWindow,
                     BatterDeg = baseOpts.BatterDeg,
-                    Terraces = 1,
-                    TopDown = false,
+                    Terraces = 0,
+                    TopDown = true,
                     BothDirections = true,
                     Spec = spec
                 };
@@ -1010,8 +1209,8 @@ namespace LigniteDesktop
                     HighWindow = (float)Math.Min(baseOpts?.HighWindow ?? 24f, first.Spec.MaxBench),
                     DeepWindow = baseOpts?.DeepWindow ?? 8f,
                     BatterDeg = baseOpts?.BatterDeg ?? 55f,
-                    Terraces = 1,
-                    TopDown = false,
+                    Terraces = 0,
+                    TopDown = true,
                     BothDirections = true,
                     Spec = first.Spec
                 };

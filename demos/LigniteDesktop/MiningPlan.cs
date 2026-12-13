@@ -37,7 +37,7 @@ namespace LigniteDesktop
         public float DeepWindow = 8f;         // cut depth below the standing level (m)
         public float BatterDeg = 55f;         // Arbeitsboeschung
         public int Terraces = 0;              // 0 = automatic from the wheel diameter
-        public bool TopDown = false;          // Fallschnitt (top to bottom) instead of Terrassenschnitt (bottom to top)
+        public bool TopDown = true;           // Scheibenabbau / Fallschnitt (top to bottom) — real-world BWE default
         public bool BothDirections = true;    // cut in both slewing directions
         public ExcavatorSpec Spec = ExcavatorSpec.Bagger288;
     }

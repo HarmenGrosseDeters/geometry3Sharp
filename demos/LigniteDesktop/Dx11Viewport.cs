@@ -44,9 +44,10 @@ namespace LigniteDesktop
     {
         public readonly Vector2 Pos; public readonly double Z;
         public readonly float Yaw, BoomSlew, BoomPitch, WheelSpin;
-        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin)
+        public readonly bool IsCutting;
+        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin, bool isCutting = true)
         {
-            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin;
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin; IsCutting = isCutting;
         }
     }
 
@@ -1930,10 +1931,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
                 float a = yaw + slew;
-                float r = (float)_builtSpec.Reach;
-                float wx = (float)ex + MathF.Cos(a) * r;
-                float wy = (float)ey + MathF.Sin(a) * r;
-                float wz = (float)ez + 14f - MathF.Sin(pitch) * r;
+                float dx = (float)_builtSpec.Reach - 4f;
+                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
+                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
+                float wx = (float)ex + MathF.Cos(a) * horiz;
+                float wy = (float)ey + MathF.Sin(a) * horiz;
+                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
                 for (int k = 0; k < 8; ++k) {
                     float ph = (_beltAnimTime * 2.2f + k * 0.37f) % 1f;
                     float ang = k * 0.9f + _beltAnimTime;
@@ -1946,7 +1949,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowHeroExcavator && _swingTcs != null && _cur.Cutting)
                 EmitWheelDust(ExcX, ExcY, ExcZ, ExcYaw, ExcSlew, ExcBoomPitch);
             foreach (var ep in _autoExcPoses)
-                EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
+                if (ep.IsCutting)
+                    EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
 
             if (_hasActiveFlow || _autoExcPoses.Count > 0) {
                 foreach (var sp in _spreaderPoses) {

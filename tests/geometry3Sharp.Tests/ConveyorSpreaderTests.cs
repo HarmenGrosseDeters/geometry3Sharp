@@ -909,5 +909,137 @@ namespace geometry3Sharp.Tests
             var c = a.Clone();
             Assert.Equal(MinePlan.TerrainRefOf(a).Id, MinePlan.TerrainRefOf(c).Id);
         }
+
+        [Fact]
+        public void AutoExcavator_ComputeBoomPitchForTerrace_InvertsDrawExcavatorKinematics()
+        {
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            double standZ = 50.0;
+            double dx = spec.Reach - 4.0;
+            double dz0 = spec.Wheel * 0.5 + 1.0 - 30.0;
+
+            foreach (double relFloor in new[] { 22.0, 11.0, 0.0, -8.0 }) {
+                double terraceFloorZ = standZ + relFloor;
+                float pitch = AutoExcavatorUnit.ComputeBoomPitchForTerrace(spec, standZ, terraceFloorZ);
+                // Exact forward kinematics of Dx11Viewport.DrawExcavatorAt (CreateRotationY(pitch) * Translate(4,0,30))
+                double hubZ = standZ + 30.0 - dx * Math.Sin(pitch) + dz0 * Math.Cos(pitch);
+                double expectedHubZ = terraceFloorZ + spec.Wheel * 0.5 + 0.5;
+                Assert.True(Math.Abs(hubZ - expectedHubZ) < 0.05,
+                    $"relFloor={relFloor}: expected hubZ={expectedHubZ:F2}, got {hubZ:F2} (pitch={pitch:F4})");
+                if (relFloor >= 10.0)
+                    Assert.True(pitch < -0.08f, $"Upper terrace (+{relFloor} m) must lift boom UP (negative Y-rot), got {pitch:F4}");
+                if (relFloor <= -6.0)
+                    Assert.True(pitch > 0.05f, $"Deep cut ({relFloor} m) must dip boom DOWN (positive Y-rot), got {pitch:F4}");
+            }
+        }
+
+        [Fact]
+        public void AutoExcavator_CutsTopDownInMultipleTerraces_AndRaisesBoomForUpperTerrace()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Build a 28 m tall straight bench wall (z = 98 m) immediately ahead of the excavator line at x = 490 (y = 440..560)
+            store.DumpTerrace(545.0, 460.0, 98.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 98.0, 900_000.0, 1.5, out _);
+
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Terraces = 0,
+                TopDown = true,
+                Spec = spec
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            // Must decompose a 28 m high wall into >= 2 top-down terraces, starting at the TOP with boom lifted UP
+            Assert.True(unit.TerraceCount >= 2, $"Expected >= 2 top-down terraces on 28 m face, got {unit.TerraceCount}");
+            Assert.Equal(0, unit.TerraceIndex);
+            double topTerraceFloor = unit.ActiveTerraceFloorZ;
+            Assert.True(topTerraceFloor > 82.0, $"Terrace 0 must start near top of 28 m wall (> 82 m), got {topTerraceFloor:F1}");
+            Assert.True(unit.BoomPitch < -0.10f, $"Boom must be pitched UP (negative Y-rot) on top terrace, got {unit.BoomPitch:F3}");
+
+            float initialTopPitch = unit.BoomPitch;
+            var touched = new HashSet<int>();
+
+            // Step until Terrace 0 finishes and switches to Terrace 1 (stepping down)
+            int safety = 0;
+            while (unit.TerraceIndex == 0 && unit.StationIndex == 0 && safety++ < 4000)
+                unit.Step(3.0f, 0.05f, store, net, touched);
+
+            Assert.Equal(1, unit.TerraceIndex);
+            Assert.Equal(0, unit.StationIndex);
+            Assert.True(unit.ActiveTerraceFloorZ < topTerraceFloor - 4.0,
+                $"Terrace 1 floor ({unit.ActiveTerraceFloorZ:F1}) must step DOWN below Terrace 0 ({topTerraceFloor:F1})");
+
+            // Crucial top-down invariant: during Terrace 0, the wall at x=494..496 MUST NOT have been undercut down to standZ=70
+            float wallZAfterTopTerrace = store.SampleHeight(495.0, 470.0);
+            Assert.True(wallZAfterTopTerrace >= topTerraceFloor - 1.5f,
+                $"Top terrace undercut the lower bench! Expected >= {topTerraceFloor - 1.5f:F1} m, got {wallZAfterTopTerrace:F1} m");
+
+            // Let boom hoist lower onto Terrace 1 and verify pitch increased (boom moved downward)
+            for (int i = 0; i < 40; ++i) unit.Step(2.0f, 0.05f, store, net, touched);
+            Assert.True(unit.BoomPitch > initialTopPitch + 0.04f,
+                $"Expected boom to lower for Terrace 1 ({initialTopPitch:F3} -> {unit.BoomPitch:F3})");
+        }
+
+        [Fact]
+        public void AutoExcavator_SweepFrontIsMonotonicWithoutBackwardJitter_AndMaintainsRealisticRate()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DumpTerrace(545.0, 460.0, 96.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 96.0, 900_000.0, 1.5, out _);
+
+            var spec = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 30f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Spec = spec
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", spec, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            float prevSlew = unit.BoomSlew;
+            int cutTicks = 0;
+            // Step across Terrace 0 with 2 s ticks; BoomSlew must never jump backwards during the sweep
+            for (int i = 0; i < 600 && unit.TerraceIndex == 0 && unit.StationIndex == 0; ++i) {
+                unit.Step(2.0f, 0.05f, store, net, touched);
+                if (unit.TerraceIndex == 0 && unit.StationIndex == 0) {
+                    Assert.True(unit.BoomSlew >= prevSlew - 1e-5f,
+                        $"BoomSlew snapped backwards on tick {i}: {prevSlew:F5} -> {unit.BoomSlew:F5}");
+                    prevSlew = unit.BoomSlew;
+                    cutTicks++;
+                }
+            }
+            Assert.True(cutTicks > 10, "Expected multiple cutting ticks across Terrace 0.");
+            Assert.True(unit.WheelSpin < 0f, $"Bucket wheel must spin upward-cutting (negative Y-rot), got {unit.WheelSpin:F2}");
+
+            // Effective throughput must respect <= 1.0x capacity AND avoid thin-shave quantization starvation (>= 50% of nominal when in rock)
+            double elapsedSec = cutTicks * 2.0 + unit.CooldownSeconds;
+            double looseRate = unit.ExcavatedBankM3 * SpreaderAgent.SwellFactor / elapsedSec * 3600.0;
+            Assert.True(looseRate <= spec.CapacityLooseM3PerHour * 1.0001, $"Exceeded capacity: {looseRate:F0} m3/h");
+            Assert.True(looseRate >= spec.CapacityLooseM3PerHour * 0.50, $"Starved throughput (quantization loss?): {looseRate:F0} m3/h");
+        }
     }
 }
