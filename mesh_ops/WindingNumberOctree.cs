@@ -23,9 +23,17 @@ namespace gs
     /// neighbour node: the winding number of such a mesh is an integer that only changes where the
     /// surface is crossed, so if no triangle touches the grid edge to the neighbour, the value is the same.
     /// With open borders (holes, cracks) or inconsistent orientation (edges whose two triangles run along
-    /// them in the same direction act like borders) the winding number varies continuously, so then all
-    /// values are evaluated. Values that may be copied are computed from the winding numbers rounded to
-    /// integers, so the result does not depend on the order in which (parallel) evaluations fill the cache.
+    /// them in the same direction act like borders) the winding number varies continuously. When
+    /// FastWindingNumber dominates (large single-mesh inputs with moderate open-edge counts), node signs are
+    /// propagated along triangle-free grid edges while |w_seed - WindingIso| minus the cumulative
+    /// Biot-Savart edge-step bound remains at least OpenPropagateSafetyMargin (an empirical safety margin
+    /// absorbing FastWindingNumber dipole approximation differences); otherwise values are evaluated directly.
+    /// Values that may be copied are computed from the winding numbers rounded to integers (closed) or
+    /// canonical inside/outside sentinels (open), so NodeValue returns canonical sentinels when
+    /// |w - WindingIso| >= OpenPropagateSafetyMargin under open propagation (see ExactNodeValue). With
+    /// propagation in closed mode, cached values do not depend on parallel evaluation order; in open mode
+    /// near OpenPropagateSafetyMargin, NodeValue can reflect propagation vs evaluation order while preserving
+    /// any previously observed sign.
     ///
     /// With several input meshes, node values are CombineF(winding numbers of all meshes), eg max for a
     /// union (see MeshWindingNumberBoolean); cells overlapping triangles of any mesh are refined.
@@ -76,6 +84,37 @@ namespace gs
         /// </summary>
         public Func<Vector3i, int, bool> RegionF = null;
 
+        /// <summary>
+        /// Minimum input triangle count to enable open-mesh boundary-guarded sign propagation.
+        /// Below this size FastWindingNumber (~0.2-1.2 us on small/medium open shells like 47567,
+        /// 47564, 45122, and 601642) is faster than checking triangle overlap plus scanning open
+        /// edges, so smaller open shells keep the direct evaluation path.
+        /// </summary>
+        internal const int DefaultOpenPropagateMinTriangles = 32768;
+
+        /// <summary>
+        /// Maximum number of open (boundary or inconsistently oriented) edges for open-mesh sign
+        /// propagation. Caps the per-edge Biot-Savart bound scan cost so medium/high-boundary open
+        /// shells (such as 601642 at 1,248 open edges) and triangle soups keep the direct path.
+        /// </summary>
+        internal const int DefaultOpenPropagateMaxOpenEdges = 1024;
+
+        /// <summary>
+        /// Minimum remaining distance from WindingIso required after subtracting the cumulative
+        /// Biot-Savart open-edge bound from |w_seed - WindingIso| when propagating a sign along a
+        /// triangle-free grid edge on an open or inconsistently oriented input.
+        /// </summary>
+        internal const double DefaultOpenPropagateSafetyMargin = 0.05;
+
+        internal int OpenPropagateMinTriangles = DefaultOpenPropagateMinTriangles;
+        internal int OpenPropagateMaxOpenEdges = DefaultOpenPropagateMaxOpenEdges;
+        internal double OpenPropagateSafetyMargin = DefaultOpenPropagateSafetyMargin;
+
+        /// <summary> true when boundary-guarded open-mesh sign propagation is active for the last Build / BuildOnGrid </summary>
+        internal bool OpenPropagationActive { get { return openPropagate; } }
+        /// <summary> number of nodes whose inside/outside sign was copied along a triangle-free edge in open mode </summary>
+        internal int OpenPropagatedNodes { get { return openPropagated; } }
+
         // outputs
         public Vector3d Origin;
         public double LeafCellSize;
@@ -85,7 +124,7 @@ namespace gs
         public bool Cancelled { get { return cancelled; } }
         public int WindingEvaluations { get { return evaluations; } }
         /// <summary> number of nodes with a known winding number (evaluated or propagated) </summary>
-        public int NodeCount { get { return cache == null ? 0 : cache.Count; } }
+        public int NodeCount { get { return openPropagate ? (openNodes == null ? 0 : openNodes.Count) : (cache == null ? 0 : cache.Count); } }
 
         public WindingNumberOctree(DMesh3 mesh, DMeshAABBTree3 spatial)
             : this(new DMesh3[] { mesh }, new DMeshAABBTree3[] { spatial }, null)
@@ -182,7 +221,7 @@ namespace gs
             // (#1786: a NaN, zero, negative or infinite cell built on NaN or coinciding node positions)
             if (!(leafCellSize > 0) || double.IsInfinity(leafCellSize))
                 throw new ArgumentException("WindingNumberOctree: leaf cell size " + leafCellSize + " is not a positive finite number");
-            keepCache = cache != null && origin == Origin && leafCellSize == LeafCellSize && depth == MaxDepth;
+            keepCache = (cache != null || openNodes != null) && origin == Origin && leafCellSize == LeafCellSize && depth == MaxDepth;
             MaxDepth = depth;
             LeafCount = 1 << depth;
             LeafCellSize = leafCellSize;
@@ -193,8 +232,9 @@ namespace gs
         bool keepCache = false;
         // set by any thread of refine that saw CancelF return true (only ever set to true there, so the writes do not race in effect)
         volatile bool cancelled = false;
-        double cacheIso, cacheMargin;
+        double cacheIso, cacheMargin, cacheOpenSafetyMargin;
         bool cacheExact;
+        int cacheOpenMinTris, cacheOpenMaxEdges;
 
         void build()
         {
@@ -211,19 +251,47 @@ namespace gs
                     prop = prop && is_closed_and_oriented(Meshes[i]);
                 }
             }
-            // the cached values were computed with the same rules (rounded or not, exact or fast)
-            keepCache = keepCache && prop == propagate && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact;
+
+            OpenEdge[] newOpenEdges = null;
+            AxisAlignedBox3d newOpenBounds = AxisAlignedBox3d.Empty;
+            double newOpenWeightedLen = 0, newOpenMaxEdgeScale = 0;
+            bool openProp = PropagateValues && !prop && !UseExactWinding && Meshes.Length == 1
+                && !double.IsNaN(WindingIso) && !double.IsInfinity(WindingIso)
+                && Math.Abs(WindingIso) < 0.25 * float.MaxValue
+                && Mesh.TriangleCount >= OpenPropagateMinTriangles
+                && OpenPropagateMaxOpenEdges > 0
+                && OpenPropagateSafetyMargin > 0 && !double.IsInfinity(OpenPropagateSafetyMargin)
+                && collect_open_edges(Mesh, OpenPropagateMaxOpenEdges, out newOpenEdges, out newOpenBounds, out newOpenWeightedLen, out newOpenMaxEdgeScale);
+
+            // the cached values were computed with the same rules (rounded or not, exact or fast, closed or open propagation)
+            keepCache = keepCache && prop == propagate && openProp == openPropagate
+                && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact
+                && OpenPropagateMinTriangles == cacheOpenMinTris && OpenPropagateMaxOpenEdges == cacheOpenMaxEdges
+                && OpenPropagateSafetyMargin == cacheOpenSafetyMargin;
             if (keepCache == false) {
-                cache = new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
-                notCopyable = new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
+                cache = openProp ? null : new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
+                notCopyable = openProp ? null : new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
+                openNodes = openProp ? new ConcurrentDictionary<long, OpenNode>(EdgeKeyComparer.Instance) : null;
+                openPropagated = 0;
                 anyNotCopyable = false;
                 evaluations = 0;
             }
             keepCache = false;
             propagate = prop;
+            openPropagate = openProp;
+            openEdges = openProp ? newOpenEdges : null;
+            openBounds = newOpenBounds;
+            totalOpenWeightedLen = newOpenWeightedLen;
+            openMaxEdgeScale = newOpenMaxEdgeScale;
+            openAbsMax = openProp ? abs_max(newOpenBounds) : 0.0;
+            openInsideSentinel = openProp ? sentinel_value(WindingIso, true) : 0f;
+            openOutsideSentinel = openProp ? sentinel_value(WindingIso, false) : 0f;
             cacheIso = WindingIso;
             cacheMargin = PropagateMargin;
             cacheExact = UseExactWinding;
+            cacheOpenMinTris = OpenPropagateMinTriangles;
+            cacheOpenMaxEdges = OpenPropagateMaxOpenEdges;
+            cacheOpenSafetyMargin = OpenPropagateSafetyMargin;
 
             cancelled = false;
             ConcurrentBag<Vector3i> cells = new ConcurrentBag<Vector3i>();
@@ -236,11 +304,16 @@ namespace gs
 
         /// <summary>
         /// winding number at leaf-grid node (i,j,k), computed (or copied from a neighbour) on first use. With
-        /// propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
-        /// winding numbers rounded to integers, so they do not depend on whether they were copied.
+        /// closed-mesh propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
+        /// winding numbers rounded to integers, so they do not depend on whether they were copied. With open-mesh
+        /// boundary-guarded propagation, canonical sentinels are returned when |w - WindingIso| >=
+        /// OpenPropagateSafetyMargin (or when propagated along a guarded edge); callers needing the unrounded
+        /// FastWindingNumber float near a surface crossing use ExactNodeValue.
         /// </summary>
         public double NodeValue(Vector3i node)
         {
+            if (openPropagate)
+                return open_node_value(node);
             long key = node_key(node.x, node.y, node.z);
             float value;
             if (cache.TryGetValue(key, out value))
@@ -252,6 +325,64 @@ namespace gs
                 value = evaluate_rounded(key, pos);
             cache[key] = value;
             return value;
+        }
+
+        OpenNode record_exact_open_node(long key, float fv)
+        {
+            bool inside = fv > WindingIso;
+            double evalMargin = Math.Abs(fv - WindingIso) - OpenPropagateSafetyMargin;
+            // If another thread already stored a propagated (or evaluated) positive-margin sign for this node,
+            // keep cur.Inside and cur.Margin so NodeValue(node) never flips a previously observed sign mid-run.
+            return openNodes.AddOrUpdate(
+                key,
+                (_) => new OpenNode(inside, true, fv, evalMargin),
+                (_, cur) => cur.HasExact ? cur :
+                    ((cur.Margin >= 0.0) ? new OpenNode(cur.Inside, true, fv, cur.Margin) : new OpenNode(inside, true, fv, evalMargin)));
+        }
+
+        /// <summary>
+        /// Unpropagated evaluated winding number at leaf-grid node (i,j,k) when open-mesh sign propagation is
+        /// active (returns the exact float evaluate(pos) gives, evaluating and caching it lazily if the node's sign
+        /// was propagated); identical to NodeValue(node) otherwise.
+        /// </summary>
+        internal double ExactNodeValue(Vector3i node)
+        {
+            if (openPropagate == false)
+                return NodeValue(node);
+            long key = node_key(node.x, node.y, node.z);
+            OpenNode existing;
+            if (openNodes.TryGetValue(key, out existing) && existing.HasExact)
+                return existing.ExactValue;
+            Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            float fv = evaluate(pos);
+            record_exact_open_node(key, fv);
+            return fv;
+        }
+
+        double open_node_value(Vector3i node)
+        {
+            long key = node_key(node.x, node.y, node.z);
+            OpenNode entry;
+            if (openNodes.TryGetValue(key, out entry))
+                return (entry.Margin >= 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.ExactValue;
+
+            Vector3d pos = Origin + LeafCellSize * new Vector3d(node.x, node.y, node.z);
+            bool inside;
+            double remMargin;
+            if (try_copy_from_neighbour_open(node, pos, out inside, out remMargin)) {
+                var propagated = new OpenNode(inside, false, 0f, remMargin);
+                if (openNodes.TryAdd(key, propagated)) {
+                    Interlocked.Increment(ref openPropagated);
+                    return inside ? openInsideSentinel : openOutsideSentinel;
+                }
+                if (openNodes.TryGetValue(key, out entry))
+                    return (entry.Margin >= 0.0) ? (entry.Inside ? openInsideSentinel : openOutsideSentinel) : entry.ExactValue;
+                return inside ? openInsideSentinel : openOutsideSentinel;
+            }
+
+            float fv = evaluate(pos);
+            OpenNode stored = record_exact_open_node(key, fv);
+            return (stored.Margin >= 0.0) ? (stored.Inside ? openInsideSentinel : openOutsideSentinel) : stored.ExactValue;
         }
 
         // With propagation, a node gets either its own value or a copy of a neighbour's, depending on which
@@ -374,6 +505,256 @@ namespace gs
         ConcurrentDictionary<long, float> cache;
         bool propagate;
         int evaluations;
+
+        readonly struct OpenEdge
+        {
+            public readonly Vector3d A, B, AB, U;
+            public readonly double Scale, InvU2, WeightedLen;
+            public OpenEdge(Vector3d a, Vector3d b, Vector3d ab, double scale, Vector3d u, double invU2, double weightedLen)
+            {
+                A = a; B = b; AB = ab; Scale = scale; U = u; InvU2 = invU2; WeightedLen = weightedLen;
+            }
+        }
+
+        readonly struct OpenNode
+        {
+            public readonly bool Inside;
+            public readonly bool HasExact;
+            public readonly float ExactValue;
+            public readonly double Margin;
+            public OpenNode(bool inside, bool hasExact, float exactValue, double margin)
+            {
+                Inside = inside; HasExact = hasExact; ExactValue = exactValue; Margin = margin;
+            }
+        }
+
+        ConcurrentDictionary<long, OpenNode> openNodes;
+        bool openPropagate;
+        OpenEdge[] openEdges;
+        AxisAlignedBox3d openBounds;
+        double totalOpenWeightedLen, openMaxEdgeScale, openAbsMax;
+        float openInsideSentinel, openOutsideSentinel;
+        int openPropagated;
+
+        static double abs_max(Vector3d v)
+        {
+            return Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
+        }
+
+        static double abs_max(AxisAlignedBox3d b)
+        {
+            return Math.Max(abs_max(b.Min), abs_max(b.Max));
+        }
+
+        static bool is_finite(Vector3d v)
+        {
+            return !double.IsNaN(v.x) && !double.IsInfinity(v.x)
+                && !double.IsNaN(v.y) && !double.IsInfinity(v.y)
+                && !double.IsNaN(v.z) && !double.IsInfinity(v.z);
+        }
+
+        static double safe_length(Vector3d v)
+        {
+            double m = Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
+            if (!(m > 0.0) || double.IsInfinity(m))
+                return m;
+            return m * Math.Sqrt((v / m).LengthSquared);
+        }
+
+        static float sentinel_value(double iso, bool inside)
+        {
+            double v = (iso == 0.5) ? (inside ? 1.0 : 0.0) : (inside ? (iso + 1.0) : (iso - 1.0));
+            float fv = (float)v;
+            if (fv == 0.0f)
+                fv = 0.0f;   // normalize -0.0f to +0.0f
+            if (inside ? !(fv > iso) : !(fv < iso)) {
+                double step = Math.Max(1.0, Math.Abs(iso) * 1e-6);
+                fv = (float)(inside ? iso + step : iso - step);
+            }
+            return fv;
+        }
+
+        static bool collect_open_edges(DMesh3 mesh, int maxEdges, out OpenEdge[] edges, out AxisAlignedBox3d bounds, out double totalWeightedLen, out double maxEdgeScale)
+        {
+            var list = new List<OpenEdge>();
+            bounds = AxisAlignedBox3d.Empty;
+            totalWeightedLen = 0.0;
+            maxEdgeScale = 0.0;
+            int openCount = 0;
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i et = mesh.GetEdgeT(eid);
+                Index2i ev = mesh.GetEdgeV(eid);
+                int weight = 0;
+                if (et.b == DMesh3.InvalidID) {
+                    weight = 1;
+                } else {
+                    Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
+                    if ((IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref ta) >= 0) ==
+                        (IndexUtil.find_tri_ordered_edge(ev.a, ev.b, ref tb) >= 0))
+                        weight = 2;
+                }
+                if (weight == 0)
+                    continue;
+                if (openCount >= maxEdges) {
+                    edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                    return false;
+                }
+                ++openCount;
+                Vector3d pa = mesh.GetVertex(ev.a), pb = mesh.GetVertex(ev.b);
+                if (!is_finite(pa) || !is_finite(pb)) {
+                    edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                    return false;
+                }
+                bounds.Contain(pa);
+                bounds.Contain(pb);
+                Vector3d ab = pb - pa;
+                double scale = Math.Max(Math.Abs(ab.x), Math.Max(Math.Abs(ab.y), Math.Abs(ab.z)));
+                if (double.IsNaN(scale) || double.IsInfinity(scale)) {
+                    edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                    return false;
+                }
+                if (scale == 0.0)
+                    continue;   // degenerate zero-length open edge contributes 0 to Biot-Savart bound
+                if (scale > maxEdgeScale)
+                    maxEdgeScale = scale;
+                Vector3d u = ab / scale;
+                double u2 = u.LengthSquared;
+                double wlen = weight * (scale * Math.Sqrt(u2));
+                if (double.IsInfinity(wlen)) {
+                    edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                    return false;
+                }
+                totalWeightedLen += wlen;
+                if (double.IsInfinity(totalWeightedLen)) {
+                    edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                    return false;
+                }
+                list.Add(new OpenEdge(pa, pb, ab, scale, u, 1.0 / u2, wlen));
+            }
+            if (openCount == 0) {
+                edges = null; bounds = AxisAlignedBox3d.Empty; totalWeightedLen = 0.0; maxEdgeScale = 0.0;
+                return false;
+            }
+            edges = list.ToArray();
+            return true;
+        }
+
+        // Conservative upper bound on |w_exact(b) - w_exact(a)| along the triangle-free grid edge [a, b]
+        // of length h = LeafCellSize and midpoint mid = 0.5 * (a + b) for a mesh with exterior edges dM:
+        //
+        //   1. Exact gradient (Helmholtz / Biot-Savart, Jacobson et al. 2013; Barill et al. 2018):
+        //      Off the surface, grad w(x) = -1/(4*pi) sum_k w_k int_0^1 ((B_k - A_k) x (x - gamma_k(s))) / |x - gamma_k(s)|^3 ds
+        //      where w_k = 1 for a boundary edge and w_k = 2 for an inconsistently oriented interior edge.
+        //      By |u x v| <= |u| |v|, |(B_k - A_k) x r| / |r|^3 <= L_k / |r|^2, so
+        //      |grad w(x)| <= 1/(4*pi) sum_k w_k L_k / dist(x, seg_k)^2.
+        //   2. Step integral over [a, b]: every x on [a, b] satisfies |x - mid| <= h/2, so
+        //      dist(x, seg_k) >= max(0, dist(mid, seg_k) - h/2). Writing d_k = dist(mid, seg_k) - h/2:
+        //      |w_exact(b) - w_exact(a)| <= int_a^b |grad w(x)| dx <= (h / (4*pi)) sum_k w_k L_k / d_k^2.
+        //   3. Floating-point margin & 2^k scale invariance:
+        //      - halfSpan = 0.5 * h * (1 + 1e-6), coordinate-difference slack 1e-14 * (|mid|_inf + |dM|_inf),
+        //        and 1e-12 * (scale_k + dist_k) strictly lower-bound d_k; OpenBoundFactor = (1 + 1e-6) / (4*pi)
+        //        covers sum rounding.
+        //      - Written via dimensionless ratios (h / d_k) * (w_k L_k / d_k), so scaling the mesh and grid
+        //        by any 2^k avoids d^2 overflow/underflow down to ~2^-200 .. 2^+200 and keeps the bound scale-free.
+        //   4. Empirical FastWindingNumber margin: edge_open_bound bounds the exact winding variation;
+        //      OpenPropagateSafetyMargin (0.05) is subtracted at the seed as an empirical safety margin against
+        //      FastWindingNumber dipole approximation differences (see class doc).
+        double edge_open_bound(Vector3d mid, double maxAllowed)
+        {
+            if (openEdges.Length == 0)
+                return 0.0;
+            double h = LeafCellSize;
+            double halfSpan = 0.5 * h * (1.0 + 1e-6);
+            double coordSlack = 1e-14 * abs_max(mid) + 1e-14 * openAbsMax;
+            const double OpenBoundFactor = (1.0 + 1e-6) / (4.0 * Math.PI);
+
+            // O(1) bounding-box shortcut when all open edges are far enough away
+            Vector3d bd = Vector3d.Zero;
+            for (int c = 0; c < 3; ++c) {
+                double v = mid[c], mn = openBounds.Min[c], mx = openBounds.Max[c];
+                if (v < mn) bd[c] = mn - v;
+                else if (v > mx) bd[c] = v - mx;
+            }
+            double boxDist = safe_length(bd);
+            double dBox = boxDist - halfSpan - 1e-12 * boxDist - 1e-12 * openMaxEdgeScale - coordSlack;
+            if (!double.IsPositiveInfinity(maxAllowed) && dBox > 0.0) {
+                double boxBound = (h / dBox) * (totalOpenWeightedLen / dBox) * OpenBoundFactor;
+                if (boxBound <= 0.25 * maxAllowed)
+                    return boxBound;
+            }
+
+            double sum = 0.0;
+            for (int k = 0; k < openEdges.Length; ++k) {
+                ref readonly OpenEdge s = ref openEdges[k];
+                Vector3d am = mid - s.A;
+                double t = (am.Dot(s.U) / s.Scale) * s.InvU2;
+                Vector3d diff = (t <= 0.0) ? am : ((t >= 1.0) ? (mid - s.B) : (am - t * s.AB));
+                double dist = safe_length(diff);
+                double d = dist - halfSpan - 1e-12 * s.Scale - 1e-12 * dist - coordSlack;
+                if (!(d > 0.0))
+                    return double.PositiveInfinity;
+                sum += (h / d) * (s.WeightedLen / d);
+                if (sum * OpenBoundFactor > maxAllowed)
+                    return double.PositiveInfinity;
+            }
+            return sum * OpenBoundFactor;
+        }
+
+        internal double EdgeOpenBoundForTests(Vector3d mid, double maxAllowed = double.PositiveInfinity)
+        {
+            if (!openPropagate || openEdges == null)
+                return double.NaN;
+            return edge_open_bound(mid, maxAllowed);
+        }
+
+        bool try_copy_from_neighbour_open(Vector3i node, Vector3d pos, out bool inside, out double remMargin)
+        {
+            inside = false;
+            remMargin = -1.0;
+            bool anyOpenEdges = openEdges.Length > 0;
+            int doneMask = 0;
+
+            while (doneMask != 63) {
+                int bestK = -1;
+                double bestMargin = -1.0;
+                bool bestInside = false;
+                for (int k = 0; k < 6; ++k) {
+                    if ((doneMask & (1 << k)) != 0)
+                        continue;
+                    Vector3i nb = node + axis_neighbours[k];
+                    OpenNode nbNode;
+                    if (openNodes.TryGetValue(node_key(nb.x, nb.y, nb.z), out nbNode) == false
+                        || !(nbNode.Margin >= 0.0) || double.IsInfinity(nbNode.Margin)
+                        || (nbNode.Margin == 0.0 && anyOpenEdges)) {
+                        doneMask |= 1 << k;
+                        continue;
+                    }
+                    if (nbNode.Margin > bestMargin) {
+                        bestMargin = nbNode.Margin;
+                        bestK = k;
+                        bestInside = nbNode.Inside;
+                    }
+                }
+                if (bestK < 0)
+                    return false;
+                doneMask |= 1 << bestK;
+
+                Vector3i bestNb = node + axis_neighbours[bestK];
+                Vector3d nbPos = Origin + LeafCellSize * new Vector3d(bestNb.x, bestNb.y, bestNb.z);
+                Vector3d mid = 0.5 * (pos + nbPos);
+                double bound = edge_open_bound(mid, bestMargin);
+                if (!(bound <= bestMargin))
+                    continue;
+                Vector3d halfExtents = 1e-3 * LeafCellSize * Vector3d.One;
+                halfExtents[bestK / 2] = 0.5 * LeafCellSize * (1 + 1e-3);
+                if (triangles_overlap(Mesh, Spatial, mid, halfExtents))
+                    continue;
+                inside = bestInside;
+                remMargin = bestMargin - bound;
+                return true;
+            }
+            return false;
+        }
 
         // biased, so nodes slightly outside the grid (sparse expansion) have distinct keys
         const int KeyBias = 1 << 19;

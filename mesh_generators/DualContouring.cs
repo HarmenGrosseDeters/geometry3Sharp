@@ -90,6 +90,12 @@ namespace g3
         /// </summary>
         public delegate bool HermiteFunc(Vector3d edgeA, Vector3d edgeB, Vector3d crossing, out Vector3d point, out Vector3d normal);
         public HermiteFunc HermiteF = null;
+        /// <summary>
+        /// Lazy variant of HermiteF: only evaluates the crossing position (exact node values) when needed
+        /// (not for single-hit edges), avoiding unnecessary unpropagated evaluations on open-mesh octrees.
+        /// </summary>
+        internal delegate bool HermiteLazyFunc(Vector3d edgeA, Vector3d edgeB, Func<Vector3d> crossingF, out Vector3d point, out Vector3d normal);
+        internal HermiteLazyFunc HermiteLazyF = null;
 
         /// <summary>
         /// With HermiteF null and Implicit set: take the edge crossing by bisection of Implicit (a fixed number of
@@ -119,6 +125,13 @@ namespace g3
         public IEnumerable<Vector3i> CandidateCells = null;
         /// <summary> sparse mode: field value at grid node (i,j,k). Called once per node. Must be thread-safe if ParallelCompute. </summary>
         public Func<Vector3i, double> NodeValueF = null;
+        /// <summary>
+        /// Optional unpropagated field value for coarse sparse nodes when NodeValueF may return canonical
+        /// sign sentinels (WindingNumberOctree open propagation); identical to NodeValueF when null.
+        /// </summary>
+        internal Func<Vector3i, double> ExactNodeValueF = null;
+        /// <summary> Optional unpropagated field value for fine sparse nodes under SetRefinement. </summary>
+        internal Func<Vector3i, double> ExactFineNodeValueF = null;
 
         /// <summary>
         /// Sparse mode, optional: called for grid edges whose ends are both inside; return true if the surface
@@ -203,6 +216,7 @@ namespace g3
             }
             fineCandidates = new List<Vector3i>(fineCandidateCells);
             FineNodeValueF = fineNodeValueF;
+            ExactFineNodeValueF = null;
             crossings = null;
         }
         Func<Vector3i, double> FineNodeValueF;
@@ -338,7 +352,7 @@ namespace g3
 
         bool simplify_applies()
         {
-            return Simplify && SimplifyTolerance > 0 && SimplifyMaxLevel >= 1 && Implicit != null && HermiteF == null && ExactHermite
+            return Simplify && SimplifyTolerance > 0 && SimplifyMaxLevel >= 1 && Implicit != null && HermiteF == null && HermiteLazyF == null && ExactHermite
                 && ResolveSelfIntersections && CandidateCells == null && NodeValueF == null && F == 1 && refined == null && crossings == null
                 && HiddenGapF == null && HiddenWallF == null && !RecordCertificateData && !CollectDiagnostics && GenerateFinished == null
                 && !RecordVertexCrossings && !SkipResolveForTests;
@@ -398,30 +412,57 @@ namespace g3
             Vector3d[] hpoints = new Vector3d[NC];
             Vector3d[] hnormals = new Vector3d[NC];
             Vector3d[] edgePoints = new Vector3d[NC];
+            bool[] hasEdgePoint = (HermiteLazyF != null) ? new bool[NC] : null;
             Action<int> compute_hermite = (ci) => {
                 GridEdge e = crossings[ci];
                 Vector3i nb = e.End(F);
                 Vector3d pa = node_pos(e.Start), pb = node_pos(nb);
-                double fa = node_value(e.Start), fb = node_value(nb);
-                double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
-                Vector3d p = Vector3d.Lerp(pa, pb, t);
                 Vector3d hp, hn;
-                bool aInside = is_inside(fa);
-                if (HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn)) {
-                    hpoints[ci] = hp; hnormals[ci] = hn.Normalized; edgePoints[ci] = p;
-                } else if (ExactHermite && HermiteF == null && Implicit != null && bracketed(pa, pb, aInside)) {
-                    // bisection in the parameter t of the edge (scale free: only powers of two and sign tests)
-                    double lo = 0, hi = 1;
-                    for (int it = 0; it < ExactBisectionSteps; ++it) {
-                        double mid = 0.5 * (lo + hi);
-                        Vector3d pm = Vector3d.Lerp(pa, pb, mid);
-                        if (is_inside(Implicit.Value(ref pm)) == aInside) lo = mid; else hi = mid;
+                bool aInside = is_inside(node_value(e.Start));
+                if (HermiteLazyF != null) {
+                    Vector3d cachedP = Vector3d.Zero;
+                    bool haveP = false;
+                    Func<Vector3d> getP = () => {
+                        if (!haveP) {
+                            double fa = exact_node_value(e.Start), fb = exact_node_value(nb);
+                            double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
+                            cachedP = Vector3d.Lerp(pa, pb, t);
+                            haveP = true;
+                        }
+                        return cachedP;
+                    };
+                    if (HermiteLazyF(aInside ? pa : pb, aInside ? pb : pa, getP, out hp, out hn)) {
+                        hpoints[ci] = hp; hnormals[ci] = hn.Normalized;
+                        if (haveP) {
+                            edgePoints[ci] = cachedP;
+                            hasEdgePoint[ci] = true;
+                        }
+                    } else {
+                        Vector3d p = getP();
+                        hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized;
+                        edgePoints[ci] = p;
+                        hasEdgePoint[ci] = true;
                     }
-                    Vector3d pe = Vector3d.Lerp(pa, pb, 0.5 * (lo + hi));
-                    hpoints[ci] = pe; hnormals[ci] = unit_normal(exact_gradient(pe)); edgePoints[ci] = pe;
                 } else {
-                    // (ExactHermite = false keeps its output from before 2026-11, the absolute threshold of Normalized included)
-                    hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized; edgePoints[ci] = p;
+                    double fa = exact_node_value(e.Start), fb = exact_node_value(nb);
+                    double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
+                    Vector3d p = Vector3d.Lerp(pa, pb, t);
+                    if (HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn)) {
+                        hpoints[ci] = hp; hnormals[ci] = hn.Normalized; edgePoints[ci] = p;
+                    } else if (ExactHermite && HermiteF == null && Implicit != null && bracketed(pa, pb, aInside)) {
+                        // bisection in the parameter t of the edge (scale free: only powers of two and sign tests)
+                        double lo = 0, hi = 1;
+                        for (int it = 0; it < ExactBisectionSteps; ++it) {
+                            double mid = 0.5 * (lo + hi);
+                            Vector3d pm = Vector3d.Lerp(pa, pb, mid);
+                            if (is_inside(Implicit.Value(ref pm)) == aInside) lo = mid; else hi = mid;
+                        }
+                        Vector3d pe = Vector3d.Lerp(pa, pb, 0.5 * (lo + hi));
+                        hpoints[ci] = pe; hnormals[ci] = unit_normal(exact_gradient(pe)); edgePoints[ci] = pe;
+                    } else {
+                        // (ExactHermite = false keeps its output from before 2026-11, the absolute threshold of Normalized included)
+                        hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized; edgePoints[ci] = p;
+                    }
                 }
             };
             if (ParallelCompute)
@@ -518,11 +559,24 @@ namespace g3
                     pos[g] = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out mass[g], out plane[g], out feature[g]);
                     foreach (int ci in edges) {
                         centroid[g] += hpoints[ci];
-                        edgeCentroid[g] += edgePoints[ci];
+                        if (nGroups > 1) {
+                            Vector3d ep;
+                            if (hasEdgePoint == null || hasEdgePoint[ci]) {
+                                ep = edgePoints[ci];
+                            } else {
+                                GridEdge ge = crossings[ci];
+                                Vector3i nb = ge.End(F);
+                                double fa = exact_node_value(ge.Start), fb = exact_node_value(nb);
+                                double t = values_differ(fa, fb) ? MathUtil.Clamp((IsoValue - fa) / (fb - fa), 0, 1) : 0.5;
+                                ep = Vector3d.Lerp(node_pos(ge.Start), node_pos(nb), t);
+                            }
+                            edgeCentroid[g] += ep;
+                        }
                     }
                     int edgeCount = Math.Max(edges.Count, 1);
                     centroid[g] /= edgeCount;
-                    edgeCentroid[g] /= edgeCount;
+                    if (nGroups > 1)
+                        edgeCentroid[g] /= edgeCount;
                 }
                 if (cellGroupCrossings != null) {
                     var lists = new int[nGroups][];
@@ -1043,6 +1097,42 @@ namespace g3
             return real_fine_value(n);
         }
         double real_fine_value(Vector3i n) { return store_value(FineNodeValueF(n)); }
+        double exact_fine_value(Vector3i n) { return (ExactFineNodeValueF != null) ? store_value(ExactFineNodeValueF(n)) : real_fine_value(n); }
+
+        double exact_node_value(Vector3i n)
+        {
+            if (sparse == false || (ExactNodeValueF == null && ExactFineNodeValueF == null))
+                return node_value(n);
+            if (F == 1)
+                return (ExactNodeValueF != null) ? store_value(ExactNodeValueF(n)) : node_value(n);
+            int nDiv = 0, freeAxis = -1, divAxis = -1;
+            for (int a = 0; a < 3; ++a) {
+                if (fmod(n[a], F) == 0) { nDiv++; divAxis = a; } else freeAxis = a;
+            }
+            if (nDiv == 3)
+                return (ExactNodeValueF != null) ? store_value(ExactNodeValueF(n / F)) : node_value(n);
+            if (nDiv == 2) {
+                Vector3i E = fdiv(n, F);
+                if (is_interface_edge(E, freeAxis)) {
+                    EdgeDecision ed = edge_decision(E, freeAxis);
+                    if (ed.Imposed)
+                        return ed.Values[fmod(n[freeAxis], F)];
+                    return exact_fine_value(n);
+                }
+            } else if (nDiv == 1) {
+                Vector3i P = fdiv(n, F);
+                Vector3i below = P; below[divAxis] -= 1;
+                if (is_refined(P) != is_refined(below)) {
+                    FaceDecision fd = face_decision(P, divAxis);
+                    if (fd.Imposed) {
+                        int fu = (divAxis + 1) % 3, fv = (divAxis + 2) % 3;
+                        return fd.Values[fmod(n[fu], F) + (F + 1) * fmod(n[fv], F)];
+                    }
+                    return exact_fine_value(n);
+                }
+            }
+            return exact_fine_value(n);
+        }
 
         // the 4 coarse cells around the coarse edge from coarse node E along axis
         bool is_interface_edge(Vector3i E, int axis)
@@ -1099,12 +1189,24 @@ namespace g3
                 if (first < 0 && d.Inside[i] != s0) first = i;
             }
             if (changes != (s0 != sF ? 1 : 0)) {
+                if (ExactNodeValueF != null || ExactFineNodeValueF != null) {
+                    for (int i = 0; i <= F; ++i) {
+                        Vector3i n = n0 + axis_vec(axis, i);
+                        refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? exact_node_value(n) : exact_fine_value(n));
+                    }
+                }
                 double step = impose_step(d.Values);
                 for (int i = 1; i < F; ++i)
                     set_sign(d.Values, d.Inside, i, (s0 == sF || i < first) ? s0 : sF, step);
                 d.Imposed = true;
             }
             return edgeDecisions.GetOrAdd(key, d);
+        }
+
+        void refresh_decision_value(double[] values, bool[] inside, int index, double exactValue)
+        {
+            if (is_inside(exactValue) == inside[index])
+                values[index] = exactValue;
         }
 
         ConcurrentDictionary<long, Vector3i> imposedCells;
@@ -1183,13 +1285,16 @@ namespace g3
             for (int i = 0; i <= F; ++i) {
                 d.Values[i] = e0.Values[i]; d.Values[i + N * F] = e1.Values[i];
                 d.Values[N * i] = e2.Values[i]; d.Values[F + N * i] = e3.Values[i];
+                d.Inside[i] = e0.Inside[i]; d.Inside[i + N * F] = e1.Inside[i];
+                d.Inside[N * i] = e2.Inside[i]; d.Inside[F + N * i] = e3.Inside[i];
             }
             Vector3i n0 = F * P;
             for (int j = 1; j < F; ++j)
-                for (int i = 1; i < F; ++i)
-                    d.Values[i + N * j] = real_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j));
-            for (int k = 0; k < N * N; ++k)
-                d.Inside[k] = is_inside(d.Values[k]);
+                for (int i = 1; i < F; ++i) {
+                    int k = i + N * j;
+                    d.Values[k] = real_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j));
+                    d.Inside[k] = is_inside(d.Values[k]);
+                }
 
             int[] corners = { 0, F, N * F, F + N * F };     // (cu, cv) = (0,0), (1,0), (0,1), (1,1)
             bool[] cs = new bool[4];
@@ -1217,6 +1322,17 @@ namespace g3
                         equivalent = false;
             }
             if (equivalent == false) {
+                if (ExactNodeValueF != null || ExactFineNodeValueF != null) {
+                    for (int i = 0; i <= F; ++i) {
+                        if (!e0.Imposed) refresh_decision_value(d.Values, d.Inside, i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fu, i)) : exact_fine_value(n0 + axis_vec(fu, i)));
+                        if (!e1.Imposed) refresh_decision_value(d.Values, d.Inside, i + N * F, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)) : exact_fine_value(n0 + axis_vec(fv, F) + axis_vec(fu, i)));
+                        if (!e2.Imposed) refresh_decision_value(d.Values, d.Inside, N * i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fv, i)) : exact_fine_value(n0 + axis_vec(fv, i)));
+                        if (!e3.Imposed) refresh_decision_value(d.Values, d.Inside, F + N * i, (i == 0 || i == F) ? exact_node_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)) : exact_fine_value(n0 + axis_vec(fu, F) + axis_vec(fv, i)));
+                    }
+                    for (int j = 1; j < F; ++j)
+                        for (int i = 1; i < F; ++i)
+                            refresh_decision_value(d.Values, d.Inside, i + N * j, exact_fine_value(n0 + axis_vec(fu, i) + axis_vec(fv, j)));
+                }
                 // interior nodes outside, unless the whole coarse face is inside: the inside components are
                 // then the runs along the border around the inside corners, the outside one component
                 bool allInside = cs[0] && cs[1] && cs[2] && cs[3];
@@ -1343,7 +1459,7 @@ namespace g3
         bool incInsideIsLess;
         IEnumerable<Vector3i> incCandidateCells;
         int incCandidateCount;
-        Func<Vector3i, double> incNodeValueF, incFineNodeValueF;
+        Func<Vector3i, double> incNodeValueF, incFineNodeValueF, incExactNodeValueF, incExactFineNodeValueF;
         bool incHadHiddenGap, incHadHiddenWall;
         Func<Vector3d, Vector3d, bool> incHiddenGapF, incHiddenWallF;
         HashSet<long> incRefined;
@@ -1366,7 +1482,8 @@ namespace g3
             var candColl = CandidateCells as ICollection<Vector3i>;
             if (candColl == null || candColl.Count != incCandidateCount)
                 return false;
-            if (!Equals(NodeValueF, incNodeValueF) || !Equals(FineNodeValueF, incFineNodeValueF))
+            if (!Equals(NodeValueF, incNodeValueF) || !Equals(FineNodeValueF, incFineNodeValueF)
+                || !Equals(ExactNodeValueF, incExactNodeValueF) || !Equals(ExactFineNodeValueF, incExactFineNodeValueF))
                 return false;
             if (HiddenGapF != null && (!incHadHiddenGap || !Equals(HiddenGapF, incHiddenGapF)))
                 return false;
@@ -1407,6 +1524,8 @@ namespace g3
             incCandidateCount = candColl.Count;
             incNodeValueF = NodeValueF;
             incFineNodeValueF = FineNodeValueF;
+            incExactNodeValueF = ExactNodeValueF;
+            incExactFineNodeValueF = ExactFineNodeValueF;
             incHadHiddenGap = HiddenGapF != null;
             incHadHiddenWall = HiddenWallF != null;
             incHiddenGapF = HiddenGapF;
@@ -3046,7 +3165,7 @@ namespace g3
             var pts = new List<Vector3d>(2);
             foreach (int i in segEdges) {
                 int j = (i + 1) % 4;
-                double fi = node_value(corner[i]), fj = node_value(corner[j]);
+                double fi = exact_node_value(corner[i]), fj = exact_node_value(corner[j]);
                 double t = values_differ(fi, fj) ? MathUtil.Clamp((IsoValue - fi) / (fj - fi), 0.25, 0.75) : 0.5;
                 pts.Add(Vector3d.Lerp(c[i], c[j], t));
             }
