@@ -30,6 +30,8 @@ namespace LigniteDesktop
         public double StoredTonnes { get; private set; }
         public double TotalDeliveredTonnes { get; private set; }
         public double TotalPowerPlantDrawTonnes { get; private set; }
+        /// <summary> tonnes that arrived but did not fit into the bunker (capacity); part of <see cref="TotalDeliveredTonnes"/>, never stored </summary>
+        public double RejectedTonnes { get; private set; }
         public double PowerPlantDrawTPerH { get; set; } = 4500.0;
         public double MeanCalorificMJPerKg { get; private set; } = 10.8;
         public double MeanAshPercent { get; private set; } = 5.2;
@@ -44,6 +46,7 @@ namespace LigniteDesktop
             StoredTonnes = 0.0;
             TotalDeliveredTonnes = 0.0;
             TotalPowerPlantDrawTonnes = 0.0;
+            RejectedTonnes = 0.0;
             MeanCalorificMJPerKg = 10.8;
             MeanAshPercent = 5.2;
             MeanSulphurPercent = 0.35;
@@ -62,6 +65,8 @@ namespace LigniteDesktop
                 MeanSulphurPercent = (MeanSulphurPercent * prev + sulphurPct * tonnes) / next;
             }
             StoredTonnes = Math.Min(CapacityTonnes, next);
+            RejectedTonnes += next - StoredTonnes;
+            
             TotalDeliveredTonnes += tonnes;
         }
 

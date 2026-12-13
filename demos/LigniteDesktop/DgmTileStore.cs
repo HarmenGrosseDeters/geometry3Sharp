@@ -67,7 +67,7 @@ namespace LigniteDesktop
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
-                ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3,
+                ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _zRef = ZRef
             };
@@ -111,6 +111,8 @@ namespace LigniteDesktop
         public double[] RemovedByClass { get; } = new double[5];
         /// <summary> loose volume piled up as spoil (m3) </summary>
         public double SpoilLooseM3 { get; private set; }
+        /// <summary> loose volume (m3) that dump calls asked for; <see cref="SpoilLooseM3"/> is what the terrain received, the difference is a reported deviation of the mass balance </summary>
+        public double SpoilRequestedLooseM3 { get; private set; }
 
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
@@ -297,8 +299,14 @@ namespace LigniteDesktop
         /// (in reality the Verladebruecke and the belt carry it to the dump). The cells are flagged like freshly cut ground so the new material is shown.
         /// </summary>
         public List<int> DumpHeap(double cx, double cy, double volume, double tanRepose, out double heightM)
+            => DumpHeap(cx, cy, volume, tanRepose, out heightM, out _);
+
+        /// <summary> As above; <paramref name="placedLooseM3"/> is the volume the terrain really received (stored heights after quantisation, 1 cell = 1 m2). </summary>
+        public List<int> DumpHeap(double cx, double cy, double volume, double tanRepose, out double heightM, out double placedLooseM3)
         {
             heightM = 0;
+            placedLooseM3 = 0;
+            if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
             if (Tiles == null || volume < 1.0) return new List<int>();
             heightM = Math.Pow(3.0 * volume * tanRepose * tanRepose / Math.PI, 1.0 / 3.0);
@@ -321,11 +329,13 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double nh = Math.Min(ZMax, cur + (heightM - d * tanRepose));
                     if (nh <= cur) continue;
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    placedLooseM3 += ZMin + q * (span / 32767.0) - cur;
+                    tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
-            SpoilLooseM3 += volume;
+            SpoilLooseM3 += placedLooseM3;
             return new List<int>(touched);
         }
 
@@ -335,7 +345,16 @@ namespace LigniteDesktop
         /// matching real Absetzer Kippenaufbau instead of a pointed cone.
         /// </summary>
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose)
+            => DumpTerrace(cx, cy, targetZ, volume, tanRepose, out _);
+
+        /// <summary>
+        /// As above. <paramref name="placedLooseM3"/> is the volume the terrain really received (stored heights after quantisation, 1 cell = 1 m2). The radius is only an
+        /// estimate from the requested volume, so placed and requested differ; the caller books the difference as a deviation and never counts the request as dumped.
+        /// </summary>
+        public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
         {
+            placedLooseM3 = 0;
+            if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
             if (Tiles == null || volume < 0.5) return new List<int>();
             // Estimate plateau radius needed for this volume given average fill depth at (cx, cy)
@@ -365,12 +384,16 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     if (cur >= maxZ) continue;
                     double nh = Math.Min(ZMax, maxZ);
-                    placed += nh - cur;
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (stored <= cur) continue;
+                    placed += stored - cur;
+                    tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
-            SpoilLooseM3 += placed > 0 ? placed : volume;
+            placedLooseM3 = placed;
+            SpoilLooseM3 += placed;
             return new List<int>(touched);
         }
 

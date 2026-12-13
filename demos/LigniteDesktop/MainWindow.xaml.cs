@@ -98,8 +98,8 @@ namespace LigniteDesktop
                 ? $"Abraum : Kohle = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1"
                 : $"OB : Coal = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1");
             sb.AppendLine(de
-                ? $"Kippe (lose): {_store.SpoilLooseM3:N0} m³"
-                : $"Spoil (loose): {_store.SpoilLooseM3:N0} m³");
+                ? $"Kippe im Gelände (lose): {_store.SpoilLooseM3:N0} m³"
+                : $"Spoil placed in terrain (loose): {_store.SpoilLooseM3:N0} m³");
             if (ConveyorEnabledCheck?.IsChecked == true) {
                 sb.AppendLine(de
                     ? $"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)"
@@ -110,10 +110,8 @@ namespace LigniteDesktop
                 sb.AppendLine(de
                     ? $"Bandverteiler: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Verdünnung {_conveyor.CoalDilutionPercent:F1}%"
                     : $"Flop-gate: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount} switches) · Dilution {_conveyor.CoalDilutionPercent:F1}%");
-                double dumpedLoose = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : _spreader.DumpedLooseM3;
-                sb.Append(de
-                    ? $"Absetzer verkippt: {dumpedLoose:N0} m³ lose"
-                    : $"Spreader dumped: {dumpedLoose:N0} m³ loose");
+                var balance = CurrentMassBalance();
+                sb.Append(string.Join("\n", balance.Lines(de)));
             }
             return sb.ToString();
         }
@@ -139,8 +137,8 @@ namespace LigniteDesktop
             if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
             if (KpiSpoil != null) {
-                double dumpedLoose = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0);
-                KpiSpoil.Text = $"{dumpedLoose:N0} m³";
+                // what the terrain really received (placed), not what the spreaders were asked to dump
+                KpiSpoil.Text = $"{(_store?.SpoilLooseM3 ?? 0):N0} m³";
             }
             if (KpiBelt != null) KpiBelt.Text = $"{_conveyor.CurrentThroughputM3PerHour:N0} m³/h";
             if (HudBunkerText != null)
@@ -1361,7 +1359,8 @@ namespace LigniteDesktop
                         viewMode = Viewport.ViewMode,
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
-                        spoilLooseM3 = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0),
+                        spoilLooseM3 = _store?.SpoilLooseM3 ?? 0,
+                        massBalance = CurrentMassBalance().ToTelemetry(),
                         throughputM3PerHour = _conveyor.CurrentThroughputM3PerHour,
                         conveyor = new {
                             flopGateState = _conveyor.LastFlopGateState.ToString(),
@@ -1540,6 +1539,7 @@ namespace LigniteDesktop
                         Text = JsonSerializer.Serialize(new {
                             opt.Summary, opt.CoalBankM3, opt.OverburdenBankM3,
                             opt.P10CoalM3, opt.P50CoalM3, opt.P90CoalM3,
+                            opt.SensitivityShiftM, sensitivityNote = DemoLabels.SensitivityStudyEn,
                             opt.RolloutsEvaluated, benches = opt.SelectedBenches.Count
                         })
                     };

@@ -234,7 +234,7 @@ namespace LigniteDesktop
                 Tool("stop_simulation", "Stop active Auto-Mode or excavator movement.", Schema(new JsonObject())),
                 Tool("shift_dump_conveyor", "Shift the dump bench conveyor laterally (Bandruecken) by offsetM metres.",
                     Schema(new JsonObject { ["offsetM"] = new JsonObject { ["type"] = "number", ["default"] = -30 } })),
-                Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and compute P10/P50/P90 uncertainty.",
+                Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
                         ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 2 },
@@ -346,7 +346,7 @@ namespace LigniteDesktop
                         ["planA"] = new JsonObject { ["type"] = "object" },
                         ["planB"] = new JsonObject { ["type"] = "object" }
                     })),
-                Tool("design_certified_slope", "Build a certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM.",
+                Tool("design_certified_slope", "Build a geometry-certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM. " + DemoLabels.CertifiedSlopeScopeEn,
                     Schema(new JsonObject {
                         ["isCut"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["toePolygon"] = new JsonObject { ["type"] = "array" },

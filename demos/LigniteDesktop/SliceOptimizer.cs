@@ -21,6 +21,8 @@ namespace LigniteDesktop
         public List<BenchCandidatePlan> SelectedBenches { get; } = new List<BenchCandidatePlan>();
         public double CoalBankM3 { get; set; }
         public double OverburdenBankM3 { get; set; }
+        /// <summary> P10/P50/P90 of a sensitivity study under an assumed uniform seam shift of +/- <see cref="SensitivityShiftM"/>; not a calibrated uncertainty </summary>
+        public double SensitivityShiftM { get; set; } = DemoLabels.SensitivityShiftM;
         public double P10CoalM3 { get; set; }
         public double P50CoalM3 { get; set; }
         public double P90CoalM3 { get; set; }
@@ -183,10 +185,10 @@ namespace LigniteDesktop
             res.OverburdenBankM3 = bestCombo.Sum(c => c.OverburdenBankM3);
             res.RolloutsEvaluated = rollouts;
 
-            // 3. Monte Carlo geological uncertainty evaluation (+/- 6 m seam/fault jitter) -> P10/P50/P90
+            // 3. Sensitivity study: seam shifted by an assumed uniform +/- DemoLabels.SensitivityShiftM -> P10/P50/P90 of those draws (not a calibrated uncertainty)
             var mcCoal = new List<double>(25);
             for (int t = 0; t < 25; ++t) {
-                double jitter = (rng.NextDouble() * 2.0 - 1.0) * 6.0;
+                double jitter = (rng.NextDouble() * 2.0 - 1.0) * DemoLabels.SensitivityShiftM;
                 double coalSum = 0;
                 foreach (var b in bestCombo) {
                     var st = b.Stations[b.Stations.Count / 2];
@@ -205,7 +207,7 @@ namespace LigniteDesktop
             res.P90CoalM3 = mcCoal[Math.Min(mcCoal.Count - 1, (int)(mcCoal.Count * 0.90))];
 
             double ratio = res.CoalBankM3 > 1.0 ? res.OverburdenBankM3 / res.CoalBankM3 : 0.0;
-            res.Summary = $"Monte-Carlo ({rollouts} Rollouts): Kohle {res.CoalBankM3:N0} m³ (P10–P90: {res.P10CoalM3:N0}–{res.P90CoalM3:N0} m³), Abraum:Kohle = {(res.CoalBankM3 > 1 ? $"{ratio:F1}:1" : "-")}";
+            res.Summary = $"Slice search ({rollouts} rollouts): coal {res.CoalBankM3:N0} m³; sensitivity study, assumed ±{DemoLabels.SensitivityShiftM:F0} m seam shift, not a calibrated uncertainty (P10–P90: {res.P10CoalM3:N0}–{res.P90CoalM3:N0} m³); OB:coal = {(res.CoalBankM3 > 1 ? $"{ratio:F1}:1" : "-")}";
             return res;
         }
     }
