@@ -616,5 +616,270 @@ namespace LigniteDesktop
             mesh.Indices = idx.ToArray();
             return mesh;
         }
+
+        /// <summary>
+        /// Steps forward over <paramref name="periods"/> sequential bench deepening stages on a cloned terrain,
+        /// filtering wells active by <c>StartDay</c>, solving compact 3D Darcy flow (<c>DomainGridN=6, TargetTets=220</c>),
+        /// and evaluating coupled 3D Bishop/GEO-3 slope stability + elastic dewatering subsidence per period.
+        /// NON-CERTIFIED engineering demo estimate only.
+        /// </summary>
+        public static CoupledScheduleReport EvaluateCoupledSchedule(
+            DgmTileStore store, PlanWater water, int periods = 4, double periodDays = 90.0,
+            DesignSituation situation = DesignSituation.Transient_BS_T)
+        {
+            var rep = new CoupledScheduleReport { Situation = situation };
+            if (store == null || store.Tiles == null) {
+                rep.Note = "No terrain loaded.";
+                return rep;
+            }
+            int nPeriods = Math.Clamp(periods, 1, 12);
+            double dtDays = Math.Clamp(periodDays, 1.0, 730.0);
+            var baseWater = water ?? new PlanWater();
+            var simStore = store.Clone();
+
+            // Find lowest pit floor point on a 16x16 grid as the deepening target
+            double w = simStore.WidthMetres, h = simStore.HeightMetres;
+            double pitX = w * 0.5, pitY = h * 0.5, lowestZ = double.MaxValue;
+            for (int j = 1; j < 15; ++j) {
+                double y = h * j / 16.0;
+                for (int i = 1; i < 15; ++i) {
+                    double x = w * i / 16.0;
+                    double z = simStore.SampleHeight(x, y);
+                    if (z < lowestZ) { lowestZ = z; pitX = x; pitY = y; }
+                }
+            }
+            double cutRadius = Math.Clamp(Math.Min(w, h) * 0.14, 60.0, 200.0);
+
+            double minFs = double.MaxValue, maxUtil = 0.0, maxSub = 0.0;
+            int critIdx = 1;
+            const double cutPerStep = 12.0;
+
+            for (int p = 0; p < nPeriods; ++p) {
+                double endDay = (p + 1) * dtDays;
+                if (p > 0) {
+                    double curFloor = simStore.SampleHeight(pitX, pitY);
+                    double targetFloor = Math.Max(simStore.ZMin + 5.0, curFloor - cutPerStep);
+                    simStore.CarveSector(pitX, pitY, 0.0, Math.PI + 0.01, Math.PI + 0.01, 0.0, cutRadius, targetFloor, cutPerStep, 1.0, out _);
+                }
+
+                // Filter wells active on or before endDay, remapping assigned pump well indices cleanly
+                var activeWater = new PlanWater {
+                    KMps = baseWater.KMps,
+                    Storativity = baseWater.Storativity,
+                    ThicknessM = baseWater.ThicknessM,
+                    WaterTableDepthM = baseWater.WaterTableDepthM,
+                    PitMinDepthM = baseWater.PitMinDepthM,
+                    RainMmPerYear = baseWater.RainMmPerYear,
+                    PumpEfficiency = baseWater.PumpEfficiency,
+                    SumpLossM = baseWater.SumpLossM,
+                    WellLossM = baseWater.WellLossM,
+                    EcoShare = baseWater.EcoShare,
+                    ProcessShare = baseWater.ProcessShare,
+                    PermitLineM = baseWater.PermitLineM,
+                    ContourCellM = baseWater.ContourCellM,
+                    HorizonDays = (int)Math.Clamp(Math.Round(endDay), 1, 3650)
+                };
+                var idxMap = new Dictionary<int, int>();
+                for (int wi = 0; wi < baseWater.Wells.Count; ++wi) {
+                    var well = baseWater.Wells[wi];
+                    if (well.StartDay <= endDay) {
+                        idxMap[wi] = activeWater.Wells.Count;
+                        activeWater.Wells.Add(new WaterWell {
+                            Name = well.Name, X = well.X, Y = well.Y, DepthM = well.DepthM,
+                            ScreenTopM = well.ScreenTopM, ScreenBottomM = well.ScreenBottomM,
+                            QM3PerH = well.QM3PerH, StartDay = well.StartDay
+                        });
+                    }
+                }
+                foreach (var pump in baseWater.Pumps) {
+                    int mapped = pump.WellIndex == -1 ? -1 : (idxMap.TryGetValue(pump.WellIndex, out int nw) ? nw : -99);
+                    if (mapped != -99) {
+                        activeWater.Pumps.Add(new WaterPump {
+                            Name = pump.Name, CapacityM3PerH = pump.CapacityM3PerH,
+                            Enabled = pump.Enabled, WellIndex = mapped
+                        });
+                    }
+                }
+
+                var darcy = DarcyGroundwater.SolveDarcyForTerrain(simStore, activeWater, new DarcyOptions {
+                    DomainGridN = 6,
+                    TargetTets = 220
+                });
+                var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(simStore, activeWater, darcy, situation);
+
+                double subsidence = 1.5e-3 * Math.Max(0.0, darcy.MaxDrawdownM);
+                double fs = slope.PumpedLem.BishopFs;
+                double util = slope.PumpedLem.Geo3Utilization;
+                if (fs < minFs) { minFs = fs; critIdx = p + 1; }
+                if (util > maxUtil) maxUtil = util;
+                if (subsidence > maxSub) maxSub = subsidence;
+
+                rep.Periods.Add(new CoupledPeriodResult {
+                    PeriodIndex = p + 1,
+                    EndDay = endDay,
+                    CutDepthM = p * cutPerStep,
+                    ActiveWells = activeWater.Wells.Count,
+                    TotalWellSinkM3PerDay = darcy.TotalWellSinkM3PerDay,
+                    PitWaterLevelZ = darcy.PitWaterLevelZ,
+                    MaxDrawdownM = darcy.MaxDrawdownM,
+                    PumpedBishopFs = fs,
+                    UnpumpedBishopFs = slope.UnpumpedLem.BishopFs,
+                    Geo3Utilization = util,
+                    PassesGeo3 = util <= 1.0,
+                    MeanPorePressureKPa = slope.PumpedLem.MeanPorePressureKPa,
+                    SubsidenceM = subsidence
+                });
+            }
+
+            rep.MinPumpedBishopFs = minFs == double.MaxValue ? 0.0 : minFs;
+            rep.MaxGeo3Utilization = maxUtil;
+            rep.CriticalPeriodIndex = critIdx;
+            rep.MaxSubsidenceM = maxSub;
+            rep.Ok = rep.Periods.Count > 0;
+            rep.Note = $"Coupled schedule: {rep.Periods.Count} periods, critical P{rep.CriticalPeriodIndex} Bishop Fs={rep.MinPumpedBishopFs:F2} (mu={rep.MaxGeo3Utilization:F2}). NON-CERTIFIED.";
+            return rep;
+        }
+    }
+
+    public sealed class CoupledPeriodResult
+    {
+        public int PeriodIndex { get; set; }
+        public double EndDay { get; set; }
+        public double CutDepthM { get; set; }
+        public int ActiveWells { get; set; }
+        public double TotalWellSinkM3PerDay { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double MaxDrawdownM { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double UnpumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+        public bool PassesGeo3 { get; set; }
+        public double MeanPorePressureKPa { get; set; }
+        public double SubsidenceM { get; set; }
+    }
+
+    public sealed class CoupledScheduleReport
+    {
+        public bool Ok { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — coupled hydro-geomechanical demo schedule only";
+        public DesignSituation Situation { get; set; } = DesignSituation.Transient_BS_T;
+        public List<CoupledPeriodResult> Periods { get; } = new List<CoupledPeriodResult>();
+        public double MinPumpedBishopFs { get; set; }
+        public double MaxGeo3Utilization { get; set; }
+        public int CriticalPeriodIndex { get; set; }
+        public double MaxSubsidenceM { get; set; }
+        public string Note { get; set; } = "";
+    }
+
+    public sealed class PlanKpiSnapshot
+    {
+        public string Name { get; set; } = "";
+        public string Mode { get; set; } = "";
+        public double ExcavatedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double ExcavatorUtilization { get; set; }
+        public double WaterPumpedM3 { get; set; }
+        public double WaterEnergyKWh { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+        public bool Certified => false;
+    }
+
+    public sealed class PlanKpiDelta
+    {
+        public double ExcavatedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double WaterPumpedM3 { get; set; }
+        public double WaterEnergyKWh { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+    }
+
+    public sealed class PlanComparisonReport
+    {
+        public bool Ok { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — deterministic plan KPI comparison (demo estimates only)";
+        public PlanKpiSnapshot PlanA { get; set; } = new PlanKpiSnapshot();
+        public PlanKpiSnapshot PlanB { get; set; } = new PlanKpiSnapshot();
+        public PlanKpiDelta Delta { get; set; } = new PlanKpiDelta();
+        public string Summary { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Deterministically compares two <see cref="MinePlan"/> variants side-by-side from identical initial terrain copies,
+    /// computing excavation/coal/OB/dump KPIs, water energy/balance, compact Darcy heads, and NON-CERTIFIED 3D slope safety.
+    /// </summary>
+    public static class PlanComparator
+    {
+        public static PlanComparisonReport Compare(DgmTileStore store, MinePlan planA, MinePlan planB)
+        {
+            var rep = new PlanComparisonReport();
+            if (store == null || store.Tiles == null || planA == null || planB == null) {
+                rep.Summary = "Terrain and both plans are required for comparison.";
+                return rep;
+            }
+
+            static PlanKpiSnapshot RunOne(DgmTileStore baseStore, MinePlan p)
+            {
+                var before = baseStore.Clone();
+                var work = baseStore.Clone();
+                var m = PlanEvaluator.EvaluateInPlace(work, p);
+                var w = p.Water ?? new PlanWater();
+                var wm = m.Water ?? MineWater.Evaluate(before, work, w, out _);
+                DarcyResult darcy = DarcyGroundwater.SolveDarcyForTerrain(work, w, new DarcyOptions { DomainGridN = 6, TargetTets = 220 });
+                var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(work, w, darcy, DesignSituation.Transient_BS_T);
+
+                return new PlanKpiSnapshot {
+                    Name = string.IsNullOrWhiteSpace(p.Name) ? "unnamed" : p.Name,
+                    Mode = p.Mode ?? "",
+                    ExcavatedBankM3 = m.ExcavatedBankM3,
+                    CoalDeliveredBankM3 = m.CoalDeliveredBankM3,
+                    OverburdenDeliveredBankM3 = m.OverburdenDeliveredBankM3,
+                    StrippingRatio = m.StrippingRatio,
+                    SpreaderDumpedBankM3 = m.SpreaderDumpedBankM3,
+                    ExcavatorUtilization = m.ExcavatorUtilization,
+                    WaterPumpedM3 = wm.WellPumpedM3 + wm.SumpPumpedM3,
+                    WaterEnergyKWh = wm.TotalEnergyKWh,
+                    PitWaterLevelZ = darcy.PitWaterLevelZ,
+                    PumpedBishopFs = slope.PumpedLem.BishopFs,
+                    Geo3Utilization = slope.PumpedLem.Geo3Utilization
+                };
+            }
+
+            var a = RunOne(store, planA);
+            var b = RunOne(store, planB);
+            rep.PlanA = a;
+            rep.PlanB = b;
+            rep.Delta = new PlanKpiDelta {
+                ExcavatedBankM3 = b.ExcavatedBankM3 - a.ExcavatedBankM3,
+                CoalDeliveredBankM3 = b.CoalDeliveredBankM3 - a.CoalDeliveredBankM3,
+                OverburdenDeliveredBankM3 = b.OverburdenDeliveredBankM3 - a.OverburdenDeliveredBankM3,
+                StrippingRatio = b.StrippingRatio - a.StrippingRatio,
+                SpreaderDumpedBankM3 = b.SpreaderDumpedBankM3 - a.SpreaderDumpedBankM3,
+                WaterPumpedM3 = b.WaterPumpedM3 - a.WaterPumpedM3,
+                WaterEnergyKWh = b.WaterEnergyKWh - a.WaterEnergyKWh,
+                PitWaterLevelZ = b.PitWaterLevelZ - a.PitWaterLevelZ,
+                PumpedBishopFs = b.PumpedBishopFs - a.PumpedBishopFs,
+                Geo3Utilization = b.Geo3Utilization - a.Geo3Utilization
+            };
+            rep.Ok = true;
+            rep.Summary =
+                $"{a.Name} vs {b.Name}: Coal {rep.Delta.CoalDeliveredBankM3:+0;-0;0} m³ | " +
+                $"OB {rep.Delta.OverburdenDeliveredBankM3:+0;-0;0} m³ | Water {rep.Delta.WaterEnergyKWh:+0;-0;0} kWh | " +
+                $"Bishop Fs {rep.Delta.PumpedBishopFs:+0.000;-0.000;0.000} (NON-CERTIFIED)";
+            return rep;
+        }
     }
 }

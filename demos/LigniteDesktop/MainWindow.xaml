@@ -141,8 +141,10 @@
                             <Button x:Name="SavePlanBtn" Content="Save plan" Click="SavePlan_Click" />
                             <Button x:Name="LoadPlanBtn" Content="Load plan" Click="LoadPlan_Click" />
                             <Button x:Name="RefreshPlansBtn" Content="Refresh list" Click="ReloadPlans_Click" />
+                            <Button x:Name="ComparePlansBtn" Content="Compare baseline vs. current" Click="ComparePlans_Click" />
                         </WrapPanel>
                         <ComboBox x:Name="PlanListCombo" />
+                        <TextBlock x:Name="PlanComparisonText" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,4,0,2" />
                         <TextBlock x:Name="PlanStorageNoteText" Text="Files are kept in the user folder (LocalAppData/LigniteDesktop/plans); terrain is referenced by id only." FontSize="10.5" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
@@ -173,6 +175,7 @@
                         <RadioButton x:Name="ModeExcZone" Content="Set Cut Zone — polygon corners for mining area" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeDumpZone" Content="Set Dump Zone — polygon corners for dumping area" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeWell" Content="Place / Drag Wells — click terrain to place, drag to move" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeSlopeInspect" Content="Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
 
@@ -318,6 +321,7 @@
                 <Expander x:Name="LifecycleExpander" Header="Mine Lifecycle (Sequencing, Subsidence &amp; Pit Lake)" IsExpanded="True">
                     <StackPanel>
                         <Button x:Name="EvaluateLifecycleBtn" Content="Evaluate sequencing, subsidence &amp; pit lake" Style="{StaticResource PrimaryBtn}" Click="EvaluateLifecycle_Click" />
+                        <Button x:Name="EvaluateCoupledScheduleBtn" Content="Evaluate coupled hydro-slope schedule" Click="EvaluateCoupledSchedule_Click" Margin="0,4,0,0" />
                         <CheckBox x:Name="ShowPitLakeCheck" Content="Show 3D pit lake surface" Click="LifecycleOverlay_Changed" Margin="0,4,0,2" />
                         <TextBlock x:Name="PitLakeYearLabelText" Text="Pit lake year: 20 yr" FontSize="10.5" />
                         <Slider x:Name="PitLakeYearSlider" Minimum="0" Maximum="40" Value="20" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="PitLakeYear_Changed" />

@@ -1949,6 +1949,53 @@ namespace LigniteDesktop
             }
 
             double zMidSlope = store.SampleHeight(bestX, bestY);
+            report = EvaluateSlopeCenteredAt(store, water, darcyOrNull, bestX, bestY, slideAz, situation);
+            return report;
+        }
+
+        /// <summary>
+        /// Evaluates 3D slope stability (columns LEM + focused 3D FEM SSR) centered at user-clicked coordinates
+        /// (<paramref name="x"/>, <paramref name="y"/>) using the local steepest-descent azimuth. NON-CERTIFIED demo estimate only.
+        /// </summary>
+        public static SlopeStabilityReport EvaluateSlopeAtPoint(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull,
+            double x, double y, DesignSituation situation)
+        {
+            var report = new SlopeStabilityReport { Situation = situation };
+            if (store == null || store.Tiles == null) {
+                report.Diagnostics.Add("No terrain loaded.");
+                return report;
+            }
+            water ??= new PlanWater();
+
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double cx = Math.Clamp(x, 0.0, Math.Max(0.0, w - 1.0));
+            double cy = Math.Clamp(y, 0.0, Math.Max(0.0, h - 1.0));
+            double step = Math.Max(15.0, Math.Min(w, h) / 60.0);
+            double zx1 = store.SampleHeight(Math.Min(w - 1.0, cx + step), cy);
+            double zx0 = store.SampleHeight(Math.Max(0.0, cx - step), cy);
+            double zy1 = store.SampleHeight(cx, Math.Min(h - 1.0, cy + step));
+            double zy0 = store.SampleHeight(cx, Math.Max(0.0, cy - step));
+            double spanX = Math.Max(1.0, Math.Min(w - 1.0, cx + step) - Math.Max(0.0, cx - step));
+            double spanY = Math.Max(1.0, Math.Min(h - 1.0, cy + step) - Math.Max(0.0, cy - step));
+            double gx = (zx1 - zx0) / spanX;
+            double gy = (zy1 - zy0) / spanY;
+            double grad = Math.Sqrt(gx * gx + gy * gy);
+            double slideAz = grad > 1e-4 ? Math.Atan2(-gy, -gx) : 0.0;
+
+            report = EvaluateSlopeCenteredAt(store, water, darcyOrNull, cx, cy, slideAz, situation);
+            report.Diagnostics.Add($"Point inspection at ({cx:F1}, {cy:F1}) m: local slope {Math.Atan(grad) * 180.0 / Math.PI:F1} deg, azimuth {slideAz * 180.0 / Math.PI:F1} deg.");
+            return report;
+        }
+
+        static SlopeStabilityReport EvaluateSlopeCenteredAt(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull,
+            double bestX, double bestY, double slideAz, DesignSituation situation)
+        {
+            var report = new SlopeStabilityReport { Situation = situation };
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double natHeadZ = store.ZRef - water.WaterTableDepthM;
+            double zMidSlope = store.SampleHeight(bestX, bestY);
             double halfSpan = Math.Clamp(Math.Min(w, h) * 0.04, 100.0, 240.0);
             double rx = halfSpan, ry = halfSpan, rz = Math.Clamp(halfSpan * 0.38, 35.0, 90.0);
             double cx = bestX + Math.Cos(slideAz) * halfSpan * 0.25;

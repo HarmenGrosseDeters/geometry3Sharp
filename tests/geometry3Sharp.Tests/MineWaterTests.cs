@@ -643,5 +643,27 @@ namespace geometry3Sharp.Tests
             Assert.True(ssrDry.StrengthReductionFactor > ssrWet.StrengthReductionFactor);
             Assert.True(ssrWet.MaxDisplacementM >= 0.0 && double.IsFinite(ssrWet.StrengthReductionFactor));
         }
+
+        [Fact]
+        public void SlopeStability3D_EvaluateSlopeAtPoint_ReturnsFiniteNonCertifiedReport()
+        {
+            var terrain = PitTerrain();
+            var water = Water(2, pumpCapacityM3PerH: 8000.0);
+            water.WaterTableDepthM = 15.0;
+            water.Wells[0].X = 420; water.Wells[0].Y = 500;
+            water.Wells[1].X = 580; water.Wells[1].Y = 500;
+
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, water, new DarcyOptions { TargetTets = 240, DomainGridN = 6 });
+            var slope = SlopeStability3D.EvaluateSlopeAtPoint(terrain, water, darcy, 360.0, 500.0, DesignSituation.Transient_BS_T);
+
+            Assert.False(slope.Certified);
+            Assert.Contains("NON-CERTIFIED", slope.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.True(slope.PumpedLem.ActiveColumns > 0);
+            Assert.True(double.IsFinite(slope.PumpedLem.BishopFs) && slope.PumpedLem.BishopFs > 0.0);
+            Assert.True(double.IsFinite(slope.UnpumpedLem.BishopFs) && slope.UnpumpedLem.BishopFs > 0.0);
+            Assert.True(slope.PumpedFemSsr.Converged);
+            Assert.NotEmpty(slope.SlipSurfaceMesh.Indices);
+            Assert.Contains(slope.Diagnostics, d => d.Contains("Point inspection", StringComparison.OrdinalIgnoreCase));
+        }
     }
 }
