@@ -748,16 +748,23 @@ namespace gs
                 }
                 if (nonzero) {
                     // (the sum of the signs of the enclosing shells: the winding number around the component as given; a component of volume 0 has no inside)
-                    // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
-                    // test for every component whose box overlaps and whose orientation differs, so that the result does not depend on the frame)
-                    foreach (int j in meeting_containers(mesh, closed, boxes, signs, (overlaps ?? (overlaps = overlapping_boxes(boxes, (a, b) => signs[a] != signs[b])))[i], containers[i], i,
-                            pts_i ?? (pts_i = pointsOf(i)), subs, treeOf, mutual))
-                        (nestedIn ?? (nestedIn = new List<int>())).Add(j);
                     int around = 0;
                     if (nestedIn != null)
                         foreach (int j in nestedIn)
                             around += signs[j];
                     bool flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
+                    if (flag == false)
+                        continue;
+                    // (a cavity that pokes out of the box of the container it meets is no candidate above, and in another frame it would be: the same
+                    // test for every component whose box overlaps and whose orientation differs, so that the result does not depend on the frame; only
+                    // for a component to be flagged, as a shell that no container reverses is left as it is. A limit: an outward cavity that pokes out
+                    // of an inside-out body is then found only where its box lies in the body's)
+                    foreach (int j in meeting_containers(mesh, closed, boxes, signs, (overlaps ?? (overlaps = overlapping_boxes(boxes, (a, b) => signs[a] != signs[b])))[i], containers[i], i,
+                            pts_i ?? (pts_i = pointsOf(i)), subs, treeOf, mutual)) {
+                        (nestedIn ?? (nestedIn = new List<int>())).Add(j);
+                        around += signs[j];
+                    }
+                    flag = inverted[i] ? around != 1 : (signs[i] > 0 && around == -1);
                     if (flag == false)
                         continue;
                 } else {
