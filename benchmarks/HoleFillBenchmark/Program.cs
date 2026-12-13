@@ -39,7 +39,7 @@ static class Program
     {
         var g = new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 3, Slices = 48 }; g.Generate();
         DMesh3 m = g.MakeDMesh();
-        var r = new Remesher(m); r.SetTargetEdgeLength(0.12); MeshConstraintUtil.PreserveBoundaryLoops(r);
+        var r = new Remesher(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(0.12); MeshConstraintUtil.PreserveBoundaryLoops(r);
         for (int k = 0; k < 10; ++k) r.BasicRemeshPass();
         return m;
     }

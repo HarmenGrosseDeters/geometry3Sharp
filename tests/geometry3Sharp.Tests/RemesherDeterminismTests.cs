@@ -38,7 +38,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 RemeshSmoothOnly(bool parallel)
         {
             DMesh3 mesh = NoisySphere();
-            Remesher r = new Remesher(mesh) {
+            Remesher r = new Remesher(mesh) { MinTriangleQuality = 0,
                 EnableFlips = false, EnableCollapses = false, EnableSplits = false,
                 EnableParallelSmooth = parallel, SmoothSpeedT = 0.5
             };
@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(bool parallel)
         {
             DMesh3 mesh = NoisySphere();
-            Remesher r = new Remesher(mesh) { EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
+            Remesher r = new Remesher(mesh) { MinTriangleQuality = 0, EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
             r.SetTargetEdgeLength(0.4);
             for (int k = 0; k < 4; ++k)
                 r.BasicRemeshPass();
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 RemesherProSmoothOnly(bool parallel)
         {
             DMesh3 mesh = NoisySphere();
-            RemesherPro r = new RemesherPro(mesh) {
+            RemesherPro r = new RemesherPro(mesh) { MinTriangleQuality = 0,
                 EnableFlips = false, EnableCollapses = false, EnableSplits = false,
                 EnableParallelSmooth = parallel, SmoothSpeedT = 0.5
             };

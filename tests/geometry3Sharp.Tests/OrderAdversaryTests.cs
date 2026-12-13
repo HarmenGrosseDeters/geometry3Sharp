@@ -386,7 +386,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(400, reduced.TriangleCount);
             DMesh3 remeshed = AssertOrderIndependent(() => {
                 DMesh3 m = Bumpy(10);
-                var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+                var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
                 r.SetTargetEdgeLength(0.12);
                 for (int k = 0; k < 4; ++k) r.BasicRemeshPass();
                 return m;

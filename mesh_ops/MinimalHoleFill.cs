@@ -120,7 +120,7 @@ namespace gs
             //double remesh_target_len = Math.Min(loop_avge, fill_avge / 4);
 
             // remesh up to target edge length, ideally gives us some triangles to work with
-            RemesherPro remesh1 = new RemesherPro(fillmesh);
+            RemesherPro remesh1 = new RemesherPro(fillmesh) { MinTriangleQuality = 0 };
             remesh1.SmoothSpeedT = 1.0;
             MeshConstraintUtil.FixAllBoundaryEdges(remesh1);
             //remesh1.SetTargetEdgeLength(remesh_target_len / 2);       // would this speed things up? on large regions?
