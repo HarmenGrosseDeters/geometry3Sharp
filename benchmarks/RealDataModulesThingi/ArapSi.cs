@@ -21,7 +21,8 @@ static partial class Program
         int sliver = 0; foreach (int t in mesh.TriangleIndices()) { var tr = mesh.GetTriangle(t); var A = mesh.GetVertex(tr.a); var B = mesh.GetVertex(tr.b); var C = mesh.GetVertex(tr.c);
             double l = Math.Max((A - B).Length, Math.Max((B - C).Length, (C - A).Length)); if (l <= 0 || 2 * mesh.GetTriArea(t) / l < 0.1 * meanEdge) ++sliver; }
         row["mean_edge"] = meanEdge; row["sliver_share"] = sliver / (double)mesh.TriangleCount;
-        row["si_canary"] = Canary();
+        int maxIter = 500; { var e = Environment.GetEnvironmentVariable("ARAP_SI_MAXITER"); if (e != null) int.TryParse(e, out maxIter); }   // measurement branch: default 500 row["max_iter"] = maxIter > 0 ? maxIter : new ArapMeshDeformer(mesh).Options.MaxIterations;
+        row["si_canary"] = Canary(); row["conv_canary"] = ConvCanary();
         var sw0 = Stopwatch.StartNew(); bool inputClean = !MeshRepairMetrics.HasSelfIntersections(mesh); row["ms_input_check"] = sw0.ElapsedMilliseconds;
         row["input_clean"] = inputClean;
         if (!inputClean) { skipped = true; return; }
@@ -55,8 +56,9 @@ static partial class Program
             double step = 0; foreach (var kv in h) step = Math.Max(step, (kv.Value - mesh.GetVertex(kv.Key)).Length);
             row[t + "step_edges"] = step / meanEdge; row[t + "handles"] = h.Count;
             var sw = Stopwatch.StartNew();
-            var d = new ArapMeshDeformer(mesh); var r = d.Compute(h);
+            var d = new ArapMeshDeformer(mesh); if (maxIter > 0) d.Options.MaxIterations = maxIter; var r = d.Compute(h);
             row[t + "status"] = r.Status.ToString(); row[t + "ms_arap"] = sw.ElapsedMilliseconds;
+            row[t + "iters"] = r.Iterations; row[t + "resid_edges"] = r.Residual / Math.Max(1e-300, meanEdge); row[t + "energy"] = r.Energy;
             if (r.Mesh == null) continue;
             sw.Restart(); bool si = MeshRepairMetrics.HasSelfIntersections(r.Mesh); row[t + "ms_check"] = sw.ElapsedMilliseconds; row[t + "si"] = si;
             if (si) {
@@ -91,6 +93,20 @@ static partial class Program
         bool siHit = Run(1.5, out bool swHit), siCtl = Run(0.3, out bool swCtl);
         string res = (siHit && swHit && !siCtl && !swCtl) ? "ok" : $"FAILED hit si={siHit} sweep={swHit} control si={siCtl} sweep={swCtl}";
         if (res != "ok") Defect("si_canary_failed", 1);
+        return res;
+    }
+
+    // status canary: the identity motion must be Success; a real bend with MaxIterations = 1 must be MaxIterations, not Success (the status reading is the point of the run)
+    static string ConvCanary()
+    {
+        var g = new GridBox3Generator { EdgeVertices = 6 }; g.Generate(); DMesh3 a = g.MakeDMesh();
+        var corners = a.VertexIndices().OrderBy(v => a.GetVertex(v).x + a.GetVertex(v).y * 1.7 + a.GetVertex(v).z * 2.9).ToList();
+        var hid = new Dictionary<int, Vector3d>(); foreach (int v in corners.Take(4)) hid[v] = a.GetVertex(v); foreach (int v in corners.Skip(corners.Count - 4)) hid[v] = a.GetVertex(v);
+        var rid = new ArapMeshDeformer(a).Compute(hid);
+        var hb = new Dictionary<int, Vector3d>(); foreach (int v in corners.Take(4)) hb[v] = a.GetVertex(v); foreach (int v in corners.Skip(corners.Count - 4)) hb[v] = a.GetVertex(v) + new Vector3d(0.4, 0.2, 0);
+        var d = new ArapMeshDeformer(a); d.Options.MaxIterations = 1; var rb = d.Compute(hb);
+        string res = (rid.Status == ArapMeshDeformer.Status.Success && rb.Status == ArapMeshDeformer.Status.MaxIterations) ? "ok" : $"FAILED identity={rid.Status} bend1={rb.Status}";
+        if (res != "ok") Defect("conv_canary_failed", 1);
         return res;
     }
 }
