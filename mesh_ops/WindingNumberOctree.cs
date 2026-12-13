@@ -29,10 +29,12 @@ namespace gs
     /// minus the FastWindingNumber order-3/order-4 remainder certificate and the cumulative Biot-Savart edge-step
     /// bound remains strictly positive; otherwise values are evaluated directly.
     /// Values that may be copied are computed from the winding numbers rounded to integers (closed) or
-    /// canonical inside/outside sentinels (open), so NodeValue returns canonical sentinels for certified open
-    /// propagation nodes (see UnpropagatedNodeValue). With propagation in closed mode, cached values do not depend
-    /// on parallel evaluation order; in open mode, certified seeds and propagated neighbours preserve any previously
-    /// observed sign.
+    /// canonical inside/outside sentinels (open), so NodeValue magnitudes in open mode are sign-only
+    /// (certified seeds and propagated neighbours return canonical sentinels while uncertified nodes return
+    /// the raw FastWindingNumber float, so magnitudes over surface-cell corners may vary between canonical
+    /// and raw across parallel thread orders while signs agree; see UnpropagatedNodeValue). With propagation
+    /// in closed mode, cached values do not depend on parallel evaluation order; in open mode, certified seeds
+    /// and propagated neighbours preserve any previously observed sign.
     ///
     /// With several input meshes, node values are CombineF(winding numbers of all meshes), eg max for a
     /// union (see MeshWindingNumberBoolean); cells overlapping triangles of any mesh are refined.
@@ -300,9 +302,11 @@ namespace gs
         /// winding number at leaf-grid node (i,j,k), computed (or copied from a neighbour) on first use. With
         /// closed-mesh propagation, values away from WindingIso (by more than PropagateMargin) are computed from the
         /// winding numbers rounded to integers, so they do not depend on whether they were copied. With certified
-        /// open-mesh boundary-guarded propagation, canonical sentinels are returned when the seed is certified or
-        /// when propagated along a guarded edge; callers needing the unpropagated FastWindingNumber float near a
-        /// surface crossing use UnpropagatedNodeValue.
+        /// open-mesh boundary-guarded propagation (FWNBeta >= 2.0, FWNApproxOrder == 2, >= 32,768 tris, 1..1024 open
+        /// edges), NodeValue magnitudes are sign-only: certified seeds and propagated neighbours return canonical
+        /// inside/outside sentinels while uncertified nodes return raw FastWindingNumber floats, so magnitudes over
+        /// surface-cell corners can differ between thread schedules while signs agree. Callers needing raw
+        /// magnitudes use PropagateValues = false (or internal UnpropagatedNodeValue near crossings).
         /// </summary>
         public double NodeValue(Vector3i node)
         {

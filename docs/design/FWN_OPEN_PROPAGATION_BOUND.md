@@ -71,6 +71,11 @@ $$B_{\text{total}} = \left(\left|\sum T_3\right| + \sum B_{\text{Leg},4}\right)(
 - **Zero-allocation Pass 0 & `split2`:** Pass 0 (`flat_with_bound_num`) matches `FastWindingNumber` bit-for-bit with zero heap allocations and tracks the top-4 largest-$B_4$ clusters (`Top4Clusters`) on the stack. When Pass 0 fails $|w_{\text{orig}} - w_{\text{iso}}| > B_{\text{total}}$ with finite totals, `fast_winding_split2_fast` splits up to 2 largest-$B_4$ clusters 1 BVH level deeper for up to 2 rounds using a small inline pool (`SmallClusterPool`) and conservative subtraction slack, without re-walking the BVH (`95.78 %` to `96.72 %` certified on `113906` at `+0.01 %` extra visits).
 - **Edge propagation (`WindingNumberOctree`):** A seed records `margin = |w_cert - WindingIso| - bound > 0`. Neighbours copy `Inside` across an axis edge `[a, b]` of length $h$ only when `triangles_overlap` on a `1e-3 * h`-padded box around `[a, b]` is false AND `edge_open_bound(mid, bestMargin) < bestMargin` (cumulative Biot-Savart bound $(h / (4\pi)) \sum_k w_k L_k / d_k^2$, with an `O(1)` bounding-box shortcut using `boxDist - halfSpan - 1e-12 * ...`), updating `remMargin = bestMargin - bound > 0`.
 
+### 2.6 Sign-Only `NodeValue` Contract & Empirical Order Independence
+
+- **Sign-only `NodeValue` magnitudes in open mode:** When open propagation is active (`DMeshAABBTree3.FWNBeta >= 2.0`, `FWNApproxOrder == 2`, `>= 32,768` triangles, `1..1024` open/inconsistent edges), `WindingNumberOctree.NodeValue` returns canonical inside/outside sentinels for certified seeds and propagated neighbours, vs raw `FastWindingNumber` floats for uncertified nodes. Over borderline surface-cell corners, parallel and serial thread schedules can alternate between canonical sentinels and raw floats (observed on 4 corners of crossing open spheres at `FWNBeta = 2.0`, grid 64), while signs agree. `WindingNumberOctree.NodeValue` magnitudes in open mode are therefore **sign-only** (`DualContouring` / Solidify uses `UnpropagatedNodeValue` on crossings and stays bit-identical across schedules).
+- **Empirical sign-level order independence at $\beta \ge 2.0$:** Unlike the per-node remainder certificate itself, sign-level independence across parallel thread schedules at $\beta \ge 2.0$ is **empirical, not proven**: a propagated neighbour sign can differ from a later direct evaluation only if a node $b$ reaches uncertified evaluation on one schedule while another schedule propagates from a certified neighbour $a$, which requires the uncertified fast error $|e(b)|$ to exceed both $B_{\text{margin}}(a) - |e(a)|$ and $|w_{\text{exact}}(b) - w_{\text{iso}}|$. Across adversarial searches over $\approx 2.4\text{M}$ propagated nodes at $\beta \ge 2.0$, the worst observed ratio was $|e(b)| / |w_{\text{exact}}(b) - w_{\text{iso}}| = 0.13 < 1$.
+
 ---
 
 ## 3. Probe, Corpus Benchmarks & Hand Mutants
@@ -82,13 +87,14 @@ $$B_{\text{total}} = \left(\left|\sum T_3\right| + \sum B_{\text{Leg},4}\right)(
   - `113906` (`48,257` tris, `520` boundary edges): total `89,797 ms -> 58,998 ms` (`+34.3 %`), signing `72,760 ms -> 40,817 ms` (`+43.9 %`), evals `1,058,372 -> 472,672`, `19,304` propagated coarse nodes, `0 / 57,705` certified sign errors, bit-identical output hash.
   - `41940` (`43,770` tris, `232` boundary edges): total `15,474 ms -> 13,361 ms` (`+13.7 %`), signing `8,373 ms -> 6,341 ms` (`+24.3 %`), `47,336` propagated coarse nodes, `0` certified sign errors, bit-identical output hash.
   - All `43 / 43` corpus models are bit-identical to `master` at `FWNBeta = 2.0` with `0` certified sign errors; full `MeshRobustRepair` at default `FWNBeta = 1.5` is bit-identical on `113906` and `41940`.
-- **Hand mutants (`OpenWindingPropagationTests`, 15 tests pass on clean code):**
+- **Hand mutants (`OpenWindingPropagationTests`, 17 tests pass on clean code):**
 
 | Mutant | Change applied | Killing test |
 | :--- | :--- | :--- |
 | `MA` | Omit `- halfSpan` in `edge_open_bound` box shortcut | `EdgeOpenBound_MatchesAnalyticFormula_ConservativeNearBoundary_AndScaleFreeAtExtreme2k` |
 | `MC` | Replace `B_signed3_split2` with fixed `1e-9` margin | `OpenMesh_TwoParallelPatchesCanary_BoundSound_AndFixedMarginFails` |
 | `MG` | Omit `1e-3 * h` overlap box padding | `OpenMesh_NeighbourEdgeOverlapPadding_KillsMutantMG`, `InconsistentlyOrientedMesh_UsesWeightTwo_AndZeroSignLeaks` |
+| `MSeedFv` | Use `(float)wOrig > WindingIso` instead of `wCert > WindingIso` on `split2`-certified seeds | `OpenMesh_SplitCertifiedSeed_UsesCertifiedWindingSign_KillsMSeedFv` |
 | `M_gate05` / `M_gate15` | Lower `FWNBeta >= 2.0` gate to `0.5` or `1.5` | `OpenMesh_ReuseBuildAndBuildOnGrid_EdgeCasesHandled`, `OpenMesh_LowFastWindingBeta_BehavesLikeMaster_AndDeterministicAcrossRepeats`, `OpenMesh_TwoParallelPatchesCanary_BoundSound_AndFixedMarginFails` |
 | `M_T3zero` | Zero signed octupole term `t3 = 0.0` | `FastWindingErrorBound_FarAsymmetricPatch_RequiresSignedOctupoleTerm` |
 | `M_T3term` | Drop `- 2.0 * suc` in `octupole_row` | `FastWindingErrorBound_FarAsymmetricPatch_RequiresSignedOctupoleTerm` |

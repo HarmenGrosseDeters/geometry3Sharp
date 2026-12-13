@@ -1060,7 +1060,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenMesh_LowFastWindingBeta_BehavesLikeMaster_AndDeterministicAcrossRepeats()
         {
-            // Opus finding: at FastWindingBeta <= 0.8 on open spheres, parallel propagation gave 3 different hashes.
+            // At FastWindingBeta <= 0.8 on open spheres, uncertified parallel propagation gave 3 different hashes.
             // Certified open propagation is gated to FWNBeta >= 2.0 && FWNApproxOrder == 2; below 2.0, every run
             // behaves identically to master and repeats bit-for-bit across parallel executions.
             DMesh3 open = OpenSphere(5.0, 10, 4.2);
@@ -1385,6 +1385,131 @@ namespace geometry3Sharp.Tests
                 Assert.True(b + 1e-15 >= err,
                     $"Axis-normal octupole bound violation at y={y}: |{wCert} - {wExact}| = {err} > {b}");
             }
+        }
+
+        [Fact]
+        public void OpenMesh_CrossingSpheresAtBeta2_NodeValueSignsMatchSerialAndParallel()
+        {
+            // Open-mode NodeValue magnitudes are sign-only over surface-cell corners; on crossing open spheres
+            // at the default FWNBeta = 2.0 above DefaultOpenPropagateMinTriangles, NodeValue signs at every
+            // SurfaceCells corner must match between serial (multiple traversal orders) and parallel builds.
+            DMesh3 m = OpenSphere(5.0, 40, 4.7);
+            DMesh3 s2 = OpenSphere(5.0, 40, 4.7);
+            foreach (int vid in s2.VertexIndices())
+                s2.SetVertex(vid, s2.GetVertex(vid) + new Vector3d(4.0, 0.0, 0.5));
+            MeshEditor.Append(m, s2);
+            Assert.True(m.TriangleCount >= WindingNumberOctree.DefaultOpenPropagateMinTriangles);
+
+            var tree = new DMeshAABBTree3(m, true) { FWNBeta = 2.0 };
+            (List<Vector3i> cells, Dictionary<Vector3i, bool> signs, int propCount) BuildAndRead(bool serial, int order)
+            {
+                (List<Vector3i>, Dictionary<Vector3i, bool>, int) EvalOnce()
+                {
+                    var oct = new WindingNumberOctree(m, tree) { MaxDepth = 5 };
+                    oct.Build();
+                    Assert.True(oct.OpenPropagationActive);
+                    var map = new Dictionary<Vector3i, bool>();
+                    foreach (Vector3i c in oct.SurfaceCells) {
+                        for (int k = 0; k < 8; ++k) {
+                            Vector3i corner = c + new Vector3i(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                            if (!map.ContainsKey(corner))
+                                map[corner] = oct.NodeValue(corner) > oct.WindingIso;
+                        }
+                    }
+                    return (oct.SurfaceCells, map, oct.OpenPropagatedNodes);
+                }
+                return serial ? Serial(order, EvalOnce) : EvalOnce();
+            }
+
+            var refRun = BuildAndRead(true, 0);
+            Assert.True(refRun.propCount > 0);
+            foreach (int order in new[] { -1, 1 }) {
+                var serRun = BuildAndRead(true, order);
+                Assert.Equal(refRun.cells, serRun.cells);
+                Assert.Equal(refRun.signs.Count, serRun.signs.Count);
+                foreach (var kv in refRun.signs)
+                    Assert.Equal(kv.Value, serRun.signs[kv.Key]);
+            }
+            for (int r = 0; r < 3; ++r) {
+                var parRun = BuildAndRead(false, 0);
+                Assert.True(parRun.propCount > 0);
+                Assert.Equal(refRun.cells, parRun.cells);
+                Assert.Equal(refRun.signs.Count, parRun.signs.Count);
+                foreach (var kv in refRun.signs)
+                    Assert.Equal(kv.Value, parRun.signs[kv.Key]);
+            }
+        }
+
+        [Fact]
+        public void OpenMesh_SplitCertifiedSeed_UsesCertifiedWindingSign_KillsMSeedFv()
+        {
+            // Force a query where Pass 0 does not certify around WindingIso (|wOrig - iso| <= b0),
+            // split2 refines and certifies (wCert != wOrig), and wCert lies strictly on the opposite
+            // side of iso from (float)wOrig. Seed must store wCert > iso (kills MSeedFv).
+            bool found = false;
+            DMesh3 foundMesh = null;
+            DMeshAABBTree3 foundTree = null;
+            Vector3d foundQ = Vector3d.Zero;
+            double foundIso = 0.0, foundWOrig = 0.0, foundWCert = 0.0, foundR0 = 1.0;
+
+            foreach (double area in new[] { Math.PI, 4.0 * Math.PI }) {
+                DMesh3 m = TwoParallelPatches(area);
+                var t = new DMeshAABBTree3(m, true) { FWNBeta = 2.0 };
+                t.FastWindingNumber(Vector3d.Zero);
+                for (int i = 0; i < t.BoxCountForTests && !found; ++i) {
+                    if (!t.TryGetFastWindingCoefficients(i, out Vector3d c, out double r, out _, out _) || r <= 0.0)
+                        continue;
+                    foreach (double k in new[] { 1.005, 1.01, 1.02, 1.04, 1.08 }) {
+                        foreach (Vector3d offset in new[] {
+                            new Vector3d(0, 0, -k * 2.0 * r),
+                            new Vector3d(0.2 * r, 0, -k * 2.0 * r),
+                            new Vector3d(0, 0.2 * r, -k * 2.0 * r)
+                        }) {
+                            Vector3d q = c + offset;
+                            double wFast = t.FastWindingNumber(q);
+                            double bPass0 = t.FastWindingErrorBoundForTests(q, 100.0, out double wP0, out _, out int r0Rounds);
+                            if (r0Rounds != 0) continue;
+                            double bSplit = t.FastWindingErrorBoundForTests(q, wFast, out double wOrig, out double wCert, out int rounds);
+                            if (rounds < 1 || wCert == wOrig) continue;
+                            double diff = wCert - wOrig;
+                            if (Math.Abs(diff) <= 1.25 * bSplit) continue;
+                            double candIso = wOrig + 0.1 * diff;
+                            if (Math.Abs(wOrig - candIso) > bPass0) continue;
+                            if (Math.Abs(wCert - candIso) <= bSplit) continue;
+                            float fv = (float)wOrig;
+                            if ((fv > candIso) == (wCert > candIso)) continue;
+                            found = true;
+                            foundMesh = m;
+                            foundTree = t;
+                            foundQ = q;
+                            foundIso = candIso;
+                            foundWOrig = wOrig;
+                            foundWCert = wCert;
+                            foundR0 = r;
+                            break;
+                        }
+                        if (found) break;
+                    }
+                }
+                if (found) break;
+            }
+
+            Assert.True(found, "Expected at least one TwoParallelPatches cluster query where split2 shifts certified side across WindingIso");
+            double h = 0.05 * foundR0;
+            var oct = new WindingNumberOctree(foundMesh, foundTree) {
+                WindingIso = foundIso,
+                OpenPropagateMinTriangles = 1,
+                RegionF = (_, _) => false
+            };
+            oct.BuildOnGrid(foundQ - 2.0 * h * Vector3d.One, h, 4);
+            Assert.True(oct.OpenPropagationActive);
+
+            double val = oct.NodeValue(new Vector3i(2, 2, 2));
+            bool certInside = foundWCert > foundIso;
+            bool fvInside = (float)foundWOrig > foundIso;
+            Assert.NotEqual(certInside, fvInside);
+            Assert.Equal(certInside, val > foundIso);
+            Assert.NotEqual((double)(float)foundWOrig, val);
         }
     }
 }
