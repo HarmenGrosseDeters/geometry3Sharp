@@ -163,6 +163,82 @@
                         <RadioButton x:Name="ModeDump" Content="Kippstrosse setzen – Punkte für Absetzer-Bandlinie" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeExcZone" Content="Abbau-Umring setzen – Eckpunkte für Abbaugebiet" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeDumpZone" Content="Kipp-Umring setzen – Eckpunkte für Kippgebiet" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModeWell" Content="Place / drag wells — click terrain to place, drag to move" Checked="Mode_Changed" />
+                    </StackPanel>
+                </Expander>
+
+                <Expander x:Name="WaterExpander" Header="Water Management (Wells &amp; Pumps)" IsExpanded="True">
+                    <StackPanel>
+                        <TextBlock Text="Wells (click terrain in Well mode to place, drag to move):" FontWeight="SemiBold" />
+                        <ListBox x:Name="WellListBox" Height="76" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="WellList_SelectionChanged" Margin="0,2,0,6" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock Text="Depth (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellDepthBox" Text="120" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock Text="Screen top (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellScreenTopBox" Text="40" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock Text="Screen bot (m)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellScreenBotBox" Text="110" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock Text="Well Q (m³/h)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellRateBox" Text="350" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock Text="Start day" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WellStartDayBox" Text="-365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <Button Content="Apply well" Click="ApplyWell_Click" />
+                            <Button Content="Delete well" Style="{StaticResource DangerBtn}" Click="DeleteWell_Click" />
+                        </WrapPanel>
+
+                        <Separator Background="#26354D" Margin="0,4" />
+                        <TextBlock Text="Pumps (assigned to a well or to Pit sump):" FontWeight="SemiBold" />
+                        <ListBox x:Name="PumpListBox" Height="72" Background="#0F172A" Foreground="#E2E8F0" BorderBrush="#334155" SelectionChanged="PumpList_SelectionChanged" Margin="0,2,0,6" />
+                        <Grid Margin="0,0,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock Text="Capacity (m³/h)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="PumpCapBox" Text="800" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <CheckBox Grid.Column="1" x:Name="PumpEnabledCheck" Content="On" IsChecked="True" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                        </Grid>
+                        <TextBlock Text="Assigned to" FontSize="10" Foreground="#94A3B8" />
+                        <ComboBox x:Name="PumpAssignCombo" Margin="0,2,0,6" />
+                        <WrapPanel>
+                            <Button Content="Add pump" Click="AddPump_Click" />
+                            <Button Content="Apply pump" Click="ApplyPump_Click" />
+                            <Button Content="Delete pump" Style="{StaticResource DangerBtn}" Click="DeletePump_Click" />
+                        </WrapPanel>
+
+                        <Separator Background="#26354D" Margin="0,4" />
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock Text="Efficiency (0.05..1)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WaterEffBox" Text="0.65" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                                <TextBlock Text="Horizon (days)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="WaterHorizonBox" Text="365" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <Button x:Name="EvaluateWaterBtn" Content="Evaluate water" Style="{StaticResource PrimaryBtn}" Click="EvaluateWater_Click" />
+                            <Button Content="Clear overlay" Click="ClearWater_Click" />
+                        </WrapPanel>
+                        <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
+                        <TextBlock x:Name="WaterPerWellText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" />
                     </StackPanel>
                 </Expander>
 
