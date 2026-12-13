@@ -132,31 +132,6 @@ namespace geometry3Sharp.Tests
             return Invariance.Difference(off.Result, on.Result);
         }
 
-        [Fact]
-        public void JumpCarry_DbgArrangement()
-        {
-            DMesh3 a = FixtureMesh("stack, same sense");
-            var arr = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(a) }) { SelfIntersections = true, RecordEdgePartners = true };
-            arr.Compute();
-            int withData = 0, constraintEdges = 0, missing = 0, shown = 0;
-            foreach (var g in arr.Output.GroupBy(o => o.Source)) {
-                long[] keys; int[] partners;
-                bool has = arr.EdgePartnerArrays(g.Key, out keys, out partners);
-                if (has) withData++;
-                foreach (var o in g)
-                    foreach (long e in new[] { ExactMeshArrangement.EdgeKey(o.A, o.B), ExactMeshArrangement.EdgeKey(o.B, o.C), ExactMeshArrangement.EdgeKey(o.C, o.A) })
-                        if (arr.ConstraintEdges.Contains(e)) {
-                            constraintEdges++;
-                            if (has == false || Array.BinarySearch(keys, e) < 0) {
-                                missing++;
-                                if (shown++ < 6)
-                                    Console.WriteLine($"DBGA src {g.Key} mesh {arr.Triangles[g.Key].Mesh} missing edge {e >> 32}-{e & 0xffffffff} has {has} keys {(has ? string.Join(";", keys.Select(k => (k >> 32) + "-" + (k & 0xffffffff))) : "")}");
-                            }
-                        }
-            }
-            Console.WriteLine($"DBGA withData {withData} constraintEdges(piece edges) {constraintEdges} missing {missing}");
-        }
-
         public static IEnumerable<object[]> Fixtures()
         {
             yield return new object[] { "one crossing sheet" };
@@ -189,12 +164,183 @@ namespace geometry3Sharp.Tests
             foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
                 ExactMeshBoolean on;
                 Assert.Equal("", Run(what, a, b, op, out on));
-                Console.WriteLine("DBGJ " + string.Join(",", ExactMeshBoolean.DbgJump));
                 Console.WriteLine($"{what} {op}: carried {on.TracedJumpCarried} nonzero {on.TracedJumpNonZero} fallback {on.TracedJumpFallbackSteps} refused {on.TracedJumpRefusedTriangles} surf {on.TracedSurfaceCarried}");
                 Assert.True(on.TracedJumpCarried > 0, $"{what} {op}: no step was carried by the jump");
                 if (what != "stack, opposite sense")
                     Assert.True(on.TracedJumpNonZero > 0, $"{what} {op}: no nonzero jump");
             }
+        }
+
+        // a closed tetrahedron with outward faces
+        static DMesh3 Tetra(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            var m = new DMesh3();
+            int ia = m.AppendVertex(a), ib = m.AppendVertex(b), ic = m.AppendVertex(c), id = m.AppendVertex(d);
+            // (a, b, c, d positively oriented: the faces seen from outside run counter-clockwise)
+            bool positive = (b - a).Cross(c - a).Dot(d - a) > 0;
+            int[][] faces = { new[] { ia, ib, ic }, new[] { ia, id, ib }, new[] { ia, ic, id }, new[] { ib, id, ic } };
+            foreach (int[] f in faces) {
+                Assert.True((positive ? m.AppendTriangle(f[0], f[1], f[2]) : m.AppendTriangle(f[0], f[2], f[1])) >= 0);
+            }
+            return m;
+        }
+
+        // the base box and a closed tetrahedron whose edge E lies in the plane z = 0 inside one bottom triangle t: the apexes on both sides of the
+        // plane (pass-through: the front path crosses one face), both above it (a ridge in front: no face), both below it (a ridge behind)
+        public static IEnumerable<object[]> ContactFixtures()
+        {
+            yield return new object[] { "pass-through" };
+            yield return new object[] { "ridge front" };
+            yield return new object[] { "ridge back" };
+            yield return new object[] { "one corner" };
+        }
+
+        static DMesh3 ContactMesh(string what)
+        {
+            if (what == "one corner")      // a corner of the tetrahedron in plane(t), inside t; its faces cross the plane through it
+                return Merge(BasePlate(), Tetra(new Vector3d(0.25, 0.0625, 0), new Vector3d(0.1, 0.3, 0.6), new Vector3d(0.45, -0.1, -0.5), new Vector3d(0.6, 0.25, 0.4)));
+            var e1 = new Vector3d(0.1875, 0, 0);
+            var e2 = new Vector3d(0.3125, 0.0625, 0);
+            double z1 = what == "ridge back" ? -0.625 : 0.625, z2 = what == "ridge front" ? 0.5 : -0.5;
+            if (what == "ridge back") z2 = -0.5;
+            var a1 = new Vector3d(0.15625, 0.34375, z1);
+            var a2 = new Vector3d(0.40625, -0.15625, z2);
+            return Merge(BasePlate(), Tetra(e1, e2, a1, a2));
+        }
+
+        [Theory]
+        [MemberData(nameof(ContactFixtures))]
+        public void JumpCarry_ContactFixtures_SameResultAsOff_VerifyClean_AndTheTriangleIsRefused(string what)
+        {
+            DMesh3 a = ContactMesh(what);
+            DMesh3 b = ClosedBox(new Vector3d(-0.9, -1.1, -0.7), new Vector3d(1.1, 0.9, 0.8), 4);
+            foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
+                ExactMeshBoolean on;
+                Assert.Equal("", Run(what, a, b, op, out on));
+                Console.WriteLine($"{what} {op}: carried {on.TracedJumpCarried} nonzero {on.TracedJumpNonZero} fallback {on.TracedJumpFallbackSteps} refused {on.TracedJumpRefusedTriangles} surf {on.TracedSurfaceCarried}");
+                // (a ridge touches the plane along E only: the pair gives no segment, so no partner and nothing to refuse)
+                if (what == "one corner")
+                    Assert.True(on.TracedJumpOneCornerTriangles > 0, $"{what} {op}: no triangle with a one-corner partner");
+                if (what == "pass-through")
+                    Assert.True(on.TracedJumpRefusedTriangles > 0, $"{what} {op}: the triangle with the corner in its plane was not refused");
+            }
+        }
+
+        [Fact]
+        public void JumpCarry_SerialEqualsParallel_Reused_SimilarityAll_AndSameAsOff()
+        {
+            DMesh3 a = FixtureMesh("stack, same sense");
+            DMesh3 b = ClosedBox(new Vector3d(-0.9, -1.1, -0.7), new Vector3d(1.1, 0.9, 0.8), 4);
+            ExactMeshBoolean off = NewOp(a, b, Ops.Union, false);
+            Assert.True(off.Compute(), off.Error);
+            ExactMeshBoolean serial;
+            gParallel.SerialOnThisThread = true;
+            try {
+                serial = NewOp(a, b, Ops.Union, true);
+                Assert.True(serial.Compute(), serial.Error);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.Equal("", Invariance.Difference(off.Result, serial.Result));
+            Assert.True(serial.TracedJumpNonZero > 0);
+            // (one instance computed twice, in parallel: the same result and the same counters as the serial run)
+            ExactMeshBoolean reused = NewOp(a, b, Ops.Union, true);
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(reused.Compute(), reused.Error);
+                Assert.Equal("", Invariance.Difference(off.Result, reused.Result));
+                Assert.Equal(serial.TracedJumpCarried, reused.TracedJumpCarried);
+                Assert.Equal(serial.TracedJumpNonZero, reused.TracedJumpNonZero);
+                Assert.Equal(serial.TracedJumpFallbackSteps, reused.TracedJumpFallbackSteps);
+                Assert.Equal(serial.TracedSurfaceCarried, reused.TracedSurfaceCarried);
+                Assert.Equal(serial.TracedSurfaceReplayed, reused.TracedSurfaceReplayed);
+            }
+            // (every similarity: the result equals the run without the jump; a power-of-two scale gives the plain run's result and counters)
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 ta = Invariance.Transformed(a, sim), tb = Invariance.Transformed(b, sim);
+                ExactMeshBoolean tOff = NewOp(ta, tb, Ops.Union, false), tOn = NewOp(ta, tb, Ops.Union, true);
+                Assert.True(tOff.Compute(), $"{sim.Name} off: {tOff.Error}");
+                Assert.True(tOn.Compute(), $"{sim.Name} on: {tOn.Error}");
+                Assert.Equal("", Invariance.Difference(tOff.Result, tOn.Result));
+                if (sim.IsExact) {
+                    Assert.Equal("", Invariance.Difference(serial.Result, Invariance.MappedBack(tOn.Result, sim)));
+                    Assert.Equal(serial.TracedJumpCarried, tOn.TracedJumpCarried);
+                    Assert.Equal(serial.TracedJumpNonZero, tOn.TracedJumpNonZero);
+                    Assert.Equal(serial.TracedJumpRefusedTriangles, tOn.TracedJumpRefusedTriangles);
+                }
+            }
+        }
+
+        [Fact]
+        public void JumpCarry_TwoOpenSelfIntersectingMeshes_EachJumpIsOnItsOwnMeshOnly()
+        {
+            // both inputs are open and cross themselves: a piece of B takes the jump only when the traced mesh is B (its partners are B's sheets), not for A's winding
+            DMesh3 a = FixtureMesh("one crossing sheet");
+            DMesh3 b = Merge(HoledBox(new Vector3d(-2.0625, -1.8125, -0.4375), new Vector3d(2.9375, 3.1875, 2.5625), 11),
+                HoledBox(new Vector3d(-0.03125, -2.53125, 0.96875), new Vector3d(3.96875, 1.46875, 3.96875), 11));
+            foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
+                ExactMeshBoolean on;
+                Assert.Equal("", Run("two open meshes", a, b, op, out on));
+                Console.WriteLine($"two open {op}: carried {on.TracedJumpCarried} nonzero {on.TracedJumpNonZero} fallback {on.TracedJumpFallbackSteps} refused {on.TracedJumpRefusedTriangles}");
+                Assert.True(on.TracedJumpNonZero > 0);
+            }
+        }
+
+        // the base box and a second box that crosses it, joined by a ribbon of triangles from a grid line of the first box's top face to a grid
+        // line of the second box's top face: one connected mesh, so a bottom triangle t of the first box and the second box's triangles that cut it
+        // are in one cluster; secondFirst puts the second box and the ribbon before the first box
+        static DMesh3 JoinedBoxes(bool secondFirst)
+        {
+            DMesh3 box1 = BasePlate();
+            DMesh3 box2 = HoledBox(new Vector3d(-3.0625, -1.5625, -1.4375), new Vector3d(2.9375, 4.4375, 1.5625), 13);
+            var ribbon = new DMesh3();
+            var lineA = new int[13];
+            var lineB = new int[13];
+            for (int i = 0; i < 13; ++i) {
+                lineA[i] = ribbon.AppendVertex(new Vector3d(-3.0625 + 0.5 * i, 1.4375, 3));
+                lineB[i] = ribbon.AppendVertex(new Vector3d(-3.0625 + 0.5 * i, 1.4375, 1.5625));
+            }
+            for (int i = 0; i < 12; ++i) {
+                Assert.True(ribbon.AppendTriangle(lineA[i], lineA[i + 1], lineB[i + 1]) >= 0);
+                Assert.True(ribbon.AppendTriangle(lineA[i], lineB[i + 1], lineB[i]) >= 0);
+            }
+            return secondFirst ? Merge(Merge(box2, ribbon), box1) : Merge(Merge(box1, ribbon), box2);
+        }
+
+        [Fact]
+        public void JumpCarry_TheOrderOfTheClustersTriangles_DoesNotChangeWhatIsCarried()
+        {
+            // where the partner's pieces come before the triangle's in the cluster, the cluster's own adjacency links t's pieces to the partner's
+            // piece instead of to each other (one piece per edge key), so without B2's own adjacency the jump carries less
+            DMesh3 b = ClosedBox(new Vector3d(-0.9, -1.1, -0.7), new Vector3d(1.1, 0.9, 0.8), 4);
+            ExactMeshBoolean last, first;
+            Assert.Equal("", Run("first box first", JoinedBoxes(false), b, Ops.Union, out last));
+            Assert.Equal("", Run("second box first", JoinedBoxes(true), b, Ops.Union, out first));
+            Console.WriteLine($"joined boxes: last carried {last.TracedJumpCarried} nonzero {last.TracedJumpNonZero} fallback {last.TracedJumpFallbackSteps}; first carried {first.TracedJumpCarried} nonzero {first.TracedJumpNonZero} fallback {first.TracedJumpFallbackSteps}");
+            Assert.True(last.TracedJumpNonZero > 0);
+            Assert.Equal(last.TracedJumpCarried, first.TracedJumpCarried);
+            Assert.Equal(last.TracedJumpNonZero, first.TracedJumpNonZero);
+        }
+
+        [Fact]
+        public void JumpCarry_EdgePartners_AreSortedAndDistinct()
+        {
+            DMesh3 a = FixtureMesh("stack, same sense");
+            var arr = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(a) }) { SelfIntersections = true, RecordEdgePartners = true };
+            arr.Compute();
+            int withData = 0;
+            for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
+                long[] keys;
+                int[] partners;
+                if (arr.EdgePartnerArrays(ti, out keys, out partners) == false)
+                    continue;
+                withData++;
+                Assert.Equal(keys.Length, partners.Length);
+                for (int k = 1; k < keys.Length; ++k)
+                    Assert.True(keys[k - 1] < keys[k] || (keys[k - 1] == keys[k] && partners[k - 1] < partners[k]), $"triangle {ti}: pair {k} is not after pair {k - 1}");
+                foreach (int u in partners)
+                    Assert.Equal(arr.Triangles[ti].Mesh, arr.Triangles[u].Mesh);
+            }
+            Assert.True(withData > 20, $"only {withData} triangles with partners");
         }
     }
 }

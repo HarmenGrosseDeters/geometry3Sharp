@@ -753,6 +753,8 @@ namespace g3
         /// TracedSurfaceCarry (off: carried_crossings on every such step, for A/B tests)
         /// </summary>
         internal bool TracedJumpCarry;
+        /// <summary> #2409 B2 (tests): a partner with exactly one corner in plane(t) also refuses the triangle (the first design's rule); default off: only a partner with an edge in the plane (two corners, or three: coplanar) does </summary>
+        internal bool TracedJumpRefuseAnyContact;
         /// <summary>
         /// #2409 B1: carried_crossings' CrossingGrid keeps a candidate only where the 2D segment U ∩ plane(t) (padded by the
         /// error bounds of its ends) can meet the step's box, not where U's clipped box does (bit-identical output; off: the
@@ -1139,7 +1141,7 @@ namespace g3
             TracedStatus1RaySkipped = 0;
             footprintDropped = footprintPassed = 0;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
-            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = 0;
+            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = TracedJumpOneCornerTriangles = TracedJumpWhyStack = TracedJumpWhyTriangle = TracedJumpWhyNotConstraint = TracedJumpWhyZeroSide = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
@@ -2151,7 +2153,7 @@ namespace g3
             Result = null;
             ResultProvenance = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
-            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = 0;
+            TracedJumpCarried = TracedJumpFallbackSteps = TracedJumpRefusedTriangles = TracedJumpNonZero = TracedJumpOneCornerTriangles = TracedJumpWhyStack = TracedJumpWhyTriangle = TracedJumpWhyNotConstraint = TracedJumpWhyZeroSide = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             AntipodalEarlyExits = 0;
@@ -4791,8 +4793,13 @@ namespace g3
                         }
                         int jump = 0;
                         if (safe0 == false) {
-                            if (jump_across(p0, kp0, q0, kq0, m, jumpState, stack, out jump) == false) {
+                            int why;
+                            if (jump_across(p0, kp0, q0, kq0, m, jumpState, stack, out jump, out why) == false) {
                                 System.Threading.Interlocked.Increment(ref TracedJumpFallbackSteps);
+                                if (why == 1) System.Threading.Interlocked.Increment(ref TracedJumpWhyStack);
+                                else if (why == 2) System.Threading.Interlocked.Increment(ref TracedJumpWhyTriangle);
+                                else if (why == 3) System.Threading.Interlocked.Increment(ref TracedJumpWhyNotConstraint);
+                                else System.Threading.Interlocked.Increment(ref TracedJumpWhyZeroSide);
                                 return false;
                             }
                             System.Threading.Interlocked.Increment(ref TracedJumpCarried);
@@ -5075,10 +5082,15 @@ namespace g3
             if (jumpOn) {
                 arr.ReleaseEdgePartners();      // (read only here: the memory goes back before the assembly)
                 long refused = 0;
-                for (int k = 0; k < jumpState.Length; ++k)
+                long oneCorner = 0;
+                for (int k = 0; k < jumpState.Length; ++k) {
                     if (jumpState[k] == 3)
                         refused++;
+                    else if (jumpState[k] == 4)
+                        oneCorner++;
+                }
                 TracedJumpRefusedTriangles = refused;
+                TracedJumpOneCornerTriangles = oneCorner;
             }
             tracedCount = traced;
             tracedDirect = direct;
@@ -5169,8 +5181,11 @@ namespace g3
             return s;
         }
 
-        // #2409 B2: whether input triangle src (of mesh m, with partner data) may take the jump: no partner has a corner exactly in plane(src) (a
-        // coplanar partner has all three there). state: 0 not decided yet, 1 usable, 2 no partner data, 3 refused for contact; one entry per triangle, written by the cluster of its pieces
+        // #2409 B2: whether input triangle src (of mesh m) may take the jump: no partner has an edge in plane(src), i.e. two or three of its corners exactly in
+        // it (a coplanar partner has all three; an M edge in plane(t) that contains an edge e of t's triangulation is the case where the sum of the sides is
+        // not the front path's jump); a partner with one corner only in the plane crosses it through that corner, and its segment's interior lies in the
+        // partner's relative interior (refused too with TracedJumpRefuseAnyContact). state: 0 not decided yet, 1 usable, 2 not of mesh m, 3 refused for an
+        // edge in the plane, 4 usable only without TracedJumpRefuseAnyContact (one corner); one entry per triangle, written by the cluster of its pieces
         bool jump_triangle_ok(int src, int m, sbyte[] state)
         {
             sbyte st = state[src];
@@ -5183,50 +5198,62 @@ namespace g3
                     st = 1;         // (no same-mesh partner: the constraint edges are other meshes' curves, no sheet of m crosses them)
                 else if (T.Mesh == m) {
                     st = 1;
-                    for (int k = 0; k < partners.Length && st == 1; ++k) {
+                    for (int k = 0; k < partners.Length && st != 3; ++k) {
                         if (k > 0 && partners[k] == partners[k - 1])
                             continue;
                         var U = arr.Triangles[partners[k]];
+                        int inPlane = 0;
                         for (int c = 0; c < 3; ++c)
-                            if (vertex_plane_side(T, U.Corners[c]) == 0) {
-                                st = 3;
-                                break;
-                            }
+                            if (vertex_plane_side(T, U.Corners[c]) == 0)
+                                inPlane++;
+                        if (inPlane >= 2)
+                            st = 3;
+                        else if (inPlane == 1)
+                            st = 4;
                     }
                 }
                 state[src] = st;
             }
-            return st == 1;
+            return st == 1 || (st == 4 && TracedJumpRefuseAnyContact == false);
         }
 
         // #2409 B2: the number of M's triangles crossed (signed as carried_crossings counts them) by a path from piece p to its neighbour q of the same
         // input triangle across their common edge e, the sum over e's same-mesh partners of the side of q's corner opposite e against the partner's
         // plane (0 for a constraint edge of other meshes' curves only); false where e is no constraint edge, a piece has a coplanar stack, the triangle is refused, or a side is exactly 0
         internal static int[] DbgJump = new int[8];
-        bool jump_across(int p, byte kp, int q, byte kq, int m, sbyte[] state, List<int>[] stack, out int crossed)
+        bool jump_across(int p, byte kp, int q, byte kq, int m, sbyte[] state, List<int>[] stack, out int crossed, out int why)
         {
             crossed = 0;
-            if (stack[p] != null || stack[q] != null)
+            why = 0;
+            if (stack[p] != null || stack[q] != null) {
+                why = 1;
                 return false;
+            }
             var op = arr.Output[p];
             var oq = arr.Output[q];
-            if (jump_triangle_ok(op.Source, m, state) == false)
+            if (jump_triangle_ok(op.Source, m, state) == false) {
+                why = 2;
                 return false;
+            }
             long key = kp == 0 ? ExactMeshArrangement.EdgeKey(op.A, op.B) : kp == 1 ? ExactMeshArrangement.EdgeKey(op.B, op.C) : ExactMeshArrangement.EdgeKey(op.C, op.A);
             int from, to;
             int[] partners = arr.EdgePartnersOf(op.Source, key, out from, out to);
             if (partners == null || from == to) {
                 // (a constraint edge of other meshes' curves only: no sheet of m crosses it; any other edge is not ours)
-                if (arr.ConstraintEdges.Contains(key) == false)
+                if (arr.ConstraintEdges.Contains(key) == false) {
+                    why = 3;
                     return false;
+                }
                 return true;
             }
             int v = kq == 0 ? oq.C : kq == 1 ? oq.A : oq.B;
             int sum = 0;
             for (int k = from; k < to; ++k) {
                 int s = vertex_plane_side(arr.Triangles[partners[k]], v);
-                if (s == 0)
+                if (s == 0) {
+                    why = 4;
                     return false;
+                }
                 sum += s;
             }
             crossed = sum;
@@ -7934,7 +7961,7 @@ namespace g3
         // #2409 lever 1 (test-only counters): steps decided via surface carry before carried_crossings, per-mesh carries, and deferred steps replayed
         internal long TracedSurfaceCarried, TracedSurfaceReplayed;
         // #2409 B2 (test-only counters): steps carried by the partner jump, steps that fell back (no data, contact or margin), triangles refused for contact or a coplanar partner
-        internal long TracedJumpCarried, TracedJumpFallbackSteps, TracedJumpRefusedTriangles, TracedJumpNonZero;
+        internal long TracedJumpCarried, TracedJumpFallbackSteps, TracedJumpRefusedTriangles, TracedJumpNonZero, TracedJumpOneCornerTriangles, TracedJumpWhyStack, TracedJumpWhyTriangle, TracedJumpWhyNotConstraint, TracedJumpWhyZeroSide;
         internal long[] TracedSurfaceCarriedPerMesh;
         // #2409 lever 1: per-(piece, localEdge 0..2) flag written race-free in join_pieces and consumed by trace_open_winding
         byte[] safeSurfaceEdges;
