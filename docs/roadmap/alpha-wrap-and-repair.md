@@ -417,7 +417,7 @@ better; 0.75 is 1.09-1.22x.
 - **Remeshers, opt-in safe preset (owner 2026-11-17):** `Remesher.ApplySafePreset()` / `g3cli remesh --safe` = `MinTriangleQuality` 0.2
   + `PreventSelfIntersections`, the only measured combination with no new pairs and few flat triangles (`si` alone: no new pairs, 42x, 7x the flat triangles; about 19x the default on Thingi10K, 1108 pairs left, all
   from 5 inputs that had them; [measurement](../perf/REMESHER_PHASE2_MEASURED.md)); defaults unchanged.
-- **Remeshers, open Phase 2 items:** degenerate triangles (`MinTriangleQuality` is opt-in, library default 0);
+- **Remeshers, open Phase 2 items:** degenerate triangles (`MinTriangleQuality` defaults to 0.2 since #2664: 0 of 200 Thingi10K results degenerate, was 75 %);
   self-intersections (`PreventSelfIntersections` is opt-in, about 6-10x the time; what is left is the number of
   candidate pairs); walls folding through each other far above the wall thickness (135363 with the sizing: 1.1M
   triangles, 22613 pairs; with the check as well more than 90 minutes). Done: the new self-intersections that

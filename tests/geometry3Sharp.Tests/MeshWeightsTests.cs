@@ -458,7 +458,7 @@ namespace geometry3Sharp.Tests
             DMesh3 MakeTorus() => ScenarioInputs.ContouredTorus(new ScenarioInputs.TorusImplicit { R = 1.0, r = 0.35 }, 2.6 / 8.0);
             DMesh3 MakeRemeshedCyl() {
                 DMesh3 m = new CappedCylinderGenerator { BaseRadius = 1.0f, TopRadius = 1.0f, Height = 2.0f, Slices = 12 }.Generate().MakeDMesh();
-                var r = new Remesher(m) { SmoothType = Remesher.SmoothTypes.Uniform };
+                var r = new Remesher(m) { MinTriangleQuality = 0, SmoothType = Remesher.SmoothTypes.Uniform };
                 r.SetTargetEdgeLength(0.35);
                 for (int i = 0; i < 3; ++i) r.BasicRemeshPass();
                 return m;
@@ -512,19 +512,19 @@ namespace geometry3Sharp.Tests
                 (1.0 - t) * mesh.GetVertex(vid) + t * MasterMeanValueCentroid(mesh, vid);
 
             DMesh3 rm1Actual = MakeSphere(), rm1Master = MakeSphere();
-            var rem1Actual = new Remesher(rm1Actual) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
+            var rem1Actual = new Remesher(rm1Actual) { MinTriangleQuality = 0, SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
             rem1Actual.SetTargetEdgeLength(0.35);
             rem1Actual.BasicRemeshPass();
-            var rem1Master = new Remesher(rm1Master) { CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
+            var rem1Master = new Remesher(rm1Master) { MinTriangleQuality = 0, CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
             rem1Master.SetTargetEdgeLength(0.35);
             rem1Master.BasicRemeshPass();
             Assert.Equal("", Invariance.Difference(rm1Master, rm1Actual));
 
             DMesh3 rm2Actual = MakeSphere(), rm2Master = MakeSphere();
-            var rem2Actual = new RemesherPro(rm2Actual) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
+            var rem2Actual = new RemesherPro(rm2Actual) { MinTriangleQuality = 0, SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
             rem2Actual.SetTargetEdgeLength(0.35);
             rem2Actual.FastestRemesh();
-            var rem2Master = new RemesherPro(rm2Master) { CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
+            var rem2Master = new RemesherPro(rm2Master) { MinTriangleQuality = 0, CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
             rem2Master.SetTargetEdgeLength(0.35);
             rem2Master.FastestRemesh();
             Assert.Equal("", Invariance.Difference(rm2Master, rm2Actual));
