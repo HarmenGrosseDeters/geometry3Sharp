@@ -445,6 +445,9 @@ namespace LigniteDesktop
         /// <summary> the toe polygon (counter-clockwise) and its level: the floor or platform inside it is not part of the slope design and is baked separately </summary>
         public List<Vector2> ToePolygon { get; set; } = new List<Vector2>();
         public double ToeZ { get; set; }
+        /// <summary> the floor / platform inside the toe (already included in the cut, fill and stratum volumes) </summary>
+        public double FloorCutM3 { get; set; }
+        public double FloorFillM3 { get; set; }
         /// <summary> single-stage designs: only the replaced patch of <see cref="CompositeTin"/> (CompositeKinds.Replacement); null for multi-bench </summary>
         public DMesh3 PatchTin { get; set; }
     }
@@ -737,6 +740,35 @@ namespace LigniteDesktop
                 notes.Add($"TerrainCellVolumes failed (rhf={cellVols.RequireHeightField}, bOvl={cellVols.BeforeOverlaps}, aOvl={cellVols.AfterOverlaps}); using TerrainSlopeDesign totals.");
             }
 
+            // The region inside the toe is not part of the slope design: the floor (cut) or platform (fill) that TerrainBake bakes there is added,
+            // by the 1 m cells of the DEM and the strata of DgmTileStore, so the design's volumes agree with what the bake books.
+            if (rep.PatchTin != null && rawToe.Count >= 3) {
+                var floorCut = new double[5];
+                double floorFill = 0.0;
+                int fx0 = Math.Max(0, (int)Math.Floor(rawToe.Min(p => p.X))), fx1 = Math.Min((int)w - 1, (int)Math.Ceiling(rawToe.Max(p => p.X)));
+                int fy0 = Math.Max(0, (int)Math.Floor(rawToe.Min(p => p.Y))), fy1 = Math.Min((int)h - 1, (int)Math.Ceiling(rawToe.Max(p => p.Y)));
+                bool wantCut = req.Auto || req.IsCut, wantFill = req.Auto || !req.IsCut;
+                for (int fy = fy0; fy <= fy1; ++fy)
+                    for (int fx = fx0; fx <= fx1; ++fx) {
+                        double cxm = fx + 0.5, cym = fy + 0.5;
+                        if (!PointInPolygon(rawToe, cxm, cym)) continue;
+                        double z0 = store.SampleHeight(cxm, cym);
+                        if (wantCut && toeZ < z0 - 0.02) store.AccumulateClasses(cxm, cym, z0, toeZ, floorCut);
+                        else if (wantFill && toeZ > z0 + 0.02) floorFill += toeZ - z0;
+                    }
+                double floorCutSum = floorCut.Sum();
+                rep.FloorCutM3 = floorCutSum;
+                rep.FloorFillM3 = floorFill;
+                rep.CutVolumeM3 += floorCutSum;
+                rep.FillVolumeM3 += floorFill;
+                for (int k = 0; k < 5; ++k) rep.StratumCutM3[k] += floorCut[k];
+                rep.StratumFillM3[4] += floorFill;
+                double ob2 = rep.StratumCutM3[0] + rep.StratumCutM3[1] + rep.StratumCutM3[2] + rep.StratumCutM3[4];
+                rep.OverburdenCutM3 = ob2;
+                rep.CoalCutTonnes = rep.StratumCutM3[3] * DgmTileStore.ClassDensity[3];
+                rep.StrippingRatio = rep.StratumCutM3[3] > 1.0 ? ob2 / rep.StratumCutM3[3] : 0.0;
+            }
+
             // Collect catch lines and compute certified crest safety setback via gs.TerrainSafetyLines
             var safetyPolylines = new List<List<Vector3d>>();
             var safetyVerts = new List<Vector3d>();
@@ -789,6 +821,16 @@ namespace LigniteDesktop
                 ? string.Join(" | ", notes)
                 : $"{rep.Status}: {rep.BenchCount} bench(es), cut {rep.CutVolumeM3:N0} m³, fill {rep.FillVolumeM3:N0} m³";
             return rep;
+        }
+
+        static bool PointInPolygon(IReadOnlyList<Vector2> poly, double px, double py)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++) {
+                Vector2 a = poly[i], b = poly[j];
+                if ((a.Y > py) != (b.Y > py) && px < (b.X - a.X) * (py - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+            }
+            return inside;
         }
 
         static TerrainSlopeDesign RunSingleDesign(

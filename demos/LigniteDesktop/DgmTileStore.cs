@@ -190,6 +190,9 @@ namespace LigniteDesktop
 
         static double Wrap(double a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
 
+        /// <summary> adds the bank volume of the column x, y between zBottom and zTop (1 m x 1 m) to <paramref name="dst"/> per material class </summary>
+        public void AccumulateClasses(double x, double y, double zTop, double zBottom, double[] dst) => AddToClasses(x, y, zTop, zBottom, dst);
+
         void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
             double zref = LocalHorizonZRef(x, y) + horizonJitterM;

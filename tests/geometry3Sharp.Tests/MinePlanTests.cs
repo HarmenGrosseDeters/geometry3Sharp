@@ -695,8 +695,14 @@ namespace geometry3Sharp.Tests
             Assert.True(store.SampleHeight(630, 500) > FlatZ + 3.0);
             Assert.InRange(store.SampleHeight(900.5, 500.5), FlatZ + 0.12 * (900.5 - 500.0) - 0.03, FlatZ + 0.12 * (900.5 - 500.0) + 0.03);
             // the design's exact volumes (slope part) agree with the DEM that was written (1 m DEM against a TIN of 0.5 m error)
-            Assert.InRange((r.RemovedM3 - r.FloorRemovedM3) / rep.CutVolumeM3, 0.85, 1.15);
-            Assert.InRange((r.FilledM3 - r.FloorFilledM3) / rep.FillVolumeM3, 0.85, 1.15);
+            Assert.InRange((r.RemovedM3 - r.FloorRemovedM3 + rep.FloorCutM3) / rep.CutVolumeM3, 0.85, 1.15);
+            Assert.InRange((r.FilledM3 - r.FloorFilledM3 + rep.FloorFillM3) / rep.FillVolumeM3, 0.85, 1.15);
+            // the design's volumes include the floor and now agree with the bake as a whole, and the strata add up to them
+            Assert.InRange(r.RemovedM3 / rep.CutVolumeM3, 0.9, 1.1);
+            Assert.InRange(r.FilledM3 / rep.FillVolumeM3, 0.9, 1.1);
+            Assert.InRange(r.FloorRemovedM3 / rep.FloorCutM3, 0.98, 1.02);
+            Assert.InRange(r.FloorFilledM3 / rep.FloorFillM3, 0.98, 1.02);
+            Assert.True(Math.Abs(rep.StratumCutM3.Sum() - rep.CutVolumeM3) <= 1.0, $"strata {rep.StratumCutM3.Sum()} cut {rep.CutVolumeM3}");
             Assert.True(r.FloorRemovedM3 > 1000.0 && r.FloorFilledM3 > 1000.0);
             Assert.True(store.ExcavatedM3 >= r.RemovedM3 && store.SpoilLooseM3 >= r.FilledM3);
         }
