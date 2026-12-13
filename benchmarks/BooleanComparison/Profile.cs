@@ -121,7 +121,13 @@ static class Profile
                 }
                 nearStats = NearStats.Compute(a, b);
                 proxy = new Dictionary<string, object>();
-                foreach (string pop in ops) proxy[pop] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3);
+                foreach (string pop in ops) {
+                    // phase split of the sub-boolean (thread "Probe output-sensitive exact boolean"): lids / no lids, and the canary
+                    // (every triangle near: the sub-boolean must equal the full boolean, so rings = all)
+                    proxy[pop] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3);
+                    proxy[pop + "_nolid"] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3, false);
+                    proxy[pop + "_canary"] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 1 << 20, 3);
+                }
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -201,8 +207,11 @@ static class Profile
                     };
                     if (nearStats != null)
                         best["near"] = nearStats;
-                    if (proxy != null && proxy.ContainsKey(run.Key))
+                    if (proxy != null && proxy.ContainsKey(run.Key)) {
                         best["proxy"] = proxy[run.Key];
+                        best["proxy_nolid"] = proxy[run.Key + "_nolid"];
+                        best["proxy_canary"] = proxy[run.Key + "_canary"];
+                    }
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
