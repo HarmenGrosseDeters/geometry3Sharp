@@ -590,6 +590,42 @@ namespace gs
         /// </returns>
         public bool Apply()
         {
+            // (CheckInsideOut) an input that is inside out as a whole is reversed first, so that every stage, and the nonzero rule, see its mirror
+            DMesh3 given = Mesh;
+            bool reversed = CheckInsideOut && given != null && given.TriangleCount > 0 && WindingContouring.InsideOutAsAWhole(given);
+            if (reversed)
+                given.ReverseOrientation(false);
+            bool ok;
+            try {
+                ok = apply_unreversed();
+            } catch {
+                if (reversed && ReferenceEquals(Mesh, given))
+                    given.ReverseOrientation(false);
+                throw;
+            }
+            // (a refused or failed Apply() that left the input in Mesh leaves it as given)
+            if (reversed && ReferenceEquals(Mesh, given) && ok == false) {
+                given.ReverseOrientation(false);
+                reversed = false;
+            }
+            InputReversedAsAWhole = reversed;
+            return ok;
+        }
+
+        /// <summary>
+        /// if true, an input that is inside out as a whole (its signed volume with every open boundary loop capped is negative: WindingContouring.OrientedCopy's
+        /// rule, the same in every frame; a tie does not count) is reversed before any other stage, so that every shell is judged as in its mirror. Default false (#2609,
+        /// #2628): the nonzero rule then reads the shells as given, and an outward cavity that touches the wall of an inside-out body is reversed with the body, so the
+        /// scene differs from its mirror; with the option it is the repair of the mirror, a hollow body stays hollow. The result is outward. A failed Apply() that
+        /// leaves the input in Mesh leaves it as given. See InputReversedAsAWhole
+        /// </summary>
+        public bool CheckInsideOut = false;
+
+        /// <summary> true if the last Apply() reversed its input as a whole (CheckInsideOut and the input was inside out); false for a failed Apply() that left the input in Mesh </summary>
+        public bool InputReversedAsAWhole { get; private set; }
+
+        bool apply_unreversed()
+        {
             reset_apply_state();
             frameScale = 1;
             LastFrameScale = 1;
