@@ -89,6 +89,8 @@ class Program
     {
         if (args.Length > 0 && args[0] == "--empty-rest-bench")
             return EmptyRestBench.Run(args.Skip(1).ToArray());
+        if (args.Length > 0 && args[0] == "--quad-census-selftest")
+            return QuadCensus.SelfTest();
         if (args.Length > 0 && args[0] == "--replay-bench")
             return ReplayBench.Run(args.Skip(1).ToArray());
         // an unknown transform name (a typo) must not run untransformed under a wrong label: refuse before anything is read or printed
@@ -204,13 +206,21 @@ class Program
                     qin = new DMesh3(qin, true);
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
-                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1" };
+                var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1", AlignCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_ALIGN_CREASES") == "1", CreaseAngleDegrees = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE_ANGLE") ?? "30", System.Globalization.CultureInfo.InvariantCulture) };
+                r["q_align_creases"] = qr.AlignCreases; r["q_crease_angle"] = qr.CreaseAngleDegrees;
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
                 r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                // BENCH_QUAD_CENSUS=1: the stage 0 census of the cross and position field of this run (QuadCensus.cs), BENCH_QUAD_CENSUS_FLOW=1: with the integer map of the pure quad repair
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS") == "1") {
+                    var csw = Stopwatch.StartNew();
+                    try { QuadCensus.Run(qr.Positions, qr.Positions == null ? 0 : qr.Positions.TargetEdgeLength, r, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_FLOW") == "1", false, qr.Result, qr.Positions == null ? 1.0 : qr.Positions.Mesh.GetBounds().DiagonalLength / mesh.GetBounds().DiagonalLength, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_PATCHES") == "1"); }
+                    catch (Exception ex) { r["c_exception"] = ex.GetType().Name + ": " + ex.Message; }
+                    r["c_ms"] = csw.ElapsedMilliseconds;
+                }
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {
                     var pm = PolyMeshMetrics.Compute(qr.Result);
