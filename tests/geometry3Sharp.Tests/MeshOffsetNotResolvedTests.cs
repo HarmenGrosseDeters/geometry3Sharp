@@ -335,5 +335,63 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(unit.Result.GetTriangle(t), op.Result.GetTriangle(t));
             }
         }
+
+        // #2625 Group B: thin plate with thickness == 2|d| exhausts refinement + RetryAtSuggestedCell and stays NotResolved,
+        // while a deeper inset beyond 0.5*sqrt(3)*h (d * 1.1) proves Empty.
+        [Fact]
+        public void GroupB_ThinPlate_AtTwiceDistance_PinsNotResolvedVsEmptyWithRetry()
+        {
+            DMesh3 plate = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.2, 0.2, 0.05)) }.Generate().MakeDMesh();
+            double d = 0.05;
+
+            var at2d = new MeshOffset(new DMesh3(plate), -d);
+            Assert.False(at2d.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, at2d.ResultStatus);
+            Assert.True(at2d.RetriedAtSuggestedCell);
+            Assert.False(at2d.RefinementLimited);
+
+            var deeper = new MeshOffset(new DMesh3(plate), -d * 1.1);
+            Assert.False(deeper.Compute());
+            Assert.Equal(MeshOffset.Status.Empty, deeper.ResultStatus);
+            Assert.Equal(0.0, deeper.SuggestedCellSize);
+        }
+
+        // #2625 Group B: closed sharp-ridge wedge with max thickness == 2|d| exhausts refinement + RetryAtSuggestedCell and stays NotResolved,
+        // while 1% deeper (d * 1.01) proves Empty.
+        [Fact]
+        public void GroupB_SharpRidge_AtTwiceDistance_PinsNotResolvedVsEmptyWithRetry()
+        {
+            var ridge = new DMesh3();
+            int v0 = ridge.AppendVertex(new Vector3d(-0.5, -0.5, 0.0));
+            int v1 = ridge.AppendVertex(new Vector3d(0.5, -0.5, 0.0));
+            int v2 = ridge.AppendVertex(new Vector3d(0.5, 0.5, 0.0));
+            int v3 = ridge.AppendVertex(new Vector3d(-0.5, 0.5, 0.0));
+            int v4 = ridge.AppendVertex(new Vector3d(-0.5, 0.0, 0.1));
+            int v5 = ridge.AppendVertex(new Vector3d(0.5, 0.0, 0.1));
+            // bottom (z = 0, outward -Z)
+            ridge.AppendTriangle(v0, v2, v1);
+            ridge.AppendTriangle(v0, v3, v2);
+            // front slope (-Y/+Z)
+            ridge.AppendTriangle(v0, v1, v5);
+            ridge.AppendTriangle(v0, v5, v4);
+            // back slope (+Y/+Z)
+            ridge.AppendTriangle(v2, v3, v4);
+            ridge.AppendTriangle(v2, v4, v5);
+            // end caps (-X and +X)
+            ridge.AppendTriangle(v0, v4, v3);
+            ridge.AppendTriangle(v1, v2, v5);
+
+            double d = 0.05;
+            var at2d = new MeshOffset(new DMesh3(ridge), -d);
+            Assert.False(at2d.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, at2d.ResultStatus);
+            Assert.True(at2d.RetriedAtSuggestedCell);
+            Assert.False(at2d.RefinementLimited);
+
+            var deeper = new MeshOffset(new DMesh3(ridge), -d * 1.01);
+            Assert.False(deeper.Compute());
+            Assert.Equal(MeshOffset.Status.Empty, deeper.ResultStatus);
+            Assert.Equal(0.0, deeper.SuggestedCellSize);
+        }
     }
 }
