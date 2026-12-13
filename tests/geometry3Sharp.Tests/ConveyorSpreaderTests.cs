@@ -530,6 +530,134 @@ namespace geometry3Sharp.Tests
             double minLen = dz / Math.Tan(6.0 * Math.PI / 180.0);
             Assert.True(TerrainPlanner.PathLength(route) >= minLen * 0.95, $"Ramp path {TerrainPlanner.PathLength(route):F0} m too short for dZ={dz:F1} m at 6 deg.");
         }
+
+        [Fact]
+        public void DumpTerrace_ConservesVolumeWithoutOverfill_AndBuildsFlatReposeTerrace()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 60.0);
+            // Carve a wide 20 m deep pit (floor 40 m -> cap 60 m): a full 24 deg cone takes ~42,200 m3
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, 40.0, 30.0, 2.0, out _);
+            double tanRepose = Math.Tan(24.0 * Math.PI / 180.0);
+
+            // Small batch (250 m3) must NOT overfill to a 50,000 m3 frustum hill
+            store.DumpTerrace(500.0, 500.0, 60.0, 250.0, tanRepose, out double placedSmall);
+            Assert.InRange(placedSmall, 240.0, 260.0);
+            Assert.True(store.SampleHeight(500.0, 500.0) <= 60.05f);
+
+            // Large batch (120,000 m3 > 42,200 m3 cone) fills up to a flat horizontal 60 m plateau without exceeding requested volume
+            store.DumpTerrace(500.0, 500.0, 60.0, 120_000.0, tanRepose, out double placedLarge);
+            Assert.InRange(placedLarge, 117_000.0, 121_500.0);
+            Assert.InRange(store.SampleHeight(500.0, 500.0), 59.5f, 60.05f);
+            Assert.InRange(store.SampleHeight(508.0, 500.0), 59.5f, 60.05f);
+            // Outer slope must respect angle of repose (never steeper than tanRepose + small quantization tolerance)
+            for (int r = 10; r <= 90; r += 5) {
+                double slope = Math.Abs(store.SampleHeight(500.0 + r, 500.0) - store.SampleHeight(500.0 + r + 5.0, 500.0)) / 5.0;
+                Assert.True(slope <= tanRepose + 0.12, $"Outer dump slope {slope:F2} exceeded repose {tanRepose:F2} at r={r}");
+            }
+        }
+
+        [Fact]
+        public void SpreaderAgent_SmoothCrawlerTravel_NeverTeleportsAndReversesAtBeltEnd()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var dumpLine = new List<Vector2> { new Vector2(200f, 300f), new Vector2(460f, 300f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine);
+            var spreader = new SpreaderAgent { Mode = DumpMode.Tiefschuettung, TargetLiftM = 0.0, DumpToRight = true };
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            double lockedPlanum = spreader.BenchPlanumZ;
+            double maxJumpPerTick = 0.0;
+            bool sawReverse = false;
+            double prevDist = spreader.BswDistanceM;
+
+            for (int i = 0; i < 1600; ++i) {
+                if (i % 10 == 0) spreader.ReceiveOverburden(1, 300.0);
+                spreader.Step(2.0, store, net.DumpBenchSegment, out _);
+                double jump = Math.Abs(spreader.BswDistanceM - prevDist);
+                if (jump > maxJumpPerTick) maxJumpPerTick = jump;
+                prevDist = spreader.BswDistanceM;
+                if (spreader.TravelDirection < 0) sawReverse = true;
+            }
+
+            Assert.True(maxJumpPerTick <= spreader.CrawlerSpeedMs * 2.0 + 0.05,
+                $"Spreader teleported {maxJumpPerTick:F2} m in a single 2 s tick (max allowed {spreader.CrawlerSpeedMs * 2.0:F2} m).");
+            Assert.True(sawReverse, "Expected spreader to reach the end of the dump belt and reverse smoothly (Pendelbetrieb).");
+            Assert.Equal(lockedPlanum, spreader.BenchPlanumZ, 6);
+        }
+
+        [Fact]
+        public void ExcavatorBlockCut_CutsIncrementallyClearsInnerRingAndAvoidsWideStationCusps()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Create a straight bench wall at x >= 490 rising to z = 95 m, plus a 6 m toe island at x = 455 (inside old 55 m InnerRadius!)
+            store.DumpTerrace(550.0, 500.0, 95.0, 500_000.0, 1.5, out _);
+            store.DumpHeap(455.0, 500.0, 800.0, 0.8, out _);
+            float islandBefore = store.SampleHeight(455.0, 500.0);
+            Assert.True(islandBefore > 72.0f, $"Expected test toe island > 72 m, got {islandBefore}");
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 55f,
+                Spec = b
+            };
+            var line = new List<Vector2> { new Vector2(490f, 455f), new Vector2(490f, 545f) };
+            var passes = MiningPlan.Build(line, opts);
+            var stations = passes.SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 5, $"Expected overlapping station spacing <= 18 m, got only {stations.Count} stations.");
+            for (int i = 0; i + 1 < stations.Count; ++i)
+                Assert.True(Vector2.Distance(stations[i].Pivot, stations[i + 1].Pivot) <= 20f);
+
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", b, line, stations, opts);
+            var touched = new HashSet<int>();
+
+            // Verify incremental cutting starts during the very first sweep (before station 0 completes)
+            for (int i = 0; i < 60 && unit.StationIndex == 0; ++i)
+                unit.Step(2.0f, 0.05f, store, net, touched);
+            Assert.True(unit.ExcavatedBankM3 > 0.0, "Expected incremental carving during the first boom sweep.");
+
+            // Complete the first pass across all stations and verify the inner-ring toe island (r = 35 m < InnerRadius) is cleared
+            for (int i = 0; i < 12000; ++i)
+                unit.Step(4.0f, 0.05f, store, net, touched);
+            float islandAfter = store.SampleHeight(455.0, 500.0);
+            Assert.True(islandAfter < islandBefore - 1.5f, $"Expected inner-ring toe island to be cleared ({islandBefore:F1} -> {islandAfter:F1} m).");
+        }
+
+        [Fact]
+        public void AutoMineCoordinator_SeparatesMiningAndDumpSides_AndRelocatesCleanly()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 90.0);
+            // Asymmetric pit: steep virgin wall on East (+X around x=720), flatter stepped terrace on West (-X around x=300)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 220.0, 10.0, 90.0, 1.4, out _);
+            store.CarveSector(320.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 170.0, 45.0, 55.0, 0.35, out _);
+
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            coord.BuildAndStart(store, net, 2, 1, opts);
+
+            Assert.Equal(2, coord.Excavators.Count);
+            Assert.Single(coord.Spreaders);
+            Assert.Equal(DumpMode.Tiefschuettung, coord.Spreaders[0].agent.Mode);
+            Assert.Equal(0.0, coord.Spreaders[0].agent.TargetLiftM, 6);
+
+            // Relocate excavator and spreader explicitly and verify deterministic updates
+            coord.RelocateExcavator(store, net, new Vector2(680f, 520f), opts);
+            Assert.InRange(Vector2.Distance(coord.Excavators[0].BenchLine[0], new Vector2(680f, 520f)), 0f, 5f);
+
+            coord.RelocateSpreader(store, net, new Vector2(280f, 480f), DumpMode.Hochschuettung);
+            Assert.Equal(DumpMode.Hochschuettung, coord.Spreaders[0].agent.Mode);
+            Assert.InRange(Vector2.Distance(coord.Spreaders[0].dumpBench.Points[0], new Vector2(280f, 480f)), 0f, 5f);
+        }
     }
 
     /// <summary> Mass balance of the mine demo: what was requested for the dump versus what the terrain actually received. </summary>

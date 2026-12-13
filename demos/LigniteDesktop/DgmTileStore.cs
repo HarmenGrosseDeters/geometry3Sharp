@@ -261,15 +261,43 @@ namespace LigniteDesktop
         /// <paramref name="maxWindow"/> metres per column), beyond rOut the face leans back at the batter slope (tan of the angle) - this is what makes the
         /// face a crescent when the sweep radius is fixed and the face is straight. The cut cells get the flag bit.
         /// </summary>
-        public List<int> CarveSector(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3)
+        public List<int> CarveSector(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
         {
             removedM3 = 0;
             var touched = new HashSet<int>();
-            if (Tiles == null) return new List<int>();
+            if (Tiles == null || maxVolumeM3 <= 0.0) return new List<int>();
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
             double span = Math.Max(1.0, ZMax - ZMin);
+
+            double scaleFrac = 1.0;
+            if (!double.IsInfinity(maxVolumeM3)) {
+                double rawTotal = 0.0;
+                for (int y = y0; y <= y1; ++y) {
+                    double dy = (y + 0.5) - py;
+                    int ty = y / TileSize;
+                    int row = TileSize - 1 - (y - ty * TileSize);
+                    for (int x = x0; x <= x1; ++x) {
+                        double dx = (x + 0.5) - px;
+                        double r = Math.Sqrt(dx * dx + dy * dy);
+                        if (r < rIn || r > rMax) continue;
+                        double ang = Wrap(Math.Atan2(dy, dx) - axis);
+                        if (ang < -lo || ang > hi) continue;
+                        int tx = x / TileSize;
+                        ushort[] tile = Tiles[ty * TilesX + tx];
+                        if (tile == null) continue;
+                        double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
+                        double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
+                        if (cur <= allowed + 0.02) continue;
+                        double nh = Math.Max(Math.Max(allowed, cur - maxWindow), ZMin + 1.0);
+                        if (nh < cur) rawTotal += cur - nh;
+                    }
+                }
+                if (rawTotal <= 0.0) return new List<int>();
+                if (rawTotal > maxVolumeM3) scaleFrac = maxVolumeM3 / rawTotal;
+            }
+
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - py;
                 int ty = y / TileSize;
@@ -287,12 +315,15 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
                     double allowed = r <= rOut ? floorZ : floorZ + (r - rOut) * tanBatter;
                     if (cur <= allowed + 0.02) continue;
-                    double nh = Math.Max(allowed, cur - maxWindow);
-                    nh = Math.Max(nh, ZMin + 1.0);
+                    double targetNh = Math.Max(Math.Max(allowed, cur - maxWindow), ZMin + 1.0);
+                    double nh = scaleFrac < 1.0 ? cur - (cur - targetNh) * scaleFrac : targetNh;
                     if (nh >= cur) continue;
-                    removedM3 += cur - nh;
-                    AddToClasses(x + 0.5, y + 0.5, cur, nh);
-                    tile[cell] = (ushort)((Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767) << 1) | 1);
+                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (stored >= cur) continue;
+                    removedM3 += cur - stored;
+                    AddToClasses(x + 0.5, y + 0.5, cur, stored);
+                    tile[cell] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }
@@ -354,8 +385,12 @@ namespace LigniteDesktop
             => DumpTerrace(cx, cy, targetZ, volume, tanRepose, out _);
 
         /// <summary>
-        /// As above. <paramref name="placedLooseM3"/> is the volume the terrain really received (stored heights after quantisation, 1 cell = 1 m2). The radius is only an
-        /// estimate from the requested volume, so placed and requested differ; the caller books the difference as a deviation and never counts the request as dumped.
+        /// Deposits up to <paramref name="volume"/> m3 of loose spoil as an engineered flat-topped dump terrace
+        /// capped at <paramref name="targetZ"/> with a <paramref name="tanRepose"/> outer batter slope.
+        /// Solves monotonically for the exact fill parameter so <paramref name="placedLooseM3"/> matches
+        /// <paramref name="volume"/> (within 16-bit height quantization) whenever void is available, and never overfills.
+        /// Any remaining unplaced volume (when the local void below the repose-capped envelope is smaller than
+        /// <paramref name="volume"/>) is reported by the caller as a mass-balance deviation.
         /// </summary>
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
         {
@@ -363,38 +398,103 @@ namespace LigniteDesktop
             if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
             if (Tiles == null || volume < 0.5) return new List<int>();
-            // Estimate plateau radius needed for this volume given average fill depth at (cx, cy)
-            double curC = SampleHeight(cx, cy);
-            double avgFill = Math.Max(2.0, targetZ - curC);
-            double rTop = Math.Clamp(Math.Sqrt(volume / (Math.PI * avgFill)), 8.0, 55.0);
-            double rMax = Math.Min(160.0, rTop + Math.Max(8.0, avgFill / Math.Max(0.2, tanRepose)));
+
+            double tanR = Math.Max(0.15, tanRepose);
+            double capZ = Math.Min(ZMax, targetZ);
             double span = Math.Max(1.0, ZMax - ZMin);
+            double curC = SampleHeight(cx, cy);
+            const double rTopMax = 55.0;
+
+            // Tight search radius: small batches into open voids need only a compact neighborhood,
+            // while large batches or nearly full spots search out to rTopMax + repose skirt.
+            double rConeEst = Math.Pow(3.0 * volume / (Math.PI * tanR), 1.0 / 3.0);
+            double estDrop = Math.Max(6.0, capZ - curC);
+            double rMax = curC < capZ - 1.5 && volume < 1500.0
+                ? Math.Clamp(rConeEst * 2.4 + 8.0, 14.0, 110.0)
+                : Math.Min(130.0, rTopMax + Math.Clamp(estDrop / tanR, 12.0, 75.0));
 
             int x0 = Math.Max(0, (int)Math.Floor(cx - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(cx + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(cy - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(cy + rMax + 1));
-            double placed = 0;
+            int nx = x1 - x0 + 1, ny = y1 - y0 + 1;
+            if (nx <= 0 || ny <= 0) return new List<int>();
 
+            // Cache current cell heights and radial distances for fast monotone volume solving
+            var curBuf = new double[nx * ny];
+            var distBuf = new double[nx * ny];
+            double zMinLocal = capZ;
+            int idx = 0;
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - cy;
                 int ty = y / TileSize;
                 int row = TileSize - 1 - (y - ty * TileSize);
-                for (int x = x0; x <= x1; ++x) {
+                for (int x = x0; x <= x1; ++x, ++idx) {
                     double dx = (x + 0.5) - cx;
                     double d = Math.Sqrt(dx * dx + dy * dy);
+                    distBuf[idx] = d;
+                    if (d >= rMax) { curBuf[idx] = capZ; continue; }
+                    int tx = x / TileSize;
+                    ushort[] tile = Tiles[ty * TilesX + tx];
+                    double cur = tile != null
+                        ? ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0)
+                        : capZ;
+                    curBuf[idx] = cur;
+                    if (cur < zMinLocal) zMinLocal = cur;
+                }
+            }
+
+            double pCone = Math.Max(0.0, capZ - zMinLocal);
+            double pMax = pCone + rTopMax * tanR;
+            if (pMax <= 1e-6) return new List<int>();
+
+            double VolumeAt(double p)
+            {
+                double sum = 0.0;
+                double baseCrown = zMinLocal + p;
+                for (int k = 0; k < curBuf.Length; ++k) {
+                    double d = distBuf[k];
                     if (d >= rMax) continue;
-                    double maxZ = d <= rTop ? targetZ : targetZ - (d - rTop) * tanRepose;
+                    double env = baseCrown - d * tanR;
+                    if (env > capZ) env = capZ;
+                    double gain = env - curBuf[k];
+                    if (gain > 0.0) sum += gain;
+                }
+                return sum;
+            }
+
+            double maxVol = VolumeAt(pMax);
+            if (maxVol <= 1e-6) return new List<int>();
+
+            double pBest = pMax;
+            if (maxVol > volume) {
+                double lo = 0.0, hi = pMax;
+                for (int it = 0; it < 16; ++it) {
+                    double mid = 0.5 * (lo + hi);
+                    if (VolumeAt(mid) < volume) lo = mid; else hi = mid;
+                }
+                pBest = 0.5 * (lo + hi);
+            }
+
+            double finalCrown = zMinLocal + pBest;
+            double placed = 0.0;
+            idx = 0;
+            for (int y = y0; y <= y1; ++y) {
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x, ++idx) {
+                    double d = distBuf[idx];
+                    if (d >= rMax) continue;
+                    double env = finalCrown - d * tanR;
+                    if (env > capZ) env = capZ;
+                    double cur = curBuf[idx];
+                    if (env <= cur) continue;
+                    int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (stored <= cur) continue;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
                     ushort[] tile = WritableTile(tileIdx);
-                    int cell = row * TileSize + (x - tx * TileSize);
-                    double cur = ZMin + (tile[cell] >> 1) * (span / 32767.0);
-                    if (cur >= maxZ) continue;
-                    double nh = Math.Min(ZMax, maxZ);
-                    int q = Math.Clamp((int)Math.Round((nh - ZMin) / span * 32767.0), 0, 32767);
-                    double stored = ZMin + q * (span / 32767.0);
-                    if (stored <= cur) continue;
                     placed += stored - cur;
-                    tile[cell] = (ushort)((q << 1) | 1);
+                    tile[row * TileSize + (x - tx * TileSize)] = (ushort)((q << 1) | 1);
                     touched.Add(tileIdx);
                 }
             }

@@ -178,6 +178,8 @@
                         <RadioButton x:Name="ModeDumpZone" Content="Set Dump Zone — polygon corners for dumping area" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeWell" Content="Place / Drag Wells — click terrain to place, drag to move" Checked="Mode_Changed" />
                         <RadioButton x:Name="ModeSlopeInspect" Content="Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModePlaceExcavator" Content="Place Excavator — click any bench to relocate Bagger &amp; Strossenband" Checked="Mode_Changed" />
+                        <RadioButton x:Name="ModePlaceSpreader" Content="Place Spreader — click any dump bench to relocate Absetzer &amp; Kippenband" Checked="Mode_Changed" />
                     </StackPanel>
                 </Expander>
 

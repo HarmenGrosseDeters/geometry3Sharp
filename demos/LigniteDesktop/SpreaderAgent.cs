@@ -12,9 +12,18 @@ namespace LigniteDesktop
         Schwenkbetrieb   // continuous slewing arc block dump along BSW rail
     }
 
+    public enum SpreaderState
+    {
+        Idle,
+        DumpingSlew,
+        AdvancingAlongBelt
+    }
+
     /// <summary>
     /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer, e.g. RWE 755/756)
     /// coupled to a 4-crawler belt tripper car (Bandschleifenwagen / BSW) on the dump bench conveyor.
+    /// Uses a continuous state machine (DumpingSlew / AdvancingAlongBelt with Pendelbetrieb reversal)
+    /// so the BSW and spreader never teleport along the conveyor.
     /// </summary>
     public sealed class SpreaderAgent
     {
@@ -39,6 +48,16 @@ namespace LigniteDesktop
         public float SlewHalfArcRad { get; set; } = 50f * MathF.PI / 180f;
         public float SlewRateRadPerSec { get; set; } = 0.045f;
         public bool DumpToRight { get; set; } = true;
+        /// <summary> Real crawler travel speed along the Kippstrossenband (~8.4 m/min, within 2-10 m/min class speed). </summary>
+        public double CrawlerSpeedMs { get; set; } = 0.14;
+        /// <summary> Forward/reverse step length along the BSW rail between overlapping radial dump fans. </summary>
+        public double AdvanceStepM { get; set; } = 7.5;
+
+        public SpreaderState State { get; private set; } = SpreaderState.Idle;
+        public int TravelDirection { get; private set; } = 1;
+        public double BenchPlanumZ { get; private set; }
+        bool _hasBenchPlanum;
+        double _targetBswDistM;
 
         public double BswDistanceM { get; private set; }
         public Vector2 BswPos { get; private set; }
@@ -82,10 +101,66 @@ namespace LigniteDesktop
             DumpedLooseM3 = 0;
             ReceivedBankM3 = 0;
             PlacedLooseM3 = 0;
-            BswDistanceM = 40.0;
+            _passWrapped = false;
+            _passDumpedBankM3 = 0;
+            double minD = dumpBench != null ? Math.Min(40.0, dumpBench.LengthM * 0.2) : 40.0;
+            BswDistanceM = minD;
+            _targetBswDistM = minD;
+            TravelDirection = 1;
+            State = SpreaderState.Idle;
             BoomSlew = 0f;
             SlewDirection = 1;
+            RefreshBenchPlanum(store, dumpBench);
             SyncPoseFromBsw(store, dumpBench);
+        }
+
+        /// <summary>
+        /// Locks the horizontal Kippstrosse design elevation (<see cref="BenchPlanumZ"/>) from the median height
+        /// along <paramref name="dumpBench"/> so target terrace elevation stays level rather than undulating with local BSW bumps.
+        /// </summary>
+        public void RefreshBenchPlanum(DgmTileStore store, ConveyorSegment dumpBench)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return;
+            const int n = 9;
+            var zs = new double[n];
+            for (int i = 0; i < n; ++i) {
+                Vector2 p = dumpBench.SamplePointAt(dumpBench.LengthM * i / (n - 1));
+                zs[i] = store.SampleHeight(
+                    Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0),
+                    Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0));
+            }
+            Array.Sort(zs);
+            BenchPlanumZ = zs[n / 2];
+            _hasBenchPlanum = true;
+        }
+
+        public double EffectiveTargetZ() => Mode == DumpMode.Hochschuettung
+            ? BenchPlanumZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 22.0)
+            : BenchPlanumZ + Math.Clamp(TargetLiftM, -18.0, 0.0);
+
+        /// <summary>
+        /// Checks whether the newly filled terrace strip ahead of <paramref name="dumpBench"/> has risen close enough
+        /// to <see cref="BenchPlanumZ"/> to safely advance the Kippstrossenband onto it (Tiefschuettung Bandruecken).
+        /// </summary>
+        public bool IsForwardStripReadyForShift(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 normal = new Vector2(-dir.Y, dir.X) * lateralShiftM;
+            double reqZ = EffectiveTargetZ() - 3.5;
+            int ready = 0;
+            const int probes = 7;
+            for (int i = 0; i < probes; ++i) {
+                Vector2 p = dumpBench.SamplePointAt(dumpBench.LengthM * (0.12 + 0.76 * i / (probes - 1))) + normal;
+                double z = store.SampleHeight(
+                    Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0),
+                    Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0));
+                if (z >= reqZ) ready++;
+            }
+            return ready >= 5;
         }
 
         public void SyncPoseFromBsw(DgmTileStore store, ConveyorSegment dumpBench)
@@ -113,6 +188,7 @@ namespace LigniteDesktop
                     Math.Clamp(Pos.Y, (float)CrestSetbackM, (float)store.HeightMetres - (float)CrestSetbackM));
                 BswZ = store.SampleHeight(BswPos.X, BswPos.Y);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
+                if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
             }
 
             BoomPitch = Mode == DumpMode.Hochschuettung ? 0.22f : -0.10f;
@@ -132,19 +208,42 @@ namespace LigniteDesktop
             if (store == null || dumpBench == null) return;
             SyncPoseFromBsw(store, dumpBench);
 
+            double targetZ = EffectiveTargetZ();
             bool hasWork = PendingBankM3 > 0.01;
-            if (hasWork && simDt > 0) {
-                if (Mode == DumpMode.Schwenkbetrieb || Mode == DumpMode.Tiefschuettung || Mode == DumpMode.Hochschuettung) {
-                    float rate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.55f;
+            if (!hasWork) {
+                State = SpreaderState.Idle;
+            } else if (simDt > 0) {
+                if (State == SpreaderState.Idle) State = SpreaderState.DumpingSlew;
+
+                if (State == SpreaderState.AdvancingAlongBelt) {
+                    // Smooth crawler travel along the Kippstrossenband (zero teleporting)
+                    double rem = _targetBswDistM - BswDistanceM;
+                    double maxStep = Math.Max(0.01, CrawlerSpeedMs) * simDt;
+                    if (Math.Abs(rem) <= maxStep) {
+                        BswDistanceM = _targetBswDistM;
+                        State = SpreaderState.DumpingSlew;
+                    } else {
+                        BswDistanceM += Math.Sign(rem) * maxStep;
+                    }
+                    SyncPoseFromBsw(store, dumpBench);
+                } else {
+                    Vector2 curTip = DischargeTip;
+                    double curTipZ = store.SampleHeight(
+                        Math.Clamp(curTip.X, 10.0, store.WidthMetres - 10.0),
+                        Math.Clamp(curTip.Y, 10.0, store.HeightMetres - 10.0));
+                    bool hasRoomHere = curTipZ < targetZ - 0.35;
+
+                    float baseRate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.65f;
+                    float rate = hasRoomHere ? baseRate : baseRate * 2.2f;
                     BoomSlew += SlewDirection * rate * (float)simDt;
                     if (BoomSlew >= SlewHalfArcRad) {
                         BoomSlew = SlewHalfArcRad;
                         SlewDirection = -1;
-                        AdvanceBsw(dumpBench, 18.0);
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
                     } else if (BoomSlew <= -SlewHalfArcRad) {
                         BoomSlew = -SlewHalfArcRad;
                         SlewDirection = 1;
-                        AdvanceBsw(dumpBench, 18.0);
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
                     }
                 }
             }
@@ -161,19 +260,6 @@ namespace LigniteDesktop
                 double tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
                 double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
 
-                double targetZ = Mode == DumpMode.Hochschuettung
-                    ? BswZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 12.0)
-                    : BswZ + Math.Clamp(TargetLiftM, -18.0, -1.0);
-
-                double tipZ = store.SampleHeight(tipX, tipY);
-                if (tipZ >= targetZ - 0.5) {
-                    AdvanceBsw(dumpBench, 14.0);
-                    SyncPoseFromBsw(store, dumpBench);
-                    tip = DischargeTip;
-                    tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
-                    tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
-                }
-
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
                 PlacedLooseM3 += placedLoose;
@@ -183,17 +269,32 @@ namespace LigniteDesktop
             }
         }
 
-        void AdvanceBsw(ConveyorSegment dumpBench, double stepM)
+        void ScheduleSmoothAdvance(ConveyorSegment dumpBench, double stepM)
         {
             if (dumpBench == null || dumpBench.LengthM <= 40.0) return;
-            BswDistanceM += stepM;
-            if (BswDistanceM > dumpBench.LengthM - 20.0) {
-                BswDistanceM = 20.0;
+            double margin = Math.Min(20.0, dumpBench.LengthM * 0.1);
+            double minD = margin;
+            double maxD = Math.Max(minD, dumpBench.LengthM - margin);
+            double nextD = BswDistanceM + TravelDirection * stepM;
+
+            if (nextD >= maxD) {
+                _targetBswDistM = maxD;
+                TravelDirection = -1;
                 if (_passDumpedBankM3 >= 25_000.0) {
                     _passWrapped = true;
                     _passDumpedBankM3 = 0.0;
                 }
+            } else if (nextD <= minD) {
+                _targetBswDistM = minD;
+                TravelDirection = 1;
+                if (_passDumpedBankM3 >= 25_000.0) {
+                    _passWrapped = true;
+                    _passDumpedBankM3 = 0.0;
+                }
+            } else {
+                _targetBswDistM = nextD;
             }
+            State = SpreaderState.AdvancingAlongBelt;
         }
     }
 

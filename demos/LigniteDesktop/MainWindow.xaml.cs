@@ -14,7 +14,7 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect, PlaceExcavator, PlaceSpreader }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
@@ -244,7 +244,57 @@ namespace LigniteDesktop
                 case Mode.SlopeInspect:
                     await InspectSlopeAtPointAsync(p, (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2), showSlip: true);
                     break;
+                case Mode.PlaceExcavator:
+                    PlaceMachineAt(isSpreader: false, p);
+                    break;
+                case Mode.PlaceSpreader:
+                    PlaceMachineAt(isSpreader: true, p);
+                    break;
             }
+        }
+
+        string PlaceMachineAt(bool isSpreader, Vector2 point, DumpMode? mode = null)
+        {
+            if (_store == null) return "Load terrain first.";
+            var clamped = new Vector2(
+                Math.Clamp(point.X, 80f, (float)_store.WidthMetres - 80f),
+                Math.Clamp(point.Y, 80f, (float)_store.HeightMetres - 80f));
+            bool de = UiStrings.Current == UiLanguage.De;
+            string msg;
+            if (!isSpreader) {
+                var (benchLine, faceRight) = _auto.RelocateExcavator(_store, _conveyor, clamped, ReadOptions());
+                if (!_auto.HasMachines) {
+                    Vector2 dir = benchLine.Count >= 2 ? benchLine[benchLine.Count - 1] - benchLine[0] : Vector2.UnitX;
+                    float yaw = dir.LengthSquared() > 1f ? MathF.Atan2(dir.Y, dir.X) : 0f;
+                    Viewport.PlaceExcavator(clamped.X, clamped.Y, yaw);
+                    _marks.Clear();
+                    _marks.AddRange(benchLine);
+                    if (SideCombo != null) SideCombo.SelectedIndex = faceRight ? 0 : 1;
+                    RebuildDumpConveyor();
+                }
+                msg = de
+                    ? $"Bagger & Strossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                    : $"Excavator & bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+            } else {
+                var (dumpLine, dumpRight) = _auto.RelocateSpreader(_store, _conveyor, clamped, mode);
+                if (!_auto.HasMachines) {
+                    _dumpMarks.Clear();
+                    _dumpMarks.AddRange(dumpLine);
+                    if (DumpSideCheck != null) DumpSideCheck.IsChecked = dumpRight;
+                    if (mode.HasValue && DumpModeCombo != null) DumpModeCombo.SelectedIndex = (int)mode.Value;
+                    RebuildDumpConveyor();
+                }
+                msg = de
+                    ? $"Absetzer & Kippstrossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                    : $"Spreader & dump bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+            }
+            UpdateMachinePoses();
+            UpdateConveyorStatus();
+            UpdateAutoStatus();
+            RefreshOverlay();
+            UpdateTelemetry();
+            Say(msg);
+            return msg;
         }
 
         async Task DriveToAsync(Vector2 target)
@@ -538,7 +588,7 @@ namespace LigniteDesktop
             double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
             double floor = standZ - deep, window = Math.Max(2.0, high + deep);
             double[] before = (double[])_store.RemovedByClass.Clone();
-            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.InnerRadius(o), MiningPlan.OuterRadius(o),
+            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
                 floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
             var all = new HashSet<int>(touched);
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
@@ -613,6 +663,8 @@ namespace LigniteDesktop
                 : ModeDumpZone.IsChecked == true ? Mode.DumpZone
                 : ModeWell.IsChecked == true ? Mode.Well
                 : ModeSlopeInspect?.IsChecked == true ? Mode.SlopeInspect
+                : ModePlaceExcavator?.IsChecked == true ? Mode.PlaceExcavator
+                : ModePlaceSpreader?.IsChecked == true ? Mode.PlaceSpreader
                 : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
@@ -622,6 +674,8 @@ namespace LigniteDesktop
                 Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
                 Mode.Well => "Well mode: click terrain to place a well, or drag an existing well to move it.",
                 Mode.SlopeInspect => UiStrings.Get("ModeSlopeInspect"),
+                Mode.PlaceExcavator => UiStrings.Get("ModePlaceExcavator"),
+                Mode.PlaceSpreader => UiStrings.Get("ModePlaceSpreader"),
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -929,6 +983,7 @@ namespace LigniteDesktop
             if (_store == null || _running) return;
             float offset = DumpSideCheck.IsChecked == true ? -30f : 30f;
             _conveyor.ShiftDumpConveyor(_store, offset);
+            _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
             _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
             RefreshOverlay();
@@ -1045,6 +1100,8 @@ namespace LigniteDesktop
             if (ModeDumpZone != null) ModeDumpZone.Content = UiStrings.Get("ModeDumpZone");
             if (ModeWell != null) ModeWell.Content = UiStrings.Get("ModeWell");
             if (ModeSlopeInspect != null) ModeSlopeInspect.Content = UiStrings.Get("ModeSlopeInspect");
+            if (ModePlaceExcavator != null) ModePlaceExcavator.Content = UiStrings.Get("ModePlaceExcavator");
+            if (ModePlaceSpreader != null) ModePlaceSpreader.Content = UiStrings.Get("ModePlaceSpreader");
 
             if (WaterExpander != null) WaterExpander.Header = UiStrings.Get("WaterExpander");
             if (WellsHeaderText != null) WellsHeaderText.Text = UiStrings.Get("WellsHeader");
@@ -1519,10 +1576,28 @@ namespace LigniteDesktop
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     float offset = args["offsetM"]?.GetValue<float>() ?? -30f;
                     _conveyor.ShiftDumpConveyor(_store, offset);
+                    _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
                     _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
                     _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
                     RefreshOverlay();
                     return new McpToolResult { Text = $"Shifted dump conveyor by {offset:F1} m" };
+                }
+
+                case "place_machine": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    if (args["x"] == null || args["y"] == null)
+                        return new McpToolResult { Text = "Both 'x' and 'y' coordinates (metres) are required.", IsError = true };
+                    string kind = (args["kind"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (kind != "excavator" && kind != "spreader")
+                        return new McpToolResult { Text = "Parameter 'kind' must be 'excavator' or 'spreader'.", IsError = true };
+                    float x = args["x"].GetValue<float>(), y = args["y"].GetValue<float>();
+                    DumpMode? dm = null;
+                    string ms = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (ms == "low" || ms == "tief") dm = DumpMode.Tiefschuettung;
+                    else if (ms == "high" || ms == "hoch") dm = DumpMode.Hochschuettung;
+                    else if (ms == "fan" || ms == "schwenk") dm = DumpMode.Schwenkbetrieb;
+                    string msg = PlaceMachineAt(kind == "spreader", new Vector2(x, y), dm);
+                    return new McpToolResult { Text = msg };
                 }
 
                 case "capture_viewport_png": {

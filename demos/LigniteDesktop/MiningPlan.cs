@@ -63,6 +63,12 @@ namespace LigniteDesktop
         public static float StandOff(MiningOptions o) => (float)(o.Spec.Reach + o.Spec.Wheel * 0.5) - o.CutDepth;
         public static float OuterRadius(MiningOptions o) => (float)(o.Spec.Reach + o.Spec.Wheel * 0.5);
         public static float InnerRadius(MiningOptions o) => (float)(o.Spec.Reach - o.Spec.Wheel * 0.5);
+        /// <summary>
+        /// Inner carving clearance radius just outside the crawler undercarriage (~16-20 m).
+        /// Sweeping from ClearanceRadius to OuterRadius clears irregular DGM1 toe bumps and bench spurs
+        /// that would otherwise survive as islands inside the hollow InnerRadius ring.
+        /// </summary>
+        public static float ClearanceRadius(MiningOptions o) => MathF.Min(InnerRadius(o), MathF.Max(14f, (float)o.Spec.Width * 0.45f));
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2 * MathF.PI; while (a < -MathF.PI) a += 2 * MathF.PI; return a; }
 
@@ -120,9 +126,9 @@ namespace LigniteDesktop
 
             float stepAlong, loA, hiA;
             switch (o.Method) {
-                case MiningMethod.HalfBlockParallel: stepAlong = MathF.Max(5f, 0.85f * D * MathF.Tan(cover)); loA = hiA = 0; break;
+                case MiningMethod.HalfBlockParallel: stepAlong = Math.Clamp(0.45f * D * MathF.Tan(cover), 6f, 12f); loA = hiA = 0; break;
                 case MiningMethod.ContinuousParallel: stepAlong = 3f; loA = hiA = 2.5f * Deg; break;
-                default: stepAlong = MathF.Max(6f, 0.85f * 2f * D * MathF.Tan(cover)); loA = hiA = userHalf; break;
+                default: stepAlong = Math.Clamp(0.45f * 2f * D * MathF.Tan(cover), 8f, 18f); loA = hiA = userHalf; break;
             }
 
             for (int k = 0; k < Math.Max(1, o.Slices); ++k) {
@@ -229,6 +235,8 @@ namespace LigniteDesktop
             ["ModeDumpZone"] = ("Set Dump Zone — polygon corners for dumping area", "Kipp-Umring setzen — Eckpunkte für Kippgebiet"),
             ["ModeWell"] = ("Place / Drag Wells — click terrain to place, drag to move", "Brunnen setzen — Klick platziert, Ziehen verschiebt"),
             ["ModeSlopeInspect"] = ("Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)", "Böschung prüfen (3D) — Klick zeigt Bishop Fs (NICHT ZERTIFIZIERT)"),
+            ["ModePlaceExcavator"] = ("Place Excavator — click any bench to relocate Bagger & Strossenband", "Bagger platzieren — Klick versetzt Bagger & Strossenband auf diese Sohle"),
+            ["ModePlaceSpreader"] = ("Place Spreader — click any dump bench to relocate Absetzer & Kippenband", "Absetzer platzieren — Klick versetzt Absetzer & Kippstrossenband auf diese Sohle"),
 
             ["WaterExpander"] = ("Water Management (Wells & Pumps) & 3D Slope Stability", "Wasserhaltung (Brunnen & Pumpen) & 3D-Böschungsstandsicherheit"),
             ["WellsHeader"] = ("Wells (click terrain in Well mode to place, drag to move):", "Brunnen (im Brunnen-Modus klicken/ziehen):"),
