@@ -704,8 +704,8 @@ namespace gs
         /// <summary>
         /// Intersection over union of the solids of input and result, from samples (deterministic): a point is
         /// inside the input where the generalized winding number of its oriented copy (WindingContouring.OrientedCopy:
-        /// inside-out parts flipped, as the solidify fallback does; the nesting of closed shells is read by parity, so an outward shell inside
-        /// another is flipped too: ComponentsFlippedByNesting, NestingReadingsIoU, #1609) is > 0.5, inside the result likewise. 1 = same
+        /// inside-out parts flipped, as the solidify fallback does; the nesting of closed shells is read by the nonzero rule: an outward shell inside
+        /// another merges; ComponentsFlippedByNesting, NestingReadingsIoU, #1609, #2609) is > 0.5, inside the result likewise. 1 = same
         /// solid. Also returns the parts of the input solid missing in the result (eg lost thin walls) and the result
         /// solid not in the input (eg filled cavities), relative to the input solid. NaN if the input encloses no
         /// volume (eg a single open sheet: it has no closed component of nonzero volume either), 0 if the input has no
@@ -713,8 +713,8 @@ namespace gs
         /// (then the result's solid is far larger). If the oriented copy encloses nothing although the input has closed
         /// components of nonzero volume (far open parts can decide the sign of the whole and turn the closed solids
         /// inside out, #1932), the result is not accepted by default: the closed components of the input (the welded copy for an unwelded input, as Apply() gives it) count as the solid (ClosedReference:
-        /// without those that a nearly closed open body encloses, each outward unless a cavity of closed components by parity,
-        /// MeshPostRepairCleanup.FindInvertedComponents), and only what the result lacks of it is judged, not its extra volume (open parts may be
+        /// without those that a nearly closed open body encloses, oriented by the nonzero rule,
+        /// MeshPostRepairCleanup.OrientationFlips), and only what the result lacks of it is judged, not its extra volume (open parts may be
         /// closed in a repair). The returned value is then 1 - the missing share of that solid (not an IoU), missing is that share and extra NaN.
         /// NaN stays where there are no such closed components, or where they have no solid either.
         /// Estimated from samples random points (fixed seed, so repeatable) in the bounds of the triangles of both
@@ -865,10 +865,10 @@ namespace gs
 
         /// <summary>
         /// The number of closed components of input that the reference of VolumeIoU (WindingContouring.OrientedCopy) reverses although they are outward
-        /// by their own volume (#1609, as MeshRobustRepair.ComponentsFlippedByNesting): a closed shell inside an odd number of others counts as a cavity
-        /// (by parity), so an outward shell inside another (an insert in a housing, a part modelled twice) is reversed and the reference is hollow there
-        /// where the plain union of the shells (the nonzero winding number) is solid. 0 for an input without such a shell, and for a real cavity (inward
-        /// inside outward). VolumeIoU and the other metrics keep reading the nesting by parity; the IoU of the two readings is NestingReadingsIoU
+        /// by their own volume, the number of shells that the nonzero rule orients differently from the parity reading (#1609, #2609, as
+        /// MeshRobustRepair.ComponentsFlippedByNesting): by parity a closed shell inside an odd number of others is a cavity, so an outward shell inside another
+        /// (an insert in a housing, a part modelled twice) would be reversed and hollow, where the nonzero rule merges it. 0 for an input without such a shell,
+        /// and for a real cavity (inward inside outward). The reference follows the nonzero rule; the IoU of the two readings is NestingReadingsIoU
         /// </summary>
         public static int ComponentsFlippedByNesting(DMesh3 input)
         {
@@ -876,11 +876,10 @@ namespace gs
         }
 
         /// <summary>
-        /// The volume IoU of the two readings of the nesting of input (#1609): its oriented copy (WindingContouring.OrientedCopy, nesting by parity: a shell
-        /// inside an odd number of others is a cavity) and the plain union of its shells (the nonzero winding number). 1 if they are the same solid, in
+        /// The volume IoU of the two readings of the nesting of input (#1609): its parity reading (a shell
+        /// inside an odd number of others is a cavity) and its oriented copy (WindingContouring.OrientedCopy, the nonzero rule). 1 if they are the same solid, in
         /// particular for an input with no outward shell inside another (count 0, no sampling); otherwise the VolumeIoU of the two readings with samples
-        /// samples (an estimate, repeatable, the same for 2^k scales). The VolumeIoU of a result against input follows the first reading: a result
-        /// that is the union of the shells has an IoU below this one there. count is ComponentsFlippedByNesting(input)
+        /// samples (an estimate, repeatable, the same for 2^k scales). The VolumeIoU of a result against input follows the nonzero reading. count is ComponentsFlippedByNesting(input)
         /// </summary>
         public static double NestingReadingsIoU(DMesh3 input, out int count, int samples = 100000, int seed = 1)
         {
@@ -892,6 +891,20 @@ namespace gs
             return VolumeIoU(reading, union, out missing, out extra, samples, seed);
         }
 
+        /// <summary>
+        /// The volume IoU of the two readings of the nesting below which an input counts as ambiguous (#2609, owner decision 2026-12-11): the nonzero
+        /// rule reads the input unless the parity reading (a shell inside another is a cavity) is a different solid by more than half, ie an inner shell
+        /// of more than half of the volume of the one around it (a hollow body whose inner wall has the wrong orientation). A MinVolumeIoU below this
+        /// stands (the check is off for 0)
+        /// </summary>
+        internal const double NestingMinIoU = 0.5;
+
+        /// <summary>
+        /// the volume IoU below which the two readings count as ambiguous for a caller's MinVolumeIoU: at most NestingMinIoU, but a value above 1 (every
+        /// ambiguity refused, as before) and the caller's own lower value keep their meaning
+        /// </summary>
+        internal static double NestingBound(double minVolumeIoU) => minVolumeIoU > 1 ? minVolumeIoU : Math.Min(minVolumeIoU, NestingMinIoU);
+
         // is the nesting of mesh ambiguous (#1609): an outward shell inside another (count) and the volume IoU of the parity reading and the plain
         // union below minIoU? For the operations that read their input by WindingContouring.OrientedCopy; minIoU 0 only counts
         internal static bool NestingAmbiguous(DMesh3 mesh, double minIoU, out int count, Func<bool> cancel = null)
@@ -901,15 +914,16 @@ namespace gs
                 return false;
             }
             DMesh3 reading, union;
-            MeshPostRepairCleanup.NestingReadings(mesh, out reading, out union, out count);
-            if (count == 0)
+            MeshPostRepairCleanup.NestingReadingsWithOutward(mesh, out reading, out union, out count, out int outward);
+            // (only an outward shell inside an outward one is refused: two inward shells of the same orientation merge like two outward ones: the owner decided to refuse only the outward case, #2609)
+            if (count == 0 || outward == 0)
                 return false;
             // (a cancel before the sampling: the caller sees it and stops)
             if (cancel != null && cancel())
                 return false;
             double iou;
             // (the reading is oriented already)
-            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), minIoU, out iou) == false;
+            return VolumeIoUAtLeast(SolidReference.Unoriented(reading), SolidReference.Unoriented(union), NestingBound(minIoU), out iou) == false;
         }
 
         /// <summary>

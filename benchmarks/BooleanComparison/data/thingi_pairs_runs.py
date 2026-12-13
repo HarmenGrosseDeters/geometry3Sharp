@@ -184,7 +184,33 @@ def summary(paths):
         h = ", ".join(f"{k} {v}" for k, v in sorted(hist.items(), key=lambda kv: (-kv[1], kv[0]))) or "–"
         out.append(f"| {cls} | {m} | {len(rs)} | {ops} | {ok} | {clean} | {empty} | {h} | {max(errs, default=float('nan')):.2e} | "
                    f"{pct(ms, 50):.0f} | {pct(ms, 90):.0f} | {max(ms, default=float('nan')):.0f} | {over[0]} | {over[1]} |")
+    cw = cold_warm(by)
+    if cw:
+        out += ["", cw]
     return "\n".join(out)
+
+def cold_warm(by):
+    """the cold call (one process per boolean, the JIT of the code the small warm-up does not reach is in it) against the same boolean
+    a second time in the process (warm), and the JIT time inside the cold call (#2673). Only rows that have the warm time (ours, since
+    2026-12-13); "" when none has"""
+    lines = []
+    for (cls, m), rs in sorted(by.items()):
+        cold, warm, jit = [], [], []
+        for r in rs:
+            for op in OPS:
+                if r.get(f"{op}_status") == "ok" and r.get(f"{op}_warm_ms") is not None and op_ms(r, op) is not None:
+                    cold.append(op_ms(r, op))
+                    warm.append(r[f"{op}_warm_ms"])
+                    if r.get(f"{op}_jit_ms") is not None:
+                        jit.append(r[f"{op}_jit_ms"])
+        if warm:
+            lines.append(f"| {cls} | {m} | {len(warm)} | {pct(cold, 50):.0f} | {pct(warm, 50):.0f} | {pct(cold, 90):.0f} | {pct(warm, 90):.0f} | "
+                         f"{pct(jit, 50):.0f} |")
+    if not lines:
+        return ""
+    return "\n".join(["Cold against warm (operations with a warm time):", "",
+                      "| class | method | operations | cold median ms | warm median ms | cold p90 ms | warm p90 ms | JIT median ms in the cold call |",
+                      "|" + "---|" * 8] + lines)
 
 # --- baseline against final
 

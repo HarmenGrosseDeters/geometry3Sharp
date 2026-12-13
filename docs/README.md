@@ -14,6 +14,7 @@ Welcome to the documentation for **geometry3Sharp** (`HarmenGrosseDeters/geometr
 | [examples/](examples/) | Compiled, test-verified C# examples (`DocExamplesTests.cs`) for the main operations |
 | [UPSTREAM_CHANGES.md](UPSTREAM_CHANGES.md) | Categorized behavioral changes and bug fixes compared to upstream `geometry3Sharp 1.0.324` |
 | [guides/upstream-history-and-tutorials.md](guides/upstream-history-and-tutorials.md) | Original Gradientspace tutorials, Unity interop (`G3_USING_UNITY`), and upstream credits |
+| [guides/tutorials/README.md](guides/tutorials/README.md) | "Then and Now" tutorials comparing 1.0.324 and current fork routes with measured examples |
 | [../addons/geometry3Sharp.Clipper2/README.md](../addons/geometry3Sharp.Clipper2/README.md) | Optional `geometry3Sharp.Clipper2` package for robust 2D polygon booleans, offsets, and Minkowski sums |
 
 ## For CLI & MCP Users

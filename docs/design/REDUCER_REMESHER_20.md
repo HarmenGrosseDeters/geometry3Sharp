@@ -14,7 +14,7 @@ earlier literature review of the guarantees' cost: [RESEARCH_REDUCER_REMESHER.md
 | Block | State | Use for 2.0 |
 |---|---|---|
 | `Reducer` (QEM, `mesh/Reducer.cs`) | area-weighted quadrics, boundary and feature (`FeatureAngle`) planes, Trettner-Kobbelt regularization, `PreventFoldOver`, `PreventSelfIntersections` (exact, grid), `MaxDeviation` (certified, 12-32 x slower), `MinCollapseTriangleQuality` (absolute) | the base |
-| `Remesher` / `RemesherPro` | Botsch-Kobbelt incremental remeshing, `MeshConstraints`, `PreventSelfIntersections`, `MinTriangleQuality` (opt-in), `RejectInvertingPasses`, `TargetEdgeLengthF`, parallel smoothing and projection | the base |
+| `Remesher` / `RemesherPro` | Botsch-Kobbelt incremental remeshing, `MeshConstraints`, `PreventSelfIntersections`, `MinTriangleQuality` (default 0.2 since #2664), `RejectInvertingPasses`, `TargetEdgeLengthF`, parallel smoothing and projection | the base |
 | `PartitionedReduction` (#432, internal) | 8 slabs, confinement + frozen obstacles, deterministic for any thread count, serial pass at the end; used by `SimplifyWithin` only | lever for `si` (section 3) |
 | `CollapseQualityAgainstWorst` (#405, internal) | quality guard relative to the worst triangle around the edge | lever for general meshes (probe in 2.2) |
 | `MeshConstraints` / `MeshConstraintUtil` | per edge / vertex constraints, set IDs | maps the caller's constraints into slabs |

@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
         public void RegionRemesher_AbortedReinsert_DoesNotPolluteCurrentBaseTriangles()
         {
             DMesh3 mesh = TwoTrianglePillow(p => p);
-            var remesh = new RegionRemesher(mesh, new[] { 1 }) {
+            var remesh = new RegionRemesher(mesh, new[] { 1 }) { MinTriangleQuality = 0,
                 ReinsertDuplicateTriBehavior = MeshEditor.DuplicateTriBehavior.AssertAbort
             };
             bool ok = remesh.BackPropropagate(false);
@@ -120,7 +120,7 @@ namespace geometry3Sharp.Tests
             Assert.True(mOp.CheckValidity(false, FailMode.ReturnOnly));
 
             DMesh3 mRem = ThreeTrianglePartialAbortMesh();
-            var remesh = new RegionRemesher(mRem, new[] { 2, 1 }) {
+            var remesh = new RegionRemesher(mRem, new[] { 2, 1 }) { MinTriangleQuality = 0,
                 ReinsertDuplicateTriBehavior = MeshEditor.DuplicateTriBehavior.AssertAbort
             };
             Assert.False(remesh.BackPropropagate(false));
@@ -223,7 +223,7 @@ namespace geometry3Sharp.Tests
 
             // RegionRemesher aborted reinsert
             DMesh3 pillowR = TwoTrianglePillow(s.Apply);
-            var remesh = new RegionRemesher(pillowR, new[] { 1 }) {
+            var remesh = new RegionRemesher(pillowR, new[] { 1 }) { MinTriangleQuality = 0,
                 ReinsertDuplicateTriBehavior = MeshEditor.DuplicateTriBehavior.AssertAbort
             };
             Assert.False(remesh.BackPropropagate(false));
@@ -371,7 +371,7 @@ namespace geometry3Sharp.Tests
             var fbBorder = new MeshFaceSelection(mFb);
             fbBorder.SelectVertexOneRings(fbLoopV);
             fbBorder.ExpandToOneRingNeighbours(2);
-            var fbRemesh = new RegionRemesher(mFb, fbBorder.ToArray());
+            var fbRemesh = new RegionRemesher(mFb, fbBorder.ToArray()) { MinTriangleQuality = 0 };
             fbRemesh.Region.MapVerticesToSubmesh(fbLoopV);
             MeshQueries.EdgeLengthStatsFromEdges(mFb, fbLoops[0].Edges, out _, out _, out double fbAvge);
             var fbMeshTarget = new MeshProjectionTarget(spFb.Mesh, spFb);

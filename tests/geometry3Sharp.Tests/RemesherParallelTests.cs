@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remeshed(bool parallel)
         {
             DMesh3 mesh = new Sphere3Generator_NormalizedCube() { Radius = 10, EdgeVertices = 80 }.Generate().MakeDMesh();
-            var r = new Remesher(mesh) { EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableParallelSmooth = parallel, SmoothSpeedT = 0.5 };
             r.SetTargetEdgeLength(0.15);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(mesh)));
             for (int k = 0; k < 3; ++k)

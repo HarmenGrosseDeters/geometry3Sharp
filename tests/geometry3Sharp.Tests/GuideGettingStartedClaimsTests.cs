@@ -127,7 +127,7 @@ namespace geometry3Sharp.Tests
             // in place
             {
                 DMesh3 m = new DMesh3(reference);
-                var rem = new Remesher(m); rem.SetTargetEdgeLength(0.3); rem.BasicRemeshPass();
+                var rem = new Remesher(m) { MinTriangleQuality = 0 }; rem.SetTargetEdgeLength(0.3); rem.BasicRemeshPass();
                 Assert.NotEqual("", Invariance.Difference(reference, m));
                 m = new DMesh3(reference);
                 new Reducer(m).ReduceToTriangleCount(100);
