@@ -433,6 +433,18 @@ static class Program
                                 row[k + "_repeat_same"] = K(u1) == K(u2);
                             }
                             if (!ok) row[k + "_reason"] = Head(minimalReason);
+                            {   // (#2657: warm timing of the check: both fills once untimed, then the unchecked one first, 3 repetitions each, the median; the _ms above is the cold first call)
+                                double Time(bool check) {
+                                    var q = new DMesh3(punched); var qf = new MinimalHoleFill(q, new MeshBoundaryLoops(q).Loops[0]) { CheckFill = check };
+                                    long t0 = Stopwatch.GetTimestamp(); qf.Apply();
+                                    return (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                                }
+                                Time(false); Time(true);
+                                var tu = new double[3]; var tc = new double[3];
+                                for (int rep = 0; rep < 3; ++rep) { tu[rep] = Time(false); tc[rep] = Time(true); }
+                                Array.Sort(tu); Array.Sort(tc);
+                                row[k + "_warm_unchecked_ms"] = tu[1]; row[k + "_warm_checked_ms"] = tc[1];
+                            }
                             {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
                                 var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
                                 var swu = Stopwatch.StartNew();
