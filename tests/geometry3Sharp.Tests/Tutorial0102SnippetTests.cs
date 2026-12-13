@@ -26,25 +26,30 @@ namespace geometry3Sharp.Tests
         {
             string root = FindRepoRoot();
             string examplesDir = Path.Combine(root, "docs", "examples");
-            Dictionary<string, string> snippets = LoadSnippets(examplesDir);
+            Dictionary<string, string> snippets = LoadSnippetsStrict(examplesDir);
 
-            string[] mdFiles = {
+            string[] tutorialPages = {
                 Path.Combine(root, "docs", "guides", "tutorials", "01-mesh-creation-and-queries.md"),
                 Path.Combine(root, "docs", "guides", "tutorials", "02-mesh-simplification.md"),
             };
+            string readmePath = Path.Combine(root, "docs", "guides", "tutorials", "README.md");
 
             var mdSnippetRx = new Regex(
                 @"<!--\s*snippet:\s*([A-Za-z0-9_./-]+\.cs)#([A-Za-z0-9_.-]+)\s*-->\r?\n```csharp\r?\n([\s\S]*?)```\r?\n<!--\s*/snippet\s*-->",
                 RegexOptions.Compiled);
-            var mdFenceRx = new Regex(@"```csharp\b", RegexOptions.Compiled);
+            // Catch every C# code fence form (csharp, cs, c#, backtick or tilde) so hand-written code cannot bypass sync.
+            var anyCSharpFenceRx = new Regex(
+                @"^\s*(?:```|~~~)\s*(?:csharp|cs|c#)\b",
+                RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
             var imgRx = new Regex(@"!\[[^\]]*\]\((assets/[^)]+\.png)\)", RegexOptions.Compiled);
 
             int totalSnippets = 0, totalImages = 0;
-            foreach (string mdPath in mdFiles) {
+            foreach (string mdPath in tutorialPages.Concat(new[] { readmePath })) {
                 string text = File.ReadAllText(mdPath);
-                int fences = mdFenceRx.Matches(text).Count;
+                int fences = anyCSharpFenceRx.Matches(text).Count;
                 MatchCollection matches = mdSnippetRx.Matches(text);
-                Assert.True(fences > 0, mdPath + " must contain pulled csharp snippets");
+                if (mdPath != readmePath)
+                    Assert.True(fences > 0, mdPath + " must contain pulled csharp snippets");
                 Assert.Equal(fences, matches.Count);
 
                 foreach (Match m in matches) {
@@ -55,6 +60,9 @@ namespace geometry3Sharp.Tests
                     totalSnippets++;
                 }
 
+                if (mdPath == readmePath)
+                    continue;
+
                 string mdDir = Path.GetDirectoryName(mdPath);
                 MatchCollection imgs = imgRx.Matches(text);
                 Assert.True(imgs.Count > 0, mdPath + " must link at least one rendered PNG asset");
@@ -63,10 +71,17 @@ namespace geometry3Sharp.Tests
                     Assert.True(File.Exists(assetPath), "Missing PNG asset: " + assetPath);
                     byte[] bytes = File.ReadAllBytes(assetPath);
                     Assert.True(bytes.Length > 1024, "PNG asset unexpectedly small: " + assetPath);
-                    Assert.Equal((byte)137, bytes[0]);
-                    Assert.Equal((byte)80, bytes[1]);
-                    Assert.Equal((byte)78, bytes[2]);
-                    Assert.Equal((byte)71, bytes[3]);
+                    byte[] pngSig = { 137, 80, 78, 71, 13, 10, 26, 10 };
+                    for (int k = 0; k < pngSig.Length; ++k)
+                        Assert.Equal(pngSig[k], bytes[k]);
+                    // IHDR chunk length/type and nonzero image dimensions
+                    Assert.Equal((byte)'I', bytes[12]);
+                    Assert.Equal((byte)'H', bytes[13]);
+                    Assert.Equal((byte)'D', bytes[14]);
+                    Assert.Equal((byte)'R', bytes[15]);
+                    int w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+                    int h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+                    Assert.True(w >= 200 && h >= 200, $"Unexpected PNG dimensions {w}x{h}");
                     totalImages++;
                 }
             }
@@ -79,13 +94,18 @@ namespace geometry3Sharp.Tests
         public void Tutorials_ContainNoExternalCompanySoftwareNames()
         {
             string root = FindRepoRoot();
-            string[] checkFiles = {
+            var checkFiles = new List<string> {
                 Path.Combine(root, "docs", "guides", "tutorials", "README.md"),
                 Path.Combine(root, "docs", "guides", "tutorials", "01-mesh-creation-and-queries.md"),
                 Path.Combine(root, "docs", "guides", "tutorials", "02-mesh-simplification.md"),
                 Path.Combine(root, "docs", "examples", "Tutorial01MeshCreationAndQueriesExample.cs"),
                 Path.Combine(root, "docs", "examples", "Tutorial02MeshSimplificationExample.cs"),
+                Path.Combine(root, "tools", "DocRender", "README.md"),
             };
+            string docRenderDir = Path.Combine(root, "tools", "DocRender");
+            foreach (string cs in Directory.GetFiles(docRenderDir, "*.cs", SearchOption.AllDirectories))
+                checkFiles.Add(cs);
+
             string[] forbidden = {
                 "Unity", "Rhino", "Grasshopper", "Revit", "AutoCAD", "SolidWorks",
                 "Blender", "Maya", "Houdini", "ZBrush", "MeshLab", "3ds Max",
@@ -104,11 +124,11 @@ namespace geometry3Sharp.Tests
         {
             Similarity[] pow2 = { Similarity.Identity, Similarity.Pow2Small, Similarity.Pow2Large };
 
-            // Tutorial 1: exact winding number, ray hit triangle ID, and reduction counts under 2^k scaling.
+            // Tutorial 1: exact winding number, non-vacuous ray hit ID, and reduced mesh structure/bits under 2^k scaling.
             DMesh3 baseSphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(12);
             MeshTransforms.Translate(baseSphere, -Tutorial01MeshCreationAndQueriesExample.UtmOffset);
 
-            int refHitTri = -1;
+            int refHitTri = DMesh3.InvalidID;
             double refWinding = double.NaN;
             DMesh3 refReduced = null;
 
@@ -120,10 +140,14 @@ namespace geometry3Sharp.Tests
                 Vector3d rayOrigin = sim.Scale * new Vector3d(3.0, 0.25, 0.5);
                 Vector3d rayDir = new Vector3d(-1.0, 0.0, 0.0);
                 int hitTri = tree.FindNearestHitTriangle(new Ray3d(rayOrigin, rayDir));
-                double w = tree.WindingNumber(sim.Scale * new Vector3d(0.25, 0.125, -0.25));
+                Assert.NotEqual(DMesh3.InvalidID, hitTri);
 
-                var r = new Reducer(scaled);
-                r.ReduceToTriangleCount(300);
+                double w = tree.WindingNumber(sim.Scale * new Vector3d(0.25, 0.125, -0.25));
+                Assert.Equal(1.0, w, 12);
+
+                new Reducer(scaled).ReduceToTriangleCount(300);
+                Assert.True(scaled.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(scaled, checkSelfIntersections: true));
 
                 if (sim == Similarity.Identity) {
                     refHitTri = hitTri;
@@ -132,40 +156,82 @@ namespace geometry3Sharp.Tests
                 } else {
                     Assert.Equal(refHitTri, hitTri);
                     Assert.Equal(BitConverter.DoubleToInt64Bits(refWinding), BitConverter.DoubleToInt64Bits(w));
-                    Assert.Equal(refReduced.TriangleCount, scaled.TriangleCount);
-                    Assert.Equal(refReduced.VertexCount, scaled.VertexCount);
-                    foreach (int vid in refReduced.VertexIndices()) {
-                        Vector3d expected = refReduced.GetVertex(vid) * sim.Scale;
-                        Vector3d got = scaled.GetVertex(vid);
-                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(got.x));
-                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(got.y));
-                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(got.z));
-                    }
+                    AssertBitIdenticalScaledMesh(refReduced, scaled, sim.Scale);
                 }
             }
 
-            // Tutorial 2: MeshEnvelope containment invariant under 2^k scaling.
+            // Tutorial 2a: run Reducer with two-sided MaxDeviation at each 2^k scale + check MeshEnvelope inclusion & exclusion.
             DMesh3 spike = Tutorial02MeshSimplificationExample.CreateSpikedBox();
             double dev = 0.05;
-            DMesh3 refTwoSided = new DMesh3(spike);
-            new Reducer(refTwoSided) { MaxDeviation = dev, MaxDeviationTwoSided = true }.ReduceToTriangleCount(12);
-
+            DMesh3 refSpikeReduced = null;
             foreach (Similarity sim in pow2) {
                 DMesh3 sSpike = new DMesh3(spike);
                 MeshTransforms.Scale(sSpike, sim.Scale);
-                DMesh3 sReduced = new DMesh3(refTwoSided);
-                MeshTransforms.Scale(sReduced, sim.Scale);
+                DMesh3 reduced = new DMesh3(sSpike);
+                new Reducer(reduced) {
+                    MaxDeviation = dev * sim.Scale,
+                    MaxDeviationTwoSided = true
+                }.ReduceToTriangleCount(12);
+                Assert.True(reduced.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(reduced, checkSelfIntersections: true));
+
+                if (sim == Similarity.Identity) {
+                    refSpikeReduced = reduced;
+                } else {
+                    AssertBitIdenticalScaledMesh(refSpikeReduced, reduced, sim.Scale);
+                }
+
                 var env = new MeshEnvelope(sSpike, dev * sim.Scale);
                 Assert.Equal(EnvelopeStatus.Ready, env.Status);
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                foreach (int tid in sReduced.TriangleIndices()) {
-                    sReduced.GetTriVertices(tid, ref a, ref b, ref c);
+                foreach (int tid in reduced.TriangleIndices()) {
+                    reduced.GetTriVertices(tid, ref a, ref b, ref c);
                     Assert.True(env.ContainsTriangle(a, b, c));
                 }
+                // Known outside triangle far above the spike tip must be rejected at every 2^k scale.
+                Assert.False(env.ContainsTriangle(
+                    sim.Scale * new Vector3d(0.9, 0.9, 2.0),
+                    sim.Scale * new Vector3d(1.1, 0.9, 2.0),
+                    sim.Scale * new Vector3d(1.0, 1.1, 2.0)));
+            }
+
+            // Tutorial 2b: run Reducer with PreventSelfIntersections at each 2^k scale on CreateThinGapUChannel.
+            DMesh3 uChannel = Tutorial02MeshSimplificationExample.CreateThinGapUChannel();
+            DMesh3 refSafeU = null;
+            foreach (Similarity sim in pow2) {
+                DMesh3 sU = new DMesh3(uChannel);
+                MeshTransforms.Scale(sU, sim.Scale);
+                new Reducer(sU) { PreventSelfIntersections = true }.ReduceToTriangleCount(36);
+                Assert.True(sU.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(sU, checkSelfIntersections: true));
+                if (sim == Similarity.Identity)
+                    refSafeU = sU;
+                else
+                    AssertBitIdenticalScaledMesh(refSafeU, sU, sim.Scale);
             }
         }
 
-        static Dictionary<string, string> LoadSnippets(string examplesDir)
+        static void AssertBitIdenticalScaledMesh(DMesh3 reference, DMesh3 scaled, double scale)
+        {
+            Assert.Equal(reference.MaxVertexID, scaled.MaxVertexID);
+            Assert.Equal(reference.MaxTriangleID, scaled.MaxTriangleID);
+            Assert.Equal(reference.VertexCount, scaled.VertexCount);
+            Assert.Equal(reference.TriangleCount, scaled.TriangleCount);
+            foreach (int vid in reference.VertexIndices()) {
+                Assert.True(scaled.IsVertex(vid));
+                Vector3d expected = reference.GetVertex(vid) * scale;
+                Vector3d got = scaled.GetVertex(vid);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(got.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(got.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(got.z));
+            }
+            foreach (int tid in reference.TriangleIndices()) {
+                Assert.True(scaled.IsTriangle(tid));
+                Assert.Equal(reference.GetTriangle(tid), scaled.GetTriangle(tid));
+            }
+        }
+
+        static Dictionary<string, string> LoadSnippetsStrict(string examplesDir)
         {
             var startTag = new Regex(@"^\s*//\s*<snippet:([A-Za-z0-9_.-]+)>\s*$");
             var endTag = new Regex(@"^\s*//\s*</snippet:([A-Za-z0-9_.-]+)>\s*$");
@@ -178,6 +244,7 @@ namespace geometry3Sharp.Tests
                 foreach (string line in lines) {
                     Match sm = startTag.Match(line);
                     if (sm.Success) {
+                        Assert.Null(openId);
                         openId = sm.Groups[1].Value;
                         body.Clear();
                         continue;
@@ -185,7 +252,9 @@ namespace geometry3Sharp.Tests
                     Match em = endTag.Match(line);
                     if (em.Success) {
                         Assert.Equal(openId, em.Groups[1].Value);
-                        snippets[fileName + "#" + openId] = Dedent(body);
+                        string key = fileName + "#" + openId;
+                        Assert.False(snippets.ContainsKey(key), $"Duplicate snippet key '{key}'");
+                        snippets[key] = Dedent(body);
                         openId = null;
                         body.Clear();
                         continue;

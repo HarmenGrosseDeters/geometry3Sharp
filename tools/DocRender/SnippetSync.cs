@@ -15,6 +15,9 @@ namespace DocRender
     {
         static readonly Regex StartTag = new Regex(@"^\s*//\s*<snippet:([A-Za-z0-9_.-]+)>\s*$", RegexOptions.Compiled);
         static readonly Regex EndTag = new Regex(@"^\s*//\s*</snippet:([A-Za-z0-9_.-]+)>\s*$", RegexOptions.Compiled);
+        static readonly Regex AnyCSharpFence = new Regex(
+            @"^\s*(?:```|~~~)\s*(?:csharp|cs|c#)\b",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
         static readonly Regex MdSnippetBlock = new Regex(
             @"(<!--\s*snippet:\s*([A-Za-z0-9_./-]+\.cs)#([A-Za-z0-9_.-]+)\s*-->\r?\n)```csharp\r?\n([\s\S]*?)```\r?\n(<!--\s*/snippet\s*-->)",
             RegexOptions.Compiled);
@@ -51,10 +54,8 @@ namespace DocRender
                         body.Clear();
                         continue;
                     }
-                    if (openId != null) {
-                        // Skip nested marker lines if ever encountered? None allowed; preserve verbatim code.
+                    if (openId != null)
                         body.Add(line);
-                    }
                 }
                 if (openId != null)
                     throw new InvalidOperationException($"{fileName}: unclosed snippet '{openId}'.");
@@ -105,7 +106,9 @@ namespace DocRender
                     string key = m.Groups[2].Value + "#" + m.Groups[3].Value;
                     if (!snippets.TryGetValue(key, out string code))
                         throw new InvalidOperationException($"{md}: missing snippet '{key}'.");
-                    return m.Groups[1].Value + "```csharp\n" + code + "```\n" + m.Groups[5].Value;
+                    string nl = m.Groups[1].Value.EndsWith("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+                    string formattedCode = nl == "\r\n" ? code.Replace("\n", "\r\n") : code;
+                    return m.Groups[1].Value + "```csharp" + nl + formattedCode + "```" + nl + m.Groups[5].Value;
                 });
                 if (!string.Equals(orig, replaced, StringComparison.Ordinal)) {
                     File.WriteAllText(md, replaced, new UTF8Encoding(false));
@@ -122,10 +125,10 @@ namespace DocRender
             var errors = new List<string>();
             foreach (string md in markdownFiles) {
                 string text = File.ReadAllText(md);
-                int fenceCount = Regex.Matches(text, @"```csharp\b").Count;
+                int fenceCount = AnyCSharpFence.Matches(text).Count;
                 MatchCollection matches = MdSnippetBlock.Matches(text);
                 if (matches.Count != fenceCount) {
-                    errors.Add($"{md}: found {fenceCount} ```csharp fences, but only {matches.Count} are inside <!-- snippet: File.cs#id --> blocks.");
+                    errors.Add($"{md}: found {fenceCount} C# code fence(s), but only {matches.Count} are inside <!-- snippet: File.cs#id --> blocks.");
                 }
                 foreach (Match m in matches) {
                     string key = m.Groups[2].Value + "#" + m.Groups[3].Value;

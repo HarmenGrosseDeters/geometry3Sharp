@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Cryptography;
+using g3;
 
 namespace DocRender
 {
@@ -31,6 +33,9 @@ namespace DocRender
                 return 0;
             }
 
+            if (args[0] == "--self-test")
+                return RunSelfTest();
+
             if (args[0] == "--render") {
                 string target = args.Length > 1 ? args[1] : "all";
                 int ran = 0;
@@ -50,6 +55,10 @@ namespace DocRender
 
             string examplesDir = Path.Combine(repoRoot, "docs", "examples");
             if (args[0] == "--sync-snippets") {
+                if (args.Length < 2) {
+                    Console.Error.WriteLine("--sync-snippets requires at least one Markdown file or directory.");
+                    return 2;
+                }
                 List<string> files = ResolveMarkdownTargets(repoRoot, args.Skip(1).ToArray());
                 int count = SnippetSync.Sync(examplesDir, files);
                 Console.WriteLine($"sync complete ({count} file(s) updated).");
@@ -57,6 +66,10 @@ namespace DocRender
             }
 
             if (args[0] == "--check-snippets") {
+                if (args.Length < 2) {
+                    Console.Error.WriteLine("--check-snippets requires at least one Markdown file or directory.");
+                    return 2;
+                }
                 List<string> files = ResolveMarkdownTargets(repoRoot, args.Skip(1).ToArray());
                 List<string> errs = SnippetSync.Check(examplesDir, files);
                 if (errs.Count > 0) {
@@ -68,8 +81,59 @@ namespace DocRender
                 return 0;
             }
 
-            Console.Error.WriteLine("Usage: DocRender --list | --render <all|name> | --sync-snippets <md...> | --check-snippets <md...>");
+            Console.Error.WriteLine("Usage: DocRender --list | --self-test | --render <all|name> | --sync-snippets <md...> | --check-snippets <md...>");
             return 2;
+        }
+
+        static int RunSelfTest()
+        {
+            string tmp = Path.Combine(Path.GetTempPath(), "g3-docrender-selftest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmp);
+            try {
+                // 1. Verify SnippetSync detects fence aliases, drift, and duplicates
+                string exDir = Path.Combine(tmp, "ex");
+                Directory.CreateDirectory(exDir);
+                File.WriteAllText(Path.Combine(exDir, "Demo.cs"),
+                    "class Demo {\n    void F() {\n        // <snippet:a>\n        int x = 1;\n        // </snippet:a>\n    }\n}\n");
+                string mdOk = Path.Combine(tmp, "ok.md");
+                File.WriteAllText(mdOk, "<!-- snippet: Demo.cs#a -->\n```csharp\n```\n<!-- /snippet -->\n");
+                SnippetSync.Sync(exDir, new[] { mdOk });
+                if (SnippetSync.Check(exDir, new[] { mdOk }).Count != 0)
+                    throw new InvalidOperationException("Synced snippet check failed.");
+
+                string mdBypass = Path.Combine(tmp, "bypass.md");
+                File.WriteAllText(mdBypass, "~~~cs\nint y = 2;\n~~~\n");
+                if (SnippetSync.Check(exDir, new[] { mdBypass }).Count == 0)
+                    throw new InvalidOperationException("Bypass check failed on ~~~cs fence.");
+
+                File.AppendAllText(Path.Combine(exDir, "Demo.cs"),
+                    "// <snippet:a>\nint z = 3;\n// </snippet:a>\n");
+                bool threwDup = false;
+                try { SnippetSync.LoadSnippets(exDir); } catch (InvalidOperationException) { threwDup = true; }
+                if (!threwDup)
+                    throw new InvalidOperationException("Duplicate snippet key was not rejected.");
+
+                // 2. Verify MeshPngRenderer produces deterministic valid PNG at extreme 2^-12 scale
+                DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+                MeshTransforms.Scale(box, 1.0 / 4096.0);
+                var panel = new RenderPanel { Title = "Box", Subtitle = "scale 2^-12", Layers = { new MeshLayer(box, RgbColor.SlateBlue) } };
+                string p1 = Path.Combine(tmp, "a.png");
+                string p2 = Path.Combine(tmp, "b.png");
+                MeshPngRenderer.RenderComposite(240, 200, 1, new[] { panel }, "Test", p1);
+                MeshPngRenderer.RenderComposite(240, 200, 1, new[] { panel }, "Test", p2);
+                byte[] b1 = File.ReadAllBytes(p1);
+                byte[] b2 = File.ReadAllBytes(p2);
+                if (b1.Length < 200 || b1[0] != 137 || b1[1] != 80 || b1[2] != 78 || b1[3] != 71)
+                    throw new InvalidOperationException("Invalid PNG output.");
+                if (!b1.AsSpan().SequenceEqual(b2))
+                    throw new InvalidOperationException("PNG output was not deterministic.");
+
+                Console.WriteLine("DocRender self-test OK.");
+                return 0;
+            } finally {
+                if (Directory.Exists(tmp))
+                    Directory.Delete(tmp, recursive: true);
+            }
         }
 
         static List<string> ResolveMarkdownTargets(string repoRoot, string[] args)

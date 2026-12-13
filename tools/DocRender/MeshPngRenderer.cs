@@ -56,7 +56,9 @@ namespace DocRender
         {
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
-            return (centroid - ClipOrigin.Value).Dot(ClipNormal.Value) <= 1e-12;
+            Vector3d d = centroid - ClipOrigin.Value;
+            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            return d.Dot(ClipNormal.Value) <= tol;
         }
 
         public override void ExtendBounds(ref AxisAlignedBox3d bounds)
@@ -114,7 +116,9 @@ namespace DocRender
         {
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
-            return (centroid - ClipOrigin.Value).Dot(ClipNormal.Value) <= 1e-12;
+            Vector3d d = centroid - ClipOrigin.Value;
+            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            return d.Dot(ClipNormal.Value) <= tol;
         }
 
         public override void ExtendBounds(ref AxisAlignedBox3d bounds)
@@ -318,6 +322,7 @@ namespace DocRender
 
             double edgeBias = 0.01 * spanZ;
             double lineBias = 0.015 * spanZ;
+            double segTieEps = 1e-6 * spanZ;
 
             void RasterTri(Vector3d w0, Vector3d w1, Vector3d w2, RgbColor baseColor, bool twoSided)
             {
@@ -329,9 +334,9 @@ namespace DocRender
                 if (Math.Abs(area2) < 1e-8)
                     return;
 
-                Vector3d wn = (w1 - w0).Cross(w2 - w0);
+                Vector3d wn = ((w1 - w0) * scale).Cross((w2 - w0) * scale);
                 double wLen = wn.Length;
-                if (wLen < 1e-20)
+                if (wLen < 1e-12 || double.IsNaN(wLen))
                     return;
                 wn /= wLen;
 
@@ -340,6 +345,8 @@ namespace DocRender
                 double ny = wn.Dot(up);
                 double nz = wn.Dot(forward);
                 if (nz > 0) {
+                    if (!twoSided)
+                        return;
                     nx = -nx; ny = -ny; nz = -nz;
                 }
                 Vector3d cn = new Vector3d(nx, ny, nz);
@@ -400,7 +407,7 @@ namespace DocRender
                             int xx = x + ox;
                             if (xx < 0 || xx >= vw) continue;
                             int idx = yy * vw + xx;
-                            if (z <= zbuf[idx] + 1e-9) {
+                            if (z <= zbuf[idx] + segTieEps) {
                                 zbuf[idx] = z;
                                 img.SetPixel(vx + xx, vy + yy, color);
                             }

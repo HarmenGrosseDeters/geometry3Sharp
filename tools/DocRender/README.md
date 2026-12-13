@@ -8,6 +8,9 @@ Pure-C# deterministic visual renderer and snippet synchronizer for documentation
 # List available render scenes
 dotnet run --project tools/DocRender -c Release -- --list
 
+# Run self-tests for snippet sync and deterministic PNG rendering
+dotnet run --project tools/DocRender -c Release -- --self-test
+
 # Render one scene or all scenes to PNG assets under docs/guides/
 dotnet run --project tools/DocRender -c Release -- --render all
 
