@@ -451,6 +451,18 @@ static class Program
                             ++pc; bool a1 = oldKeys.Contains(Key(m.GetTriangle(pr.a))), b1 = oldKeys.Contains(Key(m.GetTriangle(pr.b)));
                             if (a1 && b1) oo++; else if (a1 || b1) on++; else nn2++;
                         }
+                        {   // the first pairs in detail
+                            int shown = 0; var det = new List<string>();
+                            foreach (var pr in MeshRepairMetrics.SelfIntersectionPairs(m)) {
+                                if (shown++ >= 3) break;
+                                Index3i ta = m.GetTriangle(pr.a), tb = m.GetTriangle(pr.b);
+                                int sh = 0; for (int x = 0; x < 3; ++x) for (int y = 0; y < 3; ++y) if (ta[x] == tb[y]) sh++;
+                                bool aNew = !oldKeys.Contains(Key(ta)), bNew = !oldKeys.Contains(Key(tb));
+                                int ntid = aNew ? pr.a : pr.b;
+                                det.Add($"shared={sh} aNew={aNew} bNew={bNew} aInFill={Array.IndexOf(fillTris, pr.a) >= 0} bInFill={Array.IndexOf(fillTris, pr.b) >= 0} newAloneIntersects={SmoothedHoleFill.FillIntersectsMesh(m, new[] { ntid })} fillIntersects={SmoothedHoleFill.FillIntersectsMesh(m, fillTris)} aDeg={m.GetTriArea(pr.a):G3} bDeg={m.GetTriArea(pr.b):G3}");
+                            }
+                            row[k + "_si_detail"] = string.Join(" | ", det);
+                        }
                         int moved = 0; foreach (int v in punched.VertexIndices()) if (m.IsVertex(v) && (m.GetVertex(v) - punched.GetVertex(v)).LengthSquared > 0) moved++;
                         row[k + "_si_pairs"] = pc; row[k + "_si_oldold"] = oo; row[k + "_si_oldnew"] = on; row[k + "_si_newnew"] = nn2; row[k + "_moved_vertices"] = moved;
                         row[k + "_tri_delta"] = m.TriangleCount - punched.TriangleCount; row[k + "_loop_n"] = loop.VertexCount;
