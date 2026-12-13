@@ -80,6 +80,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void CoplanarOverlap_GroupsOnly_GiveTheGroupsOfTheProvenancePath()
+        {
+            // (a fuzz of 6000 decimal box scenes found no input where the groups-only rounding path differs, so it is not changed)
+            var g = new ExactMeshBoolean(Scene(Similarity.Identity), ExactMeshBoolean.Operations.Union) { PreserveTriangleGroups = true };
+            Assert.True(g.Compute());
+            CheckOverlapLabels(g, Similarity.Identity, false);
+        }
+
+        [Fact]
         public void CoplanarOverlap_Reuse_SecondComputeSame()
         {
             DMesh3[] s = Scene(Similarity.Identity);
