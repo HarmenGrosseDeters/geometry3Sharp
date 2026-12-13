@@ -1755,8 +1755,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = MakeStackedSliverSaddle(9, 11, 7, 1e-6, 0.01, 0.5);
             int src = 4;
-            var gBvh = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000 };
-            var gLin = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000, DisableBvhForTests = true };
+            var gBvh = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000, UsePlaceVec = false };
+            var gLin = new ExactMeshGeodesicDistance(m) { MaxWindows = 300_000, DisableBvhForTests = true, UsePlaceVec = false };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
             AssertBitEqualBounds(m, gBvh, gLin);
@@ -1767,7 +1767,7 @@ namespace geometry3Sharp.Tests
 
             foreach (int k in new[] { -10, 10 }) {
                 DMesh3 mk = ScalePow2(m, k);
-                var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 300_000 };
+                var gk = new ExactMeshGeodesicDistance(mk) { MaxWindows = 300_000, UsePlaceVec = false };
                 Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
                 double f = k > 0 ? (double)(1L << k) : 1.0 / (1L << -k);
                 AssertBitEqualBounds(m, gBvh, gk, f);
@@ -2029,7 +2029,7 @@ namespace geometry3Sharp.Tests
         public void MatchesMasterPinnedHash_AndLargeBvhIsExercised(string name, int windows, string hash, int minRebuilds)
         {
             var (mesh, src) = PinMesh(name);
-            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
             Assert.Equal(hash, HashBoundsHex(g.Lower, g.Upper));
             Assert.Equal(windows, g.Windows);
@@ -2043,7 +2043,7 @@ namespace geometry3Sharp.Tests
             if (name == "MG2") Assert.True(g.DedupSubsumedW > 0 && g.Merges > 0);
             AssertPolyhedralEnclosed(mesh, g, src);
             // pow2 scaling gives the same bits (scaled back)
-            var gk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000 };
+            var gk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000, UsePlaceVec = false };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
             AssertBitEqualBounds(mesh, g, gk, 1024.0);
         }
@@ -2257,6 +2257,32 @@ namespace geometry3Sharp.Tests
                 });
                 Assert.True(ExactMeshGeodesicDistance.BvhConsistentForTests(rows), $"round {round}");
             }
+        }
+
+        /// <summary>
+        /// PlaceVec (vector projection) against the law of cosines: both enclose the same exact distances, so the intervals of every
+        /// vertex overlap, and PlaceVec is never wider (it only removes the cancellation of the squares). Procedural pins; the polyhedral
+        /// distance lies in both. The bounds are NOT master's bits (output change of the default).
+        /// </summary>
+        [Theory]
+        [InlineData("A1a")] [InlineData("A1c")] [InlineData("A1d")] [InlineData("C3")] [InlineData("S1")] [InlineData("L4")] [InlineData("MG2")]
+        public void PlaceVec_EnclosesTheSameDistances_AndIsNoWiderThanTheLawOfCosines(string name)
+        {
+            var (mesh, src) = PinMesh(name);
+            var old = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
+            var pv = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, old.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pv.Compute(new[] { src }));
+            double slack = 1e-9 * mesh.CachedBounds.DiagonalLength;
+            foreach (int v in mesh.VertexIndices()) {
+                if (double.IsNaN(old.Lower[v])) { Assert.True(double.IsNaN(pv.Lower[v])); continue; }
+                Assert.True(pv.Lower[v] <= old.Upper[v] && old.Lower[v] <= pv.Upper[v], $"vertex {v}: disjoint intervals");
+                Assert.True(pv.Upper[v] - pv.Lower[v] <= old.Upper[v] - old.Lower[v] + slack, $"vertex {v}: wider than the law of cosines");
+            }
+            AssertPolyhedralEnclosed(mesh, pv, src);
+            var pk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pk.Compute(new[] { src }));
+            AssertBitEqualBounds(mesh, pv, pk, 1024.0);
         }
     }
 }

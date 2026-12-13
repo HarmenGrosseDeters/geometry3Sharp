@@ -48,6 +48,8 @@ namespace g3
         internal bool ForceCompaction;
         internal bool DisableCannotDominateForTests;
         internal bool DisableBvhForTests;
+        /// <summary> Place the third vertex of a triangle by exact vector projection (default). false: the law of cosines of the earlier versions (test and comparison only). </summary>
+        internal bool UsePlaceVec = true;
         /// <summary> Test hook: after each window's query and leaf refresh, recompute every BVH node from its items and throw if a stored node differs (a stale bound would prune a needed candidate). </summary>
         internal bool ValidateBvhForTests;
         internal int Compactions;
@@ -600,8 +602,22 @@ namespace g3
         }
 
         // position of c in the frame of the edge (a at the origin, b on +x), on the side y > 0
+        // x = (B-A).(C-A) / L and y = |(B-A) x (C-A)| / L from the vertex coordinates: the law of cosines below subtracts nearly equal
+        // squares on slivers (cancellation: the enclosure of y grows by up to 1e7 and inflates every disk unfolded through the triangle).
+        P2 PlaceVec(int a, int b, int c, ExactInterval L)
+        {
+            Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b), pc = Mesh.GetVertex(c);
+            ExactInterval bx = I(pb.x) - I(pa.x), by = I(pb.y) - I(pa.y), bz = I(pb.z) - I(pa.z);
+            ExactInterval cx = I(pc.x) - I(pa.x), cy = I(pc.y) - I(pa.y), cz = I(pc.z) - I(pa.z);
+            ExactInterval x = (bx * cx + by * cy + bz * cz) / L;
+            ExactInterval nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+            ExactInterval y = Sqrt(Sq(nx) + Sq(ny) + Sq(nz)) / L;
+            return new P2(x, y);
+        }
+
         P2 Place(int a, int b, int c, ExactInterval L)
         {
+            if (UsePlaceVec) return PlaceVec(a, b, c, L);
             ExactInterval la = Len(a, c), lb = Len(b, c);
             ExactInterval x = (Sq(la) - Sq(lb) + Sq(L)) / (I(2) * L);
             ExactInterval y = Sqrt(Sq(la) - Sq(x));
