@@ -117,7 +117,7 @@ namespace g3
              *     - constrain loop we filled to itself
              */
 
-            RegionRemesher r = new RegionRemesher(Mesh, new_roi) { MinTriangleQuality = 0 };
+            RegionRemesher r = new RegionRemesher(Mesh, new_roi) { MinTriangleQuality = 0, PreventSelfIntersections = false };
 
             DCurve3 top_curve = MeshUtil.ExtractLoopV(Mesh, extrude.NewLoop.Vertices);
             DCurveProjectionTarget curve_target = new DCurveProjectionTarget(top_curve, true);
@@ -219,7 +219,7 @@ namespace g3
                 roi.ExpandToOneRingNeighbours();
             roi.LocalOptimize(true, true);
 
-            RegionRemesher r = new RegionRemesher(mesh, roi.ToArray()) { MinTriangleQuality = 0 };
+            RegionRemesher r = new RegionRemesher(mesh, roi.ToArray()) { MinTriangleQuality = 0, PreventSelfIntersections = false };
 
             // tag the input loop edges in the remesher, so that we can find this loop afterwards
             int[] init_loop_edges = new int[loop.EdgeCount];

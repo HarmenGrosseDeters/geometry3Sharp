@@ -391,7 +391,7 @@ namespace DeterminismHarness
             DMesh3 m = Inputs.BumpySphere(10, libm);
             var t = new Trace();
             t.Add(m, "input");
-            var remesher = new Remesher(m) { MinTriangleQuality = 0, EnableParallelProjection = !serial, EnableParallelSmooth = !serial };
+            var remesher = new Remesher(m) { MinTriangleQuality = 0, PreventSelfIntersections = false, EnableParallelProjection = !serial, EnableParallelSmooth = !serial };
             remesher.SetTargetEdgeLength(0.18);
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(m));
             for (int pass = 0; pass < 6; ++pass) remesher.BasicRemeshPass();

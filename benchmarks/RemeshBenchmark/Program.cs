@@ -204,7 +204,7 @@ static class Program
         GC.Collect(); GC.WaitForPendingFinalizers();
         var sw = Stopwatch.StartNew();
         bool pro = cfg != "remesher";
-        Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+        Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0, PreventSelfIntersections = false }: new Remesher(mesh) { MinTriangleQuality = 0, PreventSelfIntersections = false };
         RemesherPro rp = r as RemesherPro;
         r.SmoothSpeedT = 0.5;
         r.EnableParallelSmooth = r.EnableParallelProjection = parallel;

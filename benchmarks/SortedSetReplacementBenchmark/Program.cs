@@ -109,7 +109,7 @@ static class Program
         });
         Run("Remesher MaxDeviation, grid 40k, 2 passes", () => {
             DMesh3 m = new DMesh3(grid);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 1.0, MaxDeviation = 1e-4, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, PreventSelfIntersections = false, SmoothSpeedT = 1.0, MaxDeviation = 1e-4, EnableParallelSmooth = false, EnableParallelProjection = false };
             r.SetTargetEdgeLength(0.006);
             r.BasicRemeshPass(); r.BasicRemeshPass();
             return HashMesh(m);

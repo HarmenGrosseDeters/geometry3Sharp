@@ -16,3 +16,7 @@ The self-intersection guard adds about 1.8x on top of the quality guard (summed 
 Prior art (documentation only): the pmp-library remeshing page and the CGAL `isotropic_remeshing` reference state no guarantee against self-intersections or degenerate triangles.
 
 Re-measure after merge: the real-data remesh run (default recipe, expect 0 degenerate) and the quad success rate (`QuadRemesher` keeps 0 explicitly, so no change is expected).
+
+## Second step: the self-intersection guard on by default (#2711, owner 2026-12-13)
+
+Run 49088650331 (master after #2671, 2939 models, the safe preset in the same rows): default 56.7 % clean, safe preset 99.4 %; all 1243 self-intersecting or inside-out default results are introduced by the remesher (the driver skips unclean inputs); the guard cleans 1242 of them. Median time 406 ms to 995 ms (2.5x), p90 3.5x, total 3.1x; models over 10 s: 0 to 41; over 20 s: 14 (0.48 %, longest 41 s). A faster guard does not exist (Verlet-list bound, #2669: 10-30 % at best, killed). Therefore `PreventSelfIntersections` defaults to `true`; the 0.6 % left are degenerate triangles on crease edges (splits and flips with both ends on a curve).

@@ -145,7 +145,7 @@ namespace g3 {
         public int InvertingPassesRejected = 0;
 
         /// <summary>
-        /// Opt-in (default false): reject the edge operations and vertex moves that would make a triangle intersect
+        /// Default true since #2711 (false in 1.0.324; set false to switch it off, eg for very large meshes): reject the edge operations and vertex moves that would make a triangle intersect
         /// another one (exactly, ExactTriangleIntersection.IntersectsBeyondShared, the test of
         /// MeshRepairMetrics.SelfIntersections): a collapse, flip or split whose new triangles intersect a triangle
         /// outside the changed ones (or each other; a split too: its rounded midpoint is not exactly on the edge, and
@@ -167,7 +167,7 @@ namespace g3 {
         /// faster on flat and axis-flat meshes, same results: benchmarks/SelfIntersectionBenchmark). Thin walls far below the edge length stay intersection-free but end
         /// far from the input (the folds are blocked, not avoided).
         /// </summary>
-        public bool PreventSelfIntersections = false;
+        public bool PreventSelfIntersections = true;
 
         /// <summary> The MinTriangleQuality that ApplySafePreset sets. </summary>
         public const double SafePresetMinTriangleQuality = 0.2;

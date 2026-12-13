@@ -400,7 +400,7 @@ namespace geometry3Sharp.Tests
         static ulong HashRemesh(bool safePreset, double band, bool parallel, out int deviationRejected, out int intersectionsRejected)
         {
             DMesh3 m = PortableCylinder(24, 6);
-            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
+            var r = new Remesher(m) { MinTriangleQuality = 0, PreventSelfIntersections = false, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
             if (safePreset) r.ApplySafePreset(); else r.PreventSelfIntersections = true;
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(0.12);

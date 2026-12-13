@@ -172,7 +172,7 @@ namespace g3
             IProjectionTarget target,
             QuickRemeshFlags flags = QuickRemeshFlags.PreventNormalFlips )
         {
-            RegionRemesher remesh = new RegionRemesher(mesh, tris) { MinTriangleQuality = 0 };
+            RegionRemesher remesh = new RegionRemesher(mesh, tris) { MinTriangleQuality = 0, PreventSelfIntersections = false };
             if ( target != null )
                 remesh.SetProjectionTarget(target);
             remesh.MinEdgeLength = minEdgeLen;
@@ -193,7 +193,7 @@ namespace g3
             IProjectionTarget target,
             QuickRemeshFlags flags = QuickRemeshFlags.PreventNormalFlips )
         {
-            RegionRemesher remesh = new RegionRemesher(mesh, tris) { MinTriangleQuality = 0 };
+            RegionRemesher remesh = new RegionRemesher(mesh, tris) { MinTriangleQuality = 0, PreventSelfIntersections = false };
             if ( target != null )
                 remesh.SetProjectionTarget(target);
             remesh.SetTargetEdgeLength(targetEdgeLen);

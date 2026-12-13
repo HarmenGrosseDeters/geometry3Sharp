@@ -95,7 +95,7 @@ static void RunPasses(bool motion, bool guard)
     var moving = Torus(radius, 48, 24);
     CheckTorus(moving);
     var surface = new RingSurface { Major = radius };
-    var remesher = new Remesher(moving) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+    var remesher = new Remesher(moving) { MinTriangleQuality = 0, PreventSelfIntersections = false, EnableParallelSmooth = false, EnableParallelProjection = false };
     remesher.PreventSelfIntersections = guard;
     remesher.PreventNormalFlips = guard && Guard.Normal;
     remesher.SetProjectionTarget(surface);

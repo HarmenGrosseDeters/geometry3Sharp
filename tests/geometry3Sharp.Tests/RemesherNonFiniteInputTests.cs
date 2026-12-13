@@ -31,7 +31,7 @@ namespace geometry3Sharp.Tests
         public void NonFiniteVertex_PassSkipped(bool pro, bool projection, double bad)
         {
             DMesh3 input = Sphere(bad), mesh = new DMesh3(input);
-            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0, PreventSelfIntersections = false }: new Remesher(mesh) { MinTriangleQuality = 0, PreventSelfIntersections = false };
             r.SmoothSpeedT = 0.5;
             if (projection)
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
