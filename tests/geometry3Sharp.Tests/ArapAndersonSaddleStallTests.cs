@@ -215,5 +215,59 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void Reuse_ComputeTwiceOnOneDeformer_OnSkipTriggeringBend_IsBitIdentical()
+        {
+            DMesh3 mesh = MakeBentCylinder(out var handles);
+            DMesh3 snapshot = new DMesh3(mesh);
+
+            // Second distinct bend pose to ensure no state leaks between solves on the same deformer instance.
+            Vector3d pivot = Frame * new Vector3d(0, 0, 1.8) + FrameShift;
+            Matrix3d otherRot = Matrix3d.AxisAngleD(Vector3d.AxisY, 40.0);
+            var otherHandles = new Dictionary<int, Vector3d>();
+            int radial = 16, rings = 7;
+            for (int i = 0; i < radial; ++i) {
+                otherHandles[i] = mesh.GetVertex(i);
+                int top = (rings - 1) * radial + i;
+                otherHandles[top] = otherRot * (mesh.GetVertex(top) - pivot) + pivot;
+            }
+
+            var callsFirst = new List<(int iter, int history)>();
+            var callsSecond = new List<(int iter, int history)>();
+            var deformer = new ArapMeshDeformer(mesh);
+
+            deformer.CandidateProbe = (iter, history, _) => callsFirst.Add((iter, history));
+            var first = deformer.Compute(handles);
+
+            deformer.CandidateProbe = (iter, history, _) => callsSecond.Add((iter, history));
+            var second = deformer.Compute(handles);
+
+            deformer.CandidateProbe = null;
+            var other = deformer.Compute(otherHandles);
+            var third = deformer.Compute(handles);
+
+            Assert.Equal(ArapMeshDeformer.Status.Success, first.Status);
+            Assert.Equal(ArapMeshDeformer.Status.Success, other.Status);
+            Assert.NotNull(first.Mesh);
+            Assert.True(first.Mesh.CheckValidity());
+            AssertExactHandles(first.Mesh, handles);
+            AssertSameBits(snapshot, mesh);
+
+            // Confirm the skip guard actually fired during this solve and fired identically on reuse.
+            Assert.Equal(callsFirst, callsSecond);
+            bool sawSkip = false;
+            for (int i = 1; i < callsFirst.Count; ++i)
+                if (callsFirst[i].iter - callsFirst[i - 1].iter > 1) { sawSkip = true; break; }
+            Assert.True(sawSkip, "expected residual-growth skip during reuse test");
+
+            foreach (var repeat in new[] { second, third }) {
+                Assert.Equal(first.Status, repeat.Status);
+                Assert.Equal(first.Iterations, repeat.Iterations);
+                Assert.Equal(Bits(first.Residual), Bits(repeat.Residual));
+                Assert.Equal(Bits(first.Energy), Bits(repeat.Energy));
+                AssertSameBits(first.Mesh, repeat.Mesh);
+            }
+        }
     }
 }

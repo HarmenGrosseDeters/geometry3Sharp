@@ -524,6 +524,8 @@ namespace g3
                         scaledSumSq += s * s;
                     }
                     double residualNorm = motion * Math.Sqrt(scaledSumSq);
+                    // Compare against the immediately preceding iterate ||f_{k-1}||_2 (not a running minimum),
+                    // so Anderson resumes as soon as the plain step begins shrinking ||f_k||_2 again after a bump.
                     residualGrew = havePrevious && residualNorm > previousResidualNorm;
                     previousResidualNorm = residualNorm;
                 }
