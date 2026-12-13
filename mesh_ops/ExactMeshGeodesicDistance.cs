@@ -47,7 +47,9 @@ namespace g3
         // Internal so a test can force it on every dead window (terrain 41^2 reaches at most 7 dead windows on one side).
         internal bool ForceCompaction;
         internal bool DisableCannotDominateForTests;
+        internal bool DisableBvhForTests;
         internal int Compactions;
+        internal int BvhRebuilds;
 
         /// <summary> per vertex id: a lower and an upper bound of the polyhedral distance to the nearest source. NaN for
         /// unused ids, vertices without a path to a source, and every vertex when Compute did not return Ok </summary>
@@ -67,6 +69,414 @@ namespace g3
             public double Cx, Cy, R;             // the unfolded origin: within R of (Cx, Cy) in the frame of E (Appendix A.2)
             public double O0, O1, I0, I1;        // outer and inner parameter intervals along E from its first vertex (inner empty if I0 > I1)
             public bool Done;
+            public bool Merged;
+            public int TreeNode = -1;            // leaf node index inside SideIndex BVH (-1 if in tail or dead)
+        }
+
+        const int LeafSize = 8;
+
+        struct Node
+        {
+            public bool IsLeaf;
+            public int Lo, Hi, Left, Right;
+            public int LiveCount;
+            public ulong OriginMask;
+            public double AllMinO0, AllMaxO0, AllMinO1, AllMaxO1;
+            public double MaxR, MinSigLo, MaxSigLo, MaxSigHi;
+            public double SubMinX, SubMaxX, SubMinY, SubMaxY;
+            public double AllBoxMinX, AllBoxMaxX, AllBoxMinY, AllBoxMaxY;
+            public double AllCx, AllCy, AllRad;
+
+            public int NearAllCount, NearNoInnerCount;
+            public ulong NearAllMask, NearNoInnerMask;
+            public double NearAllMinLo, NearAllMaxLo, NearAllMinHi, NearAllMaxHi;
+            public double NearNoInnerMinLo, NearNoInnerMaxLo, NearNoInnerMinHi, NearNoInnerMaxHi;
+
+            public bool HasInner;
+            public double MinI0, MaxI1, InMinSigHi;
+            public double InBoxMinX, InBoxMaxX, InBoxMinY, InBoxMaxY;
+            public double InCx, InCy, InRad;
+        }
+
+        sealed class SideIndex
+        {
+            public int[] BvhItems = Array.Empty<int>();
+            public readonly List<int> Tail = new List<int>();
+            public int DeadCount;
+            public int LiveCount;
+            public Node[] Nodes = Array.Empty<Node>();
+            public int[] Parent = Array.Empty<int>();
+            public int NodeCount;
+
+            public int TotalListCount => LiveCount + DeadCount;
+
+            public bool Append(int oi, List<Window> windows, double scale, bool allowBvh)
+            {
+                Tail.Add(oi);
+                ++LiveCount;
+                windows[oi].TreeNode = -1;
+                if (allowBvh && LiveCount > 64 && Tail.Count > Math.Min(128, Math.Max(32, BvhItems.Length >> 3))) {
+                    RebuildBvh(windows, scale);
+                    return true;
+                }
+                return false;
+            }
+
+            public void MarkDone(Window w, List<Window> windows, double scale)
+            {
+                if (w.TreeNode >= 0) RefreshAndPull(w.TreeNode, windows, scale);
+            }
+
+            public void Compact(List<Window> windows, double scale, bool allowBvh)
+            {
+                DeadCount = 0;
+                if (!allowBvh || LiveCount <= 64) {
+                    var kept = new List<int>(LiveCount);
+                    for (int i = 0; i < BvhItems.Length; ++i) {
+                        int oi = BvhItems[i];
+                        windows[oi].TreeNode = -1;
+                        if (windows[oi].O1 > windows[oi].O0) kept.Add(oi);
+                    }
+                    for (int i = 0; i < Tail.Count; ++i) {
+                        int oi = Tail[i];
+                        windows[oi].TreeNode = -1;
+                        if (windows[oi].O1 > windows[oi].O0) kept.Add(oi);
+                    }
+                    BvhItems = Array.Empty<int>();
+                    Tail.Clear();
+                    Tail.AddRange(kept);
+                    LiveCount = Tail.Count;
+                    NodeCount = 0;
+                    return;
+                }
+                RebuildBvh(windows, scale);
+            }
+
+            public void RefreshAndPull(int leafNode, List<Window> windows, double scale)
+            {
+                ComputeLeaf(leafNode, Nodes[leafNode].Lo, Nodes[leafNode].Hi, windows, scale);
+                int cur = Parent[leafNode];
+                while (cur >= 0) {
+                    MergeNode(cur);
+                    cur = Parent[cur];
+                }
+            }
+
+            public void RebuildBvh(List<Window> windows, double scale)
+            {
+                int cap = BvhItems.Length + Tail.Count;
+                var live = new List<int>(cap);
+                for (int i = 0; i < BvhItems.Length; ++i) {
+                    int oi = BvhItems[i];
+                    Window w = windows[oi];
+                    if (w.O1 > w.O0) live.Add(oi); else w.TreeNode = -1;
+                }
+                for (int i = 0; i < Tail.Count; ++i) {
+                    int oi = Tail[i];
+                    Window w = windows[oi];
+                    if (w.O1 > w.O0) live.Add(oi); else w.TreeNode = -1;
+                }
+                Tail.Clear();
+                BvhItems = live.ToArray();
+                LiveCount = BvhItems.Length;
+                DeadCount = 0;
+                NodeCount = 0;
+                if (BvhItems.Length == 0) return;
+
+                int maxNodes = Math.Max(4, 2 * ((BvhItems.Length + LeafSize - 1) / LeafSize) + 2);
+                if (Nodes.Length < maxNodes) {
+                    Nodes = new Node[maxNodes];
+                    Parent = new int[maxNodes];
+                }
+                double[] keys = new double[BvhItems.Length];
+                BuildRange(0, BvhItems.Length, -1, windows, keys, scale);
+            }
+
+            int BuildRange(int lo, int hi, int parentIdx, List<Window> windows, double[] keys, double scale)
+            {
+                int myIdx = NodeCount++;
+                if (myIdx >= Nodes.Length) {
+                    int nl = Math.Max(Nodes.Length * 2, myIdx + 8);
+                    Array.Resize(ref Nodes, nl);
+                    Array.Resize(ref Parent, nl);
+                }
+                Parent[myIdx] = parentIdx;
+                int count = hi - lo;
+                if (count <= LeafSize) {
+                    Nodes[myIdx] = default;
+                    Nodes[myIdx].IsLeaf = true;
+                    Nodes[myIdx].Lo = lo;
+                    Nodes[myIdx].Hi = hi;
+                    for (int i = lo; i < hi; ++i) windows[BvhItems[i]].TreeNode = myIdx;
+                    ComputeLeaf(myIdx, lo, hi, windows, scale);
+                    return myIdx;
+                }
+
+                // Choose coordinate axis with widest spread among (Cx, Cy, SigLo, MidO)
+                double min0 = double.PositiveInfinity, max0 = double.NegativeInfinity;
+                double min1 = double.PositiveInfinity, max1 = double.NegativeInfinity;
+                double min2 = double.PositiveInfinity, max2 = double.NegativeInfinity;
+                double min3 = double.PositiveInfinity, max3 = double.NegativeInfinity;
+                for (int i = lo; i < hi; ++i) {
+                    Window w = windows[BvhItems[i]];
+                    if (w.Cx < min0) min0 = w.Cx; if (w.Cx > max0) max0 = w.Cx;
+                    if (w.Cy < min1) min1 = w.Cy; if (w.Cy > max1) max1 = w.Cy;
+                    if (w.SigLo < min2) min2 = w.SigLo; if (w.SigLo > max2) max2 = w.SigLo;
+                    double mo = 0.5 * w.O0 + 0.5 * w.O1;
+                    if (mo < min3) min3 = mo; if (mo > max3) max3 = mo;
+                }
+                double s0 = max0 - min0, s1 = max1 - min1, s2 = max2 - min2, s3 = max3 - min3;
+                int ax = 0; double best = s0;
+                if (s1 > best) { ax = 1; best = s1; }
+                if (s2 > best) { ax = 2; best = s2; }
+                if (s3 > best) { ax = 3; }
+
+                for (int i = lo; i < hi; ++i) {
+                    Window w = windows[BvhItems[i]];
+                    keys[i] = ax == 0 ? w.Cx : ax == 1 ? w.Cy : ax == 2 ? w.SigLo : (0.5 * w.O0 + 0.5 * w.O1);
+                }
+
+                int mid = (lo + hi) >> 1;
+                NthElement(BvhItems, keys, lo, hi, mid);
+
+                Nodes[myIdx] = default;
+                Nodes[myIdx].IsLeaf = false;
+                Nodes[myIdx].Lo = lo;
+                Nodes[myIdx].Hi = hi;
+                int leftIdx = BuildRange(lo, mid, myIdx, windows, keys, scale);
+                int rightIdx = BuildRange(mid, hi, myIdx, windows, keys, scale);
+                Nodes[myIdx].Left = leftIdx;
+                Nodes[myIdx].Right = rightIdx;
+                MergeNode(myIdx);
+                return myIdx;
+            }
+
+            static void NthElement(int[] arr, double[] keys, int lo, int hi, int target)
+            {
+                while (hi - lo > 1) {
+                    int m = (lo + hi) >> 1;
+                    double ka = keys[lo], kb = keys[m], kc = keys[hi - 1];
+                    int pIdx = m;
+                    if (ka < kb) {
+                        if (kb < kc) pIdx = m;
+                        else if (ka < kc) pIdx = hi - 1;
+                        else pIdx = lo;
+                    } else {
+                        if (ka < kc) pIdx = lo;
+                        else if (kb < kc) pIdx = hi - 1;
+                        else pIdx = m;
+                    }
+                    double pivKey = keys[pIdx];
+                    int pivOi = arr[pIdx];
+                    int i = lo, gt = hi, eq = lo;
+                    // 3-way partition on (key, oi)
+                    while (eq < gt) {
+                        double ck = keys[eq];
+                        int co = arr[eq];
+                        int cmp = ck < pivKey ? -1 : ck > pivKey ? 1 : (co < pivOi ? -1 : co > pivOi ? 1 : 0);
+                        if (cmp < 0) {
+                            int tmpO = arr[i]; arr[i] = arr[eq]; arr[eq] = tmpO;
+                            double tmpK = keys[i]; keys[i] = keys[eq]; keys[eq] = tmpK;
+                            ++i; ++eq;
+                        } else if (cmp > 0) {
+                            --gt;
+                            int tmpO = arr[eq]; arr[eq] = arr[gt]; arr[gt] = tmpO;
+                            double tmpK = keys[eq]; keys[eq] = keys[gt]; keys[gt] = tmpK;
+                        } else {
+                            ++eq;
+                        }
+                    }
+                    if (target < i) hi = i;
+                    else if (target >= gt) lo = gt;
+                    else return;
+                }
+            }
+
+            void ComputeLeaf(int nodeIdx, int start, int end, List<Window> windows, double scale)
+            {
+                int live = 0;
+                ulong mask = 0;
+                bool hasInner = false;
+                double allMinO0 = double.PositiveInfinity, allMaxO0 = double.NegativeInfinity;
+                double allMinO1 = double.PositiveInfinity, allMaxO1 = double.NegativeInfinity;
+                double maxR = 0, minSigLo = double.PositiveInfinity, maxSigLo = double.NegativeInfinity, maxSigHi = double.NegativeInfinity;
+                double subMinX = double.PositiveInfinity, subMaxX = double.NegativeInfinity;
+                double subMinY = double.PositiveInfinity, subMaxY = double.NegativeInfinity;
+                double allBx0 = double.PositiveInfinity, allBx1 = double.NegativeInfinity;
+                double allBy0 = double.PositiveInfinity, allBy1 = double.NegativeInfinity;
+
+                int nearAll = 0, nearNoInner = 0;
+                ulong nearAllMask = 0, nearNoInnerMask = 0;
+                double naLo0 = double.PositiveInfinity, naLo1 = double.NegativeInfinity, naHi0 = double.PositiveInfinity, naHi1 = double.NegativeInfinity;
+                double nnLo0 = double.PositiveInfinity, nnLo1 = double.NegativeInfinity, nnHi0 = double.PositiveInfinity, nnHi1 = double.NegativeInfinity;
+
+                double minI0 = double.PositiveInfinity, maxI1 = double.NegativeInfinity;
+                double inMinSigHi = double.PositiveInfinity;
+                double inBx0 = double.PositiveInfinity, inBx1 = double.NegativeInfinity;
+                double inBy0 = double.PositiveInfinity, inBy1 = double.NegativeInfinity;
+
+                for (int i = start; i < end; ++i) {
+                    Window b = windows[BvhItems[i]];
+                    if (!(b.O1 > b.O0)) continue;
+                    ++live;
+                    ulong obit = 1UL << (b.Origin & 63);
+                    mask |= obit;
+                    bool bHasInner = b.I1 > b.I0;
+
+                    if (b.O0 < allMinO0) allMinO0 = b.O0;
+                    if (b.O0 > allMaxO0) allMaxO0 = b.O0;
+                    if (b.O1 < allMinO1) allMinO1 = b.O1;
+                    if (b.O1 > allMaxO1) allMaxO1 = b.O1;
+                    if (b.R > maxR) maxR = b.R;
+                    if (b.SigLo < minSigLo) minSigLo = b.SigLo;
+                    if (b.SigLo > maxSigLo) maxSigLo = b.SigLo;
+                    if (b.SigHi > maxSigHi) maxSigHi = b.SigHi;
+
+                    double sx0 = ExactInterval.Down(b.Cx - b.R), sx1 = ExactInterval.Up(b.Cx + b.R);
+                    double sy0 = ExactInterval.Down(b.Cy - b.R), sy1 = ExactInterval.Up(b.Cy + b.R);
+                    if (sx0 < subMinX) subMinX = sx0;
+                    if (sx1 > subMaxX) subMaxX = sx1;
+                    if (sy0 < subMinY) subMinY = sy0;
+                    if (sy1 > subMaxY) subMaxY = sy1;
+
+                    if (!b.Done && !(b.R > 1e-11 * (scale + Math.Abs(b.Cx) + Math.Abs(b.Cy)))) {
+                        ExactInterval sigTol = I(1e-12) * (I(scale) + I(Math.Abs(b.SigHi)));
+                        ExactInterval loBand = I(b.SigLo) + new ExactInterval(-sigTol.Hi, sigTol.Hi);
+                        ExactInterval hiBand = I(b.SigHi) + new ExactInterval(-sigTol.Hi, sigTol.Hi);
+                        double l0 = loBand.Lo, l1 = loBand.Hi, h0 = hiBand.Lo, h1 = hiBand.Hi;
+                        ++nearAll; nearAllMask |= obit;
+                        if (l0 < naLo0) naLo0 = l0; if (l1 > naLo1) naLo1 = l1;
+                        if (h0 < naHi0) naHi0 = h0; if (h1 > naHi1) naHi1 = h1;
+                        if (!bHasInner) {
+                            ++nearNoInner; nearNoInnerMask |= obit;
+                            if (l0 < nnLo0) nnLo0 = l0; if (l1 > nnLo1) nnLo1 = l1;
+                            if (h0 < nnHi0) nnHi0 = h0; if (h1 > nnHi1) nnHi1 = h1;
+                        }
+                    }
+
+                    P2 sb = Box(b);
+                    if (sb.X.Lo < allBx0) allBx0 = sb.X.Lo;
+                    if (sb.X.Hi > allBx1) allBx1 = sb.X.Hi;
+                    if (sb.Y.Lo < allBy0) allBy0 = sb.Y.Lo;
+                    if (sb.Y.Hi > allBy1) allBy1 = sb.Y.Hi;
+
+                    if (bHasInner) {
+                        hasInner = true;
+                        if (b.I0 < minI0) minI0 = b.I0;
+                        if (b.I1 > maxI1) maxI1 = b.I1;
+                        if (b.SigHi < inMinSigHi) inMinSigHi = b.SigHi;
+                        if (sb.X.Lo < inBx0) inBx0 = sb.X.Lo;
+                        if (sb.X.Hi > inBx1) inBx1 = sb.X.Hi;
+                        if (sb.Y.Lo < inBy0) inBy0 = sb.Y.Lo;
+                        if (sb.Y.Hi > inBy1) inBy1 = sb.Y.Hi;
+                    }
+                }
+                if (live == 0) {
+                    Nodes[nodeIdx] = new Node { IsLeaf = true, Lo = start, Hi = end };
+                    return;
+                }
+                double allRad = DiskOfBox(new P2(new ExactInterval(allBx0, allBx1), new ExactInterval(allBy0, allBy1)), out double allCx, out double allCy);
+                double inCx = 0, inCy = 0, inRad = 0;
+                if (hasInner)
+                    inRad = DiskOfBox(new P2(new ExactInterval(inBx0, inBx1), new ExactInterval(inBy0, inBy1)), out inCx, out inCy);
+
+                Nodes[nodeIdx] = new Node {
+                    IsLeaf = true, Lo = start, Hi = end,
+                    LiveCount = live, OriginMask = mask,
+                    AllMinO0 = allMinO0, AllMaxO0 = allMaxO0, AllMinO1 = allMinO1, AllMaxO1 = allMaxO1,
+                    MaxR = maxR, MinSigLo = minSigLo, MaxSigLo = maxSigLo, MaxSigHi = maxSigHi,
+                    SubMinX = subMinX, SubMaxX = subMaxX, SubMinY = subMinY, SubMaxY = subMaxY,
+                    AllBoxMinX = allBx0, AllBoxMaxX = allBx1, AllBoxMinY = allBy0, AllBoxMaxY = allBy1,
+                    AllCx = allCx, AllCy = allCy, AllRad = allRad,
+                    NearAllCount = nearAll, NearNoInnerCount = nearNoInner,
+                    NearAllMask = nearAllMask, NearNoInnerMask = nearNoInnerMask,
+                    NearAllMinLo = naLo0, NearAllMaxLo = naLo1, NearAllMinHi = naHi0, NearAllMaxHi = naHi1,
+                    NearNoInnerMinLo = nnLo0, NearNoInnerMaxLo = nnLo1, NearNoInnerMinHi = nnHi0, NearNoInnerMaxHi = nnHi1,
+                    HasInner = hasInner, MinI0 = minI0, MaxI1 = maxI1, InMinSigHi = inMinSigHi,
+                    InBoxMinX = inBx0, InBoxMaxX = inBx1, InBoxMinY = inBy0, InBoxMaxY = inBy1,
+                    InCx = inCx, InCy = inCy, InRad = inRad
+                };
+            }
+
+            void MergeNode(int n)
+            {
+                Node meta = Nodes[n];
+                Node l = Nodes[meta.Left], r = Nodes[meta.Right];
+                int live = l.LiveCount + r.LiveCount;
+                if (live == 0) {
+                    Nodes[n] = new Node { IsLeaf = false, Lo = meta.Lo, Hi = meta.Hi, Left = meta.Left, Right = meta.Right };
+                    return;
+                }
+                if (l.LiveCount == 0) {
+                    Node copy = r; copy.IsLeaf = false; copy.Lo = meta.Lo; copy.Hi = meta.Hi; copy.Left = meta.Left; copy.Right = meta.Right;
+                    Nodes[n] = copy; return;
+                }
+                if (r.LiveCount == 0) {
+                    Node copy = l; copy.IsLeaf = false; copy.Lo = meta.Lo; copy.Hi = meta.Hi; copy.Left = meta.Left; copy.Right = meta.Right;
+                    Nodes[n] = copy; return;
+                }
+
+                double allBx0 = Math.Min(l.AllBoxMinX, r.AllBoxMinX), allBx1 = Math.Max(l.AllBoxMaxX, r.AllBoxMaxX);
+                double allBy0 = Math.Min(l.AllBoxMinY, r.AllBoxMinY), allBy1 = Math.Max(l.AllBoxMaxY, r.AllBoxMaxY);
+                double allRad = DiskOfBox(new P2(new ExactInterval(allBx0, allBx1), new ExactInterval(allBy0, allBy1)), out double allCx, out double allCy);
+
+                int nearAll = l.NearAllCount + r.NearAllCount;
+                ulong nearAllMask = l.NearAllMask | r.NearAllMask;
+                double naLo0 = Math.Min(l.NearAllMinLo, r.NearAllMinLo), naLo1 = Math.Max(l.NearAllMaxLo, r.NearAllMaxLo);
+                double naHi0 = Math.Min(l.NearAllMinHi, r.NearAllMinHi), naHi1 = Math.Max(l.NearAllMaxHi, r.NearAllMaxHi);
+
+                int nearNoInner = l.NearNoInnerCount + r.NearNoInnerCount;
+                ulong nearNoInnerMask = l.NearNoInnerMask | r.NearNoInnerMask;
+                double nnLo0 = Math.Min(l.NearNoInnerMinLo, r.NearNoInnerMinLo), nnLo1 = Math.Max(l.NearNoInnerMaxLo, r.NearNoInnerMaxLo);
+                double nnHi0 = Math.Min(l.NearNoInnerMinHi, r.NearNoInnerMinHi), nnHi1 = Math.Max(l.NearNoInnerMaxHi, r.NearNoInnerMaxHi);
+
+                bool hasInner = l.HasInner || r.HasInner;
+                double minI0 = double.PositiveInfinity, maxI1 = double.NegativeInfinity, inMinSigHi = double.PositiveInfinity;
+                double inBx0 = double.PositiveInfinity, inBx1 = double.NegativeInfinity, inBy0 = double.PositiveInfinity, inBy1 = double.NegativeInfinity;
+                double inCx = 0, inCy = 0, inRad = 0;
+                if (l.HasInner && r.HasInner) {
+                    minI0 = Math.Min(l.MinI0, r.MinI0);
+                    maxI1 = Math.Max(l.MaxI1, r.MaxI1);
+                    inMinSigHi = Math.Min(l.InMinSigHi, r.InMinSigHi);
+                    inBx0 = Math.Min(l.InBoxMinX, r.InBoxMinX); inBx1 = Math.Max(l.InBoxMaxX, r.InBoxMaxX);
+                    inBy0 = Math.Min(l.InBoxMinY, r.InBoxMinY); inBy1 = Math.Max(l.InBoxMaxY, r.InBoxMaxY);
+                    inRad = DiskOfBox(new P2(new ExactInterval(inBx0, inBx1), new ExactInterval(inBy0, inBy1)), out inCx, out inCy);
+                } else if (l.HasInner) {
+                    minI0 = l.MinI0; maxI1 = l.MaxI1; inMinSigHi = l.InMinSigHi;
+                    inBx0 = l.InBoxMinX; inBx1 = l.InBoxMaxX; inBy0 = l.InBoxMinY; inBy1 = l.InBoxMaxY;
+                    inCx = l.InCx; inCy = l.InCy; inRad = l.InRad;
+                } else if (r.HasInner) {
+                    minI0 = r.MinI0; maxI1 = r.MaxI1; inMinSigHi = r.InMinSigHi;
+                    inBx0 = r.InBoxMinX; inBx1 = r.InBoxMaxX; inBy0 = r.InBoxMinY; inBy1 = r.InBoxMaxY;
+                    inCx = r.InCx; inCy = r.InCy; inRad = r.InRad;
+                }
+
+                Nodes[n] = new Node {
+                    IsLeaf = false, Lo = meta.Lo, Hi = meta.Hi, Left = meta.Left, Right = meta.Right,
+                    LiveCount = live,
+                    OriginMask = l.OriginMask | r.OriginMask,
+                    AllMinO0 = Math.Min(l.AllMinO0, r.AllMinO0),
+                    AllMaxO0 = Math.Max(l.AllMaxO0, r.AllMaxO0),
+                    AllMinO1 = Math.Min(l.AllMinO1, r.AllMinO1),
+                    AllMaxO1 = Math.Max(l.AllMaxO1, r.AllMaxO1),
+                    MaxR = Math.Max(l.MaxR, r.MaxR),
+                    MinSigLo = Math.Min(l.MinSigLo, r.MinSigLo),
+                    MaxSigLo = Math.Max(l.MaxSigLo, r.MaxSigLo),
+                    MaxSigHi = Math.Max(l.MaxSigHi, r.MaxSigHi),
+                    SubMinX = Math.Min(l.SubMinX, r.SubMinX), SubMaxX = Math.Max(l.SubMaxX, r.SubMaxX),
+                    SubMinY = Math.Min(l.SubMinY, r.SubMinY), SubMaxY = Math.Max(l.SubMaxY, r.SubMaxY),
+                    AllBoxMinX = allBx0, AllBoxMaxX = allBx1, AllBoxMinY = allBy0, AllBoxMaxY = allBy1,
+                    AllCx = allCx, AllCy = allCy, AllRad = allRad,
+                    NearAllCount = nearAll, NearNoInnerCount = nearNoInner,
+                    NearAllMask = nearAllMask, NearNoInnerMask = nearNoInnerMask,
+                    NearAllMinLo = naLo0, NearAllMaxLo = naLo1, NearAllMinHi = naHi0, NearAllMaxHi = naHi1,
+                    NearNoInnerMinLo = nnLo0, NearNoInnerMaxLo = nnLo1, NearNoInnerMinHi = nnHi0, NearNoInnerMaxHi = nnHi1,
+                    HasInner = hasInner,
+                    MinI0 = minI0, MaxI1 = maxI1, InMinSigHi = inMinSigHi,
+                    InBoxMinX = inBx0, InBoxMaxX = inBx1, InBoxMinY = inBy0, InBoxMaxY = inBy1,
+                    InCx = inCx, InCy = inCy, InRad = inRad
+                };
+            }
         }
 
         internal struct P2 { public ExactInterval X, Y; public P2(ExactInterval x, ExactInterval y) { X = x; Y = y; } }
@@ -75,27 +485,66 @@ namespace g3
         sealed class Heap
         {
             readonly List<(double key, long seq, long id)> h = new List<(double key, long seq, long id)>();
+            readonly int[] vtxPos;
             long next;
             public int Count => h.Count;
+            public Heap(int vtxCount = 0)
+            {
+                if (vtxCount > 0) {
+                    vtxPos = new int[vtxCount];
+                    for (int i = 0; i < vtxCount; ++i) vtxPos[i] = -1;
+                }
+            }
             static bool Less((double key, long seq, long id) a, (double key, long seq, long id) b) => a.key < b.key || (a.key == b.key && a.seq < b.seq);
+            void SetAt(int idx, (double key, long seq, long id) item)
+            {
+                h[idx] = item;
+                if (item.id < 0 && vtxPos != null) vtxPos[(int)(-item.id - 1)] = idx;
+            }
+            void SiftUp(int i)
+            {
+                var item = h[i];
+                while (i > 0) {
+                    int q = (i - 1) >> 1;
+                    if (!Less(item, h[q])) break;
+                    SetAt(i, h[q]);
+                    i = q;
+                }
+                SetAt(i, item);
+            }
             public void Enqueue(long id, double key)
             {
-                h.Add((key, next++, id)); int i = h.Count - 1;
-                while (i > 0) { int q = (i - 1) / 2; if (!Less(h[i], h[q])) break; var t = h[q]; h[q] = h[i]; h[i] = t; i = q; }
+                int i = h.Count;
+                h.Add((key, next++, id));
+                if (id < 0 && vtxPos != null) vtxPos[(int)(-id - 1)] = i;
+                SiftUp(i);
+            }
+            public void EnqueueOrDecreaseVertex(int v, double key)
+            {
+                int pos = vtxPos != null ? vtxPos[v] : -1;
+                if (pos >= 0) {
+                    if (key < h[pos].key) {
+                        h[pos] = (key, next++, h[pos].id);
+                        SiftUp(pos);
+                    }
+                    return;
+                }
+                Enqueue(-(long)v - 1, key);
             }
             public bool TryDequeue(out long id, out double key)
             {
                 if (h.Count == 0) { id = 0; key = 0; return false; }
                 id = h[0].id; key = h[0].key;
+                if (id < 0 && vtxPos != null) vtxPos[(int)(-id - 1)] = -1;
                 var last = h[h.Count - 1]; h.RemoveAt(h.Count - 1);
                 if (h.Count > 0) {
-                    h[0] = last; int i = 0;
+                    SetAt(0, last); int i = 0;
                     while (true) {
                         int l = 2 * i + 1, r = l + 1, m = i;
                         if (l < h.Count && Less(h[l], h[m])) m = l;
                         if (r < h.Count && Less(h[r], h[m])) m = r;
                         if (m == i) break;
-                        var t = h[m]; h[m] = h[i]; h[i] = t; i = m;
+                        var t = h[m]; SetAt(m, h[i]); SetAt(i, t); i = m;
                     }
                 }
                 return true;
@@ -103,8 +552,10 @@ namespace g3
         }
 
         List<Window> windows;
-        Dictionary<int, List<int>> bySide;
+        SideIndex[] bySide;
+        List<int>[] pendingByOrigin;
         internal long Emissions, Merges, Iterations, DominatedCalls;
+        internal long DedupSubsumedW, DedupSupersededB, DedupTrimmedB, DedupRetiredPending;
         Heap queue;
         double[] lo, up, emitted;
         ExactInterval[] edgeLen;
@@ -156,7 +607,7 @@ namespace g3
         int Other(int e, int f) { Index2i et = Mesh.GetEdgeT(e); return et.a == f ? et.b : et.a; }
         int Side(int e, int f) => 2 * e + (Mesh.GetEdgeT(e).a == f ? 0 : 1);
 
-        void SetLower(int v, double d) { if (d < lo[v]) { lo[v] = d; if (kind[v] == 1) queue.Enqueue(-(long)v - 1, d); } }
+        void SetLower(int v, double d) { if (d < lo[v]) { lo[v] = d; if (kind[v] == 1) queue.EnqueueOrDecreaseVertex(v, d); } }
         void SetUpper(int v, double d) { if (d < up[v]) up[v] = d; }
 
         // ------------------------------------------------------------------ vertex classification (A5, A7)
@@ -347,9 +798,13 @@ namespace g3
         Result run(IEnumerable<int> sources)
         {
             int n = Mesh.MaxVertexID;
-            windows = new List<Window>(); bySide = new Dictionary<int, List<int>>(); queue = new Heap();
+            windows = new List<Window>();
+            queue = new Heap(n);
+            pendingByOrigin = new List<int>[n];
             lo = new double[n]; up = new double[n]; emitted = new double[n]; kind = new byte[n]; failed = false; Windows = 0; Compactions = 0;
             Emissions = Merges = Iterations = DominatedCalls = 0;
+            DedupSubsumedW = DedupSupersededB = DedupTrimmedB = DedupRetiredPending = 0;
+            BvhRebuilds = 0;
             for (int v = 0; v < n; ++v) { lo[v] = up[v] = emitted[v] = double.PositiveInfinity; }
             var src = new List<int>();
             if (sources != null) foreach (int s in sources) if (s >= 0 && s < n && Mesh.IsVertex(s) && !src.Contains(s)) src.Add(s);
@@ -365,6 +820,7 @@ namespace g3
             int ne = Mesh.MaxEdgeID;
             edgeLen = new ExactInterval[ne];
             sidePlace = new P2[2 * ne];
+            bySide = new SideIndex[2 * ne];
             foreach (int e in Mesh.EdgeIndices()) {
                 Index2i ev = Mesh.GetEdgeV(e), et = Mesh.GetEdgeT(e);
                 ExactInterval el = Len(ev.a, ev.b);
@@ -375,7 +831,7 @@ namespace g3
             AxisAlignedBox3d bounds = Mesh.CachedBounds;
             scale = Math.Max(bounds.Max.x - bounds.Min.x, Math.Max(bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z));
             Classify();
-            foreach (int s in src) { lo[s] = 0; up[s] = 0; queue.Enqueue(-(long)s - 1, 0); kind[s] = 1; }
+            foreach (int s in src) { lo[s] = 0; up[s] = 0; queue.EnqueueOrDecreaseVertex(s, 0); kind[s] = 1; }
             while (queue.Count > 0) {
                 if (failed) return failure;
                 if (Windows > MaxWindows || ++Iterations > 20L * MaxWindows) return Result.WindowLimit;
@@ -383,7 +839,7 @@ namespace g3
                 if (id < 0) { int v = (int)(-id - 1); if (lo[v] < emitted[v]) Emit(v); continue; }
                 Window w = windows[(int)id];
                 if (w.Done || !(w.O1 > w.O0)) continue;
-                w.Done = true; Propagate(w);
+                w.Done = true; bySide[Side(w.E, w.F)]?.MarkDone(w, windows, scale); Propagate(w);
             }
             if (failed) return failure;
             // Upper: an edge path is a real path
@@ -402,10 +858,37 @@ namespace g3
             return Result.Ok;
         }
 
+        internal static bool ShouldRetirePendingEmission(bool done, bool merged, double o0, double o1) => !done && !merged && o1 > o0;
+
         // a pseudo-source (re-)emits: windows on the opposite edges of its faces, sigma below its current lower bound (A5)
         void Emit(int v)
         {
             ++Emissions;
+            var pend = pendingByOrigin[v];
+            if (pend != null && pend.Count > 0) {
+                for (int i = 0; i < pend.Count; ++i) {
+                    int oi = pend[i];
+                    Window old = windows[oi];
+                    // Unmerged pending emissions from the previous generation are superseded over the whole fan by this lower SigLo
+                    // with the exact same origin vertex box DiskOfBox(V).
+                    if (ShouldRetirePendingEmission(old.Done, old.Merged, old.O0, old.O1)) {
+                        old.O0 = old.O1;
+                        old.I0 = 1;
+                        old.I1 = 0;
+                        SideIndex oidx = bySide[Side(old.E, old.F)];
+                        if (oidx != null) {
+                            --oidx.LiveCount;
+                            ++oidx.DeadCount;
+                            if (old.TreeNode >= 0) {
+                                oidx.RefreshAndPull(old.TreeNode, windows, scale);
+                                old.TreeNode = -1;
+                            }
+                        }
+                        ++DedupRetiredPending;
+                    }
+                }
+                pend.Clear();
+            }
             double sl = Math.Max(0, ExactInterval.Down(lo[v] - lo[v] * 1e-9));
             emitted[v] = sl;
             foreach (int nb in Mesh.VtxVerticesItr(v)) {
@@ -481,12 +964,12 @@ namespace g3
 
         static bool IsFiniteDouble(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
 
-        // Certified witness check for Dominated(a, sa, b, sb, l, r): if some concrete witness pair (pa in sa, pb in sb) with
-        // (aSigLo, bSigHi) satisfies f(t) = dist(pa, (t, 0)) - dist(pb, (t, 0)) + (aSigLo - bSigHi) <= 0 for every t in [l, r],
-        // then on any sub-interval [u, v] of [l, r], neither Fn(a).Lo > Fn(b).Hi nor Clarke mean-value mv.Lo > 0 can hold
-        // (Slope(sa, u, v) - Slope(sb, u, v) encloses f'(t) over [u, v]). Because y <= 0, ya = sa.Y.Hi minimizes dist(pa, (t, 0))
-        // and yb = sb.Y.Lo maximizes dist(pb, (t, 0)) over their y-intervals; f(t) has at most one interior local maximum (where
-        // the line through pa and pb crosses y = 0 when ya < yb < 0, or at the cusp t = xb when yb == 0).
+        // Certified witness check for Dominated(a, sa, b, sb, l, r): if some valid pair (pa in sa, pb in sb) with
+        // (aSigLo, bSigHi) satisfies dist(pa, (t, 0)) + aSigLo <= dist(pb, (t, 0)) + bSigHi for every t in [l, r],
+        // then no outward-rounded interval or Clarke MV check in Dominated can ever prove Fn(a) > Fn(b) on any
+        // sub-interval of [l, r]. Here ya = sa.Y.Hi <= 0, yb = sb.Y.Lo <= 0 minimize |t - pa| - |t - pb| on y <= 0
+        // against worst-case (y_b), and f(t) = dist(pa, t) - dist(pb, t) + (aSigLo - bSigHi) has at most one interior
+        // local maximum (at the line through pa and pb when ya < yb < 0, or the cusp t = xb when yb == 0).
         internal static bool CannotDominate(double aSigLo, P2 sa, double bSigHi, P2 sb, double l, double r)
         {
             double ya = sa.Y.Hi, yb = sb.Y.Lo;
@@ -596,6 +1079,46 @@ namespace g3
             return d.Hi;
         }
 
+        /// <summary> exact disk containment test: returns true only when every point in inner's disk lies inside outer's disk. </summary>
+        internal static bool DiskContains(double outerCx, double outerCy, double outerR, double innerCx, double innerCy, double innerR)
+        {
+            if (!(innerR <= outerR)) return false;
+            if (outerCx == innerCx && outerCy == innerCy) return true;
+            ExactInterval dx = I(outerCx) - I(innerCx);
+            if (dx.Lo > outerR || -dx.Hi > outerR) return false;
+            ExactInterval dy = I(outerCy) - I(innerCy);
+            if (dy.Lo > outerR || -dy.Hi > outerR) return false;
+            return RoundUpSum(Sqrt(Sq(dx) + Sq(dy)).Hi, innerR) <= outerR;
+        }
+
+        static bool DiskContains(Window outer, Window inner) =>
+            DiskContains(outer.Cx, outer.Cy, outer.R, inner.Cx, inner.Cy, inner.R);
+
+        /// <summary> applies Cause 3 Rule 3a segment filtering: removes wholly covered segments cleanly without splitting. </summary>
+        internal static bool ApplyRule3aSegmentFilter(
+            List<(double l, double r)> segs,
+            double bO0, double bO1,
+            bool fullInnerOk,
+            double wI0, double wI1,
+            double bI0, double bI1,
+            bool innerSubOk)
+        {
+            if (fullInnerOk) {
+                int before = segs.Count;
+                segs.RemoveAll(t => t.l >= bO0 && t.r <= bO1);
+                return segs.Count < before;
+            }
+            if (innerSubOk) {
+                int before = segs.Count;
+                segs.RemoveAll(t => t.l >= bO0 && t.r <= bO1 && bI0 <= Math.Max(wI0, t.l) && Math.Min(wI1, t.r) <= bI1);
+                return segs.Count < before;
+            }
+            return false;
+        }
+
+        readonly List<long> queryHits = new List<long>();
+        readonly List<int> dirtyLeaves = new List<int>();
+
         void Add(Window w)
         {
             Index2i ev = Mesh.GetEdgeV(w.E); ExactInterval L = edgeLen[w.E]; P2 s = Box(w);
@@ -604,75 +1127,299 @@ namespace g3
             int z = Third(w.F, ev.a, ev.b); int side = Side(w.E, w.F); P2 Z = sidePlace[side];
             TrimByVertex(w, s, I(0), I(0), ev.a, segs); TrimByVertex(w, s, L, I(0), ev.b, segs); TrimByVertex(w, s, Z.X, Z.Y, z, segs);
             segs.RemoveAll(t => !(t.r > t.l)); if (segs.Count == 0) return;      // only empty pieces: a short piece is no certified drop
-            if (!bySide.TryGetValue(side, out var list)) { list = new List<int>(); bySide[side] = list; }
-            int dead = 0; foreach (int oi in list) if (!(windows[oi].O1 > windows[oi].O0)) ++dead;
-            if (dead > 0 && (ForceCompaction || dead > 8 && 2 * dead > list.Count)) {
-                list.RemoveAll(oi => !(windows[oi].O1 > windows[oi].O0));
+            SideIndex idx = bySide[side];
+            if (idx == null) { idx = new SideIndex(); bySide[side] = idx; }
+            if (idx.DeadCount > 0 && (ForceCompaction || idx.DeadCount > 8 && 2 * idx.DeadCount > idx.TotalListCount)) {
+                idx.Compact(windows, scale, !DisableBvhForTests);
                 ++Compactions;
             }
-            double segL = double.MaxValue, segR = double.MinValue; foreach (var t in segs) { segL = Math.Min(segL, t.l); segR = Math.Max(segR, t.r); }
-            foreach (int oi in list) {
-                Window b = windows[oi];
-                if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
-                P2 sb = Box(b);
-                if (b.Origin == w.Origin) {
-                    double dc = CentreDistanceUp(b, w);
-                    // subsumption: b's disk, sigma and outer interval contain w's (certified: upward rounding, exact comparisons)
-                    if (RoundUpSum(dc, w.R) <= b.R && b.SigLo <= w.SigLo && w.SigHi <= b.SigHi) {
-                        segs.RemoveAll(t => t.l >= b.O0 && t.r <= b.O1);
-                        if (segs.Count == 0) return;
-                    }
-                    // merging (A6): both pending, nearly the same position and sigma, outer intervals touching
-                    double mr = Math.Max(b.R, w.R), nr = RoundUpSum(dc, w.R) * (1 + 1e-15);
-                    // relative to the mesh's length scale (no absolute constants: 2^k scalings give the same decisions)
-                    bool near = !b.Done && nr <= 2 * mr && Math.Max(b.R, nr) <= 1e-11 * (scale + Math.Abs(b.Cx) + Math.Abs(b.Cy))
-                        && Math.Abs(b.SigHi - w.SigHi) <= 1e-12 * (scale + Math.Abs(b.SigHi)) && Math.Abs(b.SigLo - w.SigLo) <= 1e-12 * (scale + Math.Abs(b.SigHi));
-                    // A6 keeps the inner interval of only one partner, so it merges only when at most one has a nonempty
-                    // inner interval. Two (eg the two halves of a fan split at a vertex, whose rays meet again) stay two
-                    // windows: skipping a merge removes nothing, so it is always sound. #1058: dropping the second half left
-                    // Upper on edge paths, up to 8% above the distance on planes and nearly flat domes
-                    if (near && b.I1 > b.I0 && w.I1 > w.I0) near = false;
-                    if (near) {
-                        var keep = new List<(double l, double r)>(); bool merged = false;
-                        foreach (var sg in segs) {
-                            if (sg.l <= b.O1 + tol && sg.r >= b.O0 - tol) { b.O0 = Math.Min(b.O0, sg.l); b.O1 = Math.Max(b.O1, sg.r); merged = true; }
-                            else keep.Add(sg);
-                        }
-                        if (merged) {
-                            ++Merges; b.R = Math.Max(b.R, nr); b.SigLo = Math.Min(b.SigLo, w.SigLo); b.SigHi = Math.Max(b.SigHi, w.SigHi);
-                            // the inner interval of only one of them (A6): the nonempty one. w's is clipped to the merged
-                            // outer interval (a subset of a realised set is realised, and w's witness lies in the merged disk);
-                            // an empty interval (I0 > I1) stays empty under the clip
-                            if (!(b.I1 > b.I0)) { b.I0 = Math.Max(w.I0, b.O0); b.I1 = Math.Min(w.I1, b.O1); }
-                            Record(b, L, ev.a, ev.b);
-                            queue.Enqueue(oi, Fn(b, Box(b), b.O0, b.O1).Lo);
-                        }
-                        segs = keep; if (segs.Count == 0) return;
-                        continue;
-                    }
+            if (idx.LiveCount > 0) {
+                double segL = double.MaxValue, segR = double.MinValue;
+                foreach (var t in segs) { segL = Math.Min(segL, t.l); segR = Math.Max(segR, t.r); }
+                double wx0 = ExactInterval.Down(w.Cx - w.R), wx1 = ExactInterval.Up(w.Cx + w.R);
+                double wy0 = ExactInterval.Down(w.Cy - w.R), wy1 = ExactInterval.Up(w.Cy + w.R);
+                queryHits.Clear();
+                if (idx.NodeCount > 0)
+                    QueryBvh(idx, windows, 0, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, queryHits);
+                for (int i = 0; i < idx.Tail.Count; ++i) {
+                    int oi = idx.Tail[i];
+                    Window b = windows[oi];
+                    if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
+                    int act = 6 | (b.Origin == w.Origin ? 9 : 0);
+                    queryHits.Add(((long)oi << 4) | (uint)act);
                 }
-                // w certainly worse than b where b is inner-valid (A4)
-                if (b.I1 > b.I0) {
-                    var rem = new List<(double l, double r)>();
-                    foreach (var sg in segs) { double l = Math.Max(sg.l, b.I0), r = Math.Min(sg.r, b.I1); if (r > l) Dominated(w, s, b, sb, l, r, 6, rem); }
-                    if (rem.Count > 0) { segs = Minus(segs, rem); segs.RemoveAll(t => !(t.r > t.l)); if (segs.Count == 0) return; }
-                }
-                // b certainly worse than w where w is inner-valid: cut b's ends only
-                if (w.I1 > w.I0) {
-                    double l = Math.Max(b.O0, w.I0), r = Math.Min(b.O1, w.I1);
-                    if (r > l && Fn(b, sb, l, r).Lo > Fn(w, s, l, r).Hi) {
-                        if (l <= b.O0) { b.O0 = r; b.I0 = Math.Max(b.I0, r); }
-                        else if (r >= b.O1) { b.O1 = l; b.I1 = Math.Min(b.I1, l); }
-                    }
-                }
+                if (queryHits.Count > 1) queryHits.Sort();
+                dirtyLeaves.Clear();
+                bool aborted = ProcessHits(idx, queryHits, w, s, L, ev, segL, segR, tol, ref segs);
+                for (int i = 0; i < dirtyLeaves.Count; ++i)
+                    idx.RefreshAndPull(dirtyLeaves[i], windows, scale);
+                if (aborted) return;
+                SupersedeSameOrigin(idx, queryHits, w, segs, tol);
             }
             foreach (var sg in segs) {
                 var c = new Window { E = w.E, F = w.F, Origin = w.Origin, SigLo = w.SigLo, SigHi = w.SigHi, Cx = w.Cx, Cy = w.Cy, R = w.R,
                     O0 = sg.l, O1 = sg.r, I0 = Math.Max(w.I0, sg.l), I1 = Math.Min(w.I1, sg.r) };
-                windows.Add(c); list.Add(windows.Count - 1); ++Windows;
+                int oi = windows.Count;
+                windows.Add(c);
+                if (idx.Append(oi, windows, scale, !DisableBvhForTests)) ++BvhRebuilds;
+                var pend = pendingByOrigin[c.Origin];
+                if (pend == null) { pend = new List<int>(); pendingByOrigin[c.Origin] = pend; }
+                pend.Add(oi);
+                ++Windows;
                 Record(c, L, ev.a, ev.b);
-                queue.Enqueue(windows.Count - 1, Fn(c, s, c.O0, c.O1).Lo);
+                queue.Enqueue(oi, Fn(c, s, c.O0, c.O1).Lo);
             }
+        }
+
+        void MarkLeafDirty(int leafNode)
+        {
+            if (leafNode < 0) return;
+            for (int i = 0; i < dirtyLeaves.Count; ++i) if (dirtyLeaves[i] == leafNode) return;
+            dirtyLeaves.Add(leafNode);
+        }
+
+        static void QueryBvh(SideIndex idx, List<Window> windows, int nodeIdx, Window w, P2 s, double segL, double segR, double tol,
+            double wx0, double wx1, double wy0, double wy1, List<long> hits)
+        {
+            Node nd = idx.Nodes[nodeIdx];
+            if (nd.LiveCount == 0 || nd.AllMaxO1 < segL - tol || nd.AllMinO0 > segR + tol) return;
+            ulong originBit = 1UL << (w.Origin & 63);
+            bool hasOriginBit = (nd.OriginMask & originBit) != 0;
+            bool canSubsume = hasOriginBit && !(nd.MinSigLo > w.SigLo) &&
+                !(w.R > nd.MaxR || w.Cx < nd.SubMinX || w.Cx > nd.SubMaxX || w.Cy < nd.SubMinY || w.Cy > nd.SubMaxY);
+            bool canMerge;
+            if (w.I1 > w.I0) {
+                canMerge = nd.NearNoInnerCount > 0 && (nd.NearNoInnerMask & originBit) != 0 &&
+                    !(w.SigLo < nd.NearNoInnerMinLo || w.SigLo > nd.NearNoInnerMaxLo || w.SigHi < nd.NearNoInnerMinHi || w.SigHi > nd.NearNoInnerMaxHi);
+            } else {
+                canMerge = nd.NearAllCount > 0 && (nd.NearAllMask & originBit) != 0 &&
+                    !(w.SigLo < nd.NearAllMinLo || w.SigLo > nd.NearAllMaxLo || w.SigHi < nd.NearAllMinHi || w.SigHi > nd.NearAllMaxHi);
+            }
+            bool canOrigin = canSubsume || canMerge;
+            bool canRevSub = hasOriginBit && !(w.SigLo > nd.MaxSigLo) &&
+                !(wx1 < nd.SubMinX || wx0 > nd.SubMaxX || wy1 < nd.SubMinY || wy0 > nd.SubMaxY);
+
+            bool canDominateW = false;
+            if (nd.HasInner) {
+                double ovL = Math.Max(segL, nd.MinI0), ovR = Math.Min(segR, nd.MaxI1);
+                if (ovR > ovL) {
+                    double bSigEff = (I(nd.InMinSigHi) - I(nd.InRad)).Lo;
+                    canDominateW = !CannotDominate(w.SigLo, s, bSigEff, new P2(I(nd.InCx), I(nd.InCy)), ovL, ovR);
+                }
+            }
+
+            bool canCutB = false;
+            if (w.I1 > w.I0) {
+                double ovL = Math.Max(nd.AllMinO0, w.I0), ovR = Math.Min(nd.AllMaxO1, w.I1);
+                if (ovR > ovL && !(w.I0 > nd.AllMaxO0 && w.I1 < nd.AllMinO1)) {
+                    double bSigEff = (I(nd.MaxSigLo) + I(nd.AllRad)).Hi;
+                    canCutB = !CannotDominate(bSigEff, new P2(I(nd.AllCx), I(nd.AllCy)), w.SigHi, s, ovL, ovR);
+                }
+            }
+
+            if (!canOrigin && !canDominateW && !canCutB && !canRevSub) return;
+
+            if (nd.IsLeaf) {
+                for (int i = nd.Lo; i < nd.Hi; ++i) {
+                    int oi = idx.BvhItems[i];
+                    Window b = windows[oi];
+                    if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
+                    int act = 0;
+                    if (canOrigin && b.Origin == w.Origin) act |= 1;
+                    if (canDominateW && b.I1 > b.I0) act |= 2;
+                    if (canCutB && w.I1 > w.I0) act |= 4;
+                    if (canRevSub && b.Origin == w.Origin) act |= 8;
+                    if (act != 0) hits.Add(((long)oi << 4) | (uint)act);
+                }
+                return;
+            }
+            QueryBvh(idx, windows, nd.Left, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, hits);
+            QueryBvh(idx, windows, nd.Right, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, hits);
+        }
+
+        internal static bool BvhRetainsInfiniteSigHiNearCandidateForTests(double scale)
+        {
+            var wins = new List<Window>(72);
+            var idx = new SideIndex();
+            for (int i = 0; i < 70; ++i) {
+                wins.Add(new Window {
+                    Origin = 3, Done = i > 0,
+                    SigLo = 1.0, SigHi = i == 0 ? double.PositiveInfinity : 2.0,
+                    Cx = -2.0 + i * 0.01, Cy = -3.0, R = 0.0,
+                    O0 = 0.0, O1 = 1.0, I0 = 1.0, I1 = 0.0
+                });
+                idx.Append(i, wins, scale, true);
+            }
+            // Use q.SigLo < 1.0 (within near tol), finite q.SigHi, and q.R > 0 so canSubsume is false and reach relies strictly on canMerge.
+            var q = new Window {
+                Origin = 3, SigLo = 1.0 - 1e-13, SigHi = 2.0,
+                Cx = -2.0, Cy = -3.0, R = 1e-13,
+                O0 = 0.0, O1 = 1.0, I0 = 0.2, I1 = 0.8
+            };
+            var hits = new List<long>();
+            QueryBvh(idx, wins, 0, q, Box(q), 0.0, 1.0, 1e-12, -2.0, -2.0, -3.0, -3.0, hits);
+            for (int i = 0; i < hits.Count; ++i)
+                if ((int)(hits[i] >> 4) == 0 && ((hits[i] & 1L) != 0)) return true;
+            return false;
+        }
+
+        internal static bool Rule3aCanSubsume(
+            double bSigLo, double bSigHi, double bCx, double bCy, double bR,
+            double wSigLo, double wSigHi, double wCx, double wCy, double wR,
+            bool wHasInner, bool bHasInner, out bool fullInnerOk, out bool innerSubOk)
+        {
+            fullInnerOk = !wHasInner || wSigHi <= bSigHi;
+            innerSubOk = bHasInner && bSigHi <= wSigHi && bR <= wR;
+            return bSigLo <= wSigLo && DiskContains(bCx, bCy, bR, wCx, wCy, wR);
+        }
+
+        bool ProcessHits(SideIndex idx, List<long> hits, Window w, P2 s, ExactInterval L, Index2i ev,
+            double segL, double segR, double tol, ref List<(double l, double r)> segs)
+        {
+            for (int hi = 0; hi < hits.Count; ++hi) {
+                long packed = hits[hi];
+                int oi = (int)(packed >> 4);
+                int act = (int)(packed & 15L);
+                Window b = windows[oi];
+                if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
+                if ((act & 1) != 0 && b.Origin == w.Origin) {
+                    if (Rule3aCanSubsume(b.SigLo, b.SigHi, b.Cx, b.Cy, b.R, w.SigLo, w.SigHi, w.Cx, w.Cy, w.R,
+                            w.I1 > w.I0, b.I1 > b.I0, out bool fullInnerOk, out bool innerSubOk)) {
+                        if (ApplyRule3aSegmentFilter(segs, b.O0, b.O1, fullInnerOk, w.I0, w.I1, b.I0, b.I1, innerSubOk)) {
+                            ++DedupSubsumedW;
+                            if (segs.Count == 0) return true;
+                        }
+                    }
+
+                    double bScale = scale + Math.Abs(b.Cx) + Math.Abs(b.Cy);
+                    bool maybeNear = !b.Done && !(b.I1 > b.I0 && w.I1 > w.I0) &&
+                        !(b.R > 1e-11 * bScale) &&
+                        !(Math.Abs(b.SigHi - w.SigHi) > 1e-12 * (scale + Math.Abs(b.SigHi))) &&
+                        !(Math.Abs(b.SigLo - w.SigLo) > 1e-12 * (scale + Math.Abs(b.SigHi)));
+                    if (maybeNear) {
+                        double dc = CentreDistanceUp(b, w);
+                        double mr = Math.Max(b.R, w.R), nr = RoundUpSum(dc, w.R) * (1 + 1e-15);
+                        bool near = !b.Done && nr <= 2 * mr && Math.Max(b.R, nr) <= 1e-11 * bScale
+                            && Math.Abs(b.SigHi - w.SigHi) <= 1e-12 * (scale + Math.Abs(b.SigHi)) && Math.Abs(b.SigLo - w.SigLo) <= 1e-12 * (scale + Math.Abs(b.SigHi));
+                        if (near && b.I1 > b.I0 && w.I1 > w.I0) near = false;
+                        if (near) {
+                            var keep = new List<(double l, double r)>(); bool merged = false;
+                            foreach (var sg in segs) {
+                                if (sg.l <= b.O1 + tol && sg.r >= b.O0 - tol) { b.O0 = Math.Min(b.O0, sg.l); b.O1 = Math.Max(b.O1, sg.r); merged = true; }
+                                else keep.Add(sg);
+                            }
+                            if (merged) {
+                                ++Merges; b.Merged = true; b.R = Math.Max(b.R, nr); b.SigLo = Math.Min(b.SigLo, w.SigLo); b.SigHi = Math.Max(b.SigHi, w.SigHi);
+                                if (!(b.I1 > b.I0)) { b.I0 = Math.Max(w.I0, b.O0); b.I1 = Math.Min(w.I1, b.O1); }
+                                Record(b, L, ev.a, ev.b);
+                                queue.Enqueue(oi, Fn(b, Box(b), b.O0, b.O1).Lo);
+                                MarkLeafDirty(b.TreeNode);
+                            }
+                            segs = keep;
+                            if (segs.Count == 0) return true;
+                            continue;
+                        }
+                    }
+                }
+                bool needDom = (act & 2) != 0 && b.I1 > b.I0;
+                bool needCut = (act & 4) != 0 && w.I1 > w.I0;
+                if (!needDom && !needCut) continue;
+                P2 sb = Box(b);
+                if (needDom) {
+                    var rem = new List<(double l, double r)>();
+                    foreach (var sg in segs) {
+                        double l = Math.Max(sg.l, b.I0), r = Math.Min(sg.r, b.I1);
+                        if (r > l) Dominated(w, s, b, sb, l, r, 6, rem);
+                    }
+                    if (rem.Count > 0) {
+                        segs = Minus(segs, rem);
+                        segs.RemoveAll(t => !(t.r > t.l));
+                        if (segs.Count == 0) return true;
+                    }
+                }
+                if (needCut) {
+                    double l = Math.Max(b.O0, w.I0), r = Math.Min(b.O1, w.I1);
+                    if (r > l && Fn(b, sb, l, r).Lo > Fn(w, s, l, r).Hi) {
+                        bool wasAlive = b.O1 > b.O0;
+                        int leaf = b.TreeNode;
+                        if (l <= b.O0) { b.O0 = r; b.I0 = Math.Max(b.I0, r); MarkLeafDirty(leaf); }
+                        else if (r >= b.O1) { b.O1 = l; b.I1 = Math.Min(b.I1, l); MarkLeafDirty(leaf); }
+                        if (wasAlive && !(b.O1 > b.O0)) {
+                            --idx.LiveCount;
+                            ++idx.DeadCount;
+                            b.TreeNode = -1;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary> decides Rule 3b (reverse same-origin superseding): true when new window w certifiably supersedes existing window b. </summary>
+        internal static bool Rule3bCanSupersede(
+            double wCx, double wCy, double wR, double wSigLo, double wSigHi, double wI0, double wI1,
+            double bCx, double bCy, double bR, double bSigLo, double bSigHi, double bI0, double bI1, bool bDone)
+        {
+            bool sameDisk = wCx == bCx && wCy == bCy && wR == bR;
+            bool innerOk = !(bI1 > bI0) || (wI1 > wI0 && wSigHi <= bSigHi && wI0 <= bI0 && bI1 <= wI1);
+            if (sameDisk && wSigLo <= bSigLo && innerOk) return true;
+            return !sameDisk && bDone && !(bI1 > bI0) && wSigLo <= bSigLo && bSigHi <= wSigHi &&
+                DiskContains(wCx, wCy, wR, bCx, bCy, bR);
+        }
+
+        void SupersedeSameOrigin(SideIndex idx, List<long> hits, Window w, List<(double l, double r)> segs, double tol)
+        {
+            if (segs.Count == 0 || hits.Count == 0) return;
+            double segL = double.MaxValue, segR = double.MinValue;
+            foreach (var sg in segs) { segL = Math.Min(segL, sg.l); segR = Math.Max(segR, sg.r); }
+            dirtyLeaves.Clear();
+            for (int hi = 0; hi < hits.Count; ++hi) {
+                long packed = hits[hi];
+                if ((packed & 8L) == 0) continue;
+                int oi = (int)(packed >> 4);
+                Window b = windows[oi];
+                if (!(b.O1 > b.O0) || b.Origin != w.Origin || b.O1 < segL - tol || b.O0 > segR + tol) continue;
+                if (!Rule3bCanSupersede(w.Cx, w.Cy, w.R, w.SigLo, w.SigHi, w.I0, w.I1,
+                        b.Cx, b.Cy, b.R, b.SigLo, b.SigHi, b.I0, b.I1, b.Done))
+                    continue;
+                bool wCoversAllB = false;
+                for (int k = 0; k < segs.Count; ++k)
+                    if (segs[k].l <= b.O0 && b.O1 <= segs[k].r) { wCoversAllB = true; break; }
+                if (wCoversAllB) {
+                    int leaf = b.TreeNode;
+                    b.O0 = b.O1; b.I0 = 1; b.I1 = 0;
+                    if (leaf >= 0) MarkLeafDirty(leaf);
+                    --idx.LiveCount;
+                    ++idx.DeadCount;
+                    b.TreeNode = -1;
+                    ++DedupSupersededB;
+                    continue;
+                }
+                if (!(b.I1 > b.I0)) {
+                    for (int k = 0; k < segs.Count; ++k) {
+                        var sg = segs[k];
+                        if (sg.l <= b.O0 && sg.r > b.O0 && sg.r < b.O1) {
+                            b.O0 = sg.r;
+                            if (b.TreeNode >= 0) MarkLeafDirty(b.TreeNode);
+                            ++DedupTrimmedB;
+                        } else if (sg.r >= b.O1 && sg.l < b.O1 && sg.l > b.O0) {
+                            b.O1 = sg.l;
+                            if (b.TreeNode >= 0) MarkLeafDirty(b.TreeNode);
+                            ++DedupTrimmedB;
+                        }
+                    }
+                    if (!(b.O1 > b.O0)) {
+                        int leaf = b.TreeNode;
+                        b.I0 = 1; b.I1 = 0;
+                        if (leaf >= 0) MarkLeafDirty(leaf);
+                        --idx.LiveCount;
+                        ++idx.DeadCount;
+                        b.TreeNode = -1;
+                    }
+                }
+            }
+            for (int i = 0; i < dirtyLeaves.Count; ++i)
+                idx.RefreshAndPull(dirtyLeaves[i], windows, scale);
         }
 
         // the bounds a window gives its edge ends
