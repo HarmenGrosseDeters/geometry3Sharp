@@ -120,9 +120,13 @@ namespace geometry3Sharp.Tests
             }
             // (#1566: an outward sphere inside another is read as a cavity by the repair; the result is then in Mesh, but Apply() is false with the
             // reason that says so: "nested and tiny" is such an input)
+            // (#2609: the nonzero rule reads the sphere inside another as part of the union; "nested and tiny" is counted and not refused, its inner
+            // sphere is a small part of the volume)
             bool nesting = ok == false && r.ResultReason.StartsWith("nesting ambiguous");
-            Assert.True(ok || nesting, $"{name}: Apply failed ({r.ResultReason})");
-            Assert.True(nesting == (name == "nested and tiny"), $"{name}: nesting ambiguous: {nesting}");
+            Assert.True(ok, $"{name}: Apply failed ({r.ResultReason})");
+            Assert.False(nesting, $"{name}: nesting ambiguous: {nesting}");
+            if (name == "nested and tiny")
+                Assert.True(r.ComponentsFlippedByNesting > 0, name + ": the nested shell is counted");
             AssertValid(r.Mesh, name);
             // ("flat" is the row that is repaired by the wrap: the comment above is about this path)
             if (name == "flat")
@@ -361,10 +365,9 @@ namespace geometry3Sharp.Tests
             // (#1609: an outward shell inside another is read as a cavity by the oriented copy: "nested and tiny" is such an input; Compute() is then
             // false with ResultReason NestingAmbiguous, the solid would be hollow where the union of the shells is solid)
             if (name == "nested and tiny") {
-                Assert.False(ok, name + ": Compute should refuse the ambiguous nesting");
-                Assert.Equal(MeshWindingNumberSolidify.NestingAmbiguous, s.ResultReason);
+                // (#2609: the shells merge, the inner one is a small part of the volume: counted, not refused)
                 Assert.True(s.ComponentsFlippedByNesting > 0);
-                return;
+                Assert.NotEqual(MeshWindingNumberSolidify.NestingAmbiguous, s.ResultReason);
             }
             // (#1831: a closed input with a volume that is thinner than the cells gives false with EmptyResult)
             if (name == "thin slab" && ok == false) {
