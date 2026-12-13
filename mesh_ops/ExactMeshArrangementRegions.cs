@@ -212,6 +212,10 @@ namespace g3
         /// <summary> the last Compute(): candidate planes, the planes selected, their triangles; fell back to every plane </summary>
         internal int PathChoiceCandidatePlanes, PathChoiceSelectedPlanes, PathChoiceSelectedTriangles;
         internal bool PathChoiceFallback;
+        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share (#2230) </summary>
+        internal bool PathChoiceFallbackHub;
+        /// <summary> a fallback caused by hub triangles takes the legacy pair path (its hub-star join) instead of putting up every plane: with thousands of small groups at a hub, every proxy queries the whole star (#2230) </summary>
+        internal bool LinearProxyHubFallbackToLegacy = true;
 
         // the triangles of the planes that pass the choice (null: no plane passes; all true is not returned: the fallback is signalled by
         // PathChoiceFallback and a null mask). skip[m]: meshes that Step 2 skips (small isolated meshes)
@@ -260,6 +264,7 @@ namespace g3
                 Index3i c = triCorners[ti];
                 if ((long)degree[c.a] + degree[c.b] + degree[c.c] >= K && has_flat_neighbour(ti) && add_rep(ti) == false) {
                     fallback = true;
+                    PathChoiceFallbackHub = true;
                     return null;
                 }
             }
@@ -1077,7 +1082,7 @@ namespace g3
             stage5MeshesSkippedIsolated = 0;
             stage5SingleMeshPlanesSkipped = 0;
             stage5LocalizedPlanesSkipped = 0;
-            PathChoiceEarlyExit = PathChoiceFallback = false;
+            PathChoiceEarlyExit = PathChoiceFallback = PathChoiceFallbackHub = false;
             PathChoiceCandidatePlanes = PathChoiceSelectedPlanes = PathChoiceSelectedTriangles = 0;
             ActivePlaneCutLists = null;
         }
@@ -1763,6 +1768,8 @@ namespace g3
                 selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
                 if (fallback) {
                     PathChoiceFallback = true;
+                    if (PathChoiceFallbackHub && LinearProxyHubFallbackToLegacy)
+                        return false;
                     gated = false;
                 } else if (selected == null) {
                     PathChoiceEarlyExit = true;
