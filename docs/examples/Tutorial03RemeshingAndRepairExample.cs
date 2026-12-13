@@ -35,6 +35,7 @@ namespace g3.Examples
             public double QualityMinAngleDeg;
             public double QualityWorst1PctDeg;
             public int QualitySelfIntersections;
+            public RemeshQualityStatus QualityStatus;
             public int QualityOpsApplied;
             public double QualityHausdorffForward;
             public double QualityHausdorffBackward;
@@ -43,7 +44,6 @@ namespace g3.Examples
             public MeshTopologySummary.Changes TopologyChanges;
             public bool NestingPreserved;
             public string QualityNotCleanReason;
-            public double SafeAndQualityMs;
         }
 
         public struct AdaptiveSizingComparison
@@ -64,7 +64,6 @@ namespace g3.Examples
             public double AdaptiveMeanDomeEdge;
             public double AdaptiveMeanFlatEdge;
             public bool AdaptivePassed;
-            public double AdaptiveMs;
         }
 
         public struct RepairEscalationComparison
@@ -81,6 +80,7 @@ namespace g3.Examples
             public int CrackedTriangles;
             public bool CrackedAutoClosed;
             public MeshRobustRepair.ResultPaths CrackedRobustPath;
+            public string CrackedRobustNotClean;
 
             public int AssemblyAutoSelfIntersections;
             public string AssemblyAutoNotClean;
@@ -100,11 +100,13 @@ namespace g3.Examples
             public double SoupSolidifyLostOutsideShare;
 
             public int SoupWrapRawTriangles;
+            public string SoupWrapRawNotClean;
             public double SoupWrapUsedAlpha;
             public double SoupWrapUsedOffset;
             public int SoupWrapSnappedTriangles;
             public double SoupWrapSnappedMovedShare;
             public double SoupWrapSnappedHausdorffUpper;
+            public bool SoupWrapSnappedHausdorffConverged;
             public double SoupWrapSnappedMinAngleDeg;
             public string SoupWrapSnappedNotClean;
         }
@@ -254,6 +256,7 @@ namespace g3.Examples
                 EdgeVertices = 2,
                 NoSharedVertices = true
             }.Generate().MakeDMesh();
+            // baffle is an unwelded thin foil box crossing both troughs internally.
 
             DMesh3 soup = new DMesh3(frameA);
             MeshEditor.Append(soup, frameB);
@@ -280,8 +283,6 @@ namespace g3.Examples
                 classicRemesh.BasicRemeshPass();
             // </snippet:t03-classic-remesh>
 
-            var sw = Stopwatch.StartNew();
-
             // <snippet:t03-safe-remesh-quality>
             DMesh3 safeMesh = new DMesh3(input);
             var safeRemesh = new Remesher(safeMesh);
@@ -306,12 +307,16 @@ namespace g3.Examples
             RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviation: band);
             // </snippet:t03-safe-remesh-quality>
 
-            sw.Stop();
-
             TriangleQualityStatistics classicStats = TriangleQualityStatistics.Compute(classic);
             TriangleQualityStatistics safeStats = TriangleQualityStatistics.Compute(safeMesh);
             TriangleQualityStatistics qualityStats = TriangleQualityStatistics.Compute(qualityMesh);
-            RemeshCertificate classicCert = RemeshCertificate.Compute(input, classic, maxDeviation: 0);
+            int classicSi = MeshRepairMetrics.SelfIntersections(classic);
+            var classicHaus = new MeshHausdorffDistance(classic, input) {
+                Symmetric = true,
+                CertifiedUpper = true,
+                Tolerance = 0.01 * scale
+            };
+            double classicMaxH = classicHaus.Compute() ? classicHaus.UpperBound : double.PositiveInfinity;
 
             return new CreasedRemeshComparison {
                 InputMesh = input,
@@ -325,14 +330,15 @@ namespace g3.Examples
                 ClassicMinAngleDeg = classicStats.MinAngle.Worst,
                 ClassicWorst1PctDeg = classicStats.MinAngle.Worst1Percent,
                 ClassicDegenerate = classicStats.Degenerate,
-                ClassicSelfIntersections = classicCert.SelfIntersectingPairs,
-                ClassicMaxHausdorff = Math.Max(classicCert.HausdorffResultToInput, classicCert.HausdorffInputToResult),
+                ClassicSelfIntersections = classicSi,
+                ClassicMaxHausdorff = classicMaxH,
                 SafeMinAngleDeg = safeStats.MinAngle.Worst,
                 SafeWorst1PctDeg = safeStats.MinAngle.Worst1Percent,
                 SafeSelfIntersections = MeshRepairMetrics.SelfIntersections(safeMesh),
                 QualityMinAngleDeg = qualityStats.MinAngle.Worst,
                 QualityWorst1PctDeg = qualityStats.MinAngle.Worst1Percent,
                 QualitySelfIntersections = cert.SelfIntersectingPairs,
+                QualityStatus = qRes.Status,
                 QualityOpsApplied = qRes.Flips + qRes.Collapses + qRes.Splits + qRes.Relocations + qRes.CreaseInsertions + qRes.CreaseRemovals,
                 QualityHausdorffForward = cert.HausdorffResultToInput,
                 QualityHausdorffBackward = cert.HausdorffInputToResult,
@@ -340,13 +346,15 @@ namespace g3.Examples
                 CertificateWithinBand = cert.WithinBand,
                 TopologyChanges = cert.TopologyChanges,
                 NestingPreserved = cert.NestingPreserved,
-                QualityNotCleanReason = cert.NotCleanReason,
-                SafeAndQualityMs = sw.Elapsed.TotalMilliseconds
+                QualityNotCleanReason = cert.NotCleanReason
             };
         }
 
         public static DMesh3 RunAdaptiveRemesh(DMesh3 input, double coarseTarget, double maxCurveDev, double minEdge)
         {
+            if (input == null || input.TriangleCount == 0)
+                return new DMesh3();
+
             // <snippet:t03-adaptive-sizing>
             Func<Vector3d, double> byCurvature = RemeshSizing.FromCurvature(input, maxDeviation: maxCurveDev, minEdgeLength: minEdge);
             Func<Vector3d, double> byWall = RemeshSizing.FromWallThickness(input, fraction: 0.90, minEdgeLength: minEdge);
@@ -356,8 +364,8 @@ namespace g3.Examples
             aRemesh.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             aRemesh.SetTargetEdgeLength(coarseTarget);
             aRemesh.TargetEdgeLengthF = (p) => {
-                double lc = byCurvature(p);
-                double lw = byWall(p);
+                double lc = byCurvature != null ? byCurvature(p) : double.NaN;
+                double lw = byWall != null ? byWall(p) : double.NaN;
                 if (double.IsNaN(lc)) return lw;
                 if (double.IsNaN(lw)) return lc;
                 return Math.Min(lc, lw);
@@ -385,9 +393,7 @@ namespace g3.Examples
             MeshConstraintUtil.PreserveBoundaryAndFeatures(uRemesh, creaseAngle: 30.0);
             uRemesh.FastestRemesh(3);
 
-            var sw = Stopwatch.StartNew();
             DMesh3 adaptive = RunAdaptiveRemesh(input, coarseTarget, maxCurveDev, minEdge);
-            sw.Stop();
 
             RemeshCertificate uCert = RemeshCertificate.Compute(input, uniform, maxDeviation: certBand);
             RemeshCertificate aCert = RemeshCertificate.Compute(input, adaptive, maxDeviation: certBand);
@@ -427,8 +433,7 @@ namespace g3.Examples
                 AdaptiveMeanFinEdge = finCount > 0 ? finSum / finCount : 0,
                 AdaptiveMeanDomeEdge = domeCount > 0 ? domeSum / domeCount : 0,
                 AdaptiveMeanFlatEdge = flatCount > 0 ? flatSum / flatCount : 0,
-                AdaptivePassed = aCert.Passed,
-                AdaptiveMs = sw.Elapsed.TotalMilliseconds
+                AdaptivePassed = aCert.Passed
             };
         }
 
@@ -437,16 +442,19 @@ namespace g3.Examples
             // Stage 1: cracked + flipped box (stage-0 repair handles it)
             DMesh3 cracked = CreateCrackedFlippedBox(scale);
             var crackedAuto = new MeshAutoRepair(new DMesh3(cracked));
-            crackedAuto.Apply();
+            if (!crackedAuto.Apply())
+                throw new InvalidOperationException("crackedAuto failed.");
             var crackedRobust = new MeshRobustRepair(new DMesh3(cracked));
-            crackedRobust.Apply();
+            if (!crackedRobust.Apply())
+                throw new InvalidOperationException("crackedRobust failed: " + crackedRobust.ResultReason);
 
             // Stage 2: broken self-intersecting overlapping bars with holes + flips
             DMesh3 assemblyInput = CreateBrokenAssembly(scale);
 
             // <snippet:t03-repair-then-and-now>
             var autoRepair = new MeshAutoRepair(new DMesh3(assemblyInput));
-            autoRepair.Apply();
+            if (!autoRepair.Apply())
+                throw new InvalidOperationException("autoRepair failed.");
             DMesh3 autoResult = autoRepair.Mesh;
             int autoSelfIntersections = MeshRepairMetrics.SelfIntersections(autoResult);
 
@@ -454,20 +462,23 @@ namespace g3.Examples
                 MeasureLostArea = true,
                 MeasureResultVolumeIoU = true
             };
-            robust.Apply();
+            if (!robust.Apply())
+                throw new InvalidOperationException("robust failed: " + robust.ResultReason);
             DMesh3 robustResult = robust.Mesh;
             // </snippet:t03-repair-then-and-now>
 
             // Stage 3: open unwelded CAD soup (auto-repair fails -> robust repair solidifies; alpha wrap encloses & snaps)
             DMesh3 soupInput = CreateBrokenSoup(scale);
             var soupAuto = new MeshAutoRepair(new DMesh3(soupInput));
-            soupAuto.Apply();
+            if (!soupAuto.Apply())
+                throw new InvalidOperationException("soupAuto failed.");
 
             var soupSolidify = new MeshRobustRepair(new DMesh3(soupInput)) {
                 SolidifyResolution = 32,
                 MeasureLostArea = true
             };
-            soupSolidify.Apply();
+            if (!soupSolidify.Apply())
+                throw new InvalidOperationException("soupSolidify failed: " + soupSolidify.ResultReason);
 
             // <snippet:t03-alpha-wrap-snap>
             double diag = soupInput.CachedBounds.DiagonalLength;
@@ -476,14 +487,16 @@ namespace g3.Examples
                 Offset = diag / 180.0,
                 SnapToInput = false
             };
-            wrapRawOp.Compute();
+            if (!wrapRawOp.Compute() || wrapRawOp.Result == null)
+                throw new InvalidOperationException("wrapRawOp failed: " + wrapRawOp.Status + " " + wrapRawOp.Error);
 
             var wrapSnapOp = new MeshAlphaWrap(soupInput) {
                 Alpha = diag / 18.0,
                 Offset = diag / 180.0,
                 SnapToInput = true
             };
-            wrapSnapOp.Compute();
+            if (!wrapSnapOp.Compute() || wrapSnapOp.Result == null)
+                throw new InvalidOperationException("wrapSnapOp failed: " + wrapSnapOp.Status + " " + wrapSnapOp.Error);
             // </snippet:t03-alpha-wrap-snap>
 
             return new RepairEscalationComparison {
@@ -499,6 +512,7 @@ namespace g3.Examples
                 CrackedTriangles = cracked.TriangleCount,
                 CrackedAutoClosed = crackedAuto.Mesh.IsClosed(),
                 CrackedRobustPath = crackedRobust.ResultPath,
+                CrackedRobustNotClean = MeshRobustRepair.NotCleanReason(crackedRobust.Mesh),
 
                 AssemblyAutoSelfIntersections = autoSelfIntersections,
                 AssemblyAutoNotClean = MeshRobustRepair.NotCleanReason(autoResult),
@@ -518,11 +532,13 @@ namespace g3.Examples
                 SoupSolidifyLostOutsideShare = soupSolidify.LostOutsideShare,
 
                 SoupWrapRawTriangles = wrapRawOp.Result.TriangleCount,
+                SoupWrapRawNotClean = MeshRobustRepair.NotCleanReason(wrapRawOp.Result),
                 SoupWrapUsedAlpha = wrapRawOp.UsedAlpha,
                 SoupWrapUsedOffset = wrapRawOp.UsedOffset,
                 SoupWrapSnappedTriangles = wrapSnapOp.Result.TriangleCount,
                 SoupWrapSnappedMovedShare = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.MovedFullyShare : 0,
                 SoupWrapSnappedHausdorffUpper = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.HausdorffUpper : double.NaN,
+                SoupWrapSnappedHausdorffConverged = wrapSnapOp.SnapReport != null && wrapSnapOp.SnapReport.HausdorffConverged,
                 SoupWrapSnappedMinAngleDeg = wrapSnapOp.SnapReport != null ? wrapSnapOp.SnapReport.MinAngleDegrees : double.NaN,
                 SoupWrapSnappedNotClean = MeshRobustRepair.NotCleanReason(wrapSnapOp.Result)
             };

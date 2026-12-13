@@ -2,8 +2,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using g3;
@@ -23,33 +21,17 @@ namespace geometry3Sharp.Tests
             this.output = output;
         }
 
-        [Fact]
-        public void Tutorial03_CreasedRemeshAndQualityPass_VerifiesMetricsAndDeterminism()
+        struct Pow2QualityFixture
         {
-            var r0 = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh(1.0);
-            var r1 = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh(1.0);
-
-            output.WriteLine(string.Format(
-                "CreasedRemesh: in={0} classic={1} (minAng={2:F2}, worst1={3:F2}, degen={4}, SI={5}, H={6:F4}) " +
-                "safe={7} (minAng={8:F2}, worst1={9:F2}, SI={10}) quality={11} (minAng={12:F2}, worst1={13:F2}, ops={14}, SI={15}, H_fwd={16:E2}, H_bwd={17:E2}, pass={18}, band={19}, ms={20:F1})",
-                r0.InputTriangles, r0.ClassicTriangles, r0.ClassicMinAngleDeg, r0.ClassicWorst1PctDeg, r0.ClassicDegenerate,
-                r0.ClassicSelfIntersections, r0.ClassicMaxHausdorff,
-                r0.SafeTriangles, r0.SafeMinAngleDeg, r0.SafeWorst1PctDeg, r0.SafeSelfIntersections,
-                r0.QualityTriangles, r0.QualityMinAngleDeg, r0.QualityWorst1PctDeg, r0.QualityOpsApplied,
-                r0.QualitySelfIntersections, r0.QualityHausdorffForward, r0.QualityHausdorffBackward,
-                r0.CertificatePassed, r0.CertificateWithinBand, r0.SafeAndQualityMs));
-
-            Assert.True(r0.CertificatePassed);
-            Assert.True(r0.CertificateWithinBand);
-            Assert.Equal("", Invariance.Difference(r0.QualityMesh, r1.QualityMesh));
-            Assert.Equal(r0.QualityMinAngleDeg, r1.QualityMinAngleDeg);
+            public double BaseBand;
+            public DMesh3 Input;
+            public DMesh3 Safe;
+            public DMesh3 Quality;
+            public RemeshQualityResult Result;
+            public RemeshCertificate Cert;
         }
 
-        [Theory]
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Tutorial03_QualityPassAndCertificate_Pow2ScalesBitIdentical(bool useLargeScale)
-        {
+        static readonly Lazy<Pow2QualityFixture> QualityFixture = new Lazy<Pow2QualityFixture>(() => {
             double baseBand = 0.20;
             DMesh3 baseIn = Tutorial03RemeshingAndRepairExample.CreateCreasedSteppedPlate(1.0);
             DMesh3 baseSafe = new DMesh3(baseIn);
@@ -57,7 +39,6 @@ namespace geometry3Sharp.Tests
             sr.SetProjectionTarget(MeshProjectionTarget.Auto(baseIn));
             sr.SetTargetEdgeLength(1.20);
             sr.ApplySafePreset();
-            sr.MaxDeviation = baseBand;
             MeshConstraintUtil.PreserveBoundaryAndFeatures(sr, 30.0);
             for (int k = 0; k < 3; ++k) sr.BasicRemeshPass();
 
@@ -70,11 +51,72 @@ namespace geometry3Sharp.Tests
                 MaxPasses = 4
             }.Compute();
             RemeshCertificate certBase = RemeshCertificate.Compute(baseIn, qBase, baseBand);
+            return new Pow2QualityFixture {
+                BaseBand = baseBand,
+                Input = baseIn,
+                Safe = baseSafe,
+                Quality = qBase,
+                Result = resBase,
+                Cert = certBase
+            };
+        });
+
+        [Fact]
+        public void Tutorial03_CreasedRemeshAndQualityPass_VerifiesMetricsAndDeterminism()
+        {
+            var r0 = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh(1.0);
+
+            output.WriteLine(string.Format(
+                "CreasedRemesh: in={0} classic={1} (minAng={2:F2}, worst1={3:F2}, degen={4}, SI={5}, H={6:F4}) " +
+                "safe={7} (minAng={8:F2}, worst1={9:F2}, SI={10}) quality={11} (status={12}, minAng={13:F2}, worst1={14:F2}, ops={15}, SI={16}, H_fwd={17:E2}, H_bwd={18:E2}, pass={19}, band={20})",
+                r0.InputTriangles, r0.ClassicTriangles, r0.ClassicMinAngleDeg, r0.ClassicWorst1PctDeg, r0.ClassicDegenerate,
+                r0.ClassicSelfIntersections, r0.ClassicMaxHausdorff,
+                r0.SafeTriangles, r0.SafeMinAngleDeg, r0.SafeWorst1PctDeg, r0.SafeSelfIntersections,
+                r0.QualityTriangles, r0.QualityStatus, r0.QualityMinAngleDeg, r0.QualityWorst1PctDeg, r0.QualityOpsApplied,
+                r0.QualitySelfIntersections, r0.QualityHausdorffForward, r0.QualityHausdorffBackward,
+                r0.CertificatePassed, r0.CertificateWithinBand));
+
+            Assert.True(r0.ClassicSelfIntersections > 0);
+            Assert.True(r0.ClassicMaxHausdorff > 1.0);
+            Assert.Equal(RemeshQualityStatus.Improved, r0.QualityStatus);
+            Assert.True(r0.QualityOpsApplied > 0);
+            Assert.True(r0.QualityMinAngleDeg > r0.SafeMinAngleDeg);
+            Assert.True(r0.QualityWorst1PctDeg > r0.SafeWorst1PctDeg);
+            Assert.True(r0.CertificatePassed);
+            Assert.True(r0.CertificateWithinBand);
+
+            // Determinism of RemeshQualityPass on identical safe remesh input
+            DMesh3 qA = new DMesh3(r0.SafeMesh);
+            DMesh3 qB = new DMesh3(r0.SafeMesh);
+            var passA = new RemeshQualityPass(qA, r0.InputMesh) {
+                MaxDeviation = 0.16,
+                TwoSided = true,
+                TargetMinAngleDegrees = 30.0,
+                CreaseAngleDegrees = 30.0
+            }.Compute();
+            var passB = new RemeshQualityPass(qB, r0.InputMesh) {
+                MaxDeviation = 0.16,
+                TwoSided = true,
+                TargetMinAngleDegrees = 30.0,
+                CreaseAngleDegrees = 30.0
+            }.Compute();
+            Assert.Equal(passA.Status, passB.Status);
+            Assert.Equal("", Invariance.Difference(qA, qB));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Tutorial03_QualityPassAndCertificate_Pow2ScalesBitIdentical(bool useLargeScale)
+        {
+            Pow2QualityFixture fix = QualityFixture.Value;
+            Assert.Equal(RemeshQualityStatus.Improved, fix.Result.Status);
+            Assert.True(fix.Cert.Passed);
 
             Similarity s = useLargeScale ? Similarity.Pow2Large : Similarity.Pow2Small;
-            DMesh3 inS = Invariance.Transformed(baseIn, s);
-            DMesh3 safeS = Invariance.Transformed(baseSafe, s);
-            double bandS = baseBand * s.Scale;
+            DMesh3 inS = Invariance.Transformed(fix.Input, s);
+            DMesh3 safeS = Invariance.Transformed(fix.Safe, s);
+            double bandS = fix.BaseBand * s.Scale;
             RemeshQualityResult resS = new RemeshQualityPass(safeS, inS) {
                 MaxDeviation = bandS,
                 TwoSided = false,
@@ -84,14 +126,14 @@ namespace geometry3Sharp.Tests
             }.Compute();
             RemeshCertificate certS = RemeshCertificate.Compute(inS, safeS, bandS);
 
-            Assert.Equal(resBase.Status, resS.Status);
-            Assert.Equal(resBase.Flips, resS.Flips);
-            Assert.Equal(resBase.Splits, resS.Splits);
-            Assert.Equal(resBase.Collapses, resS.Collapses);
-            Assert.Equal(resBase.Relocations, resS.Relocations);
-            Assert.Equal(certBase.Passed, certS.Passed);
-            Assert.Equal(certBase.WithinBand, certS.WithinBand);
-            Assert.Equal("", Invariance.Difference(qBase, Invariance.MappedBack(safeS, s)));
+            Assert.Equal(fix.Result.Status, resS.Status);
+            Assert.Equal(fix.Result.Flips, resS.Flips);
+            Assert.Equal(fix.Result.Splits, resS.Splits);
+            Assert.Equal(fix.Result.Collapses, resS.Collapses);
+            Assert.Equal(fix.Result.Relocations, resS.Relocations);
+            Assert.Equal(fix.Cert.Passed, certS.Passed);
+            Assert.Equal(fix.Cert.WithinBand, certS.WithinBand);
+            Assert.Equal("", Invariance.Difference(fix.Quality, Invariance.MappedBack(safeS, s)));
         }
 
         [Fact]
@@ -101,10 +143,10 @@ namespace geometry3Sharp.Tests
 
             output.WriteLine(string.Format(
                 "AdaptiveSizing: in={0} uniform={1} (minAng={2:F2}, H={3:F4}, SI={4}) " +
-                "adaptive={5} (minAng={6:F2}, H={7:F4}, SI={8}, fin={9:F3}, dome={10:F3}, flat={11:F3}, pass={12}, ms={13:F1})",
+                "adaptive={5} (minAng={6:F2}, H={7:F4}, SI={8}, fin={9:F3}, dome={10:F3}, flat={11:F3}, pass={12})",
                 s0.InputTriangles, s0.UniformTriangles, s0.UniformMinAngleDeg, s0.UniformMaxHausdorff, s0.UniformSelfIntersections,
                 s0.AdaptiveTriangles, s0.AdaptiveMinAngleDeg, s0.AdaptiveMaxHausdorff, s0.AdaptiveSelfIntersections,
-                s0.AdaptiveMeanFinEdge, s0.AdaptiveMeanDomeEdge, s0.AdaptiveMeanFlatEdge, s0.AdaptivePassed, s0.AdaptiveMs));
+                s0.AdaptiveMeanFinEdge, s0.AdaptiveMeanDomeEdge, s0.AdaptiveMeanFlatEdge, s0.AdaptivePassed));
 
             Assert.True(s0.AdaptivePassed);
             Assert.Equal(0, s0.AdaptiveSelfIntersections);
@@ -114,8 +156,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Tutorial03_AdaptiveSizing_IsDeterministic()
+        public void Tutorial03_AdaptiveSizing_IsDeterministicAndHandlesEmptyInput()
         {
+            DMesh3 empty = Tutorial03RemeshingAndRepairExample.RunAdaptiveRemesh(new DMesh3(), 1.0, 0.1, 0.2);
+            Assert.Equal(0, empty.TriangleCount);
+
             DMesh3 input = Tutorial03RemeshingAndRepairExample.CreatePlateWithFinAndBoss(1.0);
             DMesh3 a = Tutorial03RemeshingAndRepairExample.RunAdaptiveRemesh(input, 2.10, 0.09, 0.48);
             DMesh3 b = Tutorial03RemeshingAndRepairExample.RunAdaptiveRemesh(input, 2.10, 0.09, 0.48);
@@ -123,15 +168,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Tutorial03_RepairEscalation_DeterminismAndPow2ScalesBitIdentical()
+        public void Tutorial03_RepairEscalation_IsDeterministic()
         {
             var r0 = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation(1.0);
+            var r1 = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation(1.0);
 
             output.WriteLine(string.Format(
                 "RepairEscalation: crackedIn={0} autoClosed={1} robustPath={2}; " +
                 "asmAutoSI={3} asmAutoReason='{4}' asmRobustPath={5} exact={6} robustSI={7} iou={8:F4} lostOut={9:F4}; " +
                 "soupAutoClosed={10} soupAutoSI={11} soupAutoReason='{12}' solidifyPath={13} solidifyTris={14} solidifyLostOut={15:F4}; " +
-                "wrapRawTris={16} alpha={17:F4} offset={18:F4} snapTris={19} snapMoved={20:F4} snapH={21:F4} snapMinAng={22:F2}",
+                "wrapRawTris={16} alpha={17:F4} offset={18:F4} snapTris={19} snapMoved={20:F4} snapH={21:F4} conv={22} snapMinAng={23:F2}",
                 r0.CrackedTriangles, r0.CrackedAutoClosed, r0.CrackedRobustPath,
                 r0.AssemblyAutoSelfIntersections, r0.AssemblyAutoNotClean, r0.AssemblyRobustPath,
                 r0.AssemblyRobustUsedExactResolve, r0.AssemblyRobustSelfIntersections,
@@ -140,32 +186,69 @@ namespace geometry3Sharp.Tests
                 r0.SoupSolidifyPath, r0.SoupSolidifyTriangles, r0.SoupSolidifyLostOutsideShare,
                 r0.SoupWrapRawTriangles, r0.SoupWrapUsedAlpha, r0.SoupWrapUsedOffset,
                 r0.SoupWrapSnappedTriangles, r0.SoupWrapSnappedMovedShare,
-                r0.SoupWrapSnappedHausdorffUpper, r0.SoupWrapSnappedMinAngleDeg));
+                r0.SoupWrapSnappedHausdorffUpper, r0.SoupWrapSnappedHausdorffConverged, r0.SoupWrapSnappedMinAngleDeg));
 
+            Assert.Equal("", r0.CrackedRobustNotClean);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r0.AssemblyRobustPath);
             Assert.Equal("", r0.AssemblyRobustNotClean);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r0.SoupSolidifyPath);
             Assert.Equal("", r0.SoupSolidifyNotClean);
+            Assert.Equal("", r0.SoupWrapRawNotClean);
+            Assert.True(r0.SoupWrapSnappedHausdorffConverged);
             Assert.Equal("", r0.SoupWrapSnappedNotClean);
 
-            // 2^k scaling bit-identity on MeshRobustRepair (ExactResolve and Solidify)
-            foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
-                var rScaledAsm = new MeshRobustRepair(Invariance.Transformed(r0.AssemblyInput, s));
-                Assert.True(rScaledAsm.Apply(), rScaledAsm.ResultReason);
-                Assert.Equal(r0.AssemblyRobustPath, rScaledAsm.ResultPath);
-                Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, Invariance.MappedBack(rScaledAsm.Mesh, s)));
+            Assert.Equal("", Invariance.Difference(r0.AssemblyRobustRepair, r1.AssemblyRobustRepair));
+            Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, r1.SoupRobustSolidify));
+            Assert.Equal("", Invariance.Difference(r0.SoupWrapSnapped, r1.SoupWrapSnapped));
+        }
 
-                var rScaledSoup = new MeshRobustRepair(Invariance.Transformed(r0.SoupInput, s)) {
-                    SolidifyResolution = 32
-                };
-                Assert.True(rScaledSoup.Apply(), rScaledSoup.ResultReason);
-                Assert.Equal(r0.SoupSolidifyPath, rScaledSoup.ResultPath);
-                Assert.Equal("", Invariance.Difference(r0.SoupRobustSolidify, Invariance.MappedBack(rScaledSoup.Mesh, s)));
-            }
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Tutorial03_RepairEscalationAndSnappedWrap_Pow2ScalesBitIdentical(bool useLargeScale)
+        {
+            DMesh3 asmBase = Tutorial03RemeshingAndRepairExample.CreateBrokenAssembly(1.0);
+            DMesh3 soupBase = Tutorial03RemeshingAndRepairExample.CreateBrokenSoup(1.0);
+
+            var robustAsmBase = new MeshRobustRepair(new DMesh3(asmBase));
+            Assert.True(robustAsmBase.Apply(), robustAsmBase.ResultReason);
+
+            var robustSoupBase = new MeshRobustRepair(new DMesh3(soupBase)) { SolidifyResolution = 32 };
+            Assert.True(robustSoupBase.Apply(), robustSoupBase.ResultReason);
+
+            double diagBase = soupBase.CachedBounds.DiagonalLength;
+            var wrapBase = new MeshAlphaWrap(soupBase) {
+                Alpha = diagBase / 18.0,
+                Offset = diagBase / 180.0,
+                SnapToInput = true
+            };
+            Assert.True(wrapBase.Compute() && wrapBase.Result != null, wrapBase.Status + " " + wrapBase.Error);
+
+            Similarity s = useLargeScale ? Similarity.Pow2Large : Similarity.Pow2Small;
+
+            var robustAsmS = new MeshRobustRepair(Invariance.Transformed(asmBase, s));
+            Assert.True(robustAsmS.Apply(), robustAsmS.ResultReason);
+            Assert.Equal(robustAsmBase.ResultPath, robustAsmS.ResultPath);
+            Assert.Equal("", Invariance.Difference(robustAsmBase.Mesh, Invariance.MappedBack(robustAsmS.Mesh, s)));
+
+            var robustSoupS = new MeshRobustRepair(Invariance.Transformed(soupBase, s)) { SolidifyResolution = 32 };
+            Assert.True(robustSoupS.Apply(), robustSoupS.ResultReason);
+            Assert.Equal(robustSoupBase.ResultPath, robustSoupS.ResultPath);
+            Assert.Equal("", Invariance.Difference(robustSoupBase.Mesh, Invariance.MappedBack(robustSoupS.Mesh, s)));
+
+            DMesh3 soupS = Invariance.Transformed(soupBase, s);
+            double diagS = soupS.CachedBounds.DiagonalLength;
+            var wrapS = new MeshAlphaWrap(soupS) {
+                Alpha = diagS / 18.0,
+                Offset = diagS / 180.0,
+                SnapToInput = true
+            };
+            Assert.True(wrapS.Compute() && wrapS.Result != null, wrapS.Status + " " + wrapS.Error);
+            Assert.Equal("", Invariance.Difference(wrapBase.Result, Invariance.MappedBack(wrapS.Result, s)));
         }
 
         [Fact]
-        public void Tutorial03_MarkdownSnippetsAndRenders_AreInSyncAndVendorClean()
+        public void Tutorial03_MarkdownSnippetsRendersAndDocLimits_AreValidAndVendorClean()
         {
             string repoRoot = FindRepoRoot();
             string docPath = Path.Combine(repoRoot, "docs", "guides", "tutorials", "03-remeshing-and-repair.md");
@@ -180,7 +263,7 @@ namespace geometry3Sharp.Tests
             Assert.True(snippets.ContainsKey("t03-repair-then-and-now"));
             Assert.True(snippets.ContainsKey("t03-alpha-wrap-snap"));
 
-            VerifyMarkdownSnippets(docPath, "Tutorial03RemeshingAndRepairExample.cs", snippets);
+            VerifyMarkdownSnippetsAndLengths(docPath, "Tutorial03RemeshingAndRepairExample.cs", snippets);
 
             string[] assets = {
                 Path.Combine(repoRoot, "docs", "guides", "tutorials", "assets", "t03-remesh-safe-and-quality.png"),
@@ -268,39 +351,104 @@ namespace geometry3Sharp.Tests
             for (int i = first; i <= last; ++i) {
                 if (i > first) sb.Append('\n');
                 if (!string.IsNullOrWhiteSpace(rawLines[i]) && rawLines[i].Length >= indent)
-                    sb.Append(rawLines[i].Substring(indent));
+                    sb.Append(rawLines[i].Substring(indent).TrimEnd());
             }
             return sb.ToString();
         }
 
-        static void VerifyMarkdownSnippets(string mdPath, string expectedFile, Dictionary<string, string> snippets)
+        static void VerifyMarkdownSnippetsAndLengths(string mdPath, string expectedFile, Dictionary<string, string> snippets)
         {
             string[] lines = File.ReadAllText(mdPath).Replace("\r\n", "\n").Split('\n');
             int snippetMarkers = 0;
+            var para = new List<string>();
+            Action flushPara = () => {
+                if (para.Count == 0) return;
+                string joined = string.Join(" ", para);
+                Assert.True(joined.Length <= 700, string.Format("Paragraph exceeds 700 chars ({0}): {1}", joined.Length, joined));
+                para.Clear();
+            };
+
+            bool inCodeFence = false;
+            char fenceChar = '\0';
+            int fenceLen = 0;
+
             for (int i = 0; i < lines.Length; ++i) {
                 string t = lines[i].Trim();
-                Match mOpen = Regex.Match(t, @"^<!--\s*snippet:\s*([^#\s]+)#([^\s]+)\s*-->$");
-                if (mOpen.Success) {
-                    snippetMarkers++;
-                    Assert.Equal(expectedFile, mOpen.Groups[1].Value);
-                    string id = mOpen.Groups[2].Value;
-                    Assert.True(snippets.TryGetValue(id, out string expectedBody), "Unknown snippet: " + id);
+                if (!inCodeFence) {
+                    Match mOpen = Regex.Match(t, @"^<!--\s*snippet:\s*([^#\s]+)#([^\s]+)\s*-->$");
+                    if (mOpen.Success) {
+                        flushPara();
+                        snippetMarkers++;
+                        Assert.Equal(expectedFile, mOpen.Groups[1].Value);
+                        string id = mOpen.Groups[2].Value;
+                        Assert.True(snippets.TryGetValue(id, out string expectedBody), "Unknown snippet: " + id);
 
-                    i++;
-                    Assert.True(i < lines.Length && Regex.IsMatch(lines[i].Trim(), @"^(?:`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)", RegexOptions.IgnoreCase));
-                    i++;
-                    var block = new List<string>();
-                    while (i < lines.Length && !lines[i].Trim().StartsWith("```", StringComparison.Ordinal)) {
-                        block.Add(lines[i]);
                         i++;
+                        Assert.True(i < lines.Length);
+                        Match fOpen = Regex.Match(lines[i].Trim(), @"^(`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)", RegexOptions.IgnoreCase);
+                        Assert.True(fOpen.Success, "Expected C# code fence after snippet opener in " + mdPath);
+                        char fCh = fOpen.Groups[1].Value[0];
+                        int fLn = fOpen.Groups[1].Value.Length;
+
+                        i++;
+                        var block = new List<string>();
+                        bool closed = false;
+                        while (i < lines.Length) {
+                            string ft = lines[i].Trim();
+                            if (ft.Length >= fLn && AllSameChar(ft, fCh)) {
+                                closed = true;
+                                break;
+                            }
+                            block.Add(lines[i].TrimEnd());
+                            i++;
+                        }
+                        Assert.True(closed, "Unclosed C# fence in snippet " + id);
+                        Assert.Equal(expectedBody, string.Join("\n", block));
+
+                        i++;
+                        Assert.True(i < lines.Length && Regex.IsMatch(lines[i].Trim(), @"^<!--\s*/snippet\s*-->$"),
+                            "Missing <!-- /snippet --> closing tag after fence in snippet " + id);
+                        continue;
                     }
-                    Assert.Equal(expectedBody, string.Join("\n", block));
-                    continue;
+
+                    Match bareCsharp = Regex.Match(t, @"^(`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)", RegexOptions.IgnoreCase);
+                    Assert.False(bareCsharp.Success, "Bare C# code fence without <!-- snippet: ... --> in " + mdPath);
+
+                    Match otherFence = Regex.Match(t, @"^(`{3,}|~{3,})(?:\S.*)?$");
+                    if (otherFence.Success) {
+                        flushPara();
+                        inCodeFence = true;
+                        fenceChar = otherFence.Groups[1].Value[0];
+                        fenceLen = otherFence.Groups[1].Value.Length;
+                        continue;
+                    }
+
+                    if (t.StartsWith("|", StringComparison.Ordinal)) {
+                        flushPara();
+                        Assert.True(lines[i].Length <= 500, string.Format("Table row exceeds 500 chars ({0}): {1}", lines[i].Length, lines[i]));
+                        continue;
+                    }
+                    if (string.IsNullOrEmpty(t) || t.StartsWith("#", StringComparison.Ordinal) || t == "---"
+                        || t.StartsWith(">", StringComparison.Ordinal) || t.StartsWith("- ", StringComparison.Ordinal)
+                        || t.StartsWith("![", StringComparison.Ordinal)) {
+                        flushPara();
+                        continue;
+                    }
+                    para.Add(t);
+                } else {
+                    if (t.Length >= fenceLen && AllSameChar(t, fenceChar))
+                        inCodeFence = false;
                 }
-                Assert.False(Regex.IsMatch(t, @"^(?:`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)", RegexOptions.IgnoreCase),
-                    "Bare C# code fence without <!-- snippet: ... --> in " + mdPath);
             }
+            flushPara();
             Assert.True(snippetMarkers >= 5);
+        }
+
+        static bool AllSameChar(string s, char ch)
+        {
+            for (int k = 0; k < s.Length; ++k)
+                if (s[k] != ch) return false;
+            return s.Length > 0;
         }
 
         static string FindRepoRoot()

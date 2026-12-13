@@ -44,7 +44,7 @@ namespace DocRender.Scenes
             var panels = new List<RenderPanel> {
                 new RenderPanel {
                     Title = "Input Stepped Plate",
-                    Subtitle = $"{r.InputTriangles} tris | sharp 90-deg creases",
+                    Subtitle = $"{r.InputTriangles} tris; sharp 90-deg creases",
                     SharedBounds = rBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -57,7 +57,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "Classic Remesher (1.0.324)",
-                    Subtitle = $"Min {r.ClassicMinAngleDeg:F1} deg | {r.ClassicSelfIntersections} SI | edges drift",
+                    Subtitle = $"Min {r.ClassicMinAngleDeg:F1} deg; {r.ClassicSelfIntersections} SI; coral < 15 deg",
                     SharedBounds = rBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -71,7 +71,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "Safe + QualityPass + Cert",
-                    Subtitle = $"Min {r.QualityMinAngleDeg:F1} deg | {r.QualitySelfIntersections} SI | Pass={r.CertificatePassed}",
+                    Subtitle = $"Min {r.QualityMinAngleDeg:F1} deg; {r.QualitySelfIntersections} SI; Pass={r.CertificatePassed}",
                     SharedBounds = rBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -85,7 +85,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "Adaptive Sizing (Curv + Wall)",
-                    Subtitle = $"{a.AdaptiveTriangles} tris | fin mean {a.AdaptiveMeanFinEdge:F2} vs flat {a.AdaptiveMeanFlatEdge:F2}",
+                    Subtitle = $"{a.AdaptiveTriangles} tris; fin mean {a.AdaptiveMeanFinEdge:F2} vs flat {a.AdaptiveMeanFlatEdge:F2}",
                     SharedBounds = aBounds,
                     YawDeg = 46,
                     PitchDeg = 30,
@@ -149,7 +149,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "3. MeshRobustRepair (Exact)",
-                    Subtitle = $"Path={rep.AssemblyRobustPath} | {rep.AssemblyRobustSelfIntersections} SI | clean",
+                    Subtitle = $"Path={rep.AssemblyRobustPath}; {rep.AssemblyRobustSelfIntersections} SI; clean",
                     SharedBounds = asmBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -176,7 +176,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "5. Robust Repair (Escalated)",
-                    Subtitle = $"Path={rep.SoupSolidifyPath} | {rep.SoupSolidifyTriangles} tris | clean",
+                    Subtitle = $"Path={rep.SoupSolidifyPath}; {rep.SoupSolidifyTriangles} tris; clean",
                     SharedBounds = soupBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -189,7 +189,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "6. MeshAlphaWrap + SnapToInput",
-                    Subtitle = $"Snapped {100.0 * rep.SoupWrapSnappedMovedShare:F1}% verts | H<={rep.SoupWrapSnappedHausdorffUpper:F2}",
+                    Subtitle = $"Snapped {100.0 * rep.SoupWrapSnappedMovedShare:F1}% verts; H<={rep.SoupWrapSnappedHausdorffUpper:F2}",
                     SharedBounds = soupBounds,
                     YawDeg = 42,
                     PitchDeg = 28,

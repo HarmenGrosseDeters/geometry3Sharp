@@ -1673,14 +1673,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")] // Runs full Remesher (MaxDeviation) + TwoSided RemeshQualityPass + RemeshCertificate (~2-6 s under parallel load)
         public void Tutorial03RemeshingAndRepairExample_RunsOldAndNewRoutesAndVerifiesDifferences()
         {
             var rem = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh();
             Assert.True(rem.InputTriangles > 0);
-            Assert.True(rem.ClassicSelfIntersections > 0 || rem.ClassicMinAngleDeg < rem.QualityMinAngleDeg);
+            Assert.True(rem.ClassicSelfIntersections > 0);
+            Assert.True(rem.ClassicMaxHausdorff > 1.0);
+            Assert.Equal(RemeshQualityStatus.Improved, rem.QualityStatus);
+            Assert.True(rem.QualityOpsApplied > 0);
             Assert.Equal(0, rem.QualitySelfIntersections);
-            Assert.True(rem.QualityMinAngleDeg >= rem.SafeMinAngleDeg);
-            Assert.True(rem.QualityWorst1PctDeg >= rem.SafeWorst1PctDeg);
+            Assert.True(rem.QualityMinAngleDeg > rem.SafeMinAngleDeg);
+            Assert.True(rem.QualityWorst1PctDeg > rem.SafeWorst1PctDeg);
             Assert.True(rem.CertificatePassed);
             Assert.True(rem.CertificateWithinBand);
             Assert.Equal("", rem.QualityNotCleanReason);
@@ -1700,11 +1704,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")] // Runs MeshAutoRepair + MeshRobustRepair (ExactResolve & Solidify) + snapped MeshAlphaWrap (~2-5 s under parallel load)
         public void Tutorial03RemeshingAndRepairExample_RepairEscalationResolvesAndWraps()
         {
             var rep = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation();
             Assert.True(rep.CrackedAutoClosed);
             Assert.Equal(MeshRobustRepair.ResultPaths.Repair, rep.CrackedRobustPath);
+            Assert.Equal("", rep.CrackedRobustNotClean);
 
             Assert.True(rep.AssemblyAutoSelfIntersections > 0);
             Assert.True(rep.AssemblyRobustUsedExactResolve);
@@ -1715,7 +1721,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rep.SoupSolidifyPath);
             Assert.Equal("", rep.SoupSolidifyNotClean);
             Assert.True(rep.SoupSolidifyTriangles > 0);
+            Assert.Equal("", rep.SoupWrapRawNotClean);
             Assert.True(rep.SoupWrapSnappedMovedShare > 0.5);
+            Assert.True(rep.SoupWrapSnappedHausdorffConverged);
             Assert.Equal("", rep.SoupWrapSnappedNotClean);
         }
     }

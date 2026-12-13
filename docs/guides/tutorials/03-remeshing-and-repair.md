@@ -1,9 +1,12 @@
 # Tutorial 3 — Then and Now: Remeshing, Quality, Adaptive Sizing, and Repair
 
 - **Original Gradientspace post (2018):** [Remeshing and Mesh Constraints](http://www.gradientspace.com/tutorials/2018/7/5/remeshing-and-constraints)
-- **Compiled example:** [Tutorial03RemeshingAndRepairExample.cs](../../examples/Tutorial03RemeshingAndRepairExample.cs) (tested by `DocExamplesTests.Tutorial03RemeshingAndRepairExample_RunsOldAndNewRoutesAndVerifiesDifferences` and `Tutorial03Tests`)
+- **Compiled example:** [Tutorial03RemeshingAndRepairExample.cs](../../examples/Tutorial03RemeshingAndRepairExample.cs) (tested by `DocExamplesTests` and `Tutorial03Tests`)
 
-In the original library (`1.0.324`), running `Remesher` with `MinTriangleQuality = 0` and no feature constraints allowed vertices to drift off sharp creases, collapsed thin ribs, and left self-intersections. Similarly, `MeshAutoRepair` patched local holes but left interpenetrating components and open triangle soups unclean. Today, `ApplySafePreset()`, `MeshConstraintUtil.PreserveBoundaryAndFeatures`, `RemeshSizing`, `RemeshQualityPass`, `RemeshCertificate`, `MeshRobustRepair`, and `MeshAlphaWrap` resolve every step deterministically with clean topological and Hausdorff guarantees.
+> [!NOTE]
+> The `"Classic 1.0.324"` rows below run the original `1.0.324` option settings (`MinTriangleQuality = 0`, `PreventSelfIntersections = false`, unconstrained `Remesher`, and `MeshAutoRepair` alone) using this library build. Where the fork adds guards or post-passes, those improvements are noted explicitly alongside their guarantees and limits.
+
+In `1.0.324`, calling `Remesher` with `MinTriangleQuality = 0` and no feature constraints allowed vertices to drift off sharp creases, collapsed thin ribs, and left self-intersections. Likewise, `MeshAutoRepair` closed cracks and holes but left interpenetrating components and open triangle soups unclean. Today, `ApplySafePreset()`, `MeshConstraintUtil.PreserveBoundaryAndFeatures`, `RemeshSizing`, `RemeshQualityPass`, `RemeshCertificate`, `MeshRobustRepair`, and `MeshAlphaWrap` resolve or verify these steps deterministically.
 
 ---
 
@@ -11,7 +14,7 @@ In the original library (`1.0.324`), running `Remesher` with `MinTriangleQuality
 
 ### Then (1.0.324 defaults)
 
-Calling `Remesher` with `MinTriangleQuality = 0` and `PreventSelfIntersections = false` on a `340`-triangle procedural creased stepped plate (`CompareClassicVsSafeRemesh`, thin web thickness `0.8`, coarse target `1.15`) smooths edges across 90-degree corners, collapses the upright web, leaves `4` self-intersecting triangle pairs, drops the worst angle to `0.98` degrees, and reaches a two-sided Hausdorff distance of `3.2239`:
+Calling `Remesher` with `MinTriangleQuality = 0` and `PreventSelfIntersections = false` on a `340`-triangle procedural creased stepped plate (`CompareClassicVsSafeRemesh`, thin web thickness `0.8`, coarse target `1.15`) smooths edges across 90-degree corners, collapses the upright web, leaves `4` self-intersecting triangle pairs, drops the worst angle to `0.98` degrees, and reaches a two-sided Hausdorff distance near `3.22`:
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-classic-remesh -->
 ```csharp
@@ -29,7 +32,9 @@ for (int k = 0; k < 10; ++k)
 
 ### Now (Safe preset + `RemeshQualityPass` + `RemeshCertificate`)
 
-Notice the fork defaults have already changed safely (`Remesher.MinTriangleQuality` defaults to `0.2`, matching `ApplySafePreset()` without forcing `PreventSelfIntersections = true` by default). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` preserves the vertical web with `0` self-intersections (`746` triangles). Running `RemeshQualityPass` (`TwoSided = true`) applies `85` local operations (`702` triangles), lifts the minimum angle from `1.31` to `6.85` degrees and the worst-1% angle from `8.69` to `29.97` degrees, and `RemeshCertificate` certifies `Passed = true` and `WithinBand = true` (`Hausdorff <= 1.60e-5` both ways, `1,956 ms` total):
+The fork defaults already tighten `Remesher.MinTriangleQuality` to `0.2` (matching the quality threshold of `ApplySafePreset()`, while `PreventSelfIntersections` remains opt-in). Enabling `ApplySafePreset()`, `MaxDeviation = 0.16`, and `MeshConstraintUtil.PreserveBoundaryAndFeatures(..., 30.0)` keeps the vertical web sharp with `0` self-intersections across `746` triangles.
+
+Running `RemeshQualityPass` (`TwoSided = true`) then applies `85` local operations (`702` triangles, `Status = Improved`), lifts the minimum angle from `1.31` to `6.85` degrees and the worst-1% angle from `8.69` to `29.97` degrees. `RemeshCertificate` checks the result (`Passed = true`, `WithinBand = true`, `Hausdorff <= 1.60e-5` both ways, no topology change):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-safe-remesh-quality -->
 ```csharp
@@ -60,7 +65,7 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 | Route (`CompareClassicVsSafeRemesh`) | Triangles | Worst Angle | Worst 1% Angle | Self-Intersections | Max Hausdorff | Certificate `Passed` |
 |---|---|---|---|---|---|---|
 | Input creased stepped plate | `340` | — | — | `0` | `0` | — |
-| Classic `1.0.324` (`MinQuality=0`, no constraints) | `134` | `0.98°` | `13.52°` | `4` | `3.2239` | `false` |
+| Classic `1.0.324` (`MinQuality=0`, no constraints) | `134` | `0.98°` | `13.52°` | `4` | `3.224` | `false` |
 | Safe preset + constraints (`6` passes) | `746` | `1.31°` | `8.69°` | `0` | — | — |
 | Safe + `RemeshQualityPass` (`TwoSided`) | `702` | `6.85°` | `29.97°` | `0` | `1.60e-5` | `true` (`WithinBand = true`) |
 
@@ -68,7 +73,9 @@ RemeshCertificate cert = RemeshCertificate.Compute(input, qualityMesh, maxDeviat
 
 ## 2. Adaptive Sizing (`RemeshSizing` + `RemesherPro`)
 
-Uniform coarse remeshing forces a global edge length across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `242` triangles and a two-sided Hausdorff error of `0.7825` (exceeding a `0.50` band). Combining `RemeshSizing.FromCurvature(maxDeviation: 0.09)` and `RemeshSizing.FromWallThickness(fraction: 0.90)` via `TargetEdgeLengthF` (using `minEdgeLength: 0.48` on the sizing fields while leaving global `SetTargetEdgeLength(2.10)` untouched) concentrates refinement where curvature is high or walls are thin:
+Uniform coarse remeshing applies a single edge target across curved domes and thin walls: on `CreatePlateWithFinAndBoss` (`174` triangles), a uniform target of `2.10` leaves `242` triangles and a two-sided Hausdorff distance of `0.7825` (exceeding a `0.50` band). Note that `FromCurvature`'s `maxDeviation` parameter sets a curvature-derived sizing target rather than an enforced error bound; pair it with `RemeshCertificate` to verify the actual result.
+
+Combining `RemeshSizing.FromCurvature(maxDeviation: 0.09)` and `RemeshSizing.FromWallThickness(fraction: 0.90)` via `TargetEdgeLengthF` (passing `minEdgeLength: 0.48` directly to the sizing helpers while keeping global `SetTargetEdgeLength(2.10)` intact) concentrates triangles on high-curvature regions and thin walls:
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-adaptive-sizing -->
 ```csharp
@@ -80,8 +87,8 @@ var aRemesh = new RemesherPro(adaptive);
 aRemesh.SetProjectionTarget(MeshProjectionTarget.Auto(input));
 aRemesh.SetTargetEdgeLength(coarseTarget);
 aRemesh.TargetEdgeLengthF = (p) => {
-    double lc = byCurvature(p);
-    double lw = byWall(p);
+    double lc = byCurvature != null ? byCurvature(p) : double.NaN;
+    double lw = byWall != null ? byWall(p) : double.NaN;
     if (double.IsNaN(lc)) return lw;
     if (double.IsNaN(lw)) return lc;
     return Math.Min(lc, lw);
@@ -92,9 +99,11 @@ aRemesh.FastestRemesh(3);
 ```
 <!-- /snippet -->
 
-In `CompareUniformVsAdaptiveSizing`, the adaptive mesh finishes in `1,836 ms` (`1,000` triangles, `0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.450` on the thin fin (`0.60` wall thickness), `0.854` on the spherical boss, and `1.677` on the flat underside, cutting Hausdorff error `4.15x` from `0.7825` down to `0.1885`.
+In `CompareUniformVsAdaptiveSizing`, the adaptive mesh uses `1,000` triangles (`0` self-intersections, `RemeshCertificate.Passed = true`) with regional mean edge lengths of `0.450` on the thin fin (`0.60` wall thickness), `0.854` on the spherical boss, and `1.677` on the flat underside, reducing two-sided Hausdorff distance `4.15x` from `0.7825` to `0.1885`.
 
 ![Tutorial 3: Remeshing Safeguards, Quality Pass, and Adaptive Sizing](assets/t03-remesh-safe-and-quality.png)
+
+*Triangles with minimum angle below `15°` are highlighted in coral across panels 2–4; only `Safe + QualityPass` leaves `0` coral slivers.*
 
 ---
 
@@ -102,12 +111,13 @@ In `CompareUniformVsAdaptiveSizing`, the adaptive mesh finishes in `1,836 ms` (`
 
 ### Then vs. Now: From Hole Patching to Guaranteed Clean Solids
 
-`MeshAutoRepair` handles simple cracks and flipped faces cleanly (`CreateCrackedFlippedBox`, `106` triangles, closes cleanly and causes `MeshRobustRepair` to stop early at `ResultPath = Repair`), because `AutoRepair` preserves input triangles when possible. However, on overlapping cracked bars (`CreateBrokenAssembly`) `MeshAutoRepair` closes the holes while leaving `128` self-intersecting pairs (`NotCleanReason = "self-intersections"`). Running `MeshRobustRepair` automatically invokes `ExactResolve` (`ResultPath = ExactResolve`), producing a sharp, clean union with `0` self-intersections, `ResultVolumeIoU = 1.0000`, and `LostOutsideShare = 0.0000`:
+`MeshAutoRepair` handles simple cracks and flipped faces cleanly (`CreateCrackedFlippedBox`, `106` triangles, closes cleanly so `MeshRobustRepair` stops early at `ResultPath = Repair`). On overlapping cracked bars (`CreateBrokenAssembly`), however, `MeshAutoRepair` patches holes while leaving `128` self-intersecting pairs (`NotCleanReason = "self-intersections"`). `MeshRobustRepair` escalates to exact resolution (`ResultPath = ExactResolve`), producing a clean union with `0` self-intersections, `ResultVolumeIoU = 1.0000`, and `LostOutsideShare = 0.0000`:
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-repair-then-and-now -->
 ```csharp
 var autoRepair = new MeshAutoRepair(new DMesh3(assemblyInput));
-autoRepair.Apply();
+if (!autoRepair.Apply())
+    throw new InvalidOperationException("autoRepair failed.");
 DMesh3 autoResult = autoRepair.Mesh;
 int autoSelfIntersections = MeshRepairMetrics.SelfIntersections(autoResult);
 
@@ -115,14 +125,17 @@ var robust = new MeshRobustRepair(new DMesh3(assemblyInput)) {
     MeasureLostArea = true,
     MeasureResultVolumeIoU = true
 };
-robust.Apply();
+if (!robust.Apply())
+    throw new InvalidOperationException("robust failed: " + robust.ResultReason);
 DMesh3 robustResult = robust.Mesh;
 ```
 <!-- /snippet -->
 
 ### Volumetric Solidify and Snapped Alpha Wrap (`MeshAlphaWrap.SnapToInput`)
 
-When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` escalates automatically to `ResultPath = Solidify` (`714` clean triangles, `LostOutsideShare = 0.0000`). Alternatively, `MeshAlphaWrap` encloses any soup or point set in a watertight manifold offset hull (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`), and opt-in `SnapToInput = true` projects `79.49%` of wrap vertices tightly onto input triangles (`HausdorffUpper = 1.3559` over the bridged channel, `NotCleanReason = ""`, worst angle `0.12` degrees):
+When an input cannot be closed by topology repair or resolved exactly — such as `CreateBrokenSoup`, an unwelded open channel with an internal box baffle where `MeshAutoRepair` leaves `151` self-intersecting pairs — `MeshRobustRepair` (`SolidifyResolution = 32`) escalates to `ResultPath = Solidify`, producing a clean closed solid of `714` triangles (`LostOutsideShare = 0.0000`, without a Hausdorff distance bound).
+
+For inputs where a provably enclosing surface is preferred over volumetric grid contouring, `MeshAlphaWrap` builds a closed manifold wrap strictly outside the input (`1,088` triangles at `Alpha = 0.6579`, `Offset = 0.0658`). Enabling opt-in `SnapToInput = true` projects `79.49%` of vertices onto input faces (`1,088` clean triangles, converged `HausdorffUpper = 1.3559` over the bridged channel, worst angle `0.12` degrees):
 
 <!-- snippet: Tutorial03RemeshingAndRepairExample.cs#t03-alpha-wrap-snap -->
 ```csharp
@@ -132,14 +145,16 @@ var wrapRawOp = new MeshAlphaWrap(soupInput) {
     Offset = diag / 180.0,
     SnapToInput = false
 };
-wrapRawOp.Compute();
+if (!wrapRawOp.Compute() || wrapRawOp.Result == null)
+    throw new InvalidOperationException("wrapRawOp failed: " + wrapRawOp.Status + " " + wrapRawOp.Error);
 
 var wrapSnapOp = new MeshAlphaWrap(soupInput) {
     Alpha = diag / 18.0,
     Offset = diag / 180.0,
     SnapToInput = true
 };
-wrapSnapOp.Compute();
+if (!wrapSnapOp.Compute() || wrapSnapOp.Result == null)
+    throw new InvalidOperationException("wrapSnapOp failed: " + wrapSnapOp.Status + " " + wrapSnapOp.Error);
 ```
 <!-- /snippet -->
 
@@ -151,7 +166,7 @@ wrapSnapOp.Compute();
 | Same soup + `MeshAlphaWrap` (`Snap`) | **`151` SI** (`"self-intersections"`) | `SnapToInput = true` | `1,088` tris, clean (`""`) | `79.49%` snapped, `H <= 1.3559` |
 
 > [!NOTE]
-> `MeshAlphaWrap` supports `SnapToInput = true` to trade offset clearance for sub-alpha accuracy across flat patches, and `MeshRobustRepair` offers `AlphaWrapSharpFeatures` (and `AlphaWrapSharpFeaturesOnSoups` via unoriented varifolds) when falling back to wrapping sharp mechanical parts. Both operations work natively in double precision across `2^k`-scaled scenes.
+> `MeshAlphaWrap` also works directly on disconnected point clouds, and `MeshRobustRepair` exposes `AlphaWrapSharpFeatures` (plus `AlphaWrapSharpFeaturesOnSoups` via unoriented varifolds) when the alpha-wrap fallback runs on sharp mechanical parts. Both `MeshRobustRepair` and `MeshAlphaWrap` preserve exact behavior under `2^k` coordinate scaling.
 
 ![Tutorial 3: Repair Escalation Ladder and Snapped Alpha Wrap](assets/t03-repair-escalation.png)
 
