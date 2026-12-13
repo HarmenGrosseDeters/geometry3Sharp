@@ -18,8 +18,9 @@ import thingi_pairs as tp
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
-MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000}
+DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
+MODULES = DEFAULT_MODULES + ("remesh", "contour", "slice2d")
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 60000, "contour": 60000, "slice2d": 200000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -144,6 +145,9 @@ METRICS = {
     "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
+    "remesh": [r"(default|safe)_hausdorff_over_target", r"(default|safe)_ms", r"(default|safe)_tris"],
+    "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
+    "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
 }
 
 def summary(paths):
@@ -201,7 +205,7 @@ def summary(paths):
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--modules", default=",".join(MODULES)); p.add_argument("--count", type=int, default=0)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--modules", default=",".join(DEFAULT_MODULES)); p.add_argument("--count", type=int, default=0)
     p.add_argument("--max-tris", type=int, default=DEFAULT_MAX_TRIS); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out")

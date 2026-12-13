@@ -113,3 +113,19 @@ Measured with `dotnet run --project benchmarks/RealDataModulesThingi -c Release 
 - **Translation:** `36/36` `Success`, bit-identical to before.
 - **Previously converging cases:** `271300` rigid (`6.28e-8 -> 4.11e-16`) and `237630` bend (`45 -> 44` iterations, same energy `3.74069e-3`, `0` flips) both improve or match; no previously converging case regresses.
 - **Non-rigid bend:** `MaxIterations` remains `35/36` at the default budget of `50` (`12/36` lower energy by `> 0.01 %`, up to `-3.00 %`; `9/36` higher by `0.015 %` to `+2.05 %`). The `OutOfPlaneSquare` benchmark patch drops from `6562` plain iterations to `12` plain iterations (still `6562` plain vs `18` accelerated from an explicit unrotated start).
+
+## Anderson residual-growth guard (#2655)
+
+Near a saddle or slow fold on non-rigid bends, the fixed-point residual norm `||f_k||_2 = ||G(p_k) - p_k||_2` can grow over the previous iterate. Extrapolating immediately on a growing residual proposes an uphill step that is rejected by the energy safeguard, wastes an extra `LocalStep` SVD pass, and wipes the secant history back to zero. `SolveCore` now computes `||f_k||_2` scaled by `motion` (avoiding intermediate overflow or underflow, invariant under `2^k` `Similarity.All()`) and, when `||f_k||_2 > ||f_{k-1}||_2` (comparing against the immediately preceding iterate, not a running minimum, so extrapolation resumes as soon as the plain step shrinks `||f_k||_2` again), skips `TryAndersonCandidate` and takes the monotone plain `G` step **without** clearing `historyF`/`historyG`. Energy-rejected or non-finite candidates when `||f_k||_2 <= ||f_{k-1}||_2` still clear the history as before (`CorruptedAndersonCandidate_IsRejectedWithoutChangingTheResult`).
+
+Measured on the 5 slow bend models from #2655 (`benchmarks/RealDataModulesThingi` bend setup, `SEED = 20261212`, `MaxIterations = 2000` for `<= 8000` tris and `1000` otherwise, `depth = 5`):
+
+| Model | Tris | MaxIter | Conv iter (before -> after) | AA rejections (before -> after) | `LocalStep` calls (before -> after) | `E50` (before -> after) | `Efin` (before -> after) | Wall ms (before -> after) |
+| ---: | ---: | ---: | --- | --- | --- | --- | --- | --- |
+| 98567 | 1944 | 2000 | >2000 -> >2000 | 1915 -> 1 | 3916 -> 2002 | 1.05883e-3 -> 1.05849e-3 | 1.05713e-3 -> 1.05712e-3 | 13888 -> 6975 |
+| 99468 | 3132 | 2000 | 1634 -> 1098 | 1459 -> 48 | 3093 -> 1146 | 6.58169e-3 -> 6.58169e-3 | 6.56996e-3 -> 6.56996e-3 | 18062 -> 6792 |
+| 1315832 | 7480 | 2000 | >2000 -> 1866 | 1741 -> 46 | 3742 -> 1912 | 3.87800e-4 -> 3.87259e-4 | 3.21533e-4 -> 3.21532e-4 | 52421 -> 27572 |
+| 121869 | 10236 | 1000 | >1000 -> >1000 | 820 -> 11 | 1821 -> 1012 | 3.55055e-4 -> 3.54637e-4 | 3.26393e-4 -> 3.26374e-4 | 38260 -> 22055 |
+| 49208 | 12828 | 1000 | >1000 -> >1000 | 717 -> 28 | 1718 -> 1029 | 1.41630e-5 -> 1.40829e-5 | 1.12172e-5 -> 1.12163e-5 | 40027 -> 25460 |
+
+Across all 36 Thingi10K models (`benchmarks/RealDataModulesThingi`, default `MaxIterations = 50`), every previously converging case matches (`271300` rigid `Success` at `6.28e-8`, `237630` bend `Success` in `45` iters, `36/36` translations bit-identical); on non-converged bends at 50 iterations, `12` reach lower energy (`> 0.01 %`, up to `-0.76 %`) and `6` are slightly higher (`161092` `+0.348 %`, `472165` `+0.345 %`, `472183` `+0.052 %`, `118301` `+0.034 %`, `579371` `+0.018 %`, `153959` `+0.016 %`; all still `MaxIterations`).

@@ -125,7 +125,7 @@ namespace geometry3Sharp.Tests
             int nv = mesh.VertexCount, nt = mesh.TriangleCount;
             double areaBefore = MeshArea(mesh);
 
-            var rr = new RegionRemesher(mesh, region);
+            var rr = new RegionRemesher(mesh, region) { MinTriangleQuality = 0 };
             rr.RepairPossibleNonManifoldEdges();
             Assert.Equal(4, rr.Region.SubMesh.VertexCount);
             Assert.Equal(2, rr.Region.SubMesh.TriangleCount);
@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
             DMesh3 unchanged = Tetrahedron();
             int[] region = new[] { 0, 1 };
             if (useRemesher) {
-                var rr = new RegionRemesher(unchanged, region);
+                var rr = new RegionRemesher(unchanged, region) { MinTriangleQuality = 0 };
                 Assert.True(rr.BackPropropagate());
             } else {
                 var op = new RegionOperator(unchanged, region);
@@ -167,7 +167,7 @@ namespace geometry3Sharp.Tests
             // RepairPossibleNonManifoldEdges must split (2,3) so reinsertion stays closed & manifold.
             DMesh3 flipped = Tetrahedron();
             if (useRemesher) {
-                var rr = new RegionRemesher(flipped, region);
+                var rr = new RegionRemesher(flipped, region) { MinTriangleQuality = 0 };
                 int internalEdge = FindInternalSubmeshEdge(rr.Region.SubMesh);
                 Assert.True(internalEdge != DMesh3.InvalidID);
                 Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.FlipEdge(internalEdge, out _));
@@ -321,7 +321,7 @@ namespace geometry3Sharp.Tests
             DSubmesh3 dsub;
             Func<bool> backProp;
             if (useRemesher) {
-                var rr = new RegionRemesher(m, region);
+                var rr = new RegionRemesher(m, region) { MinTriangleQuality = 0 };
                 dsub = rr.Region;
                 sub = dsub.SubMesh;
                 backProp = () => rr.BackPropropagate(true);
@@ -373,7 +373,7 @@ namespace geometry3Sharp.Tests
 
             int[] delRegion = new[] { t0, t1, tTail };
             if (useRemesher) {
-                var rr = new RegionRemesher(mDel, delRegion);
+                var rr = new RegionRemesher(mDel, delRegion) { MinTriangleQuality = 0 };
                 int subTail = rr.Region.SubMesh.FindTriangle(
                     rr.Region.MapVertexToSubmesh(a), rr.Region.MapVertexToSubmesh(f), rr.Region.MapVertexToSubmesh(b));
                 Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.RemoveTriangle(subTail, true));
@@ -416,7 +416,7 @@ namespace geometry3Sharp.Tests
             int nv0 = grid.VertexCount, nt0 = grid.TriangleCount;
 
             if (useRemesher) {
-                var rr = new RegionRemesher(grid, origTris);
+                var rr = new RegionRemesher(grid, origTris) { MinTriangleQuality = 0 };
                 Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.PokeTriangle(0, out _)); // sub tri 0 is tPoke
                 Assert.True(rr.BackPropropagate());
                 Assert.Equal(nv0 + 1, grid.VertexCount);
@@ -445,7 +445,7 @@ namespace geometry3Sharp.Tests
             DMesh3 tet = Tetrahedron();
             int[] tetRegion = new[] { 0, 1 };
             if (useRemesher) {
-                var rr = new RegionRemesher(tet, tetRegion);
+                var rr = new RegionRemesher(tet, tetRegion) { MinTriangleQuality = 0 };
                 int tetEdge = FindInternalSubmeshEdge(rr.Region.SubMesh);
                 Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.FlipEdge(tetEdge, out _));
                 Assert.True(rr.BackPropropagate());
@@ -480,7 +480,7 @@ namespace geometry3Sharp.Tests
             int[] all = quad.TriangleIndices().ToArray();
 
             if (useRemesher) {
-                var rr = new RegionRemesher(quad, all);
+                var rr = new RegionRemesher(quad, all) { MinTriangleQuality = 0 };
                 Assert.True(rr.BackPropropagate());
             } else {
                 var op = new RegionOperator(quad, all);
@@ -551,11 +551,11 @@ namespace geometry3Sharp.Tests
                 DMesh3 baseGrid = Grid(4);
                 int[] region = CornerQuadPair(baseGrid);
                 DMesh3 refGrid = new DMesh3(baseGrid);
-                if (useRemesher) Assert.True(new RegionRemesher(refGrid, region).BackPropropagate());
+                if (useRemesher) Assert.True(new RegionRemesher(refGrid, region) { MinTriangleQuality = 0 }.BackPropropagate());
                 else Assert.True(new RegionOperator(refGrid, region).BackPropropagate());
 
                 DMesh3 xGrid = Invariance.Transformed(baseGrid, s);
-                if (useRemesher) Assert.True(new RegionRemesher(xGrid, region).BackPropropagate());
+                if (useRemesher) Assert.True(new RegionRemesher(xGrid, region) { MinTriangleQuality = 0 }.BackPropropagate());
                 else Assert.True(new RegionOperator(xGrid, region).BackPropropagate());
 
                 xGrid.CheckValidity(false, FailMode.Throw);
@@ -577,7 +577,7 @@ namespace geometry3Sharp.Tests
                 int[] tetRegion = new[] { 0, 1 };
                 DMesh3 refTet = new DMesh3(baseTet);
                 if (useRemesher) {
-                    var rr = new RegionRemesher(refTet, tetRegion);
+                    var rr = new RegionRemesher(refTet, tetRegion) { MinTriangleQuality = 0 };
                     Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.FlipEdge(FindInternalSubmeshEdge(rr.Region.SubMesh), out _));
                     Assert.True(rr.BackPropropagate());
                 } else {
@@ -588,7 +588,7 @@ namespace geometry3Sharp.Tests
 
                 DMesh3 xTet = Invariance.Transformed(baseTet, s);
                 if (useRemesher) {
-                    var rr = new RegionRemesher(xTet, tetRegion);
+                    var rr = new RegionRemesher(xTet, tetRegion) { MinTriangleQuality = 0 };
                     Assert.Equal(MeshResult.Ok, rr.Region.SubMesh.FlipEdge(FindInternalSubmeshEdge(rr.Region.SubMesh), out _));
                     Assert.True(rr.BackPropropagate());
                 } else {

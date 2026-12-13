@@ -197,7 +197,7 @@ class Program
                     var rsw = Stopwatch.StartNew();
                     qin = new DMesh3(mesh);
                     double h = 0.5 * rel * mesh.GetBounds().DiagonalLength;
-                    var rem = new Remesher(qin) { SmoothSpeedT = 0.5, PreventNormalFlips = true };
+                    var rem = new Remesher(qin) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, PreventNormalFlips = true };
                     rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
                     rem.SetTargetEdgeLength(h);
                     for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();

@@ -86,7 +86,7 @@ public static partial class Program
         {
             var m = new DMesh3(input);
             var r = new Remesher(m) {
-                EnableParallelSmooth = parallel, SmoothSpeedT = 0.5,
+                MinTriangleQuality = 0, EnableParallelSmooth = parallel, SmoothSpeedT = 0.5,
                 EnableFlips = (p1 & 1) == 0, EnableCollapses = (p1 & 2) == 0, EnableSplits = (p1 & 4) == 0, EnableSmoothing = (p1 & 8) == 0,
                 PreventNormalFlips = (p1 & 16) != 0
             };

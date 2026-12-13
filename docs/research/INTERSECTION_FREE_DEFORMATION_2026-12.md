@@ -63,7 +63,7 @@ of a point to a triangle, and of two segments, is 1-Lipschitz in the displacemen
 | 3 | Half-space (separating plane) bounds instead of a ball | ORCA (van den Berg et al. 2011) | no stall when sliding along a surface | plane through the closest feature, side test is an `Orient3d` sign | more bookkeeping |
 | 4 | Air mesh: tetrahedralise the empty space, keep every tet positive | Müller, Chentanez, Kim, Macklin 2015 | end certificate with no broad phase | exact `Orient3d` per air tet; needs a conforming exact exterior tet mesh (exact CDT, parked) | high, locking |
 | 5 | Conservative advancement per vertex | Mirtich 1996 | same as 1 for linear paths | same lemma; already in the clearance note | low |
-| 6 | Cell vertex model contacts (local contact, T1 events) | Fletcher et al. 2014 (not re-fetched) | weak | does not apply: prevents nothing between sheets | low value |
+| 6 | Cell vertex model contacts (local contact, T1 events) | Fletcher et al. 2014 | weak | does not apply: prevents nothing between sheets | low value |
 
 Rows 5 and 6 are listed for completeness; they are not recommended.
 
@@ -150,7 +150,7 @@ nearest queries are read-only, so parallel equals serial by construction, but it
 - A. H. Chen, J. Hsu, Z. Liu, M. Macklin, Y. Yang, C. Yuksel, *Offset Geometric Contact*, ACM TOG 44(4), 2025 (summary read).
 - J. Zheng, Z. Luo, M. Li, *Robust and Efficient Penetration-Free Elastodynamics without Barriers*, arXiv:2512.12151 (abstract read).
 - M. Müller, N. Chentanez, T.-Y. Kim, M. Macklin, *Air meshes for robust collision handling*, ACM TOG, SIGGRAPH 2015,
-  doi:10.1145/2766907 (summary read).
+  doi:10.1145/2766907 (preprint abstract and sections 3.3 and 4.2 read).
 - B. Wang et al., *A large-scale benchmark and an inclusion-based algorithm for continuous collision detection*, ACM TOG 40(5), 2021; D. Belgrod
   et al., *Time of impact dataset for continuous collision detection and a scalable conservative algorithm*, arXiv:2112.06300 (both already
   in docs/sources).

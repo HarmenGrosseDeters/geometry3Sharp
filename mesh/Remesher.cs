@@ -69,7 +69,8 @@ namespace g3 {
 		public double MaxEdgeLength = 0.1f;
 
         /// <summary>
-        /// Opt-in quality safeguards, 0 = off (default, the original behaviour; `g3cli remesh` uses 0.2, chosen with the
+        /// Quality safeguards, default 0.2 (DefaultMinTriangleQuality, since #2664; 0 = off, the 1.0.324 behaviour, which left
+        /// degenerate triangles in 75 % of 200 Thingi10K results; `g3cli remesh` always used 0.2, chosen with the
         /// fidelity measures of benchmarks/RemeshQualityBenchmark). If &gt; 0 (eg 0.2), with quality
         /// 4*sqrt(3)*area / sum of squared edge lengths (1 equilateral, 0 degenerate):
         ///  - vertices on constraint curves are smoothed along their curve (towards their two neighbours across edges
@@ -114,7 +115,10 @@ namespace g3 {
         /// undefined with and without this option: the walls are folded through each other (self-intersections);
         /// passes that turn a closed component inside out are rolled back (RejectInvertingPasses).
         /// </summary>
-        public double MinTriangleQuality = 0;
+        public double MinTriangleQuality = DefaultMinTriangleQuality;
+
+        /// <summary> The default of MinTriangleQuality (owner 2026-12-12, issue #2664: with 0, 75 % of 200 Thingi10K results had degenerate triangles, with 0.2 none; about 1.6x the time). Upstream 1.0.324 had 0. </summary>
+        public const double DefaultMinTriangleQuality = 0.2;
 
         /// <summary>
         /// Roll back a pass (BasicRemeshPass, RemesherPro.RemeshIteration) that turns a closed component of the mesh
@@ -169,7 +173,7 @@ namespace g3 {
         public const double SafePresetMinTriangleQuality = 0.2;
 
         /// <summary>
-        /// Opt-in "safe" preset (the library defaults stay unchanged): sets MinTriangleQuality to
+        /// Opt-in "safe" preset: sets MinTriangleQuality to
         /// SafePresetMinTriangleQuality (0.2) and PreventSelfIntersections to true, nothing else. Call it before the
         /// passes; a later assignment of either option overrides it. The measured combination of
         /// docs/perf/REMESHER_PHASE2_MEASURED.md (20 Thingi10K meshes, the g3cli remesh settings: 20 passes,
