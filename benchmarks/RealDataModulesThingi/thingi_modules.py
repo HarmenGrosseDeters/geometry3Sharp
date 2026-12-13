@@ -96,6 +96,13 @@ def load_rows(paths):
                         pass
     return rows
 
+def case_env(module):
+    """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
+    env = dict(os.environ)
+    if module == "remesh":
+        env["DOTNET_TieredCompilation"] = "0"
+    return env
+
 def run(cases, d, out, timeout, budget, tool, deadline_s=0):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     start = time.time()
@@ -107,7 +114,7 @@ def run(cases, d, out, timeout, budget, tool, deadline_s=0):
             got = [{"verdict": "not run", "error": "shard deadline"}]
         else:
             try:
-                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout)
+                p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["module"], str(budget)], capture_output=True, text=True, timeout=timeout, env=case_env(c["module"]))
                 got = []
                 for l in p.stdout.splitlines():
                     if l.startswith("{"):
