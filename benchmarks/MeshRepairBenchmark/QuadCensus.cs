@@ -134,6 +134,25 @@ internal static class QuadCensus
                 r["c_tear_n"] = tearFaces.Count; r["c_loc_tear"] = Hist(tearFaces, thick, crease);
                 r["c_near_tear"] = tearFaces.Count == 0 ? double.NaN : cntNear(tearFaces) / (double)tearFaces.Count;
             }
+            // the field at creases: the share of crease faces (an edge with a dihedral angle above 45 degrees) with a cross direction within 15 degrees of that edge
+            {
+                int nCr = 0, nAl = 0; double cos15 = Math.Cos(Math.PI / 12);
+                foreach (int t in allF) {
+                    if (!crease[t]) continue;
+                    Vector3d nn = m.GetTriNormal(t); Index3i nb = m.GetTriNeighbourTris(t); Index3i tv = m.GetTriangle(t);
+                    Vector3d d0 = cf.FaceDirection(t, 0); if (d0.LengthSquared == 0) continue;
+                    bool aligned = false, any = false;
+                    for (int e = 0; e < 3; ++e) {
+                        if (nb[e] < 0 || !(m.GetTriNormal(nb[e]).Dot(nn) < 0.7071)) continue;
+                        any = true;
+                        Vector3d ev = m.GetVertex(tv[(e + 1) % 3]) - m.GetVertex(tv[e]); double el = ev.Length; if (!(el > 0)) continue; ev /= el;
+                        if (Math.Abs(d0.Normalized.Dot(ev)) >= cos15 || Math.Abs(d0.Normalized.Dot(nn.Cross(ev))) >= cos15) aligned = true;
+                    }
+                    if (!any) continue;
+                    nCr++; if (aligned) nAl++;
+                }
+                r["c_cr_n"] = nCr; r["c_cr_aligned"] = nAl;
+            }
             if (patches) PatchTest(m, cf, dipoleFaces, sing, thick, crease, r);
         }
         // ---- the integer map of the pure quad repair (the lattice area over the surface area: a lost handle shows as a ratio below 1)
@@ -201,14 +220,15 @@ internal static class QuadCensus
         for (int i = 0; i < dipoleFaces.Count && centres.Count < 6; i += step) centres.Add((dipoleFaces[i], true));
         var all = m.TriangleIndices().ToList(); int cstep = Math.Max(1, all.Count / 6), nc = 0;
         for (int i = cstep / 2; i < all.Count && nc < 6; i += cstep) if (!sing.ContainsKey(all[i])) { centres.Add((all[i], false)); nc++; }
-        int tested = 0, failed = 0;
+        int tested = 0, failed = 0, failedDip = 0, failedCtl = 0; var reasons = new SortedDictionary<string, int>();
         foreach (var (c, isDip) in centres) {
             int[] tris = Ball(m, c, rings, cap);
             if (tris.Length < 50) continue;
             var sub = new DSubmesh3(m) { ComputeTriMaps = true }; sub.Compute(tris);
-            var cf2 = new CrossField(sub.SubMesh);
-            try { cf2.Compute(); } catch (Exception) { failed++; continue; }
-            if (!cf2.Success) { failed++; continue; }
+            var cf2 = new CrossField(sub.SubMesh) { AlignCreases = cf.AlignCreases, CreaseAngleDegrees = cf.CreaseAngleDegrees };
+            string why = null;
+            try { cf2.Compute(); if (!cf2.Success) why = cf2.Status.ToString(); } catch (Exception ex) { why = "exception " + ex.GetType().Name; }
+            if (why != null) { failed++; if (isDip) failedDip++; else failedCtl++; reasons[why] = reasons.TryGetValue(why, out int rc) ? rc + 1 : 1; continue; }
             tested++;
             int sc = sub.BaseToSubT[c]; if (sc < 0) continue;
             int sign = isDip ? Math.Sign(sing[c]) : 0; bool kept = false;
@@ -226,7 +246,7 @@ internal static class QuadCensus
             double th = thick[c]; int k = th < 0.25 ? 0 : th < 0.5 ? 1 : th < 1 ? 2 : 3; int cls = 2 * k + (crease[c] ? 1 : 0);
             if (isDip) { nDip[cls]++; if (kept) kDip[cls]++; } else { nCtl[cls]++; if (kept) kCtl[cls]++; }
         }
-        r["c_patch_tested"] = tested; r["c_patch_failed"] = failed;
+        r["c_patch_tested"] = tested; r["c_patch_failed"] = failed; r["c_patch_failed_dip"] = failedDip; r["c_patch_failed_ctl"] = failedCtl; r["c_patch_reasons"] = string.Join(";", reasons.Select(kv => kv.Key + ":" + kv.Value));
         r["c_patch_dip_n"] = string.Join(",", nDip); r["c_patch_dip_keep"] = string.Join(",", kDip);
         r["c_patch_ctl_n"] = string.Join(",", nCtl); r["c_patch_ctl_spur"] = string.Join(",", kCtl);
     }
@@ -348,6 +368,15 @@ internal static class QuadCensus
             resBig.AppendFace(new[] { resBig.AppendVertex(2.0, 0.8, 0), resBig.AppendVertex(2.4, 0.8, 0), resBig.AppendVertex(2.4, 1.2, 0), resBig.AppendVertex(2.0, 1.2, 0) });
             var tf3 = TearFaces(resBig, tree, 0.25); var tf4 = TearFaces(resBig, tree, 1.0);
             check("canary: the scale of the result moves the tear points onto the slab", tf3.Count == 4 && tf3.All(t => thick[t] < 0.5) && tf4.Count(t => thick[t] < 0.5) < 4, "scaled thin " + tf3.Count(t => thick[t] < 0.5) + " of " + tf3.Count + ", unscaled thin " + tf4.Count(t => thick[t] < 0.5));
+            // the switch: AlignCreases acts (the share of crease faces whose cross direction is within 15 degrees of the crease edge rises)
+            double[] alignShare = new double[2];
+            for (int on = 0; on < 2; ++on) {
+                var qa = new QuadRemesher(new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 1.5f, Slices = 48 }.Generate().MakeDMesh()) { TargetEdgeLength = 0.14, RemeshRetry = false, ClosedOutputGuard = false, AlignCreases = on == 1, CreaseAngleDegrees = 30 }; qa.Compute();
+                var ra = new Dictionary<string, object>(); Run(qa.Positions, qa.Positions.TargetEdgeLength, ra, false);
+                alignShare[on] = Convert.ToDouble(ra["c_cr_aligned"]) / Math.Max(1, Convert.ToInt32(ra["c_cr_n"]));
+                Console.WriteLine("INFO align creases " + (on == 1) + ": crease faces " + ra["c_cr_n"] + ", aligned " + ra["c_cr_aligned"] + ", singular faces " + ra["c_nsing"] + ", index sum " + ra["c_idx_sum"] + " chi " + ra["c_chi"]);
+            }
+            check("canary: AlignCreases raises the aligned share at creases to at least 0.9", alignShare[1] >= 0.9 && alignShare[1] > alignShare[0], "off " + alignShare[0].ToString("F2") + ", on " + alignShare[1].ToString("F2"));
             // the patch test on a sphere: a patch that is the whole mesh reproduces the field (identity: the cones persist), and no singular face appears at the controls; a small
             // patch of an intrinsic field does not keep a cone (a cone is global: the patch is a disc with an aligned boundary), so the test is meaningful for dipoles, not for cones
             DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 24 }.Generate().MakeDMesh();
