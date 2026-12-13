@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Numerics;
+using g3;
 using LigniteDesktop;
 using Xunit;
 
@@ -599,5 +602,257 @@ namespace geometry3Sharp.Tests
         }
 
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
+    }
+
+    /// <summary>
+    /// Baking a certified TerrainSlopeDesign (Directions.Auto, CompositeKinds.Replacement) into the 1 m DEM of the mine demo, with undo,
+    /// and the difference map data. Procedural terrain only (flat tile, a heap and a pit).
+    /// </summary>
+    public class TerrainBakeTests
+    {
+        const double FlatZ = 80.0;
+
+        /// <summary> a plane rising 0.12 m per metre to the east, 80 m at x = 500: the west side of a platform at 80 m is filled, the east side cut </summary>
+        static DgmTileStore HillAndPit(double rippleM = 0.0)
+        {
+            var s = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: FlatZ);
+            double span = s.ZMax - s.ZMin;
+            var tile = s.Tiles[0];
+            for (int row = 0; row < DgmTileStore.TileSize; ++row)
+                for (int x = 0; x < DgmTileStore.TileSize; ++x) {
+                    double z = FlatZ + 0.12 * (x + 0.5 - 500.0) + rippleM * Math.Sin(x / 90.0) * Math.Cos(row / 110.0);
+                    tile[row * DgmTileStore.TileSize + x] = (ushort)((int)Math.Round((z - s.ZMin) / span * 32767.0) << 1);
+                }
+            return s;
+        }
+
+        static List<Vector2> Octagon(double cx, double cy, double r) => Enumerable.Range(0, 8).Select(k => {
+            double a = 2.0 * Math.PI * k / 8.0;
+            return new Vector2((float)(cx + r * Math.Cos(a)), (float)(cy + r * Math.Sin(a)));
+        }).ToList();
+
+        static CertifiedSlopeRequest AutoRequest() => new CertifiedSlopeRequest {
+            Auto = true, ToePolygon = Octagon(500, 500, 100), FaceSlopeDeg = 35.0, ToeElevationZ = FlatZ,
+            BenchHeightM = 0.0, BermWidthM = 0.0, SafetyDistanceM = 0.0
+        };
+
+        static ushort[][] Snapshot(DgmTileStore s) => s.Tiles.Select(t => (ushort[])t.Clone()).ToArray();
+
+        static void AssertSame(ushort[][] a, DgmTileStore s)
+        {
+            for (int i = 0; i < a.Length; ++i) Assert.True(a[i].AsSpan().SequenceEqual(s.Tiles[i]), $"tile {i} differs");
+        }
+
+        [Fact]
+        public void AutoDesign_UsesReplacementPatch_AndJoinsToTheFullComposite()
+        {
+            var store = HillAndPit(rippleM: 6.0);
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            Assert.True(rep.Ok && rep.Certified, $"{rep.Status} {rep.StatusKind} {rep.Message}");
+            Assert.True(rep.IsMixed && !rep.IsCut);
+            Assert.NotNull(rep.PatchTin);
+            Assert.NotNull(rep.BaseTin);
+            Assert.True(rep.PatchTin.TriangleCount > 0 && rep.PatchTin.TriangleCount <= rep.CompositeTin.TriangleCount, $"patch {rep.PatchTin.TriangleCount} composite {rep.CompositeTin.TriangleCount} base {rep.BaseTin.TriangleCount}");
+            Assert.True(rep.CutVolumeM3 > 10_000.0 && rep.FillVolumeM3 > 10_000.0, $"cut {rep.CutVolumeM3} fill {rep.FillVolumeM3}");
+            // joined composite = base TIN away from the patch
+            var baseQt = TriangleQuadtree2d.Over(Tris(rep.BaseTin), parallelBuild: false);
+            var compQt = TriangleQuadtree2d.Over(Tris(rep.CompositeTin), parallelBuild: false);
+            var patchBox = rep.PatchTin.GetBounds();
+            int checkedPoints = 0;
+            for (double x = rep.BaseTin.GetBounds().Min.x + 3; x < rep.BaseTin.GetBounds().Max.x - 3; x += 17.3)
+                for (double y = rep.BaseTin.GetBounds().Min.y + 3; y < rep.BaseTin.GetBounds().Max.y - 3; y += 17.3) {
+                    if (x > patchBox.Min.x - 2 && x < patchBox.Max.x + 2 && y > patchBox.Min.y - 2 && y < patchBox.Max.y + 2) continue;
+                    var p = new Vector2d(x, y);
+                    if (!baseQt.TryGetHeight(p, out double hb, 0.0)) continue;
+                    Assert.True(compQt.TryGetHeight(p, out double hc, 0.0), $"composite has a hole at {x},{y}");
+                    Assert.Equal(hb, hc, 6);
+                    ++checkedPoints;
+                }
+            Assert.True(checkedPoints > 50, $"checked {checkedPoints}, base tris {rep.BaseTin.TriangleCount}, patch {rep.PatchTin.TriangleCount}");
+        }
+
+        static Triangle3d[] Tris(DMesh3 m)
+        {
+            var t = new List<Triangle3d>();
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int id in m.TriangleIndices()) { m.GetTriVertices(id, ref a, ref b, ref c); t.Add(new Triangle3d(a, b, c)); }
+            return t.ToArray();
+        }
+
+        [Fact]
+        public void Bake_CutsTheHighSideAndFillsTheLowSide_InOneApply()
+        {
+            var store = HillAndPit();
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            Assert.True(rep.Ok);
+            var r = TerrainBake.Bake(store, rep);
+            Assert.NotNull(r.Edit);
+            Assert.True(r.RemovedM3 > 10_000.0 && r.FilledM3 > 10_000.0, $"removed {r.RemovedM3} filled {r.FilledM3}");
+            // the platform inside the toe is at the design level, also where the ground was higher (east) or lower (west)
+            foreach (double x in new[] { 430.0, 500.0, 570.0 })
+                Assert.InRange(store.SampleHeight(x, 500), FlatZ - 0.05, FlatZ + 0.05);
+            // the slope walls: east above the platform, west below it, nothing beyond daylight
+            Assert.True(store.SampleHeight(630, 500) > FlatZ + 3.0);
+            Assert.InRange(store.SampleHeight(900.5, 500.5), FlatZ + 0.12 * (900.5 - 500.0) - 0.03, FlatZ + 0.12 * (900.5 - 500.0) + 0.03);
+            // the design's exact volumes (slope part) agree with the DEM that was written (1 m DEM against a TIN of 0.5 m error)
+            Assert.InRange((r.RemovedM3 - r.FloorRemovedM3) / rep.CutVolumeM3, 0.85, 1.15);
+            Assert.InRange((r.FilledM3 - r.FloorFilledM3) / rep.FillVolumeM3, 0.85, 1.15);
+            Assert.True(r.FloorRemovedM3 > 1000.0 && r.FloorFilledM3 > 1000.0);
+            Assert.True(store.ExcavatedM3 >= r.RemovedM3 && store.SpoilLooseM3 >= r.FilledM3);
+        }
+
+        [Fact]
+        public void Bake_LeavesTheDemAloneWhereTheDesignEqualsItsTerrain()
+        {
+            var store = HillAndPit();
+            // a 3 m bump 380 m from the centre, outside the toe (130 m) and the slope reach; the 10 m TIN smooths it away
+            double before0 = store.SampleHeight(880, 880);
+            store.DumpHeap(880.0, 880.0, 400.0, 0.7, out _);
+            double before = store.SampleHeight(880, 880);
+            Assert.True(before > before0 + 1.0);
+            var rep = CertifiedTerrainDesigner.Design(store, new CertifiedSlopeRequest {
+                Auto = true, ToePolygon = Octagon(500, 500, 100), FaceSlopeDeg = 35.0, ToeElevationZ = FlatZ, BenchHeightM = 0, BermWidthM = 0, SafetyDistanceM = 0
+            });
+            Assert.True(rep.Ok);
+            TerrainBake.Bake(store, rep);
+            Assert.Equal(before, store.SampleHeight(880, 880), 6);
+        }
+
+        [Fact]
+        public void Undo_RestoresEveryCellAndTheStatistics()
+        {
+            var store = HillAndPit();
+            var snap = Snapshot(store);
+            double exc = store.ExcavatedM3, spoil = store.SpoilLooseM3;
+            var cls = (double[])store.RemovedByClass.Clone();
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var r = TerrainBake.Bake(store, rep);
+            Assert.False(snap[0].AsSpan().SequenceEqual(store.Tiles[0]));
+            var hist = new TerrainEditHistory();
+            hist.Push(r.Edit);
+            var tiles = hist.UndoLast(store, out string label);
+            Assert.NotNull(tiles);
+            Assert.Equal(r.Tiles.OrderBy(x => x), tiles.OrderBy(x => x));
+            Assert.Equal("certified slope", label);
+            AssertSame(snap, store);
+            Assert.Equal(exc, store.ExcavatedM3, 6);
+            Assert.Equal(spoil, store.SpoilLooseM3, 6);
+            for (int i = 0; i < cls.Length; ++i) Assert.Equal(cls[i], store.RemovedByClass[i], 6);
+            Assert.Null(hist.UndoLast(store, out _));
+        }
+
+        [Fact]
+        public void Undo_KeepsLaterWorkElsewhere()
+        {
+            var store = HillAndPit();
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var r = TerrainBake.Bake(store, rep);
+            store.CarveSector(850.0, 150.0, 0.0, Math.PI, Math.PI, 0.0, 40.0, 40.0, 120.0, 0.8, out double dug);
+            Assert.True(dug > 0);
+            double zDug = store.SampleHeight(850, 150);
+            store.Undo(r.Edit);
+            Assert.Equal(zDug, store.SampleHeight(850, 150), 6);
+            Assert.Equal(FlatZ + 0.12 * (440.5 - 500.0), store.SampleHeight(440.5, 500.5), 2);
+            Assert.Throws<ArgumentException>(() => HillAndPit().Undo(r.Edit));
+        }
+
+        [Fact]
+        public void Undo_AfterClone_DoesNotChangeTheOtherStore()
+        {
+            var store = HillAndPit();
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var r = TerrainBake.Bake(store, rep);
+            var copy = store.Clone();
+            var snap = Snapshot(copy);
+            store.Undo(r.Edit);
+            AssertSame(snap, copy);
+        }
+
+        [Fact]
+        public void DeltaTile_IsZeroUntouched_AndCutMinusFillAfterBake()
+        {
+            var store = HillAndPit();
+            store.CaptureOriginal();
+            var delta = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
+            Assert.False(store.ComputeDeltaTile(0, delta));
+            Assert.All(delta, d => Assert.Equal(0, d));
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var r = TerrainBake.Bake(store, rep);
+            Assert.True(store.ComputeDeltaTile(0, delta));
+            double step = (store.ZMax - store.ZMin) / 32767.0;
+            double up = 0, down = 0;
+            foreach (short d in delta) { if (d > 0) up += d * step; else down -= d * step; }
+            Assert.InRange(down, r.RemovedM3 * 0.98, r.RemovedM3 * 1.02);
+            Assert.InRange(up, r.FilledM3 * 0.98, r.FilledM3 * 1.02);
+            // undo brings the difference back to zero
+            store.Undo(r.Edit);
+            Assert.False(store.ComputeDeltaTile(0, delta));
+        }
+
+        [Fact]
+        public void AutoDesign_IsDeterministic_AndReusable()
+        {
+            var store = HillAndPit();
+            var a = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var b = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            Assert.Equal(a.CutVolumeM3, b.CutVolumeM3, 9);
+            Assert.Equal(a.FillVolumeM3, b.FillVolumeM3, 9);
+            Assert.Equal(a.PatchTin.TriangleCount, b.PatchTin.TriangleCount);
+            var s1 = HillAndPit(); var s2 = HillAndPit();
+            TerrainBake.Bake(s1, a); TerrainBake.Bake(s2, b);
+            for (int i = 0; i < s1.Tiles.Length; ++i) Assert.True(s1.Tiles[i].AsSpan().SequenceEqual(s2.Tiles[i]));
+        }
+
+        [Fact]
+        public void CutAndFillRequests_StillWork_WithTheReplacementPatch()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: FlatZ);
+            var cut = CertifiedTerrainDesigner.Design(store, new CertifiedSlopeRequest {
+                IsCut = true, ToePolygon = Octagon(500, 500, 90), FaceSlopeDeg = 40.0, ToeElevationOffsetM = -35.0, BenchHeightM = 0, BermWidthM = 0, SafetyDistanceM = 0 });
+            Assert.True(cut.Ok);
+            var rc = TerrainBake.Bake(store, cut);
+            Assert.True(rc.RemovedM3 > 50_000.0 && rc.FilledM3 < 1.0, $"removed {rc.RemovedM3} filled {rc.FilledM3}");
+            Assert.InRange(store.SampleHeight(500, 500), FlatZ - 35.5, FlatZ - 34.5);
+            var fillStore = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: FlatZ);
+            var fill = CertifiedTerrainDesigner.Design(fillStore, new CertifiedSlopeRequest {
+                IsCut = false, ToePolygon = Octagon(500, 500, 90), FaceSlopeDeg = 30.0, ToeElevationOffsetM = 25.0, BenchHeightM = 0, BermWidthM = 0, SafetyDistanceM = 0 });
+            Assert.True(fill.Ok);
+            var rf = TerrainBake.Bake(fillStore, fill);
+            Assert.True(rf.FilledM3 > 50_000.0 && rf.RemovedM3 < 1.0, $"removed {rf.RemovedM3} filled {rf.FilledM3}");
+        }
+
+        static DMesh3 Square(double x0, double y0, double x1, double y1, double z0, double z1)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(x0, y0, z0)); m.AppendVertex(new Vector3d(x1, y0, z0));
+            m.AppendVertex(new Vector3d(x1, y1, z1)); m.AppendVertex(new Vector3d(x0, y1, z1));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3);
+            return m;
+        }
+
+        [Fact]
+        public void ApplyWithDesignTerrain_KeepsDemDetailWhereTheDesignEqualsTheTin_AndMinMaxElsewhere()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: FlatZ);
+            store.DumpHeap(300.0, 300.0, 300.0, 0.7, out _);       // DEM detail the TIN (a flat plane at 80) does not know
+            double bump = store.SampleHeight(300, 300);
+            Assert.True(bump > FlatZ + 0.5);
+            var tin = Square(0, 0, 1000, 1000, FlatZ, FlatZ);
+            // design = the TIN, except a ramp strip x in [600,700] that falls to 70 (cut)
+            var design = Square(0, 0, 1000, 1000, FlatZ, FlatZ);
+            var cutPatch = Square(600, 0, 700, 1000, 70.0, 70.0);
+            store.ApplyCertifiedTin(design, out double r0, out double f0, designTerrain: tin);
+            Assert.Equal(bump, store.SampleHeight(300, 300), 6);
+            Assert.True(r0 == 0.0 && f0 == 0.0);
+            store.ApplyCertifiedTin(cutPatch, out double r1, out double f1, designTerrain: tin);
+            Assert.InRange(r1, 100.0 * 1000.0 * 9.9, 100.0 * 1000.0 * 10.1);
+            Assert.Equal(0.0, f1, 9);
+            Assert.Equal(bump, store.SampleHeight(300, 300), 6);
+            // a design above the TIN fills only where the DEM is lower: the bump, higher than the fill level, stays
+            var fillPatch = Square(250, 250, 350, 350, FlatZ + 0.2, FlatZ + 0.2);
+            store.ApplyCertifiedTin(fillPatch, out _, out double f2, designTerrain: tin);
+            Assert.Equal(bump, store.SampleHeight(300, 300), 6);
+            Assert.True(f2 > 0.0);
+        }
     }
 }

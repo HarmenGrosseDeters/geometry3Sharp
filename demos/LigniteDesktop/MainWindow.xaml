@@ -125,6 +125,8 @@
                             <ComboBoxItem x:Name="ViewModeItem0" Content="Geological Strata (Reality)" />
                             <ComboBoxItem x:Name="ViewModeItem1" Content="Deposit: Seam Depth &amp; Synthetic Erftsprung" />
                             <ComboBoxItem x:Name="ViewModeItem2" Content="Elevation Contours (20 m) + Strata" />
+                            <ComboBoxItem x:Name="ViewModeItem3" Content="Cut / fill vs. original DGM (ΔZ)" />
+                            <ComboBoxItem x:Name="ViewModeItem4" Content="Slope angle classes (6 / 16 / 22 / 35°)" />
                         </ComboBox>
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
@@ -336,6 +338,7 @@
                         <ComboBox x:Name="CertDirCombo" SelectedIndex="0" Margin="0,2,0,4">
                             <ComboBoxItem x:Name="CertDirItem0" Content="Cut pit (upward slope)" />
                             <ComboBoxItem x:Name="CertDirItem1" Content="Fill dump (downward cone)" />
+                            <ComboBoxItem x:Name="CertDirItem2" Content="Mixed platform (cut + fill)" />
                         </ComboBox>
                         <Grid Margin="0,0,0,4">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -367,6 +370,7 @@
                         <WrapPanel Margin="0,2,0,4">
                             <Button x:Name="CertDesignBtn" Content="Compute certified design" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
                             <Button x:Name="CertApplyBtn" Content="Apply to terrain" Click="ApplyCertifiedSlope_Click" />
+                            <Button x:Name="CertUndoBtn" Content="Undo last bake" Click="UndoTerrainEdit_Click" />
                             <Button x:Name="CertClearBtn" Content="Clear overlay" Click="ClearCertifiedSlope_Click" />
                         </WrapPanel>
                         <TextBlock x:Name="CertTerrainSummaryText" Text="Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) &amp; TerrainSafetyLines." FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" />
