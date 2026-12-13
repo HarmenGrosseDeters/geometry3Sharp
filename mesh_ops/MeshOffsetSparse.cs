@@ -23,8 +23,8 @@ namespace gs
         internal List<Vector3i> FieldCellsForTests;
         internal Func<Vector3i, double> FieldValueForTests;
         internal Vector3i FieldDimsForTests;
-        /// <summary> (tests) the last Compute() ran on the sparse grid </summary>
-        internal bool UsedSparseGrid;
+        /// <summary> the last Compute() ran on the narrow-band (sparse) grid, because the dense grid would have exceeded MaxGridNodes (#2624) </summary>
+        public bool UsedSparseGrid;
         bool SparseNothingKept;
         /// <summary> (tests) nodes stored by the sparse grid of the last Compute() (0 for the dense path) </summary>
         internal long SparseStoredNodes;
@@ -107,7 +107,7 @@ namespace gs
             var band = new SparseBand();
             double ad = Math.Abs(d);
             if (nx > SparseMaxAxis || ny > SparseMaxAxis || nz > SparseMaxAxis) { band.TooLarge = true; return band; }
-            long maxStored = Math.Min(MaxStoredNodes, 1L << 27);   // (2^27 doubles are 1 GB: the arrays stay below the 2 GB limit of net48)
+            long maxStored = Math.Min(MaxStoredNodes, (1L << 27) - 16);   // (2^27 doubles are 1 GB: the arrays stay below the 2 GB limit of net48)
             double reach = 1.5 * h;
             Func<int, int, int, double> uAt = (i, j, l) => {
                 double dsq;

@@ -86,7 +86,7 @@ namespace gs
             InsideOut,
             /// <summary> Distance zero, not finite or above 2^900 in magnitude, RelativeCellSize / CellSize out of range (CellSize NaN or -infinity included), BandTolerance not finite, MaxBandSplitDepth negative </summary>
             InvalidParameters,
-            /// <summary> the grid would have more than MaxGridNodes nodes </summary>
+            /// <summary> the dense grid would have more than MaxGridNodes nodes and the sparse band (narrow-band grid, #2624) more than MaxStoredNodes (or an axis has more than 2^21 cells, or a pruning level is too large) </summary>
             GridTooLarge,
             /// <summary> nothing is left: the inset is beyond the thickness of the part (proven from the distances at the grid nodes, see NotResolved for the case that is not) </summary>
             Empty,
@@ -118,7 +118,7 @@ namespace gs
         public long MaxGridNodes = 64000000;
         /// <summary>
         /// The sparse grid (where the dense one exceeds MaxGridNodes) refuses a band with more stored nodes than this (GridTooLarge); no pruning level may keep more cells than this either (a memory guard).
-        /// A stored node costs about 60 bytes in the sparse phase and about 430 bytes with the contouring (measured, #2679): the default of 10 million is about 4 GB at most. Never more than 2^27 (the arrays stay below the 2 GB limit of net48); a pruning level that keeps more than 2^24 cells is refused too (its arrays need about 136 bytes per kept cell at the peak).
+        /// A stored node costs about 60 bytes in the sparse phase and about 430 bytes with the contouring (measured, #2679): the default of 10 million is about 4 GB at most. Never more than 2^27 - 16 (the arrays stay below the 2 GB limit of net48); a pruning level that keeps more than 2^24 cells is refused too (its arrays need about 136 bytes per kept cell at the peak).
         /// </summary>
         public long MaxStoredNodes = 10000000;
         /// <summary>
@@ -373,7 +373,7 @@ namespace gs
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
                     if (band.TooLarge) return fail(Status.GridTooLarge);
                     SparseStoredNodes = band.Stored;
-                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept || (d < 0 && band.MaxInsideU < ad - 0.8661 * h);
+                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept || (d < 0 && NodesExcludeAPart(band.MaxInsideU, ad, h));
                     phase("sparse");
                 } else {
                 // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
@@ -485,7 +485,7 @@ namespace gs
                         SuggestedCellSize = 0.25 * h * sInv;
                         return fail(Status.NotResolved);
                     }
-                    if (!(d < 0 && maxU >= ad - 0.8661 * h))
+                    if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
                     bool withinLimits = nodeCount * 8 <= MaxGridNodes && nodeCount * 8 <= (1 << 28) && nodeCount * 8 <= MaxRefinementNodes;
                     if (refinements < MaxCellRefinements && withinLimits) {
@@ -556,6 +556,9 @@ namespace gs
             ResultStatus = (NonManifoldTriangles == 0 && finite && result.IsClosed() && !result.VertexIndices().Any(v => result.IsBowtieVertex(v))) ? Status.Success : Status.Failed;
             return ResultStatus == Status.Success;
         }
+
+        /// <summary> (internal) the nodes prove that no part is left: the largest distance from the input among the nodes not known to be outside is below |d| less sqrt(3) / 2 h (u is 1-Lipschitz, a part left has a node of its cell within that of its deepest point) </summary>
+        internal static bool NodesExcludeAPart(double maxInsideU, double ad, double h) { return maxInsideU < ad - 0.8661 * h; }
 
         bool fail(Status status)
         {

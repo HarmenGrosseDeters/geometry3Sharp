@@ -338,8 +338,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0025, sparse.UsedCellSize, 12);
         }
 
+        // (Slow: 7-9 s for 1728 parts, the size the old per-level rule needs to refuse)
         // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxStoredNodes = the stored nodes is allowed, one less is not
         [Fact]
+        [Trait("Category", "Slow")]
         public void ScatteredParts_MaxStoredNodesAtTheStoredNodes_Succeeds()
         {
             var m = new DMesh3();
@@ -363,6 +365,69 @@ namespace geometry3Sharp.Tests
             var o = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.125, CancelF = () => ++calls > 4 };
             try { MeshOffset.ForceSparseForTests = true; Assert.False(o.Compute()); } finally { MeshOffset.ForceSparseForTests = false; }
             Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+        }
+
+        [Fact]
+        public void DefaultMaxStoredNodes_IsTenMillion() { Assert.Equal(10000000L, new MeshOffset(Box(), 0.1).MaxStoredNodes); }
+
+        // the rule of the Empty proof: strictly below |d| less 0.8661 cells (the half diagonal of a cell), the boundary pinned
+        [Fact]
+        public void NodesExcludeAPart_BoundaryIsHalfTheCellDiagonal()
+        {
+            double ad = 0.4, h = 0.1;
+            Assert.True(MeshOffset.NodesExcludeAPart(ad - 0.8661 * h - 1e-9, ad, h));
+            Assert.False(MeshOffset.NodesExcludeAPart(ad - 0.8661 * h, ad, h));
+            Assert.False(MeshOffset.NodesExcludeAPart(ad - 0.866 * h, ad, h));
+            Assert.False(MeshOffset.NodesExcludeAPart(ad - 0.8 * h, ad, h));
+            Assert.True(MeshOffset.NodesExcludeAPart(ad - 0.9 * h, ad, h));
+            Assert.True(MeshOffset.NodesExcludeAPart(0, ad, h));
+        }
+
+        // a polyhedral ball of inradius just above |d| left in an inset (a part exists), with a small far-away part that sets the box so that the ball's centre
+        // is the exact centre of a grid cell (the farthest a node can be from it, 0.866 cells): never Empty, on the dense and the sparse grid.
+        // Nodes whose side is not known count in the bound: with sideOf < 0 instead of <= 0 the nodes within 1.5 cells would be left out and Empty claimed
+        [Theory]
+        [InlineData(0.0005)]
+        [InlineData(0.02)]
+        public void BallAtACellCentre_IsNotEmpty_DenseAndSparse(double extraInradius)
+        {
+            double ad = 0.2, h = 0.5 * ad;
+            DMesh3 ball = CurvedSolids.Sphere(1.0, Vector3d.Zero, 8);
+            double inr = double.MaxValue;
+            foreach (int t in ball.TriangleIndices()) {
+                Index3i tv = ball.GetTriangle(t);
+                Vector3d a = ball.GetVertex(tv.a), b = ball.GetVertex(tv.b), c = ball.GetVertex(tv.c);
+                inr = Math.Min(inr, Math.Abs(Vector3d.Cross(b - a, c - a).Normalized.Dot(a)));
+            }
+            double scale = (ad + extraInradius) / inr;
+            double[] shiftAxis = { 0.1371, 0.2713, 0.3891 };             // MeshOffset's first grid shift
+            var centre = new Vector3d(0, 0, 0);
+            for (int a = 0; a < 3; ++a) centre[a] = 0.0 + h * (10 + 0.5 - 2 - shiftAxis[a]);     // origin = box min - 2 h - shift h, the box min is 0 (the small part)
+            var m = new DMesh3(ball);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, scale * m.GetVertex(v) + centre);
+            new MeshEditor(m).AppendMesh(DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(0.05, 0.05, 0.05)));   // it is gone after the inset: its nodes are not deeper than 0.025
+            double top = centre.x + scale;
+            Assert.InRange(top, 1.0, 1.99);                               // the extent is in [1, 2): the computation runs in the frame of the input
+            foreach (bool sparse in new[] { false, true }) {
+                MeshOffset o = Run(m, -ad, 0.5, sparse, true, x => x.MaxCellRefinements = 0);
+                Assert.NotEqual(MeshOffset.Status.Empty, o.ResultStatus);
+            }
+        }
+
+        // the unknown-side nodes of the dense test BallBetweenTheNodes_UnknownSideNodes_AreNotEmpty, on the sparse grid
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(0.1)]
+        [InlineData(0.2)]
+        public void BallBetweenTheNodes_UnknownSideNodes_AreNotEmpty_Sparse(double shift)
+        {
+            var g = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 8 };
+            g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            MeshTransforms.Translate(m, new Vector3d(shift, 0.7 * shift, 0.4 * shift));
+            MeshOffset o = Run(m, -0.48, 0.5, true, true, x => { x.RetryAtSuggestedCell = false; x.MaxCellRefinements = 0; });
+            Assert.True(o.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
         }
     }
 }
