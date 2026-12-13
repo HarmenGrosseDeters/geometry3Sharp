@@ -6,6 +6,8 @@
     <!-- -p:BenchNet48=true adds net48 (the netstandard2.0 build of the library), see benchmarks/net48-compare/README.md -->
     <TargetFrameworks Condition="'$(BenchNet48)' == 'true'">net10.0;net48</TargetFrameworks>
     <IsPackable>false</IsPackable>
+    <!-- tiered PGO adds instrumentation to the one-boolean-per-process runs: about 17 % of the cold time on master (#2673); rows before 2026-12-13 ran with it on -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
 
   <ItemGroup>
