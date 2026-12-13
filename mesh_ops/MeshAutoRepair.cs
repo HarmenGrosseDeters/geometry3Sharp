@@ -497,7 +497,7 @@ namespace gs
 					if (HoleFillMode == HoleFillModes.Liepa)
 						filled = new LiepaHoleFill(Mesh, loop).Apply();
 					if (filled == false) {
-						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop);
+						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
 						filled = filler.Apply();
 					}
 					if (filled == false) {
@@ -537,7 +537,7 @@ namespace gs
                 else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
                     filled = new LiepaHoleFill(Mesh, loop).Apply();
                 if (filled == false) {
-                    MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop);
+                    MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop) { CheckFill = false };   // (unchanged behaviour, #2657)
                     filled = filler.Apply();
                 }
 				if (filled == false) {

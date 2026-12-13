@@ -91,7 +91,7 @@ namespace gs
                 if (loop.VertexCount == 3)
                     ok = simple.Fill();
                 else {
-                    var minimal = new MinimalHoleFill(copy, loopOnCopy);
+                    var minimal = new MinimalHoleFill(copy, loopOnCopy) { CheckFill = false };   // (the wrap step resolves what the fill cuts)
                     ok = minimal.Apply() || simple.Fill();
                 }
                 if (ok)

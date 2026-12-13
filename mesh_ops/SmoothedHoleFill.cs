@@ -145,8 +145,18 @@ namespace gs
                     FillVertices = new int[0];
                     return false;
                 }
-                if (fill_result < 0)
+                if (fill_result < 0) {
+                    // a 3-vertex loop: the one triangle, which no attempt can change; judged as the others are (constrained mode only: #2657)
+                    if (ConstrainToHoleInterior && OffsetDistance <= 0 && fill_cuts_mesh(FillTriangles)) {
+                        foreach (int tid in FillTriangles)
+                            if (Mesh.IsTriangle(tid))
+                                Mesh.RemoveTriangle(tid, true, false);
+                        FillTriangles = new int[0];
+                        FillVertices = new int[0];
+                        return false;
+                    }
                     return true;
+                }
                 if (FillIsSound(Mesh, FillTriangles))
                     return true;
                 if (snapshot != null) break;
@@ -162,6 +172,13 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // the exact tests throw beyond their range of coordinates: the fill is not judged to cut then
+        bool fill_cuts_mesh(int[] tris)
+        {
+            try { return FillIntersectsMesh(Mesh, tris); }
+            catch (ArgumentException) { return false; }
         }
 
         // The snapshot is taken step by step, before each step that changes the mesh, from the triangles that step works on
@@ -484,27 +501,77 @@ namespace gs
                 if (LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(mesh, pair.a), LiepaHoleFill.UnitTriNormal(mesh, pair.b)) * MathUtil.Rad2Deg > limit)
                     return false;
 
-            List<int> near = new List<int>(fillList);
-            foreach (int tid in mesh.TriangleIndices()) {
-                if (fill.Contains(tid))
-                    continue;
+            return !FillIntersectsMesh(mesh, fillList);
+        }
+
+        // true if a triangle of fillTriangles intersects another triangle of the mesh or one another (exact test of
+        // MeshRepairMetrics; only pairs with a fill triangle count: intersections of the input are not ours). Ids that are no
+        // triangle are skipped.
+        internal static bool FillIntersectsMesh(DMesh3 mesh, IEnumerable<int> fillTriangles)
+        {
+            List<int> fillList = new List<int>();
+            foreach (int tid in fillTriangles)
+                if (mesh.IsTriangle(tid))
+                    fillList.Add(tid);
+            HashSet<int> fill = new HashSet<int>(fillList);
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in fillList) {
                 Index3i t = mesh.GetTriangle(tid);
-                AxisAlignedBox3d tb = new AxisAlignedBox3d(mesh.GetVertex(t.a));
-                tb.Contain(mesh.GetVertex(t.b)); tb.Contain(mesh.GetVertex(t.c));
-                // (an input triangle with a non-finite vertex cannot be judged; the exact test rejects it)
-                if (is_finite(tb.Min.x) == false || is_finite(tb.Min.y) == false || is_finite(tb.Min.z) == false ||
-                    is_finite(tb.Max.x) == false || is_finite(tb.Max.y) == false || is_finite(tb.Max.z) == false)
-                    continue;
-                if (box.Intersects(tb))
-                    near.Add(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = mesh.GetVertex(t[j]);
+                    if (is_finite(v.x) == false || is_finite(v.y) == false || is_finite(v.z) == false)
+                        return true;
+                    box.Contain(v);
+                }
             }
+            List<int> near = new List<int>(fillList);
+            Vector3d bmin = box.Min, bmax = box.Max;
+            // the scan of all triangles, in chunks of ids (in parallel for a large mesh; the chunks are joined in id order, so the result does not depend on the threads)
+            int maxTid = mesh.MaxTriangleID;
+            const int Chunk = 16384;
+            int chunks = (maxTid + Chunk - 1) / Chunk;
+            var found = new List<int>[chunks];
+            Action<int> scan = (c) => {
+                List<int> local = null;
+                int end = Math.Min(maxTid, (c + 1) * Chunk);
+                for (int tid = c * Chunk; tid < end; ++tid) {
+                    if (!mesh.IsTriangle(tid))
+                        continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d p = mesh.GetVertex(t.a), q = mesh.GetVertex(t.b), r = mesh.GetVertex(t.c);
+                    // the cheap rejections first, on the coordinates of the three corners (no box objects): a triangle whose three corners all lie beyond
+                    // one face of the fill's box cannot touch it (a NaN corner compares false and goes on to the exact test, which rejects it)
+                    if (p.x < bmin.x && q.x < bmin.x && r.x < bmin.x) continue;
+                    if (p.x > bmax.x && q.x > bmax.x && r.x > bmax.x) continue;
+                    if (p.y < bmin.y && q.y < bmin.y && r.y < bmin.y) continue;
+                    if (p.y > bmax.y && q.y > bmax.y && r.y > bmax.y) continue;
+                    if (p.z < bmin.z && q.z < bmin.z && r.z < bmin.z) continue;
+                    if (p.z > bmax.z && q.z > bmax.z && r.z > bmax.z) continue;
+                    // (an input triangle with a non-finite vertex cannot be judged; the exact test rejects it)
+                    if (!is_finite(p.x + p.y + p.z + q.x + q.y + q.z + r.x + r.y + r.z))
+                        continue;
+                    if (fill.Contains(tid))      // (the fill triangles are in near already; the hash lookup only for the few that pass the box)
+                        continue;
+                    (local ?? (local = new List<int>())).Add(tid);
+                }
+                found[c] = local;
+            };
+            if (chunks > 4)
+                gParallel.ForRange(chunks, scan);
+            else
+                for (int c = 0; c < chunks; ++c) scan(c);
+            for (int c = 0; c < chunks; ++c)
+                if (found[c] != null) near.AddRange(found[c]);
             DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
             sub.Compute(near);
-            foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(sub.SubMesh)) {
-                if (fill.Contains(sub.MapTriangleToBaseMesh(pair.a)) || fill.Contains(sub.MapTriangleToBaseMesh(pair.b)))
-                    return false;
-            }
-            return true;
+            return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
+        }
+
+        // boxes that overlap or touch (AxisAlignedBox3d.Intersects is open: flat triangles of one plane, as in axis-aligned CAD models, have
+        // boxes of zero thickness that it never meets, and triangles that touch at a box face would be missed: #2657)
+        internal static bool BoxesTouch(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        {
+            return !(b.Max.x < a.Min.x || b.Min.x > a.Max.x || b.Max.y < a.Min.y || b.Min.y > a.Max.y || b.Max.z < a.Min.z || b.Min.z > a.Max.z);
         }
 
         static bool is_finite(double x) { return double.IsNaN(x) == false && double.IsInfinity(x) == false; }

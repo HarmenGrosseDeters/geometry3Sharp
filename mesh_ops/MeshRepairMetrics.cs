@@ -48,6 +48,20 @@ namespace gs
             return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1);
         }
 
+        /// <summary>
+        /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// </summary>
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        {
+            Func<int, int, bool> pairOf = (ta, tb) => {
+                if (!isFill(ta) && !isFill(tb)) return false;
+                Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+            };
+            return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
+        }
+
         /// <summary> the intersecting triangle pairs (see SelfIntersections), each once, sorted </summary>
         public static List<Index2i> SelfIntersectionPairs(DMesh3 mesh)
         {

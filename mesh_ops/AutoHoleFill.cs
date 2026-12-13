@@ -11,8 +11,11 @@ namespace gs
     /// <summary>
     /// Fill one boundary loop of a mesh, in place. Work in progress: the idea is that this class analyzes
     /// the hole and chooses the filling strategy. Currently the classification always picks the minimal fill,
-    /// so Apply() runs MinimalHoleFill and, only if that fails, SmoothedHoleFill (remeshed to TargetEdgeLength,
-    /// constrained to the hole). Using MinimalHoleFill directly is equivalent except for that fallback.
+    /// so Apply() runs MinimalHoleFill and, only if that fails (or its fill intersects the mesh, #2657), LiepaHoleFill
+    /// (loop vertices only, triangles that meet the mesh are never chosen; loops up to its MaxLoopVertices) and then
+    /// SmoothedHoleFill (remeshed to TargetEdgeLength, constrained to the hole). Each stage's fill is checked for
+    /// intersections with the mesh; a true Apply() has none (a false one leaves the mesh's triangles as they were).
+    /// Using MinimalHoleFill directly is equivalent except for the fallbacks.
     ///
     /// Also contains prototype of filler that decomposes hole into spans based on normals and
     /// then uses PlanarSpansFiller. See comments, is not really functional.
@@ -39,6 +42,14 @@ namespace gs
         /// <summary> Currently never set by Apply() (stays null): use MinimalHoleFill directly to get the fill triangles </summary>
         public int[] FillTriangles;
 
+        /// <summary> (tests) the longest loop the Liepa stage takes; null = its default </summary>
+        internal int? LiepaMaxLoopVertices;
+        /// <summary> (tests) the minimal stage declines without trying </summary>
+        internal bool SkipMinimal;
+
+        /// <summary> the filler that made the fill of the last Apply(): "minimal", "liepa" or "smoothed" ("" after a false one) </summary>
+        public string UsedFill = "";
+
 
         /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
         public AutoHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
@@ -64,6 +75,7 @@ namespace gs
         public bool Apply()
         {
             UseFillType type = classify_hole();
+            UsedFill = "";
 
             bool bResult = false;
 
@@ -78,8 +90,18 @@ namespace gs
             else
                 bResult = fill_smooth();
 
-            if (bResult == false && type != UseFillType.SmoothFill)
+            if (bResult)
+                UsedFill = type == UseFillType.MinimalFill ? "minimal" : (type == UseFillType.SmoothFill ? "smoothed" : "other");
+
+            if (bResult == false && type == UseFillType.MinimalFill) {
+                bResult = fill_liepa();     // (a minimal fill that cuts through the surround: a triangulation of the loop that does not)
+                if (bResult) UsedFill = "liepa";
+            }
+
+            if (bResult == false && type != UseFillType.SmoothFill) {
                 bResult = fill_smooth();
+                if (bResult) UsedFill = "smoothed";
+            }
 
             return bResult;
         }
@@ -124,6 +146,14 @@ namespace gs
 
 
 
+        bool fill_liepa()
+        {
+            LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
+            if (LiepaMaxLoopVertices.HasValue) liepa.MaxLoopVertices = LiepaMaxLoopVertices.Value;
+            return liepa.Apply();
+        }
+
+
         bool fill_smooth()
         {
             SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, FillLoop);
@@ -160,6 +190,7 @@ namespace gs
 
         bool fill_minimal()
         {
+            if (SkipMinimal) return false;
             MinimalHoleFill minfill = new MinimalHoleFill(Mesh, FillLoop);
             bool bOK = minfill.Apply();
             return bOK;

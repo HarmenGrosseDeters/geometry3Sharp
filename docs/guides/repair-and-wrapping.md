@@ -147,15 +147,21 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 | Class | Best for |
 |---|---|
-| `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges |
+| `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges. Checked exactly (`CheckFill`): a fill that cuts the mesh is removed and `Apply()` returns false |
 | `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and refilled with shorter edges, else `Apply()` returns false and the mesh is unchanged |
 | `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
 | `gs.BiharmonicHoleFill` | Curved holes needing C^1 tangent continuity (sphere caps, fillets, paraboloids, saddles): `2^k`-normalized isotropic interior remeshing plus re-weighted cotangent bilaplacian fairing (`SparseCholesky`, boundary loop and 1-ring fixed), capped by `MaxFillTriangles` (4096) and exact `CheckFill` rollback |
-| `gs.AutoHoleFill` | General-purpose automatic hole filling across boundary loops |
+| `gs.AutoHoleFill` | General-purpose: `MinimalHoleFill`, then `LiepaHoleFill`, then `SmoothedHoleFill` where one declines; `UsedFill` names the filler. A true result does not intersect the mesh |
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
 
 `MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
+
+`LiepaHoleFill` never picks a triangle that meets the mesh (`AvoidMeshIntersections`; a bound on its work, `MaxAvoidanceWork` (150M units), ends it for large loops, then only the check of the finished fill decides; measured on an 89k-triangle mesh the work grows as about n^4.8 and the bound binds at loops of about 250 to 300 vertices). `CheckFill` of `MinimalHoleFill` and `LiepaHoleFill` scans the mesh once per hole; `MeshAutoRepair`, `BiharmonicHoleFill`, `MeshRobustRepair`'s wrap step and `WindingContouring` call `MinimalHoleFill` with `CheckFill` off (they check or resolve the result themselves).
+
+Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` per hole (387 holes of 10 triangles in a 356k-triangle mesh took 0.56 s without the check and 1.77 s with it, on 4 cores); to fill many holes set `CheckFill = false` and test the mesh once at the end (`MeshRepairMetrics.HasSelfIntersections`).
+
+`MeshAutoRepair` with `HoleFillMode.Liepa` does change: `LiepaHoleFill` there now avoids the surround and checks its fill.
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 

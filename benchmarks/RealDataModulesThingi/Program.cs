@@ -384,12 +384,13 @@ static partial class Program
     // surface and of random points of the removed triangles to the filled mesh, both over the hole diameter (hole_diam = diagonal of the removed triangles' box).
     static void HoleFill(DMesh3 mesh, double diag, ulong seed)
     {
-        var rng = new Rng(seed);
         var orig = new DMeshAABBTree3(mesh, true);
+        row["orig_not_clean"] = MeshRobustRepair.NotCleanReason(mesh, true);   // (#2657: is the input itself clean, self-intersections included)
         int[] sizes = { 20, 200, 2000 };
         int holesDone = 0;
         foreach (int target in sizes) {
             if (target * 10 > mesh.TriangleCount) continue;
+            var rng = new Rng(seed ^ (ulong)(target * 0x9E3779B1L));   // (one stream per hole size: a filler's sampling does not move the next hole)
             DMesh3 punched = null; List<int> removed = null; EdgeLoop loop = null;
             for (int attempt = 0; attempt < 30 && punched == null; ++attempt) {
                 int t0 = rng.Below(mesh.MaxTriangleID);
@@ -422,24 +423,83 @@ static partial class Program
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
                 EdgeLoop lp = loops.Loops[0];
-                int[] fillTris = null; bool ok; var sw = Stopwatch.StartNew();
+                int[] fillTris = null; bool ok; string minimalReason = null; var sw = Stopwatch.StartNew();
                 try {
                     switch (filler) {
-                        case "minimal": { var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "minimal": {
+                            var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles;
+                            minimalReason = f.FailureReason;
+                            break;
+                        }
                         case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
-                        default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
                     }
                 } catch (Exception e) { Defect(filler + "_exception", 1); row[k + "_error"] = Head(e.GetType().Name + ": " + e.Message); continue; }
                 row[k + "_ms"] = sw.ElapsedMilliseconds;
+                if (filler == "minimal") {   // (after the timing: these runs are not part of minimal_ms)
+                            {   // (#2657: is the unchecked Minimal fill the same on a second run)
+                                string K(DMesh3 q) => string.Join(";", q.TriangleIndices().Select(t => q.GetTriangle(t)).Select(t => t.a + "," + t.b + "," + t.c).OrderBy(x => x, StringComparer.Ordinal));
+                                var u1 = new DMesh3(punched); var u2 = new DMesh3(punched);
+                                new MinimalHoleFill(u1, new MeshBoundaryLoops(u1).Loops[0]) { CheckFill = false }.Apply();
+                                new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
+                                row[k + "_repeat_same"] = K(u1) == K(u2);
+                            }
+                            if (!ok) row[k + "_reason"] = Head(minimalReason);
+                            {   // (#2657: warm timing of the check: both fills once untimed, then the unchecked one first, 3 repetitions each, the median; the _ms above is the cold first call)
+                                double Time(bool check) {
+                                    var q = new DMesh3(punched); var qf = new MinimalHoleFill(q, new MeshBoundaryLoops(q).Loops[0]) { CheckFill = check };
+                                    long t0 = Stopwatch.GetTimestamp(); qf.Apply();
+                                    return (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
+                                }
+                                Time(false); Time(true);
+                                var tu = new double[3]; var tc = new double[3];
+                                for (int rep = 0; rep < 3; ++rep) { tu[rep] = Time(false); tc[rep] = Time(true); }
+                                Array.Sort(tu); Array.Sort(tc);
+                                row[k + "_warm_unchecked_ms"] = tu[1]; row[k + "_warm_checked_ms"] = tc[1];
+                            }
+                            {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
+                                var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
+                                var swu = Stopwatch.StartNew();
+                                row[k + "_unchecked_ok"] = uf.Apply();
+                                row[k + "_unchecked_ms"] = swu.ElapsedMilliseconds;
+                                if (row[k + "_unchecked_ok"] is bool ub && ub) row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true);
+                            }
+                }
                 row[k + "_ok"] = ok;
                 if (!ok) { row[k + "_declined"] = true; continue; }   // (a filler may decline a hole: counted, not a defect; an accepted fill must be right)
                 fillTris = NewTriangles(punched, m);   // (not the filler's own list: AutoHoleFill never sets it; a triangle is new when no triangle of the punched mesh has its vertices)
                 if (fillTris.Length == 0) { Defect(filler + "_ok_without_triangles", 1); continue; }
                 if (!m.IsClosed()) { Defect(filler + "_not_closed", 1); continue; }
                 string nc = MeshRobustRepair.NotCleanReason(m, true);
-                if (nc != "") { Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc); continue; }
+                if (nc != "") {
+                    Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc);
+                    if (nc == "self-intersections") {   // (#2657: which pairs: old/new triangles by vertex triple, and whether a vertex of the punched mesh moved)
+                        var oldKeys = new HashSet<(int, int, int)>(); foreach (int t in punched.TriangleIndices()) oldKeys.Add(Key(punched.GetTriangle(t)));
+                        int oo = 0, on = 0, nn2 = 0, pc = 0;
+                        foreach (var pr in MeshRepairMetrics.SelfIntersectionPairs(m)) {
+                            ++pc; bool a1 = oldKeys.Contains(Key(m.GetTriangle(pr.a))), b1 = oldKeys.Contains(Key(m.GetTriangle(pr.b)));
+                            if (a1 && b1) oo++; else if (a1 || b1) on++; else nn2++;
+                        }
+                        {   // the first pairs in detail
+                            int shown = 0; var det = new List<string>();
+                            foreach (var pr in MeshRepairMetrics.SelfIntersectionPairs(m)) {
+                                if (shown++ >= 3) break;
+                                Index3i ta = m.GetTriangle(pr.a), tb = m.GetTriangle(pr.b);
+                                int sh = 0; for (int x = 0; x < 3; ++x) for (int y = 0; y < 3; ++y) if (ta[x] == tb[y]) sh++;
+                                bool aNew = !oldKeys.Contains(Key(ta)), bNew = !oldKeys.Contains(Key(tb));
+                                int ntid = aNew ? pr.a : pr.b;
+                                det.Add($"shared={sh} aNew={aNew} bNew={bNew} aInFill={Array.IndexOf(fillTris, pr.a) >= 0} bInFill={Array.IndexOf(fillTris, pr.b) >= 0} newAloneIntersects={SmoothedHoleFill.FillIntersectsMesh(m, new[] { ntid })} fillIntersects={SmoothedHoleFill.FillIntersectsMesh(m, fillTris)} aDeg={m.GetTriArea(pr.a):G3} bDeg={m.GetTriArea(pr.b):G3}");
+                            }
+                            row[k + "_si_detail"] = string.Join(" | ", det);
+                        }
+                        int moved = 0; foreach (int v in punched.VertexIndices()) if (m.IsVertex(v) && (m.GetVertex(v) - punched.GetVertex(v)).LengthSquared > 0) moved++;
+                        row[k + "_si_pairs"] = pc; row[k + "_si_oldold"] = oo; row[k + "_si_oldnew"] = on; row[k + "_si_newnew"] = nn2; row[k + "_moved_vertices"] = moved;
+                        row[k + "_tri_delta"] = m.TriangleCount - punched.TriangleCount; row[k + "_loop_n"] = loop.VertexCount;
+                    }
+                    continue;
+                }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 row[k + "_area_ratio"] = fillArea / removedArea;
                 // patch -> original, original removed part -> filled mesh
@@ -459,8 +519,52 @@ static partial class Program
                 if (fillArea / removedArea > 4) Defect(filler + "_area_blowup", fillArea / removedArea);
             }
         }
+        BulkHoleFill(mesh, seed);
         row["holes_done"] = holesDone;
         if (holesDone == 0) { refused = "no punchable hole"; }
+    }
+
+    // #2657: many holes of 10 triangles in one mesh, filled one after the other by the checked and by the unchecked Minimal fill (the cost of the check per hole)
+    static void BulkHoleFill(DMesh3 mesh, ulong seed)
+    {
+        int holes = Math.Min(100, mesh.TriangleCount / 200);
+        if (holes < 5) return;
+        var rng = new Rng(seed ^ 0xB01D5EEDUL);
+        var m = new DMesh3(mesh);
+        var used = new HashSet<int>();
+        int made = 0;
+        for (int attempt = 0; attempt < holes * 20 && made < holes; ++attempt) {
+            int t0 = rng.Below(m.MaxTriangleID);
+            if (!m.IsTriangle(t0) || used.Contains(t0)) continue;
+            var set = new List<int> { t0 }; var inSet = new HashSet<int> { t0 };
+            for (int qi = 0; qi < set.Count && set.Count < 10; ++qi)
+                foreach (int nb in m.TriTrianglesItr(set[qi])) { if (set.Count >= 10) break; if (inSet.Add(nb)) set.Add(nb); }
+            if (set.Count < 10) continue;
+            // (keep the holes apart: no triangle around a removed one is shared with another hole)
+            var halo = new HashSet<int>(set);
+            foreach (int t in set) foreach (int nb in m.TriTrianglesItr(t)) halo.Add(nb);
+            if (halo.Any(used.Contains)) continue;
+            foreach (int t in halo) used.Add(t);
+            foreach (int t in set) m.RemoveTriangle(t, true, false);
+            ++made;
+        }
+        var probe = new MeshBoundaryLoops(m) { SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Ignore };
+        if (probe.Loops.Count < 5 || probe.Loops.Count > made + 50) return;
+        row["bulk_holes"] = probe.Loops.Count;
+        foreach (bool check in new[] { true, false }) {
+            var c = new DMesh3(m);
+            var loops = new MeshBoundaryLoops(c) { SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Ignore }.Loops.ToList();
+            int declined = 0, okCount = 0;
+            var sw = Stopwatch.StartNew();
+            foreach (EdgeLoop l in loops) {
+                try { if (new MinimalHoleFill(c, l) { CheckFill = check }.Apply()) ++okCount; else ++declined; }
+                catch (Exception) { ++declined; }
+            }
+            string name = check ? "bulk_checked" : "bulk_unchecked";
+            row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_ok"] = okCount; row[name + "_declined"] = declined;
+            if (!check) row["bulk_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(c, true);
+            else row["bulk_checked_notclean"] = MeshRobustRepair.NotCleanReason(c, true);
+        }
     }
 
     static int[] NewTriangles(DMesh3 before, DMesh3 after)

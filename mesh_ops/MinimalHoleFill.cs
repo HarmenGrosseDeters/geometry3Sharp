@@ -19,9 +19,13 @@ namespace gs
     /// quality (OptimizeTriangles). Good for mechanical / CAD holes; use SmoothedHoleFill for a smooth,
     /// evenly tessellated patch, PlanarHoleFiller for (possibly nested) planar holes.
     ///
-    /// The mesh is modified in place. Apply() returns false only if the initial fan fill fails (eg the fill
-    /// would create non-manifold edges); no triangles are added then. Its parameters are
-    /// scale independent.
+    /// The mesh is modified in place. Apply() returns false if the initial fan fill fails (eg the fill
+    /// would create non-manifold edges), or, with <see cref="CheckFill"/> (default), if the finished fill intersects the
+    /// mesh or itself (the fill only uses the loop vertices, so on a bumpy or curved surround its chords can cut through
+    /// the surface: 7 % of 20-triangle holes and more than half of 2000-triangle holes of real models, #2657); the fill is
+    /// removed again then, the mesh keeps its triangles and <see cref="FailureReason"/> says why. Use LiepaHoleFill, which
+    /// only picks triangles that do not meet the mesh, or SmoothedHoleFill for such a hole (AutoHoleFill tries them in turn).
+    /// Its parameters are scale independent.
     /// </summary>
     public class MinimalHoleFill
     {
@@ -38,6 +42,14 @@ namespace gs
         public bool OptimizeTriangles = true;
         /// <summary> allowed change of the curvature metric for a quality-improving flip </summary>
         public double DevelopabilityTolerance = 0.0001;
+        /// <summary>
+        /// check the finished fill exactly for intersections with the mesh and itself; if it has one, remove the fill and
+        /// return false (<see cref="FailureReason"/>). Cost: a scan of the mesh's triangle boxes and the exact test of the
+        /// triangles near the fill.
+        /// </summary>
+        public bool CheckFill = true;
+        /// <summary> why the last Apply() returned false (empty after a success) </summary>
+        public string FailureReason = "";
 
         /*
          *  Outputs
@@ -71,17 +83,23 @@ namespace gs
         /// <returns>false if the initial fan fill failed (mesh unchanged), true otherwise</returns>
         public bool Apply()
         {
+            FailureReason = "";
+            // the triangles around the loop before the fill: the back propagation can split an edge of the mesh (a fill diagonal that is
+            // an edge outside already), which changes two of them; the check then judges those as part of the fill
+            HashSet<(int, int, int)> aroundBefore = CheckFill ? triples_around_loop() : null;
             // do a simple fill
             SimpleHoleFiller simplefill = new SimpleHoleFiller(Mesh, FillLoop);
             int fill_gid = Mesh.AllocateTriangleGroup();
             bool bOK = simplefill.Fill(fill_gid);
-			if (bOK == false)
-				return false;
+			if (bOK == false) {
+                FailureReason = "the fan fill could not be added (non-manifold edge)";
+                return false;
+            }
 
             if (FillLoop.Vertices.Length <= 3) {
                 FillTriangles = simplefill.NewTriangles;
                 FillVertices = new int[0];
-                return true;
+                return finish_checked(aroundBefore);
             }
 
             // extract the simple fill mesh as a submesh, via RegionOperator, so we can backsub later
@@ -373,13 +391,65 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
-            return true;
+            return finish_checked(aroundBefore);
 
         }
 
 
 
 
+
+        // the check of the finished fill (CheckFill): an intersecting fill is removed again
+        bool finish_checked(HashSet<(int, int, int)> aroundBefore)
+        {
+            if (CheckFill && fill_intersects_mesh(aroundBefore)) {
+                foreach (int tid in FillTriangles)
+                    if (Mesh.IsTriangle(tid))
+                        Mesh.RemoveTriangle(tid, true, false);
+                FillTriangles = new int[0];
+                FillVertices = new int[0];
+                FailureReason = "the fill intersects the mesh";
+                return false;
+            }
+            return true;
+        }
+
+        // the exact tests cannot judge coordinates beyond their range (they throw): the fill is kept then, as before the check
+        bool fill_intersects_mesh(HashSet<(int, int, int)> before)
+        {
+            try { return SmoothedHoleFill.FillIntersectsMesh(Mesh, changed_triangles(before)); }
+            catch (ArgumentException) { return false; }
+        }
+
+        static (int, int, int) triple(Index3i t)
+        {
+            int a = t.a, b = t.b, c = t.c, x;
+            if (a > b) { x = a; a = b; b = x; }
+            if (b > c) { x = b; b = c; c = x; }
+            if (a > b) { x = a; a = b; b = x; }
+            return (a, b, c);
+        }
+
+        HashSet<(int, int, int)> triples_around_loop()
+        {
+            var set = new HashSet<(int, int, int)>();
+            foreach (int v in FillLoop.Vertices)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    set.Add(triple(Mesh.GetTriangle(t)));
+            return set;
+        }
+
+        // the fill triangles and the triangles around the loop that were not there before (a split edge of the mesh changes its two triangles)
+        List<int> changed_triangles(HashSet<(int, int, int)> before)
+        {
+            var res = new List<int>(FillTriangles);
+            var seen = new HashSet<int>(res);
+            foreach (int v in FillLoop.Vertices)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (!before.Contains(triple(Mesh.GetTriangle(t))) && seen.Add(t))
+                        res.Add(t);
+            return res;
+        }
 
         /// <summary>
         /// An interior edge of the fill between two loop vertices that are already joined by an edge of the mesh outside
