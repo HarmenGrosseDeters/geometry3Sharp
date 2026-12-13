@@ -14,11 +14,20 @@ Throughout this tutorial, the **"classic pattern"** rows run those 1.0.324 call 
 
 Both routes start identically: you either assemble triangles manually via `AppendVertex` / `AppendTriangle` (outward counter-clockwise winding) or evaluate a generator from `g3` and call `.Generate().MakeDMesh()`. Vertex coordinates and normal accumulations remain `double`, while `DMesh3` stores indexed vertex/triangle/edge incidence lists on the fly.
 
+<!-- snippet: Tutorial01MeshCreationAndQueriesExample.cs#inspect -->
 ```csharp
-DMesh3 sphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(edgeVertices: 16);
-var report = Tutorial01MeshCreationAndQueriesExample.InspectMesh(sphere);
-// report.IsClosed == true, report.CheckValidity == true, report.NotCleanReason == ""
+Vector2d va = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex);
+return new InspectionReport {
+    VertexCount = mesh.VertexCount,
+    TriangleCount = mesh.TriangleCount,
+    IsClosed = mesh.IsClosed(),
+    CheckValidity = mesh.CheckValidity(false, FailMode.ReturnOnly),
+    NotCleanReason = MeshRobustRepair.NotCleanReason(mesh),
+    Volume = va.x,
+    Area = va.y
+};
 ```
+<!-- /snippet -->
 
 Usage note: there is no one-argument `Volume(mesh)` helper; `MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex)` returns signed volume in `.x` and surface area in `.y`.
 
@@ -40,9 +49,26 @@ Upstream 1.0.324 workflows commonly defaulted to binary STL for quick geometry i
 
 In [Tutorial01MeshCreationAndQueriesExample.cs](../../examples/Tutorial01MeshCreationAndQueriesExample.cs), `CompareFileIo` shifts a closed radius-`1 m` sphere (`EdgeVertices = 16`, `2,700` triangles) to `(500000, 5000000, 30)`, exports it through each format on the current library, reads each file back with `StandardMeshReader.ReadFile`, and measures the maximum surface distance of every reloaded vertex:
 
+<!-- snippet: Tutorial01MeshCreationAndQueriesExample.cs#file-io -->
 ```csharp
-var ioMetrics = Tutorial01MeshCreationAndQueriesExample.CompareFileIo(tempDir, sphere);
+string path = Path.Combine(directory, fileName);
+IOWriteResult wrote = StandardMeshWriter.WriteMesh(path, mesh, opts);
+if (wrote.code != IOCode.Ok)
+    throw new IOException($"write failed ({label}): {wrote.message}");
+
+var builder = new DMesh3Builder();
+IOReadResult read = StandardMeshReader.ReadFile(path, ReadOptions.Defaults, builder);
+if (read.code != IOCode.Ok || builder.Meshes.Count == 0)
+    throw new IOException($"read failed ({label}): {read.message}");
+
+DMesh3 loaded = builder.Meshes[0];
+double maxSqr = 0.0;
+foreach (int vid in loaded.VertexIndices()) {
+    refTree.FindNearestTriangle(loaded.GetVertex(vid), out double d2);
+    if (d2 > maxSqr) maxSqr = d2;
+}
 ```
+<!-- /snippet -->
 
 ### Measured UTM Round-Trip Comparison
 
@@ -56,6 +82,8 @@ var ioMetrics = Tutorial01MeshCreationAndQueriesExample.CompareFileIo(tempDir, s
 
 File byte counts are platform- and runtime-dependent: `stl-ascii` writes CRLF newlines on Windows vs. LF on Linux, and `3mf` zip compression differs across OS/zlib implementations, while `Max Error` and `Closed` match across platforms.
 
+![UTM binary STL quantization collapse vs. closed 3MF solid](assets/t01-utm-io-comparison.png)
+
 At `(500000, 5000000, 30)`, binary STL quantization exceeds the edge length of the `1 m` sphere (`~0.13 m` at face centers for `EdgeVertices = 16`), collapsing vertices onto shared coordinates so `STLReader` cannot weld back a closed mesh (`IsClosed() == false`, `0.199 m` max error). By contrast, `ply-binary`, `3mf`, `glb`, and `#1803` `double`-parsed `stl-ascii` all round-trip as closed watertight solids. (If binary STL is required externally, translate to the centroid before writing and shift back after reading; see [File Formats & I/O](../file-formats.md).)
 
 ---
@@ -64,11 +92,24 @@ At `(500000, 5000000, 30)`, binary STL quantization exceeds the edge length of t
 
 Building `new DMeshAABBTree3(mesh, autoBuild: true)` uses the exact same class as in 2017, yet both the internal boxes and every query predicate were upgraded for UTM coordinates, exact shared-edge watertightness, exact winding numbers, and multi-core throughput.
 
+<!-- snippet: Tutorial01MeshCreationAndQueriesExample.cs#tree-traversal -->
 ```csharp
-var watertight = Tutorial01MeshCreationAndQueriesExample.VerifyWatertightQueries(sphere);
-var batch = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(
-    sphere, queryCount: 20000, warmupRuns: 1, timedRuns: 5);
+var sphereTree = new DMeshAABBTree3(utmSphere, autoBuild: true);
+AxisAlignedBox3d sb = utmSphere.GetBounds();
+double sphereScale = 0.5 * sb.MaxDim;
+Vector3d probe = sb.Center + sphereScale * Vector3d.AxisZ;
+double radius = 0.35 * sphereScale;
+var capBox = new AxisAlignedBox3d(probe, radius);
+var visited = new HashSet<int>();
+sphereTree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
+    NextBoxDF = (box, depth) => box.Intersects(capBox),
+    NextTriangleF = tid => {
+        if (utmSphere.GetTriBounds(tid).Intersects(capBox))
+            visited.Add(tid);
+    }
+});
 ```
+<!-- /snippet -->
 
 ### Key Behavioral Changes (`DMeshAABBTree3`)
 
@@ -87,6 +128,30 @@ var batch = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(
 | `TreeTraversal` with `NextBoxDF` around north pole (`r = 0.35 m`) | Compared visited cap triangles vs. brute-force bounds scan | `162 / 162` matched (`2,700` total tris; `94.0%` culled) |
 
 ### Measured Throughput: Classic Serial Loop vs. `MeshBatchQueries` (`20,000` Queries)
+
+<!-- snippet: Tutorial01MeshCreationAndQueriesExample.cs#batch-queries -->
+```csharp
+sw.Restart();
+BatchStatus stR = MeshBatchQueries.IntersectBatch(tree, rays, batchRays);
+double bRayMs = sw.Elapsed.TotalMilliseconds;
+if (stR != BatchStatus.Ok) throw new InvalidOperationException("IntersectBatch failed: " + stR);
+
+sw.Restart();
+BatchStatus stN = MeshBatchQueries.NearestPointBatch(tree, points, batchNearest);
+double bNearMs = sw.Elapsed.TotalMilliseconds;
+if (stN != BatchStatus.Ok) throw new InvalidOperationException("NearestPointBatch failed: " + stN);
+
+sw.Restart();
+BatchStatus stC = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideCross, InsideMethod.Crossings);
+double bInCrossMs = sw.Elapsed.TotalMilliseconds;
+if (stC != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(Crossings) failed: " + stC);
+
+sw.Restart();
+BatchStatus stW = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideWinding, InsideMethod.ExactWindingNumber);
+double bInWindingMs = sw.Elapsed.TotalMilliseconds;
+if (stW != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(ExactWindingNumber) failed: " + stW);
+```
+<!-- /snippet -->
 
 Measured in `Release` via `Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(CreateUtmSphere(16), 20000, warmupRuns: 1, timedRuns: 5)` on `.NET 10.0.12`, Windows (`12` logical cores; `18,000` ray hits, `10,000` interior points). Wall times and speedups are machine- and run-dependent (cold single runs or smaller/shared hosts yield lower speedups), while `0` bit mismatches is deterministic:
 
