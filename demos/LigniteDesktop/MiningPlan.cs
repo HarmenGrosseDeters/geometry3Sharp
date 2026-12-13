@@ -218,6 +218,7 @@ namespace LigniteDesktop
             ["AutoExpander"] = ("Auto & Semi-Auto Operation (Multi-Bagger & Spreaders)", "Auto- & Halbautomatik-Betrieb (Mehrere Bagger & Absetzer)"),
             ["AutoExcCountFmt"] = ("Excavators: {0:F0}", "Anzahl Bagger: {0:F0}"),
             ["AutoSpreaderCountFmt"] = ("Spreaders: {0:F0}", "Anzahl Absetzer: {0:F0}"),
+            ["VolumeAlphaFmt"] = ("Planned zone opacity: {0:F0}%", "Markierungs-Deckkraft: {0:F0}%"),
             ["AutoStartBtn"] = ("Auto-Plan & Start", "Auto-Plan & Start"),
             ["SemiAutoStartBtn"] = ("Semi-Auto (Zones)", "Halbautomatisch (Umringe)"),
             ["OptimizeCoalBtn"] = ("Coal Optimization (Monte Carlo)", "Kohle-Optimierung (Monte Carlo)"),

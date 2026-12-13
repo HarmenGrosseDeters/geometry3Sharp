@@ -156,6 +156,8 @@
                         <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 2" />
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />
+                        <Slider x:Name="VolumeAlphaSlider" Minimum="0" Maximum="35" Value="10" ValueChanged="VolumeAlpha_Changed" />
                         <WrapPanel>
                             <Button x:Name="AutoStartBtn" Content="Auto-Plan &amp; Start" Style="{StaticResource PrimaryBtn}" Click="AutoStart_Click" />
                             <Button x:Name="SemiAutoStartBtn" Content="Semi-Auto (Zones)" Style="{StaticResource PrimaryBtn}" Click="SemiAutoStart_Click" />
@@ -480,7 +482,7 @@
                         <TextBlock x:Name="MinRadiusLabelText" Text="Min turning radius: 60 m" />
                         <Slider x:Name="RadiusSlider" Minimum="30" Maximum="150" Value="60" ValueChanged="Radius_Changed" />
                         <TextBlock x:Name="TimeScaleLabelText" Text="Time-lapse: x40 (real: 2–10 m/min)" />
-                        <Slider x:Name="TimeSlider" Minimum="1" Maximum="400" Value="40" ValueChanged="Time_Changed" />
+                        <Slider x:Name="TimeSlider" Minimum="1" Maximum="3000" Value="40" ValueChanged="Time_Changed" />
                         <CheckBox x:Name="TimelapseCheck" Content="Time-lapse drive with chase camera" IsChecked="True" />
                         <TextBlock x:Name="TimelapseDurLabelText" Text="Full drive in 10 s" />
                         <Slider x:Name="TimelapseSlider" Minimum="4" Maximum="40" Value="10" ValueChanged="SliderLabel_ValueChanged" />

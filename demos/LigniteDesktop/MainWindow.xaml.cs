@@ -423,8 +423,8 @@ namespace LigniteDesktop
                     float window = MathF.Max(2f, high + deep);
                     float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
                     float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
-                    // Planned bench excavation envelope across all stations + highlighted active station
-                    int step = Math.Max(1, ex.Stations.Count / 16);
+                    // Planned bench excavation envelope (thinned to avoid opaque alpha stacking) + highlighted active station
+                    int step = Math.Max(1, ex.Stations.Count / 6);
                     for (int i = 0; i < ex.Stations.Count; i += step) {
                         var st = ex.Stations[i];
                         float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
@@ -436,14 +436,14 @@ namespace LigniteDesktop
                     sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, curZ - deep, window, tanB, activeCol));
                 }
 
-                // Planned dumping zones along each Absetzer Kippstrosse
+                // Planned dumping zones along each Absetzer Kippstrosse (thinned to prevent double-opacity stacking)
                 foreach (var (_, _, agent, bench) in _auto.Spreaders) {
                     if (bench == null || bench.Points.Count < 2) continue;
                     var dumpCol = agent.Mode == DumpMode.Hochschuettung
                         ? new Vector3(0.25f, 0.85f, 0.35f)
                         : new Vector3(0.95f, 0.68f, 0.18f);
                     float sideSign = agent.DumpToRight ? -1f : 1f;
-                    int segs = Math.Max(4, (int)(bench.LengthM / 60.0));
+                    int segs = Math.Clamp((int)(bench.LengthM / 110.0), 2, 5);
                     for (int k = 0; k <= segs; ++k) {
                         double d = bench.LengthM * ((double)k / segs);
                         Vector2 p = bench.SamplePointAt(d);
@@ -689,13 +689,22 @@ namespace LigniteDesktop
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
             if (_auto.IsActive) {
                 float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
-                _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles, ResolveCoalAssayAt);
+                // Sub-step high time-lapse frames (up to x3000) into <= 6 s chunks so crawler travel,
+                // boom slewing, belt transit, and DumpTerrace stay smooth and strictly volume-accurate.
+                int subSteps = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
+                float subDt = sdt / subSteps;
+                float subRealDt = realDt / subSteps;
+                var allAutoTiles = new HashSet<int>();
+                for (int s = 0; s < subSteps; ++s) {
+                    _auto.Step(subDt, subRealDt, _store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    foreach (int t in stepTiles) allAutoTiles.Add(t);
+                }
                 UpdateMachinePoses();
-                if (autoTiles.Count > 0) {
-                    Viewport.UpdateTileSlices(autoTiles);
+                if (allAutoTiles.Count > 0) {
+                    Viewport.UpdateTileSlices(allAutoTiles.ToList());
                     UpdateTelemetry();
                 }
-                _overlayTimer += sdt;
+                _overlayTimer += realDt;
                 if (_overlayTimer >= 0.12) {
                     _overlayTimer = 0;
                     RefreshOverlay();
@@ -706,20 +715,27 @@ namespace LigniteDesktop
             }
             if (_auto.FreezesBelts) return;   // after a stop the belts and spreaders stand still; the manual spreader must not take over the auto belts
             if (ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
+            float manualRealDt = sdt / MathF.Max(1f, Viewport.TimeScale);
+            int mSub = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
+            float mSubDt = sdt / mSub;
+            var allDumpedTiles = new HashSet<int>();
             _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
-            _conveyor.Step(sdt, _spreader);
-            _spreader.Step(sdt, _store, _conveyor.DumpBenchSegment, out var dumpedTiles);
+            for (int s = 0; s < mSub; ++s) {
+                _conveyor.Step(mSubDt, _spreader);
+                _spreader.Step(mSubDt, _store, _conveyor.DumpBenchSegment, out var stepTiles);
+                foreach (int t in stepTiles) allDumpedTiles.Add(t);
+            }
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
             UpdateMachinePoses();
 
-            if (dumpedTiles.Count > 0) {
-                Viewport.UpdateTileSlices(dumpedTiles);
+            if (allDumpedTiles.Count > 0) {
+                Viewport.UpdateTileSlices(allDumpedTiles.ToList());
                 UpdateTelemetry();
             }
 
-            _overlayTimer += sdt;
+            _overlayTimer += manualRealDt;
             bool activeFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
-            if ((activeFlow && _overlayTimer >= 0.08) || _overlayTimer >= 0.5) {
+            if ((activeFlow && _overlayTimer >= 0.12) || _overlayTimer >= 0.5) {
                 _overlayTimer = 0;
                 RefreshOverlay();
                 if (activeFlow) UpdateTelemetry();
@@ -1027,6 +1043,7 @@ namespace LigniteDesktop
             if (!_init) return;
             if (AutoExcCountText != null) AutoExcCountText.Text = UiStrings.Format("AutoExcCountFmt", AutoExcCountSlider.Value);
             if (AutoSpreaderCountText != null) AutoSpreaderCountText.Text = UiStrings.Format("AutoSpreaderCountFmt", AutoSpreaderCountSlider.Value);
+            if (VolumeAlphaLabelText != null && VolumeAlphaSlider != null) VolumeAlphaLabelText.Text = UiStrings.Format("VolumeAlphaFmt", VolumeAlphaSlider.Value);
             if (SweepLabelText != null) SweepLabelText.Text = UiStrings.Format("SweepFmt", SweepSlider.Value);
             if (DepthLabelText != null) DepthLabelText.Text = UiStrings.Format("DepthFmt", DepthSlider.Value);
             if (BatterLabelText != null) BatterLabelText.Text = UiStrings.Format("BatterFmt", BatterSlider.Value);
@@ -1263,6 +1280,7 @@ namespace LigniteDesktop
 
         void Radius_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.MinTurnRadius = (float)RadiusSlider.Value; UpdateSliderLabels(); } }
         void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.TimeScale = (float)TimeSlider.Value; UpdateSliderLabels(); } }
+        void VolumeAlpha_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init && VolumeAlphaSlider != null) { Viewport.VolumeOverlayAlpha = (float)(VolumeAlphaSlider.Value / 100.0); UpdateSliderLabels(); } }
 
         void CamOverview_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("overview");
         void CamPit_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("pit");

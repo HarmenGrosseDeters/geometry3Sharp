@@ -419,6 +419,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
+        /// <summary> Opacity of planned excavation/dumping volume overlays (0..0.4; default 0.10 keeps terrain clearly visible). </summary>
+        public float VolumeOverlayAlpha = 0.10f;
         public double SimSeconds;
         public int ViewMode;
         public event Action<float> OnFrameTick;
@@ -1907,7 +1909,14 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
-            if (_volVB != null && _volIdx > 0) DrawTranslucentSurface(_volVB, _volIB, _volIdx, 0.28f, false);
+            if (_volVB != null && _volIdx > 0 && VolumeOverlayAlpha > 0.005f) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsMesh); // front-face cull avoids double-layering closed volume shells
+                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, VolumeOverlayAlpha);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+            }
 
             _ctx.PSSetShaderResource(1, null);
             _swapChain.Present(1, PresentFlags.None);
