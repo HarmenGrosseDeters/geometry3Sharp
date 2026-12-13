@@ -638,8 +638,8 @@ namespace gs
         /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
         /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar), unless
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
-        /// an inside-out body). Limits: a flagged shell that meets a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an inside-out body
-        /// is not reversed, and the scene differs from its mirror; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
+        /// an inside-out body). Limits: a flagged shell that touches, dents or crosses the wall of a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an
+        /// inside-out body is reversed with the body, and the scene differs from its mirror; identical outward and inward shells with a small shell inside stay refused, as before; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {

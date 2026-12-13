@@ -370,7 +370,9 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = new DMesh3(mirror);
                 m.ReverseOrientation(false);
                 Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(mirror, sim), null));
-                // (the inside-out body is a limit: its outward cavity that touches the wall keeps its orientation like a crossing part, and the repair keeps the cavity only for the mirror)
+                // (the inside-out body is a limit: its outward cavity that touches the wall keeps its orientation like a crossing part, so only the body is reversed
+                // and the cavity is not kept as for the mirror; the flips pin the check that a flagged shell meeting its container keeps its orientation)
+                Assert.Single(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, sim), null));
             }
         }
 
@@ -391,6 +393,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Mesh));
             Assert.True(va < 1000 - 4, $"the cavity is kept: volume {va}");
+            // (the body is reversed and the cavity that touches its wall keeps its orientation, so it merges into the body: 1000 at the wall, 1002.4 where it dents it,
+            // by the part of the cavity outside the body; the cavity's own volume would give 992 and 994.4)
+            Assert.Equal(x == 4.0 ? 1000.0 : 1002.4, vb, 6);
         }
 
         [Fact]
@@ -498,15 +503,56 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
-        public void AThinWalledHollowBody_KeepsItsCavity_InEveryFrame(string name)
+        public void ACavityThatFillsTheBodyAndTouchesOneWall_IsACavity_InEveryFrame(string name)
         {
-            // the wall (1e-5) is below the depth of the samples (1e-4 of the diagonal): the points of the body's surface lie inside the cavity as well, but the cavity is in
-            // the box of the body, so it is a cavity, not a crossing part (found on corpus model 42322)
+            // a cavity of half size 5 - 1e-5 at (1e-5, 0, 0) in a body of half size 5: its box lies in the body's, one wall touches, the other five are 2e-5 thick. The body's
+            // surface lies mostly inside the cavity too (below the depth of the samples), but the cavity is in the box of the body, so it is a cavity, not a crossing part
+            // (found on corpus model 42322; the mutual test must not apply to the enclosing candidates)
             DMesh3 m = Box(Vector3d.Zero, 5.0);
-            DMesh3 c = Box(Vector3d.Zero, 5.0 - 1e-5);
+            DMesh3 c = Box(new Vector3d(1e-5, 0, 0), 5.0 - 1e-5);
             c.ReverseOrientation(false);
             MeshEditor.Append(m, c);
             Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ACavityMostlyInsideTheBody_ButBelowTheThreshold_IsNotFlipped_InEveryFrame(string name)
+        {
+            // an inward cube of half size 1 at x = 4.85 pokes 0.85 out of a body of half size 5: 57.5 % of its surface lies inside, more than half, so it is a cavity (the
+            // share must exceed 0.5, not 0.6)
+            DMesh3 m = InwardIn(Fine(Box(new Vector3d(4.85, 0, 0), 1.0)), 5.0);
+            Assert.Empty(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
+        }
+
+        [Fact]
+        public void CavitiesPokingThroughTheWall_BuildNoTreePerCavity()
+        {
+            // cavities whose box pokes out of the body's (they are no candidates) and most of whose surface lies in the body's box: the box share is tested first,
+            // so only the body's tree is built, one for all of them
+            foreach (int n in new[] { 30, 120 }) {
+                DMesh3 m = Box(Vector3d.Zero, 50.0);
+                for (int k = 0; k < n; ++k) {
+                    DMesh3 c = Box(new Vector3d(49.9, -45 + 90.0 * (k % 20) / 20, -45 + 90.0 * (k / 20) / 20), 0.3);
+                    c.ReverseOrientation(false);
+                    MeshEditor.Append(m, c);
+                }
+                MeshPostRepairCleanup.ContainerTreesBuilt = 0;
+                Assert.Empty(MeshPostRepairCleanup.OrientationFlips(m, null));
+                Assert.Equal(1, MeshPostRepairCleanup.ContainerTreesBuilt);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AClosedFlatBox_InAnInsideOutBody_IsNotReversedWithIt(string name)
+        {
+            // a closed box of zero thickness has volume 0, no orientation: it is no outward cavity of the inside-out body (the flag needs a positive volume), only the body is reversed
+            DMesh3 m = Box(Vector3d.Zero, 5.0);
+            m.ReverseOrientation(false);
+            var flat = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0)), NoSharedVertices = false }.Generate().MakeDMesh();
+            MeshEditor.Append(m, flat);
+            Assert.Single(MeshPostRepairCleanup.OrientationFlips(Invariance.Transformed(m, Similarity.ByName(name)), null));
         }
 
         [Fact]
