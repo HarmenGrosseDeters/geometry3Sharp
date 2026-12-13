@@ -29,3 +29,5 @@ writes the summary; it declares the run invalid if the canary model 112544 is no
 `unreferenced_verts` (vertices no triangle uses; they are ignored by every measure and by the DT), `dt_not_inserted` and `dt_tris_skipped` (DT
 vertices or input triangles the DT build could not take; such meshes are left out of the "nothing missing" share). The summarizer takes the expected
 id list and the selftest output and exits 1 when the canary, an expected id or `SELFTEST OK` is missing.
+
+The STL is read with the identical-vertex weld only (`Program.ReadExact`), so the exact PLC criterion sees the file's own vertices. The census runs no repair; the repaired arm belongs to step 1. Shard time budget: after `G3_CENSUS_BUDGET_S` (default 19800 s) the remaining ids get `NOT_REACHED` rows and the summary calls the run invalid.

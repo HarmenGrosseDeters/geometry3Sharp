@@ -35,6 +35,7 @@ env:
   TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
   G3_CENSUS_MAX_TRIS: ${{ inputs.max_tris || '300000' }}
 
+# A third dispatch of the same ref replaces the pending second one (queued runs are limited to one per group).
 concurrency:
   group: tet-cdt-census-${{ inputs.ref || 'master' }}
   cancel-in-progress: false
@@ -76,6 +77,12 @@ jobs:
                   raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
               return int(v)
           n = num("SHARDS", 1, 8); num("TIMEOUT_S", 30, 1200); num("G3_CENSUS_MAX_TRIS", 1000, 1000000)
+          ids = set()
+          for f in ("benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt", "benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt"):
+              ids |= {l.strip().removesuffix(".stl") for l in open(f) if l.strip()}
+          ids.add("112544")
+          worst = -(-len(ids) // n) * int(os.environ["TIMEOUT_S"]) / 60
+          print("::notice::%d ids, %d shards, worst case %.0f min per shard if every mesh timed out (shard budget 330 min; ids beyond it become NOT_REACHED and the run is invalid)" % (len(ids), n, worst), file=__import__("sys").stderr)
           print("matrix=" + json.dumps(list(range(n))))
           PY
       - uses: actions/upload-artifact@v4
@@ -86,7 +93,7 @@ jobs:
   shard:
     needs: selftest
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 355
     strategy:
       fail-fast: false
       max-parallel: 8

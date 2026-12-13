@@ -20,12 +20,25 @@ static class Program
         return 2;
     }
 
+    static DMesh3 ReadExact(string path)
+    {
+        var opts = ReadOptions.Defaults;
+        if (path.EndsWith(".stl", StringComparison.OrdinalIgnoreCase))
+            opts.CustomFlags.Integers[STLReader.StrategyFlag] = (int)STLReader.Strategy.IdenticalVertexWeld;
+        var builder = new DMesh3Builder();
+        var res = StandardMeshReader.ReadFile(path, opts, builder);
+        if (res.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+        return builder.Meshes[0];
+    }
+
     static int Row(string path, string id)
     {
         int maxTris = int.TryParse(Environment.GetEnvironmentVariable("G3_CENSUS_MAX_TRIS"), out int m) ? m : 300000;
         DMesh3 mesh;
-        try { mesh = StandardMeshReader.ReadMesh(path); }
-        catch (Exception) { mesh = null; }
+        // Identical-vertex weld only: the exact PLC criterion must see the file's own vertices, never ones merged by a tolerance
+        // (STLReader's default AutoBestResult may fall back to a tolerant weld). Other formats use their reader's default.
+        try { mesh = ReadExact(path); }
+        catch (Exception) { mesh = null; }   // any failure, an out-of-memory too, is a LOAD_FAIL row
         if (mesh == null || mesh.TriangleCount == 0) { Console.WriteLine(new CensusRow().ToCsv(id, "LOAD_FAIL")); return 0; }
         if (mesh.TriangleCount > maxTris) {
             var big = new CensusRow { Tris = mesh.TriangleCount, Verts = mesh.VertexCount };

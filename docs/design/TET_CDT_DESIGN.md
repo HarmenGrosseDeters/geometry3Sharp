@@ -32,7 +32,7 @@ issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) 
 - **Skimmed only (abstract and introduction):** Shewchuk, *Sweep algorithms for constructing higher-dimensional constrained Delaunay
   triangulations*, SoCG 2000. Downloaded, not read: Shewchuk 1998 (existence condition) and 2003 (CDT by flips).
 - **Not obtainable here (host not reachable) and so not read:** H. Si, K. Gärtner 2005 and 2011 (segment and face recovery, Steiner positions,
-  cavity expansion). The paper's section 3.3 summary of Si's split rules is all I have. Reading them stays a gate before step 2.
+  cavity expansion). Also not read: Mitchell and Vavasis 2000. The paper's section 3.3 summary of Si's split rules is all I have. Reading them stays a gate before step 2.
 - **Not read:** Attene 2020 (indirect predicates), Edelsbrunner and Mücke 1990 (simulation of simplicity), Mitchell and Vavasis 2000 (named by the
   cross-check, section 7).
 - **Read earlier in this repo (not re-read in full):** the 2026-11 dihedral-floor spike and the 2026-12-12 exact-quality note under `docs/research/`,
@@ -68,8 +68,8 @@ input vertices plus Steiner points on input segments, in which every input facet
    maximal AMIPS energy (never across constrained facets) raise that to 99.77 %. The paper gives no dihedral bound and does not optimize quality
    itself; it uses TetGen's refinement on its CDT as an example (Fig. 9), which we cannot do (licence).
 
-Reported numbers (their C++, one core of an AMD EPYC 7452, 4408 valid Thingi10K models): average 4.3 s, 76 % under 1 s, 95.2 % under 10 s, 1.2 % over
-60 s, worst 33 min; segment recovery is 74.5 % of the time; Steiner points average 25k (4.9k without the 9 % of models above 50k), worst 10.2 million;
+Reported numbers (their C++, one core of an AMD EPYC 7452, 4408 valid Thingi10K models): average 4.3 s, 76 % under 1 s, 1.2 % over
+60 s, worst 33 min (all 4408; the figure 95.2 % under 10 s belongs to the 4030 models where TetGen and the earlier method also succeed); segment recovery is 74.5 % of the time; Steiner points average 25k (4.9k without the 9 % of models above 50k), worst 10.2 million;
 peak memory average 46.5 MB, worst 8.88 GB. Versions with CORE or GMP rationals are thousands of times and more than 10 times slower (first 20 models).
 TetGen fails on 378 of 4408 (8.6 %), 720 with its snapping off.
 
@@ -94,14 +94,14 @@ Parallelism: the paper's pipeline is serial. Exact-code rules (CLAUDE.md): no FM
 ## 5. Input: what must hold, and what we do with the rest
 
 - **What the paper needs**: a valid PLC, meaning no intersections beyond shared sub-simplices and no degenerate facets. It excludes intersecting
-  models (4408 of the 10 000 remain) and does not repair them. Closed and manifold input is needed only for the optional flood fill.
+  models (4408 of the 10 000 remain) and does not repair them. The flood fill needs an even number of facets at every segment (section 3, item 5); closed and manifold input is what the census measures, not what the CDT needs.
   `NotCleanReason == ""` is stricter (bowties, tiny triangles, contacts), so a set defined by it is **not** the paper's 4408 and "the paper's 100 %"
   is not like for like. Step 0 therefore counts both: a PLC-valid test (exact intersection test, degeneracy test) and `NotCleanReason`.
 - **Repair is optional, a route for the rest**: only the exact-resolve route of `MeshRobustRepair` (`ExactMeshArrangement` plus `SafeRounding`)
   keeps the result a rounded copy of the input's own arrangement. The solidify and alpha-wrap fallbacks produce the very surface P4(c) is meant to
   replace and are not accepted; a model that needs them is counted as "not repairable exactly". Per model the route and the distance from the
   repaired surface to the input are recorded. `SafeRounding` drifts by up to 1.0e-5 of the diagonal (its `RoundingMaxDisplacement`), and the
-  repaired solid is clean for 4439 of 4476 (`docs/perf/SAFE_ROUNDING_THINGI10K.md`; that set is the self-intersecting models only). "Exact" then
+  repaired solid is clean for 4439 of 4476 only counting every route; the exact-resolve route with SafeRounding is taken for 2520 models (205 go to solidify; `docs/perf/SAFE_ROUNDING_THINGI10K.md`, self-intersecting models only), and 2520 is the figure that counts here. The census does not run this repair: it is a step 1 measurement. "Exact" then
   means exact with respect to the repaired input; the claim is stated that way everywhere, in the issue too.
 - **Open or non-closed input** has no inside; refuse with a status (`InputNotClean`), as `MeshTetrahedralization` already refuses cavities
   (`CavityInput`). An odd number of facets at a segment needs the winding rule and is refused in step 1.
@@ -144,7 +144,7 @@ triangle to input triangle, by construction, not by search) belongs in the outpu
 - **Reuse**: stage 1 (Delaunay refinement with `RefinementSupport`) and stage 2 (`TetMeshImprover`) work on doubles with exact safety checks. They
   need constraint awareness (above) and a decision whether the improver may split a constrained edge by an LNC point (arm B2 of the spike).
 - **Prior art on a proven floor.** For a conforming mesh no practical method is known; Mitchell and Vavasis (2000, named by the review, not read)
-  bound the aspect ratio, so the minimum dihedral is positive, with boundary Steiner points and constants far from usable. The 5 degree threshold
+  bound the aspect ratio, with a bound that depends on the input's smallest angles (not verified, paper not read), with boundary Steiner points and constants far from usable. The 5 degree threshold
   of the brief is a fair target for an empirical claim, not a proven one.
 - **Prediction, recorded before any run (revised)**: on raw Thingi10K input, the share of meshes below 5 degrees is dominated by input
   triangulations with a small input dihedral or cap faces. For meshes without those, arm B2 reaches 5 degrees on most. I have no number; the
@@ -158,7 +158,7 @@ triangle to input triangle, by construction, not by search) belongs in the outpu
 | Output size | median 6k tets (procedural), about 20k on 38781 and 282598 | Steiner points: average 25k, worst 10M, before any refinement | more than today on most meshes; refinement adds |
 | Surface | wrap, 0.031 diagonal median input-to-boundary | the input, exact | the input, certified after rounding (section 6) |
 | Dihedral | >= 10 degrees on 489 of 491 | unbounded | measured (section 9) |
-| Effort | built | n/a | **5 to 7 months, tier L** (judgement of the cross-check, accepted; TET_MESHING.md 17.3's 3 to 4 months fits the bare CDT). Parts: LNC predicates and bounds 4 to 6 weeks, `Delaunay3` implicit-point refactor (not in the earlier estimate), mutable CDT structure and segment recovery 3 to 4, face recovery and gift-wrapping 4 to 5, flood fill, rounding, provenance 2, constraint-aware refinement and improver 6 or more (most underestimated), reviews and mutants on top |
+| Effort | built | n/a | **5 to 7 months of one developer, tier L** (judgement of the cross-check, accepted; TET_MESHING.md 17.3's 3 to 4 months fits the bare CDT). Parts: LNC predicates and bounds 4 to 6 weeks, `Delaunay3` implicit-point refactor (not in the earlier estimate), mutable CDT structure and segment recovery 3 to 4 weeks, face recovery and gift-wrapping 4 to 5 weeks, flood fill, rounding, provenance 2 weeks, constraint-aware refinement and improver 6 weeks or more (most underestimated), reviews and mutants on top |
 
 The 3x time rule of the brief is plausible for the median and fails the tail unless a cap is built in; the median ratio is a step 2 measurement.
 **Step 1 runtime (upper bound before any run, CLAUDE.md):** the paper's rational versions are more than 10 times slower than the indirect one and a
@@ -169,8 +169,8 @@ capped share is reported and counted in every rate.
 ## 9. Staged plan with stop rules (pre-registered on #2736)
 
 **Step 0, no library change (census, runner; `benchmarks/TetCdtCensus`, workflow `.github/workflows/tet-cdt-census.yml`, owner approval 2026-12-13)** on the Thingi10K models (the 500-mesh tet sample, the 40-mesh subset and the canary 112544): counts; the exact PLC-valid test and `NotCleanReason`; for the PLC-valid
-set and for the exact-resolve-repaired set (route and drift recorded): smallest input dihedral, smallest triangle angle, **number of cap faces**
-(an angle >= 170 degrees), a **thin-feature ratio** (largest incident edge over the distance to the opposite surface, by ray), and with `Delaunay3`
+set (the exact-resolve-repaired set, route and drift recorded, is measured in step 1, not here: the census runs no repair): smallest input dihedral, smallest triangle angle, **number of cap faces**
+(an angle >= 170 degrees), a **thin-feature ratio** (per triangle: its longest edge over the inward hit distance of one ray from the centroid), and with `Delaunay3`
 on the input vertices the number of segments and facets missing from the DT. Canaries below.
 
 **Step 1, reference CDT in `benchmarks/` (rational `ExactPoint3`, slow)**: segment recovery, face recovery, gift-wrapping fallback, flood fill,

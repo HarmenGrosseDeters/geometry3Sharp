@@ -38,6 +38,7 @@ def main():
     p("## Census, %d rows" % len(rows)); p("")
     p("Status: " + ", ".join("%s %d" % kv for kv in sorted(status.items()))); p("")
     ok = [r for r in rows if r["status"] == "OK"]
+    if status.get("NOT_REACHED"): invalid.append("%d ids NOT_REACHED (shard time budget used up)" % status["NOT_REACHED"])
     n_exp = len(expected) if expected else len(rows)
     if expected is not None:
         have = {r["id"] for r in rows}

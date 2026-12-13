@@ -26,6 +26,7 @@ static class SelfTest
         Schoenhardt();
         NegativeCases();
         Shapes();
+        Wedge();
         Console.WriteLine(failures == 0 ? "SELFTEST OK" : "SELFTEST FAILED " + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -242,6 +243,30 @@ static class SelfTest
 
 
     // ---- negative cases: every PLC check must be able to say no ---------------------------------------------------------
+
+    // A triangular prism whose cross-section has a 3 degree apex: the dihedral at the apex edge is 3 degrees (below both the 5 and the 10 degree
+    // counters), and its top and bottom triangles have a smallest angle of 3 degrees and the narrow side's two triangles one just under 3 (4 needles, no caps).
+    static void Wedge()
+    {
+        double a = 3.0 * Math.PI / 180.0;
+        var m = new DMesh3();
+        var c = new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(Math.Cos(a), Math.Sin(a)) };
+        int[] lo = new int[3], hi = new int[3];
+        for (int i = 0; i < 3; i++) { lo[i] = m.AppendVertex(new Vector3d(c[i].x, c[i].y, 0)); hi[i] = m.AppendVertex(new Vector3d(c[i].x, c[i].y, 1)); }
+        m.AppendTriangle(lo[0], lo[2], lo[1]);
+        m.AppendTriangle(hi[0], hi[1], hi[2]);
+        for (int i = 0; i < 3; i++) {
+            int j = (i + 1) % 3;
+            m.AppendTriangle(lo[i], lo[j], hi[j]);
+            m.AppendTriangle(lo[i], hi[j], hi[i]);
+        }
+        var r = CensusCore.Measure(m);
+        Check(r.Closed && r.InconsistentEdges == 0 && r.NonManifoldEdges == 0, "3 degree wedge prism: closed, consistently oriented");
+        Check(Near(r.MinDihedral, 3.0, 1e-6), "3 degree wedge prism: smallest dihedral 3 degrees (" + r.MinDihedral + ")");
+        Check(r.EdgesDihedralLt5 == 1 && r.EdgesDihedralLt10 == 1, "3 degree wedge prism: exactly the apex edge is below 5 and below 10 degrees (" + r.EdgesDihedralLt5 + ", " + r.EdgesDihedralLt10 + ")");
+        Check(r.NeedleFaces == 4 && r.CapFaces == 0, "3 degree wedge prism: the two end triangles and the two triangles of the narrow side are needles (angles about 3), no cap (" + r.NeedleFaces + ", " + r.CapFaces + ")");
+        Check(r.MinTriAngle > 2.99 && r.MinTriAngle < 3.0 + 1e-6, "3 degree wedge prism: smallest triangle angle just under 3 degrees (" + r.MinTriAngle + ")");
+    }
 
     static DMesh3 UnitCube() { return CubeMesh(0, new Vector3d(1, 1, 1)); }
 
