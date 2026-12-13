@@ -1,6 +1,6 @@
 # Tet P4(c): an input-conforming constrained Delaunay tetrahedralization (design study, 2026-12-13)
 
-**Status:** design study for the owner and an Opus cross-check; no library code, no runs. Research track 1, redirected by the owner on
+**Status:** design study for the owner and an independent cross-check; no library code, no runs. Research track 1, redirected by the owner on
 2026-12-13 ("the tet function is used, so continue"). It is the stage 0 study that [plans/tet-p4c-input-conforming-cdt.md](../plans/tet-p4c-input-conforming-cdt.md)
 option B asked for; P4(c) itself stays parked until the owner's go on the pre-registered spike (section 9). Pre-registration:
 issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) (supersedes the interior-probe pre-registration of #2734).
@@ -13,31 +13,33 @@ issue [#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736) 
 2. **The algorithm exists and is robust on valid input.** Diazzi, Panozzo, Vaxman, Attene (2023) compute the CDT of a piecewise-linear complex
    with 100 % success on the 4408 valid Thingi10K models, using indirect predicates for Steiner points on input segments. Its limits:
    it bounds no dihedral angle, it adds many Steiner points (average 25k, worst 10 million), and 1.2 % of models take over 60 s.
-3. **Our kernel has most of the machinery and lacks one piece.** `Delaunay3` (exact Bowyer-Watson with a symbolic-perturbation mode), exact
-   `Orient3d` / `InSphere` on doubles, `ExactPoint3` (rational), `ExactMeshArrangement` / `MeshRobustRepair` for intersection-free input, and the
-   `PredicateCompiler` for indirect predicates exist. Missing: the "linear combination" point type (LNC) with its 5 + 6 predicate variants, a
-   constrained mutable tet structure, segment and face recovery, gift-wrapping fallback, and constraint-aware refinement. Section 4.
-4. **The quality goal does not carry over for free.** After recovery every tet uses input vertices or edge Steiner points, so the boundary layer is the
-   input mesh's own triangulation. A surface edge forces one tet angle to be <= the input dihedral there, and a sliver input triangle forces thin tets
-   unless points are added inside facets (which the paper does not support). I predict that the brief's rule (worst dihedral >= 5 degrees on 95 % of
-   meshes) is **not** met by CDT plus a frozen-boundary improver on raw Thingi10K input; the spike measures it and splits the result by the input's own
-   minimum dihedral (section 7, 9).
-5. **Recommendation: staged, with a rational-number reference implementation first** (section 9). Step 0 is a census with existing code (cheap), step 1
-   a slow exact reference in a benchmark project that answers Steiner counts, failure modes and the dihedral question on real data, step 2 (the
-   fast indirect-predicate implementation, about 3 to 4 months, tier L) only after the owner sees the step 1 numbers.
+3. **The kernel gap is larger than "one new point type".** The generator emits only one-implicit-point `orient3d` (LPI, TPI) on the integer grid,
+   no indirect `inSphere` at all, and nothing with a scalar parameter `t`. `Delaunay3` stores `Vector3d`, so implicit points need a core
+   refactor. Section 4.
+4. **The quality goal does not carry over for free.** The CDT bounds no dihedral. Hard ceilings are the input's smallest dihedral, cap triangles
+   (an angle near 180 degrees) and thin parts; needle triangles alone do not force a small dihedral. Whether CDT plus a quality pass reaches
+   5 degrees on real input is open and is the main question of the spike (section 7, 9).
+5. **Recommendation: staged, with a slow rational reference implementation first** (section 9), run on a stratified sample under a declared runtime
+   budget. Step 0 is a census with existing code, step 1 the reference in a benchmark project, step 2 (the fast implementation) only after the
+   owner sees the step 1 numbers. Effort of the whole scope: 5 to 7 months (the bare CDT 3 to 4).
 
 ## 2. What was read
 
-- **Read in full:** L. Diazzi, D. Panozzo, A. Vaxman, M. Attene, *Constrained Delaunay Tetrahedrization: A Robust and Practical Approach*,
-  arXiv:2309.09805v1 (18 Sep 2023), all 15 pages including appendix A (floating point filters) and appendix B (tetrahedron validity for
-  gift-wrapping). Read from the PDF text; the figures were not inspected, so numbers below come from text and captions only. The published TOG
-  version may differ from v1.
+- **Read in full:** (a) L. Diazzi, D. Panozzo, A. Vaxman, M. Attene, *Constrained Delaunay Tetrahedrization: A Robust and Practical Approach*,
+  arXiv:2309.09805v1 (18 Sep 2023), all 15 pages including appendices A and B; (b) J. R. Shewchuk, *Constrained Delaunay Tetrahedralizations and
+  Provably Good Boundary Recovery*, 11th International Meshing Roundtable 2002 (12 pages, from the author's PDF). Both from the PDF text; figures
+  were not inspected, and the figure-heavy parts of (b) came out noisy. The published TOG version of (a) may differ from v1.
+- **Skimmed only (abstract and introduction):** Shewchuk, *Sweep algorithms for constructing higher-dimensional constrained Delaunay
+  triangulations*, SoCG 2000. Downloaded, not read: Shewchuk 1998 (existence condition) and 2003 (CDT by flips).
+- **Not obtainable here (host not reachable) and so not read:** H. Si, K. Gärtner 2005 and 2011 (segment and face recovery, Steiner positions,
+  cavity expansion). The paper's section 3.3 summary of Si's split rules is all I have. Reading them stays a gate before step 2.
+- **Not read:** Attene 2020 (indirect predicates), Edelsbrunner and Mücke 1990 (simulation of simplicity), Mitchell and Vavasis 2000 (named by the
+  cross-check, section 7).
 - **Read earlier in this repo (not re-read in full):** the 2026-11 dihedral-floor spike and the 2026-12-12 exact-quality note under `docs/research/`,
-  [TET_MESHING.md](TET_MESHING.md) sections 12, 16, 17.1, 17.21, [INDIRECT_PREDICATES.md](INDIRECT_PREDICATES.md) sections 1 to 4.
-- **Not read, so only known through the paper's description:** Si and Gärtner 2005 and 2011 (segment and face recovery, Steiner positions), Shewchuk
-  2000b (sweep / gift-wrapping), 2002 and 2003 (CDT existence, recovery by flips), Attene 2020 (indirect predicates), Edelsbrunner and Mücke 1990
-  (simulation of simplicity). They must be read before any code (section 9, step 2 gate).
+  [TET_MESHING.md](TET_MESHING.md) sections 12, 16, 17.1, 17.21, [INDIRECT_PREDICATES.md](INDIRECT_PREDICATES.md) sections 1 to 4,
+  [SAFE_ROUNDING_THINGI10K.md](../perf/SAFE_ROUNDING_THINGI10K.md).
 - **Never opened:** the reference code of the paper (licence not checked, listed GPL / LGPL in the plan), TetGen (AGPL), CGAL (GPL).
+- **Review:** a blind independent cross-check of the first version (#2736, comment of 2026-12-13) returned CHANGES; this version applies its findings.
 
 ## 3. The algorithm as the paper states it
 
@@ -76,34 +78,35 @@ TetGen fails on 378 of 4408 (8.6 %), 720 with its snapping off.
 | Need (paper) | Kernel today | Gap |
 |---|---|---|
 | Exact `Orient3d`, `InSphere` on explicit points | `ExactPredicates.Orient3d` / `InSphere` (adaptive, doubles) | none |
-| Incremental DT with exact predicates, ties by perturbation | `Delaunay3` (Bowyer-Watson, box of 8 corners, `SymbolicPerturbation` by vertex id via `ExactBisectorSoS.InSphere`) | the box corners are extra vertices (fine as exterior); the paper's tie rule differs from ours, only consistency within one run matters |
-| LNC implicit point, `orient3d` x5, `inSphere` x6 | none; `PredicateCompiler` generates LPI / TPI / SSI predicates ([INDIRECT_PREDICATES.md](INDIRECT_PREDICATES.md)) | new construction type in the generator, filters and exact fallback derived by our tool, bounds review (tier L); the paper's constants are only a cross-check |
-| Exact rational point | `ExactPoint3` (BigInteger, homogeneous) | usable as the slow reference of step 1 |
-| Constrained, mutable tet mesh: constraint flags on edges and faces, cavity removal and re-fill | `Delaunay3` has cell removal on insert and `UndoLastInsert`, no constraint flags, no external cavity filling | new structure or a `Delaunay3` extension |
-| Segment recovery with Si's split positions | none | new; the split positions need Si 2005 (not read) |
-| Face recovery, half-cavity local Delaunay, expansion | none | new |
-| Gift-wrapping with the three validity conditions, point-in-tet, segment-triangle by `orient3d` | the sub-tests are orient3d only (paper algorithms 3 and 4); the LNC variants are the gap | new |
-| Interior / exterior | winding number exists (`MeshWinding*`, fast and exact); flood fill is new | small |
-| Rounding to doubles, swap pass | `TetMeshImprover` has flips with exact safety checks on doubles | reuse for the swap; its edge-swap rules must treat constrained faces as fixed |
-| Input made intersection-free | `ExactMeshArrangement`, `SafeRounding`, `MeshRobustRepair.NotCleanReason` | see section 5 |
-| Constraint-aware refinement (facet encroachment, circumcentres) | stage 1 `Delaunay3.RefinementSupport` refines a wrap surface it may refine | constraints and facet Steiner points (another implicit type, section 7) |
+| Incremental DT, exact, ties by perturbation | `Delaunay3` (Bowyer-Watson, box of 8 corners, `SymbolicPerturbation` by vertex id via `ExactBisectorSoS.InSphere`) | it stores `Vector3d`: point location, conflict tests and the tie-break must accept implicit points, a core refactor that is a work item of its own, not a table cell. The box corners are extra vertices (exterior) |
+| LNC implicit point with `orient3d` x5 and `inSphere` x6 | `tools/PredicateCompiler` generates only `Orient3dLPI` and `Orient3dTPI` (`indirect.spec`: one implicit point, inputs on the integer grid). The segment-segment point (SSI) is a hand-derived point kind, not generated. There is no indirect `inSphere` | predicates with 2 to 5 implicit arguments, which need the scalar `t` (outside the integer-grid input model); wider fixed-width fallbacks; `inSphere` up to degree 10; our own filters and bounds (the paper's constants are a cross-check only). 4 to 6 weeks, tier L |
+| Further tests the algorithm needs | none | diametral-sphere and circumradius tests for the split position, acute-vertex classification of segments, side-of-facet classification, point-in-tet and segment-triangle tests with LNC arguments |
+| Steiner point bookkeeping | `ExactPoint3` (rational) | a Steiner point is always expressed against the endpoints of the **original** input segment (not nested), so repeated splits keep one parameter `t` per point |
+| Constrained, mutable tet mesh: constraint flags, cavity removal and re-fill | `Delaunay3` has cell removal on insert and `UndoLastInsert`, no constraint flags, no external cavity filling | new structure or an extension |
+| Segment recovery, face recovery, half-cavity local Delaunay, expansion, gift-wrapping with the three validity conditions | none | new |
+| Interior / exterior | winding number exists; flood fill is new | small |
+| Rounding to doubles, swap pass | `TetMeshImprover` has flips with exact safety checks on doubles | reuse; constrained faces fixed |
+| Constraint-aware refinement and improvement | stage 1 refines a wrap surface it may refine; stage 2 improves it | the paper calls this open research for exact meshes (its section 6.3); see section 7 |
 
 Parallelism: the paper's pipeline is serial. Exact-code rules (CLAUDE.md): no FMA, no `float`, no parallel loops in the new exact files; they go on
 `.editorconfig` / `ExactCodeAllowList.cs` and get the hand-mutant review.
 
 ## 5. Input: what must hold, and what we do with the rest
 
-- **PLC validity**: no self-intersections beyond shared sub-simplices, no degenerate (zero-area) facets, no duplicate vertices. The paper's dataset is
-  the 4408 models that satisfy this, out of the 10 000 Thingi10K meshes; **its 100 % is on that subset**, not on the corpus.
-- **Our route for the rest**: repair first. `MeshRobustRepair` (with `ExactMeshArrangement` and `SafeRounding`) makes the input clean on 4446 of 4476
-  Thingi10K models (repair-fidelity run, 2026-12-12), at the cost that the surface the CDT conforms to is the **repaired** one (documented tiny
-  volume change, about 1e-9 for SafeRounding, and the fidelity notes of #2609). So "exact" always means exact with respect to the repaired,
-  `NotCleanReason == ""` mesh; the status of the repair stays visible.
+- **What the paper needs**: a valid PLC, meaning no intersections beyond shared sub-simplices and no degenerate facets. It excludes intersecting
+  models (4408 of the 10 000 remain) and does not repair them. Closed and manifold input is needed only for the optional flood fill.
+  `NotCleanReason == ""` is stricter (bowties, tiny triangles, contacts), so a set defined by it is **not** the paper's 4408 and "the paper's 100 %"
+  is not like for like. Step 0 therefore counts both: a PLC-valid test (exact intersection test, degeneracy test) and `NotCleanReason`.
+- **Repair is optional, a route for the rest**: only the exact-resolve route of `MeshRobustRepair` (`ExactMeshArrangement` plus `SafeRounding`)
+  keeps the result a rounded copy of the input's own arrangement. The solidify and alpha-wrap fallbacks produce the very surface P4(c) is meant to
+  replace and are not accepted; a model that needs them is counted as "not repairable exactly". Per model the route and the distance from the
+  repaired surface to the input are recorded. `SafeRounding` drifts by up to 1.0e-5 of the diagonal (its `RoundingMaxDisplacement`), and the
+  repaired solid is clean for 4439 of 4476 (`docs/perf/SAFE_ROUNDING_THINGI10K.md`; that set is the self-intersecting models only). "Exact" then
+  means exact with respect to the repaired input; the claim is stated that way everywhere, in the issue too.
 - **Open or non-closed input** has no inside; refuse with a status (`InputNotClean`), as `MeshTetrahedralization` already refuses cavities
-  (`CavityInput`). Non-manifold edges with an even number of facets are fine for the flood fill; odd ones need the winding rule and are refused in
-  step 1.
+  (`CavityInput`). An odd number of facets at a segment needs the winding rule and is refused in step 1.
 - **Near-degenerate input** (very thin features, segments passing within rounding of vertices) is where Steiner counts explode (the 10 million case,
-  segment recovery 86 % of its time). A work cap with a refusal status is a design requirement, not an option (CLAUDE.md 20 s rule).
+  segment recovery 86 % of its time). A work cap with a refusal status is a design requirement (CLAUDE.md 20 s rule).
 
 ## 6. What "exact surface" means in our output
 
@@ -124,81 +127,105 @@ triangle to input triangle, by construction, not by search) belongs in the outpu
 ## 7. Quality after the CDT, and why the old goal needs a measured answer
 
 - **The CDT is not a quality mesh.** The paper states that Delaunay in 3D admits slivers and that its meshes are not optimized; its own post-process
-  only swaps to avoid rounding failures. Termination of Delaunay refinement on a CDT is shown by Shewchuk 2000a / 2002 under conditions (acute
-  input angles break it; the 2026 chamfering paper in [TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md](../research/TET_DIHEDRAL_FLOOR_SPIKE_2026-11.md) is about
-  that) and bounds radius-edge ratios, not dihedral angles.
-- **A hard upper bound that needs no mesh**: at an input edge with interior dihedral theta the tets around it share theta, so the worst dihedral of
-  any conforming mesh is <= theta (spike note 3.1). The census of the input's smallest dihedral is therefore the first measurement.
-- **Why the boundary layer is the problem here**: today's bad tets are boundary needles at the wrap (TET_MESHING.md 16.1: 0 of 361 interior). On an
-  exact surface the boundary triangles are the input's, with arbitrary shapes and size jumps. Freezing the surface and improving only the interior
-  (flips, interior splits, smoothing) cannot change a tet whose four vertices are all boundary vertices. Refining toward quality therefore needs
-  either interior Steiner points (circumcentre insertion, which our stage 1 already does) or Steiner points on facets, which keep the surface exact as a
-  point set but need an implicit "point on a triangle" type (three rational weights) beyond the paper (its section 6.3 names this as a limitation).
-- **Our reuse**: stage 1 (Delaunay refinement with `RefinementSupport`) and stage 2 (`TetMeshImprover`: flips, edge splits, contractions, smoothing,
-  compound rescue) work on doubles with exact safety checks. They need two changes: constrained faces and edges are fixed (a flip or contraction that
-  would remove one is refused), and boundary vertices are frozen except Steiner points that slide along their own segment, if at all.
-- **Prediction, recorded before any run**: raw CDT plus the frozen-boundary improver leaves a tet below 5 degrees on a visible share of real meshes,
-  and most of those have an input dihedral or sliver input triangles that explain it. Whether the share is above the 5 % of the brief's rule is open;
-  I have no number. The spike reports the pass rate overall and conditional on the input's minimum dihedral being >= 5 degrees.
+  only swaps to avoid rounding failures. Shewchuk 2002 bounds edge lengths of the recovered mesh by the local feature size (no segment shorter than
+  a quarter of it, theorems 2 and 3), which says nothing about dihedral angles. Delaunay refinement on a CDT bounds radius-edge ratios under
+  conditions on the input's small angles (Shewchuk 2000a, cited, not read), not dihedral angles.
+- **Hard ceilings that need no mesh.** (1) At an input edge with interior dihedral theta the tets around it share theta, so a conforming mesh has a
+  tet with dihedral <= theta (spike note 3.1). (2) A **cap** triangle (one angle near 180 degrees) puts a long edge next to a vertex almost on it; a
+  tet on a cap face is flat unless the cap is split by a Steiner point on its long edge, and an LNC edge point can do that without any point inside
+  the facet. (3) A thin part whose surface triangles are far larger than the thickness forces thin tets between them. **Needle** triangles (a small
+  angle) alone do not force a small dihedral (spike note 3.1).
+- **Frozen surface, correctly stated.** A tet whose four vertices are boundary vertices can still be removed by a flip or by interior points; what
+  stays is the boundary faces themselves. So "an interior-only pass cannot change them" is false; "the boundary triangles are the input's" is true,
+  and the improver must treat constrained faces and edges as fixed (a flip or contraction that removes one is refused).
+- **Facet Steiner points.** Shewchuk 2002 section 8 shows vertex insertion into and deletion from a CDT, so a point inside a facet is allowed by
+  theory; the paper of Diazzi et al. does not implement it (its section 6.3). It needs an implicit point on a triangle (three rational weights) and
+  its predicates, one more generator extension. Edge points (LNC) are enough for caps; facet points matter for thin parts and for size jumps.
+- **Reuse**: stage 1 (Delaunay refinement with `RefinementSupport`) and stage 2 (`TetMeshImprover`) work on doubles with exact safety checks. They
+  need constraint awareness (above) and a decision whether the improver may split a constrained edge by an LNC point (arm B2 of the spike).
+- **Prior art on a proven floor.** For a conforming mesh no practical method is known; Mitchell and Vavasis (2000, named by the review, not read)
+  bound the aspect ratio, so the minimum dihedral is positive, with boundary Steiner points and constants far from usable. The 5 degree threshold
+  of the brief is a fair target for an empirical claim, not a proven one.
+- **Prediction, recorded before any run (revised)**: on raw Thingi10K input, the share of meshes below 5 degrees is dominated by input
+  triangulations with a small input dihedral or cap faces. For meshes without those, arm B2 reaches 5 degrees on most. I have no number; the
+  spike reports the rates and I do not claim the prediction holds.
 
 ## 8. Cost against today's mesher
 
 | | Today (`MeshTetrahedralization`, default alpha / 20) | CDT (paper, C++) | CDT here (estimate) |
 |---|---|---|---|
-| Time, median / tail | 0.66 s median, 12.6 s max on the 40-mesh subset (17.1) | 76 % under 1 s, average 4.3 s, 1.2 % over 60 s, worst 33 min | median about 1 to 3 s if the C# port is 1.5 to 3 times the C++ (an assumption, no measurement); the tail needs a work cap |
-| Tets | median 6k (procedural inputs), about 20k on the two hard Thingi meshes 38781 and 282598 | one Steiner count per model: average 25k, worst 10M, before any refinement | more than today on most meshes; the refinement adds to it |
+| Time, median / tail | 0.66 s median, 12.6 s max on the 40-mesh subset (17.1) | 76 % under 1 s, average 4.3 s, 95.2 % under 10 s on the 4030 models where TetGen and the earlier method also succeed, 1.2 % over 60 s, worst 33 min | median about 1 to 3 s if the C# port is 1.5 to 3 times the C++ (an assumption); the tail needs a work cap |
+| Output size | median 6k tets (procedural), about 20k on 38781 and 282598 | Steiner points: average 25k, worst 10M, before any refinement | more than today on most meshes; refinement adds |
 | Surface | wrap, 0.031 diagonal median input-to-boundary | the input, exact | the input, certified after rounding (section 6) |
 | Dihedral | >= 10 degrees on 489 of 491 | unbounded | measured (section 9) |
-| Effort | built | n/a | 3 to 4 months, tier L (estimate of TET_MESHING.md 17.3, kept): LNC predicates and bounds 2 to 3 weeks, mutable CDT structure and segment recovery 3 to 4, face recovery and gift-wrapping 4 to 5, flood fill, rounding, provenance 2, constraint-aware refinement and improver 4 or more, reviews and mutants on top |
+| Effort | built | n/a | **5 to 7 months, tier L** (judgement of the cross-check, accepted; TET_MESHING.md 17.3's 3 to 4 months fits the bare CDT). Parts: LNC predicates and bounds 4 to 6 weeks, `Delaunay3` implicit-point refactor (not in the earlier estimate), mutable CDT structure and segment recovery 3 to 4, face recovery and gift-wrapping 4 to 5, flood fill, rounding, provenance 2, constraint-aware refinement and improver 6 or more (most underestimated), reviews and mutants on top |
 
-The 3x time rule of the brief is plausible for the median and fails the tail unless a cap is built in; the median ratio is a step 2 measurement, because
-the rational reference of step 1 cannot meet it by design.
+The 3x time rule of the brief is plausible for the median and fails the tail unless a cap is built in; the median ratio is a step 2 measurement.
+**Step 1 runtime (upper bound before any run, CLAUDE.md):** the paper's rational versions are more than 10 times slower than the indirect one and a
+C# `BigInteger` implementation is likely several times slower again; a judgement of 100 to 400 s per model, so a full 4.4k set would take hundreds of
+core-hours. Step 1 therefore runs on a stratified sample under a declared budget (section 9), and the work cap cuts exactly the hard tail, so the
+capped share is reported and counted in every rate.
 
 ## 9. Staged plan with stop rules (pre-registered on #2736)
 
-**Step 0, no library change (census, runner)**: on the PLC-clean Thingi10K models (after the existing repair, plus the 4408 already-valid subset
-identified by `NotCleanReason == ""` on the raw input): input vertex / segment / facet counts, smallest input dihedral and smallest triangle angle,
-and with `Delaunay3` on the input vertices the number of segments and facets missing from the DT. This predicts the Steiner work and the dihedral
-ceiling. Canary: unit cube (known counts), Schönhardt prism (must report at least one missing constraint; known to need a Steiner point).
+**Step 0, no library change (census, runner)** on the Thingi10K models: counts; the exact PLC-valid test and `NotCleanReason`; for the PLC-valid
+set and for the exact-resolve-repaired set (route and drift recorded): smallest input dihedral, smallest triangle angle, **number of cap faces**
+(an angle >= 170 degrees), a **thin-feature ratio** (largest incident edge over the distance to the opposite surface, by ray), and with `Delaunay3`
+on the input vertices the number of segments and facets missing from the DT. Canaries below.
 
-**Step 1, reference CDT in `benchmarks/` (rational `ExactPoint3`, slow)**: segment recovery, face recovery, gift-wrapping fallback, flood fill, on the
-step 0 set under a work cap. Answers: Steiner counts against the paper's, failure modes (including cavity expansion failures, 2 of 4408 in the paper),
-exactness (section 6, statement 1 verified by exact tests), rounding survival (statement 2), and the dihedral question with the existing improver
-(constrained faces fixed). No time claim. Kill and gate rules, fixed now:
-- **Invalid result** (not valid or not conforming by the exact tests) on any mesh that completes: not a kill, a defect to diagnose first.
-- **Dihedral**: stop the "CDT plus improver" route if fewer than 95 % of the meshes whose input's smallest dihedral is >= 5 degrees reach a worst
-  dihedral >= 5 degrees. The unconditional rate is reported next to it. Meshes where the input dihedral is below 5 degrees are excluded from the
-  decision and counted, since no conforming mesh can pass there (section 7).
-- **Steiner work**: if the median Steiner count per model is more than 3 times the paper's reported average without its tail (4.9k) on a comparable
-  subset, find the cause (implementation or corpus) before any further step; it is not itself a kill.
+**Step 1, reference CDT in `benchmarks/` (rational `ExactPoint3`, slow)**: segment recovery, face recovery, gift-wrapping fallback, flood fill,
+and the existing improver in two arms: **B1** constrained edges and faces fixed, no Steiner points; **B2** constrained edges may be split by exact
+points on their segment. Runs on a stratified sample (by input class and triangle count) of about 200 models, per-model cap 600 s, declared budget
+40 core-hours; capped models stay in every denominator and are reported separately. Gates and rules, fixed now:
+- **Completion**: at least 90 % of the sample finishes within the cap; otherwise report and stop for the owner (the rational version is then too slow
+  to be a reference).
+- **Invalid result** (not valid, not conforming, or a facet not an exact union of boundary triangles) on a finished mesh: a defect to diagnose first.
+- **Dihedral rule**, decided on the set D = meshes with input minimum dihedral >= 5 degrees **and** no cap face: stop the "CDT plus improver" route
+  if fewer than 95 % of D reach a worst dihedral >= 5 degrees in arm B1 **and** in arm B2. The unconditional rate, the rate by cap / thin /
+  dihedral stratum, and the exclusions are reported. "Mostly explained" means at least 80 % of all failing meshes lie in a cap, thin or
+  small-dihedral stratum.
+- **Controls (the run is invalid without them)**: C1 the same improver with the boundary frozen on today's wrap mesh of the same models (reproduces
+  the >= 10 degree result, shows the improver can reach it when the boundary is good); C2 the same CDT pipeline on an isotropically remeshed surface
+  of the same models (does the failure come from the input triangulation?).
+- **Reference comparison (needs the owner's licence decision)**: the authors' CDT tool or TetGen as a **binary black box on runners** (no source read),
+  on a 100-model subset: Steiner counts and times. If our Steiner count median differs from the black box by more than 2x, find the cause before any
+  further step (implementation or corpus); not itself a kill.
+- **Rounding survival** is reported against the paper's 93.22 % and 99.77 %; no gate.
 - A kill counts only when the probe matches the paper's behaviour on the canaries, a profile shows where time and Steiner points go, and a
-  procedural case with a known result (Schönhardt prism: one Steiner point; an edge with an encroaching vertex: one split) shows the probe sees it;
-  otherwise it is reported as "stopped, cause not understood".
+  procedural known-result case shows the probe sees it; otherwise "stopped, cause not understood".
 
-**Step 2, the fast implementation (only after the owner's go and the Opus cross-check)**: LNC predicates through the `PredicateCompiler`, the structure
-and recovery in `mesh_ops`, constraint-aware stages 1 and 2, provenance, new `MeshTetrahedralization` boundary mode (opt-in, `InputNotClean` /
-`NotRepresentable` statuses). Gate before code: the unread papers of section 2. Time rule: median <= 3 times today's on the same mesh and runner, any
-model above 20 s gets an issue and a work-cap status, never a silent refusal.
+**Canaries and known-result cases**: (1) the unit cube with each of the 64 diagonal patterns of its faces: the expected result (a CDT of the 8
+vertices exists without Steiner points, or not) comes from a brute-force enumeration of all tetrahedralizations of the 8 vertices, computed by an
+independent test oracle before the run; (2) the Schönhardt prism: at least one missing constraint or Steiner point and a valid CDT of the augmented
+PLC (the exact count depends on the tie-break and is not asserted); (3) segment recovery property check on small constructed inputs: the original
+segment equals the union of sub-segments (exact collinearity), each sub-segment is an edge of the final DT and strongly Delaunay; (4) the paper's
+Thingi10K model 112544 (its Fig. 13, where TetGen fails): must give a valid CDT within the cap. Every run logs the checked-out ref and commit.
 
-**Real data and checks**: Thingi10K via the existing runner workflows (never downloaded in the cloud); a workflow or workflow input is an owner
-decision. Every run logs the checked-out ref and commit; canaries must match or the run is invalid; a blind counter-review of every kill sees only
-the data. Procedural meshes only for the canary and known-result cases.
+**Step 2, the fast implementation (only after the owner's go and a second cross-check)**: LNC predicates through the `PredicateCompiler`, the
+`Delaunay3` refactor, structure and recovery in `mesh_ops`, constraint-aware stages 1 and 2, provenance, a new opt-in `MeshTetrahedralization`
+boundary mode with statuses `InputNotClean` and `NotRepresentable`. Gate before code: Si and Gärtner 2005 and 2011 read. Time rule: median <= 3
+times today's on the same mesh and runner; any model above 20 s gets one tracking issue with a work-cap status, never a silent refusal.
+
+**Real data**: Thingi10K via the existing runner workflow pattern, never downloaded in the cloud; a new workflow or workflow input is an owner
+decision. A blind counter-review of every kill sees only the data.
 
 ## 10. Weakest points and untested assumptions
 
-1. All performance numbers are the paper's (v1, C++, their machine); the C# factor of 1.5 to 3 is a guess.
-2. The 100 % success is on the 44 % of Thingi10K that already satisfies the PLC conditions; our repair-first route changes the surface, and the
-   repaired set may behave differently (more thin features).
-3. Si's split positions and the proof of termination are known to me only through the paper's description; "any rounded `t` is exact" is the paper's
-   claim about exactness, and I have not checked that it also preserves the termination argument.
-4. The dihedral prediction (section 7) is reasoning from the old diagnosis (boundary needles on the wrap), not a measurement on an exact surface.
-5. The paper's rounding survival (93.22 % / 99.77 %) is measured on its own CDTs without our improver; ours may do better or worse.
-6. Whether callers need the exact surface enough to carry 3 to 4 months is the owner's call; the plan is built so that step 0 and 1 give the
-   evidence before that spend.
+1. All performance numbers are the paper's (v1, C++, their machine); the C# factor of 1.5 to 3, and the 100 to 400 s of the rational reference, are guesses.
+2. The paper's 100 % is on 4408 models selected by the PLC conditions; our PLC-valid set and our repaired set are different sets and may behave
+   differently (more thin features, repaired sliver geometry).
+3. Si's split positions and the termination proof are known to me only through the paper's description and Shewchuk 2002's variant (midpoint
+   bisection and sphere-clipped ends with radii that have slack); "any rounded `t` is exact and terminates" is the paper's claim about exactness,
+   and I have not checked it against the termination argument. Si and Gärtner are unread.
+4. The dihedral prediction (section 7) is reasoning, not a measurement on an exact surface; the cap and thin-feature strata are my definitions.
+5. The paper's rounding survival is measured without our improver; ours may do better or worse.
+6. The effort figure is a judgement; the constraint-aware refinement is the part with the least basis.
+7. Whether callers need the exact surface enough to carry 5 to 7 months is the owner's call; steps 0 and 1 give the evidence before that spend.
 
 ## 11. Prior art
 
 TetGen (Si 2015; AGPL, not read) does 3D CDT with Steiner points and fails on 8.6 % of Thingi10K; the CDT of Diazzi et al. 2023 is the robust version
-(paper read); fTetWild and TetWild give up exactness for an envelope (our wrap pipeline is closer to this idea, with a 4 times lower tet count in
-the 2026-11 comparison); CGAL `Mesh_3` uses protecting balls and restricted Delaunay (GPL, not read); isosurface stuffing gives a proven dihedral
-floor on an approximate boundary (the 2026-11 spike, option A). No published method proves a dihedral floor for an exactly conforming mesh.
+(paper read); Shewchuk 2002 gives the protection and recovery theory it builds on (paper read). fTetWild and TetWild give up exactness for an
+envelope (our wrap pipeline is closer to this idea, with a 4 times lower tet count in the 2026-11 comparison); CGAL `Mesh_3` uses protecting balls
+and restricted Delaunay (GPL, not read); isosurface stuffing gives a proven dihedral floor on an approximate boundary (the 2026-11 spike, option A).
+For an exactly conforming mesh no practical method proves a dihedral floor; Mitchell and Vavasis prove an aspect-ratio bound with impractical constants.
