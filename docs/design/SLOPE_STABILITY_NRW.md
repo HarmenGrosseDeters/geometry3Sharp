@@ -30,5 +30,5 @@ Criterion: design stability utilization $\mu = \gamma_M / F_s \le 1.0$ (where $\
   4. **Dynamic / seismic loading**: peak ground accelerations for permanent *Endböschungen* and reclaimed dumps where loose saturated sands/dumps may build excess pore pressures.
 
 ## 4. Mapping to `LigniteDesktop` (`SlopeStability3D`)
-- **3D Limit Equilibrium on columns**: 3D ellipsoidal slip surfaces discretized into vertical columns reporting Hovland 3D, Simplified Janbu 3D, Simplified Bishop 3D, and GEO-3 utilization $\mu$ under both **pumped Darcy groundwater head** and **unpumped regional head** to demonstrate $\Delta F_s$ due to dewatering.
+- **3D Limit Equilibrium on columns**: 3D ellipsoidal slip surfaces discretized into vertical columns reporting Hovland 3D, **Simplified Janbu 3D (without empirical correction factor $f_0$)**, Simplified Bishop 3D, and GEO-3 utilization $\mu$ under both **pumped Darcy groundwater head** and **unpumped regional head** to demonstrate $\Delta F_s$ due to dewatering.
 - **3D FEM Strength Reduction (`SparseCholesky`, Boost-1.0)**: P1 tetrahedral linear-elastic / Mohr-Coulomb secant strength reduction factor (SSR) coupled with Darcy nodal pore pressures and seepage body forces ($-\nabla u$).

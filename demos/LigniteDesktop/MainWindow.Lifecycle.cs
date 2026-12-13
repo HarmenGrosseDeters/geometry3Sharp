@@ -19,20 +19,21 @@ namespace LigniteDesktop
             _lastLifecycleReport = rep;
             UpdateLifecycleUi(rep);
             LifecycleExpander?.BringIntoView();
-            Say($"Lifecycle evaluated: {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), peak subsidence {rep.PeakSubsidenceM:F2} m, lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
+            Say($"Lifecycle evaluated (NON-CERTIFIED / synthetic): {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), toy subsidence peak {rep.PeakSubsidenceM:F2} m, synthetic lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
         }
 
         void UpdateLifecycleUi(MineLifecycleReport rep)
         {
             if (LifecycleSummaryText == null) return;
             if (rep == null) {
-                LifecycleSummaryText.Text = "No mine lifecycle evaluation yet.";
+                LifecycleSummaryText.Text = "No mine lifecycle evaluation yet (NON-CERTIFIED / synthetic).";
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine($"Sequencing ({rep.Periods.Count} periods): {(rep.TotalCoalTonnes / 1e6):F1} Mt coal, {(rep.TotalOverburdenM3 / 1e6):F1} Mm³ OB (ratio {rep.OverallStrippingRatio:F1}:1)");
-            sb.AppendLine($"Subsidence: peak {rep.PeakSubsidenceM:F3} m · mean {rep.MeanSubsidenceM:F3} m");
-            sb.Append($"Pit lake ({rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
+            sb.AppendLine(rep.Disclaimer);
+            sb.AppendLine($"Sequencing (synthetic, {rep.Periods.Count} periods): {(rep.TotalCoalTonnes / 1e6):F1} Mt coal, {(rep.TotalOverburdenM3 / 1e6):F1} Mm³ OB (ratio {rep.OverallStrippingRatio:F1}:1)");
+            sb.AppendLine($"Subsidence (toy linear model without reference): peak {rep.PeakSubsidenceM:F3} m · mean {rep.MeanSubsidenceM:F3} m");
+            sb.Append($"Pit lake (NON-CERTIFIED / synthetic, {rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
             LifecycleSummaryText.Text = sb.ToString();
         }
 
