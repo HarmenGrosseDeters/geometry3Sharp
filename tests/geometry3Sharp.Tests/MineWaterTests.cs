@@ -763,7 +763,6 @@ namespace geometry3Sharp.Tests
             double expectedMid1 = Math.Pow(rDiscrete, steps);
             Assert.InRange(Math.Abs(mid1 - expectedMid1), 0.0, 0.03);
 
-            // Doubling Ss doubles the diffusion time scale tau; any mutant corrupting Ss, dt, or M/dt scaling fails here.
             double[][] hist2 = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 2.0 * Ss, hInit, dirNodes, dirHead,
                 null, null, null, dt, steps, 1, 0.05, out _, out _, out bool conv2, out _);
             Assert.NotNull(hist2);
@@ -787,7 +786,6 @@ namespace geometry3Sharp.Tests
                 else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(0.0); }
             }
 
-            // 1. Coplanar degenerate tet among valid vertices must be counted and diagnosed.
             mesh.Tets.Add(new Index4i(0, 1, 2, 0));
             var tetK = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
             var diag1 = new List<string>();
@@ -798,7 +796,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, degenCount);
             Assert.Contains(diag1, d => d.Contains("degenerate", StringComparison.OrdinalIgnoreCase));
 
-            // 2. Disconnected free vertex gives singular zero-diagonal system; Cholesky must return null, never zeros.
             mesh.Vertices.Add(new Vector3d(999.0, 0.0, 0.0));
             var hInitSing = Enumerable.Repeat(10.0, mesh.Vertices.Count).ToArray();
             var diag2 = new List<string>();
@@ -852,6 +849,248 @@ namespace geometry3Sharp.Tests
                 for (int step = 0; step < refHist.Length; ++step)
                     for (int i = 0; i < refHist[step].Length; ++i)
                         Assert.True(Math.Abs(refHist[step][i] - simHist[step][i]) <= tol, $"{s.Name} step {step} node {i}");
+            }
+        }
+
+        [Fact]
+        public void SlopeStability3D_DryPlanarCohesionlessSlope_MatchesAnalyticTanPhiOverTanBeta()
+        {
+            double phiDeg = 32.0, betaDeg = 20.0;
+            double tanBeta = Math.Tan(betaDeg * Math.PI / 180.0);
+            double expectedFs = Math.Tan(phiDeg * Math.PI / 180.0) / tanBeta;
+
+            var r = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 12, 8,
+                (x, y) => 80.0 - x * tanBeta,
+                (x, y) => 60.0 - x * tanBeta,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (20.0, 0.0, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            Assert.True(r.ActiveColumns > 0);
+            Assert.True(r.BishopConverged && r.JanbuConverged);
+            Assert.False(r.FsClamped);
+            Assert.False(r.ZeroDrivingForce);
+            Assert.Equal(expectedFs, r.HovlandFs, 5);
+            Assert.Equal(expectedFs, r.BishopFs, 5);
+            Assert.Equal(expectedFs, r.JanbuFs, 5);
+            Assert.Equal(1.25 / expectedFs, r.Geo3Utilization, 4);
+            Assert.Contains("NON-CERTIFIED", r.Disclaimer, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void SlopeStability3D_CoupledDarcyPumping_RaisesSafetyFactor()
+        {
+            var terrain = PitTerrain();
+            var withWells = Water(2, pumpCapacityM3PerH: 8000.0);
+            withWells.WaterTableDepthM = 15.0;
+            withWells.Wells[0].X = 420; withWells.Wells[0].Y = 500; withWells.Wells[0].QM3PerH = 600;
+            withWells.Wells[1].X = 580; withWells.Wells[1].Y = 500; withWells.Wells[1].QM3PerH = 600;
+
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, withWells, new DarcyOptions { TargetTets = 800, DomainGridN = 10 });
+            var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, withWells, darcy, DesignSituation.Transient_BS_T);
+
+            Assert.False(slope.Certified);
+            Assert.True(slope.Synthetic);
+            Assert.Contains("NON-CERTIFIED", slope.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("NON-CERTIFIED", slope.PumpedFemSsr.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.True(slope.PumpedLem.ActiveColumns > 0);
+            Assert.True(slope.PumpedLem.BishopFs > slope.UnpumpedLem.BishopFs);
+            Assert.True(slope.DeltaFsFromPumping > 0.0);
+            Assert.True(slope.PumpedLem.MeanPorePressureKPa < slope.UnpumpedLem.MeanPorePressureKPa);
+            Assert.True(slope.PumpedFemSsr.Ok && slope.UnpumpedFemSsr.Ok);
+            Assert.NotEmpty(slope.SlipSurfaceMesh.Indices);
+        }
+
+        [Fact]
+        public void SlopeStability3D_FemSsr_ConvergesAndDropsWithHigherPorePressure()
+        {
+            var mesh = BuildColumnTetMesh(4, 2, 3, 80.0, 40.0, 40.0);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var dryU = new double[mesh.Vertices.Count];
+            var wetU = Enumerable.Repeat(220.0, mesh.Vertices.Count).ToArray();
+
+            var ssrDry = SlopeStability3D.EvaluateFemSsr(mesh, props, dryU);
+            var ssrWet = SlopeStability3D.EvaluateFemSsr(mesh, props, wetU);
+
+            Assert.True(ssrDry.Ok && ssrWet.Ok);
+            Assert.True(ssrDry.Converged && ssrWet.Converged);
+            Assert.True(ssrDry.StrengthReductionFactor > ssrWet.StrengthReductionFactor);
+            Assert.True(ssrWet.MaxDisplacementM >= 0.0 && double.IsFinite(ssrWet.StrengthReductionFactor));
+        }
+
+        [Fact]
+        public void Slope_BishopWithCohesion_MatchesAnalyticFixedPoint()
+        {
+            double gamma = 20.0, H = 20.0, c = 35.0, phiDeg = 25.0, betaDeg = 25.0;
+            double beta = betaDeg * Math.PI / 180.0;
+            double sinB = Math.Sin(beta), cosB = Math.Cos(beta), tanB = Math.Tan(beta);
+            double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0);
+
+            var rCohesive = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 10, 6,
+                (x, y) => 80.0 - x * tanB,
+                (x, y) => 80.0 - H - x * tanB,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (gamma, c, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            var rZeroCohesion = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 10, 6,
+                (x, y) => 80.0 - x * tanB,
+                (x, y) => 80.0 - H - x * tanB,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (gamma, 0.0, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            // Analytic solution of F_b = (c + gamma*H*tanPhi) / (gamma*H*sinB * (cosB + sinB*tanPhi/F_b))
+            double R = (c + gamma * H * tanPhi) / (gamma * H * sinB);
+            double expectedBishop = (R - sinB * tanPhi) / cosB;
+            Assert.True(rCohesive.BishopConverged);
+            Assert.True(rCohesive.JanbuConverged);
+            Assert.Equal(expectedBishop, rCohesive.BishopFs, 4);
+            Assert.True(rCohesive.BishopFs > rZeroCohesion.BishopFs + 0.15,
+                $"Cohesion must increase Fs: coh={rCohesive.BishopFs}, zeroC={rZeroCohesion.BishopFs}");
+        }
+
+        [Fact]
+        public void Slope_PartialFactors_BS_P_BS_T_BS_A_AndStrictSituationParse()
+        {
+            Assert.Equal(1.25, SlopeStability3D.PartialSafetyFactor(DesignSituation.Permanent_BS_P), 12);
+            Assert.Equal(1.15, SlopeStability3D.PartialSafetyFactor(DesignSituation.Transient_BS_T), 12);
+            Assert.Equal(1.10, SlopeStability3D.PartialSafetyFactor(DesignSituation.Accidental_BS_A), 12);
+
+            double tanB = Math.Tan(20.0 * Math.PI / 180.0);
+            SlopeColumnMethodResult Eval(DesignSituation sit) => SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 80.0, 40.0, 8, 4,
+                (x, y) => 70.0 - x * tanB,
+                (x, y) => 55.0 - x * tanB,
+                0.0, (_, _, _) => (20.0, 10.0, 28.0), (_, _, _) => 0.0, sit);
+
+            var rP = Eval(DesignSituation.Permanent_BS_P);
+            var rT = Eval(DesignSituation.Transient_BS_T);
+            var rA = Eval(DesignSituation.Accidental_BS_A);
+            Assert.Equal(rP.BishopFs, rT.BishopFs, 9);
+            Assert.Equal(1.25 / rP.BishopFs, rP.Geo3Utilization, 9);
+            Assert.Equal(1.15 / rT.BishopFs, rT.Geo3Utilization, 9);
+            Assert.Equal(1.10 / rA.BishopFs, rA.Geo3Utilization, 9);
+            Assert.True(rP.Geo3Utilization > rT.Geo3Utilization && rT.Geo3Utilization > rA.Geo3Utilization);
+
+            Assert.True(SlopeStability3D.TryParseDesignSituation("BS-P", out var sP) && sP == DesignSituation.Permanent_BS_P);
+            Assert.True(SlopeStability3D.TryParseDesignSituation("Transient_BS_T", out var sT) && sT == DesignSituation.Transient_BS_T);
+            Assert.True(SlopeStability3D.TryParseDesignSituation("bs_a", out var sA) && sA == DesignSituation.Accidental_BS_A);
+            Assert.False(SlopeStability3D.TryParseDesignSituation("P-invalid", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("A-foo", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("0", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("", out _));
+        }
+
+        [Fact]
+        public void Slope_SilentPaths_ExposeConvergenceClampZeroDrivingAndDegenerateTets()
+        {
+            // Horizontal slip base -> zero driving force -> flagged ZeroDrivingForce & FsClamped
+            var flat = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 50.0, 30.0, 5, 3,
+                (_, _) => 80.0, (_, _) => 60.0, 0.0,
+                (_, _, _) => (20.0, 15.0, 30.0), (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+            Assert.True(flat.ZeroDrivingForce);
+            Assert.True(flat.FsClamped);
+            Assert.Equal(99.0, flat.BishopFs, 9);
+            Assert.False(flat.BishopConverged);
+
+            // Ultra-weak steep slope -> lower clamp [0.05] flagged FsClamped
+            double tan45 = 1.0;
+            var weak = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 50.0, 30.0, 5, 3,
+                (x, _) => 90.0 - x * tan45, (x, _) => 75.0 - x * tan45, 0.0,
+                (_, _, _) => (22.0, 0.0, 0.5), (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+            Assert.True(weak.FsClamped);
+            Assert.Equal(0.05, weak.HovlandFs, 9);
+
+            // FEM SSR with 1 coplanar degenerate tet must count it explicitly instead of silently ignoring
+            var mesh = BuildColumnTetMesh(3, 2, 2, 60.0, 30.0, 30.0);
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0));
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var ssrDegen = SlopeStability3D.EvaluateFemSsr(mesh, props, new double[mesh.Vertices.Count]);
+            Assert.True(ssrDegen.Ok);
+            Assert.Equal(1, ssrDegen.DegenerateTetCount);
+
+            // FEM SSR with disconnected free vertex -> Cholesky failure sets FactorizationFailed & Ok=false (no silent fallback)
+            mesh.Vertices.Add(new Vector3d(30.0, 15.0, 29.0));
+            var ssrFail = SlopeStability3D.EvaluateFemSsr(mesh, props, new double[mesh.Vertices.Count]);
+            Assert.False(ssrFail.Ok);
+            Assert.True(ssrFail.FactorizationFailed);
+            Assert.False(ssrFail.Converged);
+            Assert.True(double.IsNaN(ssrFail.StrengthReductionFactor));
+            Assert.False(string.IsNullOrWhiteSpace(ssrFail.Error));
+        }
+
+        [Fact]
+        public void Slope_SimilarityAll_ReuseAndDeterminism()
+        {
+            // Determinism & reuse on EvaluateCriticalSlopeForTerrain
+            var terrain = PitTerrain();
+            var water = Water(2, pumpCapacityM3PerH: 6000.0);
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, water, new DarcyOptions { TargetTets = 700, DomainGridN = 10 });
+            var s1 = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, water, darcy, DesignSituation.Transient_BS_T);
+            var s2 = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, water, darcy, DesignSituation.Transient_BS_T);
+            Assert.Equal(s1.PumpedLem.BishopFs, s2.PumpedLem.BishopFs);
+            Assert.Equal(s1.PumpedLem.JanbuFs, s2.PumpedLem.JanbuFs);
+            Assert.Equal(s1.PumpedFemSsr.StrengthReductionFactor, s2.PumpedFemSsr.StrengthReductionFactor);
+
+            // LEM horizontal similarity + uniform scale invariance (c' = scale * c keeps dimensionless c/(gamma*H) fixed)
+            double tanB = Math.Tan(20.0 * Math.PI / 180.0);
+            var refLem = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 80.0, 60.0, 8, 6,
+                (x, _) => 70.0 - x * tanB, (x, _) => 50.0 - x * tanB, 0.0,
+                (_, _, _) => (20.0, 25.0, 28.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+
+            foreach (double az in new[] { 0.0, 0.5 * Math.PI, Math.PI, 1.5 * Math.PI }) {
+                foreach (double scale in new[] { 0.5, 2.5 }) {
+                    double dxOff = 120.0, dyOff = -85.0, dzOff = 40.0;
+                    double cA = Math.Cos(az), sA = Math.Sin(az);
+                    double S0(double X, double Y) {
+                        double lx = ((X - dxOff) * cA + (Y - dyOff) * sA) / scale;
+                        return dzOff + scale * (70.0 - lx * tanB);
+                    }
+                    double B0(double X, double Y) {
+                        double lx = ((X - dxOff) * cA + (Y - dyOff) * sA) / scale;
+                        return dzOff + scale * (50.0 - lx * tanB);
+                    }
+                    // Bounding box containing the rotated [0,80]x[0,60] patch under scale
+                    double span = 120.0 * scale;
+                    var simLem = SlopeStability3D.EvaluateColumns3D(
+                        dxOff - span, dyOff - span, dxOff + span, dyOff + span, 24, 24,
+                        S0, B0, az,
+                        (_, _, _) => (20.0, 25.0 * scale, 28.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+                    Assert.Equal(refLem.BishopFs, simLem.BishopFs, 4);
+                    Assert.Equal(refLem.JanbuFs, simLem.JanbuFs, 4);
+                    Assert.Equal(refLem.HovlandFs, simLem.HovlandFs, 4);
+                }
+            }
+
+            // FEM SSR Similarity.All() for vertical-preserving similarity transforms
+            var baseMesh = BuildColumnTetMesh(3, 2, 2, 60.0, 30.0, 30.0);
+            var refProps = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), baseMesh.Tets.Count).ToList();
+            var refSsr = SlopeStability3D.EvaluateFemSsr(baseMesh, refProps, new double[baseMesh.Vertices.Count]);
+            Assert.True(refSsr.Ok);
+
+            foreach (var sim in Similarity.All()) {
+                Vector3d zDir = (sim.Apply(Vector3d.AxisZ) - sim.Apply(Vector3d.Zero)) / sim.Scale;
+                if (Math.Abs(zDir.z - 1.0) > 1e-6) continue; // FEM gravity is fixed along -Z
+                var tm = new TetMesh3();
+                foreach (Vector3d v in baseMesh.Vertices) tm.Vertices.Add(sim.Apply(v));
+                foreach (Index4i t in baseMesh.Tets) tm.Tets.Add(t);
+                var scaledProps = Enumerable.Repeat(
+                    new GeotechLayerProps(20.0, 18.0 * sim.Scale, 28.0, 50_000.0 * sim.Scale, 0.30), tm.Tets.Count).ToList();
+                var simSsr = SlopeStability3D.EvaluateFemSsr(tm, scaledProps, new double[tm.Vertices.Count]);
+                Assert.True(simSsr.Ok, sim.Name);
+                Assert.Equal(refSsr.StrengthReductionFactor, simSsr.StrengthReductionFactor, sim.IsExact ? 12 : 6);
             }
         }
     }

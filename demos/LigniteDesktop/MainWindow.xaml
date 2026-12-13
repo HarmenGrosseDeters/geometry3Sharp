@@ -263,6 +263,20 @@
                         <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
                         <TextBlock x:Name="DarcyMetricsText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#7DD3FC" />
                         <TextBlock x:Name="WaterPerWellText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" />
+
+                        <Separator Background="#26354D" Margin="0,6" />
+                        <TextBlock Text="3D Slope Stability (RfS / DIN 4084 / EC7 GEO-3 — NON-CERTIFIED)" FontWeight="SemiBold" Foreground="#FBBF24" TextWrapping="Wrap" />
+                        <TextBlock Text="Design situation (DIN 1054 GEO-3)" FontSize="10" Foreground="#94A3B8" Margin="0,2,0,2" />
+                        <ComboBox x:Name="SlopeSituationCombo" SelectedIndex="1" Margin="0,0,0,4">
+                            <ComboBoxItem Content="BS-P Permanent (gamma = 1.25)" />
+                            <ComboBoxItem Content="BS-T Transient (gamma = 1.15)" />
+                            <ComboBoxItem Content="BS-A Accidental (gamma = 1.10)" />
+                        </ComboBox>
+                        <WrapPanel>
+                            <Button x:Name="EvaluateSlopeBtn" Content="Evaluate 3D slope &amp; SSR" Style="{StaticResource PrimaryBtn}" Click="EvaluateSlope_Click" />
+                            <CheckBox x:Name="ShowSlipSurfaceCheck" Content="Show 3D slip surface" VerticalAlignment="Center" Checked="SlopeOverlay_Changed" Unchecked="SlopeOverlay_Changed" />
+                        </WrapPanel>
+                        <TextBlock x:Name="SlopeMetricsText" Text="No slope stability evaluation yet (NON-CERTIFIED)." FontFamily="Consolas" FontSize="10" Foreground="#FDE68A" TextWrapping="Wrap" Margin="0,4,0,0" />
                     </StackPanel>
                 </Expander>
 

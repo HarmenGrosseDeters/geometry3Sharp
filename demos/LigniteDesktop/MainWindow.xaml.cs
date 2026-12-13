@@ -154,7 +154,8 @@ namespace LigniteDesktop
                 Viewport.SetExcavatorSpec(_spec);
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
-                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
+                _lastTransientResult = null; _lastSlopeReport = null;
+                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
                 _qualityModel = null; UpdateQualityUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
@@ -899,6 +900,9 @@ namespace LigniteDesktop
             }
             if (name == "solve_groundwater_transient") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteTransientDarcyMcpToolAsync(args));
+            }
+            if (name == "evaluate_slope_stability") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSlopeMcpToolAsync(args));
             }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));

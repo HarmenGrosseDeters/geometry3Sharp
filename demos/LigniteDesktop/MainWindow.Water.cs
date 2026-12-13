@@ -20,6 +20,7 @@ namespace LigniteDesktop
         WaterMetrics _lastWaterMetrics;
         DarcyResult _lastDarcyResult;
         DarcyTransientResult _lastTransientResult;
+        SlopeStabilityReport _lastSlopeReport;
         bool _solvingDarcy;
 
         PlanWater EnsureWater()
@@ -360,6 +361,122 @@ namespace LigniteDesktop
             WaterMetricsText.Text = "Water overlay cleared (wells & pumps kept).";
             if (DarcyMetricsText != null) DarcyMetricsText.Text = "";
             WaterPerWellText.Text = "";
+        }
+
+        async void EvaluateSlope_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Load terrain before evaluating 3D slope stability."); return; }
+            if (_solvingDarcy) return;
+            var sit = (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2);
+            await EvaluateSlopeAsync(sit, showSlip: true);
+        }
+
+        void SlopeOverlay_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.ShowSlipSurface = ShowSlipSurfaceCheck?.IsChecked == true && _lastSlopeReport != null;
+        }
+
+        async Task<SlopeStabilityReport> EvaluateSlopeAsync(DesignSituation situation, bool showSlip)
+        {
+            _solvingDarcy = true;
+            if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = false;
+            try {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = "Evaluating 3D columns (Bishop/Janbu/Hovland GEO-3) & FEM SSR...";
+                var w = EnsureWater();
+                var store = _store;
+                var darcy = _lastDarcyResult;
+                var report = await Task.Run(() => SlopeStability3D.EvaluateCriticalSlopeForTerrain(store, w, darcy, situation));
+                _lastSlopeReport = report;
+                Viewport.SetSlipSurface(report.SlipSurfaceMesh);
+                if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
+                Viewport.ShowSlipSurface = showSlip;
+                UpdateSlopeUi(report);
+                WaterExpander?.BringIntoView();
+                Say($"Slope 3D (NON-CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
+                return report;
+            } catch (Exception ex) {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = "Slope evaluation error: " + ex.Message;
+                Say("Slope evaluation error: " + ex.Message);
+                return null;
+            } finally {
+                _solvingDarcy = false;
+                if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = true;
+            }
+        }
+
+        void UpdateSlopeUi(SlopeStabilityReport r)
+        {
+            if (SlopeMetricsText == null) return;
+            if (r == null) {
+                SlopeMetricsText.Text = "No slope stability evaluation yet (NON-CERTIFIED).";
+                return;
+            }
+            string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
+            var flags = new List<string>();
+            if (!r.PumpedLem.BishopConverged || !r.PumpedLem.JanbuConverged) flags.Add("LEM non-converged");
+            if (r.PumpedLem.FsClamped) flags.Add("Fs clamped");
+            if (r.PumpedLem.ZeroDrivingForce) flags.Add("zero driving force");
+            if (!r.PumpedFemSsr.Ok) flags.Add("FEM SSR failed");
+            if (r.PumpedFemSsr.DegenerateTetCount > 0) flags.Add($"{r.PumpedFemSsr.DegenerateTetCount} degen tets");
+            string flagLine = flags.Count > 0 ? "\nFlags: " + string.Join(" · ", flags) : "";
+            SlopeMetricsText.Text =
+                $"{r.Disclaimer}\n" +
+                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(no f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
+                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(no f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
+                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
+            SlopeMetricsText.BringIntoView();
+        }
+
+        async Task<McpToolResult> ExecuteSlopeMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
+            if (!SlopeStability3D.TryParseDesignSituation(sitStr, out DesignSituation sit))
+                return new McpToolResult {
+                    Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
+                    IsError = true
+                };
+            if (SlopeSituationCombo != null) SlopeSituationCombo.SelectedIndex = (int)sit;
+            bool showSlip = args["showSlipSurface"]?.GetValue<bool>() ?? true;
+            var r = await EvaluateSlopeAsync(sit, showSlip);
+            if (r == null) return new McpToolResult { Text = "Slope evaluation failed.", IsError = true };
+            return new McpToolResult {
+                IsError = !r.PumpedFemSsr.Ok,
+                Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
+                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    situation = r.Situation.ToString(),
+                    pumped = new {
+                        r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
+                        r.PumpedLem.BishopConverged, r.PumpedLem.JanbuConverged,
+                        r.PumpedLem.BishopIterations, r.PumpedLem.JanbuIterations,
+                        r.PumpedLem.FsClamped, r.PumpedLem.ZeroDrivingForce,
+                        r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization,
+                        r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa
+                    },
+                    unpumped = new {
+                        r.UnpumpedLem.BishopFs, r.UnpumpedLem.JanbuFs, r.UnpumpedLem.HovlandFs,
+                        r.UnpumpedLem.BishopConverged, r.UnpumpedLem.JanbuConverged,
+                        r.UnpumpedLem.FsClamped, r.UnpumpedLem.ZeroDrivingForce,
+                        r.UnpumpedLem.Geo3Utilization, r.UnpumpedLem.MeanPorePressureKPa
+                    },
+                    deltaFsFromPumping = r.DeltaFsFromPumping,
+                    femSsr = new {
+                        ok = r.PumpedFemSsr.Ok,
+                        factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
+                        degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
+                        error = r.PumpedFemSsr.Error,
+                        pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
+                        unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
+                        r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
+                    },
+                    diagnostics = r.Diagnostics
+                }, MetricsJson)
+            };
         }
 
         void EvaluateWaterLive(bool updateStatus)

@@ -280,7 +280,7 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB; int _ssIdx, _secIdx, _wtIdx, _ddIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB; int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx;
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -289,6 +289,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowWaterTable;
         /// <summary> 3D Darcy drawdown map draped over the terrain surface </summary>
         public bool ShowDrawdownMap;
+        /// <summary> 3D critical slip surface (translucent over the pit slope) </summary>
+        public bool ShowSlipSurface;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -618,6 +620,17 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ddIdx = m.Indices.Length;
             _ddVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _ddIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetSlipSurface(SubsurfaceMesh m)
+        {
+            _slipVB?.Dispose(); _slipIB?.Dispose(); _slipVB = null; _slipIB = null; _slipIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _slipIdx = m.Indices.Length;
+            _slipVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _slipIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
         public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors, IReadOnlyList<OverlayBox> boxes = null)
@@ -1103,6 +1116,16 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.RSSetState(_rsMesh);
             }
 
+            if (ShowSlipSurface && _slipVB != null && _slipIdx > 0) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoDepth);
+                _ctx.RSSetState(_rsNoCull);
+                DrawMesh(_slipVB, _slipIB, _slipIdx, Matrix4x4.Identity, vp, sunDir, 0.72f);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+                _ctx.RSSetState(_rsMesh);
+            }
+
             if (ShowDrawdownMap && _ddVB != null && _ddIdx > 0) {
                 _ctx.OMSetBlendState(_blendAlpha);
                 _ctx.OMSetDepthStencilState(_dssNoWrite);
@@ -1211,7 +1234,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
             _terrainCB?.Dispose(); _meshCB?.Dispose();
             _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
-            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose(); _ddVB?.Dispose(); _ddIB?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose(); _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();
