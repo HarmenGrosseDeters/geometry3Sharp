@@ -172,3 +172,15 @@ So the explanation the data supports is neither "a smoother field" nor "3D proxi
 ## Sources
 
 Opened on 2026-12-13: [Du, Fang, Liu, Fu, arXiv:2512.20904](https://arxiv.org/abs/2512.20904v1); [Liu, arXiv:2611.39518](https://arxiv.org/pdf/2611.39518); [Couplet, Chien, Chemin, Bommes, arXiv:2604.03889](https://arxiv.org/html/2604.03889); result lists for the quantisation, T-mesh, QuadriFlow, Instant Meshes, Vitelli-Lucks-Nelson, gridshell and Viertel-Osting pages linked above (titles and abstracts only). Not opened *(memory)*: Kaelberer et al. 2007 (QuadCover), Ray et al. 2006, Bommes et al. 2009 (MIQ), Bommes et al. 2013 (integer-grid maps), Ebke et al. 2013 (QEx), Crane et al. 2010 (trivial connections), Vitelli and Nelson 2004, Corman and Crane 2025, Capouellez et al. 2025. Add the entries to `docs/sources/` before any library step (the CLAUDE.md rule), not in this note's PR.
+
+### 8.2 AlignCreases census (runs 49097153650 at 60 degrees, 49113271463 at 30 degrees)
+
+Pre-registered on #2535: the lever needs at least 16 of the 163 failures to close; otherwise the mechanism counts as confirmed only if median crease dipoles drop by 30 % and the index sum equals chi on at least half of the 163.
+
+| crease angle | closed of 163 | lost of 687 | aligned share of crease faces | median crease dipoles | index sum = chi |
+|---|---|---|---|---|---|
+| off (baseline) | 0 | 0 | about 0.41 | 347 | 55 |
+| 60 | 11 | 13 | 0.94 | 245 (-29 %) | 55 |
+| 30 | 8 | 21 | 0.97 | 265 (-24 %) | 55 |
+
+Both angles fail the rule. Aligning the field to creases works as a mechanism (alignment near 1, fewer singular faces) but does not remove the cones at rims and loses more models than it closes. Reading: the rim strip of a thin plate is too narrow for a quad grid, a mesh-resolution problem, not a field-smoothness problem. The field track stops here (cause understood). Not tested: the position field at creases, and the patch-persistence bias for these arms.
