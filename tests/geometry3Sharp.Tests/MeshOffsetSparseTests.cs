@@ -29,10 +29,10 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Cases()
         {
             // shape, distance, relative cell: curved and sharp, outward and inward, coarse cells (nodes within 1.5 h of the input exist) and fine ones
-            foreach (string shape in new[] { "box", "sphere", "cylinder", "hollow" })
+            foreach (string shape in new[] { "box", "sphere", "hollow" })
                 foreach (double d in new[] { 0.2, -0.2 })
                     foreach (double rc in new[] { 0.5, 0.25, 0.125 })
-                        if (!(shape == "cylinder" && rc < 0.5) && !(shape == "hollow" && rc < 0.25))     // (cost: the 5 s rule; the cylinder's dense grid at 0.125 would not fit MaxGridNodes either)
+                        if (!(shape == "hollow" && rc < 0.5))     // (cost: the 5 s rule)
                             yield return new object[] { shape, d, rc };
         }
 
@@ -117,13 +117,26 @@ namespace geometry3Sharp.Tests
         [InlineData("plate", 0.1, 0.5)]
         [InlineData("plate", -0.05, 0.5)]
         [InlineData("plate", -0.03, 0.25)]
+        [InlineData("rotbox", 0.1028227047153019, 0.4)]       // a stored node within 1.5 h whose far neighbours are all not stored (the side comes from the neighbour looked up outside the set)
+        [InlineData("centrebox", 0.2, 0.5)]                   // the contouring asks for a far node that is not stored: its own inside test decides, not the neighbours
         public void SparseGrid_CandidateCellsAndEveryNodeValue_AreTheDenseOnes(string shape, double d, double rc)
         {
-            DMesh3 m = shape == "plate" ? DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.6, 0.12)) : Shape(shape);
+            DMesh3 m;
+            if (shape == "plate") m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.6, 0.12));
+            else if (shape == "rotbox") {
+                m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.739359127329364, 0.14767715532690154));
+                var q = new Quaterniond(new Vector3d(-0.34247529126819004, 0.45429075320916756, -0.3849329747655117).Normalized, 118.66629045394542);
+                foreach (int v in m.VertexIndices()) m.SetVertex(v, q * m.GetVertex(v));
+            } else if (shape == "centrebox")
+                m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), 2 * new Vector3d(2 - 0.1371, 2 - 0.2713, 2 - 0.3891) * 0.1);
+            else m = Shape(shape);
             MeshOffset dense = RunKeeping(m, d, rc, false), sparse = RunKeeping(m, d, rc, true);
             Assert.True(sparse.UsedSparseGrid);
             Assert.NotEmpty(dense.FieldCellsForTests);
             AssertSameField(dense, sparse);
+            // the stored nodes are nodes of the grid (a cell beyond its edge would store nodes outside it)
+            Vector3i n = dense.FieldDimsForTests;
+            Assert.True(sparse.SparseStoredNodes <= (long)n.x * n.y * n.z, sparse.SparseStoredNodes + " vs " + n);
         }
 
         // the same on small spheres at many positions (other grid nodes): near nodes whose far neighbours are not stored (their side comes from the neighbour looked up
@@ -146,6 +159,28 @@ namespace geometry3Sharp.Tests
             MeshOffset dense = RunKeeping(m, d, rc, false), sparse = RunKeeping(m, d, rc, true);
             if (dense.FieldCellsForTests == null || dense.FieldCellsForTests.Count == 0) return;
             AssertSameField(dense, sparse);
+        }
+
+        // cells kept at the edge of the grid must not store nodes beyond it: the inset of 0.3 of a box of 0.5 leaves nothing, but the pruning keeps cells around the middle plane
+        [Fact]
+        public void SparseGrid_StoresOnlyNodesOfTheGrid()
+        {
+            MeshOffset sparse = RunKeeping(Box(), -0.3, 0.5, true);
+            Vector3i n = sparse.FieldDimsForTests;
+            Assert.InRange(sparse.SparseStoredNodes, 1, (long)n.x * n.y * n.z);
+        }
+
+        // a curved part with flat caps (5 s: Slow)
+        [Theory]
+        [Trait("Category", "Slow")]
+        [InlineData(0.2)]
+        [InlineData(-0.2)]
+        public void SparseGrid_Cylinder_IsTheDenseResultBitForBit(double d)
+        {
+            DMesh3 m = MeshOffsetRecentreTests.Cylinder();
+            MeshOffset dense = Run(m, d, 0.5, false), sparse = Run(m, d, 0.5, true);
+            Assert.Equal(MeshOffset.Status.Success, dense.ResultStatus);
+            AssertSame(dense, sparse);
         }
 
         // the 2^k frames and the others: the pow2 similarities give the same bits (mapped back); the sparse result is the dense one in every frame
@@ -263,17 +298,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.GridTooLarge, tight.ResultStatus);
         }
 
-        // an inset that leaves nothing: the dense grid proves Empty, the sparse one does not claim it (a kept cell without a sign change is no proof): NotResolved with a suggested cell
+        // an inset that leaves nothing: every cell is pruned (a proof), as the dense grid says Empty; an outward offset is never empty
         [Fact]
-        public void Inset_NothingLeft_SparseIsNotResolved_NeverEmpty()
+        public void Inset_NothingLeft_IsEmpty_AsTheDenseGrid()
         {
             DMesh3 m = Box();
-            MeshOffset dense = Run(m, -0.6, 0.25, false), sparse = Run(m, -0.6, 0.25, true);
-            Assert.Equal(MeshOffset.Status.Empty, dense.ResultStatus);
-            Assert.Equal(MeshOffset.Status.NotResolved, sparse.ResultStatus);
-            Assert.True(sparse.SuggestedCellSize > 0);
-            // an outward offset is never empty: the sparse grid has a surface
+            Assert.Equal(MeshOffset.Status.Empty, Run(m, -0.6, 0.25, false).ResultStatus);
+            Assert.Equal(MeshOffset.Status.Empty, Run(m, -0.6, 0.25, true).ResultStatus);
             Assert.Equal(MeshOffset.Status.Success, Run(m, 0.6, 0.25, true).ResultStatus);
+        }
+
+        // a part thinner than the grid is left (a plate of 0.02 inset by 0.01: the zero set is its mid plane, between nodes): kept cells without a sign change are no proof of Empty:
+        // NotResolved with the suggestion of a quarter of the cell (the sparse grid does not refine; the dense one halves, retries and finds nothing either at this size)
+        [Fact]
+        public void Inset_ThinPartLeft_IsNotResolved_WithTheSuggestedCell()
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.6, 0.02));
+            MeshOffset sparse = Run(m, -0.01, 0.25, true);
+            Assert.Equal(MeshOffset.Status.NotResolved, sparse.ResultStatus);
+            Assert.Equal(0.25 * sparse.UsedCellSize, sparse.SuggestedCellSize, 15);
+            Assert.Equal(0.0025, sparse.UsedCellSize, 12);
+        }
+
+        // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxGridNodes = the stored nodes is allowed, one less is not
+        [Fact]
+        public void ScatteredParts_MaxGridNodesAtTheStoredNodes_Succeeds()
+        {
+            var m = new DMesh3();
+            var ed = new MeshEditor(m);
+            for (int i = 0; i < 9; ++i) for (int j = 0; j < 9; ++j) for (int k = 0; k < 9; ++k)
+                        ed.AppendMesh(DegenerateFamilies.Box(new Vector3d(12 * i - 0.01, 12 * j - 0.01, 12 * k - 0.01), new Vector3d(12 * i + 0.01, 12 * j + 0.01, 12 * k + 0.01)));
+            MeshOffset big = Run(m, 0.05, 0.5, false);
+            Assert.Equal(MeshOffset.Status.Success, big.ResultStatus);
+            Assert.True(big.UsedSparseGrid);
+            long stored = big.SparseStoredNodes;
+            MeshOffset exact = Run(m, 0.05, 0.5, false, true, o => o.MaxGridNodes = stored);
+            Assert.Equal(MeshOffset.Status.Success, exact.ResultStatus);
+            Assert.Equal("", Invariance.Difference(big.Result, exact.Result));
+            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(m, 0.05, 0.5, false, true, o => o.MaxGridNodes = stored - 1).ResultStatus);
         }
 
         [Fact]

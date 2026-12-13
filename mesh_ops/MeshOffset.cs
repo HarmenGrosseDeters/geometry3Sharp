@@ -112,8 +112,9 @@ namespace gs
         public int MaxBandSplitDepth = 6;
         /// <summary>
         /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs, and the limit counts the nodes it stores (#2624; GridTooLarge if the band
-        /// does not fit, or an axis has more than 2^21 cells). About 17 bytes per node are alive together (distance, field,
-        /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. Grids above 2^28 nodes (2 GB of doubles, the
+        /// does not fit, or an axis has more than 2^21 cells; a level of the pruning may not keep more cells than this either: a memory guard). Memory: about 17 bytes per dense node alive together (distance, field,
+        /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. A stored node of the sparse grid costs about 60 bytes (hash, keys, distance, side, field) and about 430 bytes with the
+        /// contouring, so a sparse grid at the limit needs far more memory than a dense one (lower the limit for it); the arrays of the sparse grid are limited to 2^28 nodes. Grids above 2^28 nodes (2 GB of doubles, the
         /// array limit of net48 without gcAllowVeryLargeObjects) or above 2^31 nodes along an axis are always refused.
         /// </summary>
         public long MaxGridNodes = 64000000;
@@ -356,7 +357,7 @@ namespace gs
                     return fail(Status.GridTooLarge);
                 int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
                 long nodeCount = useSparse ? 0 : (long)nx * ny * nz;
-                UsedSparseGrid = useSparse; SparseStoredNodes = 0;
+                UsedSparseGrid = useSparse; SparseStoredNodes = 0; SparseNothingKept = false;
                 Func<int, int, int, long> idx = (i, j, l) => i + (long)nx * (j + (long)ny * l);
                 Func<int, int, int, Vector3d> nodePos = (i, j, l) => new Vector3d(origin.x + h * i, origin.y + h * j, origin.z + h * l);
 
@@ -369,7 +370,7 @@ namespace gs
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
                     if (band.TooLarge) return fail(Status.GridTooLarge);
                     SparseStoredNodes = band.Stored;
-                    cells = band.Cells; nodeValue = band.Value;
+                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept;
                     phase("sparse");
                 } else {
                 // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
@@ -474,8 +475,9 @@ namespace gs
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
                     if (useSparse) {
-                        // no maximum of u over all nodes here (and a kept cell without a sign change does not prove that nothing is left): never Empty for an inset
-                        if (!(d < 0)) return fail(Status.Empty);
+                        // proof of Empty: every cell pruned (F has no zero in the grid, so an inset has nothing left; for an outward offset the surface always exists).
+                        // A kept cell without a sign change is no proof (a thin part can sit between equal-sign corners): NotResolved, the sparse path does not refine
+                        if (!(d < 0) || SparseNothingKept) return fail(Status.Empty);
                         SuggestedCellSize = 0.25 * h * sInv;
                         return fail(Status.NotResolved);
                     }

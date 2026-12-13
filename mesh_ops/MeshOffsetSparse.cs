@@ -25,6 +25,7 @@ namespace gs
         internal Vector3i FieldDimsForTests;
         /// <summary> (tests) the last Compute() ran on the sparse grid </summary>
         internal bool UsedSparseGrid;
+        bool SparseNothingKept;
         /// <summary> (tests) nodes stored by the sparse grid of the last Compute() (0 for the dense path) </summary>
         internal long SparseStoredNodes;
 
@@ -37,6 +38,7 @@ namespace gs
             public Func<Vector3i, double> Value;
             public long Stored;
             public bool TooLarge, Cancelled;
+            public bool NothingKept;      // every cell was pruned at some level: F has no zero in the grid (proof)
         }
 
         static long pack(int i, int j, int l) { return ((long)l << (2 * SparseKeyBits)) | ((long)j << SparseKeyBits) | (long)i; }
@@ -117,7 +119,7 @@ namespace gs
             int ncx = nx - 1, ncy = ny - 1, ncz = nz - 1;       // cells per axis
             int K = 0;
             while ((1L << K) < Math.Max(ncx, Math.Max(ncy, ncz))) ++K;
-            double capFinest = maxStored;      // a kept cell has a node of its own (its lowest corner is the corner of no other cell below it in the order), so the stored nodes are at least the kept cells
+            double capFinest = maxStored;
 
             // levels K .. 0: cells of 2^k fine cells per side, as packed (I, J, L)
             long[] cur = { pack(0, 0, 0) };
@@ -145,9 +147,11 @@ namespace gs
                 keptCount = 0;
                 for (int q = 0; q < curCount; ++q)
                     if (pass[q]) kept[keptCount++] = cur[q];
-                // the finest level may keep capFinest cells; a coarser level at most twice the cells of the one below it allows (a sheet keeps about 4 times the cells per
-                // halving of the cell, less at the coarse levels where the band is thicker than the sheet), so a case that cannot fit stops early
-                if (keptCount > Math.Max(4096.0, capFinest / Math.Pow(2, k))) { band.TooLarge = true; return band; }
+                // memory guard only: no level may keep more cells than the stored nodes allowed. The finest level is an exact refusal (every kept cell has a node of its own,
+                // so the stored nodes are at least the kept cells); a coarser level is no bound on the stored nodes, so a level above the limit is refused too
+                // (13^3 scattered small cubes keep more cells at a coarse level than the finest needs nodes: a tighter rule per level refused a case that fits)
+                if (keptCount > capFinest) { band.TooLarge = true; return band; }
+                if (keptCount == 0) { band.Cells = new List<Vector3i>(); band.NothingKept = true; band.Value = (Vector3i nd) => -cap; return band; }
                 if (k == 0) break;
                 // children inside the grid
                 long[] next = new long[Math.Min((long)keptCount * 8, int.MaxValue - 64)];
