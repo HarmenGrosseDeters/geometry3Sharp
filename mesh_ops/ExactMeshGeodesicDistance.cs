@@ -406,10 +406,12 @@ namespace g3
                 if (NodeCount == 0) return true;
                 var fresh = new SideIndex { BvhItems = BvhItems, Nodes = (Node[])Nodes.Clone(), Parent = Parent, NodeCount = NodeCount };
                 for (int n = NodeCount - 1; n >= 0; --n) {
-                    if (fresh.Nodes[n].IsLeaf) fresh.ComputeLeaf(n, fresh.Nodes[n].Lo, fresh.Nodes[n].Hi, windows, scale);
-                    else fresh.MergeNode(n);
-                    foreach (var f in typeof(Node).GetFields())
+                    // every node, inner ones too, is recomputed from the raw windows of its item range: independent of MergeNode
+                    fresh.ComputeLeaf(n, fresh.Nodes[n].Lo, fresh.Nodes[n].Hi, windows, scale);
+                    foreach (var f in typeof(Node).GetFields()) {
+                        if (f.Name == nameof(Node.IsLeaf) || f.Name == nameof(Node.Left) || f.Name == nameof(Node.Right)) continue;
                         if (!Equals(f.GetValue(fresh.Nodes[n]), f.GetValue(Nodes[n]))) return false;
+                    }
                 }
                 return true;
             }
@@ -889,7 +891,7 @@ namespace g3
                     // windows propagated from them (not only the 1-ring). One that has not been processed (not Done) and not merged is
                     // retired: this emission re-propagates from the same vertex box DiskOfBox(V) with a lower SigLo, so the new
                     // generation reproduces its wedge with a smaller distance bound. This is the argument, not a proof in docs/design;
-                    // the evidence is the bit-identity with master on the pinned meshes (MatchesMasterPinnedHash_*).
+                    // the evidence is the bit-identity of the bounds with master on the pinned mesh S1 (MatchesMasterPinnedHash_*), which retires pending emissions and fires Rules 3a and 3b.
                     if (ShouldRetirePendingEmission(old.Done, old.Merged, old.O0, old.O1)) {
                         old.O0 = old.O1;
                         old.I0 = 1;
@@ -1323,7 +1325,7 @@ namespace g3
         {
             // A relaxation of the linear-scan version, which required wSigHi <= bSigHi for every subsumption: here a w without an
             // inner interval skips that test, so more windows are removed than on master (ValidateControlB: 864 vs 874 windows).
-            // Not proven in docs/design. Evidence: the bounds hash equals master's on every pinned mesh and on the 72-run probe of
+            // Not proven in docs/design. Evidence: the bounds hash equals master's on every pinned mesh, in particular those with DedupSubsumedW > 0 (A1a, S1, MG2), and on the 72-run probe of
             // the PR review; a change here must keep those tests green.
             fullInnerOk = !wHasInner || wSigHi <= bSigHi;
             innerSubOk = bHasInner && bSigHi <= wSigHi && bR <= wR;

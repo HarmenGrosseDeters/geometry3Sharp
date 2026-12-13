@@ -1971,8 +1971,34 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "L1", 57870, "228F3DA03CFC80A290F6CB58E89E612FCBD6CB6672D0C54EDF77FF8044A0965A", 0 };
             yield return new object[] { "L2", 80563, "186A8397C408E5F1542B8801400FE6629B54CAEE5C10189F68353CB12383FC2A", 1 };
             yield return new object[] { "L3", 11563, "D49AAF02CE5046C92062BA232D8E4A1CC0F4A8B82FF6B5C44756B74588C223E5", 0 };
+            yield return new object[] { "S1", 3482, "67E5DF6E5A1A907CD939FDBE7E573F6EF0BC55060542D38A5654219D1EF1712B", 0 };
+            yield return new object[] { "MG1", 151999, "729322FF2CE17D389F10463DCC548C54FA25671D25D4E57B07A086AE11EFB72E", 1 };
+            yield return new object[] { "MG2", 92217, "A95B7F26E8D603AFB23B9E34AC2870FB26EA41613CE1FF5D3F56DCB81D49AC8E", 0 };
             yield return new object[] { "L4", 30062, "6D38427E6D2BE873C93B0E3A0481C16939955CC87DD19CD1F2F323DA230208BD", 0 };
         }
+
+        static DMesh3 MakeStackedSliverPoly(int nx, int ny, int nSliverRows, double dySliver, double dxTiny, double zCurve)
+        {
+            var m = new DMesh3();
+            double yCur = 0;
+            for (int iy = 0; iy < ny; ++iy) {
+                for (int ix = 0; ix < nx; ++ix) {
+                    double x = ix * 0.5 + (iy < nSliverRows && (iy & 1) == 1 ? 0.25 + dxTiny : 0.0);
+                    double y = yCur;
+                    double z = zCurve * (0.5 * (x - 2) * (x - 2) - 0.4 * (y - 3) * (y - 3) + 0.1 * x * y) + 0.02 * (x * x - y * y);
+                    m.AppendVertex(new Vector3d(x, y, z));
+                }
+                yCur += (iy < nSliverRows) ? dySliver : 0.6;
+            }
+            for (int iy = 0; iy < ny - 1; ++iy)
+                for (int ix = 0; ix < nx - 1; ++ix) {
+                    int a = iy * nx + ix, b = a + 1, c = a + nx, d = c + 1;
+                    if (((ix + iy) & 1) == 1) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                    else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
+                }
+            return m;
+        }
+
 
         static (DMesh3 mesh, int src) PinMesh(string name)
         {
@@ -1985,14 +2011,18 @@ namespace geometry3Sharp.Tests
                 case "L2": return (Grid(-10, -10, 10, 10, 41, 41, (x, y) => 0.05 * (x * x - y * y), true), 41 * 5 + 7);
                 case "L3": return (MakeSlottedBridge(33, 25, 8, 25, 7, 18, (x, y) => 0.0625 * ((x - 16) * (x - 16) - (y - 12) * (y - 12)) + (y >= 18 ? 3.0 : 0.0)), 12 * 33 + 3);
                 case "L4": return (Grid(-1, -0.2, 1, 0.2, 81, 9, (x, y) => 0.3 * (x * x - 25.0 * y * y), true), 4 * 81 + 40);
+                case "S1": return (MakeStackedSliverPoly(15, 11, 7, 1e-6, 0.01, 0.5), 4);
+                case "MG1": return (Grid(-10, -10, 10, 10, 51, 51, (x, y) => 0.05 * x * y, true), 2583);
+                case "MG2": return (Grid(-10, -10, 10, 10, 51, 51, (x, y) => 0.2 * x * y, true), 1300);
             }
             throw new ArgumentException(name);
         }
 
         /// <summary>
-        /// End-to-end identity with master: bounds hash and window count pinned from master (not only BVH vs linear, which
-        /// shares C3). L2 builds a large side BVH (BvhRebuilds > 0): the query, the cut and the leaf refresh run on it.
-        /// Kills the BVH pruning mutants (M1, canCutB, MaxR tie, missing leaf refresh) that the small meshes cannot reach.
+        /// End-to-end identity with master: bounds hash pinned from master (not only BVH vs linear, which shares C3), window
+        /// counts equal to master's except S1 (dedup). L2 and MG1 build a large side BVH; S1 retires pending emissions and
+        /// fires Rule 3a and 3b; MG1/MG2 merge windows. Kills dropping DiskContains (M1). The BVH pruning mutants are killed by the
+        /// BvhQuery_ / BvhNodes_ tests, not by these hashes.
         /// </summary>
         [Theory]
         [MemberData(nameof(MasterPins))]
@@ -2004,6 +2034,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hash, HashBoundsHex(g.Lower, g.Upper));
             Assert.Equal(windows, g.Windows);
             Assert.True(g.BvhRebuilds >= minRebuilds, $"BvhRebuilds {g.BvhRebuilds}");
+            if (name == "S1") {
+                // Windows differ from master here (3642 there) because dedup removes windows; the bounds are master's bits.
+                // This mesh drives pending retirement, Rule 3a and Rule 3b end to end against master.
+                Assert.True(g.DedupRetiredPending > 0 && g.DedupSupersededB > 0 && g.DedupTrimmedB > 0 && g.DedupSubsumedW > 0);
+            }
+            if (name == "MG1") Assert.True(g.Merges > 0, "merges expected");
+            if (name == "MG2") Assert.True(g.DedupSubsumedW > 0 && g.Merges > 0);
             AssertPolyhedralEnclosed(mesh, g, src);
             // pow2 scaling gives the same bits (scaled back)
             var gk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000 };
@@ -2048,9 +2085,9 @@ namespace geometry3Sharp.Tests
             Assert.True(nodes > 0);
             for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(far, i).Any(a => (a & 2) != 0), $"window {i}: no domination candidate");
 
-            // equal distances: neither side dominates, nothing to cut
+            // equal distances: neither can be certified as dominated, so both the domination and the cut candidate stay (act 6)
             var tie = ExactMeshGeodesicDistance.HitsForTests(Rows(5.0), Q(5.0), 0.0, 1.0, true, out nodes);
-            for (int i = 0; i < 65; ++i) Assert.DoesNotContain(BvhHitsActs(tie, i), a => (a & 6) == 4 || (a & 6) == 2);
+            for (int i = 0; i < 65; ++i) Assert.All(BvhHitsActs(tie, i), a => Assert.Equal(6, a));
         }
 
         /// <summary>
@@ -2065,6 +2102,29 @@ namespace geometry3Sharp.Tests
             var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
             Assert.True(nodes > 0);
             for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 1) != 0), $"window {i}: not a Rule 3a candidate");
+            // the reverse (Rule 3b) candidate: query SigLo equal to the largest indexed SigLo must not be pruned (">" not ">=")
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 8) != 0), $"window {i}: not a Rule 3b candidate");
+            // origin numbers above 31 share no bit with their low halves: the mask is 64 bits wide
+            var far = BvhRows(70, i => new double[] { 40, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 });
+            var qf = new double[] { 40, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hf = ExactMeshGeodesicDistance.HitsForTests(far, qf, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hf, i).Any(a => (a & 1) != 0), $"origin 40, window {i}");
+            var other = ExactMeshGeodesicDistance.HitsForTests(far, new double[] { 8, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.DoesNotContain(BvhHitsActs(other, i), a => (a & 9) != 0);
+        }
+
+        /// <summary>
+        /// A window ending within the tolerance below the query segment still counts (leaf filter: O1 >= segL - tol), so the node
+        /// bound must use the same tolerance. Kills dropping tol from the node-level overlap prune.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_KeepsWindowsEndingWithinToleranceBelowTheSegment()
+        {
+            var rows = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 0.5 - 5e-13, 1.0, 0.0, 0 });
+            var q = new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.5, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.5, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.NotEmpty(BvhHitsActs(hits, i));
         }
 
         /// <summary>
@@ -2090,14 +2150,92 @@ namespace geometry3Sharp.Tests
         /// </summary>
         [Theory]
         [InlineData("L2")]
-        [InlineData("L4")]
-        [InlineData("L3")]
+        [InlineData("MG1")]
         public void BvhNodes_StayConsistent_WhileWindowsMergeAndAreCut(string name)
         {
             var (mesh, src) = PinMesh(name);
             var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, ValidateBvhForTests = true };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
-            Assert.True(g.BvhRebuilds > 0 || name != "L2");
+            Assert.True(g.BvhRebuilds > 0);
+            if (name == "MG1") Assert.True(g.Merges > 0, "the refresh after a merge must run");
+        }
+
+
+        /// <summary>
+        /// Soundness of the node-level pruning against an item-level oracle. Oracle: the acts the same window gets from an index
+        /// of 70 identical copies of itself (every node bound is then tight for it, so the query predicates are the exact
+        /// per-window ones). In a mixed random index of 90 windows the BVH must return at least those act bits for each window
+        /// (it may return more: bounds are conservative). Kills dropped tolerances, radii, mask-width and merge-of-bounds mutants.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_NeverDropsAnActBit_OfTheItemLevelOracle()
+        {
+            var rnd = new Random(20261213);
+            double U(double a, double b) => a + (b - a) * rnd.NextDouble();
+            double[] RandRow(int origin)
+            {
+                double o0 = U(0, 0.6), o1 = o0 + U(0.1, 0.4);
+                bool inner = rnd.Next(3) > 0;
+                double i0 = inner ? U(o0, o1 - 0.05) : 1.0, i1 = inner ? U(i0 + 0.02, o1) : 0.0;
+                double sigLo = U(0.5, 3.0);
+                double sigHi = rnd.Next(8) == 0 ? double.PositiveInfinity : sigLo + U(0.0, 1.0);
+                if (rnd.Next(4) == 0) { sigLo = Math.Round(sigLo, 1); sigHi = double.IsInfinity(sigHi) ? sigHi : sigLo + 0.5; }
+                double r = rnd.Next(3) == 0 ? 0.0 : U(0.0, 0.3);
+                if (rnd.Next(5) == 0) r = 1e-13;
+                return new double[] { origin, sigLo, sigHi, U(-1, 1), -U(0.5, 2.0), r, o0, o1, i0, i1, 0 };
+            }
+            int checkedBits = 0;
+            for (int round = 0; round < 6; ++round) {
+                var rows = new double[90][];
+                for (int i = 0; i < rows.Length; ++i) rows[i] = RandRow(new[] { 7, 40, 45, 101, 40 }[rnd.Next(5)]);
+                for (int qi = 0; qi < 12; ++qi) {
+                    var q = RandRow(new[] { 7, 40, 101 }[rnd.Next(3)]);
+                    if (qi % 3 == 0) { var src = rows[rnd.Next(rows.Length)]; q = (double[])src.Clone(); q[1] -= qi % 2 * 1e-13; }
+                    var full = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+                    Assert.True(nodes > 0);
+                    for (int i = 0; i < 65; ++i) {   // windows 0..64 are indexed in the BVH
+                        var copies = BvhRows(70, _ => rows[i]);
+                        var oracle = ExactMeshGeodesicDistance.HitsForTests(copies, q, 0.0, 1.0, true, out int on);
+                        Assert.True(on > 0);
+                        int want = 0; foreach (int a in BvhHitsActs(oracle, 0)) want |= a;
+                        int got = 0; foreach (int a in BvhHitsActs(full, i)) got |= a;
+                        Assert.True((want & ~got) == 0, $"round {round} q {qi} window {i}: oracle act {want}, BVH act {got}");
+                        checkedBits += want;
+                    }
+                }
+            }
+            Assert.True(checkedBits > 0);
+        }
+
+        [Fact]
+        public void Rule3bCanSupersede_EqualSigLo_SameDisk_Supersedes()
+        {
+            // same disk, equal SigLo, no inner interval on b: w covers b exactly (the "<=" in wSigLo <= bSigLo)
+            Assert.True(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0,
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0, false));
+            // different disk: equal SigLo and SigHi, w contains b
+            Assert.True(ExactMeshGeodesicDistance.Rule3bCanSupersede(
+                0.5, -1.0, 0.5, 2.0, 3.0, 1.0, 0.0,
+                0.5, -1.0, 0.25, 2.0, 3.0, 1.0, 0.0, true));
+        }
+
+        /// <summary>
+        /// Same-origin candidates found through the node summaries that need the disk radius or the near-sigma band: a query centre
+        /// inside the indexed disk (the centre box is grown by R), and a vertex window within 5e-13 of an indexed one in SigLo (the
+        /// merge band is 1e-12 relative). Kills dropping R from the box and narrowing the band.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_DiskInteriorCentre_AndNearSigmaBand_AreCandidates()
+        {
+            var disks = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.5, 0.0, 1.0, 1.0, 0.0, 0 });
+            var inside = ExactMeshGeodesicDistance.HitsForTests(disks, new double[] { 1, 1.0, 2.0, 0.4, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(inside, i).Any(a => (a & 1) != 0), $"disk window {i}");
+
+            var pts = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 });
+            var near = ExactMeshGeodesicDistance.HitsForTests(pts, new double[] { 1, 1.0 - 5e-13, 2.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0 }, 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(near, i).Any(a => (a & 1) != 0), $"vertex window {i}");
         }
     }
 }
