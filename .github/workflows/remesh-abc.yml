@@ -70,14 +70,17 @@ jobs:
           python3 -I benchmarks/BooleanComparison/data/abc_chained.py select listing.txt selected.txt --count "$CANDIDATES"
           7z x -y /mnt/abc/chunk.7z -o/mnt/abc/x @selected.txt > extract.log || { tail -n 20 extract.log; exit 1; }
           rm -f /mnt/abc/chunk.7z
+          # the obj files are tessellated per CAD face: weld them (the repo's abc_chained.py prepare, as abc-chained.yml) and keep the clean ones
+          mkdir -p data/meshes
+          while read -r p; do cp "/mnt/abc/x/$p" "data/meshes/$(basename "$p" .obj).obj"; done < selected.txt
+          dotnet build benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          BOOLCMP_TOOL="$GITHUB_WORKSPACE/benchmarks/BooleanComparison/bin/Release/net10.0/BooleanComparison.dll" python3 -I benchmarks/BooleanComparison/data/abc_chained.py prepare data clean_raw.csv
           mkdir -p "$RUNNER_TEMP/data/meshes"
+          cp data/meshes/* "$RUNNER_TEMP/data/meshes/"
           : > cases.jsonl
-          while read -r p; do
-            id=$(basename "$p" .obj)
-            cp "/mnt/abc/x/$p" "$RUNNER_TEMP/data/meshes/$id.obj"
-            tris=$(grep -c '^f ' "$RUNNER_TEMP/data/meshes/$id.obj" || true)
+          tail -n +2 clean_raw.csv.clean | while IFS=, read -r id tris rest; do
             printf '{"case": "%s-remesh", "id": "%s", "module": "remesh", "tris": %s}\n' "$id" "$id" "$tris" >> cases.jsonl
-          done < selected.txt
+          done
           wc -l cases.jsonl
       - name: Run the cases in 4 parallel streams (every row is printed to the log)
         env:
@@ -106,3 +109,5 @@ jobs:
             report.md
             lib_sha.txt
             selected.txt
+            clean_raw.csv
+            weld_tol.txt
