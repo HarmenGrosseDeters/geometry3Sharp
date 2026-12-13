@@ -370,13 +370,13 @@ static class Program
     // surface and of random points of the removed triangles to the filled mesh, both over the hole diameter (hole_diam = diagonal of the removed triangles' box).
     static void HoleFill(DMesh3 mesh, double diag, ulong seed)
     {
-        var rng = new Rng(seed);
         var orig = new DMeshAABBTree3(mesh, true);
         row["orig_not_clean"] = MeshRobustRepair.NotCleanReason(mesh, true);   // (#2657: is the input itself clean, self-intersections included)
         int[] sizes = { 20, 200, 2000 };
         int holesDone = 0;
         foreach (int target in sizes) {
             if (target * 10 > mesh.TriangleCount) continue;
+            var rng = new Rng(seed ^ (ulong)(target * 0x9E3779B1L));   // (one stream per hole size: a filler's sampling does not move the next hole)
             DMesh3 punched = null; List<int> removed = null; EdgeLoop loop = null;
             for (int attempt = 0; attempt < 30 && punched == null; ++attempt) {
                 int t0 = rng.Below(mesh.MaxTriangleID);
@@ -421,10 +421,11 @@ static class Program
                                 new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
                                 row[k + "_repeat_same"] = K(u1) == K(u2);
                             }
-                            if (!ok) {   // (#2657: why declined, and what the unchecked fill would have been)
-                                row[k + "_reason"] = Head(f.FailureReason);
+                            if (!ok) row[k + "_reason"] = Head(f.FailureReason);
+                            {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
                                 var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
-                                if (uf.Apply()) { row[k + "_unchecked_fim"] = SmoothedHoleFill.FillIntersectsMesh(u, uf.FillTriangles); row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true); }
+                                row[k + "_unchecked_ok"] = uf.Apply();
+                                if (row[k + "_unchecked_ok"] is bool ub && ub) row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true);
                             }
                             break;
                         }
@@ -441,7 +442,21 @@ static class Program
                 if (fillTris.Length == 0) { Defect(filler + "_ok_without_triangles", 1); continue; }
                 if (!m.IsClosed()) { Defect(filler + "_not_closed", 1); continue; }
                 string nc = MeshRobustRepair.NotCleanReason(m, true);
-                if (nc != "") { Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc); continue; }
+                if (nc != "") {
+                    Defect(filler + "_not_clean", 1); row[k + "_not_clean"] = Head(nc);
+                    if (nc == "self-intersections") {   // (#2657: which pairs: old/new triangles by vertex triple, and whether a vertex of the punched mesh moved)
+                        var oldKeys = new HashSet<(int, int, int)>(); foreach (int t in punched.TriangleIndices()) oldKeys.Add(Key(punched.GetTriangle(t)));
+                        int oo = 0, on = 0, nn2 = 0, pc = 0;
+                        foreach (var pr in MeshRepairMetrics.SelfIntersectionPairs(m)) {
+                            ++pc; bool a1 = oldKeys.Contains(Key(m.GetTriangle(pr.a))), b1 = oldKeys.Contains(Key(m.GetTriangle(pr.b)));
+                            if (a1 && b1) oo++; else if (a1 || b1) on++; else nn2++;
+                        }
+                        int moved = 0; foreach (int v in punched.VertexIndices()) if (m.IsVertex(v) && (m.GetVertex(v) - punched.GetVertex(v)).LengthSquared > 0) moved++;
+                        row[k + "_si_pairs"] = pc; row[k + "_si_oldold"] = oo; row[k + "_si_oldnew"] = on; row[k + "_si_newnew"] = nn2; row[k + "_moved_vertices"] = moved;
+                        row[k + "_tri_delta"] = m.TriangleCount - punched.TriangleCount; row[k + "_loop_n"] = loop.VertexCount;
+                    }
+                    continue;
+                }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 row[k + "_area_ratio"] = fillArea / removedArea;
                 // patch -> original, original removed part -> filled mesh
