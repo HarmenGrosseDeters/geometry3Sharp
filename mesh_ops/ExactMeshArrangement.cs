@@ -282,6 +282,8 @@ namespace g3
         /// pair; EdgePartnersOf): the union of the triangle planes of transversal partners and the edge planes of coplanar ones. Off by default
         /// </summary>
         internal bool RecordEdgePartners;
+        /// <summary> AUDIT (throwaway): 1 full, 2 only the alias dictionary, 3 build the pairs but do not keep them </summary>
+        internal static int PartnerMode = 1;
         sealed class EdgePartnerList { public long[] Keys; public int[] Partners; }
         EdgePartnerList[] edgePartners;
         /// <summary> the partners of the constraint edge key of input triangle ti: the range [from, to) of <paramref name="partners"/> (empty if none recorded) </summary>
@@ -4645,7 +4647,7 @@ namespace g3
             t.Aliases = null;       // (read once, here: released with the triangulation)
             Dictionary<long, List<int>> edgePlanes = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             List<long> edgeKeys = edgePlanes != null ? new List<long>() : null;
-            List<KeyValuePair<long, int>> partnerPairs = RecordEdgePartners ? new List<KeyValuePair<long, int>>() : null;
+            List<KeyValuePair<long, int>> partnerPairs = RecordEdgePartners && PartnerMode != 2 ? new List<KeyValuePair<long, int>>() : null;
             for (int si = 0; si < t.Segments.Count; ++si) {
                 Segment s = t.Segments[si];
                 int sp = Canonical(s.P), sq = Canonical(s.Q);
@@ -4680,7 +4682,7 @@ namespace g3
             }
             if (edgePlanes != null && edgeKeys.Count > 0)
                 edgeLines[ti] = edge_planes_to_triangles(edgePlanes, edgeKeys);
-            if (partnerPairs != null && partnerPairs.Count > 0)
+            if (partnerPairs != null && partnerPairs.Count > 0 && PartnerMode != 3)
                 edgePartners[ti] = partner_list(partnerPairs);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
             tri.EnsureDelaunay();
