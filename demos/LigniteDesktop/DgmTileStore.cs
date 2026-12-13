@@ -852,11 +852,18 @@ namespace LigniteDesktop
         public double FloorRemovedM3, FloorFilledM3;
         /// <summary> null when no cell changed </summary>
         public TerrainEdit Edit;
+        /// <summary> one line for the user; says so when the bake changed nothing </summary>
+        public string Summary() => Edit == null || Tiles.Count == 0
+            ? "Nothing changed: the terrain already matches the design."
+            : $"Baked into the 1 m DEM: excavated {RemovedM3:N0} m³ (floor {FloorRemovedM3:N0}), filled {FilledM3:N0} m³ (platform {FloorFilledM3:N0}). Undo is available.";
     }
 
     /// <summary> Geometry helpers of baking a certified design into the DEM (no DirectX). </summary>
     public static class TerrainBake
     {
+        /// <summary> test hook (per thread): behave as if <see cref="JoinReplacement"/> returned null </summary>
+        [ThreadStatic] internal static bool ForceJoinFailure;
+
         /// <summary>
         /// Bakes a certified design into the 1 m DEM: a single-stage design writes only its patch (CompositeKinds.Replacement) against the TIN it was made on
         /// (cut where it is below, fill where it is above, the DEM elsewhere untouched); a multi-bench design writes its composite. Returns the undo record.

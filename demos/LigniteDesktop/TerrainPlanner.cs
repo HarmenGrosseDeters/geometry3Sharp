@@ -591,12 +591,12 @@ namespace LigniteDesktop
                 if (d.Replacement != null) {
                     // the patch is what is baked into the DEM; the full composite (volumes, safety lines) is the patch joined to the TIN
                     rep.PatchTin = d.Replacement;
-                    finalComposite = TerrainBake.JoinReplacement(baseTin, d.Replacement, d.ReplacedTerrainTriangles, d.TerrainCompositeVertices);
+                    finalComposite = TerrainBake.ForceJoinFailure ? null : TerrainBake.JoinReplacement(baseTin, d.Replacement, d.ReplacedTerrainTriangles, d.TerrainCompositeVertices);
                     if (finalComposite == null) {
-                        // not a manifold join: build the full composite instead
+                        // not a manifold join: the volumes come from the full composite; the patch is still what is baked
+                        // (the full composite is the 10 m TIN away from the design and must never be written into the 1 m DEM)
                         var full = RunSingleDesign(baseTin, toe3, faceDeg, dir, double.NaN, null, tol, req.IncludeRamp, req.RampGradePct, req.RampWidthM, out _, out _, replacement: false);
                         finalComposite = full?.Composite ?? baseTin;
-                        rep.PatchTin = null;
                     }
                 }
                 finalCatchLines = d.CatchLines ?? new List<CatchLine>();

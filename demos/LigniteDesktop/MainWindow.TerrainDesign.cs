@@ -25,7 +25,7 @@ namespace LigniteDesktop
                 Viewport.UpdateTileSlices(r.Tiles);
                 UpdateTelemetry();
             }
-            return $"Baked into the 1 m DEM: excavated {r.RemovedM3:N0} m³ (floor {r.FloorRemovedM3:N0}), filled {r.FilledM3:N0} m³ (platform {r.FloorFilledM3:N0}). Undo is available.";
+            return r.Summary();
         }
 
         void UndoTerrainEdit_Click(object sender, RoutedEventArgs e) => Say(UndoTerrainEdit());

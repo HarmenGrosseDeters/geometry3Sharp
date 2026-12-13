@@ -860,5 +860,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal(bump, store.SampleHeight(300, 300), 6);
             Assert.True(f2 > 0.0);
         }
+
+        [Fact]
+        public void Bake_WhenTheJoinFails_StillWritesOnlyThePatch_NotTheTin()
+        {
+            var store = HillAndPit(rippleM: 6.0);
+            store.DumpHeap(880.0, 880.0, 400.0, 0.7, out _);   // DEM detail the 10 m TIN smooths away
+            double bump = store.SampleHeight(880, 880);
+            var snap = Snapshot(store);
+            CertifiedSlopeReport rep;
+            try {
+                TerrainBake.ForceJoinFailure = true;
+                rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            } finally { TerrainBake.ForceJoinFailure = false; }
+            Assert.True(rep.Ok);
+            Assert.NotNull(rep.PatchTin);                       // the fallback keeps the patch
+            Assert.True(rep.CutVolumeM3 > 10_000.0 && rep.FillVolumeM3 > 10_000.0, "volumes come from the fallback full composite");
+            var r = TerrainBake.Bake(store, rep);
+            Assert.Equal(bump, store.SampleHeight(880, 880), 6);
+            // the same DEM as without the failure
+            var other = HillAndPit(rippleM: 6.0);
+            other.DumpHeap(880.0, 880.0, 400.0, 0.7, out _);
+            TerrainBake.Bake(other, CertifiedTerrainDesigner.Design(other, AutoRequest()));
+            for (int i = 0; i < store.Tiles.Length; ++i) Assert.True(store.Tiles[i].AsSpan().SequenceEqual(other.Tiles[i]), "same cells written");
+            Assert.NotNull(r.Edit);
+        }
+
+        [Fact]
+        public void Bake_OfWhatIsAlreadyBaked_ChangesNothing_AndSaysSo()
+        {
+            var store = HillAndPit();
+            var rep = CertifiedTerrainDesigner.Design(store, AutoRequest());
+            var first = TerrainBake.Bake(store, rep);
+            Assert.StartsWith("Baked", first.Summary());
+            var again = TerrainBake.Bake(store, rep);
+            Assert.Null(again.Edit);
+            Assert.Empty(again.Tiles);
+            Assert.StartsWith("Nothing changed", again.Summary());
+        }
     }
 }
