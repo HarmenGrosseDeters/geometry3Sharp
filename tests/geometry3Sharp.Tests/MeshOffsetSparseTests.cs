@@ -339,6 +339,7 @@ namespace geometry3Sharp.Tests
             Assert.True(sparse.RefinementLimited);
         }
 
+        // (Slow: 7-10 s for 1728 parts, the size the old per-level rule needs to refuse)
         // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxStoredNodes = the stored nodes is allowed, one less is not
         [Fact]
         [Trait("Category", "Slow")]
@@ -526,6 +527,71 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Empty, dense.ResultStatus);
             Assert.Equal(MeshOffset.Status.Empty, sparse.ResultStatus);
             Assert.False(sparse.RetriedAtSuggestedCell);
+        }
+
+        // master's order is kept bit for bit: the halving beyond MaxRefinementNodes is not run on the sparse grid where the dense retry at the suggested cell runs
+        [Fact]
+        public void DenseRetryWhereItFits_IsRunBeforeAnySparseHalving()
+        {
+            MeshOffset r = Run(Box(), -0.235, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
+            Assert.True(r.RetriedAtSuggestedCell);
+            Assert.False(r.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, r.ResultStatus);
+            var byHand = new MeshOffset(Box(), -0.235) { CellSize = r.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
+            byHand.Compute();
+            AssertSame(byHand, r);
+        }
+
+        [Fact]
+        public void EmptyAtTheDenseRetry_IsNotNotResolvedBySparseHalving()
+        {
+            var o = new MeshOffset(Sphere(), -0.99) { RelativeCellSize = 0.25, MaxRefinementNodes = 41887 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+        }
+
+        // a refused halving followed by a refused retry is still RefinementLimited; UsedSparseGrid names the grid of UsedCellSize
+        [Fact]
+        public void RefusedHalvingThenRefusedRetry_IsRefinementLimited()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 20000, MaxStoredNodes = 200 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.RefinementLimited);
+        }
+
+        [Fact]
+        public void RefusedLaterSparseGrid_ReportsTheGridBefore()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, RetryAtSuggestedCell = false, MaxStoredNodes = 1 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.False(o.UsedSparseGrid);
+            Assert.Equal(0, o.SparseStoredNodes);
+        }
+
+        // the halving's sparse grid is bounded by MaxRefinementNodes, the retry's by MaxStoredNodes alone
+        [Fact]
+        public void SparseHalving_IsBoundedByMaxRefinementNodes()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, RetryAtSuggestedCell = false };
+            o.Compute();
+            Assert.True(o.UsedSparseGrid);
+            Assert.Equal(20000L, o.SparseStoredLimitUsed);
+            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+        }
+
+        [Fact]
+        public void SparseRetry_IsNotBoundedByMaxRefinementNodes()
+        {
+            var plain = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0 };
+            plain.Compute();
+            Assert.True(plain.RetriedAtSuggestedCell); Assert.True(plain.UsedSparseGrid);
+            Assert.True(plain.SparseStoredNodes > 100);
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 50000, MaxCellRefinements = 0, MaxRefinementNodes = 100 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            AssertSame(plain, o);
         }
 
         // a halving whose dense grid is over MaxRefinementNodes (the old verdict: NotResolved, limited) runs on the sparse grid and gives the result of the dense halving with room
