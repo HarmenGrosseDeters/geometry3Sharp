@@ -81,20 +81,10 @@ public sealed class ProceduralAudio
 
     public void UpdateAmbience(int fireCellCount, bool hasWater)
     {
-        if (_muted)
-        {
-            _windPlayer.Stop();
-            _waterPlayer.Stop();
-            _firePlayer.Stop();
-            return;
-        }
-
-        if (!_windPlayer.Playing) _windPlayer.Play();
-        if (hasWater && !_waterPlayer.Playing) _waterPlayer.Play();
-        else if (!hasWater && _waterPlayer.Playing) _waterPlayer.Stop();
-
-        if (fireCellCount > 0 && !_firePlayer.Playing) _firePlayer.Play();
-        else if (fireCellCount == 0 && _firePlayer.Playing) _firePlayer.Stop();
+        // Avoid repetitive looping white-noise beds while preserving one-shot tactical SoundCue playback
+        _windPlayer.Stop();
+        _waterPlayer.Stop();
+        _firePlayer.Stop();
     }
 
     public void Play(SoundCue cue)

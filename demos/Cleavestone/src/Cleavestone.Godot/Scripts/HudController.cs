@@ -110,7 +110,7 @@ public sealed class HudController
         parent.AddChild(_layer);
 
         // Tutorial Panel (center-left)
-        _tutorialPanel = CreatePanel(new Vector2(304, 412), new Vector2(480, 326));
+        _tutorialPanel = CreatePanel(new Vector2(346, 260), new Vector2(620, 420));
         _tutorialPanel.Visible = false;
         _layer.AddChild(_tutorialPanel);
         var tutBox = new VBoxContainer();
@@ -120,34 +120,38 @@ public sealed class HudController
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Text =
                 "CLEAVESTONE — TACTICAL TERRAIN GUIDE\n" +
-                "CAMPAIGN: 5 missions (culminating in 60x60 Iron Aqueduct Citadel) + Upgrades.\n" +
+                "CAMPAIGN: 6 missions (culminating in Iron Aqueduct Citadel & Vertical Spire Cavern) + Upgrades.\n" +
                 "COMBAT BAR [1-5]: Each hero brings 5 signature terrain/combat verbs (plus +2 AP on env kills).\n" +
                 "HIGH GROUND: >=1.5m higher grants +1 dmg & +2m range; shooting uphill takes -1 dmg & -1.5m range.\n" +
                 "UTILITY BAR: R Rotate | Z Undo | G Dash | C Bird's-Eye | Space End Turn | L Lens | F3 Prof\n" +
                 "4 HEROES [5/F]: Kael=Tremor | Mira=Phase Swap | Vex=Grapple | Orin=Spire Bridge\n" +
                 "AQUEDUCT & BOSS: Break Sluice (25,19) or piers to flood canyon! Break Beacons to weaken Colossus.\n" +
-                "MENUS: F5/F9 Quick Save/Load | Esc Pause & Slots 1-3 | M Mute"
+                "MENUS: F5/F9 Quick Save/Load | Esc Pause & Slots 1-3 | M Mute | PgUp/PgDn Floor Cutaway"
         };
-        tutText.AddThemeFontSizeOverride("font_size", 11);
+        tutText.AddThemeFontSizeOverride("font_size", 14);
         tutBox.AddChild(tutText);
         var closeTut = new Button { Text = "Close [H]" };
         closeTut.Pressed += () => _tutorialPanel.Visible = false;
         tutBox.AddChild(closeTut);
 
         // Top Bar
-        _topPanel = CreatePanel(new Vector2(12, 10), new Vector2(1416, 46));
+        _topPanel = CreatePanel(new Vector2(12, 10), new Vector2(1416, 48));
         _layer.AddChild(_topPanel);
         var topRow = new HBoxContainer();
-        topRow.AddThemeConstantOverride("separation", 6);
+        topRow.AddThemeConstantOverride("separation", 4);
         _topPanel.AddChild(topRow);
 
-        _headerLabel = new Label { Text = "CLEAVESTONE | Mission 1/4" };
-        _headerLabel.AddThemeFontSizeOverride("font_size", 14);
+        _headerLabel = new Label
+        {
+            Text = "CLEAVESTONE | Mission 1/6",
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _headerLabel.AddThemeFontSizeOverride("font_size", 15);
         _headerLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         topRow.AddChild(_headerLabel);
 
         _telemetryLabel = new Label { Text = "Bool: --" };
-        _telemetryLabel.AddThemeFontSizeOverride("font_size", 11);
+        _telemetryLabel.AddThemeFontSizeOverride("font_size", 12);
         _telemetryLabel.Modulate = new Color(0.75f, 0.90f, 1.0f);
         topRow.AddChild(_telemetryLabel);
 
@@ -191,35 +195,35 @@ public sealed class HudController
         topRow.AddChild(menuBtn);
 
         // Left Panel
-        _leftPanel = CreatePanel(new Vector2(12, 66), new Vector2(284, 434));
+        _leftPanel = CreatePanel(new Vector2(12, 64), new Vector2(324, 470));
         _layer.AddChild(_leftPanel);
         _unitLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _unitLabel.AddThemeFontSizeOverride("font_size", 11);
+        _unitLabel.AddThemeFontSizeOverride("font_size", 14);
         _leftPanel.AddChild(_unitLabel);
 
         // Right Upper Panel: Enemy Intents
-        _intentPanel = CreatePanel(new Vector2(1118, 66), new Vector2(310, 140));
+        _intentPanel = CreatePanel(new Vector2(1078, 64), new Vector2(350, 172));
         _layer.AddChild(_intentPanel);
         _intentsLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _intentsLabel.AddThemeFontSizeOverride("font_size", 12);
+        _intentsLabel.AddThemeFontSizeOverride("font_size", 14);
         _intentsLabel.Modulate = new Color(1.0f, 0.78f, 0.55f);
         _intentPanel.AddChild(_intentsLabel);
 
         // Right Lower Panel: Combat Log
-        _rightPanel = CreatePanel(new Vector2(1118, 212), new Vector2(310, 246));
+        _rightPanel = CreatePanel(new Vector2(1078, 246), new Vector2(350, 272));
         _layer.AddChild(_rightPanel);
         _logLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _logLabel.AddThemeFontSizeOverride("font_size", 11);
+        _logLabel.AddThemeFontSizeOverride("font_size", 13);
         _rightPanel.AddChild(_logLabel);
 
         // Interactive Tactical Minimap (Bottom-Right)
-        _minimapPanel = CreatePanel(new Vector2(1198, 544), new Vector2(230, 238));
+        _minimapPanel = CreatePanel(new Vector2(1190, 528), new Vector2(238, 244));
         _layer.AddChild(_minimapPanel);
         var mmBox = new VBoxContainer();
         mmBox.AddThemeConstantOverride("separation", 3);
         _minimapPanel.AddChild(mmBox);
         var mmLbl = new Label { Text = "MINIMAP [Click Pan | C View]", HorizontalAlignment = HorizontalAlignment.Center };
-        mmLbl.AddThemeFontSizeOverride("font_size", 10);
+        mmLbl.AddThemeFontSizeOverride("font_size", 12);
         mmLbl.Modulate = new Color(0.75f, 0.90f, 1.0f);
         mmBox.AddChild(mmLbl);
         _minimapRect = new TextureRect
@@ -233,7 +237,7 @@ public sealed class HudController
         mmBox.AddChild(_minimapRect);
 
         // Live Consequence Preview Banner (center bottom)
-        _previewBanner = CreatePanel(new Vector2(305, 744), new Vector2(810, 38));
+        _previewBanner = CreatePanel(new Vector2(346, 728), new Vector2(722, 46));
         _previewBanner.Visible = false;
         _layer.AddChild(_previewBanner);
         _previewBannerLabel = new Label
@@ -241,19 +245,19 @@ public sealed class HudController
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _previewBannerLabel.AddThemeFontSizeOverride("font_size", 12);
+        _previewBannerLabel.AddThemeFontSizeOverride("font_size", 15);
         _previewBannerLabel.Modulate = new Color(0.45f, 0.96f, 0.88f);
         _previewBanner.AddChild(_previewBannerLabel);
 
         // Bottom Combat Bar (strictly the active hero's 4-5 combat verbs)
-        _bottomPanel = CreatePanel(new Vector2(12, 792), new Vector2(860, 98));
+        _bottomPanel = CreatePanel(new Vector2(12, 780), new Vector2(854, 110));
         _layer.AddChild(_bottomPanel);
         var bottomVBox = new VBoxContainer();
         bottomVBox.AddThemeConstantOverride("separation", 4);
         _bottomPanel.AddChild(bottomVBox);
 
         _modeDetailLabel = new Label { Text = "Mode: Move" };
-        _modeDetailLabel.AddThemeFontSizeOverride("font_size", 12);
+        _modeDetailLabel.AddThemeFontSizeOverride("font_size", 15);
         _modeDetailLabel.Modulate = new Color(0.95f, 0.90f, 0.65f);
         bottomVBox.AddChild(_modeDetailLabel);
 
@@ -278,14 +282,14 @@ public sealed class HudController
         AddVerbButton(verbRow, VerbMode.HeroSpecial, "Skill");
 
         // Separate Utility & Turn Control Panel (moved off the combat verb bar)
-        _utilityPanel = CreatePanel(new Vector2(884, 792), new Vector2(544, 98));
+        _utilityPanel = CreatePanel(new Vector2(876, 780), new Vector2(552, 110));
         _layer.AddChild(_utilityPanel);
         var utilVBox = new VBoxContainer();
         utilVBox.AddThemeConstantOverride("separation", 4);
         _utilityPanel.AddChild(utilVBox);
 
         var utilHeader = new Label { Text = "UTILITY & TURN CONTROLS" };
-        utilHeader.AddThemeFontSizeOverride("font_size", 11);
+        utilHeader.AddThemeFontSizeOverride("font_size", 13);
         utilHeader.Modulate = new Color(0.72f, 0.86f, 0.98f);
         utilVBox.AddChild(utilHeader);
 
@@ -316,13 +320,13 @@ public sealed class HudController
         utilRow.AddChild(endTurnBtn);
 
         // F3 Geometry Profiler Panel
-        _profilerPanel = CreatePanel(new Vector2(305, 66), new Vector2(540, 325));
+        _profilerPanel = CreatePanel(new Vector2(346, 64), new Vector2(620, 380));
         _profilerPanel.Visible = false;
         _layer.AddChild(_profilerPanel);
         var profBox = new VBoxContainer();
         _profilerPanel.AddChild(profBox);
         _profilerLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _profilerLabel.AddThemeFontSizeOverride("font_size", 11);
+        _profilerLabel.AddThemeFontSizeOverride("font_size", 13);
         _profilerLabel.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
         profBox.AddChild(_profilerLabel);
         var profActions = new HBoxContainer();
@@ -394,14 +398,14 @@ public sealed class HudController
         endFooter.AddChild(_watchReplayButton);
 
         // Pause / Save Slots Modal (Esc)
-        _pauseModal = CreatePanel(new Vector2(450, 200), new Vector2(540, 440));
+        _pauseModal = CreatePanel(new Vector2(410, 170), new Vector2(620, 490));
         _pauseModal.Visible = false;
         _layer.AddChild(_pauseModal);
         var pauseBox = new VBoxContainer();
         pauseBox.AddThemeConstantOverride("separation", 8);
         _pauseModal.AddChild(pauseBox);
         var pauseTitle = new Label { Text = "PAUSED — SAVE / LOAD SLOTS", HorizontalAlignment = HorizontalAlignment.Center };
-        pauseTitle.AddThemeFontSizeOverride("font_size", 17);
+        pauseTitle.AddThemeFontSizeOverride("font_size", 19);
         pauseBox.AddChild(pauseTitle);
         _pauseSlotsBox = new VBoxContainer();
         _pauseSlotsBox.AddThemeConstantOverride("separation", 6);
@@ -417,7 +421,7 @@ public sealed class HudController
         pauseBox.AddChild(pResume);
 
         // Title Screen & Skirmish Builder Overlay
-        _titleOverlay = CreatePanel(new Vector2(300, 74), new Vector2(840, 710));
+        _titleOverlay = CreatePanel(new Vector2(210, 56), new Vector2(1020, 770));
         _titleOverlay.Visible = false;
         _layer.AddChild(_titleOverlay);
         var tMain = new VBoxContainer();
@@ -429,7 +433,7 @@ public sealed class HudController
             Text = "CLEAVESTONE",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        tHeader.AddThemeFontSizeOverride("font_size", 32);
+        tHeader.AddThemeFontSizeOverride("font_size", 36);
         tHeader.Modulate = new Color(0.45f, 0.92f, 1.0f);
         tMain.AddChild(tHeader);
 
@@ -438,7 +442,7 @@ public sealed class HudController
             Text = "Exact-Geometry Turn-Based Tactics on geometry3Sharp",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        tSub.AddThemeFontSizeOverride("font_size", 14);
+        tSub.AddThemeFontSizeOverride("font_size", 16);
         tMain.AddChild(tSub);
 
         var tCols = new HBoxContainer();
@@ -450,21 +454,21 @@ public sealed class HudController
         colCampaign.AddThemeConstantOverride("separation", 8);
         tCols.AddChild(colCampaign);
 
-        var cLbl = new Label { Text = "CAMPAIGN (5 MISSIONS)" };
-        cLbl.AddThemeFontSizeOverride("font_size", 15);
+        var cLbl = new Label { Text = "CAMPAIGN (6 MISSIONS)" };
+        cLbl.AddThemeFontSizeOverride("font_size", 17);
         colCampaign.AddChild(cLbl);
 
         var contBtn = new Button { Text = "Continue / Play Current Match" };
         contBtn.Modulate = new Color(0.55f, 0.95f, 0.70f);
-        contBtn.Pressed += () => { _titleOverlay.Visible = false; ContinueRequested?.Invoke(); };
+        contBtn.Pressed += () => { SetTitleVisible(false); ContinueRequested?.Invoke(); };
         colCampaign.AddChild(contBtn);
 
-        var newCampBtn = new Button { Text = "New Campaign (Timber Gorge -> Iron Aqueduct Citadel)" };
-        newCampBtn.Pressed += () => { _titleOverlay.Visible = false; RestartRequested?.Invoke(); };
+        var newCampBtn = new Button { Text = "New Campaign (Timber Gorge -> Spire Cavern)" };
+        newCampBtn.Pressed += () => { SetTitleVisible(false); RestartRequested?.Invoke(); };
         colCampaign.AddChild(newCampBtn);
 
         var slotsHeader = new Label { Text = "SAVE SLOTS:" };
-        slotsHeader.AddThemeFontSizeOverride("font_size", 13);
+        slotsHeader.AddThemeFontSizeOverride("font_size", 15);
         colCampaign.AddChild(slotsHeader);
         _titleSlotButtonsBox = new VBoxContainer();
         _titleSlotButtonsBox.AddThemeConstantOverride("separation", 6);
@@ -480,7 +484,7 @@ public sealed class HudController
         tCols.AddChild(colSkirmish);
 
         var sLbl = new Label { Text = "CUSTOM SKIRMISH GENERATOR" };
-        sLbl.AddThemeFontSizeOverride("font_size", 15);
+        sLbl.AddThemeFontSizeOverride("font_size", 17);
         colSkirmish.AddChild(sLbl);
 
         var seedRow = new HBoxContainer();
@@ -560,7 +564,7 @@ public sealed class HudController
         launchBtn.Pressed += () =>
         {
             var cfg = BuildSkirmishConfigFromUi();
-            _titleOverlay.Visible = false;
+            SetTitleVisible(false);
             LaunchSkirmishRequested?.Invoke(cfg);
         };
         colSkirmish.AddChild(launchBtn);
@@ -614,7 +618,7 @@ public sealed class HudController
             {
                 var btn = new Button { Text = $"Load Slot {slot.Slot}: {slot.Summary}", Disabled = !slot.Exists };
                 int s = slot.Slot;
-                btn.Pressed += () => { _titleOverlay.Visible = false; LoadSlotRequested?.Invoke(s); };
+                btn.Pressed += () => { SetTitleVisible(false); LoadSlotRequested?.Invoke(s); };
                 _titleSlotButtonsBox.AddChild(btn);
             }
         }
@@ -637,7 +641,7 @@ public sealed class HudController
             var row = new HBoxContainer();
             row.AddThemeConstantOverride("separation", 6);
             var lbl = new Label { Text = $"Slot {slot.Slot}: {slot.Summary}", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-            lbl.AddThemeFontSizeOverride("font_size", 12);
+            lbl.AddThemeFontSizeOverride("font_size", 15);
             row.AddChild(lbl);
             int s = slot.Slot;
             var saveBtn = new Button { Text = "Save" };
@@ -724,7 +728,10 @@ public sealed class HudController
 
     private static Theme BuildUiTheme()
     {
-        var theme = new Theme();
+        var theme = new Theme
+        {
+            DefaultFontSize = 15
+        };
         var btnNormal = new StyleBoxFlat
         {
             BgColor = new Color(0.11f, 0.14f, 0.20f, 0.92f),
@@ -737,10 +744,10 @@ public sealed class HudController
             CornerRadiusTopRight = 4,
             CornerRadiusBottomLeft = 4,
             CornerRadiusBottomRight = 4,
-            ContentMarginLeft = 5,
-            ContentMarginRight = 5,
-            ContentMarginTop = 3,
-            ContentMarginBottom = 3
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 5,
+            ContentMarginBottom = 5
         };
         var btnHover = (StyleBoxFlat)btnNormal.Duplicate();
         btnHover.BgColor = new Color(0.17f, 0.23f, 0.34f, 0.96f);
