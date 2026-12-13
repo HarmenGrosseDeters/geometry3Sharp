@@ -1,0 +1,268 @@
+name: Classification Profile 2363
+
+on:
+  push:
+    branches:
+      - 'tmp/cls-profile-2363'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ['313882', '472055', '1458698', '69696', '103356']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install dotnet-trace
+        run: dotnet tool install --tool-path /tmp/dotnet-tools dotnet-trace
+
+      - name: Fetch mesh
+        run: |
+          mkdir -p /tmp/cls_prof/data
+          echo '[{"id":"${{ matrix.id }}","mode":"Inward","fraction":"0.05"}]' > /tmp/cls_prof/cases.json
+          python3 benchmarks/MeshMiteredOffsetThingi/thingi_offset.py fetch /tmp/cls_prof/data /tmp/cls_prof/cases.json
+
+      - name: Build profiler
+        run: |
+          cat > /tmp/cls_prof/TimeoutProfiler.csproj <<'XML'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <ImplicitUsings>disable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="${{ github.workspace }}/geometry3Sharp.csproj" />
+            </ItemGroup>
+          </Project>
+          XML
+
+          cat > /tmp/cls_prof/Program.cs <<'CS'
+          using System;
+          using System.Collections.Generic;
+          using System.Diagnostics;
+          using System.Globalization;
+          using System.IO;
+          using System.Reflection;
+          using System.Text.Json;
+          using System.Threading;
+          using g3;
+          using gs;
+
+          static class Program
+          {
+              static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+              static object _lastSnap;
+              static void OnSnap(object snap) => _lastSnap = snap;
+
+              static DMesh3 Load(string file)
+              {
+                  var builder = new DMesh3Builder();
+                  var rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
+                  if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+                  DMesh3 a = builder.Meshes[0];
+                  for (int i = 1; i < builder.Meshes.Count; ++i)
+                      MeshEditor.Append(a, builder.Meshes[i]);
+                  return a;
+              }
+
+              static void WriteResult(string id, int tris, long ms, string status, string err, ExactMeshBoolean boolOp)
+              {
+                  var row = new Dictionary<string, object> {
+                      ["id"] = id,
+                      ["tris"] = tris,
+                      ["ms"] = ms,
+                      ["status"] = status
+                  };
+                  if (err != null) row["error"] = err;
+                  if (boolOp != null) {
+                      var cg = new Dictionary<string, object>();
+                      foreach (string fn in new[] {
+                          "UsedCellGraph", "Patches", "PatchWindingEvaluated",
+                          "CellGraphPatches", "CellGraphCells", "CellGraphAnchorRays",
+                          "CellGraphChainReused", "CellGraphFastCase1", "CellGraphFastCase2", "CellGraphRadialFallbacks"
+                      }) {
+                          var fi = typeof(ExactMeshBoolean).GetField(fn, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                          if (fi != null) cg[fn] = fi.GetValue(boolOp);
+                          else {
+                              var pi = typeof(ExactMeshBoolean).GetProperty(fn, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                              if (pi != null) cg[fn] = pi.GetValue(boolOp);
+                          }
+                      }
+                      row["cell_graph"] = cg;
+                      row["counts"] = new Dictionary<string, long>(boolOp.Counts);
+                      row["phases"] = new Dictionary<string, long>(boolOp.PhaseMilliseconds);
+                  }
+                  string jsonOut = JsonSerializer.Serialize(row);
+                  string outPath = Environment.GetEnvironmentVariable("TIMEOUT_PROFILER_OUT");
+                  if (!string.IsNullOrEmpty(outPath))
+                      File.WriteAllText(outPath, jsonOut + Environment.NewLine);
+                  Console.WriteLine(jsonOut);
+              }
+
+              static ExactMeshBoolean GetBoolOp()
+              {
+                  if (_lastSnap == null) return null;
+                  var fi = _lastSnap.GetType().GetField("Boolean", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                  return fi?.GetValue(_lastSnap) as ExactMeshBoolean;
+              }
+
+              static int Main(string[] args)
+              {
+                  CultureInfo.DefaultThreadCurrentCulture = ci;
+                  CultureInfo.CurrentCulture = ci;
+                  string meshPath = args[0];
+                  string id = Path.GetFileNameWithoutExtension(meshPath);
+                  int timeoutS = int.Parse(args[1], ci);
+
+                  DMesh3 mesh = Load(meshPath);
+                  int tris = mesh.TriangleCount;
+                  double d = 0.05 * mesh.CachedBounds.DiagonalLength;
+
+                  using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutS));
+                  var op = new MeshMiteredOffset {
+                      Mesh = new DMesh3(mesh),
+                      Mode = MeshMiteredOffset.OffsetModes.Inward,
+                      Distance = d,
+                      MiterLimit = 4.0,
+                      SafeRounding = true,
+                      SimplifyFlatRegions = true,
+                      Cancellation = cts.Token
+                  };
+
+                  var provField = typeof(MeshMiteredOffset).GetField("ArrangementProvenanceHook", BindingFlags.Instance | BindingFlags.NonPublic);
+                  if (provField != null) {
+                      var handler = typeof(Program).GetMethod(nameof(OnSnap), BindingFlags.Static | BindingFlags.NonPublic);
+                      provField.SetValue(op, Delegate.CreateDelegate(provField.FieldType, handler));
+                  }
+
+                  var sw = Stopwatch.StartNew();
+                  int done = 0;
+                  var watchdog = new Thread(() => {
+                      Thread.Sleep(TimeSpan.FromSeconds(timeoutS + 5));
+                      if (Interlocked.CompareExchange(ref done, 1, 0) == 0) {
+                          WriteResult(id, tris, sw.ElapsedMilliseconds, "WatchdogTimeout", null, GetBoolOp());
+                          Environment.Exit(0);
+                      }
+                  }) { IsBackground = true };
+                  watchdog.Start();
+
+                  string err = null;
+                  try {
+                      op.Compute();
+                  } catch (Exception e) {
+                      err = e.GetType().Name + ": " + e.Message;
+                  }
+                  if (Interlocked.CompareExchange(ref done, 1, 0) == 0) {
+                      WriteResult(id, tris, sw.ElapsedMilliseconds, op.Status.ToString(), err, GetBoolOp());
+                  }
+                  return 0;
+              }
+          }
+          CS
+          dotnet build -c Release /tmp/cls_prof/TimeoutProfiler.csproj
+
+      - name: Run with dotnet-trace
+        run: |
+          MESH=$(ls /tmp/cls_prof/data/meshes/${{ matrix.id }}.* | head -n 1)
+          TIMEOUT_PROFILER_OUT=/tmp/cls_prof/${{ matrix.id }}.json /tmp/dotnet-tools/dotnet-trace collect --profile dotnet-sampled-thread-time -o /tmp/cls_prof/${{ matrix.id }}.nettrace -- dotnet /tmp/cls_prof/bin/Release/net10.0/TimeoutProfiler.dll "$MESH" 600
+          /tmp/dotnet-tools/dotnet-trace convert /tmp/cls_prof/${{ matrix.id }}.nettrace --format Speedscope -o /tmp/cls_prof/${{ matrix.id }}
+          cat /tmp/cls_prof/${{ matrix.id }}.json
+
+      - name: Analyze Speedscope trace
+        run: |
+          python3 - <<'PY' > /tmp/cls_prof/${{ matrix.id }}.trace.txt
+          import json, sys
+          from collections import Counter
+
+          IDLE = ("WaitForSignal", "PortableThreadPool.WorkerThread", "LowLevelLifoSemaphore", "WaitOneNoCheck", "Monitor.Wait", "Thread.Sleep", "SynchronizationContext")
+          def is_idle(names):
+              return any(k in " | ".join(names[-5:]) for k in IDLE)
+
+          def bucket(names):
+              s = " | ".join(names)
+              if "classify_cell_graph" in s:
+                  if any(k in s for k in ("cg_anchor_rays", "patch_winding", "winding_plane_sides", "ray_triangle", "RayTriangle", "SegmentTriangle", "winding_number", "PointWinding")):
+                      return "cls.cg.winding_queries"
+                  if any(k in s for k in ("cg_emit_cell", "cg_apply_delta", "eval_indicator")):
+                      return "cls.cg.per_cell_decisions"
+                  if any(k in s for k in ("cg_radial", "cg_canonical_delta", ".Sort(", "IntrospectiveSort", "ArraySort")):
+                      return "cls.cg.build_radial_sort"
+                  return "cls.cg.build_other"
+              if "ExactMeshBoolean.classify(" in s or "<classify>" in s:
+                  if "count_inside_out" in s: return "cls.count_inside_out"
+                  if "coplanar" in s: return "cls.coplanar_stacks"
+                  if "group_edges" in s or "join_pieces" in s or "firsts" in s: return "cls.patches_setup"
+                  if "patch_winding" in s or "front_crossings" in s or "QuerySegment" in s: return "cls.fallback_winding_queries"
+                  return "cls.other"
+              if "ExactMeshBoolean.assemble" in s or "<assemble>" in s: return "assembly"
+              if "ExactMeshBoolean.round" in s or "MeshRobustRepair" in s or "SimplifyFlat" in s: return "rounding_cleanup"
+              if "MeshArrangement" in s or "ExactMeshBoolean.new_arrangement" in s or "cull_outside" in s or "front_crossings" in s: return "arrangement"
+              if "ExactMeshBoolean.Compute" in s: return "boolean_other"
+              if "MeshMiteredOffset" in s: return "offset_pre_post"
+              return "other"
+
+          d = json.load(open("/tmp/cls_prof/${{ matrix.id }}.speedscope.json"))
+          frames = [f["name"] for f in d["shared"]["frames"]]
+          bw = Counter()
+          leaves = Counter()
+          tot = 0.0
+          cmin = cmax = None
+          for p in d["profiles"]:
+              if p.get("type") != "evented": continue
+              st = []; pt = None
+              for ev in p["events"]:
+                  t = ev["at"]
+                  if pt is not None and st and t > pt:
+                      dt = t - pt
+                      names = [frames[i] for i in st]
+                      if not is_idle(names):
+                          tot += dt
+                          b = bucket(names)
+                          bw[b] += dt
+                          if b.startswith("cls."):
+                              if cmin is None or pt < cmin: cmin = pt
+                              if cmax is None or t > cmax: cmax = t
+                              g3 = [n for n in names if "g3." in n or "gs." in n]
+                              leaves[(b, g3[-1] if g3 else names[-1])] += dt
+                  if ev["type"] == "O": st.append(ev["frame"])
+                  elif ev["type"] == "C" and st: st.pop()
+                  pt = t
+          print(f"Total active CPU: {tot:.1f} ms")
+          if cmin is not None:
+              print(f"Classification wall span: {cmax - cmin:.1f} ms")
+          for b, w in bw.most_common():
+              print(f"  {b:30s} {w:10.1f} ms ({100*w/tot if tot else 0:5.1f}%)")
+          ctot = sum(w for b, w in bw.items() if b.startswith("cls."))
+          if ctot:
+              print(f"\nClassification sub-steps (sum={ctot:.1f} CPU-ms):")
+              for b, w in sorted(((b,w) for b,w in bw.items() if b.startswith("cls.")), key=lambda x: -x[1]):
+                  print(f"  {b:30s} {w:10.1f} ms ({100*w/ctot:5.1f}%)")
+              print("\nTop classification leaf frames:")
+              for (b, leaf), w in leaves.most_common(15):
+                  print(f"  [{b}] {leaf[:85]:85s} {w:8.1f} ms ({100*w/ctot:5.1f}%)")
+          PY
+          cat /tmp/cls_prof/${{ matrix.id }}.trace.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cls-profile-${{ matrix.id }}
+          path: |
+            /tmp/cls_prof/${{ matrix.id }}.json
+            /tmp/cls_prof/${{ matrix.id }}.trace.txt
