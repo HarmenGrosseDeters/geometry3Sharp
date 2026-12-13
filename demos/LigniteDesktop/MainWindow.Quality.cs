@@ -29,6 +29,7 @@ namespace LigniteDesktop
 
         async Task<SeamTetBlockModel> BuildQualityModelAsync(int seed, int boreholes, QualityOverlayField? field, bool showSection)
         {
+            if (_buildingQuality) return null;
             _buildingQuality = true;
             if (BuildQualityModelBtn != null) BuildQualityModelBtn.IsEnabled = false;
             try {
@@ -36,14 +37,19 @@ namespace LigniteDesktop
                 var store = _store;
                 var model = await Task.Run(() => SeamBlockModelBuilder.BuildForTerrain(store, seed, boreholes));
                 _qualityModel = model;
-                if (field.HasValue && QualityFieldCombo != null)
-                    QualityFieldCombo.SelectedIndex = (int)field.Value;
-                if (showSection && SectionCheck != null)
-                    SectionCheck.IsChecked = true;
+                if (model != null && model.Ok) {
+                    if (field.HasValue && QualityFieldCombo != null)
+                        QualityFieldCombo.SelectedIndex = (int)field.Value;
+                    if (showSection && SectionCheck != null)
+                        SectionCheck.IsChecked = true;
+                }
                 Section_Changed(null, null);
                 UpdateQualityUi(model);
                 QualityExpander?.BringIntoView();
-                Say($"Tet block model ready: {model.RemainingTotalTonnes / 1e6:F1} Mt remaining in ground ({model.RemainingRecords.Count} tets).");
+                if (model != null && model.Ok)
+                    Say($"Tet block model ready (synthetic demo data): {model.RemainingTotalTonnes / 1e6:F1} Mt remaining in ground ({model.RemainingRecords.Count} tets).");
+                else if (model != null)
+                    Say($"Tet block model failed ({model.Status}): {model.Error}");
                 return model;
             } catch (Exception ex) {
                 if (QualitySummaryText != null) QualitySummaryText.Text = "Block model failed: " + ex.Message;
@@ -72,16 +78,19 @@ namespace LigniteDesktop
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine($"Seed {m.Seed} · Boreholes {m.Boreholes.Count} · Density {m.DensityTPerM3.ToString("F2", CultureInfo.InvariantCulture)} t/m³");
-            sb.AppendLine($"Whole seam: {(m.WholeTotalTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt ({m.WholeRecords.Count} tets)");
-            sb.AppendLine($"In ground : {(m.RemainingTotalTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt ({m.RemainingRecords.Count} tets)");
+            sb.AppendLine("SYNTHETIC DEMO DATA — procedural boreholes, not a certified resource estimate.");
+            sb.AppendLine(m.Ok ? "Status: OK" : $"Status: FAILED ({m.Status}: {m.Error})");
+            sb.AppendLine($"Seed {m.Seed} · Boreholes {m.Boreholes.Count} · Density {m.DensityTPerM3.ToString("F2", CultureInfo.InvariantCulture)} t/m³ in bank (assumed; MJ/kg as-received)");
+            sb.AppendLine($"Whole seam: {(m.WholeTotalTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt (surface {(m.WholeSurfaceVolumeM3 / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mm³, {m.WholeRecords.Count} tets)");
+            sb.AppendLine($"In ground : {(m.RemainingTotalTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt (surface {(m.RemainingSurfaceVolumeM3 / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mm³, {m.RemainingRecords.Count} tets)");
             sb.AppendLine($"Removed   : {(m.MinedOutTonnes / 1e6).ToString("F2", CultureInfo.InvariantCulture)} Mt");
             sb.AppendLine("Class       Whole(Mt) Rem(Mt)   MJ/kg  Ash%");
             foreach (var c in m.ByClass) {
                 string name = c.Class.ToString().PadRight(10).Substring(0, 10);
                 sb.AppendLine($"{name} {(c.WholeTonnes / 1e6),9:F2} {(c.RemainingTonnes / 1e6),8:F2} {c.MeanCalorificMJPerKg,6:F1} {c.MeanAshPercent,5:F1}");
             }
-            sb.AppendLine($"Timing: bool {m.BooleanMs:F0} ms · tet {m.TetMs:F0} ms · clean={m.BooleanClean}");
+            string driftFlag = m.VolumeDriftFlagged ? " (drift flagged)" : "";
+            sb.AppendLine($"Timing: bool {m.BooleanMs:F0} ms · tet {m.TetMs:F0} ms · clean={m.BooleanClean} · maxDrift={m.MaxVolumeDriftPercent:F1}%{driftFlag}");
             sb.Append($"Quality: minDih {m.MinDihedralDeg:F1}° · maxDih {m.MaxDihedralDeg:F1}° · R/e {m.WorstRadiusEdge:F2}");
             if (m.Diagnostics.Count > 0)
                 sb.AppendLine().Append("Notes: " + string.Join(" | ", m.Diagnostics));
@@ -91,22 +100,42 @@ namespace LigniteDesktop
         async Task<McpToolResult> ExecuteQualityMcpToolAsync(JsonObject args)
         {
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            if (_buildingQuality) return new McpToolResult { Text = "Tet block model build already in progress.", IsError = true };
             int seed = args["seed"]?.GetValue<int>() ?? 42;
-            int bh = Math.Clamp(args["boreholes"]?.GetValue<int>() ?? 16, 3, 100);
+            int bh = args["boreholes"]?.GetValue<int>() ?? 16;
+            if (bh < 3 || bh > 100)
+                return new McpToolResult { Text = "boreholes must be between 3 and 100.", IsError = true };
             string fieldStr = args["field"]?.GetValue<string>() ?? "QualityClass";
-            QualityOverlayField field = Enum.TryParse<QualityOverlayField>(fieldStr, true, out var parsed) ? parsed : QualityOverlayField.QualityClass;
-            if (args["sectionAlongY"] != null && SectionAlongYCheck != null)
-                SectionAlongYCheck.IsChecked = args["sectionAlongY"].GetValue<bool>();
-            if (args["sectionPosPct"] != null && SectionSlider != null)
-                SectionSlider.Value = Math.Clamp(args["sectionPosPct"].GetValue<double>(), 0.0, 100.0);
+            if (!Enum.TryParse<QualityOverlayField>(fieldStr, true, out QualityOverlayField field) || !Enum.IsDefined(typeof(QualityOverlayField), field))
+                return new McpToolResult { Text = $"Unknown field '{fieldStr}'. Valid values: {string.Join(", ", Enum.GetNames(typeof(QualityOverlayField)))}.", IsError = true };
             bool showSection = args["showSection"]?.GetValue<bool>() ?? true;
 
             var m = await BuildQualityModelAsync(seed, bh, field, showSection);
             if (m == null) return new McpToolResult { Text = "Tet block model failed.", IsError = true };
+            if (m.Ok) {
+                if (args["sectionAlongY"] != null && SectionAlongYCheck != null)
+                    SectionAlongYCheck.IsChecked = args["sectionAlongY"].GetValue<bool>();
+                if (args["sectionPosPct"] != null && SectionSlider != null)
+                    SectionSlider.Value = Math.Clamp(args["sectionPosPct"].GetValue<double>(), 0.0, 100.0);
+                Section_Changed(null, null);
+            }
             return new McpToolResult {
+                IsError = !m.Ok,
                 Text = JsonSerializer.Serialize(new {
+                    ok = m.Ok,
+                    status = m.Status.ToString(),
+                    error = m.Error,
+                    synthetic = true,
+                    disclaimer = "Synthetic demo data from procedural boreholes; not a certified resource estimate.",
+                    densityTPerM3 = m.DensityTPerM3,
                     seed = m.Seed,
                     boreholes = m.Boreholes.Count,
+                    wholeSurfaceVolumeM3 = m.WholeSurfaceVolumeM3,
+                    remainingSurfaceVolumeM3 = m.RemainingSurfaceVolumeM3,
+                    wholeTetVolumeM3 = m.WholeTetVolumeM3,
+                    remainingTetVolumeM3 = m.RemainingTetVolumeM3,
+                    maxVolumeDriftPercent = m.MaxVolumeDriftPercent,
+                    volumeDriftFlagged = m.VolumeDriftFlagged,
                     wholeVolumeM3 = m.WholeTotalVolumeM3,
                     wholeTonnes = m.WholeTotalTonnes,
                     remainingVolumeM3 = m.RemainingTotalVolumeM3,
