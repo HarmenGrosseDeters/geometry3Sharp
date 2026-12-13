@@ -248,7 +248,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; SparseNothingKept = false; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -356,11 +356,11 @@ namespace gs
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests;
+                UsedSparseGrid = useSparse; SparseStoredNodes = 0; SparseNothingKept = false;
                 if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
                     return fail(Status.GridTooLarge);
                 int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
                 long nodeCount = useSparse ? 0 : (long)nx * ny * nz;
-                UsedSparseGrid = useSparse; SparseStoredNodes = 0; SparseNothingKept = false;
                 Func<int, int, int, long> idx = (i, j, l) => i + (long)nx * (j + (long)ny * l);
                 Func<int, int, int, Vector3d> nodePos = (i, j, l) => new Vector3d(origin.x + h * i, origin.y + h * j, origin.z + h * l);
 

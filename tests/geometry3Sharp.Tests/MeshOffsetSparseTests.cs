@@ -429,5 +429,51 @@ namespace geometry3Sharp.Tests
             Assert.True(o.UsedSparseGrid);
             Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
         }
+
+        // the caps as arithmetic: stored nodes at most 2^27 - 16 (the hash table stays at 2^28 ints), the children array of a level at most 2^27 entries
+        [Fact]
+        public void Caps_ArePinned()
+        {
+            Assert.Equal(10000000L, MeshOffset.EffectiveStoredLimit(10000000L));
+            Assert.Equal((1L << 27) - 16, MeshOffset.EffectiveStoredLimit(long.MaxValue));
+            Assert.Equal((1L << 27) - 16, MeshOffset.EffectiveStoredLimit(1L << 27));
+            Assert.Equal(-5L, MeshOffset.EffectiveStoredLimit(-5L));
+            Assert.True(((1L << 27) - 16 + 8 + 1) * 2 <= (1L << 28));               // the table never grows past 2^28 ints before the refusal
+            Assert.False(MeshOffset.ChildrenArrayTooLarge(1L << 24));
+            Assert.True(MeshOffset.ChildrenArrayTooLarge((1L << 24) + 1));
+            Assert.False(MeshOffset.ChildrenArrayTooLarge(0));
+        }
+
+        // the reports of a run do not outlive it: a sparse run, then a dense one on the same instance
+        [Fact]
+        public void UsedSparseGrid_IsReset_OnReuse()
+        {
+            var o = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.25 };
+            try {
+                MeshOffset.ForceSparseForTests = true;
+                Assert.True(o.Compute());
+                Assert.True(o.UsedSparseGrid);
+                Assert.True(o.SparseStoredNodes > 0);
+            } finally { MeshOffset.ForceSparseForTests = false; }
+            double d = o.Distance;
+            o.Distance = 0;                                              // refused before the grid: nothing of the sparse run is reported
+            Assert.False(o.Compute());
+            Assert.False(o.UsedSparseGrid);
+            Assert.Equal(0, o.SparseStoredNodes);
+            o.Distance = d;
+            Assert.True(o.Compute());
+            Assert.False(o.UsedSparseGrid);
+            Assert.Equal(0, o.SparseStoredNodes);
+        }
+
+        // an axis of more than 2^21 cells is refused as GridTooLarge, on the sparse path
+        [Fact]
+        public void AxisOver2Pow21Cells_IsGridTooLarge_OnTheSparseGrid()
+        {
+            var o = new MeshOffset(Box(), -1e-7) { CellSize = 5e-8 };
+            Assert.False(o.Compute());
+            Assert.Equal(MeshOffset.Status.GridTooLarge, o.ResultStatus);
+            Assert.True(o.UsedSparseGrid);
+        }
     }
 }

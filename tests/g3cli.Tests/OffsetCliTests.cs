@@ -264,6 +264,11 @@ namespace g3cli.Tests
             AssertError(exit, r, "invalid_arguments");
             Assert.Equal("grid_too_large", S(r["offset_status"]));
             Assert.False(File.Exists(never));
+            Assert.Contains("stored nodes (MaxStoredNodes", S(r["message"]));
+            // an axis of more than 2^21 cells: refused as well, the message names the axis limit
+            var (ea, ra) = Run("offset", m.Cube, never, "--distance", "1e-7", "--cell-size", "5e-8", "--method", "mesh_offset", "--compact");
+            AssertError(ea, ra, "invalid_arguments");
+            Assert.Contains("2^21 cells", S(ra["message"]));
             var (e2, r2) = Run("offset", m.Cube, m.Path_("mo_ok.obj"), "--distance", "0.5", "--cell-size", "0.1", "--max-cells", "200000", "--method", "mesh_offset", "--compact");
             Assert.Equal(0, e2);
         }

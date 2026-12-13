@@ -175,7 +175,7 @@ namespace g3cli
                     break;
                 case gs.MeshOffset.Status.GridTooLarge:
                     throw new CommandException(ResultCodes.InvalidArguments, o.UsedSparseGrid
-                        ? $"the narrow band would have more than {o.MaxStoredNodes} stored nodes (MaxStoredNodes, bounded by max_cells): use a larger cell_size or relative_cell_size"
+                        ? $"the narrow band would have more than {o.MaxStoredNodes} stored nodes (MaxStoredNodes, bounded by max_cells) or an axis of more than 2^21 cells: use a larger cell_size or relative_cell_size"
                         : $"the grid would have more than {maxNodes} nodes (max_cells{(maxNodes < maxCells ? ", capped at MeshOffset's limit of 2^28" : "")}): use a larger cell_size or relative_cell_size",
                         new JsonObject() { ["offset_status"] = "grid_too_large", ["enclosure_claim"] = "none" });
                 case gs.MeshOffset.Status.Empty:

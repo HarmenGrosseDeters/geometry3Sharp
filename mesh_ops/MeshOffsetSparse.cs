@@ -42,6 +42,11 @@ namespace gs
             public bool NothingKept;      // every cell was pruned at some level: F has no zero in the grid (proof)
         }
 
+        /// <summary> (internal) the stored nodes allowed: MaxStoredNodes, at most 2^27 - 16 (2^27 doubles are 1 GB, the arrays stay below the 2 GB limit of net48; the hash table of 2 x the nodes, a power of two, stays at 2^28 ints with the 8 nodes of the last cell added before the check) </summary>
+        internal static long EffectiveStoredLimit(long maxStoredNodes) { return Math.Min(maxStoredNodes, (1L << 27) - 16); }
+        /// <summary> (internal) the array of the children of a level (8 per kept cell, longs) is refused above 2^27 entries (1 GB): more than 2^24 kept cells </summary>
+        internal static bool ChildrenArrayTooLarge(long keptCount) { return keptCount * 8 > (1L << 27); }
+
         static long pack(int i, int j, int l) { return ((long)l << (2 * SparseKeyBits)) | ((long)j << SparseKeyBits) | (long)i; }
         static int unpackI(long k) { return (int)(k & (SparseMaxAxis - 1)); }
         static int unpackJ(long k) { return (int)((k >> SparseKeyBits) & (SparseMaxAxis - 1)); }
@@ -107,7 +112,7 @@ namespace gs
             var band = new SparseBand();
             double ad = Math.Abs(d);
             if (nx > SparseMaxAxis || ny > SparseMaxAxis || nz > SparseMaxAxis) { band.TooLarge = true; return band; }
-            long maxStored = Math.Min(MaxStoredNodes, (1L << 27) - 16);   // (2^27 doubles are 1 GB: the arrays stay below the 2 GB limit of net48)
+            long maxStored = EffectiveStoredLimit(MaxStoredNodes);
             double reach = 1.5 * h;
             Func<int, int, int, double> uAt = (i, j, l) => {
                 double dsq;
@@ -150,12 +155,12 @@ namespace gs
                     if (pass[q]) kept[keptCount++] = cur[q];
                 // memory guard only: no level may keep more cells than the stored nodes allowed. The finest level is an exact refusal (every kept cell has a node of its own,
                 // so the stored nodes are at least the kept cells); a coarser level is no bound on the stored nodes, so a level above the limit is refused too
-                // (13^3 scattered small cubes keep more cells at a coarse level than the finest needs nodes: a tighter rule per level refused a case that fits)
+                // (12^3 scattered small cubes keep more cells at a coarse level than the finest needs nodes: a tighter rule per level refused a case that fits)
                 if (keptCount > capFinest) { band.TooLarge = true; return band; }
                 if (keptCount == 0) { band.Cells = new List<Vector3i>(); band.NothingKept = true; band.Value = (Vector3i nd) => -cap; return band; }
                 if (k == 0) break;
                 // children inside the grid
-                if ((long)keptCount * 8 > (1L << 27)) { band.TooLarge = true; return band; }     // the array of the children (about 136 bytes per kept cell are alive at the peak of a level: children, cells, flags)
+                if (ChildrenArrayTooLarge(keptCount)) { band.TooLarge = true; return band; }     // the array of the children (about 136 bytes per kept cell are alive at the peak of a level: children, cells, flags)
                 long[] next = new long[(long)keptCount * 8];
                 int nextCount = 0, km = k - 1;
                 for (int q = 0; q < keptCount; ++q) {
