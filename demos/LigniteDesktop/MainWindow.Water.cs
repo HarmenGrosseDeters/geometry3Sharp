@@ -393,7 +393,7 @@ namespace LigniteDesktop
                 Viewport.ShowSlipSurface = showSlip;
                 UpdateSlopeUi(report);
                 WaterExpander?.BringIntoView();
-                Say($"Slope 3D (NOT CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
+                Say($"Slope 3D (NON-CERTIFIED): pumped Bishop Fs={report.PumpedLem.BishopFs:F2} vs unpumped {report.UnpumpedLem.BishopFs:F2} (delta {report.DeltaFsFromPumping:+0.000;-0.000}).");
                 return report;
             } catch (Exception ex) {
                 if (SlopeMetricsText != null) SlopeMetricsText.Text = "Slope evaluation error: " + ex.Message;
@@ -409,7 +409,7 @@ namespace LigniteDesktop
         {
             if (SlopeMetricsText == null) return;
             if (r == null) {
-                SlopeMetricsText.Text = "No slope stability evaluation yet (NOT CERTIFIED).";
+                SlopeMetricsText.Text = "No slope stability evaluation yet (NON-CERTIFIED).";
                 return;
             }
             string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
@@ -437,6 +437,9 @@ namespace LigniteDesktop
             if (r == null) return new McpToolResult { Text = "Slope evaluation failed.", IsError = true };
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = true,
                     disclaimer = r.Disclaimer,
                     situation = r.Situation.ToString(),
                     pumped = new { r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs, r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization, r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa },

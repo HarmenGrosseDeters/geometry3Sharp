@@ -276,7 +276,7 @@ namespace LigniteDesktop
                         ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
                         ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
                     })),
-                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NOT CERTIFIED).",
+                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED engineering demo only).",
                     Schema(new JsonObject {
                         ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
                         ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }

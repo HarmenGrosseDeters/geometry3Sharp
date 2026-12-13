@@ -603,7 +603,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expectedFs, r.BishopFs, 5);
             Assert.Equal(expectedFs, r.JanbuFs, 5);
             Assert.Equal(1.25 / expectedFs, r.Geo3Utilization, 4);
-            Assert.Contains("NOT CERTIFIED", r.Disclaimer);
+            Assert.Contains("NON-CERTIFIED", r.Disclaimer, StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]
@@ -618,7 +618,9 @@ namespace geometry3Sharp.Tests
             var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, withWells, new DarcyOptions { TargetTets = 800, DomainGridN = 10 });
             var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, withWells, darcy, DesignSituation.Transient_BS_T);
 
-            Assert.Contains("NOT CERTIFIED", slope.Disclaimer);
+            Assert.False(slope.Certified);
+            Assert.Contains("NON-CERTIFIED", slope.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("NON-CERTIFIED", slope.PumpedFemSsr.Disclaimer, StringComparison.OrdinalIgnoreCase);
             Assert.True(slope.PumpedLem.ActiveColumns > 0);
             Assert.True(slope.PumpedLem.BishopFs > slope.UnpumpedLem.BishopFs);
             Assert.True(slope.DeltaFsFromPumping > 0.0);

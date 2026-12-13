@@ -1451,7 +1451,7 @@ namespace LigniteDesktop
         public double RadiusY { get; set; }
         public double RadiusZ { get; set; }
         public double SlideAzimuthRad { get; set; }
-        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only (RfS/DIN 4084 reference)";
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (RfS/DIN 4084 reference)";
     }
 
     public sealed class FemSsrResult
@@ -1463,7 +1463,7 @@ namespace LigniteDesktop
         public double MeanPorePressureKPa { get; set; }
         public double SolveMs { get; set; }
         public bool Converged { get; set; }
-        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only";
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only";
     }
 
     public sealed class SlopeStabilityReport
@@ -1476,13 +1476,14 @@ namespace LigniteDesktop
         public FemSsrResult UnpumpedFemSsr { get; set; } = new FemSsrResult();
         public SubsurfaceMesh SlipSurfaceMesh { get; set; } = new SubsurfaceMesh();
         public List<string> Diagnostics { get; } = new List<string>();
-        public string Disclaimer { get; set; } = "NOT CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
+        public bool Certified => false;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — engineering demo estimate only (see docs/design/SLOPE_STABILITY_NRW.md)";
     }
 
     /// <summary>
     /// 3D slope stability (Hovland, Simplified Janbu, Simplified Bishop on 3D columns with DIN 1054 / EC7 GEO-3 utilization,
     /// plus 3D P1 tetrahedral FEM strength reduction via g3.SparseCholesky) coupled with 3D Darcy groundwater pore pressures.
-    /// NOT CERTIFIED for mining authority submission.
+    /// NON-CERTIFIED for mining authority submission.
     /// </summary>
     public static class SlopeStability3D
     {
