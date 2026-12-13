@@ -224,6 +224,168 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, m.SumpPumpedM3);
             Assert.Equal(0.0, m.SeepageInM3);
             Assert.True(m.WellPumpedM3 > 0 && m.WellEnergyKWh > 0 && m.MaxDrawdownM > 0);
+            // No Similarity test here: MineWater.Evaluate core algorithm is unchanged and the terrain grid is axis-aligned.
+            Assert.Equal(m.WellPumpedM3, m.PerWell.Sum(p => p.PumpedM3), 6);
+            Assert.Equal(m.WellEnergyKWh, m.PerWell.Sum(p => p.EnergyKWh), 6);
+        }
+
+        [Fact]
+        public void WellPumpAssignment_ControlsWellRateAndRespectsEnabledFlag()
+        {
+            var w = new PlanWater();
+            w.Wells.Add(new WaterWell { Name = "W1", X = 400, Y = 400, QM3PerH = 300 });
+            w.Wells.Add(new WaterWell { Name = "W2", X = 600, Y = 400, QM3PerH = 1200 });
+            Assert.Equal(300.0, MineWater.EffectiveWellRateM3PerH(w, 0));
+            Assert.Equal(1200.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+
+            // Demand-limited: QM3PerH=300 < assigned pumps (500+200) => 300
+            w.Pumps.Add(new WaterPump { Name = "P1", CapacityM3PerH = 500, Enabled = true, WellIndex = 0 });
+            w.Pumps.Add(new WaterPump { Name = "P2", CapacityM3PerH = 200, Enabled = true, WellIndex = 0 });
+            // All assigned pumps disabled => 0 (does not fall back to QM3PerH)
+            w.Pumps.Add(new WaterPump { Name = "P3", CapacityM3PerH = 900, Enabled = false, WellIndex = 1 });
+            Assert.Equal(300.0, MineWater.EffectiveWellRateM3PerH(w, 0));
+            Assert.Equal(0.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+
+            // Capacity-limited: QM3PerH=1200 > enabled pump capacity (900) => 900
+            w.Pumps[2].Enabled = true;
+            Assert.Equal(900.0, MineWater.EffectiveWellRateM3PerH(w, 1));
+        }
+
+        [Fact]
+        public void PumpEnergy_MatchesFlowTimesHeadDividedByEfficiency_TotalAndPerWell()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var w = new PlanWater { HorizonDays = 10, PumpEfficiency = 0.5, WellLossM = 5.0 };
+            w.Wells.Add(new WaterWell { Name = "W1", X = 500, Y = 500, DepthM = 120, ScreenTopM = 40, ScreenBottomM = 110, QM3PerH = 500, StartDay = 0 });
+            w.Pumps.Add(new WaterPump { Name = "PW1", CapacityM3PerH = 400, Enabled = true, WellIndex = 0 });
+
+            var m = MineWater.EvaluateLive(flat, w, out _);
+            Assert.Single(m.PerWell);
+            var pw = m.PerWell[0];
+            Assert.Equal(400.0, pw.EffectiveQM3PerH);
+            Assert.Equal(400.0 * 24.0 * 10.0, pw.PumpedM3, 6);
+            double independentEnergyKWh = 1000.0 * 9.81 * pw.MeanHeadM * pw.PumpedM3 / (0.5 * 3.6e6);
+            Assert.Equal(independentEnergyKWh, pw.EnergyKWh, 6);
+            Assert.Equal(m.WellEnergyKWh, pw.EnergyKWh, 6);
+            Assert.Equal(m.TotalEnergyKWh, m.WellEnergyKWh + m.SumpEnergyKWh, 6);
+        }
+
+        [Fact]
+        public void ComputeEnergyKWh_MatchesHandComputedValue_AndRejectsNonPositiveOrNonFinite()
+        {
+            // 1 m3 lifted by 10 m at 65% efficiency = 1000 * 9.81 * 10 / (0.65 * 3.6e6) kWh
+            double expected = 9.81e4 / (0.65 * 3.6e6);
+            Assert.Equal(expected, MineWater.ComputeEnergyKWh(1.0, 10.0, 0.65), 12);
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(0.0, 10.0, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(-5.0, 10.0, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(10.0, 0.0, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(10.0, -2.0, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(10.0, 10.0, 0.0));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(double.NaN, 10.0, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(10.0, double.PositiveInfinity, 0.65));
+            Assert.Equal(0.0, MineWater.ComputeEnergyKWh(10.0, 10.0, double.NaN));
+        }
+
+        [Fact]
+        public void SumpPumpCapacity_CountsOnlyEnabledUnassignedPumps()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var w = new PlanWater { HorizonDays = 5 };
+            w.Wells.Add(new WaterWell { Name = "W1", X = 500, Y = 500, QM3PerH = 300 });
+            w.Pumps.Add(new WaterPump { Name = "S1", CapacityM3PerH = 250, Enabled = true, WellIndex = -1 });
+            w.Pumps.Add(new WaterPump { Name = "S2-Off", CapacityM3PerH = 400, Enabled = false, WellIndex = -1 });
+            w.Pumps.Add(new WaterPump { Name = "W-Assigned", CapacityM3PerH = 600, Enabled = true, WellIndex = 0 });
+
+            var m = MineWater.EvaluateLive(flat, w, out _);
+            Assert.Equal(250.0 * 24.0, m.SumpPumpCapacityM3PerDay, 6);
+        }
+
+        [Fact]
+        public void Drawdown_UsesEffectiveWellRateFromAssignedPumps()
+        {
+            var w = new PlanWater();
+            w.Wells.Add(new WaterWell { Name = "W1", X = 0, Y = 0, QM3PerH = 800, StartDay = 0 });
+            double fullRate = MineWater.Drawdown(w, 100, 0, 100);
+
+            w.Pumps.Add(new WaterPump { Name = "P1", CapacityM3PerH = 400, Enabled = true, WellIndex = 0 });
+            double halfRate = MineWater.Drawdown(w, 100, 0, 100);
+            Assert.Equal(0.5 * fullRate, halfRate, 9);
+
+            w.Pumps[0].Enabled = false;
+            Assert.Equal(0.0, MineWater.Drawdown(w, 100, 0, 100));
+        }
+
+        [Fact]
+        public void PlanWater_Validate_RejectsOutOfRangeWellAndPumpFields()
+        {
+            void ExpectInvalid(Action<PlanWater> setup)
+            {
+                var w = new PlanWater();
+                setup(w);
+                Assert.Throws<System.IO.InvalidDataException>(() => w.Validate());
+            }
+
+            ExpectInvalid(w => w.Pumps.Add(new WaterPump { CapacityM3PerH = 500, WellIndex = -2 }));
+            ExpectInvalid(w => w.Pumps.Add(new WaterPump { CapacityM3PerH = 500, WellIndex = 0 }));
+            ExpectInvalid(w => w.Pumps.Add(new WaterPump { CapacityM3PerH = 25000, WellIndex = -1 }));
+            ExpectInvalid(w => w.Wells.Add(new WaterWell { DepthM = 1200 }));
+            ExpectInvalid(w => w.Wells.Add(new WaterWell { DepthM = 0.5, ScreenTopM = 0, ScreenBottomM = 0.2 }));
+            ExpectInvalid(w => w.Wells.Add(new WaterWell { DepthM = 100, ScreenTopM = 50, ScreenBottomM = 40 }));
+            ExpectInvalid(w => w.Wells.Add(new WaterWell { DepthM = 100, ScreenTopM = 20, ScreenBottomM = 120 }));
+            ExpectInvalid(w => w.Wells.Add(new WaterWell { QM3PerH = 25000 }));
+            ExpectInvalid(w => { for (int i = 0; i < 101; ++i) w.Wells.Add(new WaterWell()); });
+            ExpectInvalid(w => { for (int i = 0; i < 21; ++i) w.Pumps.Add(new WaterPump { WellIndex = -1 }); });
+        }
+
+        [Fact]
+        public void EvaluateLive_MultiWellPerWellSums_NoPitHandling_AndDeterminism()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var w = new PlanWater { HorizonDays = 30, PumpEfficiency = 0.7 };
+            w.Wells.Add(new WaterWell { Name = "W1", X = 300, Y = 400, QM3PerH = 500, StartDay = -10 });
+            w.Wells.Add(new WaterWell { Name = "W2", X = 500, Y = 500, QM3PerH = 600, StartDay = 5 });
+            w.Wells.Add(new WaterWell { Name = "W3", X = 700, Y = 600, QM3PerH = 250, StartDay = 40 }); // starts after horizon
+            w.Pumps.Add(new WaterPump { Name = "PW1", CapacityM3PerH = 300, Enabled = true, WellIndex = 0 });
+
+            var m1 = MineWater.EvaluateLive(flat, w, out var c1);
+            var m2 = MineWater.EvaluateLive(flat, w, out var c2);
+
+            Assert.Equal(3, m1.PerWell.Count);
+            Assert.Equal(300.0 * 24.0 * 30.0, m1.PerWell[0].PumpedM3, 6);
+            Assert.Equal(600.0 * 24.0 * 25.0, m1.PerWell[1].PumpedM3, 6);
+            Assert.Equal(0.0, m1.PerWell[2].PumpedM3);
+            Assert.Equal(m1.WellPumpedM3, m1.PerWell.Sum(pw => pw.PumpedM3), 6);
+            Assert.Equal(m1.WellEnergyKWh, m1.PerWell.Sum(pw => pw.EnergyKWh), 6);
+
+            Assert.Equal(0.0, m1.PitFootprintM2);
+            Assert.Equal(0.0, m1.PeakDepthOnFloorM);
+            Assert.Contains("no pit", m1.Note);
+
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(m1), System.Text.Json.JsonSerializer.Serialize(m2));
+            Assert.Equal(c1.Count, c2.Count);
+            for (int i = 0; i < c1.Count; ++i) Assert.Equal(c1[i], c2[i]);
+        }
+
+        [Fact]
+        public void WellDepthScreenAndPumpAssignment_RoundTripJson_AndValidateRanges()
+        {
+            var p = Plan(new PlanWater());
+            p.Water.Wells.Add(new WaterWell { Name = "North-1", X = 320, Y = 540, DepthM = 140, ScreenTopM = 55, ScreenBottomM = 130, QM3PerH = 450, StartDay = -30 });
+            p.Water.Pumps.Add(new WaterPump { Name = "Sub-1", CapacityM3PerH = 600, Enabled = false, WellIndex = 0 });
+
+            var round = MinePlan.FromJson(p.ToJson());
+            Assert.Single(round.Water.Wells);
+            Assert.Equal("North-1", round.Water.Wells[0].Name);
+            Assert.Equal(140, round.Water.Wells[0].DepthM);
+            Assert.Equal(55, round.Water.Wells[0].ScreenTopM);
+            Assert.Equal(130, round.Water.Wells[0].ScreenBottomM);
+            Assert.Single(round.Water.Pumps);
+            Assert.Equal("Sub-1", round.Water.Pumps[0].Name);
+            Assert.False(round.Water.Pumps[0].Enabled);
+            Assert.Equal(0, round.Water.Pumps[0].WellIndex);
+
+            Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"wells\": [{\"x\": 1, \"y\": 1, \"depthM\": 50, \"screenTopM\": 40, \"screenBottomM\": 60}]}}"));
+            Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"pumps\": [{\"capacityM3PerH\": 500, \"wellIndex\": 0}]}}"));
         }
     }
 }

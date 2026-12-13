@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
         // only the projection phase acts: no edge operations, no smoothing
         static Remesher Make(DMesh3 mesh, DMesh3 plane, double minQuality, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             r.EnableParallelProjection = false;
             r.MinTriangleQuality = minQuality;
@@ -148,7 +148,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher MakeTwoMoves(DMesh3 mesh, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             r.EnableParallelProjection = false;
             r.MinTriangleQuality = 0.2;
@@ -202,7 +202,7 @@ namespace geometry3Sharp.Tests
         {
             int n = 10;
             DMesh3 mesh = Grid(n);
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             r.EnableParallelProjection = parallel;
             r.MinTriangleQuality = 0.2;
@@ -252,7 +252,7 @@ namespace geometry3Sharp.Tests
             // the same fan and plane, transformed (the plane's offset 1e-12 scales with it; the pinned vertices are found by their ids)
             DMesh3 mesh1 = Invariance.Transformed(Fan(out int v1), s);
             DMesh3 plane1 = Invariance.Transformed(Plane(1e-12), s);
-            Remesher r = new Remesher(mesh1);
+            Remesher r = new Remesher(mesh1) { MinTriangleQuality = 0 };
             r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
             r.EnableParallelProjection = false;
             r.MinTriangleQuality = 0.2;

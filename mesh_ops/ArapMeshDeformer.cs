@@ -125,8 +125,9 @@ namespace g3
 
         /// <summary>
         /// Compute a deformation that starts the local/global iteration from <paramref name="initialPositions"/> instead of the
-        /// harmonic interpolation of the handle displacements (null: the default start, bit for bit the result of
-        /// <see cref="Compute(IReadOnlyDictionary{int, Vector3d})"/>). See <see cref="Solve"/> for the contract of the initial positions.
+        /// default per-component Procrustes rigid fit plus harmonic residual interpolation (null: the default start, bit for bit
+        /// the result of <see cref="Compute(IReadOnlyDictionary{int, Vector3d})"/>). See <see cref="Solve"/> for the contract of
+        /// the initial positions.
         /// </summary>
         public ResultInfo Compute(IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
         {
@@ -162,6 +163,8 @@ namespace g3
             internal SparseCholesky Chol;
             internal double RestEnergy;
             internal bool AllHandles;
+            internal int[][] ComponentVertices;
+            internal int[][] ComponentHandles;
         }
 
         /// <summary>Do the handle-position independent setup for the vertices <paramref name="handleIds"/> (see <see cref="Preparation"/>).</summary>
@@ -181,11 +184,12 @@ namespace g3
         /// <summary>
         /// Move the handles of <paramref name="preparation"/> to <paramref name="handlePositions"/> (the same vertex ids it was made
         /// for) and solve. For a successful preparation the result is bit for bit that of <c>Compute(handlePositions)</c> on a fresh instance with the same
-        /// mesh and options. <paramref name="initialPositions"/> (optional, null: the harmonic interpolation of the handle
-        /// displacements) is a start for the iteration, keyed by vertex id in the coordinates of the input mesh: it
-        /// must have a finite position for every free vertex and no id that is not a vertex of the mesh; finite entries for
-        /// handle vertices are accepted and ignored (handles stay exact), so the vertices of a previous result can be passed whole.
-        /// Anything else is <c>InvalidInput</c>. The energy never increases from the energy of the start.
+        /// mesh and options. <paramref name="initialPositions"/> (optional, null: per-component Procrustes rigid fit plus harmonic
+        /// interpolation of residual handle offsets, falling back to <c>R_0 = I</c> harmonic displacement interpolation for pure
+        /// translations or collinear/underconstrained handles) is a start for the iteration, keyed by vertex id in the coordinates of
+        /// the input mesh: it must have a finite position for every free vertex and no id that is not a vertex of the mesh; finite
+        /// entries for handle vertices are accepted and ignored (handles stay exact), so the vertices of a previous result can be
+        /// passed whole. Anything else is <c>InvalidInput</c>. The energy never increases from the energy of the start.
         /// </summary>
         public ResultInfo Solve(Preparation preparation, IReadOnlyDictionary<int, Vector3d> handlePositions,
                                 IReadOnlyDictionary<int, Vector3d> initialPositions = null)
@@ -302,17 +306,27 @@ namespace g3
             // Check the actual weighted graph as well: zeroed weights must not leave a
             // free component without a constraint, even when the mesh is connected.
             Array.Clear(visited, 0, visited.Length);
+            var compVertices = new List<int[]>();
+            var compHandles = new List<int[]>();
             for (int root = 0; root < n; ++root) {
                 if (visited[root]) continue;
+                var verts = new List<int>();
+                var ch = new List<int>();
                 bool anchored = false; visited[root] = true; queue.Enqueue(root);
                 while (queue.Count > 0) {
-                    int v = queue.Dequeue(); anchored |= fixedVertex[v];
+                    int v = queue.Dequeue();
+                    verts.Add(v);
+                    if (fixedVertex[v]) { anchored = true; ch.Add(v); }
                     foreach (int e in neighbors[v]) {
                         Edge edge = edges[e]; int u = edge.A == v ? edge.B : edge.A;
                         if (!visited[u]) { visited[u] = true; queue.Enqueue(u); }
                     }
                 }
                 if (!anchored) { result.Status = Status.UnanchoredComponent; return result; }
+                if (activeComponent[root]) {
+                    compVertices.Add(verts.ToArray());
+                    compHandles.Add(ch.ToArray());
+                }
             }
             var free = new int[n]; int count = 0;
             for (int i = 0; i < n; ++i) free[i] = fixedVertex[i] ? -1 : count++;
@@ -342,6 +356,7 @@ namespace g3
             result.Rest = rest; result.Origins = origins; result.Scales = scales; result.FixedVertex = fixedVertex;
             result.ActiveComponent = activeComponent; result.Edges = edges; result.Neighbors = neighbors;
             result.Free = free; result.Count = count; result.Chol = chol; result.RestEnergy = restEnergy;
+            result.ComponentVertices = compVertices.ToArray(); result.ComponentHandles = compHandles.ToArray();
             result.Status = Status.Success;
             return result;
         }
@@ -375,36 +390,51 @@ namespace g3
                 positions[i] = (h.Value - origins[i]) / scales[i];
                 if (!positions[i].IsFinite) { result.Status = Status.NumericalRange; return result; }
             }
+            var svd = new FastQuaternionSVD();
             if (initialPositions != null) {
                 for (int i = 0; i < n; ++i) if (free[i] >= 0) {
                     positions[i] = (initialPositions[ids[i]] - origins[i]) / scales[i];
                     if (!positions[i].IsFinite) { result.Status = Status.NumericalRange; return result; }
                 }
             } else {
-            // Start from the harmonic interpolation of handle displacements. In particular, a
-            // common translation is reproduced before estimating local rotations.
-            var ix = new double[count]; var iy = new double[count]; var iz = new double[count];
-            foreach (var edge in edges) {
-                int a = edge.A, b = edge.B;
-                if (free[a] >= 0 && fixedVertex[b]) {
-                    Vector3d d = edge.Weight * (positions[b] - rest[b]);
-                    ix[free[a]] += d.x; iy[free[a]] += d.y; iz[free[a]] += d.z;
+                // Start from a per-component Procrustes rigid fit to the handles plus the harmonic interpolation of
+                // the residual handle offsets (#2655). Components with fewer than 3 handles, collinear/degenerate
+                // handles, or a pure translation fall back to R_0 = I (rigidBase = rest), which keeps the harmonic
+                // displacement start bit-identical for pure translations and underconstrained components.
+                var rigidBase = new Vector3d[n];
+                for (int i = 0; i < n; ++i) rigidBase[i] = rest[i];
+                for (int ci = 0; ci < prep.ComponentVertices.Length; ++ci) {
+                    int[] ch = prep.ComponentHandles[ci];
+                    Matrix3d rot; Vector3d cq, cp;
+                    if (!TryFitRigidRotation(ch, rest, positions, svd, out rot, out cq, out cp))
+                        continue;
+                    int[] verts = prep.ComponentVertices[ci];
+                    for (int vi = 0; vi < verts.Length; ++vi) {
+                        int v = verts[vi];
+                        rigidBase[v] = rot * (rest[v] - cq) + cp;
+                    }
                 }
-                if (free[b] >= 0 && fixedVertex[a]) {
-                    Vector3d d = edge.Weight * (positions[a] - rest[a]);
-                    ix[free[b]] += d.x; iy[free[b]] += d.y; iz[free[b]] += d.z;
+                var ix = new double[count]; var iy = new double[count]; var iz = new double[count];
+                foreach (var edge in edges) {
+                    int a = edge.A, b = edge.B;
+                    if (free[a] >= 0 && fixedVertex[b]) {
+                        Vector3d d = edge.Weight * (positions[b] - rigidBase[b]);
+                        ix[free[a]] += d.x; iy[free[a]] += d.y; iz[free[a]] += d.z;
+                    }
+                    if (free[b] >= 0 && fixedVertex[a]) {
+                        Vector3d d = edge.Weight * (positions[a] - rigidBase[a]);
+                        ix[free[b]] += d.x; iy[free[b]] += d.y; iz[free[b]] += d.z;
+                    }
                 }
-            }
-            var dx = new double[count]; var dy = new double[count]; var dz = new double[count];
-            chol.Solve(ix, dx); chol.Solve(iy, dy); chol.Solve(iz, dz);
-            for (int i = 0; i < n; ++i) if (free[i] >= 0) {
-                int k = free[i]; positions[i] = rest[i] + new Vector3d(dx[k], dy[k], dz[k]);
-                if (!positions[i].IsFinite) { result.Status = Status.NonFiniteResult; return result; }
-            }
+                var dx = new double[count]; var dy = new double[count]; var dz = new double[count];
+                chol.Solve(ix, dx); chol.Solve(iy, dy); chol.Solve(iz, dz);
+                for (int i = 0; i < n; ++i) if (free[i] >= 0) {
+                    int k = free[i]; positions[i] = rigidBase[i] + new Vector3d(dx[k], dy[k], dz[k]);
+                    if (!positions[i].IsFinite) { result.Status = Status.NonFiniteResult; return result; }
+                }
             }
             var rotations = new Matrix3d[n]; var trialRotations = new Matrix3d[n];
             for (int i = 0; i < n; ++i) rotations[i] = Matrix3d.Identity;
-            var svd = new FastQuaternionSVD();
             var bx = new double[count]; var by = new double[count]; var bz = new double[count];
             var sx = new double[count]; var sy = new double[count]; var sz = new double[count];
             Status failure = Status.Success;
@@ -488,11 +518,14 @@ namespace g3
 
             // Anderson acceleration (Walker and Ni 2011) of the local/global fixed-point map G, safeguarded by the
             // energy as in Peng et al. 2018: a candidate that does not lower the energy is discarded, the history is
-            // cleared and the plain G step is taken, so the energy never increases.
+            // cleared and the plain G step is taken, so the energy never increases. When ||f_k||_2 grows over the
+            // previous iterate (e.g. near a saddle or slow fold), extrapolation is skipped without clearing the
+            // history so the plain step advances without wasting a rejected trial local step (#2655).
             int depth = Options.AccelerationDepth;
             var historyF = new List<double[]>(); var historyG = new List<double[]>();
             var plain = new double[3 * count]; var residual = new double[3 * count];
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
+            double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
             double energyNow;
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
@@ -512,6 +545,20 @@ namespace g3
                     result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                     return result;
                 }
+                bool residualGrew = false;
+                if (depth > 0) {
+                    // Scale by motion (> 0, finite) to avoid intermediate overflow or underflow in ||f_k||_2.
+                    double scaledSumSq = 0;
+                    for (int k = 0; k < residual.Length; ++k) {
+                        double s = residual[k] / motion;
+                        scaledSumSq += s * s;
+                    }
+                    double residualNorm = motion * Math.Sqrt(scaledSumSq);
+                    // Compare against the immediately preceding iterate ||f_{k-1}||_2 (not a running minimum),
+                    // so Anderson resumes as soon as the plain step begins shrinking ||f_k||_2 again after a bump.
+                    residualGrew = havePrevious && residualNorm > previousResidualNorm;
+                    previousResidualNorm = residualNorm;
+                }
                 if (depth > 0 && havePrevious) {
                     double[] dF = historyF.Count == depth ? Take(historyF) : new double[3 * count];
                     double[] dG = historyG.Count == depth ? Take(historyG) : new double[3 * count];
@@ -520,7 +567,7 @@ namespace g3
                 }
                 Array.Copy(residual, previousF, 3 * count); Array.Copy(plain, previousG, 3 * count); havePrevious = depth > 0;
                 bool accelerated = false;
-                if (historyF.Count > 0 && TryAndersonCandidate(historyF, historyG, residual, plain, candidate)) {
+                if (!residualGrew && historyF.Count > 0 && TryAndersonCandidate(historyF, historyG, residual, plain, candidate)) {
                     if (CandidateProbe != null) CandidateProbe(iter, historyF.Count, candidate);
                     Store(candidate, trial);
                     double energyCandidate;
@@ -535,7 +582,7 @@ namespace g3
                     }
                 }
                 if (!accelerated) {
-                    if (historyF.Count > 0) { historyF.Clear(); historyG.Clear(); }
+                    if (!residualGrew && historyF.Count > 0) { historyF.Clear(); historyG.Clear(); }
                     Array.Copy(plain, current, 3 * count);
                     Store(current, positions);
                     if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
@@ -605,6 +652,92 @@ namespace g3
                 x[k] = v;
             }
             return true;
+        }
+
+        // Fit an optimal proper rotation R_0 (det = +1) mapping rest handle positions to target handle positions for
+        // one active positive-weight component, in normalized coordinates. Returns false (falling back to R_0 = I)
+        // when there are fewer than 3 handles, the motion is a pure translation within rounding, either handle set is
+        // collinear/degenerate, the cross-covariance has rank < 2, or any intermediate leaves the finite range.
+        static bool TryFitRigidRotation(int[] compHandles, Vector3d[] rest, Vector3d[] positions, FastQuaternionSVD svd,
+                                        out Matrix3d rot, out Vector3d cq, out Vector3d cp)
+        {
+            rot = Matrix3d.Identity; cq = Vector3d.Zero; cp = Vector3d.Zero;
+            int m = compHandles.Length;
+            if (m < 3) return false;
+
+            // Pure translation check: keep the existing harmonic start bit-identical when all handle displacements agree.
+            // Scaling only by 64 * eps * posScale avoids swallowing genuine rigid rotations at large translations (e.g. 1e12 * scale).
+            Vector3d d0 = positions[compHandles[0]] - rest[compHandles[0]];
+            double maxDispDiff = 0, posScale = 1.0;
+            for (int j = 0; j < m; ++j) {
+                int v = compHandles[j];
+                posScale = Math.Max(posScale, MaxAbs(positions[v]));
+                maxDispDiff = Math.Max(maxDispDiff, MaxAbs((positions[v] - rest[v]) - d0));
+            }
+            if (!MathUtil.IsFinite(maxDispDiff) || !MathUtil.IsFinite(posScale) ||
+                maxDispDiff <= Math.Max(1e-12, 64.0 * MathUtil.Epsilon * posScale))
+                return false;
+
+            for (int j = 0; j < m; ++j) {
+                int v = compHandles[j];
+                cq += rest[v];
+                cp += positions[v];
+            }
+            cq /= m; cp /= m;
+            if (!cq.IsFinite || !cp.IsFinite) return false;
+
+            double qScale = 0, pScale = 0;
+            for (int j = 0; j < m; ++j) {
+                int v = compHandles[j];
+                qScale = Math.Max(qScale, MaxAbs(rest[v] - cq));
+                pScale = Math.Max(pScale, MaxAbs(positions[v] - cp));
+            }
+            if (!(qScale > 0) || !(pScale > 0) || !MathUtil.IsFinite(qScale) || !MathUtil.IsFinite(pScale))
+                return false;
+
+            if (AreCollinear(compHandles, rest, cq, qScale) || AreCollinear(compHandles, positions, cp, pScale))
+                return false;
+
+            Matrix3d cov = Matrix3d.Zero;
+            for (int j = 0; j < m; ++j) {
+                int v = compHandles[j];
+                Vector3d dq = (rest[v] - cq) / qScale;
+                Vector3d dp = (positions[v] - cp) / pScale;
+                for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c)
+                    cov[r, c] += dp[r] * dq[c];
+            }
+            double maxC = 0;
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) maxC = Math.Max(maxC, Math.Abs(cov[r, c]));
+            if (!(maxC > 0) || !MathUtil.IsFinite(maxC)) return false;
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) cov[r, c] /= maxC;
+
+            svd.Solve(cov, jacobiIters: 20);
+            // Rank >= 2 uniquely determines the proper rotation in SO(3) (including coplanar handle sets).
+            if (!(Math.Abs(svd.S.y) > 1e-6 * Math.Abs(svd.S.x)) || !MathUtil.IsFinite(svd.S.x) || !MathUtil.IsFinite(svd.S.y))
+                return false;
+
+            rot = svd.U.ToRotationMatrix() * svd.V.Conjugate().ToRotationMatrix();
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c)
+                if (!MathUtil.IsFinite(rot[r, c])) return false;
+            return true;
+        }
+
+        static bool AreCollinear(int[] compHandles, Vector3d[] pts, Vector3d center, double scale)
+        {
+            Vector3d dir = Vector3d.Zero;
+            double maxLenSq = 0;
+            for (int j = 0; j < compHandles.Length; ++j) {
+                Vector3d v = (pts[compHandles[j]] - center) / scale;
+                double l2 = v.LengthSquared;
+                if (l2 > maxLenSq) { maxLenSq = l2; dir = v; }
+            }
+            dir /= StableLength(dir);
+            double maxPerp = 0;
+            for (int j = 0; j < compHandles.Length; ++j) {
+                Vector3d v = (pts[compHandles[j]] - center) / scale;
+                maxPerp = Math.Max(maxPerp, StableLength(v.Cross(dir)));
+            }
+            return !(maxPerp > 1e-6) || !MathUtil.IsFinite(maxPerp);
         }
 
         DMesh3 MakeMesh(List<int> ids, Vector3d[] positions, Vector3d[] origins, double[] scales,

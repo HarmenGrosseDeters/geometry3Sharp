@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
                 Run = (m, s, p) => { new Reducer(m) { MaxDeviation = p }.ReduceToTriangleCount(4); return new Sig(s).Mesh("mesh", m); } },
             new Op { Name = "Remesher", Type = typeof(Remesher), Input = () => Sphere(), Param = 0.2, ParamName = "TargetEdgeLength", Tol = 1e-5, CountTol = 0.02,
                 Run = (m, s, p) => {
-                    var r = new Remesher(m); r.SetTargetEdgeLength(p);
+                    var r = new Remesher(m) { MinTriangleQuality = 0 }; r.SetTargetEdgeLength(p);
                     for (int k = 0; k < 4; ++k) r.BasicRemeshPass();
                     return new Sig(s).Mesh("mesh", m);
                 } },

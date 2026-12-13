@@ -52,7 +52,7 @@ static class Program
         var gen = new TrivialBox3Generator(); gen.Generate();
         DMesh3 input = gen.MakeDMesh();
         DMesh3 mesh = new DMesh3(input);
-        Remesher r = new Remesher(mesh);
+        Remesher r = new Remesher(mesh) { MinTriangleQuality = 0 };
         r.ApplySafePreset();
         r.SmoothSpeedT = 0.5;
         r.EnableParallelSmooth = r.EnableParallelProjection = true;
@@ -67,7 +67,7 @@ static class Program
     static DMesh3 Remesh(DMesh3 input, double target, Func<Vector3d, double> field, bool prevent)
     {
         DMesh3 mesh = new DMesh3(input);
-        Remesher r = new Remesher(mesh);
+        Remesher r = new Remesher(mesh) { MinTriangleQuality = 0 };
         r.SmoothSpeedT = 0.5; r.MinTriangleQuality = 0.2; r.PreventSelfIntersections = prevent;
         r.EnableParallelSmooth = r.EnableParallelProjection = true;
         r.SetProjectionTarget(MeshProjectionTarget.Auto(input));

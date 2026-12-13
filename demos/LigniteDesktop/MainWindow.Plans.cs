@@ -65,6 +65,10 @@ namespace LigniteDesktop
             _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
             _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
             _water = p.Water; _waterContour = null;
+            _selectedWellIndex = (_water?.Wells.Count ?? 0) > 0 ? 0 : -1;
+            _selectedPumpIndex = (_water?.Pumps.Count ?? 0) > 0 ? 0 : -1;
+            SyncWaterUi();
+            UpdateWaterMetricsDisplay(null);
             RebuildPlan();
             RefreshOverlay();
             if (_store == null || string.IsNullOrEmpty(p.Terrain.Id)) return "";
@@ -120,7 +124,7 @@ namespace LigniteDesktop
                     }
 
                     case "clear_water_overlay":
-                        _waterContour = null; RefreshOverlay();
+                        _waterContour = null; RefreshOverlay(); UpdateWaterMetricsDisplay(null);
                         return new McpToolResult { Text = "cleared" };
 
                     case "evaluate_plan": {
@@ -129,7 +133,13 @@ namespace LigniteDesktop
                         if (args["steps"] != null) p.Simulation.Steps = Math.Clamp(args["steps"].GetValue<int>(), 1, 43200);
                         var copy = _store.Clone();   // on the UI thread: the live terrain is not changed by the run
                         var m = await Task.Run(() => PlanEvaluator.EvaluateInPlace(copy, p));
-                        if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) { _water = p.Water; _waterContour = m.WaterContour; RefreshOverlay(); }
+                        if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) {
+                            _water = p.Water;
+                            _waterContour = m.WaterContour;
+                            SyncWaterUi();
+                            UpdateWaterMetricsDisplay(m.Water);
+                            RefreshOverlay();
+                        }
                         return new McpToolResult { Text = JsonSerializer.Serialize(m, MetricsJson) };
                     }
                 }
