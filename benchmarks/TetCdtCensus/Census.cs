@@ -15,14 +15,15 @@ sealed class CensusRow
     public bool Closed, PlcValid;
     public int VolumeSign;
     public string Defects = "", NotCleanReason = "";
-    public double MinTriAngle = double.NaN, MinDihedral = double.NaN, ThinRatioMax = double.NaN;
-    public int EdgesDihedralLt5, EdgesDihedralLt10, ThinRatioGt10, ThinRatioHits;
-    public int DtVertices, InputEdges, MissingEdges, InputTrisForDt, MissingFacets, DtCells;
+    public double MinTriAngle = double.NaN, MinDihedral = double.NaN, MaxDihedral = double.NaN, ThinRatioMax = double.NaN;
+    public int EdgesDihedralLt5, EdgesDihedralLt10, EdgesFold, ThinRatioGt10, ThinRatioHits, UnreferencedVerts;
+    public int DtVertices, InputEdges, MissingEdges, InputTrisForDt, MissingFacets, DtCells, DtNotInserted, DtTrisSkipped;
     public double MsChecks, MsDt, MsTotal;
 
     public const string Header = "id,status,tris,verts,closed,defects,not_clean_reason,dup_verts,dup_tris,degenerate_exact,plc_valid,volume_sign," +
-        "nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,edges_dihedral_lt5,edges_dihedral_lt10," +
-        "thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,dt_vertices,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells,ms_checks,ms_dt,ms_total";
+        "nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,max_dihedral,edges_dihedral_lt5,edges_dihedral_lt10,edges_fold," +
+        "thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,unreferenced_verts,dt_vertices,dt_not_inserted,dt_tris_skipped,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells," +
+        "ms_checks,ms_dt,ms_total";
 
     static string F(double x) { return double.IsNaN(x) ? "" : x.ToString("R", CultureInfo.InvariantCulture); }
 
@@ -31,8 +32,9 @@ sealed class CensusRow
         return string.Join(",", new[] {
             id, status, Tris.ToString(), Verts.ToString(), Closed ? "1" : "0", Q(Defects), Q(NotCleanReason), DupVerts.ToString(), DupTris.ToString(),
             DegenerateExact.ToString(), PlcValid ? "1" : "0", VolumeSign.ToString(), NonManifoldEdges.ToString(), InconsistentEdges.ToString(),
-            F(MinTriAngle), CapFaces.ToString(), NeedleFaces.ToString(), F(MinDihedral), EdgesDihedralLt5.ToString(), EdgesDihedralLt10.ToString(),
-            F(ThinRatioMax), ThinRatioGt10.ToString(), ThinRatioHits.ToString(), DtVertices.ToString(), InputEdges.ToString(), MissingEdges.ToString(),
+            F(MinTriAngle), CapFaces.ToString(), NeedleFaces.ToString(), F(MinDihedral), F(MaxDihedral), EdgesDihedralLt5.ToString(), EdgesDihedralLt10.ToString(),
+            EdgesFold.ToString(), F(ThinRatioMax), ThinRatioGt10.ToString(), ThinRatioHits.ToString(), UnreferencedVerts.ToString(), DtVertices.ToString(),
+            DtNotInserted.ToString(), DtTrisSkipped.ToString(), InputEdges.ToString(), MissingEdges.ToString(),
             InputTrisForDt.ToString(), MissingFacets.ToString(), DtCells.ToString(), F(MsChecks), F(MsDt), F(MsTotal) });
     }
 
@@ -52,13 +54,14 @@ static class CensusCore
         var tris = new List<Index3i>();
         foreach (int t in mesh.TriangleIndices()) tris.Add(mesh.GetTriangle(t));
         r.Tris = tris.Count;
+        // only the vertices that a triangle uses count: an unreferenced vertex would change the bounds, the DT and the duplicate counts
         var pos = new List<Vector3d>();
-        foreach (int v in mesh.VertexIndices()) pos.Add(mesh.GetVertex(v));
-        // vertex ids of a DMesh3 are not necessarily compact: map to compact indices
         var compact = new Dictionary<int, int>();
-        int ci = 0;
-        foreach (int v in mesh.VertexIndices()) compact[v] = ci++;
+        foreach (var t in tris)
+            for (int k = 0; k < 3; ++k)
+                if (!compact.ContainsKey(t[k])) { compact[t[k]] = pos.Count; pos.Add(mesh.GetVertex(t[k])); }
         r.Verts = pos.Count;
+        r.UnreferencedVerts = mesh.VertexCount - pos.Count;
         for (int i = 0; i < tris.Count; ++i) tris[i] = new Index3i(compact[tris[i].a], compact[tris[i].b], compact[tris[i].c]);
 
         // duplicate vertex positions (exact) and canonical ids
@@ -96,13 +99,14 @@ static class CensusCore
             else if (kv.Value[0].forward == kv.Value[1].forward) r.InconsistentEdges++;
         }
         double vol6 = 0;
-        foreach (var t in tris) vol6 += pos[t.a].Dot(pos[t.b].Cross(pos[t.c]));
+        Vector3d o = pos.Count > 0 ? pos[0] : Vector3d.Zero;    // relative to a vertex: a small mesh far from the origin keeps its sign
+        foreach (var t in tris) vol6 += (pos[t.a] - o).Dot((pos[t.b] - o).Cross(pos[t.c] - o));
         r.VolumeSign = vol6 > 0 ? 1 : vol6 < 0 ? -1 : 0;
 
         // library defect flags (exact self-intersection test among them) and the PLC criterion of the paper
         var defects = MeshRobustRepair.FindDefects(mesh);
         r.Defects = defects.ToString().Replace(", ", "|");
-        r.NotCleanReason = MeshRobustRepair.NotCleanReasons(mesh, false) ?? "";
+        r.NotCleanReason = MeshRobustRepair.DescribeDefects(defects);
         bool selfInt = (defects & MeshRobustRepair.Defects.SelfIntersections) != 0;
         r.PlcValid = !selfInt && r.DegenerateExact == 0 && r.DupVerts == 0 && r.DupTris == 0 && r.Tris > 0;
 
@@ -120,25 +124,30 @@ static class CensusCore
         }
         r.MinTriAngle = r.Tris > 0 ? minAng : double.NaN;
 
-        // interior dihedral angles at the edges whose two triangles run opposite ways (outward normals if the volume is positive)
-        double minDih = double.MaxValue;
+        // interior dihedral angles at the edges whose two triangles run opposite ways (outward normals if the volume is positive).
+        // The sign comes from the whole mesh: a cavity shell oriented inward keeps its stored orientation (the solid is outside it).
+        double minDih = double.MaxValue, maxDih = double.MinValue;
         foreach (var kv in edges) {
             if (kv.Value.Count != 2 || kv.Value[0].forward == kv.Value[1].forward) continue;
-            var (t1, f1) = kv.Value[0].forward ? kv.Value[0] : kv.Value[1];   // the triangle that runs a -> b with a < b
-            var (t2, _) = kv.Value[0].forward ? kv.Value[1] : kv.Value[0];
+            var (t1, _) = kv.Value[0].forward ? kv.Value[0] : kv.Value[1];   // the triangle that runs a -> b with a < b
+            var (t2, _2) = kv.Value[0].forward ? kv.Value[1] : kv.Value[0];
             int a = (int)(kv.Key >> 32), b = (int)(kv.Key & 0xFFFFFFFF);
             Vector3d n1 = Normal(pos[tris[t1].a], pos[tris[t1].b], pos[tris[t1].c]);
             Vector3d n2 = Normal(pos[tris[t2].a], pos[tris[t2].b], pos[tris[t2].c]);
+            if (n1 == Vector3d.Zero || n2 == Vector3d.Zero) continue;     // a degenerate triangle has no normal (degenerate_exact counts them)
             Vector3d e = (pos[b] - pos[a]).Normalized;
             double phi = Math.Atan2(n1.Cross(n2).Dot(e), n1.Dot(n2)) * 180.0 / Math.PI;    // turn at the edge, > 0 at a convex edge of an outward mesh
             if (r.VolumeSign < 0) phi = -phi;
+            if (Math.Abs(phi) >= 175) ++r.EdgesFold;      // the two triangles fold onto each other: an interior dihedral near 0 or near 360
             double dih = 180.0 - phi;
             if (double.IsNaN(dih)) continue;
             if (dih < 5) r.EdgesDihedralLt5++;
             if (dih < 10) r.EdgesDihedralLt10++;
             minDih = Math.Min(minDih, dih);
+            maxDih = Math.Max(maxDih, dih);
         }
         r.MinDihedral = minDih == double.MaxValue ? double.NaN : minDih;
+        r.MaxDihedral = maxDih == double.MinValue ? double.NaN : maxDih;
         r.MsChecks = sw.Elapsed.TotalMilliseconds;
 
         if (computeThin && r.Tris > 0) Thin(mesh, tris, pos, r);
@@ -184,7 +193,8 @@ static class CensusCore
     static void Thin(DMesh3 mesh, List<Index3i> tris, List<Vector3d> pos, CensusRow r)
     {
         var tree = new DMeshAABBTree3(mesh, true);
-        var bounds = mesh.GetBounds();
+        var bounds = new AxisAlignedBox3d(pos[0]);
+        foreach (var q in pos) bounds.Contain(q);
         double diag = bounds.Diagonal.Length, tiny = 1e-9 * diag;
         double sgn = r.VolumeSign >= 0 ? -1.0 : 1.0;   // inward = against the outward normal
         double max = 0; int gt10 = 0, hits = 0;
@@ -220,7 +230,9 @@ static class CensusCore
     /// <summary>
     /// The Delaunay tetrahedralization of the distinct input vertices (plus the 8 corners of a box BoxFactor diagonals around them, which
     /// stand in for infinity), and how many input segments and facets it lacks: the Steiner work of segment and face recovery is driven by them.
-    /// With cospherical vertices the DT is one of several; the counts then depend on the tie-break (Delaunay3's default).
+    /// With cospherical vertices the DT is one of several; the counts then depend on the tie-break (Delaunay3's default). Hull facets that are
+    /// within about 1e-6 of coplanar with a neighbouring hull facet can be reported missing: the box is a finite stand-in for infinity.
+    /// Vertices that Delaunay3 does not insert and the triangles at them are counted (dt_not_inserted, dt_tris_skipped), not hidden.
     /// </summary>
     static void Dt(List<Index3i> tris, List<Vector3d> pos, int[] canon, CensusRow r)
     {
@@ -241,14 +253,16 @@ static class CensusCore
             if (dt.Insert(pos[i], -1, 0, out int v) == Delaunay3.InsertResult.Inserted) dtv[i] = v;
         }
         r.DtVertices = dtv.Count(v => v >= 0);
+        r.DtNotInserted = order.Count - r.DtVertices;      // Failed, Outside or TooClose: the triangles at these vertices are skipped below
         r.DtCells = dt.CellCount;
         var seenE = new HashSet<long>();
         var seenT = new HashSet<(int, int, int)>();
         foreach (var t in tris) {
             int a = dtv[canon[t.a]], b = dtv[canon[t.b]], c = dtv[canon[t.c]];
-            if (a < 0 || b < 0 || c < 0 || a == b || b == c || a == c) continue;
+            if (a < 0 || b < 0 || c < 0 || a == b || b == c || a == c) { ++r.DtTrisSkipped; continue; }
+            var abc = new[] { a, b, c };
             for (int k = 0; k < 3; ++k) {
-                int u = new[] { a, b, c }[k], w = new[] { a, b, c }[(k + 1) % 3];
+                int u = abc[k], w = abc[(k + 1) % 3];
                 long key = u < w ? ((long)u << 32) | (uint)w : ((long)w << 32) | (uint)u;
                 if (seenE.Add(key)) {
                     r.InputEdges++;

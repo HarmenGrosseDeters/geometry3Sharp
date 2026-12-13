@@ -22,3 +22,10 @@ nonconvex diagonal choice must leave at least one edge or facet missing.
 
 The runner workflow is `.github/workflows/tet-cdt-census.yml` (Thingi10K meshes fetched at run time, never committed). `compare/summarize_census.py`
 writes the summary; it declares the run invalid if the canary model 112544 is not measured or not PLC-valid.
+
+## Columns added after the first review
+
+`max_dihedral` (largest interior dihedral, 180 on coplanar edges), `edges_fold` (edges whose two triangles fold onto each other, turn >= 175 degrees),
+`unreferenced_verts` (vertices no triangle uses; they are ignored by every measure and by the DT), `dt_not_inserted` and `dt_tris_skipped` (DT
+vertices or input triangles the DT build could not take; such meshes are left out of the "nothing missing" share). The summarizer takes the expected
+id list and the selftest output and exits 1 when the canary, an expected id or `SELFTEST OK` is missing.

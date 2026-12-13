@@ -59,9 +59,25 @@ jobs:
       - name: Build
         run: dotnet build benchmarks/TetCdtCensus -c Release
       - name: Canaries (the run is invalid if any fails)
-        run: dotnet benchmarks/TetCdtCensus/bin/Release/net10.0/TetCdtCensus.dll selftest | tee -a selftest.txt
-      - id: m
-        run: echo "matrix=$(python3 -c "import json; print(json.dumps(list(range(max(1, min(8, int('$SHARDS')))))))")" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet benchmarks/TetCdtCensus/bin/Release/net10.0/TetCdtCensus.dll selftest | tee selftest.txt
+          grep -qx 'SELFTEST OK' selftest.txt
+          echo "selftest: $(grep -c '^PASS' selftest.txt) checks passed, SELFTEST OK" >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate the inputs
+        id: m
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, json, re
+          def num(name, lo, hi):
+              v = os.environ[name]
+              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
+                  raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
+              return int(v)
+          n = num("SHARDS", 1, 8); num("TIMEOUT_S", 30, 1200); num("G3_CENSUS_MAX_TRIS", 1000, 1000000)
+          print("matrix=" + json.dumps(list(range(n))))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: selftest
@@ -88,20 +104,24 @@ jobs:
         run: dotnet build benchmarks/TetCdtCensus -c Release
       - name: Run shard (one process at a time)
         run: |
-          n=$(python3 -c "print(max(1, min(8, int('$SHARDS'))))")
+          n=$SHARDS
           { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; echo 112544; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' > "$RUNNER_TEMP/ids.txt"
           wc -l "$RUNNER_TEMP/ids.txt"
           mkdir -p out
           bash benchmarks/TetCdtCensus/compare/run_census_shard.sh ${{ matrix.shard }} "$n" \
             benchmarks/TetCdtCensus/bin/Release/net10.0/TetCdtCensus.dll "$RUNNER_TEMP/meshes" out/census-${{ matrix.shard }}.csv "$TIMEOUT_S" "$RUNNER_TEMP/ids.txt"
+      - name: Keep the id list
+        if: always()
+        run: cp "$RUNNER_TEMP/ids.txt" out/ids.txt || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: shard-${{ matrix.shard }}
           path: out/
+          if-no-files-found: error
 
   summary:
-    needs: shard
+    needs: [selftest, shard]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -114,15 +134,19 @@ jobs:
         with:
           path: art
       - name: Merge and summarize
+        shell: bash
         run: |
+          set -o pipefail
+          [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           mkdir -p out
           # header from the tool's own constant, then every row; failure rows have fewer columns (id,status)
-          hdr=$(grep -h -m1 '^id,status' art/*/census-*.csv 2>/dev/null | head -1)
-          [ -n "$hdr" ] || hdr="id,status,tris,verts,closed,defects,not_clean_reason,dup_verts,dup_tris,degenerate_exact,plc_valid,volume_sign,nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,edges_dihedral_lt5,edges_dihedral_lt10,thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,dt_vertices,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells,ms_checks,ms_dt,ms_total"
+          hdr=$(grep -h -m1 '^id,status' art/shard-*/census-*.csv 2>/dev/null | head -1)
+          [ -n "$hdr" ] || hdr="id,status,tris,verts,closed,defects,not_clean_reason,dup_verts,dup_tris,degenerate_exact,plc_valid,volume_sign,nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,max_dihedral,edges_dihedral_lt5,edges_dihedral_lt10,edges_fold,thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,unreferenced_verts,dt_vertices,dt_not_inserted,dt_tris_skipped,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells,ms_checks,ms_dt,ms_total"
           { echo "$hdr"; cat art/shard-*/census-*.csv | grep -v '^id,status' | sort; } > out/census.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); ids: thingi-sample-ids.txt + thingi-subset-ids.txt + 112544; timeout $TIMEOUT_S s, max_tris $G3_CENSUS_MAX_TRIS" > out/ref.txt
-          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544; } | tee out/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544 art/shard-0/ids.txt art/selftest/selftest.txt; } | tee out/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: census
           path: out/
+          if-no-files-found: error

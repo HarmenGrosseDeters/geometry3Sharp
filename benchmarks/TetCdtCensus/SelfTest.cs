@@ -24,6 +24,8 @@ static class SelfTest
         Slab();
         CubePatterns();
         Schoenhardt();
+        NegativeCases();
+        Shapes();
         Console.WriteLine(failures == 0 ? "SELFTEST OK" : "SELFTEST FAILED " + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -236,6 +238,96 @@ static class SelfTest
             if (r.MissingFacets != 2 * h || r.MissingEdges != h) { allOk = false; Console.WriteLine("  pattern " + p + ": missing facets " + r.MissingFacets + " edges " + r.MissingEdges + ", expected " + 2 * h + " and " + h); }
         }
         Check(allOk, "cube: for all 64 patterns, missing facets = 2 x Hamming distance to the DT pattern, missing edges = Hamming distance");
+    }
+
+
+    // ---- negative cases: every PLC check must be able to say no ---------------------------------------------------------
+
+    static DMesh3 UnitCube() { return CubeMesh(0, new Vector3d(1, 1, 1)); }
+
+    static void NegativeCases()
+    {
+        // a duplicate vertex: one extra vertex at the position of corner 0, one triangle pointed at it
+        var m = UnitCube();
+        int dup = m.AppendVertex(m.GetVertex(0));
+        int victim = m.TriangleIndices().First(t => m.GetTriangle(t).a == 0 || m.GetTriangle(t).b == 0 || m.GetTriangle(t).c == 0);
+        var tri = m.GetTriangle(victim);
+        m.RemoveTriangle(victim);
+        m.AppendTriangle(tri.a == 0 ? dup : tri.a, tri.b == 0 ? dup : tri.b, tri.c == 0 ? dup : tri.c);
+        var r = CensusCore.Measure(m);
+        Check(r.DupVerts == 1 && !r.PlcValid, "cube with a duplicated vertex: dup_verts 1, not PLC-valid (" + r.DupVerts + ", " + r.PlcValid + ")");
+
+        // a doubled triangle and three triangles on one edge cannot be built: DMesh3.AppendTriangle refuses both
+        // (the loader never hands such a mesh to the census), so dup_tris is covered by the pillow below.
+
+        // an exactly degenerate (collinear) triangle
+        m = new DMesh3();
+        int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(1, 1, 1)), c = m.AppendVertex(new Vector3d(2, 2, 2));
+        m.AppendTriangle(a, b, c);
+        r = CensusCore.Measure(m, false, false);
+        Check(r.DegenerateExact == 1 && !r.PlcValid, "collinear triangle: degenerate_exact 1, not PLC-valid");
+
+        // two triangles that cross (no shared vertex)
+        m = new DMesh3();
+        m.AppendTriangle(m.AppendVertex(new Vector3d(-1, -1, 0)), m.AppendVertex(new Vector3d(1, -1, 0)), m.AppendVertex(new Vector3d(0, 1, 0)));
+        m.AppendTriangle(m.AppendVertex(new Vector3d(0, -0.5, -1)), m.AppendVertex(new Vector3d(0.5, -0.5, 1)), m.AppendVertex(new Vector3d(-0.5, -0.5, 1)));
+        r = CensusCore.Measure(m, false, false);
+        Check(r.Defects.Contains("SelfIntersections") && !r.PlcValid, "two crossing triangles: SelfIntersections, not PLC-valid (" + r.Defects + ")");
+
+        // one flipped triangle of a cube
+        var src = UnitCube();
+        m = new DMesh3();
+        foreach (int vid in src.VertexIndices()) m.AppendVertex(src.GetVertex(vid));
+        bool first = true;
+        foreach (int tid in src.TriangleIndices()) {
+            Index3i t = src.GetTriangle(tid);
+            if (first) { m.AppendTriangle(t.a, t.c, t.b); first = false; } else m.AppendTriangle(t.a, t.b, t.c);
+        }
+        r = CensusCore.Measure(m, false, false);
+        Check(r.InconsistentEdges >= 1, "cube with one flipped triangle: inconsistent_edges >= 1 (" + r.InconsistentEdges + ")");
+
+        // a pillow: one triangle and its reverse; every edge folds onto itself
+        m = new DMesh3();
+        int x = m.AppendVertex(new Vector3d(0, 0, 0)), y = m.AppendVertex(new Vector3d(1, 0, 0)), z = m.AppendVertex(new Vector3d(0, 1, 0));
+        m.AppendTriangle(x, y, z); m.AppendTriangle(x, z, y);
+        r = CensusCore.Measure(m, false, false);
+        Check(r.EdgesFold == 3 && r.DupTris == 1 && !r.PlcValid, "pillow (a triangle and its reverse): 3 folded edges, dup_tris 1 (" + r.EdgesFold + ", " + r.DupTris + ")");
+    }
+
+    static void Shapes()
+    {
+        // L-shaped prism: the reflex vertical edge has an interior dihedral of 270 degrees, the smallest is 90
+        var poly = new[] { new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, 1), new Vector2d(1, 1), new Vector2d(1, 2), new Vector2d(0, 2) };
+        var m = new DMesh3();
+        for (int i = 0; i < 6; ++i) m.AppendVertex(new Vector3d(poly[i].x, poly[i].y, 0));
+        for (int i = 0; i < 6; ++i) m.AppendVertex(new Vector3d(poly[i].x, poly[i].y, 1));
+        for (int i = 1; i < 5; ++i) { m.AppendTriangle(0, i + 1, i); m.AppendTriangle(6, 6 + i, 6 + i + 1); }   // bottom (down), top (up): the fan from vertex 0
+        for (int i = 0; i < 6; ++i) { int j = (i + 1) % 6; m.AppendTriangle(i, j, 6 + j); m.AppendTriangle(i, 6 + j, 6 + i); }
+        if (SignedVolume(m) < 0) m.ReverseOrientation();
+        var r = CensusCore.Measure(m);
+        Check(r.Closed && r.InconsistentEdges == 0 && r.VolumeSign == 1, "L prism: closed, consistently oriented, positive");
+        Check(Near(r.MinDihedral, 90.0, 1e-9) && Near(r.MaxDihedral, 270.0, 1e-9), "L prism: interior dihedrals between 90 and 270 (" + r.MinDihedral + ", " + r.MaxDihedral + ")");
+
+        // vertex ids that are not compact (a removed triangle and vertex) change nothing
+        var c = UnitCube();
+        int extra = c.AppendVertex(new Vector3d(5, 5, 5));
+        c.RemoveVertex(extra);
+        int pad = c.AppendVertex(new Vector3d(7, 7, 7));    // takes the freed id; stays unreferenced
+        var rc = CensusCore.Measure(c);
+        Check(rc.UnreferencedVerts == 1 && rc.Verts == 8 && Near(rc.MinDihedral, 90.0, 1e-9) && rc.DtVertices == 8 && rc.PlcValid,
+            "cube plus an unreferenced far vertex: same numbers, unreferenced_verts 1 (" + rc.Verts + ", " + rc.DtVertices + ")");
+
+        // the inward branch of the thin ratio: a reversed slab
+        var slab = CubeMesh(0, new Vector3d(1, 1, 0.001));
+        slab.ReverseOrientation();
+        var rs = CensusCore.Measure(slab);
+        Check(rs.VolumeSign == -1 && Near(rs.ThinRatioMax, 1414.213562373095, 20), "reversed slab: the thin ratio follows the orientation (" + rs.ThinRatioMax + ")");
+
+        // a small cube far from the origin keeps its volume sign (class 2: scale and position)
+        var far = CubeMesh(0, new Vector3d(1e-3, 1e-3, 1e-3));
+        for (int v = 0; v < 8; ++v) far.SetVertex(v, far.GetVertex(v) + new Vector3d(1e7, 1e7, 1e7));
+        var rf = CensusCore.Measure(far, false, false);
+        Check(rf.VolumeSign == 1 && Near(rf.MinDihedral, 90.0, 1e-6), "small cube at 1e7: volume sign +1, dihedral 90 (" + rf.VolumeSign + ", " + rf.MinDihedral + ")");
     }
 
     // ---- Schoenhardt's twisted prism ------------------------------------------------------------------------------------

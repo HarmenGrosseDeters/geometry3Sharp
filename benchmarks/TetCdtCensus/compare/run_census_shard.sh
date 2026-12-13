@@ -9,14 +9,19 @@ SHARD=$1; SHARDS=$2; DLL=$3; MESH=$4; OUT=$5; TO=$6; IDS=$7
 mkdir -p "$MESH" "$(dirname "$OUT")"; touch "$OUT"
 idx=0
 for id in $(cat "$IDS"); do
+  case "$id" in ''|*[!0-9]*) echo "bad id: $id" >&2; exit 2;; esac
   k=$idx; idx=$((idx + 1))
   [ $((k % SHARDS)) -eq "$SHARD" ] || continue
   grep -q "^$id," "$OUT" && continue
   f=$MESH/$id.stl
-  [ -s "$f" ] || curl -sS -L --retry 4 -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl"
+  if [ ! -s "$f" ]; then
+    curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f.part" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" 2>> "$MESH/curl.err" && mv "$f.part" "$f"
+    rm -f "$f.part"
+  fi
   if [ ! -s "$f" ]; then echo "$id,MISSING_MESH" >> "$OUT"; continue; fi
-  timeout "$TO" dotnet "$DLL" row "$f" "$id" > "$MESH/run.out" 2> /dev/null; rc=$?
+  timeout -k 30 "$TO" dotnet "$DLL" row "$f" "$id" > "$MESH/run.out" 2>> "$MESH/run.err"; rc=$?
   line=$(tail -n 1 "$MESH/run.out")
+  case "$line" in "$id,"*) ;; *) line="";; esac
   if [ "$rc" -eq 124 ]; then echo "$id,TIMEOUT" >> "$OUT"
   elif [ "$rc" -ne 0 ] || [ -z "$line" ]; then echo "$id,ERROR_rc$rc" >> "$OUT"
   else echo "$line" >> "$OUT"; fi
