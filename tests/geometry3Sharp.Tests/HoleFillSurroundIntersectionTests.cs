@@ -400,11 +400,8 @@ namespace geometry3Sharp.Tests
         }
 
 
-        [Fact]
-        public void Auto_WhenMinimalAndLiepaDecline_UsesTheSmoothedFill_AndNamesIt()
+        static DMesh3 Plate()
         {
-            // the stages above are switched off by hand (stand-ins for a loop above Liepa's MaxLoopVertices and a declined minimal fill)
-            DMesh3 Plate() {
                 var p = new DMesh3();
                 const int N = 21;
                 var id = new int[N, N];
@@ -416,6 +413,42 @@ namespace geometry3Sharp.Tests
                     if (p.GetTriCentroid(t).Distance(new Vector3d(10, 10, 0)) < 3.2) p.RemoveTriangle(t, true, false);
                 return p;
             }
+
+        // a surround that already intersects itself (two small triangles crossing each other and the plate at a corner of the hole box, touching nothing of the fill) does not make a
+        // clean fill decline: only pairs with a fill triangle count (a check that counts all pairs of the nearby triangles refuses the hole)
+        [Fact]
+        public void SurroundThatAlreadyIntersectsItself_DoesNotStopACleanFill()
+        {
+            DMesh3 m = Plate();
+            Vector3d c = new Vector3d(7.3, 7.3, 0);     // (inside the box of the hole, outside the fill: it crosses the plate and itself)
+            int a = m.AppendVertex(c + new Vector3d(-0.3, 0, 0)), b = m.AppendVertex(c + new Vector3d(0.3, 0, 0)), d = m.AppendVertex(c + new Vector3d(0, 0.3, 0));
+            int e = m.AppendVertex(c + new Vector3d(0, 0.1, -0.3)), f = m.AppendVertex(c + new Vector3d(0.1, 0.1, 0.3)), g = m.AppendVertex(c + new Vector3d(-0.1, 0.1, 0.3));
+            m.AppendTriangle(a, b, d); m.AppendTriangle(e, f, g);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m), "setup: the surround intersects itself");
+            var f1 = new MinimalHoleFill(m, new MeshBoundaryLoops(m).Loops.Where(l => l.VertexCount > 3).OrderBy(l => l.VertexCount).First());
+            Assert.True(f1.Apply(), f1.FailureReason);
+            Assert.False(SmoothedHoleFill.FillIntersectsMesh(m, f1.FillTriangles));
+        }
+
+        [Fact]
+        public void LiepaAvoidanceCounters_AreResetByEveryApply()
+        {
+            Case c = cases.Value.First();
+            var m = new DMesh3(c.Punched);
+            var f = new LiepaHoleFill(m, Loop(m)) { MaxAvoidanceWork = 0 };
+            f.Apply();
+            Assert.True(f.AvoidanceStopped);
+            Assert.True(f.AvoidanceWork > 0);
+            f.FillLoop = null;      // (an early return: the counters of the earlier run must not stay)
+            Assert.False(f.Apply());
+            Assert.False(f.AvoidanceStopped);
+            Assert.Equal(0, f.AvoidanceWork);
+        }
+
+        [Fact]
+        public void Auto_WhenMinimalAndLiepaDecline_UsesTheSmoothedFill_AndNamesIt()
+        {
+            // the stages above are switched off by hand (stand-ins for a loop above Liepa's MaxLoopVertices and a declined minimal fill)
             var m = Plate();
             EdgeLoop hole = new MeshBoundaryLoops(m).Loops.OrderBy(l => l.VertexCount).First();
             var f = new AutoHoleFill(m, hole) { TargetEdgeLength = 0.7, SkipMinimal = true, LiepaMaxLoopVertices = 3 };
