@@ -21,7 +21,7 @@ namespace LigniteDesktop
             UpdateLifecycleUi(rep);
             RefreshLifecycleOverlays();
             LifecycleExpander?.BringIntoView();
-            Say($"Lifecycle evaluated: {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), peak subsidence {rep.PeakSubsidenceM:F2} m, lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
+            Say($"Lifecycle evaluated (NON-CERTIFIED / synthetic): {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), toy subsidence peak {rep.PeakSubsidenceM:F2} m, synthetic lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
         }
 
         void LifecycleOverlay_Changed(object sender, RoutedEventArgs e) => RefreshLifecycleOverlays();
@@ -96,13 +96,14 @@ namespace LigniteDesktop
         {
             if (LifecycleSummaryText == null) return;
             if (rep == null) {
-                LifecycleSummaryText.Text = "No mine lifecycle evaluation yet.";
+                LifecycleSummaryText.Text = "No mine lifecycle evaluation yet (NON-CERTIFIED / synthetic).";
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine($"Sequencing ({rep.Periods.Count} periods): {(rep.TotalCoalTonnes / 1e6):F1} Mt coal, {(rep.TotalOverburdenM3 / 1e6):F1} Mm³ OB (ratio {rep.OverallStrippingRatio:F1}:1)");
-            sb.AppendLine($"Subsidence: peak {rep.PeakSubsidenceM:F3} m · mean {rep.MeanSubsidenceM:F3} m");
-            sb.Append($"Pit lake ({rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
+            sb.AppendLine(rep.Disclaimer);
+            sb.AppendLine($"Sequencing (synthetic, {rep.Periods.Count} periods): {(rep.TotalCoalTonnes / 1e6):F1} Mt coal, {(rep.TotalOverburdenM3 / 1e6):F1} Mm³ OB (ratio {rep.OverallStrippingRatio:F1}:1)");
+            sb.AppendLine($"Subsidence (toy linear model without reference): peak {rep.PeakSubsidenceM:F3} m · mean {rep.MeanSubsidenceM:F3} m");
+            sb.Append($"Pit lake (NON-CERTIFIED / synthetic, {rep.LakeSteps.Count} yrs): {rep.PitFloorZ:F1} -> {rep.EquilibriumLakeZ:F1} m NHN ({rep.FinalLakeVolumeM3 / 1e6:F1} Mm³, 95% in yr {rep.YearsTo95PctFill})");
             LifecycleSummaryText.Text = sb.ToString();
         }
 
@@ -233,7 +234,11 @@ namespace LigniteDesktop
                     field = CurrentQualityField().ToString(),
                     alongY = SectionAlongYCheck?.IsChecked == true,
                     posPct = SectionSlider?.Value ?? 50.0,
-                    hasQualityModel = _qualityModel != null
+                    hasQualityModel = _qualityModel != null,
+                    hasDarcyPhreaticRibbon = _lastDarcyResult != null,
+                    nonCertified = true,
+                    synthetic = true,
+                    phreaticRibbonNote = "Cyan Darcy phreatic ribbon on section view is a NON-CERTIFIED / synthetic demo estimate only."
                 })
             };
         }
@@ -268,7 +273,7 @@ namespace LigniteDesktop
                 var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods: 4, periodDays: 90.0, sit));
                 UpdateCoupledScheduleUi(rep);
                 LifecycleExpander?.BringIntoView();
-                Say(rep.Note);
+                Say($"Coupled schedule (NON-CERTIFIED / synthetic): {rep.Note}");
             } catch (Exception ex) {
                 if (LifecycleSummaryText != null) LifecycleSummaryText.Text = "Coupled schedule error: " + ex.Message;
                 Say("Coupled schedule error: " + ex.Message);
@@ -298,8 +303,11 @@ namespace LigniteDesktop
             int periods = Math.Clamp(args["periods"]?.GetValue<int>() ?? 4, 1, 12);
             double periodDays = Math.Clamp(args["periodDays"]?.GetValue<double>() ?? 90.0, 1.0, 730.0);
             string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
-            DesignSituation sit = DesignSituation.Transient_BS_T;
-            if (Enum.TryParse<DesignSituation>(sitStr, true, out var parsedSit)) sit = parsedSit;
+            if (!SlopeStability3D.TryParseDesignSituation(sitStr, out DesignSituation sit))
+                return new McpToolResult {
+                    Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
+                    IsError = true
+                };
             var copy = _store.Clone();
             var water = EnsureWater();
             var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods, periodDays, sit));

@@ -121,7 +121,7 @@ namespace LigniteDesktop
                 var storeCopy = _store.Clone();
                 var rep = await Task.Run(() => PlanComparator.Compare(storeCopy, baseline, current));
                 UpdateComparisonUi(rep);
-                Say(rep.Summary);
+                Say($"{rep.Disclaimer}: {rep.Summary}");
             } catch (Exception ex) {
                 if (PlanComparisonText != null) PlanComparisonText.Text = "Comparison error: " + ex.Message;
                 Say("Comparison error: " + ex.Message);
@@ -166,7 +166,13 @@ namespace LigniteDesktop
                 var copy = _store.Clone();
                 var rep = await Task.Run(() => PlanComparator.Compare(copy, planA, planB));
                 UpdateComparisonUi(rep);
-                return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson), IsError = !rep.Ok };
+                return new McpToolResult { Text = JsonSerializer.Serialize(new {
+                    certified = rep.Certified,
+                    nonCertified = rep.NonCertified,
+                    synthetic = rep.Synthetic,
+                    disclaimer = rep.Disclaimer,
+                    report = rep
+                }, MetricsJson), IsError = !rep.Ok };
             } catch (Exception ex) when (ex is System.IO.InvalidDataException || ex is System.IO.FileNotFoundException || ex is InvalidOperationException || ex is ArgumentException || ex is FormatException) {
                 return new McpToolResult { Text = ex.Message, IsError = true };
             }

@@ -171,6 +171,9 @@ namespace LigniteDesktop
             return mesh;
         }
 
+        /// <summary>
+        /// Appends bright cyan front/back phreatic surface ribbons from Darcy heads (NON-CERTIFIED / synthetic demo estimate only).
+        /// </summary>
         static void AppendPhreaticRibbon(
             DgmTileStore store, Vector2 a, Vector2 b, double stepM, double maxDepthM,
             DarcyResult darcy, SubsurfaceMesh mesh)
