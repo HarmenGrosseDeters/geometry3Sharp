@@ -576,6 +576,18 @@ namespace g3
         /// (see RoundingUlpFactor), input vertices may move within the bound like the others.
         /// </summary>
         public bool StrictRounding = false;
+        /// <summary>
+        /// with StrictRounding: a rounding whose only blemish is removed components that their coordinates resolve (Rounding.RemovedResolvable) is
+        /// accepted where each of them was no thicker than this (and no thicker than Rounding.MaxLength, the bound of the rounding's drift):
+        /// thickness 2 |V| / A before the edits, RemovedComponentInfo.MeasuredThickness, with a positive area; a component that was not measured before the edits is never accepted. The volume lost is then at most this thickness times half the area of
+        /// what was removed (a tetrahedron between near-coincident offset faces). Any other defect still fails. 0 (default)
+        /// accepts nothing. The accepted removals are counted in Counts["rounding_accepted_removed"], AcceptedRemovedVolume holds their summed
+        /// volume, and RoundingClean stays true (owner 2026-12-12, #2642; MeshMiteredOffset sets 1e-5 of its distance in its last run).
+        /// </summary>
+        public double AcceptThinRemovedThickness = 0;
+        /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedThickness accepted, else 0 </summary>
+        public double AcceptedRemovedVolume;
+        bool roundingAcceptedThin;
         /// <summary> the repair run by SafeRounding (its counts), or null </summary>
         public MeshRoundingRepair Rounding;
         /// <summary>
@@ -593,7 +605,7 @@ namespace g3
         /// parts at UTM coordinates) and with inputs a few units in the last place apart
         /// (docs/research/EXACT_BOOLEAN_FUZZ_2026-11.md, section 5.1). Where the orientation matters, check NotCleanReason too.
         /// </summary>
-        public bool RoundingClean { get { return Rounding != null && Rounding.IsClean; } }
+        public bool RoundingClean { get { return Rounding != null && (Rounding.IsClean || roundingAcceptedThin); } }
 
         /// <summary>
         /// positions in Result where two or more vertices lie: where the solid touches itself (at a point, or along an edge
@@ -1060,6 +1072,8 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             Rounding = null;
+            roundingAcceptedThin = false;
+            AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
             RoundingProvenance = null;
@@ -1453,13 +1467,20 @@ namespace g3
                 } else if (PreserveTriangleGroups) {
                     rederive_groups(beforeTris, beforeVerts, beforeGroup);
                 }
-                if (StrictRounding && Rounding.IsClean == false) {
+                if (StrictRounding && Rounding.IsClean == false && AcceptThinRemovedThickness > 0 && Rounding.OnlyThinRemovedBlocks(AcceptThinRemovedThickness, out double acceptedVolume)) {
+                    roundingAcceptedThin = true;
+                    AcceptedRemovedVolume = acceptedVolume;
+                    Counts["rounding_accepted_removed"] = Rounding.RemovedResolvable;
+                }
+                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false) {
                     // (the head names a removed component that its coordinates resolve where nothing else remains, and the place of a defect is
                     // given where one is located: #1805)
                     Rounding.DescribeBlocker(out string head, out string at);
                     Error = string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "rounding not clean within the bound {0:G3}: {1}{2} intersecting pairs, {3} degenerate triangles, {4} contacts made by the rounding left{5}; the smallest edit rejected by the bound needed {6:G3}; {7} components kept that the bound took as thin (scale disparity); {8} components removed that their coordinates resolve (still defective, or changed by the repair){9}",
                         new object[] { Rounding.MaxLength, head, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, at, Rounding.SmallestRejectedDrift, Rounding.ScaleDisparity, Rounding.RemovedResolvable, (Rounding.ScaleNotFinite ? "; the scale is not finite (a diagonal overflows), every edit rejected" : "") + (Rounding.OutsideRange ? "; the coordinates are outside the supported range (2^-200 .. 2^200), the rounding did not run" : "") + (Rounding.EvaluationLimitReached ? "; the repair stopped at its effort limit: the smallest rejected edit is the smallest of those proposed before it" : "") });
+                    if (AcceptThinRemovedThickness > 0 && Rounding.RemovedResolvable > 0)
+                        Error = Rounding.WithRemovedResolvable(Error);
                     Result = null;
                     ResultProvenance = null;
                     Status = BooleanStatus.RoundingNotClean;
