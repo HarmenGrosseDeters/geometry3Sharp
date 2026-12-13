@@ -481,12 +481,12 @@ namespace g3
 
         static bool IsFiniteDouble(double x) => !double.IsNaN(x) && !double.IsInfinity(x);
 
-        // Certified witness check for Dominated(a, sa, b, sb, l, r): if some valid pair (pa in sa, pb in sb) with
-        // (aSigLo, bSigHi) satisfies dist(pa, (t, 0)) + aSigLo <= dist(pb, (t, 0)) + bSigHi for every t in [l, r],
-        // then no outward-rounded interval or Clarke MV check in Dominated can ever prove Fn(a) > Fn(b) on any
-        // sub-interval of [l, r]. Here ya = sa.Y.Hi <= 0, yb = sb.Y.Lo <= 0 minimize |t - pa| - |t - pb| on y <= 0
-        // against worst-case (y_b), and f(t) = dist(pa, t) - dist(pb, t) + (aSigLo - bSigHi) has at most one interior
-        // local maximum (at the line through pa and pb when ya < yb < 0, or the cusp t = xb when yb == 0).
+        // Certified witness check for Dominated(a, sa, b, sb, l, r): if some concrete witness pair (pa in sa, pb in sb) with
+        // (aSigLo, bSigHi) satisfies f(t) = dist(pa, (t, 0)) - dist(pb, (t, 0)) + (aSigLo - bSigHi) <= 0 for every t in [l, r],
+        // then on any sub-interval [u, v] of [l, r], neither Fn(a).Lo > Fn(b).Hi nor Clarke mean-value mv.Lo > 0 can hold
+        // (Slope(sa, u, v) - Slope(sb, u, v) encloses f'(t) over [u, v]). Because y <= 0, ya = sa.Y.Hi minimizes dist(pa, (t, 0))
+        // and yb = sb.Y.Lo maximizes dist(pb, (t, 0)) over their y-intervals; f(t) has at most one interior local maximum (where
+        // the line through pa and pb crosses y = 0 when ya < yb < 0, or at the cusp t = xb when yb == 0).
         internal static bool CannotDominate(double aSigLo, P2 sa, double bSigHi, P2 sb, double l, double r)
         {
             double ya = sa.Y.Hi, yb = sb.Y.Lo;

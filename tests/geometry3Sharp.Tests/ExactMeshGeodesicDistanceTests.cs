@@ -1510,6 +1510,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(g0.Emissions, gk.Emissions);
             Assert.Equal(g0.Merges, gk.Merges);
             Assert.Equal(g0.DominatedCalls, gk.DominatedCalls);
+            foreach (int v in m0.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(g0.Lower[v] * f), BitConverter.DoubleToInt64Bits(gk.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(g0.Upper[v] * f), BitConverter.DoubleToInt64Bits(gk.Upper[v]));
+            }
+
+            // Also at Ok completion on an un-capped thin-strip saddle and regular saddle
+            DMesh3 ts0 = Grid(-1.0, -0.02, 1.0, 0.02, 11, 5, (x, y) => 0.3 * (x * x - 400.0 * y * y), alternate: true);
+            var tsk = new DMesh3(ts0);
+            foreach (int v in tsk.VertexIndices()) tsk.SetVertex(v, ts0.GetVertex(v) * f);
+            var to0 = Run(ts0, 2 * 11 + 2);
+            var tok = Run(tsk, 2 * 11 + 2);
+            Assert.Equal(to0.Windows, tok.Windows);
+            Assert.Equal(to0.DominatedCalls, tok.DominatedCalls);
+            foreach (int v in ts0.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(to0.Lower[v] * f), BitConverter.DoubleToInt64Bits(tok.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(to0.Upper[v] * f), BitConverter.DoubleToInt64Bits(tok.Upper[v]));
+            }
 
             // Also at Ok completion on an un-capped saddle
             DMesh3 s0 = Grid(4, 15, (x, y) => 0.1 * (x * x - y * y));
@@ -1558,6 +1575,45 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(patched.Upper[v]), BitConverter.DoubleToInt64Bits(fresh.Upper[v]));
                 }
             }
+        }
+
+        [Fact]
+        public void CannotDominate_TriangleInequalityGuard_KillsM8()
+        {
+            var sa = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            var sb = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(0));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0.0, sa, 1.0, sb, 0.0, 1.0));
+        }
+
+        [Fact]
+        public void CannotDominate_UnboundedCriticalRay_KillsM9()
+        {
+            var sa = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-2 * double.Epsilon));
+            var sb = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(1), ExactInterval.Of(-double.Epsilon));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0.0, sa, 0.5, sb, -1.0, 0.25));
+        }
+
+        [Fact]
+        public void CannotDominate_ClampedOverlapWitness_KillsM11()
+        {
+            DMesh3 m = Grid(1, 3, (x, y) => 0);
+            var gPatched = new ExactMeshGeodesicDistance(m);
+            var gPlain = new ExactMeshGeodesicDistance(m) { DisableCannotDominateForTests = true };
+            var sa = new ExactMeshGeodesicDistance.P2(new ExactInterval(-1.0, 0.2), ExactInterval.Of(-0.1));
+            var sb = new ExactMeshGeodesicDistance.P2(new ExactInterval(0.1, 3.0), ExactInterval.Of(-100.0));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(99.723, sa, 0.0, sb, 0.5, 1.0));
+            var remP = RunDominated(gPatched, 99.723, 99.723, sa, 0.0, 0.0, sb, 0.5, 1.0, 6);
+            var remU = RunDominated(gPlain, 99.723, 99.723, sa, 0.0, 0.0, sb, 0.5, 1.0, 6);
+            Assert.NotEmpty(remU);
+            Assert.Equal(remU, remP);
+        }
+
+        [Fact]
+        public void CannotDominate_NonNegativeYGuard_KillsM13()
+        {
+            var sa = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(2));
+            var sb = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
+            Assert.False(ExactMeshGeodesicDistance.CannotDominate(0.0, sa, 0.8, sb, -2.0, 2.0));
         }
     }
 }
