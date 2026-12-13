@@ -46,7 +46,7 @@ static partial class Program
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
-                case "arap": Deform(mesh, diag, seed, true); break;
+                case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") != "0") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // (branch measurement: ARAP_SI default on)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
