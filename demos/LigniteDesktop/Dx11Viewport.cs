@@ -1102,10 +1102,21 @@ float4 PSMain(PSIn i) : SV_TARGET
             _heightArray = _device.CreateTexture2D(desc);
             for (int i = 0; i < _store.Tiles.Length; ++i)
                 _ctx.UpdateSubresource(_store.Tiles[i].AsSpan(), _heightArray, (uint)i, (uint)(DgmTileStore.TileSize * 2), 0);
-            _heightSRV = _device.CreateShaderResourceView(_heightArray);
+            var srvDesc = new ShaderResourceViewDescription {
+                Format = Format.R16_UNorm,
+                ViewDimension = ShaderResourceViewDimension.Texture2DArray,
+                Texture2DArray = new Texture2DArrayShaderResourceView {
+                    MostDetailedMip = 0,
+                    MipLevels = 1,
+                    FirstArraySlice = 0,
+                    ArraySize = (uint)_store.Tiles.Length
+                }
+            };
+            _heightSRV = _device.CreateShaderResourceView(_heightArray, srvDesc);
             desc.Format = Format.R16_SNorm;
             _deltaArray = _device.CreateTexture2D(desc);   // zero-initialised: no change
-            _deltaSRV = _device.CreateShaderResourceView(_deltaArray);
+            srvDesc.Format = Format.R16_SNorm;
+            _deltaSRV = _device.CreateShaderResourceView(_deltaArray, srvDesc);
             for (int i = 0; i < _store.Tiles.Length; ++i) UpdateDeltaSlice(i);
         }
 

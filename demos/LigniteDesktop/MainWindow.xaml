@@ -4,7 +4,7 @@
         xmlns:local="clr-namespace:LigniteDesktop"
         Title="geometry3Sharp — Tagebau Hambach 1 m (DirectX 11)"
         Width="1600" Height="980" WindowStartupLocation="CenterScreen" Background="#0B1120"
-        PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
+        AllowDrop="True" Drop="Window_Drop" PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp">
     <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="368" />
@@ -120,6 +120,7 @@
                             <ComboBoxItem x:Name="RegionItem20" Content="20 x 20 km (400 tiles)" Tag="20" />
                         </ComboBox>
                         <Button x:Name="LoadNrwBtn" Content="Load Hambach Pit" Style="{StaticResource PrimaryBtn}" Click="LoadNrw_Click" />
+                        <Button x:Name="LoadGeoTiffBtn" Content="Load GeoTIFF (.tif)..." Click="LoadGeoTiff_Click" />
                         <TextBlock x:Name="ShaderLabelText" Text="Shading Mode" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
                             <ComboBoxItem x:Name="ViewModeItem0" Content="Synthetic Geological Strata (modelled)" />
@@ -132,7 +133,7 @@
                         <CheckBox x:Name="SectionCheck" Content="Vertical section through the deposit" Click="Section_Changed" />
                         <CheckBox x:Name="SectionAlongYCheck" Content="Section runs north-south (otherwise west-east)" Click="Section_Changed" />
                         <Slider x:Name="SectionSlider" Minimum="0" Maximum="100" Value="50" ValueChanged="Section_SliderChanged" />
-                        <TextBlock x:Name="StatusText" Text="Ready. Load the terrain first." FontSize="11" Foreground="#94A3B8" />
+                        <TextBlock x:Name="StatusText" Text="Ready. Load the terrain first." FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </Expander>
 

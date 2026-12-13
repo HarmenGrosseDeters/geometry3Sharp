@@ -899,5 +899,104 @@ namespace geometry3Sharp.Tests
             Assert.Empty(again.Tiles);
             Assert.StartsWith("Nothing changed", again.Summary());
         }
+
+        [Fact]
+        public void DgmTileStore_LoadGeoTiff_ValidNrwStyleLzwAndDeflate_LoadsAndPreservesOrientation()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 324000.0, 5643000.0, 0.0 }; // top-left (Y0 = 5642000)
+
+            // 1000 x 1000 float32 stripped LZW (RowsPerStrip=2, GDAL_NODATA=-9999), matching NRW DGM1 layout
+            int nx = DgmTileStore.TileSize, ny = DgmTileStore.TileSize;
+            double[] vals = GeoTiffReaderTests.NorthFirstGrid(nx, ny, (r, c) => {
+                int ySouth = ny - 1 - r;
+                return 40.0 + 0.05 * c + 0.08 * ySouth;
+            });
+            vals[(ny - 1 - 250) * nx + 250] = -9999.0; // NoData cell replaced cleanly by finite mean
+
+            byte[] tiffLzw = GeoTiffReaderTests.BuildGeoTiff(
+                littleEndian: true, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 2,
+                pixelScale: scale, tiepoint: tie, gdalNoData: "-9999");
+
+            var res = DgmTileStore.LoadGeoTiffBytes(tiffLzw, "nrw_tile.tif");
+            Assert.True(res.Ok, res.Message);
+            Assert.Equal(HeightGridStatus.Ok, res.Status);
+            Assert.NotNull(res.Store);
+            Assert.Equal(1, res.Store.TilesX);
+            Assert.Equal(1, res.Store.TilesY);
+            Assert.Equal(324000.5, res.Store.OriginEasting, 6);
+            Assert.Equal(5642000.5, res.Store.OriginNorthing, 6);
+            Assert.InRange(res.Store.SampleHeight(100.5, 50.5), 40.0 + 5.0 + 4.0 - 0.1, 40.0 + 5.0 + 4.0 + 0.1);
+            Assert.InRange(res.Store.SampleHeight(900.5, 900.5), 40.0 + 45.0 + 72.0 - 0.1, 40.0 + 45.0 + 72.0 + 0.1);
+            Assert.InRange(res.Store.SampleHeight(250.5, 250.5), 40.0, 200.0);
+
+            // Also verify bilinear resampling + Deflate GeoTIFF on coarse 20x20 grid at 50 m spacing
+            double[] coarse = GeoTiffReaderTests.NorthFirstGrid(20, 20, (r, c) => 50.0 + c + (19 - r));
+            byte[] tiffDeflate = GeoTiffReaderTests.BuildGeoTiff(
+                littleEndian: true, nx: 20, ny: 20, northFirstValues: coarse,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8, rowsPerStrip: 20,
+                pixelScale: new[] { 50.0, 50.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 1000.0, 0.0 });
+            var resDef = DgmTileStore.LoadGeoTiffBytes(tiffDeflate, "coarse_deflate.tif");
+            Assert.True(resDef.Ok, resDef.Message);
+            Assert.True(resDef.Store.SampleHeight(950, 950) > resDef.Store.SampleHeight(50, 50));
+        }
+
+        [Fact]
+        public void DgmTileStore_LoadGeoTiff_RefusesOver64MiBCapAndUnsupportedFormats_WithClearMessage()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 100.0, 0.0 };
+
+            // 1. Exceeds 64 MiB chunk decode cap
+            byte[] bomb = GeoTiffReaderTests.BuildGeoTiff(
+                littleEndian: true, nx: 4096, ny: 2049, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 8, rowsPerStrip: 2049,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { GeoTiffReaderTests.MaybeCompress(new byte[64], 8) });
+            var rBomb = DgmTileStore.LoadGeoTiffBytes(bomb, "bomb.tif");
+            Assert.False(rBomb.Ok);
+            Assert.Null(rBomb.Store);
+            Assert.Equal(HeightGridStatus.TooLarge, rBomb.Status);
+            Assert.Contains("64 MiB", rBomb.Message);
+            Assert.Contains("bomb.tif", rBomb.Message);
+
+            // 2. Exceeds 64 MiB MaxNodes grid node budget (4096 x 2049 > 8,388,608 nodes even uncompressed/LZW multi-strip)
+            byte[] tooManyNodes = GeoTiffReaderTests.BuildGeoTiff(
+                littleEndian: true, nx: 4096, ny: 2049, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 1, rowsPerStrip: 2049,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { new byte[16] });
+            var rNodes = DgmTileStore.LoadGeoTiffBytes(tooManyNodes, "huge.tif");
+            Assert.False(rNodes.Ok);
+            Assert.Null(rNodes.Store);
+            Assert.Equal(HeightGridStatus.TooLarge, rNodes.Status);
+            Assert.Contains("64 MiB", rNodes.Message);
+
+            // 3. Unsupported compression (PackBits 32773)
+            byte[] packBits = GeoTiffReaderTests.BuildGeoTiff(
+                true, 2, 2, new[] { 1.0, 2.0, 3.0, 4.0 }, compression: 32773, pixelScale: scale, tiepoint: tie);
+            var rUnsup = DgmTileStore.LoadGeoTiffBytes(packBits, "packbits.tif");
+            Assert.False(rUnsup.Ok);
+            Assert.Null(rUnsup.Store);
+            Assert.Equal(HeightGridStatus.UnsupportedFormat, rUnsup.Status);
+            Assert.Contains("UnsupportedFormat", rUnsup.Message);
+
+            // 4. Truncated file from disk (and never exposes directory paths in refusal text)
+            string tmpDir = Path.Combine(Path.GetTempPath(), "g3_tif_test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tmpDir);
+            string tmpFile = Path.Combine(tmpDir, "bad_trunc.tif");
+            try {
+                File.WriteAllBytes(tmpFile, new byte[] { 0x49, 0x49, 42, 0 });
+                var rFile = DgmTileStore.LoadGeoTiffFile(tmpFile);
+                Assert.False(rFile.Ok);
+                Assert.Null(rFile.Store);
+                Assert.Equal(HeightGridStatus.Truncated, rFile.Status);
+                Assert.Contains("bad_trunc.tif", rFile.Message);
+                Assert.DoesNotContain(tmpDir, rFile.Message);
+            } finally {
+                Directory.Delete(tmpDir, recursive: true);
+            }
+        }
     }
 }

@@ -363,6 +363,8 @@ namespace LigniteDesktop
                     })),
                 Tool("undo_terrain_edit", "Undo the latest baked certified design (apply_to_terrain / Apply to terrain): puts back the cells it wrote and its volumes.", Schema(new JsonObject())),
                 Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
+                Tool("load_geotiff", "Load an NRW DGM1 or single-band float GeoTIFF (.tif/.tiff) directly into LigniteDesktop using the 64 MiB decode cap; returns a clear refusal on invalid or oversized inputs.",
+                    Schema(new JsonObject { ["path"] = new JsonObject { ["type"] = "string" } }, "path")),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

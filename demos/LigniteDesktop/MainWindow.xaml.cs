@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using G3Demos.Demos;
+using Microsoft.Win32;
 
 namespace LigniteDesktop
 {
@@ -178,36 +179,132 @@ namespace LigniteDesktop
             await LoadRegionAsync(km);
         }
 
+        async void LoadGeoTiff_Click(object sender, RoutedEventArgs e)
+        {
+            if (_loading || _running) return;
+            var dlg = new OpenFileDialog {
+                Title = UiStrings.Current == UiLanguage.De ? "GeoTIFF (.tif / .tiff) laden" : "Open GeoTIFF (.tif / .tiff)",
+                Filter = "GeoTIFF files (*.tif;*.tiff)|*.tif;*.tiff|All files (*.*)|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            await LoadGeoTiffAsync(dlg.FileName, interactive: true);
+        }
+
+        async void Window_Drop(object sender, DragEventArgs e)
+        {
+            if (_loading || _running || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) {
+                string tif = files.FirstOrDefault(f =>
+                    f.EndsWith(".tif", StringComparison.OrdinalIgnoreCase) ||
+                    f.EndsWith(".tiff", StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrEmpty(tif))
+                    await LoadGeoTiffAsync(tif, interactive: true);
+            }
+        }
+
+        void ApplyLoadedTerrain(DgmTileStore store)
+        {
+            _store = store;
+            _store.CaptureOriginal();   // the surface of the cut/fill difference view
+            _terrainEdits.Clear();
+            Viewport.SetTileStore(_store);
+            Viewport.SetExcavatorSpec(_spec);
+            _auto.Clear();
+            _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+            _lastDarcyResult = null; _lastWaterMetrics = null;
+            _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
+            Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
+            Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
+            _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
+            _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
+            RebuildDumpConveyor();
+            RefreshOverlay();
+            SyncWaterUi();
+            Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
+            UpdateTelemetry();
+        }
+
         async Task LoadRegionAsync(int km)
         {
             if (_loading || _running) return;
             _loading = true;
             LoadNrwBtn.IsEnabled = false;
+            if (LoadGeoTiffBtn != null) LoadGeoTiffBtn.IsEnabled = false;
             try {
-                _store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
-                _store.CaptureOriginal();   // the surface of the cut/fill difference view
-                _terrainEdits.Clear();
-                Viewport.SetTileStore(_store);
-                Viewport.SetExcavatorSpec(_spec);
-                _auto.Clear();
-                _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
-                _lastDarcyResult = null; _lastWaterMetrics = null;
-                _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
-                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
-                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
-                _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
-                _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
-                RebuildDumpConveyor();
-                RefreshOverlay();
-                SyncWaterUi();
-                Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
-                UpdateTelemetry();
+                var store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
+                ApplyLoadedTerrain(store);
             } catch (Exception ex) {
                 Say("Fehler: " + ex.Message);
             } finally {
                 _loading = false;
                 LoadNrwBtn.IsEnabled = true;
+                if (LoadGeoTiffBtn != null) LoadGeoTiffBtn.IsEnabled = true;
             }
+        }
+
+        async Task<DgmTileStore.GeoTiffImportResult> LoadGeoTiffAsync(string path, bool interactive)
+        {
+            if (_loading || _running) {
+                return new DgmTileStore.GeoTiffImportResult {
+                    Ok = false,
+                    Status = g3.HeightGridStatus.IoError,
+                    FileName = string.IsNullOrWhiteSpace(path) ? "terrain.tif" : Path.GetFileName(path.Trim()),
+                    Message = "Cannot load GeoTIFF while simulation or another load is active."
+                };
+            }
+            _loading = true;
+            LoadNrwBtn.IsEnabled = false;
+            if (LoadGeoTiffBtn != null) LoadGeoTiffBtn.IsEnabled = false;
+            try {
+                string fileName = string.IsNullOrWhiteSpace(path) ? "terrain.tif" : Path.GetFileName(path.Trim());
+                Say($"Loading GeoTIFF '{fileName}' (64 MiB decode cap)...");
+                var res = await Task.Run(() => DgmTileStore.LoadGeoTiffFile(path));
+                if (!res.Ok || res.Store == null) {
+                    Say(res.Message);
+                    if (interactive)
+                        MessageBox.Show(this, res.Message, "GeoTIFF import refused", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return res;
+                }
+                ApplyLoadedTerrain(res.Store);
+                return res;
+            } catch (Exception ex) {
+                string msg = $"GeoTIFF import failed: {ex.Message}";
+                Say(msg);
+                if (interactive)
+                    MessageBox.Show(this, msg, "GeoTIFF import failed", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return new DgmTileStore.GeoTiffImportResult {
+                    Ok = false, Status = g3.HeightGridStatus.IoError, Message = msg
+                };
+            } finally {
+                _loading = false;
+                LoadNrwBtn.IsEnabled = true;
+                if (LoadGeoTiffBtn != null) LoadGeoTiffBtn.IsEnabled = true;
+            }
+        }
+
+        async Task<McpToolResult> ExecuteLoadGeoTiffMcpToolAsync(JsonObject args)
+        {
+            string path = args["path"]?.GetValue<string>() ?? "";
+            var res = await LoadGeoTiffAsync(path, interactive: false);
+            return new McpToolResult {
+                IsError = !res.Ok,
+                Text = JsonSerializer.Serialize(new {
+                    ok = res.Ok,
+                    status = res.Status.ToString(),
+                    message = res.Message,
+                    fileName = res.FileName,
+                    rawWidth = res.RawWidth,
+                    rawHeight = res.RawHeight,
+                    cellSizeM = res.CellSizeM,
+                    widthMetres = res.Store?.WidthMetres ?? 0,
+                    heightMetres = res.Store?.HeightMetres ?? 0,
+                    originEasting = res.Store?.OriginEasting ?? 0,
+                    originNorthing = res.Store?.OriginNorthing ?? 0,
+                    zMin = res.Store?.ZMin ?? 0,
+                    zMax = res.Store?.ZMax ?? 0,
+                    zRef = res.Store?.ZRef ?? 0
+                })
+            };
         }
 
         // ------------------------------------------------------------------ clicks
@@ -1008,6 +1105,7 @@ namespace LigniteDesktop
             if (RegionItem10 != null) RegionItem10.Content = UiStrings.Get("Region10");
             if (RegionItem20 != null) RegionItem20.Content = UiStrings.Get("Region20");
             if (LoadNrwBtn != null) LoadNrwBtn.Content = UiStrings.Get("LoadTerrainBtn");
+            if (LoadGeoTiffBtn != null) LoadGeoTiffBtn.Content = UiStrings.Get("LoadGeoTiffBtn");
             if (ShaderLabelText != null) ShaderLabelText.Text = UiStrings.Get("ShaderLabel");
             if (ViewModeItem0 != null) ViewModeItem0.Content = UiStrings.Get("ShaderStrata");
             if (ViewModeItem1 != null) ViewModeItem1.Content = UiStrings.Get("ShaderSeam");
@@ -1349,6 +1447,9 @@ namespace LigniteDesktop
             }
             if (name == "design_certified_slope") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDesignCertifiedSlopeMcpToolAsync(args));
+            }
+            if (name == "load_geotiff") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteLoadGeoTiffMcpToolAsync(args));
             }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());

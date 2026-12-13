@@ -8,7 +8,6 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using g3;
-using G3Demos.Demos;
 
 namespace LigniteDesktop
 {
@@ -21,6 +20,25 @@ namespace LigniteDesktop
     public sealed class DgmTileStore
     {
         public const int TileSize = 1000;
+        /// <summary> 64 MiB decoded HeightGrid budget matching GeoTiffReader's per-chunk decode cap. </summary>
+        public const long GeoTiffMaxDecodeBytes = 64L * 1024 * 1024;
+        /// <summary> Maximum HeightGrid nodes permitted under the 64 MiB decoded double buffer cap. </summary>
+        public const long GeoTiffMaxNodes = GeoTiffMaxDecodeBytes / sizeof(double);
+
+        /// <summary> Creates <see cref="HeightGridReadOptions"/> enforcing the 64 MiB decode cap. </summary>
+        public static HeightGridReadOptions CreateGeoTiffReadOptions() => new HeightGridReadOptions { MaxNodes = GeoTiffMaxNodes };
+
+        public sealed class GeoTiffImportResult
+        {
+            public bool Ok { get; set; }
+            public HeightGridStatus Status { get; set; }
+            public string Message { get; set; } = "";
+            public string FileName { get; set; } = "";
+            public DgmTileStore Store { get; set; }
+            public int RawWidth { get; set; }
+            public int RawHeight { get; set; }
+            public double CellSizeM { get; set; }
+        }
 
         // material classes of the statistics and their layers (metres below the reference surface; a model assumption for the Rhenish overburden, same table as the shader)
         public static readonly string[] ClassNames = { "Oberboden / Löss", "Kies und Sand", "Ton und Schluff", "Kohle", "Kippe / über Referenz" };
@@ -698,9 +716,21 @@ namespace LigniteDesktop
                                 bytes = await http.GetByteArrayAsync(url);
                                 await File.WriteAllBytesAsync(cachePath, bytes);
                             }
-                            float[] raw = DgmTerrainLoader.DecodeTiffFloat32(bytes, out int w, out int h, out string err);
-                            if (raw == null || w != TileSize || h != TileSize)
-                                return $"Invalid tile {name}: {w}x{h} {err}";
+                            HeightGridReadResult gr = HeightGridReader.ReadGeoTiff(bytes, CreateGeoTiffReadOptions());
+                            if (!gr.Ok || gr.Grid == null || gr.Grid.NX != TileSize || gr.Grid.NY != TileSize) {
+                                string detail = gr.Ok && gr.Grid != null ? $"{gr.Grid.NX}x{gr.Grid.NY}" : $"{gr.Status}: {gr.Message}";
+                                return $"Invalid tile {name}: {detail}";
+                            }
+                            HeightGrid g = gr.Grid;
+                            var raw = new float[TileSize * TileSize];
+                            for (int row = 0; row < TileSize; ++row) {
+                                int jSouth = TileSize - 1 - row;
+                                int dstBase = row * TileSize;
+                                for (int col = 0; col < TileSize; ++col) {
+                                    double hv = g[col, jSouth];
+                                    raw[dstBase + col] = double.IsNaN(hv) ? float.NaN : (float)hv;
+                                }
+                            }
                             rawTiles[lty * tilesKm + ltx] = raw;
                             int cur = Interlocked.Increment(ref done);
                             if (cur == total || cur % 10 == 0 || total <= 25)
@@ -758,6 +788,161 @@ namespace LigniteDesktop
             progress?.Invoke("Saving packed cache ...");
             try { await Task.Run(() => SavePacked(packedPath, store, tilesKm)); } catch (Exception) { /* cache is optional */ }
             return store;
+        }
+
+        /// <summary>
+        /// Imports a single-band floating-point GeoTIFF DEM file via <see cref="HeightGridReader.ReadGeoTiffFile"/> with the 64 MiB decode cap.
+        /// Never throws on malformed/oversized inputs and reports basename-only refusal messages.
+        /// </summary>
+        public static GeoTiffImportResult LoadGeoTiffFile(string path)
+        {
+            string fileName = SafeFileName(path);
+            if (string.IsNullOrWhiteSpace(path)) {
+                return new GeoTiffImportResult {
+                    Ok = false, Status = HeightGridStatus.IoError, FileName = fileName,
+                    Message = FormatGeoTiffRefusal(fileName, HeightGridStatus.IoError, "no file path provided")
+                };
+            }
+            HeightGridReadResult read = HeightGridReader.ReadGeoTiffFile(path, CreateGeoTiffReadOptions());
+            return BuildGeoTiffImportResult(read, fileName);
+        }
+
+        /// <summary>
+        /// Imports a single-band floating-point GeoTIFF DEM buffer via <see cref="HeightGridReader.ReadGeoTiff(byte[], HeightGridReadOptions)"/> with the 64 MiB decode cap.
+        /// </summary>
+        public static GeoTiffImportResult LoadGeoTiffBytes(byte[] bytes, string displayName = "terrain.tif")
+        {
+            string fileName = SafeFileName(displayName);
+            if (bytes == null) {
+                return new GeoTiffImportResult {
+                    Ok = false, Status = HeightGridStatus.EmptyInput, FileName = fileName,
+                    Message = FormatGeoTiffRefusal(fileName, HeightGridStatus.EmptyInput, "empty buffer")
+                };
+            }
+            HeightGridReadResult read = HeightGridReader.ReadGeoTiff(bytes, CreateGeoTiffReadOptions());
+            return BuildGeoTiffImportResult(read, fileName);
+        }
+
+        static GeoTiffImportResult BuildGeoTiffImportResult(HeightGridReadResult read, string fileName)
+        {
+            if (!read.Ok || read.Grid == null) {
+                return new GeoTiffImportResult {
+                    Ok = false, Status = read.Status, FileName = fileName,
+                    Message = FormatGeoTiffRefusal(fileName, read.Status, read.Message)
+                };
+            }
+
+            HeightGrid g = read.Grid;
+            if (g.NX < 2 || g.NY < 2) {
+                return new GeoTiffImportResult {
+                    Ok = false, Status = HeightGridStatus.TooSmall, FileName = fileName, RawWidth = g.NX, RawHeight = g.NY, CellSizeM = g.CellSize,
+                    Message = FormatGeoTiffRefusal(fileName, HeightGridStatus.TooSmall, $"raster {g.NX}x{g.NY} must be at least 2x2")
+                };
+            }
+
+            double zMin = double.MaxValue, zMax = double.MinValue;
+            double sumValid = 0.0;
+            long validCount = 0;
+            for (int j = 0; j < g.NY; ++j) {
+                for (int i = 0; i < g.NX; ++i) {
+                    double v = g[i, j];
+                    if (!double.IsNaN(v) && !double.IsInfinity(v)) {
+                        if (v < zMin) zMin = v;
+                        if (v > zMax) zMax = v;
+                        sumValid += v;
+                        ++validCount;
+                    }
+                }
+            }
+            if (validCount == 0) {
+                return new GeoTiffImportResult {
+                    Ok = false, Status = HeightGridStatus.EmptyInput, FileName = fileName, RawWidth = g.NX, RawHeight = g.NY, CellSizeM = g.CellSize,
+                    Message = FormatGeoTiffRefusal(fileName, HeightGridStatus.EmptyInput, "GeoTIFF contains only no-data cells")
+                };
+            }
+
+            double fallback = sumValid / validCount;
+            int tilesX = Math.Clamp((int)Math.Ceiling(g.NX * g.CellSize / TileSize), 1, 8);
+            int tilesY = Math.Clamp((int)Math.Ceiling(g.NY * g.CellSize / TileSize), 1, 8);
+            double zMinStore = zMin - 30.0;
+            double zMaxStore = Math.Max(zMin + 10.0, zMax) + 60.0;
+            double span = Math.Max(1.0, zMaxStore - zMinStore);
+
+            bool exactOneToOne = Math.Abs(g.CellSize - 1.0) <= 1e-6 && g.NX == tilesX * TileSize && g.NY == tilesY * TileSize;
+            int totalTiles = tilesX * tilesY;
+            var tiles = new ushort[totalTiles][];
+            for (int ty = 0; ty < tilesY; ++ty) {
+                for (int tx = 0; tx < tilesX; ++tx) {
+                    var tile = new ushort[TileSize * TileSize];
+                    int tileIdx = ty * tilesX + tx;
+                    tiles[tileIdx] = tile;
+                    for (int row = 0; row < TileSize; ++row) {
+                        int gy = ty * TileSize + (TileSize - 1 - row);
+                        int dstBase = row * TileSize;
+                        for (int lx = 0; lx < TileSize; ++lx) {
+                            int gx = tx * TileSize + lx;
+                            double hv = exactOneToOne
+                                ? g[gx, gy]
+                                : SampleHeightGridBilinear(g, gx / g.CellSize, gy / g.CellSize, fallback);
+                            if (double.IsNaN(hv) || double.IsInfinity(hv)) hv = fallback;
+                            tile[dstBase + lx] = (ushort)(Math.Clamp((int)Math.Round((hv - zMinStore) / span * 32767.0), 0, 32767) << 1);
+                        }
+                    }
+                }
+            }
+
+            var store = new DgmTileStore {
+                TilesX = tilesX,
+                TilesY = tilesY,
+                ZMin = zMinStore,
+                ZMax = zMaxStore,
+                OriginEasting = g.X0,
+                OriginNorthing = g.Y0,
+                Tiles = tiles,
+                Summary = $"GeoTIFF {fileName} ({g.NX}x{g.NY}, {g.CellSize:G4} m/px -> {tilesX * TileSize}x{tilesY * TileSize} m), {zMin:F1}..{zMax:F1} m"
+            };
+            return new GeoTiffImportResult {
+                Ok = true, Status = HeightGridStatus.Ok, Message = store.Summary, FileName = fileName,
+                Store = store, RawWidth = g.NX, RawHeight = g.NY, CellSizeM = g.CellSize
+            };
+        }
+
+        static double SampleHeightGridBilinear(HeightGrid g, double fi, double fj, double fallback)
+        {
+            double ci = Math.Clamp(fi, 0.0, g.NX - 1.0);
+            double cj = Math.Clamp(fj, 0.0, g.NY - 1.0);
+            int i0 = Math.Min((int)Math.Floor(ci), g.NX - 1);
+            int j0 = Math.Min((int)Math.Floor(cj), g.NY - 1);
+            int i1 = Math.Min(i0 + 1, g.NX - 1);
+            int j1 = Math.Min(j0 + 1, g.NY - 1);
+            double tx = ci - i0, ty = cj - j0;
+            double v00 = FiniteOr(g[i0, j0], fallback);
+            double v10 = FiniteOr(g[i1, j0], fallback);
+            double v01 = FiniteOr(g[i0, j1], fallback);
+            double v11 = FiniteOr(g[i1, j1], fallback);
+            return (v00 + (v10 - v00) * tx) * (1.0 - ty) + (v01 + (v11 - v01) * tx) * ty;
+        }
+
+        static double FiniteOr(double v, double fallback) => (!double.IsNaN(v) && !double.IsInfinity(v)) ? v : fallback;
+
+        static string SafeFileName(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return "terrain.tif";
+            string name = Path.GetFileName(path.Trim());
+            return string.IsNullOrEmpty(name) ? "terrain.tif" : name;
+        }
+
+        static string FormatGeoTiffRefusal(string fileName, HeightGridStatus status, string detail)
+        {
+            string reason = string.IsNullOrWhiteSpace(detail) ? status.ToString() : detail;
+            return status switch {
+                HeightGridStatus.TooLarge =>
+                    $"GeoTIFF '{fileName}' refused ({status}): exceeds the 64 MiB decode cap ({GeoTiffMaxNodes:N0} grid nodes max). {reason}.",
+                HeightGridStatus.UnsupportedFormat =>
+                    $"GeoTIFF '{fileName}' refused ({status}): {reason}. Only single-band 32/64-bit IEEE float TIFFs (uncompressed, LZW, or Deflate) without rotation are supported.",
+                _ =>
+                    $"GeoTIFF '{fileName}' refused ({status}): {reason}."
+            };
         }
 
         static void SavePacked(string path, DgmTileStore s, int tilesKm)
