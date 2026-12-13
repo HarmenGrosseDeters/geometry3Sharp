@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Cleavestone.Core/Cleavestone.Core.csproj" />
+    <Project Path="src/Cleavestone.Godot/Cleavestone.Godot.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Cleavestone.Tests/Cleavestone.Tests.csproj" />
+  </Folder>
+  <Project Path="../../geometry3Sharp_netstandard.csproj" />
+  <Project Path="../../tools/analyzers/G3ExactCodeAnalyzers/G3ExactCodeAnalyzers.csproj" />
+</Solution>
