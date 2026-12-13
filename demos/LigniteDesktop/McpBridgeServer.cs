@@ -214,7 +214,7 @@ namespace LigniteDesktop
                     }, "x0", "y0", "x1", "y1")),
                 Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours.",
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
-                Tool("set_camera", "Set camera preset (overview, pit, excavator, top) or explicit target/orbit.",
+                Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
                         ["preset"] = new JsonObject { ["type"] = "string" },
                         ["targetX"] = new JsonObject { ["type"] = "number" },
@@ -222,6 +222,8 @@ namespace LigniteDesktop
                         ["targetZ"] = new JsonObject { ["type"] = "number" },
                         ["orbitDist"] = new JsonObject { ["type"] = "number" }
                     })),
+                Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
+                    Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },

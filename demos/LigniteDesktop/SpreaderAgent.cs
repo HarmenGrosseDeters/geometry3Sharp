@@ -54,6 +54,15 @@ namespace LigniteDesktop
         public double PendingBankM3 { get; private set; }
         public double DumpedBankM3 { get; private set; }
         public double DumpedLooseM3 { get; private set; }
+        bool _passWrapped;
+        double _passDumpedBankM3;
+
+        public bool ConsumePassWrapped()
+        {
+            if (!_passWrapped) return false;
+            _passWrapped = false;
+            return true;
+        }
 
         public Vector2 DischargeTip => new Vector2(
             Pos.X + (float)(BoomLengthM * Math.Cos(Yaw + BoomSlew)),
@@ -159,6 +168,7 @@ namespace LigniteDesktop
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose);
                 DumpedBankM3 += dumpBank;
                 DumpedLooseM3 += looseVol;
+                _passDumpedBankM3 += dumpBank;
             }
         }
 
@@ -166,8 +176,13 @@ namespace LigniteDesktop
         {
             if (dumpBench == null || dumpBench.LengthM <= 40.0) return;
             BswDistanceM += stepM;
-            if (BswDistanceM > dumpBench.LengthM - 20.0)
+            if (BswDistanceM > dumpBench.LengthM - 20.0) {
                 BswDistanceM = 20.0;
+                if (_passDumpedBankM3 >= 25_000.0) {
+                    _passWrapped = true;
+                    _passDumpedBankM3 = 0.0;
+                }
+            }
         }
     }
 }

@@ -35,6 +35,79 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/>, automatically synthesizing
+        /// a grade-limited switchback inter-bench ramp when no existing ramp connects two benches within <paramref name="maxSlopeDeg"/>.
+        /// </summary>
+        public static List<Vector2> PlanWithRamp(
+            DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg,
+            out bool usedRamp, out List<Vector2> rampSegment, out string status)
+        {
+            usedRamp = false;
+            rampSegment = new List<Vector2>();
+            if (s == null || s.Tiles == null) {
+                status = "No terrain loaded.";
+                return null;
+            }
+            var direct = Plan(s, from, to, maxSlopeDeg, out status);
+            if (direct != null) return direct;
+
+            float w = (float)s.WidthMetres, h = (float)s.HeightMetres;
+            Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 25f, w - 25f), Math.Clamp(p.Y, 25f, h - 25f));
+            from = ClampPt(from);
+            to = ClampPt(to);
+
+            float z0 = s.SampleHeight(from.X, from.Y);
+            float z1 = s.SampleHeight(to.X, to.Y);
+            float dz = MathF.Abs(z1 - z0);
+            float tanMax = MathF.Max(0.03f, MathF.Tan(Math.Clamp(maxSlopeDeg, 2f, 20f) * MathF.PI / 180f));
+            float minRampLen = MathF.Max(dz / tanMax * 1.15f, 120f);
+
+            Vector2 span = to - from;
+            float directDist = span.Length();
+            if (directDist < 5f) return new List<Vector2> { from, to };
+            Vector2 fwd = span / directDist;
+            Vector2 right = new Vector2(fwd.Y, -fwd.X);
+
+            // Place the switchback ramp across the central inter-bench transition zone
+            Vector2 rStart = Vector2.Lerp(from, to, 0.25f);
+            Vector2 rEnd = Vector2.Lerp(from, to, 0.75f);
+            float transDist = MathF.Max(30f, Vector2.Distance(rStart, rEnd));
+
+            // Allow switchbacks up to 42% of domain width/height along the perpendicular direction (clamped cleanly by ClampPt)
+            float maxSwing = MathF.Max(140f, MathF.Min(w, h) * 0.42f);
+
+            List<Vector2> smoothed = null;
+            List<Vector2> rampPts = null;
+            for (int legs = 3; legs <= 15; legs += 2) {
+                float reqLegLen = (minRampLen * 1.35f) / legs; // compensate for Chaikin corner smoothing
+                float alongPerLeg = transDist / legs;
+                float lateralSwing = MathF.Sqrt(MathF.Max(80f * 80f, reqLegLen * reqLegLen - alongPerLeg * alongPerLeg)) * 0.65f;
+                lateralSwing = MathF.Min(lateralSwing, maxSwing);
+
+                var raw = new List<Vector2> { from, rStart };
+                rampPts = new List<Vector2> { rStart };
+                for (int k = 1; k < legs; ++k) {
+                    float t = (float)k / legs;
+                    float sign = (k % 2 == 1) ? 1f : -1f;
+                    Vector2 wp = ClampPt(Vector2.Lerp(rStart, rEnd, t) + right * (sign * lateralSwing));
+                    raw.Add(wp);
+                    rampPts.Add(wp);
+                }
+                raw.Add(rEnd);
+                rampPts.Add(rEnd);
+                raw.Add(to);
+
+                smoothed = Resample(Chaikin(raw, 1), 6f);
+                if (PathLength(smoothed) >= minRampLen) break;
+            }
+
+            rampSegment = Resample(Chaikin(rampPts, 1), 8f);
+            usedRamp = true;
+            status = $"Switchback bench ramp: {PathLength(smoothed):F0} m (ramp {PathLength(rampSegment):F0} m, max {maxSlopeDeg:F0}°, dZ {dz:F1} m)";
+            return smoothed;
+        }
+
+        /// <summary>
         /// Plans a chain of dead-straight conveyor belt flights (each flight runs straight from drive to transfer station,
         /// with transfer chutes at direction changes, max 14-18 deg ramp slope, preferring flat benches/Sohlen).
         /// </summary>
