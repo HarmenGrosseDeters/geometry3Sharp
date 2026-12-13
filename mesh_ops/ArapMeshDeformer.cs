@@ -36,7 +36,7 @@ namespace g3
             /// the largest clean one; if none is clean it is 0 and the mesh is a copy of the input. Default false.
             /// </summary>
             public bool BacktrackToClean = false;
-            /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement). Default 6.</summary>
+            /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement; checked only when <see cref="BacktrackToClean"/> is set). Default 6. The trials start from the default start, not from the caller's initial positions.</summary>
             public int BacktrackSteps = 6;
         }
         /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
@@ -70,7 +70,7 @@ namespace g3
             public bool Converged { get { return Status == Status.Success; } }
             /// <summary>Verdict of the self-intersection check of <see cref="Mesh"/>; <c>NotChecked</c> unless <see cref="Settings.CheckSelfIntersections"/> or <see cref="Settings.BacktrackToClean"/> is set.</summary>
             public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
-            /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> had to scale the motion down (0: the returned mesh is a copy of the input).</summary>
+            /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> had to scale the motion down (0: the returned mesh is a copy of the input). <see cref="Status"/> belongs to the solve of that fraction: <c>Success</c> with a fraction below 1 means converged at the scaled handles, not at the requested ones, so check this field as well as <see cref="Converged"/>.</summary>
             public double HandleFraction = 1.0;
         }
 
@@ -214,7 +214,7 @@ namespace g3
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
                    Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
-                   Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20;
+                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20));
         }
 
         /// <summary>

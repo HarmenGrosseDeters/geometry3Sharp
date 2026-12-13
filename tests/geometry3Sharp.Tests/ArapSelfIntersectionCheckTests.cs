@@ -119,11 +119,24 @@ namespace geometry3Sharp.Tests
             var res = d.Compute(h);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(res.Mesh));
-            Assert.InRange(res.HandleFraction, 0.5, 2.0 / 3.0);          // the cubes touch at 2/3 of the shift; 6 bisection steps
-            Assert.Equal(0.0, res.HandleFraction * 64 - Math.Floor(res.HandleFraction * 64));   // a multiple of 2^-6
+            Assert.Equal(42.0 / 64, res.HandleFraction);                 // the cubes touch at 2/3 of the shift: 1/2, 3/4, 5/8, 11/16, 21/32, 43/64 -> 42/64 is the largest clean one of 6 steps
             // the handles are at the scaled positions, not at the requested ones
             Assert.Equal(mesh.GetVertex(0).x + res.HandleFraction * shift, res.Mesh.GetVertex(0).x, 12);
             Assert.True(res.Mesh.CheckValidity());
+        }
+
+        [Theory]
+        [InlineData(1, 0.5)]            // only t = 1/2 is tried and it is clean
+        [InlineData(2, 0.5)]
+        [InlineData(3, 0.625)]
+        [InlineData(4, 0.625)]
+        [InlineData(5, 0.65625)]
+        public void Backtrack_StepCountSetsTheExactFraction(int steps, double expected)
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackSteps = steps;
+            var res = d.Compute(Handles(mesh, 1.5 * gap));
+            Assert.Equal(expected, res.HandleFraction);
         }
 
         [Fact]
@@ -143,8 +156,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 mesh = TwoCubes(out double gap);
             foreach (int steps in new[] { 0, 21, -1 }) {
-                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackSteps = steps;
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackSteps = steps; d.Options.BacktrackToClean = true;
                 Assert.Equal(ArapMeshDeformer.Status.InvalidInput, d.Compute(Handles(mesh, 0.1 * gap)).Status);
+                var unused = new ArapMeshDeformer(mesh); unused.Options.BacktrackSteps = steps;                    // validated only when it is used
+                Assert.Equal(ArapMeshDeformer.Status.Success, unused.Compute(Handles(mesh, 0.1 * gap)).Status);
             }
         }
 
