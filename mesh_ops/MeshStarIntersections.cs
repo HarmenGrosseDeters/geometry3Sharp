@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using g3;
+using g3.CoreMathPort;
 
 namespace gs
 {
@@ -30,7 +31,7 @@ namespace gs
     ///    counted together at their worst: gamma_4 = 4 u / (1 - 4 u)) so |x - x_true| &lt;= gamma_4 Sx with Sx = sum |q_k e1_k|,
     ///    and the same for y with Sy. Let E = 1.001 gamma_4 (Sx + Sy) (the factor covers the rounding of E itself): E is at
     ///    least the 2-norm of the error of the computed vector (x, y). With r = E / hypot(x, y) &lt;= 1/4 the angle between the
-    ///    computed and the true direction is at most arcsin(r) (the tangent from the origin to the disk of radius E; the bound used is the safe 1.5 r for r &lt;= 1/4). atan2 adds at most AtanError (4e-15 rad,
+    ///    computed and the true direction is at most arcsin(r) (the tangent from the origin to the disk of radius E; the bound used is the safe 1.5 r for r &lt;= 1/4). atan2 (CoreMath.Atan2, correctly rounded: no platform libm) adds at most AtanError (4e-15 rad,
     ///    about 4 ulp at pi; the libm of the platforms are below 2 ulp). So the true azimuth of p is within
     ///    delta_p = 1.5 E / hypot(x, y) + AtanError of the computed one. A link vertex with r &gt; 1/4 (the direction is not
     ///    determined: p is almost on the axis), with hypot = 0, with a non-finite or a very large or tiny component (below the
@@ -248,7 +249,7 @@ namespace gs
             bound = 1.5 * e / norm + AtanError;
             if (!(bound <= MaxBound))
                 return false;
-            phi = Math.Atan2(y, x);
+            phi = CoreMath.Atan2(y, x);   // the vendored correctly rounded atan2, not the platform libm: the candidate set is the same on every platform
             return true;
         }
 
