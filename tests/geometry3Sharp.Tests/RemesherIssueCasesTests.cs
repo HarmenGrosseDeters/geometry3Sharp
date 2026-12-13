@@ -25,7 +25,7 @@ namespace geometry3Sharp.Tests
         /// reports them)
         /// </summary>
         public static readonly Dictionary<string, (string Finding, string Pinned)> KnownFailures = new Dictionary<string, (string, string)> {
-            // without the opt-in MinTriangleQuality guard (default 0) smoothing moves are not checked for flips: new
+            // without the MinTriangleQuality guard (0; the default is 0.2 since #2664) smoothing moves are not checked for flips: new
             // vertices on the interior edges of a non-convex fan are smoothed across their neighbours
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_basic"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.7581, input 1.7338"),
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_pro"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.8199, input 1.7338"),
