@@ -405,6 +405,92 @@ namespace LigniteDesktop
             }
         }
 
+        async Task<SlopeStabilityReport> InspectSlopeAtPointAsync(Vector2 point, DesignSituation situation, bool showSlip)
+        {
+            if (_store == null) { Say("Load terrain before inspecting a slope."); return null; }
+            if (_solvingDarcy) return null;
+            _solvingDarcy = true;
+            if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = false;
+            try {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = $"Evaluating 3D slope & FEM SSR at ({point.X:F0}, {point.Y:F0}) m...";
+                var w = EnsureWater();
+                var store = _store;
+                var darcy = _lastDarcyResult;
+                var report = await Task.Run(() => SlopeStability3D.EvaluateSlopeAtPoint(store, w, darcy, point.X, point.Y, situation));
+                _lastSlopeReport = report;
+                Viewport.SetSlipSurface(report.SlipSurfaceMesh);
+                if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.IsChecked = showSlip;
+                Viewport.ShowSlipSurface = showSlip;
+                UpdateSlopeUi(report);
+                WaterExpander?.BringIntoView();
+                Say($"Slope at ({point.X:F0}, {point.Y:F0}) m (NON-CERTIFIED): Bishop Fs={report.PumpedLem.BishopFs:F2}, mu={report.PumpedLem.Geo3Utilization:F2}.");
+                return report;
+            } catch (Exception ex) {
+                if (SlopeMetricsText != null) SlopeMetricsText.Text = "Slope evaluation error: " + ex.Message;
+                Say("Slope evaluation error: " + ex.Message);
+                return null;
+            } finally {
+                _solvingDarcy = false;
+                if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.IsEnabled = true;
+            }
+        }
+
+        async Task<McpToolResult> ExecuteSlopeAtPointMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            if (args["x"] == null || args["y"] == null)
+                return new McpToolResult { Text = "Both 'x' and 'y' coordinates (metres) are required.", IsError = true };
+            double x = args["x"].GetValue<double>();
+            double y = args["y"].GetValue<double>();
+            string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
+            if (!SlopeStability3D.TryParseDesignSituation(sitStr, out DesignSituation sit))
+                return new McpToolResult {
+                    Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
+                    IsError = true
+                };
+            if (SlopeSituationCombo != null) SlopeSituationCombo.SelectedIndex = (int)sit;
+            bool showSlip = args["showSlipSurface"]?.GetValue<bool>() ?? true;
+            var r = await InspectSlopeAtPointAsync(new Vector2((float)x, (float)y), sit, showSlip);
+            if (r == null) return new McpToolResult { Text = "Point slope evaluation failed.", IsError = true };
+            return new McpToolResult {
+                IsError = !r.PumpedFemSsr.Ok,
+                Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
+                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    x,
+                    y,
+                    situation = r.Situation.ToString(),
+                    pumped = new {
+                        r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
+                        r.PumpedLem.BishopConverged, r.PumpedLem.JanbuConverged,
+                        r.PumpedLem.FsClamped, r.PumpedLem.ZeroDrivingForce,
+                        r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization,
+                        r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa
+                    },
+                    unpumped = new {
+                        r.UnpumpedLem.BishopFs, r.UnpumpedLem.JanbuFs, r.UnpumpedLem.HovlandFs,
+                        r.UnpumpedLem.BishopConverged, r.UnpumpedLem.JanbuConverged,
+                        r.UnpumpedLem.FsClamped, r.UnpumpedLem.ZeroDrivingForce,
+                        r.UnpumpedLem.Geo3Utilization, r.UnpumpedLem.MeanPorePressureKPa
+                    },
+                    deltaFsFromPumping = r.DeltaFsFromPumping,
+                    femSsr = new {
+                        ok = r.PumpedFemSsr.Ok,
+                        factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
+                        degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
+                        error = r.PumpedFemSsr.Error,
+                        pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
+                        unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
+                        r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
+                    },
+                    diagnostics = r.Diagnostics
+                }, MetricsJson)
+            };
+        }
+
         void UpdateSlopeUi(SlopeStabilityReport r)
         {
             if (SlopeMetricsText == null) return;
@@ -541,6 +627,7 @@ namespace LigniteDesktop
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(_lastWaterMetrics);
                 RefreshOverlay();
+                if (SectionCheck?.IsChecked == true) Section_Changed(null, null);
                 Say($"Darcy 3D solved ({result.Mesh?.Tets.Count ?? 0} tets, {result.SeepageIterations} iter): pit water level {result.PitWaterLevelZ:F2} m NHN.");
                 return result;
             } catch (Exception ex) {
@@ -621,6 +708,7 @@ namespace LigniteDesktop
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(_lastWaterMetrics);
                 RefreshOverlay();
+                if (SectionCheck?.IsChecked == true) Section_Changed(null, null);
                 Say($"Transient Darcy (NON-CERTIFIED / synthetic demo, {result.Steps.Count} steps, {result.TotalWellSinkM3PerDay:N0} m³/d sinks): end pit level {result.FinalPitWaterLevelZ:F2} m NHN.");
                 return result;
             } catch (Exception ex) {

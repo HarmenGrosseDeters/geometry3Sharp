@@ -120,49 +120,120 @@ namespace LigniteDesktop
         /// <summary>
         /// Vertical section coloured either by geological lithology (default) or by an interpolated coal quality field inside the seam layers.
         /// Falls back to lithology when <paramref name="qualityModel"/> is null, failed (<c>!Ok</c>), or has no valid boreholes.
+        /// When <paramref name="darcyOrNull"/> has a solved 3D head field, appends a bright cyan Darcy phreatic ribbon along the section.
         /// </summary>
         public static SubsurfaceMesh BuildQualitySection(
             DgmTileStore store, Vector2 a, Vector2 b, SeamTetBlockModel qualityModel,
-            QualityOverlayField field, double stepM = 10.0, double maxDepthM = 480.0)
+            QualityOverlayField field, double stepM = 10.0, double maxDepthM = 480.0,
+            DarcyResult darcyOrNull = null)
         {
-            if (qualityModel == null || !qualityModel.Ok || qualityModel.Boreholes.Count == 0 || field == QualityOverlayField.Lithology)
-                return BuildSection(store, a, b, stepM, maxDepthM);
-
-            var mesh = new SubsurfaceMesh();
-            if (store == null || store.Tiles == null) return mesh;
-            double len = Vector2.Distance(a, b);
-            int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
-            var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
-            double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
-            int bands = DgmTileStore.LayerTable.Count;
-            for (int i = 0; i <= n; ++i) {
-                float t = (float)i / n;
-                double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
-                double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
-                foreach (var l in DgmTileStore.LayerTable) {
-                    double zTopL = Math.Min(zref - l.d0, zt);
-                    double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
-                    Vector3 cTop = ClassColor(l.cls), cBot = cTop;
-                    if (l.cls == 3 && zTopL > zBotL + 1e-3) {
-                        if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zTopL),
-                                out double calTop, out double ashTop, out double sulTop, out CoalQualityClass clsTop, out _))
-                            cTop = SeamBlockModelBuilder.QualityColor(field, calTop, ashTop, sulTop, clsTop);
-                        if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zBotL),
-                                out double calBot, out double ashBot, out double sulBot, out CoalQualityClass clsBot, out _))
-                            cBot = SeamBlockModelBuilder.QualityColor(field, calBot, ashBot, sulBot, clsBot);
+            SubsurfaceMesh mesh;
+            if (qualityModel == null || !qualityModel.Ok || qualityModel.Boreholes.Count == 0 || field == QualityOverlayField.Lithology) {
+                mesh = BuildSection(store, a, b, stepM, maxDepthM);
+            } else {
+                mesh = new SubsurfaceMesh();
+                if (store == null || store.Tiles == null) return mesh;
+                double len = Vector2.Distance(a, b);
+                int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
+                var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
+                double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
+                int bands = DgmTileStore.LayerTable.Count;
+                for (int i = 0; i <= n; ++i) {
+                    float t = (float)i / n;
+                    double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
+                    double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
+                    foreach (var l in DgmTileStore.LayerTable) {
+                        double zTopL = Math.Min(zref - l.d0, zt);
+                        double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                        Vector3 cTop = ClassColor(l.cls), cBot = cTop;
+                        if (l.cls == 3 && zTopL > zBotL + 1e-3) {
+                            if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zTopL),
+                                    out double calTop, out double ashTop, out double sulTop, out CoalQualityClass clsTop, out _))
+                                cTop = SeamBlockModelBuilder.QualityColor(field, calTop, ashTop, sulTop, clsTop);
+                            if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zBotL),
+                                    out double calBot, out double ashBot, out double sulBot, out CoalQualityClass clsBot, out _))
+                                cBot = SeamBlockModelBuilder.QualityColor(field, calBot, ashBot, sulBot, clsBot);
+                        }
+                        pos.Add(new Vector3((float)x, (float)y, (float)zTopL)); col.Add(cTop);
+                        pos.Add(new Vector3((float)x, (float)y, (float)zBotL)); col.Add(cBot);
                     }
-                    pos.Add(new Vector3((float)x, (float)y, (float)zTopL)); col.Add(cTop);
-                    pos.Add(new Vector3((float)x, (float)y, (float)zBotL)); col.Add(cBot);
                 }
+                for (int i = 0; i < n; ++i)
+                    for (int k = 0; k < bands; ++k) {
+                        uint t0 = (uint)(i * bands * 2 + 2 * k), b0 = t0 + 1, t1 = t0 + (uint)(bands * 2), b1 = t1 + 1;
+                        idx.Add(t0); idx.Add(b0); idx.Add(b1);
+                        idx.Add(t0); idx.Add(b1); idx.Add(t1);
+                    }
+                mesh.Positions = pos.ToArray(); mesh.Colors = col.ToArray(); mesh.Indices = idx.ToArray();
             }
-            for (int i = 0; i < n; ++i)
-                for (int k = 0; k < bands; ++k) {
-                    uint t0 = (uint)(i * bands * 2 + 2 * k), b0 = t0 + 1, t1 = t0 + (uint)(bands * 2), b1 = t1 + 1;
+
+            AppendPhreaticRibbon(store, a, b, stepM, maxDepthM, darcyOrNull, mesh);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Appends bright cyan front/back phreatic surface ribbons from Darcy heads (NON-CERTIFIED / synthetic demo estimate only).
+        /// </summary>
+        static void AppendPhreaticRibbon(
+            DgmTileStore store, Vector2 a, Vector2 b, double stepM, double maxDepthM,
+            DarcyResult darcy, SubsurfaceMesh mesh)
+        {
+            if (store == null || store.Tiles == null || mesh == null ||
+                darcy?.Mesh == null || darcy.HeadM == null ||
+                darcy.Mesh.Vertices.Count == 0 || darcy.HeadM.Length != darcy.Mesh.Vertices.Count)
+                return;
+
+            double dx = b.X - a.X, dy = b.Y - a.Y;
+            double len = Math.Sqrt(dx * dx + dy * dy);
+            if (len < 1e-3) return;
+
+            float nx = (float)(-dy / len) * 0.85f;
+            float ny = (float)(dx / len) * 0.85f;
+            int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
+            var pos = new List<Vector3>(mesh.Positions ?? Array.Empty<Vector3>());
+            var col = new List<Vector3>(mesh.Colors ?? Array.Empty<Vector3>());
+            var idx = new List<uint>(mesh.Indices ?? Array.Empty<uint>());
+
+            var phreaticColor = new Vector3(0.08f, 0.96f, 1.0f);
+            double Wc(double v, double max) => Math.Clamp(v, 0.0, Math.Max(0.0, max - 1e-3));
+
+            double SampleHead(double x, double y, double fallback)
+            {
+                double wSum = 0.0, hSum = 0.0;
+                for (int i = 0; i < darcy.Mesh.Vertices.Count; ++i) {
+                    Vector3d v = darcy.Mesh.Vertices[i];
+                    double ddx = v.x - x, ddy = v.y - y;
+                    double w = 1.0 / (ddx * ddx + ddy * ddy + 25.0);
+                    wSum += w;
+                    hSum += w * darcy.HeadM[i];
+                }
+                double hVal = wSum > 0.0 ? hSum / wSum : fallback;
+                return !double.IsNaN(hVal) && !double.IsInfinity(hVal) ? hVal : fallback;
+            }
+
+            // Build front (+perp) and back (-perp) 4 m ribbons so the phreatic surface stands clear of the section faces
+            for (int side = -1; side <= 1; side += 2) {
+                float ox = side * nx, oy = side * ny;
+                uint baseV = (uint)pos.Count;
+                for (int i = 0; i <= n; ++i) {
+                    float t = (float)i / n;
+                    double x = Wc(a.X + dx * t, store.WidthMetres);
+                    double y = Wc(a.Y + dy * t, store.HeightMetres);
+                    double zref = store.LocalHorizonZRef(x, y);
+                    double zt = store.SampleHeight(x, y);
+                    double head = Math.Clamp(SampleHead(x, y, darcy.FarFieldHeadZ), zref - maxDepthM, zt + 0.5);
+                    pos.Add(new Vector3((float)x + ox, (float)y + oy, (float)(head + 2.0))); col.Add(phreaticColor);
+                    pos.Add(new Vector3((float)x + ox, (float)y + oy, (float)(head - 2.0))); col.Add(phreaticColor);
+                }
+                for (int i = 0; i < n; ++i) {
+                    uint t0 = baseV + (uint)(2 * i), b0 = t0 + 1, t1 = t0 + 2, b1 = t1 + 1;
                     idx.Add(t0); idx.Add(b0); idx.Add(b1);
                     idx.Add(t0); idx.Add(b1); idx.Add(t1);
                 }
-            mesh.Positions = pos.ToArray(); mesh.Colors = col.ToArray(); mesh.Indices = idx.ToArray();
-            return mesh;
+            }
+            mesh.Positions = pos.ToArray();
+            mesh.Colors = col.ToArray();
+            mesh.Indices = idx.ToArray();
         }
     }
 

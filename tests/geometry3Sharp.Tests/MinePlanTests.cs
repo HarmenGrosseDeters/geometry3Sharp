@@ -388,6 +388,81 @@ namespace geometry3Sharp.Tests
             Assert.All(activeSub.Positions, p => Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)));
         }
 
+        [Fact]
+        public void GeologySurfaces_BuildQualitySection_AddsPhreaticRibbonWhenDarcyProvided()
+        {
+            var terrain = PitTerrain();
+            var water = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
+            water.Wells.Add(new WaterWell { Name = "W1", X = 420, Y = 500, QM3PerH = 400, StartDay = -365 });
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, water, new DarcyOptions { DomainGridN = 6, TargetTets = 220 });
+
+            var a = new System.Numerics.Vector2(0f, 500f);
+            var b = new System.Numerics.Vector2(1000f, 500f);
+            var baseSection = GeologySurfaces.BuildQualitySection(terrain, a, b, null, QualityOverlayField.Lithology, stepM: 50.0, darcyOrNull: null);
+            var phreaticSection = GeologySurfaces.BuildQualitySection(terrain, a, b, null, QualityOverlayField.Lithology, stepM: 50.0, darcyOrNull: darcy);
+
+            Assert.False(darcy.Certified);
+            Assert.True(darcy.Synthetic);
+            Assert.Contains("NON-CERTIFIED", darcy.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.True(phreaticSection.Positions.Length > baseSection.Positions.Length);
+            Assert.True(phreaticSection.Indices.Length > baseSection.Indices.Length);
+            Assert.Contains(phreaticSection.Colors, c => c.Z > 0.9f && c.Y > 0.9f && c.X < 0.2f);
+            Assert.All(phreaticSection.Positions, p => Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)));
+        }
+
+        [Fact]
+        public void MineLifecycle_EvaluateCoupledSchedule_TracksMultiPeriodHydroAndSlope()
+        {
+            var terrain = PitTerrain();
+            var water = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
+            water.Wells.Add(new WaterWell { Name = "W1", X = 420, Y = 500, QM3PerH = 500, StartDay = 0 });
+            water.Wells.Add(new WaterWell { Name = "W2", X = 580, Y = 500, QM3PerH = 500, StartDay = 150 });
+
+            var rep = MineLifecycleEvaluator.EvaluateCoupledSchedule(terrain, water, periods: 3, periodDays: 90.0, DesignSituation.Transient_BS_T);
+
+            Assert.True(rep.Ok);
+            Assert.False(rep.Certified);
+            Assert.True(rep.Synthetic);
+            Assert.Contains("NON-CERTIFIED", rep.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(3, rep.Periods.Count);
+            Assert.Equal(1, rep.Periods[0].ActiveWells);
+            Assert.Equal(2, rep.Periods[2].ActiveWells);
+            Assert.True(rep.Periods[2].TotalWellSinkM3PerDay > rep.Periods[0].TotalWellSinkM3PerDay);
+            Assert.True(rep.Periods[2].CutDepthM > rep.Periods[0].CutDepthM);
+            Assert.InRange(rep.CriticalPeriodIndex, 1, 3);
+            Assert.All(rep.Periods, p => Assert.True(double.IsFinite(p.PumpedBishopFs) && p.PumpedBishopFs > 0.0));
+        }
+
+        [Fact]
+        public void PlanComparator_Compare_IdenticalPlansHaveZeroDeltaAndDifferentWaterShowsDelta()
+        {
+            var terrain = PitTerrain();
+            var planA = SmallPlan();
+            planA.Name = "baseline";
+            planA.Water = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
+
+            var same = PlanComparator.Compare(terrain, planA, MinePlan.FromJson(planA.ToJson()));
+            Assert.True(same.Ok);
+            Assert.False(same.Certified);
+            Assert.True(same.NonCertified);
+            Assert.True(same.Synthetic);
+            Assert.Contains("NON-CERTIFIED", same.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("synthetic", same.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(0.0, same.Delta.CoalDeliveredBankM3, 6);
+            Assert.Equal(0.0, same.Delta.OverburdenDeliveredBankM3, 6);
+            Assert.Equal(0.0, same.Delta.WaterEnergyKWh, 6);
+            Assert.Equal(0.0, same.Delta.PumpedBishopFs, 6);
+
+            var planB = MinePlan.FromJson(planA.ToJson());
+            planB.Name = "pumped";
+            planB.Water.Wells.Add(new WaterWell { Name = "W1", X = 420, Y = 500, QM3PerH = 600, StartDay = -365 });
+            var diff = PlanComparator.Compare(terrain, planA, planB);
+            Assert.True(diff.Ok);
+            Assert.True(diff.Delta.WaterPumpedM3 > 0.0);
+            Assert.True(diff.Delta.WaterEnergyKWh > 0.0);
+            Assert.True(diff.Delta.PumpedBishopFs > 0.0);
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }

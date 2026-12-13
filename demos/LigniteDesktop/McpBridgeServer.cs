@@ -271,7 +271,7 @@ namespace LigniteDesktop
                         ["enabled"] = new JsonObject { ["type"] = "boolean" },
                         ["wellIndex"] = new JsonObject { ["type"] = "integer" }
                     }, "action")),
-                Tool("set_section_overlay", "Toggle the vertical geological section curtain and choose quality field/position without rebuilding the tet mesh.",
+                Tool("set_section_overlay", "Toggle the vertical geological section curtain (and cyan NON-CERTIFIED / synthetic Darcy phreatic ribbon) and choose quality field/position without rebuilding the tet mesh.",
                     Schema(new JsonObject {
                         ["show"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["field"] = new JsonObject { ["type"] = "string" },
@@ -325,6 +325,26 @@ namespace LigniteDesktop
                     Schema(new JsonObject {
                         ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
                         ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("evaluate_slope_at_point", "Evaluate 3D limit equilibrium & focused FEM SSR centered at clicked/specified (x, y) terrain coordinates along the local steepest-descent azimuth (NON-CERTIFIED / synthetic engineering demo only).",
+                    Schema(new JsonObject {
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
+                        ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    }, new[] { "x", "y" })),
+                Tool("evaluate_coupled_schedule", "Run coupled multi-period excavation deepening + 3D Darcy dewatering (filtering wells by StartDay) + Bishop/GEO-3 slope stability + toy subsidence per period (NON-CERTIFIED / synthetic engineering demo only).",
+                    Schema(new JsonObject {
+                        ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 12, ["default"] = 4 },
+                        ["periodDays"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 730, ["default"] = 90 },
+                        ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" }
+                    })),
+                Tool("compare_plans", "Deterministically compare two mine plans (saved plan names or inline plan JSON; defaults planB to current UI state) and report coal, overburden, water energy, and Bishop Fs KPI deltas (NON-CERTIFIED / synthetic demo KPIs).",
+                    Schema(new JsonObject {
+                        ["planAName"] = new JsonObject { ["type"] = "string" },
+                        ["planBName"] = new JsonObject { ["type"] = "string" },
+                        ["planA"] = new JsonObject { ["type"] = "object" },
+                        ["planB"] = new JsonObject { ["type"] = "object" }
                     })),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };

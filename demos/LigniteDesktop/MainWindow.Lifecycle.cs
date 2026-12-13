@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace LigniteDesktop
@@ -233,7 +234,11 @@ namespace LigniteDesktop
                     field = CurrentQualityField().ToString(),
                     alongY = SectionAlongYCheck?.IsChecked == true,
                     posPct = SectionSlider?.Value ?? 50.0,
-                    hasQualityModel = _qualityModel != null
+                    hasQualityModel = _qualityModel != null,
+                    hasDarcyPhreaticRibbon = _lastDarcyResult != null,
+                    nonCertified = true,
+                    synthetic = true,
+                    phreaticRibbonNote = "Cyan Darcy phreatic ribbon on section view is a NON-CERTIFIED / synthetic demo estimate only."
                 })
             };
         }
@@ -254,6 +259,61 @@ namespace LigniteDesktop
             RefreshLifecycleOverlays();
             LifecycleExpander?.BringIntoView();
             return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson) };
+        }
+
+        async void EvaluateCoupledSchedule_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Load terrain before evaluating coupled schedule."); return; }
+            if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.IsEnabled = false;
+            try {
+                if (LifecycleSummaryText != null) LifecycleSummaryText.Text = "Evaluating coupled hydro-geomechanical schedule (Darcy + Bishop + Subsidence)...";
+                var copy = _store.Clone();
+                var water = EnsureWater();
+                var sit = (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2);
+                var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods: 4, periodDays: 90.0, sit));
+                UpdateCoupledScheduleUi(rep);
+                LifecycleExpander?.BringIntoView();
+                Say($"Coupled schedule (NON-CERTIFIED / synthetic): {rep.Note}");
+            } catch (Exception ex) {
+                if (LifecycleSummaryText != null) LifecycleSummaryText.Text = "Coupled schedule error: " + ex.Message;
+                Say("Coupled schedule error: " + ex.Message);
+            } finally {
+                if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.IsEnabled = true;
+            }
+        }
+
+        void UpdateCoupledScheduleUi(CoupledScheduleReport rep)
+        {
+            if (LifecycleSummaryText == null) return;
+            if (rep == null || !rep.Ok) {
+                LifecycleSummaryText.Text = rep?.Note ?? "Coupled schedule evaluation failed.";
+                return;
+            }
+            var sb = new StringBuilder();
+            sb.AppendLine(rep.Disclaimer);
+            sb.AppendLine($"Critical P{rep.CriticalPeriodIndex} ({rep.Situation}): min Bishop Fs={rep.MinPumpedBishopFs:F2}, max mu={rep.MaxGeo3Utilization:F2}, max sub={rep.MaxSubsidenceM:F3} m");
+            foreach (var p in rep.Periods)
+                sb.AppendLine($"  P{p.PeriodIndex} (d{p.EndDay:F0}, cut {p.CutDepthM:F0}m): wells={p.ActiveWells}, pitZ={p.PitWaterLevelZ:F1}m, Fs={p.PumpedBishopFs:F2} (unp {p.UnpumpedBishopFs:F2}), mu={p.Geo3Utilization:F2}");
+            LifecycleSummaryText.Text = sb.ToString().TrimEnd();
+        }
+
+        async Task<McpToolResult> ExecuteEvaluateCoupledScheduleMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            int periods = Math.Clamp(args["periods"]?.GetValue<int>() ?? 4, 1, 12);
+            double periodDays = Math.Clamp(args["periodDays"]?.GetValue<double>() ?? 90.0, 1.0, 730.0);
+            string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
+            if (!SlopeStability3D.TryParseDesignSituation(sitStr, out DesignSituation sit))
+                return new McpToolResult {
+                    Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
+                    IsError = true
+                };
+            var copy = _store.Clone();
+            var water = EnsureWater();
+            var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods, periodDays, sit));
+            UpdateCoupledScheduleUi(rep);
+            LifecycleExpander?.BringIntoView();
+            return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson), IsError = !rep.Ok };
         }
     }
 }

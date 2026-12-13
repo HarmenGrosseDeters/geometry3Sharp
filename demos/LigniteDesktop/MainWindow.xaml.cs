@@ -14,7 +14,7 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
@@ -238,6 +238,9 @@ namespace LigniteDesktop
                     break;
                 case Mode.Well:
                     PlaceWellAt(p);
+                    break;
+                case Mode.SlopeInspect:
+                    await InspectSlopeAtPointAsync(p, (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2), showSlip: true);
                     break;
             }
         }
@@ -585,6 +588,7 @@ namespace LigniteDesktop
                 : ModeExcZone.IsChecked == true ? Mode.ExcZone
                 : ModeDumpZone.IsChecked == true ? Mode.DumpZone
                 : ModeWell.IsChecked == true ? Mode.Well
+                : ModeSlopeInspect?.IsChecked == true ? Mode.SlopeInspect
                 : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
@@ -593,6 +597,7 @@ namespace LigniteDesktop
                 Mode.ExcZone => "Abbau-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Abbaugebiet im Gelände anklicken.",
                 Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
                 Mode.Well => "Well mode: click terrain to place a well, or drag an existing well to move it.",
+                Mode.SlopeInspect => UiStrings.Get("ModeSlopeInspect"),
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -990,6 +995,7 @@ namespace LigniteDesktop
             if (SavePlanBtn != null) SavePlanBtn.Content = UiStrings.Get("SavePlanBtn");
             if (LoadPlanBtn != null) LoadPlanBtn.Content = UiStrings.Get("LoadPlanBtn");
             if (RefreshPlansBtn != null) RefreshPlansBtn.Content = UiStrings.Get("RefreshPlansBtn");
+            if (ComparePlansBtn != null) ComparePlansBtn.Content = UiStrings.Get("ComparePlansBtn");
             if (PlanStorageNoteText != null) PlanStorageNoteText.Text = UiStrings.Get("PlanStorageNote");
 
             if (AutoExpander != null) AutoExpander.Header = UiStrings.Get("AutoExpander");
@@ -1009,6 +1015,7 @@ namespace LigniteDesktop
             if (ModeExcZone != null) ModeExcZone.Content = UiStrings.Get("ModeExcZone");
             if (ModeDumpZone != null) ModeDumpZone.Content = UiStrings.Get("ModeDumpZone");
             if (ModeWell != null) ModeWell.Content = UiStrings.Get("ModeWell");
+            if (ModeSlopeInspect != null) ModeSlopeInspect.Content = UiStrings.Get("ModeSlopeInspect");
 
             if (WaterExpander != null) WaterExpander.Header = UiStrings.Get("WaterExpander");
             if (WellsHeaderText != null) WellsHeaderText.Text = UiStrings.Get("WellsHeader");
@@ -1064,6 +1071,7 @@ namespace LigniteDesktop
 
             if (LifecycleExpander != null) LifecycleExpander.Header = UiStrings.Get("LifecycleExpander");
             if (EvaluateLifecycleBtn != null) EvaluateLifecycleBtn.Content = UiStrings.Get("EvalLifecycleBtn");
+            if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.Content = UiStrings.Get("EvalCoupledBtn");
             if (ShowPitLakeCheck != null) ShowPitLakeCheck.Content = UiStrings.Get("ShowPitLakeCheck");
             if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
             if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
@@ -1241,7 +1249,7 @@ namespace LigniteDesktop
             bool alongY = SectionAlongYCheck.IsChecked == true;
             Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
             Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0), 480.0, _lastDarcyResult));
             _sectionFor = _store;
         }
 
@@ -1280,6 +1288,15 @@ namespace LigniteDesktop
             }
             if (name == "evaluate_slope_stability") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteSlopeMcpToolAsync(args));
+            }
+            if (name == "evaluate_slope_at_point") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSlopeAtPointMcpToolAsync(args));
+            }
+            if (name == "evaluate_coupled_schedule") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteEvaluateCoupledScheduleMcpToolAsync(args));
+            }
+            if (name == "compare_plans") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
             }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));

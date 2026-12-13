@@ -366,7 +366,7 @@ namespace LigniteDesktop
             ["LegendHigh"] = ("HighGrade Coal", "Kohle HighGrade"),
             ["LegendStd"] = ("Standard Coal", "Kohle Standard"),
             ["LegendLow"] = ("LowGrade / Waste", "Kohle LowGrade / Abfall"),
-            ["LegendWaterTable"] = ("Darcy Water Table / Phreatic", "Darcy-Grundwasserspiegel"),
+            ["LegendWaterTable"] = ("Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)", "Darcy-Grundwasserspiegel (NICHT ZERTIFIZIERT / synthetisch)"),
             ["LegendDrawdown"] = ("Drawdown / Slip Surface", "Absenkung / Gleitfläche"),
             ["LegendPitLake"] = ("Post-Mining Pit Lake", "Restsee (Rekultivierung)"),
         };
