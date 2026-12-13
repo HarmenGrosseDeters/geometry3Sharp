@@ -212,7 +212,7 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+Erftsprung, 2=20m contours.",
+                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours.",
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
                 Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
@@ -278,7 +278,7 @@ namespace LigniteDesktop
                         ["alongY"] = new JsonObject { ["type"] = "boolean" },
                         ["posPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
                     })),
-                Tool("evaluate_mine_lifecycle", "Evaluate multi-period extraction sequencing & stripping ratio, groundwater-drawdown subsidence, and post-mining pit lake refilling.",
+                Tool("evaluate_mine_lifecycle", "Evaluate multi-period extraction sequencing & stripping ratio, toy linear drawdown subsidence (without a geotechnical reference), and synthetic post-mining pit lake refilling (NON-CERTIFIED / synthetic demo estimate only).",
                     Schema(new JsonObject {
                         ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 60, ["default"] = 10 },
                         ["periodDays"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3650, ["default"] = 180 },
@@ -286,7 +286,7 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
-                Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level.",
+                Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level (NON-CERTIFIED / synthetic demo estimate only).",
                     Schema(new JsonObject {
                         ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
                         ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
@@ -294,7 +294,7 @@ namespace LigniteDesktop
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
-                Tool("solve_groundwater_transient", "Solve transient 3D Darcy flow (backward Euler + lumped storage + Erftsprung fault barrier + recharge + pump curve + time-dependent well starts).",
+                Tool("solve_groundwater_transient", "Solve transient 3D Darcy flow (backward Euler + lumped storage + synthetic Erftsprung fault barrier + recharge + pump curve + time-dependent well starts; NON-CERTIFIED / synthetic demo estimate only).",
                     Schema(new JsonObject {
                         ["totalDays"] = new JsonObject { ["type"] = "number", ["default"] = 365 },
                         ["timeSteps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 2, ["maximum"] = 60, ["default"] = 12 },
@@ -315,7 +315,7 @@ namespace LigniteDesktop
                         ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
                         ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
                     })),
-                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED engineering demo only).",
+                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu without f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
                     Schema(new JsonObject {
                         ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
                         ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }

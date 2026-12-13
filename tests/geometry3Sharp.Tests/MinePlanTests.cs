@@ -190,6 +190,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]
         public void TetBlockModel_BuildForTerrain_ComputesPositiveTonnesAndIsDeterministic()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
@@ -347,6 +348,13 @@ namespace geometry3Sharp.Tests
                 Assert.True(rep.LakeSteps[i].LakeLevelZ >= rep.LakeSteps[i - 1].LakeLevelZ - 1e-9);
             Assert.InRange(rep.EquilibriumLakeZ, rep.PitFloorZ, rep.PitRimZ + 1e-6);
             Assert.True(rep.FinalLakeVolumeM3 > 0.0);
+            Assert.False(rep.Certified);
+            Assert.True(rep.NonCertified);
+            Assert.True(rep.Synthetic);
+            Assert.Contains("NON-CERTIFIED", rep.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("synthetic", rep.Disclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("toy linear", rep.SubsidenceDisclaimer, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("without", rep.SubsidenceDisclaimer, StringComparison.OrdinalIgnoreCase);
         }
 
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
