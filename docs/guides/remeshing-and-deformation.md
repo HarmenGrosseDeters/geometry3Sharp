@@ -230,6 +230,10 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check).
 
+`ArapMeshDeformer` has no contact term: a deformation of a few edge lengths often makes the surface cross itself, also when the solve converged (about half of the one-step motions on a Thingi10K sample; [measurement](../research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md)). `Options.CheckSelfIntersections = true` runs the exact check on the returned mesh and reports `ResultInfo.SelfIntersections` (`Clean`, `Intersects`, or `InputIntersects` when the input already intersects); the cost is about 2 % of a solve and the default (off) changes nothing.
+
+`Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)

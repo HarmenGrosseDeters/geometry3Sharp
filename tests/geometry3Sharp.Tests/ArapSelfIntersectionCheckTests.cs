@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using gs;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// The opt-in self-intersection check and backtracking of <see cref="ArapMeshDeformer"/> (#2708): the verdict is the exact check of the
+    /// returned mesh, the option is off by default and then changes nothing, backtracking returns a clean mesh at a fraction of the handle motion.
+    /// Scene: two cubes with a gap, all vertices of the first one are handles and move by `shift` towards the second, whose first 8 vertices are anchored.
+    /// </summary>
+    public class ArapSelfIntersectionCheckTests
+    {
+        static long Bits(double x) => BitConverter.DoubleToInt64Bits(x);
+
+        static DMesh3 TwoCubes(out double gap)
+        {
+            var g = new GridBox3Generator { EdgeVertices = 4 }; g.Generate(); DMesh3 a = g.MakeDMesh();
+            var g2 = new GridBox3Generator { EdgeVertices = 4 }; g2.Generate(); DMesh3 b = g2.MakeDMesh();
+            double width = a.GetBounds().Width;
+            MeshTransforms.Translate(b, new Vector3d(2 * width, 0, 0));
+            gap = b.GetBounds().Min.x - a.GetBounds().Max.x;
+            MeshEditor.Append(a, b);
+            return a;
+        }
+
+        static Dictionary<int, Vector3d> Handles(DMesh3 mesh, double shiftX)
+        {
+            int na = mesh.VertexCount / 2;
+            var h = new Dictionary<int, Vector3d>();
+            for (int v = 0; v < na; ++v) h[v] = mesh.GetVertex(v) + new Vector3d(shiftX, 0, 0);
+            foreach (int v in mesh.VertexIndices().Where(v => v >= na).Take(8)) h[v] = mesh.GetVertex(v);
+            return h;
+        }
+
+        static void AssertSameBits(DMesh3 a, DMesh3 b)
+        {
+            Assert.Equal(a.MaxVertexID, b.MaxVertexID);
+            foreach (int v in a.VertexIndices()) {
+                Vector3d pa = a.GetVertex(v), pb = b.GetVertex(v);
+                Assert.Equal(Bits(pa.x), Bits(pb.x)); Assert.Equal(Bits(pa.y), Bits(pb.y)); Assert.Equal(Bits(pa.z), Bits(pb.z));
+            }
+        }
+
+        [Fact]
+        public void Scene_InputIsCleanAndTheLargeShiftCrosses()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            Assert.True(gap > 0);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(mesh));
+            var res = new ArapMeshDeformer(mesh).Compute(Handles(mesh, 1.5 * gap));   // oracle for the tests below: the full motion intersects
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(res.Mesh));
+        }
+
+        [Fact]
+        public void OffByDefault_ReportsNotCheckedAndFractionOne()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var res = new ArapMeshDeformer(mesh).Compute(Handles(mesh, 1.5 * gap));
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.NotChecked, res.SelfIntersections);
+            Assert.Equal(1.0, res.HandleFraction);
+            Assert.False(new ArapMeshDeformer(mesh).Options.CheckSelfIntersections);
+            Assert.False(new ArapMeshDeformer(mesh).Options.BacktrackToClean);
+        }
+
+        [Fact]
+        public void Check_CleanResultIsReportedCleanAndUnchanged()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var h = Handles(mesh, 0.3 * gap);
+            var plain = new ArapMeshDeformer(mesh).Compute(h);
+            var d = new ArapMeshDeformer(mesh); d.Options.CheckSelfIntersections = true;
+            var res = d.Compute(h);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+            Assert.Equal(1.0, res.HandleFraction);
+            Assert.Equal(plain.Status, res.Status);
+            AssertSameBits(plain.Mesh, res.Mesh);
+        }
+
+        [Fact]
+        public void Check_CrossingIsReportedAndTheMeshIsTheUncheckedOne()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var h = Handles(mesh, 1.5 * gap);
+            var plain = new ArapMeshDeformer(mesh).Compute(h);
+            var d = new ArapMeshDeformer(mesh); d.Options.CheckSelfIntersections = true;
+            var res = d.Compute(h);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Intersects, res.SelfIntersections);
+            Assert.Equal(1.0, res.HandleFraction);
+            AssertSameBits(plain.Mesh, res.Mesh);
+        }
+
+        [Fact]
+        public void Check_IntersectingInputIsNotBlamedOnTheDeformation()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            // overlapping input: the first cube sits half inside the second one
+            var overlapped = new DMesh3(mesh);
+            int na = mesh.VertexCount / 2;
+            for (int v = 0; v < na; ++v) overlapped.SetVertex(v, mesh.GetVertex(v) + new Vector3d(1.5 * gap, 0, 0));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(overlapped));
+            var d = new ArapMeshDeformer(overlapped); d.Options.BacktrackToClean = true;
+            var res = d.Compute(Handles(overlapped, 0.1 * gap));
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.InputIntersects, res.SelfIntersections);
+            Assert.Equal(1.0, res.HandleFraction);
+        }
+
+        [Fact]
+        public void Backtrack_ReturnsACleanMeshAtAFractionOfTheMotion()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            double shift = 1.5 * gap;
+            var h = Handles(mesh, shift);
+            var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true;
+            var res = d.Compute(h);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(res.Mesh));
+            Assert.InRange(res.HandleFraction, 0.5, 2.0 / 3.0);          // the cubes touch at 2/3 of the shift; 6 bisection steps
+            Assert.Equal(0.0, res.HandleFraction * 64 - Math.Floor(res.HandleFraction * 64));   // a multiple of 2^-6
+            // the handles are at the scaled positions, not at the requested ones
+            Assert.Equal(mesh.GetVertex(0).x + res.HandleFraction * shift, res.Mesh.GetVertex(0).x, 12);
+            Assert.True(res.Mesh.CheckValidity());
+        }
+
+        [Fact]
+        public void Backtrack_NoCleanFractionGivesACopyOfTheInput()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackSteps = 1;   // only t = 1/2 is tried
+            var res = d.Compute(Handles(mesh, 3.0 * gap));                                                          // and it intersects
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+            Assert.Equal(0.0, res.HandleFraction);
+            Assert.NotSame(mesh, res.Mesh);
+            AssertSameBits(mesh, res.Mesh);
+        }
+
+        [Fact]
+        public void InvalidBacktrackSteps_AreInvalidInput()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            foreach (int steps in new[] { 0, 21, -1 }) {
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackSteps = steps;
+                Assert.Equal(ArapMeshDeformer.Status.InvalidInput, d.Compute(Handles(mesh, 0.1 * gap)).Status);
+            }
+        }
+
+        [Fact]
+        public void PrepareSolve_WithBacktrack_EqualsCompute_AndIsRepeatableAcrossThreads()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var h = Handles(mesh, 1.5 * gap);
+            var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true;
+            var reference = d.Compute(h);
+            var prep = d.Prepare(h.Keys);
+            var results = new ArapMeshDeformer.ResultInfo[6];
+            Parallel.For(0, results.Length, i => results[i] = d.Solve(prep, h));
+            foreach (var r in results) {
+                Assert.Equal(reference.HandleFraction, r.HandleFraction);
+                Assert.Equal(reference.SelfIntersections, r.SelfIntersections);
+                AssertSameBits(reference.Mesh, r.Mesh);
+            }
+            var again = d.Compute(h);                                                                                // reuse of one instance
+            Assert.Equal(reference.HandleFraction, again.HandleFraction);
+            AssertSameBits(reference.Mesh, again.Mesh);
+        }
+
+        [Fact]
+        public void Backtrack_SimilarityAll_GivesTheSameFractionAndPowerOfTwoBitIdenticalMeshes()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var h = Handles(mesh, 1.5 * gap);
+            var d0 = new ArapMeshDeformer(mesh); d0.Options.BacktrackToClean = true;
+            var reference = d0.Compute(h);
+            Assert.InRange(reference.HandleFraction, 0.1, 0.99);
+            foreach (Similarity s in Similarity.All()) {
+                var moved = new DMesh3(mesh);
+                foreach (int v in moved.VertexIndices()) moved.SetVertex(v, s.Apply(mesh.GetVertex(v)));
+                var mapped = new Dictionary<int, Vector3d>();
+                foreach (var kv in h) mapped[kv.Key] = s.Apply(kv.Value);
+                var d = new ArapMeshDeformer(moved); d.Options.BacktrackToClean = true;
+                var res = d.Compute(mapped);
+                Assert.Equal(reference.HandleFraction, res.HandleFraction);
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+                double tol = Math.Max(1e-5, 64 * s.Resolution(mesh.GetBounds().DiagonalLength));
+                foreach (int v in mesh.VertexIndices()) {
+                    Vector3d back = s.Inverse(res.Mesh.GetVertex(v));
+                    if (s.IsExact) Assert.Equal(reference.Mesh.GetVertex(v), back);
+                    else Assert.True(reference.Mesh.GetVertex(v).Distance(back) <= tol, $"{s.Name}: {reference.Mesh.GetVertex(v).Distance(back):E3}");
+                }
+            }
+        }
+    }
+}

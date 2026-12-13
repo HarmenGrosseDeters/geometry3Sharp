@@ -19,6 +19,37 @@ namespace g3
             public double RelativeTolerance = 1e-8;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
+            /// <summary>
+            /// When true, the returned mesh of a <c>Success</c> or <c>MaxIterations</c> result is checked for self-intersections
+            /// (<see cref="MeshRepairMetrics.HasSelfIntersections"/>, exact) and the verdict is reported in <see cref="ResultInfo.SelfIntersections"/>.
+            /// Default false: nothing is checked and the result is bit for bit that without this option. ARAP minimizes a smooth energy and has
+            /// no contact term, so on real meshes a deformation of a few edge lengths often crosses the surface through itself
+            /// (docs/research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md: 56 % of the motions of a Thingi10K sample, also when the solve converged).
+            /// The check costs a median 2 % of a solve.
+            /// </summary>
+            public bool CheckSelfIntersections = false;
+            /// <summary>
+            /// When true (this implies the check), a result that intersects although the input does not is not returned as it is: the handle displacements
+            /// are scaled by a fraction t in [0, 1] and the fraction is bisected <see cref="BacktrackSteps"/> times, and the solve of a fraction at which the
+            /// check is clean replaces the result (<see cref="ResultInfo.HandleFraction"/> is that fraction; the handles are then at the scaled
+            /// positions, not at the requested ones). Intersection is not monotone in t, so the fraction is the largest clean one among those tried, not
+            /// the largest clean one; if none is clean it is 0 and the mesh is a copy of the input. Default false.
+            /// </summary>
+            public bool BacktrackToClean = false;
+            /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement). Default 6.</summary>
+            public int BacktrackSteps = 6;
+        }
+        /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
+        public enum SelfIntersectionStatus
+        {
+            /// <summary>The option is off, or the solve produced no mesh.</summary>
+            NotChecked,
+            /// <summary>The returned mesh has no self-intersection (exact check).</summary>
+            Clean,
+            /// <summary>The returned mesh intersects itself and the input does not (and no backtracking was requested).</summary>
+            Intersects,
+            /// <summary>The returned mesh intersects itself, but so does the input, so the crossings are not attributed to the deformation and nothing was backtracked.</summary>
+            InputIntersects
         }
         /// <summary>
         /// Success and MaxIterations carry a finite output mesh with exact handle positions;
@@ -37,6 +68,10 @@ namespace g3
             /// <summary>Energy of the returned mesh divided by twice the weighted sum of squared rest edge lengths (dimensionless, equal for all similarities); 0 for a rigid motion. Both are evaluated in the coordinates of each connected component normalized by its own extent, so a mesh of components of different size weights them equally, not by area. NaN when no iteration ran (all vertices are handles).</summary>
             public double Energy = double.NaN;
             public bool Converged { get { return Status == Status.Success; } }
+            /// <summary>Verdict of the self-intersection check of <see cref="Mesh"/>; <c>NotChecked</c> unless <see cref="Settings.CheckSelfIntersections"/> or <see cref="Settings.BacktrackToClean"/> is set.</summary>
+            public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
+            /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> had to scale the motion down (0: the returned mesh is a copy of the input).</summary>
+            public double HandleFraction = 1.0;
         }
 
         /// <summary>Test seam (internal): called for every Anderson candidate with the iteration, the history length it used and the candidate, which it may modify before the safeguard looks at it.</summary>
@@ -178,7 +213,8 @@ namespace g3
         {
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
-                   Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance);
+                   Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
+                   Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20;
         }
 
         /// <summary>
@@ -362,6 +398,33 @@ namespace g3
         }
 
         ResultInfo SolveCore(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
+        {
+            ResultInfo result = SolveUnchecked(prep, handles, initialPositions);
+            if (result.Mesh == null || !(Options.CheckSelfIntersections || Options.BacktrackToClean)) return result;
+            if (!gs.MeshRepairMetrics.HasSelfIntersections(result.Mesh)) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
+            if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; return result; }
+            if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.Intersects; return result; }
+            return Backtrack(prep, handles, result);
+        }
+
+        // Bisection of the fraction t of the handle displacement (rest position + t * (target - rest position)); lo is clean (0: the input), hi is not.
+        ResultInfo Backtrack(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, ResultInfo full)
+        {
+            ResultInfo best = null; double lo = 0, hi = 1;
+            for (int step = 0; step < Options.BacktrackSteps; ++step) {
+                double t = 0.5 * (lo + hi);
+                var scaled = new Dictionary<int, Vector3d>(handles.Count);
+                foreach (var h in handles) { Vector3d r = Mesh.GetVertex(h.Key); scaled[h.Key] = r + t * (h.Value - r); }
+                ResultInfo trial = SolveUnchecked(prep, scaled, null);
+                if (trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh)) { best = trial; best.HandleFraction = t; lo = t; }
+                else hi = t;
+            }
+            if (best == null) best = new ResultInfo { Status = Status.Success, Mesh = new DMesh3(Mesh), Iterations = 0, Residual = 0, Energy = 0, HandleFraction = 0 };
+            best.SelfIntersections = SelfIntersectionStatus.Clean;
+            return best;
+        }
+
+        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
         {
             var result = new ResultInfo { Status = Status.InvalidInput };
             var ids = prep.Ids; int n = ids.Count; var toIndex = prep.ToIndex;
