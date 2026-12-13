@@ -205,6 +205,14 @@ class Program
                     r["t_preremesh_ms"] = rsw.ElapsedMilliseconds; r["pre_tris"] = qin.TriangleCount; r["pre_closed"] = qin.IsClosed();
                 }
                 var qr = new QuadRemesher(qin) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength, PureQuads = Environment.GetEnvironmentVariable("BENCH_QUAD_PURE") == "1", PreserveCreases = Environment.GetEnvironmentVariable("BENCH_QUAD_CREASE") == "1", RemeshRetry = Environment.GetEnvironmentVariable("BENCH_QUAD_RETRY") != "0", RetryFinerScales = Environment.GetEnvironmentVariable("BENCH_QUAD_FINER") == "1", RetryAdaptedEdge = Environment.GetEnvironmentVariable("BENCH_QUAD_ADAPTED") == "1" };
+                // AUDIT (throwaway, #2535 kill audit): variant of a retry on the refused models only
+                const string AuditVariant = "base";
+                r["audit_variant"] = AuditVariant;
+                if (AuditVariant.StartsWith("floor")) qr.AdaptedEdgeFloor = double.Parse("0." + AuditVariant.Substring(5), System.Globalization.CultureInfo.InvariantCulture);
+                if (AuditVariant.StartsWith("wall")) {
+                    double wf = AuditVariant == "wallmild" ? 2.0 : 1.0, wmin = AuditVariant == "wallmild" ? 0.5 : 0.25;
+                    try { var wallF = RemeshSizing.FromWallThickness(mesh, wf, wmin * qr.TargetEdgeLength); double tgt = qr.TargetEdgeLength; qr.SizeFunction = wallF == null ? null : (Func<Vector3d, double>)(pt => { double w = wallF(pt); return double.IsNaN(w) ? tgt : Math.Min(tgt, w); }); } catch (Exception ex) { r["wall_error"] = ex.GetType().Name; }
+                }
                 var qsw = Stopwatch.StartNew();
                 try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
                 r["t_total_ms"] = qsw.ElapsedMilliseconds;
