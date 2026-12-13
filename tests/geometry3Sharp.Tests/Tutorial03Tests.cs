@@ -105,6 +105,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [Trait("Category", "Slow")] // First Theory row initializes shared Remesher(ApplySafePreset) + RemeshQualityPass + Hausdorff fixture (~1-7 s under parallel cold JIT)
         [InlineData(true)]
         [InlineData(false)]
         public void Tutorial03_QualityPassAndCertificate_Pow2ScalesBitIdentical(bool useLargeScale)
