@@ -154,7 +154,9 @@ namespace geometry3Sharp.Tests
         }
 
         // a tetrahedron without two faces, whose hole a-b-c-d has the diagonal ac as an existing edge; with d here the diagonal bd would fold, so the
-        // fill takes ac, which the back propagation splits at its midpoint: two triangles of the mesh change and touch the fill (the fill list lacks them)
+        // fill takes ac, which the back propagation splits at its midpoint: two triangles of the mesh change and touch the fill (the fill list lacks them).
+        // The fill triangles alone also give the decline here (known survivor: judging only FillTriangles passes this test; no fixture is known where
+        // only the changed halves intersect), so the test pins the split path (5 vertices), not the use of the changed triangles
         static DMesh3 TetraWithSplitDiagonal()
         {
             var m = new DMesh3();
@@ -182,7 +184,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
 
             DMesh3 a = TetraWithSplitDiagonal();
-            if (new AutoHoleFill(a, new MeshBoundaryLoops(a).Loops[0]) { TargetEdgeLength = 0.5 }.Apply())
+            var af = new AutoHoleFill(a, new MeshBoundaryLoops(a).Loops[0]) { TargetEdgeLength = 0.5 };
+            if (af.Apply())
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(a, true));
             else
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(a));
@@ -271,7 +274,7 @@ namespace geometry3Sharp.Tests
             int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(20, 0, 0)), c = m.AppendVertex(new Vector3d(0, 20, 0));
             m.AppendTriangle(a, b, c);
             for (int k = 0; k < 30; ++k) {
-                double x = 1 + 0.5 * k, y = 18 - 0.5 * k, z = 3 + 0.1 * k;
+                double x = 1 + 0.5 * k, y = 18 - 0.5 * k, z = -0.9 + 0.06 * k;     // (inside the box of the loop: z in [-1, 1])
                 int p = m.AppendVertex(new Vector3d(x, y, z)), q = m.AppendVertex(new Vector3d(x + 0.1, y, z)), r = m.AppendVertex(new Vector3d(x, y + 0.1, z));
                 m.AppendTriangle(p, q, r);
             }
@@ -279,6 +282,9 @@ namespace geometry3Sharp.Tests
             var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { a, b, c, d, e, f });
             Assert.True(grid.Intersects(d, e, f));
             Assert.True(MeshRepairMetrics.HasSelfIntersections(Add(m, d, e, f)));
+            // non-vacuous: the tiny triangles are in the grid (a candidate on one of them is found) and the candidate meets only the large triangle
+            Assert.True(grid.Intersects(m.AppendVertex(new Vector3d(1.02, 18.03, -0.95)), m.AppendVertex(new Vector3d(1.02, 18.03, -0.85)), m.AppendVertex(new Vector3d(1.05, 18.03, -0.9))));
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
         }
 
         static DMesh3 Add(DMesh3 m, int d, int e, int f) { var c = new DMesh3(m); c.AppendTriangle(d, e, f); return c; }
@@ -391,6 +397,134 @@ namespace geometry3Sharp.Tests
             Assert.True(fc.AvoidanceStopped);
             Assert.InRange(fc.AvoidanceWork, cap, cap + 200000);
             if (ok) Assert.False(SmoothedHoleFill.FillIntersectsMesh(c, Enumerable.Range(0, c.MaxTriangleID)));
+        }
+
+
+        [Fact]
+        public void Auto_WhenMinimalAndLiepaDecline_UsesTheSmoothedFill_AndNamesIt()
+        {
+            // the stages above are switched off by hand (stand-ins for a loop above Liepa's MaxLoopVertices and a declined minimal fill)
+            DMesh3 Plate() {
+                var p = new DMesh3();
+                const int N = 21;
+                var id = new int[N, N];
+                for (int i = 0; i < N; ++i) for (int j = 0; j < N; ++j) id[i, j] = p.AppendVertex(new Vector3d(i, j, 0.05 * Math.Sin(i * 0.7) * Math.Cos(j * 0.9)));
+                for (int i = 0; i + 1 < N; ++i) for (int j = 0; j + 1 < N; ++j) {
+                    p.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]); p.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+                }
+                foreach (int t in p.TriangleIndices().ToList())
+                    if (p.GetTriCentroid(t).Distance(new Vector3d(10, 10, 0)) < 3.2) p.RemoveTriangle(t, true, false);
+                return p;
+            }
+            var m = Plate();
+            EdgeLoop hole = new MeshBoundaryLoops(m).Loops.OrderBy(l => l.VertexCount).First();
+            var f = new AutoHoleFill(m, hole) { TargetEdgeLength = 0.7, SkipMinimal = true, LiepaMaxLoopVertices = 3 };
+            Assert.True(f.Apply());
+            Assert.Equal("smoothed", f.UsedFill);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+            var l2 = Plate();
+            var g = new AutoHoleFill(l2, new MeshBoundaryLoops(l2).Loops.OrderBy(l => l.VertexCount).First()) { TargetEdgeLength = 0.7, SkipMinimal = true };
+            Assert.True(g.Apply());
+            Assert.Equal("liepa", g.UsedFill);
+        }
+
+        // ---- the scan of FillIntersectsMesh: chunks of 16384 ids, parallel above 4 chunks ----
+        // the fill is triangle 0 (flat, z = 0); the other triangles are far away tiny ones, except the one at pierceId, which pierces triangle 0
+        static DMesh3 BigScan(int count, int pierceId)
+        {
+            var m = new DMesh3();
+            m.AppendTriangle(m.AppendVertex(new Vector3d(0, 0, 0)), m.AppendVertex(new Vector3d(1, 0, 0)), m.AppendVertex(new Vector3d(0, 1, 0)));
+            for (int k = 1; k < count; ++k) {
+                if (k == pierceId) {
+                    m.AppendTriangle(m.AppendVertex(new Vector3d(0.2, 0.2, -1)), m.AppendVertex(new Vector3d(0.3, 0.2, 1)), m.AppendVertex(new Vector3d(0.2, 0.3, 1)));
+                    continue;
+                }
+                double x = 1000 + k;
+                m.AppendTriangle(m.AppendVertex(new Vector3d(x, 0, 0)), m.AppendVertex(new Vector3d(x + 0.5, 0, 0)), m.AppendVertex(new Vector3d(x, 0.5, 0)));
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(16383)] [InlineData(16384)] [InlineData(32767)] [InlineData(32768)] [InlineData(65535)] [InlineData(65536)] [InlineData(70000 - 1)]
+        public void Scan_FindsAPiercingTriangleAtEveryIdIncludingChunkEnds(int pierceId)
+        {
+            const int Count = 70000;      // (more than 4 chunks of 16384 ids: the parallel path)
+            DMesh3 m = BigScan(Count, pierceId);
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 0 }));
+        }
+
+        [Fact]
+        public void Scan_WithoutAPiercingTriangle_FindsNone()
+        {
+            Assert.False(SmoothedHoleFill.FillIntersectsMesh(BigScan(70000, -1), new[] { 0 }));
+        }
+
+        [Theory]
+        [InlineData(1)] [InlineData(16383)] [InlineData(16384)] [InlineData(65536)] [InlineData(70000 - 1)]
+        public void Scan_ParallelEqualsSerial_InAnyOrder(int pierceId)
+        {
+            DMesh3 m = BigScan(70000, pierceId);
+            bool parallel = SmoothedHoleFill.FillIntersectsMesh(m, new[] { 0 });
+            foreach (int order in new[] { 0, -1, 7 }) {
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = order;
+                try { Assert.Equal(parallel, SmoothedHoleFill.FillIntersectsMesh(m, new[] { 0 })); }
+                finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            }
+            Assert.True(parallel);
+        }
+
+        // the cheap corner rejection of the scan: a triangle whose two corners lie beyond one face of the fill's box and whose third corner is inside
+        // still meets the fill; every axis, both sides and each corner as the inside one (a rejection that leaves out a corner drops it)
+        [Theory]
+        [InlineData(0, 1, 0)] [InlineData(0, 1, 1)] [InlineData(0, 1, 2)] [InlineData(0, -1, 0)] [InlineData(0, -1, 1)] [InlineData(0, -1, 2)]
+        [InlineData(1, 1, 0)] [InlineData(1, 1, 1)] [InlineData(1, 1, 2)] [InlineData(1, -1, 0)] [InlineData(1, -1, 1)] [InlineData(1, -1, 2)]
+        [InlineData(2, 1, 0)] [InlineData(2, 1, 1)] [InlineData(2, 1, 2)] [InlineData(2, -1, 0)] [InlineData(2, -1, 1)] [InlineData(2, -1, 2)]
+        public void Scan_CornerRejection_KeepsATriangleWhoseThirdCornerReachesIn(int axis, int sign, int insideCorner)
+        {
+            // base frame: the fill (0,0,0) (1,0,0) (0,1,0); the other triangle has two corners at x = -0.1 (beyond the box) and one at x = 0.2,
+            // its edges crossing the plane z = 0 inside the fill
+            Vector3d[] other = { new Vector3d(-0.1, 0.2, -1), new Vector3d(-0.1, 0.3, -1), new Vector3d(0.2, 0.2, 1) };
+            Vector3d[] fill = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0) };
+            Vector3d Map(Vector3d v) {
+                double[] c = { sign * v.x, v.y, v.z };      // (x on the axis, mirrored for sign -1)
+                var r = new double[3];
+                r[axis] = c[0]; r[(axis + 1) % 3] = c[1]; r[(axis + 2) % 3] = c[2];
+                return new Vector3d(r[0], r[1], r[2]);
+            }
+            var m = new DMesh3();
+            m.AppendTriangle(m.AppendVertex(Map(fill[0])), m.AppendVertex(Map(fill[1])), m.AppendVertex(Map(fill[2])));
+            Vector3d[] o = Rotate(other, insideCorner);
+            m.AppendTriangle(m.AppendVertex(Map(o[0])), m.AppendVertex(Map(o[1])), m.AppendVertex(Map(o[2])));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m), "setup: the triangles intersect");
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 0 }));
+        }
+
+        // the corner list rotated so that the corner with x = 0.2 stands at index k
+        static Vector3d[] Rotate(Vector3d[] other, int k)
+        {
+            var r = new Vector3d[3];
+            for (int i = 0; i < 3; ++i) r[(i + k + 1) % 3] = other[i];
+            return r;
+        }
+
+        // the wrap step of MeshRobustRepair fills with the unchecked minimal fill (it resolves the cuts itself): on a hole whose minimal fill cuts,
+        // RobustRepairWrapHoleFill.Fill gives that fill, not the fan that a declined checked fill would fall back to
+        [Fact]
+        public void RobustRepairWrap_UsesTheUncheckedMinimalFill()
+        {
+            Case c = cases.Value.First(x => x.MinimalCuts);
+            DMesh3 m = new DMesh3(c.Punched);
+            // a far closed tetrahedron: the hole is short against the diagonal of the mesh
+            int a = m.AppendVertex(new Vector3d(500, 0, 0)), b = m.AppendVertex(new Vector3d(501, 0, 0)), d = m.AppendVertex(new Vector3d(500, 1, 0)), e = m.AppendVertex(new Vector3d(500, 0, 1));
+            m.AppendTriangle(a, d, b); m.AppendTriangle(a, b, e); m.AppendTriangle(b, d, e); m.AppendTriangle(a, e, d);
+            DMesh3 filled = RobustRepairWrapHoleFill.Fill(m, 1.0, 1e6, null, out int nFilled, out int nCand);
+            Assert.NotNull(filled);
+            Assert.Equal(1, nFilled);
+            var expect = new DMesh3(m);
+            Assert.True(new MinimalHoleFill(expect, Loop(expect)) { CheckFill = false }.Apply());
+            Assert.Equal(Key(expect), Key(filled));
         }
 
         // Slow: runs Auto, Minimal and Liepa on every scene case (about 5 s).

@@ -104,6 +104,8 @@ namespace gs
             FillTriangles = new int[0];
             FailureReason = "";
             MaxDihedralAngle = double.NaN;
+            AvoidanceStopped = false;
+            AvoidanceWork = 0;
 
             if (Mesh == null)
                 return fail("mesh is null");
@@ -167,8 +169,6 @@ namespace gs
             OldTriangleGrid old = AvoidMeshIntersections ? OldTriangleGrid.TryBuild(Mesh, V) : null;
             OldTriangleGrid gridUsed = old;
             bool skippedCandidate = false;
-            AvoidanceStopped = false;
-            AvoidanceWork = 0;
 
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {

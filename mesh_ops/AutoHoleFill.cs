@@ -42,6 +42,11 @@ namespace gs
         /// <summary> Currently never set by Apply() (stays null): use MinimalHoleFill directly to get the fill triangles </summary>
         public int[] FillTriangles;
 
+        /// <summary> (tests) the longest loop the Liepa stage takes; null = its default </summary>
+        internal int? LiepaMaxLoopVertices;
+        /// <summary> (tests) the minimal stage declines without trying </summary>
+        internal bool SkipMinimal;
+
         /// <summary> the filler that made the fill of the last Apply(): "minimal", "liepa" or "smoothed" ("" after a false one) </summary>
         public string UsedFill = "";
 
@@ -144,6 +149,7 @@ namespace gs
         bool fill_liepa()
         {
             LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
+            if (LiepaMaxLoopVertices.HasValue) liepa.MaxLoopVertices = LiepaMaxLoopVertices.Value;
             return liepa.Apply();
         }
 
@@ -184,6 +190,7 @@ namespace gs
 
         bool fill_minimal()
         {
+            if (SkipMinimal) return false;
             MinimalHoleFill minfill = new MinimalHoleFill(Mesh, FillLoop);
             bool bOK = minfill.Apply();
             return bOK;

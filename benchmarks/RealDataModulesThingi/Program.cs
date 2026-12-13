@@ -414,13 +414,6 @@ static class Program
                     switch (filler) {
                         case "minimal": {
                             var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles;
-                            {   // (#2657: is the unchecked Minimal fill the same on a second run)
-                                string K(DMesh3 q) => string.Join(";", q.TriangleIndices().Select(t => q.GetTriangle(t)).Select(t => t.a + "," + t.b + "," + t.c).OrderBy(x => x, StringComparer.Ordinal));
-                                var u1 = new DMesh3(punched); var u2 = new DMesh3(punched);
-                                new MinimalHoleFill(u1, new MeshBoundaryLoops(u1).Loops[0]) { CheckFill = false }.Apply();
-                                new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
-                                row[k + "_repeat_same"] = K(u1) == K(u2);
-                            }
                             minimalReason = f.FailureReason;
                             break;
                         }
@@ -432,10 +425,19 @@ static class Program
                 } catch (Exception e) { Defect(filler + "_exception", 1); row[k + "_error"] = Head(e.GetType().Name + ": " + e.Message); continue; }
                 row[k + "_ms"] = sw.ElapsedMilliseconds;
                 if (filler == "minimal") {   // (after the timing: these runs are not part of minimal_ms)
+                            {   // (#2657: is the unchecked Minimal fill the same on a second run)
+                                string K(DMesh3 q) => string.Join(";", q.TriangleIndices().Select(t => q.GetTriangle(t)).Select(t => t.a + "," + t.b + "," + t.c).OrderBy(x => x, StringComparer.Ordinal));
+                                var u1 = new DMesh3(punched); var u2 = new DMesh3(punched);
+                                new MinimalHoleFill(u1, new MeshBoundaryLoops(u1).Loops[0]) { CheckFill = false }.Apply();
+                                new MinimalHoleFill(u2, new MeshBoundaryLoops(u2).Loops[0]) { CheckFill = false }.Apply();
+                                row[k + "_repeat_same"] = K(u1) == K(u2);
+                            }
                             if (!ok) row[k + "_reason"] = Head(minimalReason);
                             {   // (#2657: the unchecked fill = the behaviour before the check, for the comparison within one run)
                                 var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
+                                var swu = Stopwatch.StartNew();
                                 row[k + "_unchecked_ok"] = uf.Apply();
+                                row[k + "_unchecked_ms"] = swu.ElapsedMilliseconds;
                                 if (row[k + "_unchecked_ok"] is bool ub && ub) row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true);
                             }
                 }
@@ -491,8 +493,52 @@ static class Program
                 if (fillArea / removedArea > 4) Defect(filler + "_area_blowup", fillArea / removedArea);
             }
         }
+        BulkHoleFill(mesh, seed);
         row["holes_done"] = holesDone;
         if (holesDone == 0) { refused = "no punchable hole"; }
+    }
+
+    // #2657: many holes of 10 triangles in one mesh, filled one after the other by the checked and by the unchecked Minimal fill (the cost of the check per hole)
+    static void BulkHoleFill(DMesh3 mesh, ulong seed)
+    {
+        int holes = Math.Min(100, mesh.TriangleCount / 200);
+        if (holes < 5) return;
+        var rng = new Rng(seed ^ 0xB01D5EEDUL);
+        var m = new DMesh3(mesh);
+        var used = new HashSet<int>();
+        int made = 0;
+        for (int attempt = 0; attempt < holes * 20 && made < holes; ++attempt) {
+            int t0 = rng.Below(m.MaxTriangleID);
+            if (!m.IsTriangle(t0) || used.Contains(t0)) continue;
+            var set = new List<int> { t0 }; var inSet = new HashSet<int> { t0 };
+            for (int qi = 0; qi < set.Count && set.Count < 10; ++qi)
+                foreach (int nb in m.TriTrianglesItr(set[qi])) { if (set.Count >= 10) break; if (inSet.Add(nb)) set.Add(nb); }
+            if (set.Count < 10) continue;
+            // (keep the holes apart: no triangle around a removed one is shared with another hole)
+            var halo = new HashSet<int>(set);
+            foreach (int t in set) foreach (int nb in m.TriTrianglesItr(t)) halo.Add(nb);
+            if (halo.Any(used.Contains)) continue;
+            foreach (int t in halo) used.Add(t);
+            foreach (int t in set) m.RemoveTriangle(t, true, false);
+            ++made;
+        }
+        var probe = new MeshBoundaryLoops(m) { SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Ignore };
+        if (probe.Loops.Count < 5 || probe.Loops.Count > made + 50) return;
+        row["bulk_holes"] = probe.Loops.Count;
+        foreach (bool check in new[] { true, false }) {
+            var c = new DMesh3(m);
+            var loops = new MeshBoundaryLoops(c) { SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Ignore }.Loops.ToList();
+            int declined = 0, okCount = 0;
+            var sw = Stopwatch.StartNew();
+            foreach (EdgeLoop l in loops) {
+                try { if (new MinimalHoleFill(c, l) { CheckFill = check }.Apply()) ++okCount; else ++declined; }
+                catch (Exception) { ++declined; }
+            }
+            string name = check ? "bulk_checked" : "bulk_unchecked";
+            row[name + "_ms"] = sw.ElapsedMilliseconds; row[name + "_ok"] = okCount; row[name + "_declined"] = declined;
+            if (!check) row["bulk_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(c, true);
+            else row["bulk_checked_notclean"] = MeshRobustRepair.NotCleanReason(c, true);
+        }
     }
 
     static int[] NewTriangles(DMesh3 before, DMesh3 after)
