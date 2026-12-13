@@ -155,6 +155,7 @@ namespace LigniteDesktop
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
+                _qualityModel = null; UpdateQualityUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
                 SyncWaterUi();
@@ -862,7 +863,7 @@ namespace LigniteDesktop
             bool alongY = SectionAlongYCheck.IsChecked == true;
             Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
             Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-            Viewport.SetSection(GeologySurfaces.BuildSection(_store, a, b, Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0)));
             _sectionFor = _store;
         }
 
@@ -895,6 +896,9 @@ namespace LigniteDesktop
             }
             if (name == "solve_groundwater_darcy") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
+            }
+            if (name == "build_tet_quality_model") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
             }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());

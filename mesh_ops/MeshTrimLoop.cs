@@ -150,7 +150,7 @@ namespace g3
             borderTris.SelectVertexOneRings(loopVerts);
             borderTris.ExpandToOneRingNeighbours(RemeshBorderRings);
 
-            RegionRemesher remesh = new RegionRemesher(Mesh, borderTris.ToArray());
+            RegionRemesher remesh = new RegionRemesher(Mesh, borderTris.ToArray()) { MinTriangleQuality = 0 };
             remesh.Region.MapVerticesToSubmesh(loopVerts);
 
             double target_len = TargetEdgeLength;

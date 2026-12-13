@@ -502,7 +502,7 @@ namespace geometry3Sharp.Tests
             double target = 0.08 * input.CachedBounds.DiagonalLength;
             CurvatureSizingExample.Run(m, target, 1e-3, walls: true);
             // the same remesh without the fields
-            var rem = new Remesher(plain);
+            var rem = new Remesher(plain) { MinTriangleQuality = 0 };
             rem.SetTargetEdgeLength(target);
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, 30);
@@ -1554,6 +1554,122 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, hollowOp.Result.CellCount);
             Assert.Equal(28.0, hollowOp.Result.Cells[0].Volume, 12);
             Assert.Equal(28.0, hollowOp.Result.Cells[1].Volume, 12);
+        }
+
+        [Fact]
+        public void Tutorial01MeshCreationAndQueriesExample_RunsOldAndNewRoutesAndVerifiesDifferences()
+        {
+            var tet = Tutorial01MeshCreationAndQueriesExample.BuildUnitTetrahedron();
+            var tetInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(tet);
+            Assert.Equal(4, tetInfo.VertexCount);
+            Assert.Equal(4, tetInfo.TriangleCount);
+            Assert.True(tetInfo.IsClosed);
+            Assert.True(tetInfo.CheckValidity);
+            Assert.Equal("", tetInfo.NotCleanReason);
+            Assert.Equal(1.0 / 6.0, tetInfo.Volume, 12);
+
+            var sphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(16);
+            var sphereInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(sphere);
+            Assert.Equal(1352, sphereInfo.VertexCount);
+            Assert.Equal(2700, sphereInfo.TriangleCount);
+            Assert.True(sphereInfo.IsClosed);
+            Assert.True(sphereInfo.CheckValidity);
+            Assert.Equal("", sphereInfo.NotCleanReason);
+            Assert.True(sphereInfo.Volume > 4.0);
+
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                var io = Tutorial01MeshCreationAndQueriesExample.CompareFileIo(dir, sphere);
+                var byFmt = io.ToDictionary(x => x.Format);
+                Assert.True(byFmt["stl-binary"].MaxVertexError > 0.05, $"bin stl error={byFmt["stl-binary"].MaxVertexError}");
+                Assert.True(byFmt["stl-ascii"].MaxVertexError < 1e-9, $"asc stl error={byFmt["stl-ascii"].MaxVertexError}");
+                Assert.True(byFmt["ply-binary"].MaxVertexError < 1e-12, $"ply error={byFmt["ply-binary"].MaxVertexError}");
+                Assert.True(byFmt["glb"].MaxVertexError < 1e-5, $"glb error={byFmt["glb"].MaxVertexError}");
+                Assert.True(byFmt["3mf"].MaxVertexError < 1e-9, $"3mf error={byFmt["3mf"].MaxVertexError}");
+                Assert.False(byFmt["stl-binary"].Closed, "binary STL at UTM collapses edges into an unclosed mesh");
+                foreach (string fmt in new[] { "stl-ascii", "ply-binary", "glb", "3mf" })
+                    Assert.True(byFmt[fmt].Closed, fmt);
+            } finally {
+                Directory.Delete(dir, true);
+            }
+
+            var wt = Tutorial01MeshCreationAndQueriesExample.VerifyWatertightQueries(sphere);
+            Assert.Equal(386, wt.WatertightTotalRays);
+            Assert.Equal(386, wt.WatertightHits);
+            Assert.True(wt.InsideInterior);
+            Assert.False(wt.InsideExterior);
+            Assert.Equal(1.0, wt.WindingInterior, 12);
+            Assert.Equal(0.0, wt.WindingExterior, 12);
+            Assert.Equal(0.5, wt.WindingFace, 12);
+            Assert.Equal(0.25, wt.WindingEdge, 12);
+            Assert.Equal(0.125, wt.WindingCorner, 12);
+            Assert.Equal(162, wt.BruteForceCount);
+            Assert.Equal(162, wt.TraversalCount);
+
+            var batch = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 2048);
+            Assert.Equal(2048, batch.QueryCount);
+            Assert.True(batch.RayHits > 1500);
+            Assert.Equal(1024, batch.InsideCount);
+            Assert.Equal(0, batch.RayMismatches);
+            Assert.Equal(0, batch.NearestMismatches);
+            Assert.Equal(0, batch.InsideMismatches);
+            Assert.Equal(0, batch.ExactWindingVsCrossingsMismatches);
+
+            var warmed = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 64, warmupRuns: 1, timedRuns: 3);
+            Assert.Equal(0, warmed.RayMismatches);
+            Assert.Equal(0, warmed.NearestMismatches);
+            Assert.Equal(0, warmed.InsideMismatches);
+            Assert.Equal(0, warmed.ExactWindingVsCrossingsMismatches);
+        }
+
+        [Fact]
+        public void Tutorial02MeshSimplificationExample_RunsOldAndNewRoutesAndVerifiesDifferences()
+        {
+            var utm = Tutorial02MeshSimplificationExample.InspectClassicVsUtmAndBoundary();
+            Assert.Equal(2700, utm.InputSphereTriangles);
+            Assert.Equal(500, utm.OriginReducedTriangles);
+            Assert.Equal(500, utm.UtmReducedTriangles);
+            Assert.True(utm.UtmHausdorffUpper < 0.02, $"UtmHausdorffUpper={utm.UtmHausdorffUpper}");
+            Assert.True(utm.UtmCheckValidity);
+            Assert.Equal("", utm.UtmNotCleanReason);
+            Assert.Equal(128, utm.PlateInputTriangles);
+            Assert.Equal(32, utm.UnconstrainedReducedTriangles);
+            Assert.True(utm.UnconstrainedMaxBoundaryDrift > 0.25, $"UnconstrainedMaxBoundaryDrift={utm.UnconstrainedMaxBoundaryDrift}");
+            Assert.Equal(32, utm.DefaultReducedTriangles);
+            Assert.True(utm.DefaultMaxBoundaryDrift < 1e-12, $"DefaultMaxBoundaryDrift={utm.DefaultMaxBoundaryDrift}");
+
+            var dev = Tutorial02MeshSimplificationExample.CompareOneSidedVsTwoSidedDeviation(0.05);
+            Assert.Equal(22, dev.InputTriangles);
+            Assert.Equal(1.5, dev.InputMaxZ, 12);
+            Assert.Equal(EnvelopeStatus.Ready, dev.EnvelopeStatus);
+            Assert.Equal(14, dev.OneSidedTriangles);
+            Assert.True(dev.OneSidedMaxZ < 1.01, $"OneSidedMaxZ={dev.OneSidedMaxZ}");
+            Assert.True(dev.OneSidedResToInUpper <= 0.05 + 1e-9, $"OneSidedResToIn={dev.OneSidedResToInUpper}");
+            Assert.Equal(0.5, dev.OneSidedInToResUpper, 4);
+            Assert.Equal(14, dev.OneSidedEnvelopeInside);
+            Assert.Equal(20, dev.TwoSidedTriangles);
+            Assert.Equal(1.5, dev.TwoSidedMaxZ, 12);
+            Assert.True(dev.TwoSidedResToInUpper <= 0.05 + 1e-9, $"TwoSidedResToIn={dev.TwoSidedResToInUpper}");
+            Assert.True(dev.TwoSidedInToResUpper <= 0.05 + 1e-9, $"TwoSidedInToRes={dev.TwoSidedInToResUpper}");
+            Assert.Equal(20, dev.TwoSidedEnvelopeInside);
+
+            var si = Tutorial02MeshSimplificationExample.CompareSelfIntersectionGuard();
+            Assert.Equal(92, si.InputTriangles);
+            Assert.Equal(36, si.UnsafeTriangles);
+            Assert.Equal("self-intersections", si.UnsafeNotCleanReason);
+            Assert.Equal(36, si.SafeTriangles);
+            Assert.Equal("", si.SafeNotCleanReason);
+
+            var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
+                44, 1e-6, warmupRuns: 1, timedRuns: 1);
+            Assert.Equal(22188, part.InputTriangles);
+            Assert.Equal(940, part.SerialTriangles);
+            Assert.Equal(970, part.PartitionedSerialTriangles);
+            Assert.Equal(970, part.PartitionedParallelTriangles);
+            Assert.True(part.UsedPartition);
+            Assert.Equal(0, part.ParallelVsSerialBitMismatches);
+            Assert.Equal("", part.PartitionedNotCleanReason);
+            Assert.True(part.PartitionedParallelMs > 0);
         }
     }
 }

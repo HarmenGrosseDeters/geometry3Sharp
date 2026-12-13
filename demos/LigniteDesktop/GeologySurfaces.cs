@@ -1,6 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 using System.Numerics;
+using g3;
+using gs;
 
 namespace LigniteDesktop
 {
@@ -111,6 +115,756 @@ namespace LigniteDesktop
             }
             mesh.Positions = pos.ToArray(); mesh.Colors = col.ToArray(); mesh.Indices = idx.ToArray();
             return mesh;
+        }
+
+        /// <summary>
+        /// Vertical section coloured either by geological lithology (default) or by an interpolated coal quality field inside the seam layers.
+        /// Falls back to lithology when <paramref name="qualityModel"/> is null, failed (<c>!Ok</c>), or has no valid boreholes.
+        /// </summary>
+        public static SubsurfaceMesh BuildQualitySection(
+            DgmTileStore store, Vector2 a, Vector2 b, SeamTetBlockModel qualityModel,
+            QualityOverlayField field, double stepM = 10.0, double maxDepthM = 480.0)
+        {
+            if (qualityModel == null || !qualityModel.Ok || qualityModel.Boreholes.Count == 0 || field == QualityOverlayField.Lithology)
+                return BuildSection(store, a, b, stepM, maxDepthM);
+
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            double len = Vector2.Distance(a, b);
+            int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
+            var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
+            double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
+            int bands = DgmTileStore.LayerTable.Count;
+            for (int i = 0; i <= n; ++i) {
+                float t = (float)i / n;
+                double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
+                double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
+                foreach (var l in DgmTileStore.LayerTable) {
+                    double zTopL = Math.Min(zref - l.d0, zt);
+                    double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                    Vector3 cTop = ClassColor(l.cls), cBot = cTop;
+                    if (l.cls == 3 && zTopL > zBotL + 1e-3) {
+                        if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zTopL),
+                                out double calTop, out double ashTop, out double sulTop, out CoalQualityClass clsTop, out _))
+                            cTop = SeamBlockModelBuilder.QualityColor(field, calTop, ashTop, sulTop, clsTop);
+                        if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zBotL),
+                                out double calBot, out double ashBot, out double sulBot, out CoalQualityClass clsBot, out _))
+                            cBot = SeamBlockModelBuilder.QualityColor(field, calBot, ashBot, sulBot, clsBot);
+                    }
+                    pos.Add(new Vector3((float)x, (float)y, (float)zTopL)); col.Add(cTop);
+                    pos.Add(new Vector3((float)x, (float)y, (float)zBotL)); col.Add(cBot);
+                }
+            }
+            for (int i = 0; i < n; ++i)
+                for (int k = 0; k < bands; ++k) {
+                    uint t0 = (uint)(i * bands * 2 + 2 * k), b0 = t0 + 1, t1 = t0 + (uint)(bands * 2), b1 = t1 + 1;
+                    idx.Add(t0); idx.Add(b0); idx.Add(b1);
+                    idx.Add(t0); idx.Add(b1); idx.Add(t1);
+                }
+            mesh.Positions = pos.ToArray(); mesh.Colors = col.ToArray(); mesh.Indices = idx.ToArray();
+            return mesh;
+        }
+    }
+
+    public enum CoalQualityClass
+    {
+        HighGrade = 0,
+        Standard = 1,
+        LowGrade = 2,
+        Waste = 3
+    }
+
+    public enum QualityOverlayField
+    {
+        Lithology = 0,
+        CalorificValue = 1,
+        AshPercent = 2,
+        SulphurPercent = 3,
+        QualityClass = 4
+    }
+
+    public enum SeamBlockModelStatus
+    {
+        Ok = 0,
+        InvalidInput = 1,
+        BooleanFailed = 2,
+        TetrahedralizationFailed = 3,
+        VolumeDriftExceeded = 4,
+        NoBoreholes = 5
+    }
+
+    public sealed class BoreholeSample
+    {
+        public string Name { get; set; } = "";
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+        public double CalorificMJPerKg { get; set; }
+        public double AshPercent { get; set; }
+        public double SulphurPercent { get; set; }
+        /// <summary> Derived consistently from calorific value, ash, and sulphur thresholds. </summary>
+        public CoalQualityClass Class => SeamBlockModelBuilder.Classify(CalorificMJPerKg, AshPercent, SulphurPercent);
+    }
+
+    public sealed class TetQualityRecord
+    {
+        public Vector3d Centroid { get; set; }
+        public double VolumeM3 { get; set; }
+        public double Tonnes { get; set; }
+        public double CalorificMJPerKg { get; set; }
+        public double AshPercent { get; set; }
+        public double SulphurPercent { get; set; }
+        public CoalQualityClass Class { get; set; }
+    }
+
+    public sealed class QualityClassSummary
+    {
+        public CoalQualityClass Class { get; set; }
+        public int WholeTetCount { get; set; }
+        public double WholeVolumeM3 { get; set; }
+        public double WholeTonnes { get; set; }
+        public int RemainingTetCount { get; set; }
+        public double RemainingVolumeM3 { get; set; }
+        public double RemainingTonnes { get; set; }
+        public double MeanCalorificMJPerKg { get; set; }
+        public double MeanAshPercent { get; set; }
+        public double MeanSulphurPercent { get; set; }
+    }
+
+    public sealed class SeamTetBlockModel
+    {
+        public SeamBlockModelStatus Status { get; set; } = SeamBlockModelStatus.Ok;
+        public bool Ok => Status == SeamBlockModelStatus.Ok;
+        public string Error { get; set; } = "";
+        /// <summary> Always true for procedurally generated borehole models in this demo (not a resource estimate). </summary>
+        public bool Synthetic { get; set; } = true;
+        public int Seed { get; set; }
+        /// <summary> Assumed in-bank lignite density from <see cref="DgmTileStore.ClassDensity"/>[3] (1.3 t/m³; demo as-received basis for MJ/kg). </summary>
+        public double DensityTPerM3 { get; set; } = 1.3;
+        public List<BoreholeSample> Boreholes { get; } = new List<BoreholeSample>();
+        public List<TetMesh3> WholeMeshes { get; } = new List<TetMesh3>();
+        public List<TetMesh3> RemainingMeshes { get; } = new List<TetMesh3>();
+        public List<TetQualityRecord> WholeRecords { get; } = new List<TetQualityRecord>();
+        public List<TetQualityRecord> RemainingRecords { get; } = new List<TetQualityRecord>();
+        public List<QualityClassSummary> ByClass { get; } = new List<QualityClassSummary>();
+        /// <summary> Closed surface mesh volume before alpha-wrap (exact prism / exact boolean result). </summary>
+        public double WholeSurfaceVolumeM3 { get; set; }
+        /// <summary> Closed surface mesh volume after exact boolean pit cut (used for tonnes to avoid alpha-wrap noise). </summary>
+        public double RemainingSurfaceVolumeM3 { get; set; }
+        public double WholeTetVolumeM3 { get; set; }
+        public double RemainingTetVolumeM3 { get; set; }
+        public double MaxVolumeDriftPercent { get; set; }
+        public double VolumeDriftTolerancePercent { get; set; } = 15.0;
+        public bool VolumeDriftFlagged => MaxVolumeDriftPercent > 10.0;
+        public double WholeTotalVolumeM3 { get; set; }
+        public double WholeTotalTonnes { get; set; }
+        public double RemainingTotalVolumeM3 { get; set; }
+        public double RemainingTotalTonnes { get; set; }
+        public double MinedOutVolumeM3 => Math.Max(0.0, WholeTotalVolumeM3 - RemainingTotalVolumeM3);
+        public double MinedOutTonnes => Math.Max(0.0, WholeTotalTonnes - RemainingTotalTonnes);
+        public double BooleanMs { get; set; }
+        public double TetMs { get; set; }
+        public double MinDihedralDeg { get; set; } = 180.0;
+        public double MaxDihedralDeg { get; set; }
+        public double WorstRadiusEdge { get; set; }
+        public bool BooleanClean { get; set; } = true;
+        public List<string> ValidityIssues { get; } = new List<string>();
+        public List<string> Diagnostics { get; } = new List<string>();
+
+        public (double Calorific, double Ash, double Sulphur, CoalQualityClass Class) EvaluateAt(Vector3d p, double power = SeamBlockModelBuilder.DefaultIdwPower)
+            => SeamBlockModelBuilder.InterpolateIdw(Boreholes, p, power);
+    }
+
+    /// <summary>
+    /// Builds constrained tetrahedral block models of the lignite seam and subtracts the active pit void with <see cref="ExactMeshBoolean"/>
+    /// to quantify in-ground coal tonnes by quality class from synthetic boreholes. Outputs are synthetic demo figures, not a resource estimate.
+    /// </summary>
+    public static class SeamBlockModelBuilder
+    {
+        /// <summary> Vertical distance multiplier in IDW so horizontal continuity along stratified coal seams outweighs vertical separation. </summary>
+        public const double VerticalAnisotropyWeight = 2.5;
+        /// <summary> Default IDW distance exponent. </summary>
+        public const double DefaultIdwPower = 3.5;
+
+        static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+        public static CoalQualityClass Classify(double calorificMJPerKg, double ashPercent, double sulphurPercent)
+        {
+            if (ashPercent > 25.0 || calorificMJPerKg < 6.5) return CoalQualityClass.Waste;
+            if (calorificMJPerKg >= 10.5 && ashPercent <= 10.0 && sulphurPercent <= 0.6) return CoalQualityClass.HighGrade;
+            if (calorificMJPerKg >= 8.5 && ashPercent <= 18.0 && sulphurPercent <= 1.2) return CoalQualityClass.Standard;
+            return CoalQualityClass.LowGrade;
+        }
+
+        public static Vector3 QualityColor(QualityOverlayField field, double cal, double ash, double sul, CoalQualityClass cls)
+        {
+            static Vector3 Ramp(double t, Vector3 low, Vector3 mid, Vector3 high)
+            {
+                float u = (float)Math.Clamp(t, 0.0, 1.0);
+                return u < 0.5f
+                    ? Vector3.Lerp(low, mid, u * 2f)
+                    : Vector3.Lerp(mid, high, (u - 0.5f) * 2f);
+            }
+            return field switch {
+                QualityOverlayField.CalorificValue => Ramp((cal - 6.0) / 6.5, new Vector3(0.75f, 0.18f, 0.15f), new Vector3(0.95f, 0.78f, 0.18f), new Vector3(0.15f, 0.80f, 0.35f)),
+                QualityOverlayField.AshPercent => Ramp(ash / 28.0, new Vector3(0.15f, 0.78f, 0.40f), new Vector3(0.95f, 0.75f, 0.20f), new Vector3(0.72f, 0.22f, 0.20f)),
+                QualityOverlayField.SulphurPercent => Ramp(sul / 1.8, new Vector3(0.18f, 0.75f, 0.85f), new Vector3(0.95f, 0.75f, 0.20f), new Vector3(0.85f, 0.18f, 0.55f)),
+                QualityOverlayField.QualityClass => cls switch {
+                    CoalQualityClass.HighGrade => new Vector3(0.12f, 0.82f, 0.35f),
+                    CoalQualityClass.Standard => new Vector3(0.92f, 0.76f, 0.18f),
+                    CoalQualityClass.LowGrade => new Vector3(0.90f, 0.42f, 0.15f),
+                    _ => new Vector3(0.55f, 0.22f, 0.25f)
+                },
+                _ => new Vector3(0.10f, 0.09f, 0.08f)
+            };
+        }
+
+        public static List<BoreholeSample> GenerateSyntheticBoreholes(
+            double x0, double y0, double x1, double y1,
+            Func<double, double, (double zTop, double zBot)> seamRangeFn,
+            int count, int seed)
+        {
+            var rng = new Random(seed);
+            int n = Math.Max(3, count);
+            var list = new List<BoreholeSample>(n);
+            double dx = Math.Max(1.0, x1 - x0), dy = Math.Max(1.0, y1 - y0);
+            for (int i = 0; i < n; ++i) {
+                double u = (i + 0.15 + 0.7 * rng.NextDouble()) / n;
+                double v = 0.1 + 0.8 * rng.NextDouble();
+                double x = x0 + dx * u, y = y0 + dy * v;
+                var (zt, zb) = seamRangeFn(x, y);
+                double depthFrac = 0.15 + 0.7 * rng.NextDouble();
+                double z = zb + (zt - zb) * depthFrac;
+
+                // smooth regional gradient across deposit + stronger local variability so all 4 coal classes occur
+                double spatial = Math.Sin(u * Math.PI * 1.6) * Math.Cos(v * Math.PI * 1.3);
+                double cal = Math.Clamp(9.6 + 2.4 * spatial + (rng.NextDouble() - 0.5) * 4.2 - (depthFrac - 0.5) * 1.2, 5.4, 12.8);
+                double ash = Math.Clamp(13.5 - 6.0 * spatial + (rng.NextDouble() - 0.5) * 13.0 + (depthFrac > 0.45 && depthFrac < 0.60 ? 5.0 : 0.0), 3.0, 29.5);
+                double sul = Math.Clamp(0.62 - 0.22 * spatial + (rng.NextDouble() - 0.5) * 0.90, 0.15, 1.85);
+                list.Add(new BoreholeSample {
+                    Name = $"BH-{i + 1:D2}",
+                    X = x, Y = y, Z = z,
+                    CalorificMJPerKg = cal,
+                    AshPercent = ash,
+                    SulphurPercent = sul
+                });
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// Anisotropic 3D inverse-distance-weighted (IDW) interpolation of coal quality parameters.
+        /// Uses <see cref="VerticalAnisotropyWeight"/> (2.5x Z weight for horizontal seam continuity) and <paramref name="power"/> (default 3.5).
+        /// Returns <c>false</c> with an error message when boreholes are empty/null or inputs contain non-finite values.
+        /// </summary>
+        public static bool TryInterpolateIdw(
+            IReadOnlyList<BoreholeSample> samples, Vector3d p,
+            out double calorific, out double ash, out double sulphur, out CoalQualityClass qualityClass, out string error,
+            double power = DefaultIdwPower)
+        {
+            calorific = double.NaN; ash = double.NaN; sulphur = double.NaN;
+            qualityClass = CoalQualityClass.Waste;
+            error = "";
+            if (samples == null || samples.Count == 0) {
+                error = "Borehole sample list is empty.";
+                return false;
+            }
+            if (!IsFinite(p.x) || !IsFinite(p.y) || !IsFinite(p.z) || !IsFinite(power) || power <= 0.0) {
+                error = "Query point or IDW power is non-finite or non-positive.";
+                return false;
+            }
+
+            double wSum = 0.0, cSum = 0.0, aSum = 0.0, sSum = 0.0;
+            foreach (var b in samples) {
+                if (b == null || !IsFinite(b.X) || !IsFinite(b.Y) || !IsFinite(b.Z) ||
+                    !IsFinite(b.CalorificMJPerKg) || !IsFinite(b.AshPercent) || !IsFinite(b.SulphurPercent)) {
+                    error = "Borehole sample is null or contains non-finite coordinates or assay values.";
+                    return false;
+                }
+                double ddx = p.x - b.X, ddy = p.y - b.Y, ddz = (p.z - b.Z) * VerticalAnisotropyWeight;
+                double d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                if (d2 < 1e-8) {
+                    calorific = b.CalorificMJPerKg; ash = b.AshPercent; sulphur = b.SulphurPercent;
+                    qualityClass = Classify(calorific, ash, sulphur);
+                    return true;
+                }
+                double w = 1.0 / Math.Pow(d2, 0.5 * power);
+                wSum += w;
+                cSum += w * b.CalorificMJPerKg;
+                aSum += w * b.AshPercent;
+                sSum += w * b.SulphurPercent;
+            }
+            if (!(wSum > 0.0) || !IsFinite(wSum) || !IsFinite(cSum) || !IsFinite(aSum) || !IsFinite(sSum)) {
+                error = "IDW weight sum overflowed or became non-finite.";
+                return false;
+            }
+            calorific = cSum / wSum; ash = aSum / wSum; sulphur = sSum / wSum;
+            qualityClass = Classify(calorific, ash, sulphur);
+            return true;
+        }
+
+        /// <summary> Interpolates coal quality via <see cref="TryInterpolateIdw"/> and throws <see cref="ArgumentException"/> on invalid inputs. </summary>
+        public static (double Calorific, double Ash, double Sulphur, CoalQualityClass Class) InterpolateIdw(
+            IReadOnlyList<BoreholeSample> samples, Vector3d p, double power = DefaultIdwPower)
+        {
+            if (!TryInterpolateIdw(samples, p, out double cal, out double ash, out double sul, out CoalQualityClass cls, out string err, power))
+                throw new ArgumentException(err, nameof(samples));
+            return (cal, ash, sul, cls);
+        }
+
+        /// <summary> Builds a closed, outward-oriented 2-manifold surface mesh between zBotFn(x,y) and zTopFn(x,y) over [x0,x1] x [y0,y1]. </summary>
+        public static DMesh3 BuildPrismMesh(
+            double x0, double y0, double x1, double y1,
+            Func<double, double, double> zBotFn, Func<double, double, double> zTopFn,
+            int nx, int ny, double minThickness = 0.5)
+        {
+            nx = Math.Max(1, nx); ny = Math.Max(1, ny);
+            var mesh = new DMesh3();
+            var top = new int[nx + 1, ny + 1];
+            var bot = new int[nx + 1, ny + 1];
+            for (int j = 0; j <= ny; ++j) {
+                double y = y0 + (y1 - y0) * j / ny;
+                for (int i = 0; i <= nx; ++i) {
+                    double x = x0 + (x1 - x0) * i / nx;
+                    double zb = zBotFn(x, y);
+                    double zt = Math.Max(zb + minThickness, zTopFn(x, y));
+                    top[i, j] = mesh.AppendVertex(new Vector3d(x, y, zt));
+                    bot[i, j] = mesh.AppendVertex(new Vector3d(x, y, zb));
+                }
+            }
+            // top (+Z outward) and bottom (-Z outward)
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j], top[i + 1, j + 1]);
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j + 1], top[i, j + 1]);
+                    mesh.AppendTriangle(bot[i, j], bot[i + 1, j + 1], bot[i + 1, j]);
+                    mesh.AppendTriangle(bot[i, j], bot[i, j + 1], bot[i + 1, j + 1]);
+                }
+            // front wall y=y0 (-Y outward) and back wall y=y1 (+Y outward)
+            for (int i = 0; i < nx; ++i) {
+                mesh.AppendTriangle(top[i, 0], bot[i, 0], bot[i + 1, 0]);
+                mesh.AppendTriangle(top[i, 0], bot[i + 1, 0], top[i + 1, 0]);
+                mesh.AppendTriangle(top[i, ny], top[i + 1, ny], bot[i + 1, ny]);
+                mesh.AppendTriangle(top[i, ny], bot[i + 1, ny], bot[i, ny]);
+            }
+            // left wall x=x0 (-X outward) and right wall x=x1 (+X outward)
+            for (int j = 0; j < ny; ++j) {
+                mesh.AppendTriangle(top[0, j], top[0, j + 1], bot[0, j + 1]);
+                mesh.AppendTriangle(top[0, j], bot[0, j + 1], bot[0, j]);
+                mesh.AppendTriangle(top[nx, j], bot[nx, j], bot[nx, j + 1]);
+                mesh.AppendTriangle(top[nx, j], bot[nx, j + 1], top[nx, j + 1]);
+            }
+            return mesh;
+        }
+
+        static DMesh3 SubtractPit(DMesh3 seamSolid, DMesh3 pitSolid, List<string> diagnostics, string tag, out bool clean, out bool succeeded, out double elapsedMs)
+        {
+            clean = true;
+            succeeded = false;
+            var sw = Stopwatch.StartNew();
+            if (seamSolid == null || pitSolid == null || seamSolid.TriangleCount == 0 || pitSolid.TriangleCount == 0) {
+                sw.Stop();
+                elapsedMs = sw.Elapsed.TotalMilliseconds;
+                diagnostics.Add($"{tag} ExactMeshBoolean skipped: empty input solid.");
+                return null;
+            }
+            var op = new ExactMeshBoolean(seamSolid, pitSolid, ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
+            bool ok = op.Compute();
+            sw.Stop();
+            elapsedMs = sw.Elapsed.TotalMilliseconds;
+            clean = op.RoundingClean;
+
+            if (!ok || op.Result == null) {
+                diagnostics.Add($"{tag} ExactMeshBoolean failed ({op.Status}: {op.Error}) on {seamSolid.TriangleCount}+{pitSolid.TriangleCount} tris in {elapsedMs:F0} ms.");
+                return null;
+            }
+            if (!op.RoundingClean)
+                diagnostics.Add($"{tag} ExactMeshBoolean SafeRounding not clean on {seamSolid.TriangleCount}+{pitSolid.TriangleCount} -> {op.Result.TriangleCount} tris ({elapsedMs:F0} ms).");
+            if (elapsedMs > 1500.0)
+                diagnostics.Add($"{tag} ExactMeshBoolean slow: {elapsedMs:F0} ms on {seamSolid.TriangleCount}+{pitSolid.TriangleCount} tris -> {op.Result.TriangleCount} tris.");
+            succeeded = true;
+            return op.Result;
+        }
+
+        static double ClosedMeshVolume(DMesh3 mesh)
+        {
+            double v = 0.0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                v += a.Cross(b).Dot(c) / 6.0;
+            }
+            return Math.Abs(v);
+        }
+
+        static TetMesh3 TetrahedralizeSolid(
+            DMesh3 solid, double zScale, int targetTets, double relAlpha, double relOffset,
+            List<string> diagnostics, string tag, out double surfVol, out double tetVol, out double driftPercent, out double elapsedMs)
+        {
+            elapsedMs = 0.0;
+            surfVol = 0.0;
+            tetVol = 0.0;
+            driftPercent = 0.0;
+            if (solid == null || solid.TriangleCount == 0) return null;
+
+            surfVol = ClosedMeshVolume(solid);
+            DMesh3 input = Math.Abs(zScale - 1.0) < 1e-9 ? solid : new DMesh3(solid);
+            if (Math.Abs(zScale - 1.0) >= 1e-9) {
+                foreach (int vid in input.VertexIndices()) {
+                    Vector3d v = input.GetVertex(vid);
+                    input.SetVertex(vid, new Vector3d(v.x, v.y, v.z * zScale));
+                }
+            }
+
+            var sw = Stopwatch.StartNew();
+            var tetGen = new MeshTetrahedralization(input) {
+                RelativeAlpha = relAlpha,
+                RelativeOffset = relOffset,
+                TargetTetCount = targetTets,
+                CreaseAngleDegrees = 30.0
+            };
+            bool ok = tetGen.Compute();
+            sw.Stop();
+            elapsedMs = sw.Elapsed.TotalMilliseconds;
+
+            if (!ok || tetGen.Result == null || tetGen.Result.Tets.Count == 0) {
+                diagnostics.Add($"{tag} MeshTetrahedralization failed ({tetGen.Status}: {tetGen.Error}) on {solid.VertexCount}v/{solid.TriangleCount}t in {elapsedMs:F0} ms.");
+                return null;
+            }
+
+            TetMesh3 result = tetGen.Result;
+            if (Math.Abs(zScale - 1.0) >= 1e-9) {
+                for (int i = 0; i < result.Vertices.Count; ++i) {
+                    Vector3d v = result.Vertices[i];
+                    result.Vertices[i] = new Vector3d(v.x, v.y, v.z / zScale);
+                }
+                diagnostics.Add($"{tag} Z-scale {zScale:F1}x used during alpha-wrap/tet due to thin-slab aspect ratio ({solid.TriangleCount} tris -> {result.Tets.Count} tets).");
+            }
+            int inverted = 0;
+            foreach (Index4i t in result.Tets) {
+                double sv = (result.Vertices[t.b] - result.Vertices[t.a]).Cross(result.Vertices[t.c] - result.Vertices[t.a]).Dot(result.Vertices[t.d] - result.Vertices[t.a]) / 6.0;
+                if (sv <= 0.0) ++inverted;
+                tetVol += Math.Abs(sv);
+            }
+            if (inverted > 0)
+                diagnostics.Add($"{tag} inverted or degenerate tets (signed vol <= 0): {inverted}/{result.Tets.Count}.");
+            driftPercent = surfVol > 1e-6 ? Math.Abs(tetVol - surfVol) / surfVol * 100.0 : 0.0;
+            if (driftPercent > 1.0)
+                diagnostics.Add($"{tag} alpha-wrap tet volume drift {(tetVol - surfVol) / surfVol * 100.0:+0.0;-0.0}% ({surfVol:F0} -> {tetVol:F0} m³) on {solid.TriangleCount} tris -> {result.Tets.Count} tets.");
+            if (elapsedMs > 2000.0)
+                diagnostics.Add($"{tag} MeshTetrahedralization slow: {elapsedMs:F0} ms for {solid.TriangleCount} tris -> {result.Tets.Count} tets.");
+
+            return result;
+        }
+
+        static bool AppendRecordsAndMeasure(
+            TetMesh3 tetMesh, SeamTetBlockModel model, bool isRemaining, string tag)
+        {
+            if (tetMesh == null || tetMesh.Tets.Count == 0) return true;
+
+            string invalid = TetMeshQuality.NotValidReason(tetMesh);
+            if (invalid != null) {
+                model.ValidityIssues.Add($"{tag}: {invalid}");
+                model.Diagnostics.Add($"{tag} TetMeshQuality.NotValidReason ({tetMesh.Tets.Count} tets): {invalid}");
+            }
+
+            int badDih = 0;
+            double localMin = 180.0, localMax = 0.0;
+            for (int c = 0; c < tetMesh.Tets.Count; ++c) {
+                Index4i t = tetMesh.Tets[c];
+                Vector3d a = tetMesh.Vertices[t.a], b = tetMesh.Vertices[t.b], vc = tetMesh.Vertices[t.c], d = tetMesh.Vertices[t.d];
+                double vol = Math.Abs((b - a).Cross(vc - a).Dot(d - a) / 6.0);
+                if (vol <= 0.0) continue;
+
+                TetMeshQuality.Measure(a, b, vc, d, out double re, out double mind, out double maxd);
+                if (mind < localMin) localMin = mind;
+                if (maxd > localMax) localMax = maxd;
+                if (mind < model.MinDihedralDeg) model.MinDihedralDeg = mind;
+                if (maxd > model.MaxDihedralDeg) model.MaxDihedralDeg = maxd;
+                if (IsFinite(re) && re > model.WorstRadiusEdge) model.WorstRadiusEdge = re;
+                if (mind < 5.0 || maxd > 170.0) ++badDih;
+
+                Vector3d cent = 0.25 * (a + b + vc + d);
+                if (!TryInterpolateIdw(model.Boreholes, cent, out double cal, out double ash, out double sul, out CoalQualityClass cls, out string err)) {
+                    model.Status = SeamBlockModelStatus.InvalidInput;
+                    model.Error = err;
+                    model.Diagnostics.Add($"{tag} IDW failed: {err}");
+                    return false;
+                }
+                double tonnes = vol * model.DensityTPerM3;
+                var rec = new TetQualityRecord {
+                    Centroid = cent, VolumeM3 = vol, Tonnes = tonnes,
+                    CalorificMJPerKg = cal, AshPercent = ash, SulphurPercent = sul, Class = cls
+                };
+                if (isRemaining) model.RemainingRecords.Add(rec);
+                else model.WholeRecords.Add(rec);
+            }
+            if (badDih > 0)
+                model.Diagnostics.Add($"{tag} poor dihedral angles (<5° or >170°): {badDih}/{tetMesh.Tets.Count} tets (min {localMin:F2}°, max {localMax:F2}°).");
+            return true;
+        }
+
+        static void AggregateSummaries(SeamTetBlockModel model)
+        {
+            model.ByClass.Clear();
+            double wholeTetVol = model.WholeRecords.Sum(r => r.VolumeM3);
+            double remTetVol = model.RemainingRecords.Sum(r => r.VolumeM3);
+            model.WholeTetVolumeM3 = wholeTetVol;
+            model.RemainingTetVolumeM3 = remTetVol;
+
+            // Volume comes from the closed surface mesh (not the noisy alpha-wrap tet sum), while quality class shares come from the tets.
+            double wholeTargetVol = model.WholeSurfaceVolumeM3 > 0.0 ? model.WholeSurfaceVolumeM3 : wholeTetVol;
+            double remTargetVol = model.RemainingSurfaceVolumeM3 > 0.0 ? model.RemainingSurfaceVolumeM3 : remTetVol;
+            double wholeScale = wholeTetVol > 0.0 ? wholeTargetVol / wholeTetVol : 0.0;
+            double remScale = remTetVol > 0.0 ? remTargetVol / remTetVol : 0.0;
+
+            model.WholeTotalVolumeM3 = wholeTargetVol;
+            model.WholeTotalTonnes = wholeTargetVol * model.DensityTPerM3;
+            model.RemainingTotalVolumeM3 = remTargetVol;
+            model.RemainingTotalTonnes = remTargetVol * model.DensityTPerM3;
+
+            foreach (CoalQualityClass cls in Enum.GetValues(typeof(CoalQualityClass))) {
+                var w = model.WholeRecords.Where(r => r.Class == cls).ToList();
+                var rem = model.RemainingRecords.Where(r => r.Class == cls).ToList();
+                var meanSrc = rem.Count > 0 ? rem : w;
+                double wSum = meanSrc.Sum(r => r.VolumeM3);
+                double wClassVol = w.Sum(r => r.VolumeM3) * wholeScale;
+                double rClassVol = rem.Sum(r => r.VolumeM3) * remScale;
+                model.ByClass.Add(new QualityClassSummary {
+                    Class = cls,
+                    WholeTetCount = w.Count,
+                    WholeVolumeM3 = wClassVol,
+                    WholeTonnes = wClassVol * model.DensityTPerM3,
+                    RemainingTetCount = rem.Count,
+                    RemainingVolumeM3 = rClassVol,
+                    RemainingTonnes = rClassVol * model.DensityTPerM3,
+                    MeanCalorificMJPerKg = wSum > 0 ? meanSrc.Sum(r => r.CalorificMJPerKg * r.VolumeM3) / wSum : 0.0,
+                    MeanAshPercent = wSum > 0 ? meanSrc.Sum(r => r.AshPercent * r.VolumeM3) / wSum : 0.0,
+                    MeanSulphurPercent = wSum > 0 ? meanSrc.Sum(r => r.SulphurPercent * r.VolumeM3) / wSum : 0.0
+                });
+            }
+        }
+
+        /// <summary>
+        /// Builds and evaluates a tet block model on a procedural box seam (used for exact-volume unit tests and benchmarks).
+        /// Returns an explicit <see cref="SeamTetBlockModel.Status"/> and <see cref="SeamTetBlockModel.Error"/> on failure.
+        /// </summary>
+        public static SeamTetBlockModel BuildForBoxSeam(
+            double x0, double y0, double x1, double y1, double zBot, double zTop,
+            DMesh3 pitCutSolid = null, IReadOnlyList<BoreholeSample> boreholes = null,
+            int seed = 42, int targetTets = 400, double densityTPerM3 = 1.3, double maxVolumeDriftPercent = 15.0)
+        {
+            var model = new SeamTetBlockModel {
+                Seed = seed,
+                DensityTPerM3 = densityTPerM3,
+                Synthetic = true,
+                VolumeDriftTolerancePercent = maxVolumeDriftPercent
+            };
+            if (!IsFinite(x0) || !IsFinite(y0) || !IsFinite(x1) || !IsFinite(y1) || !IsFinite(zBot) || !IsFinite(zTop) ||
+                !(x1 > x0) || !(y1 > y0) || !(zTop > zBot) || !IsFinite(densityTPerM3) || !(densityTPerM3 > 0.0)) {
+                model.Status = SeamBlockModelStatus.InvalidInput;
+                model.Error = "Box seam bounds and density must be finite and strictly positive.";
+                return model;
+            }
+            if (boreholes != null) {
+                if (boreholes.Count == 0) {
+                    model.Status = SeamBlockModelStatus.NoBoreholes;
+                    model.Error = "At least one borehole sample is required.";
+                    return model;
+                }
+                model.Boreholes.AddRange(boreholes);
+            } else {
+                model.Boreholes.AddRange(GenerateSyntheticBoreholes(x0, y0, x1, y1, (_, _) => (zTop, zBot), 8, seed));
+            }
+
+            DMesh3 wholeMesh = BuildPrismMesh(x0, y0, x1, y1, (_, _) => zBot, (_, _) => zTop, 2, 2);
+            double thickness = Math.Max(0.5, zTop - zBot);
+            double span = Math.Max(x1 - x0, y1 - y0);
+            double zScale = span / thickness > 30.0 ? Math.Min(20.0, span / (thickness * 12.0)) : 1.0;
+
+            TetMesh3 wholeTet = TetrahedralizeSolid(wholeMesh, zScale, targetTets, 24.0, 1600.0, model.Diagnostics, "BoxSeam-Whole",
+                out double wholeSurfV, out _, out double wholeDrift, out double tWhole);
+            model.TetMs += tWhole;
+            if (wholeTet == null) {
+                model.Status = SeamBlockModelStatus.TetrahedralizationFailed;
+                model.Error = model.Diagnostics.LastOrDefault() ?? "Whole seam tetrahedralization failed.";
+                AggregateSummaries(model);
+                return model;
+            }
+            model.WholeSurfaceVolumeM3 += wholeSurfV;
+            model.MaxVolumeDriftPercent = Math.Max(model.MaxVolumeDriftPercent, wholeDrift);
+            model.WholeMeshes.Add(wholeTet);
+            if (!AppendRecordsAndMeasure(wholeTet, model, false, "BoxSeam-Whole")) {
+                AggregateSummaries(model);
+                return model;
+            }
+
+            bool clean = true, subOk = true;
+            double tBool = 0.0;
+            DMesh3 remMesh = pitCutSolid != null
+                ? SubtractPit(wholeMesh, pitCutSolid, model.Diagnostics, "BoxSeam-Rem", out clean, out subOk, out tBool)
+                : new DMesh3(wholeMesh);
+            model.BooleanClean = clean;
+            model.BooleanMs += tBool;
+            if (!subOk || remMesh == null) {
+                model.Status = SeamBlockModelStatus.BooleanFailed;
+                model.Error = model.Diagnostics.LastOrDefault() ?? "ExactMeshBoolean pit subtraction failed.";
+                AggregateSummaries(model);
+                return model;
+            }
+
+            if (remMesh.TriangleCount > 0) {
+                double remSurfV = ClosedMeshVolume(remMesh);
+                if (remSurfV > 1e-3) {
+                    TetMesh3 remTet = TetrahedralizeSolid(remMesh, zScale, targetTets, 24.0, 1600.0, model.Diagnostics, "BoxSeam-Rem",
+                        out _, out _, out double remDrift, out double tRem);
+                    model.TetMs += tRem;
+                    if (remTet == null) {
+                        model.Status = SeamBlockModelStatus.TetrahedralizationFailed;
+                        model.Error = model.Diagnostics.LastOrDefault() ?? "Remaining seam tetrahedralization failed.";
+                        AggregateSummaries(model);
+                        return model;
+                    }
+                    model.RemainingSurfaceVolumeM3 += remSurfV;
+                    model.MaxVolumeDriftPercent = Math.Max(model.MaxVolumeDriftPercent, remDrift);
+                    model.RemainingMeshes.Add(remTet);
+                    if (!AppendRecordsAndMeasure(remTet, model, true, "BoxSeam-Rem")) {
+                        AggregateSummaries(model);
+                        return model;
+                    }
+                }
+            }
+
+            AggregateSummaries(model);
+            if (model.Ok && IsFinite(model.VolumeDriftTolerancePercent) && model.MaxVolumeDriftPercent > model.VolumeDriftTolerancePercent) {
+                model.Status = SeamBlockModelStatus.VolumeDriftExceeded;
+                model.Error = $"Alpha-wrap tet volume drift {model.MaxVolumeDriftPercent:F1}% exceeds tolerance {model.VolumeDriftTolerancePercent:F1}%.";
+            }
+            return model;
+        }
+
+        /// <summary>
+        /// Builds the constrained tet block model for both synthetic Hambach lignite benches (380-405 m and 409-445 m below the reference horizon)
+        /// and subtracts the active pit surface using <see cref="ExactMeshBoolean"/>.
+        /// Note: seam horizons are sampled on at most a 12x12 grid (smearing the fault step slightly), and the pit void uses a 5-point minimum filter
+        /// (biasing pit removal conservatively upward). Coal tonnes use closed surface volumes (1.3 t/m³ assumed in-bank lignite density).
+        /// </summary>
+        public static SeamTetBlockModel BuildForTerrain(DgmTileStore store, int seed = 42, int boreholeCount = 16, int targetTetsPerBench = 900, double maxVolumeDriftPercent = double.PositiveInfinity)
+        {
+            var model = new SeamTetBlockModel {
+                Seed = seed,
+                DensityTPerM3 = DgmTileStore.ClassDensity[3],
+                Synthetic = true,
+                VolumeDriftTolerancePercent = maxVolumeDriftPercent
+            };
+            if (store == null || store.Tiles == null) {
+                model.Status = SeamBlockModelStatus.InvalidInput;
+                model.Error = "Terrain store is null or has no loaded tiles.";
+                return model;
+            }
+            if (boreholeCount < 1) {
+                model.Status = SeamBlockModelStatus.NoBoreholes;
+                model.Error = "boreholeCount must be at least 1.";
+                return model;
+            }
+
+            double w = store.WidthMetres, h = store.HeightMetres;
+            int gridN = Math.Min(12, Math.Max(4, (int)Math.Round(Math.Max(w, h) / 1600.0) + 4));
+
+            model.Boreholes.AddRange(GenerateSyntheticBoreholes(0.0, 0.0, w, h, (x, y) => {
+                double zref = store.LocalHorizonZRef(x, y);
+                return (zref - 380.0, zref - 445.0);
+            }, boreholeCount, seed));
+
+            double zAirTop = Math.Max(store.ZMax, store.ZRef) + 200.0;
+            int pitN = Math.Max(gridN, 28);
+            double cellSpan = Math.Max(w, h) / pitN;
+            double MinPitZ(double x, double y)
+            {
+                double m = store.SampleHeight(x, y);
+                double r = cellSpan * 0.35;
+                if (r > 5.0) {
+                    m = Math.Min(m, store.SampleHeight(Math.Clamp(x - r, 0, w - 1), y));
+                    m = Math.Min(m, store.SampleHeight(Math.Clamp(x + r, 0, w - 1), y));
+                    m = Math.Min(m, store.SampleHeight(x, Math.Clamp(y - r, 0, h - 1)));
+                    m = Math.Min(m, store.SampleHeight(x, Math.Clamp(y + r, 0, h - 1)));
+                }
+                return m;
+            }
+            DMesh3 pitVoid = BuildPrismMesh(0.0, 0.0, w, h, MinPitZ, (_, _) => zAirTop, pitN, pitN, minThickness: 1.0);
+
+            var benches = new (string name, double dTop, double dBot)[] {
+                ("UpperSeam(380-405m)", 380.0, 405.0),
+                ("LowerSeam(409-445m)", 409.0, 445.0)
+            };
+
+            double span = Math.Max(w, h);
+            foreach (var bench in benches) {
+                double benchThickness = Math.Max(1.0, bench.dBot - bench.dTop);
+                double zScale = span / benchThickness > 12.0
+                    ? Math.Clamp(span / (benchThickness * 10.0), 1.0, 20.0)
+                    : 1.0;
+
+                DMesh3 seamSolid = BuildPrismMesh(0.0, 0.0, w, h,
+                    (x, y) => store.LocalHorizonZRef(x, y) - bench.dBot,
+                    (x, y) => store.LocalHorizonZRef(x, y) - bench.dTop,
+                    gridN, gridN, minThickness: 1.0);
+
+                TetMesh3 wholeTet = TetrahedralizeSolid(seamSolid, zScale, targetTetsPerBench, 40.0, 1600.0, model.Diagnostics, $"{bench.name}-Whole",
+                    out double wSurfV, out _, out double wDrift, out double tW);
+                model.TetMs += tW;
+                if (wholeTet == null) {
+                    model.Status = SeamBlockModelStatus.TetrahedralizationFailed;
+                    model.Error = model.Diagnostics.LastOrDefault() ?? $"{bench.name} whole-seam tetrahedralization failed.";
+                    AggregateSummaries(model);
+                    return model;
+                }
+                model.WholeSurfaceVolumeM3 += wSurfV;
+                model.MaxVolumeDriftPercent = Math.Max(model.MaxVolumeDriftPercent, wDrift);
+                model.WholeMeshes.Add(wholeTet);
+                if (!AppendRecordsAndMeasure(wholeTet, model, false, $"{bench.name}-Whole")) {
+                    AggregateSummaries(model);
+                    return model;
+                }
+
+                DMesh3 remSolid = SubtractPit(seamSolid, pitVoid, model.Diagnostics, $"{bench.name}-Cut", out bool clean, out bool subOk, out double tB);
+                model.BooleanMs += tB;
+                model.BooleanClean &= clean;
+                if (!subOk || remSolid == null) {
+                    model.Status = SeamBlockModelStatus.BooleanFailed;
+                    model.Error = model.Diagnostics.LastOrDefault() ?? $"{bench.name} pit boolean failed.";
+                    AggregateSummaries(model);
+                    return model;
+                }
+
+                if (remSolid.TriangleCount > 0) {
+                    double rSurfV = ClosedMeshVolume(remSolid);
+                    if (rSurfV > 1e-3) {
+                        TetMesh3 remTet = TetrahedralizeSolid(remSolid, zScale, targetTetsPerBench, 40.0, 1600.0, model.Diagnostics, $"{bench.name}-Rem",
+                            out _, out _, out double rDrift, out double tR);
+                        model.TetMs += tR;
+                        if (remTet == null) {
+                            model.Status = SeamBlockModelStatus.TetrahedralizationFailed;
+                            model.Error = model.Diagnostics.LastOrDefault() ?? $"{bench.name} remaining-seam tetrahedralization failed.";
+                            AggregateSummaries(model);
+                            return model;
+                        }
+                        model.RemainingSurfaceVolumeM3 += rSurfV;
+                        model.MaxVolumeDriftPercent = Math.Max(model.MaxVolumeDriftPercent, rDrift);
+                        model.RemainingMeshes.Add(remTet);
+                        if (!AppendRecordsAndMeasure(remTet, model, true, $"{bench.name}-Rem")) {
+                            AggregateSummaries(model);
+                            return model;
+                        }
+                    }
+                }
+            }
+
+            AggregateSummaries(model);
+            if (model.Ok && IsFinite(model.VolumeDriftTolerancePercent) && model.MaxVolumeDriftPercent > model.VolumeDriftTolerancePercent) {
+                model.Status = SeamBlockModelStatus.VolumeDriftExceeded;
+                model.Error = $"Alpha-wrap tet volume drift {model.MaxVolumeDriftPercent:F1}% exceeds tolerance {model.VolumeDriftTolerancePercent:F1}%.";
+            }
+            return model;
         }
     }
 }

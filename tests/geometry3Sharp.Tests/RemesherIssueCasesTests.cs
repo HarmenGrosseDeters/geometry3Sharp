@@ -25,7 +25,7 @@ namespace geometry3Sharp.Tests
         /// reports them)
         /// </summary>
         public static readonly Dictionary<string, (string Finding, string Pinned)> KnownFailures = new Dictionary<string, (string, string)> {
-            // without the opt-in MinTriangleQuality guard (default 0) smoothing moves are not checked for flips: new
+            // without the MinTriangleQuality guard (0; the default is 0.2 since #2664) smoothing moves are not checked for flips: new
             // vertices on the interior edges of a non-convex fan are smoothed across their neighbours
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_basic"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.7581, input 1.7338"),
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_pro"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.8199, input 1.7338"),
@@ -125,7 +125,7 @@ namespace geometry3Sharp.Tests
         /// <summary> options as g3cli remesh: smoothing 0.5, projection onto a copy of the input, creases at 30 degrees </summary>
         static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             if (input != null)
@@ -360,7 +360,7 @@ namespace geometry3Sharp.Tests
             // partial: RegionRemesher
             DMesh3 mesh = new DMesh3(input);
             int[] region = mesh.TriangleIndices().Where(t => mesh.GetTriCentroid(t).z > 0.5).ToArray();
-            var rr = new RegionRemesher(mesh, region);
+            var rr = new RegionRemesher(mesh, region) { MinTriangleQuality = 0 };
             rr.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(input)));
             rr.SmoothSpeedT = 0.5;
             rr.SetTargetEdgeLength(0.15);
