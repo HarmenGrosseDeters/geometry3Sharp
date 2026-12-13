@@ -55,7 +55,7 @@ DMesh3 repaired = repair.Mesh;
 - **Namespace & class:** `gs.MeshRobustRepair`
 - **Input / mutability:** Produces the repaired solid in `robust.Mesh`, working in a power-of-two normalized frame for scale invariance and scaling back on return.
 - **Guarantees & limits:** Returns a closed, manifold, self-intersection-free mesh unless cancelled, all fallbacks fail, or a scale disparity, nesting ambiguity, coarse-stage, or lost-component guard triggers (`Apply()` returns `false`).
-- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs)
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 
 ```csharp
 using g3;
@@ -198,7 +198,7 @@ foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
 - **Namespace & class:** `gs.MeshAlphaWrap`
 - **Input / mutability:** Accepts a `DMesh3` (triangles and/or vertices) or `IEnumerable<Vector3d>` (point cloud); writes a new `DMesh3` to `Result`.
 - **Guarantees & limits:** Produces a closed, oriented, 2-manifold, self-intersection-free surface strictly enclosing the input at approximately `Offset`, capturing concavities down to `Alpha` (Portaneri et al. 2022, built on exact `Delaunay3`). Supports custom spatially varying `AlphaField` (clamped to `[3 * offset, alpha]`).
-- **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs)
+- **Example:** [AlphaWrapExample.cs](../examples/AlphaWrapExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 - **Further reading:** [OpenSoupWrapBenchmark README](../../benchmarks/OpenSoupWrapBenchmark/README.md)
 
 ```csharp

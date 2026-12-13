@@ -24,7 +24,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 - **Input / mutability:** Modifies `DMesh3` in place (pass `new DMesh3(mesh)` to keep the input).
 - **Guarantees & limits:** The defaults guard against low-quality slivers (`MinTriangleQuality` 0.2 since #2664) but not against flipped normals, self-intersections, or crossing sharp creases. For CAD, flat, or creased inputs, enable constraints and the opt-in safeguards below. `RejectInvertingPasses` (on by default) rolls back any pass that would turn a closed component inside out or flatten it to zero volume (`InvertingPassesRejected`). Non-finite vertices abort the pass safely (`NonFiniteVertices`).
 - **Vertex and triangle ids (#2339):** The same mesh gives the same result, but the result depends on the ids: edges are visited in an order derived from their ids, and splits, collapses and flips are greedy in that order. The same triangles numbered differently give a different mesh. On the wedge Boolean result of `QuadBooleanScenarioShapes` (`ApplySafePreset`, 8 passes), renumberings gave 5740 to 5884 triangles. Invariance under renumbering is not part of the contract. If you need it, give the mesh a fixed order before remeshing.
-- **Example:** [RemeshExample.cs](../examples/RemeshExample.cs)
+- **Example:** [RemeshExample.cs](../examples/RemeshExample.cs), [Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs) ([Tutorial 3 — Then and Now](tutorials/03-remeshing-and-repair.md))
 - **Further reading:** [REDUCER_REMESHER_20.md](../design/REDUCER_REMESHER_20.md), [REMESHER_PHASE2_MEASURED.md](../perf/REMESHER_PHASE2_MEASURED.md)
 
 ```csharp
