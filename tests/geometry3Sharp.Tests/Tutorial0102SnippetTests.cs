@@ -37,9 +37,9 @@ namespace geometry3Sharp.Tests
             var mdSnippetRx = new Regex(
                 @"<!--\s*snippet:\s*([A-Za-z0-9_./-]+\.cs)#([A-Za-z0-9_.-]+)\s*-->\r?\n```csharp\r?\n([\s\S]*?)```\r?\n<!--\s*/snippet\s*-->",
                 RegexOptions.Compiled);
-            // Catch every C# code fence form (csharp, cs, c#, backtick or tilde) so hand-written code cannot bypass sync.
+            // Catch every C# code fence form (csharp, cs, c#, 3+ backtick or tilde) so hand-written code cannot bypass sync.
             var anyCSharpFenceRx = new Regex(
-                @"^\s*(?:```|~~~)\s*(?:csharp|cs|c#)\b",
+                @"^\s*(?:`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)",
                 RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
             var imgRx = new Regex(@"!\[[^\]]*\]\((assets/[^)]+\.png)\)", RegexOptions.Compiled);
 
@@ -103,8 +103,11 @@ namespace geometry3Sharp.Tests
                 Path.Combine(root, "tools", "DocRender", "README.md"),
             };
             string docRenderDir = Path.Combine(root, "tools", "DocRender");
-            foreach (string cs in Directory.GetFiles(docRenderDir, "*.cs", SearchOption.AllDirectories))
-                checkFiles.Add(cs);
+            foreach (string cs in Directory.GetFiles(docRenderDir, "*.cs", SearchOption.AllDirectories)) {
+                string norm = cs.Replace('\\', '/');
+                if (!norm.Contains("/bin/") && !norm.Contains("/obj/"))
+                    checkFiles.Add(cs);
+            }
 
             string[] forbidden = {
                 "Unity", "Rhino", "Grasshopper", "Revit", "AutoCAD", "SolidWorks",

@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Security.Cryptography;
 using g3;
 
 namespace DocRender
@@ -102,9 +101,11 @@ namespace DocRender
                     throw new InvalidOperationException("Synced snippet check failed.");
 
                 string mdBypass = Path.Combine(tmp, "bypass.md");
-                File.WriteAllText(mdBypass, "~~~cs\nint y = 2;\n~~~\n");
-                if (SnippetSync.Check(exDir, new[] { mdBypass }).Count == 0)
-                    throw new InvalidOperationException("Bypass check failed on ~~~cs fence.");
+                foreach (string badFence in new[] { "~~~cs\nint y = 2;\n~~~\n", "```c#\nint y = 2;\n```\n", "````csharp\nint y = 2;\n````\n" }) {
+                    File.WriteAllText(mdBypass, badFence);
+                    if (SnippetSync.Check(exDir, new[] { mdBypass }).Count == 0)
+                        throw new InvalidOperationException("Bypass check failed on fence: " + badFence);
+                }
 
                 File.AppendAllText(Path.Combine(exDir, "Demo.cs"),
                     "// <snippet:a>\nint z = 3;\n// </snippet:a>\n");

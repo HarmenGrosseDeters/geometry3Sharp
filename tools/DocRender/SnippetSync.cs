@@ -16,7 +16,7 @@ namespace DocRender
         static readonly Regex StartTag = new Regex(@"^\s*//\s*<snippet:([A-Za-z0-9_.-]+)>\s*$", RegexOptions.Compiled);
         static readonly Regex EndTag = new Regex(@"^\s*//\s*</snippet:([A-Za-z0-9_.-]+)>\s*$", RegexOptions.Compiled);
         static readonly Regex AnyCSharpFence = new Regex(
-            @"^\s*(?:```|~~~)\s*(?:csharp|cs|c#)\b",
+            @"^\s*(?:`{3,}|~{3,})\s*(?:csharp|cs|c#)(?=\s|$)",
             RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
         static readonly Regex MdSnippetBlock = new Regex(
             @"(<!--\s*snippet:\s*([A-Za-z0-9_./-]+\.cs)#([A-Za-z0-9_.-]+)\s*-->\r?\n)```csharp\r?\n([\s\S]*?)```\r?\n(<!--\s*/snippet\s*-->)",
