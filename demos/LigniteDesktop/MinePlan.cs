@@ -505,5 +505,121 @@ namespace LigniteDesktop
             rep.Note = $"Conserved {nPeriods} extraction slices + {years}-yr lake refill curve.";
             return rep;
         }
+
+        /// <summary>
+        /// Builds a translucent 3D post-mining pit lake surface mesh covering all open-pit terrain cells below <paramref name="lakeLevelZ"/>.
+        /// </summary>
+        public static SubsurfaceMesh BuildPitLakeSurface(DgmTileStore store, double lakeLevelZ, int gridN = 64)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            int n = Math.Clamp(gridN, 8, 128);
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var pos = new Vector3[(n + 1) * (n + 1)];
+            var col = new Vector3[pos.Length];
+            var sub = new bool[pos.Length];
+
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    double zSurf = store.SampleHeight(x, y);
+                    int k = j * (n + 1) + i;
+                    double depth = Math.Max(0.0, lakeLevelZ - zSurf);
+                    sub[k] = zSurf < lakeLevelZ - 0.1;
+                    pos[k] = new Vector3((float)x, (float)y, (float)lakeLevelZ);
+                    float dFrac = (float)Math.Clamp(depth / 140.0, 0.0, 1.0);
+                    col[k] = Vector3.Lerp(new Vector3(0.14f, 0.72f, 0.84f), new Vector3(0.06f, 0.25f, 0.62f), dFrac);
+                }
+            }
+
+            var idx = new List<uint>();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    if (sub[a] || sub[b] || sub[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (sub[a] || sub[d] || sub[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+
+            if (idx.Count == 0) return mesh;
+            mesh.Positions = pos;
+            mesh.Colors = col;
+            mesh.Indices = idx.ToArray();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Builds a translucent surface heatmap draped at terrain + 2 m showing consolidation subsidence from groundwater drawdown.
+        /// Returns an empty mesh when maximum predicted settlement is negligible.
+        /// </summary>
+        public static SubsurfaceMesh BuildSubsidenceSurface(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull, double skeletalStorageCoeff = 1.5e-3, int gridN = 48)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            water ??= new PlanWater();
+            int n = Math.Clamp(gridN, 8, 96);
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double ssk = Math.Max(0.0, skeletalStorageCoeff);
+            if (ssk <= 0.0) return mesh;
+
+            var pos = new Vector3[(n + 1) * (n + 1)];
+            var set = new double[pos.Length];
+            double maxS = 0.0;
+
+            double SampleDd(double x, double y)
+            {
+                if (darcyOrNull?.Mesh != null && darcyOrNull.DrawdownM != null && darcyOrNull.Mesh.Vertices.Count > 0) {
+                    double wSum = 0.0, dSum = 0.0;
+                    for (int vi = 0; vi < darcyOrNull.Mesh.Vertices.Count; ++vi) {
+                        var v = darcyOrNull.Mesh.Vertices[vi];
+                        double dx = v.x - x, dy = v.y - y, d2 = dx * dx + dy * dy + 25.0;
+                        double wt = 1.0 / d2;
+                        wSum += wt;
+                        dSum += wt * Math.Max(0.0, darcyOrNull.DrawdownM[vi]);
+                    }
+                    return wSum > 0.0 ? dSum / wSum : 0.0;
+                }
+                return MineWater.Drawdown(water, x, y, Math.Max(1.0, water.HorizonDays));
+            }
+
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    int k = j * (n + 1) + i;
+                    double zSurf = store.SampleHeight(x, y);
+                    double dd = SampleDd(x, y);
+                    double s = ssk * Math.Max(0.0, dd);
+                    pos[k] = new Vector3((float)x, (float)y, (float)(zSurf + 2.0));
+                    set[k] = s;
+                    if (s > maxS) maxS = s;
+                }
+            }
+
+            if (maxS <= 1e-6) return mesh;
+            var col = new Vector3[pos.Length];
+            for (int k = 0; k < pos.Length; ++k) {
+                float u = (float)Math.Clamp(set[k] / maxS, 0.0, 1.0);
+                col[k] = u < 0.5f
+                    ? Vector3.Lerp(new Vector3(0.15f, 0.75f, 0.70f), new Vector3(0.95f, 0.75f, 0.15f), u * 2f)
+                    : Vector3.Lerp(new Vector3(0.95f, 0.75f, 0.15f), new Vector3(0.95f, 0.18f, 0.15f), (u - 0.5f) * 2f);
+            }
+
+            double thresh = maxS * 0.05;
+            var idx = new List<uint>();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    if (set[a] > thresh || set[b] > thresh || set[d] > thresh) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (set[a] > thresh || set[d] > thresh || set[c] > thresh) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+
+            if (idx.Count == 0) return mesh;
+            mesh.Positions = pos;
+            mesh.Colors = col;
+            mesh.Indices = idx.ToArray();
+            return mesh;
+        }
     }
 }

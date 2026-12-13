@@ -286,6 +286,12 @@ namespace LigniteDesktop
                         ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
                         ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
                     })),
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap.",
+                    Schema(new JsonObject {
+                        ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
+                        ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
                 Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level (NON-CERTIFIED / synthetic demo estimate only).",
                     Schema(new JsonObject {
                         ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
