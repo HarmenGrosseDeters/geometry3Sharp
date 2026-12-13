@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         static Remesher Remesh(DMesh3 mesh, DMesh3 input, double edge, double minQuality, bool guard, bool pro,
             int passes = 20, bool parallel = true)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
             r.RejectInvertingPasses = guard;
@@ -79,13 +79,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOn()
         {
-            var r = new Remesher(new DMesh3());
+            var r = new Remesher(new DMesh3()) { MinTriangleQuality = 0 };
             Assert.True(r.RejectInvertingPasses);
             Assert.Equal(0, r.InvertingPassesRejected);
-            Assert.True(new RemesherPro(new DMesh3()).RejectInvertingPasses);
+            Assert.True(new RemesherPro(new DMesh3()) { MinTriangleQuality = 0 }.RejectInvertingPasses);
             // its loop lists would not be rolled back
             DMesh3 cyl = new OpenCylinderGenerator() { Slices = 8, NoSharedVertices = false }.Generate().MakeDMesh();
-            Assert.False(new EdgeLoopRemesher(cyl, new MeshBoundaryLoops(cyl).Loops[0]).RejectInvertingPasses);
+            Assert.False(new EdgeLoopRemesher(cyl, new MeshBoundaryLoops(cyl).Loops[0]) { MinTriangleQuality = 0 }.RejectInvertingPasses);
         }
 
         [Fact]
@@ -392,7 +392,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher RemeshPlain(DMesh3 mesh, DMesh3 input, double edge, bool pro, bool guard = true, int passes = 3, bool parallel = true)
         {
-            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.RejectInvertingPasses = guard;
             r.MinTriangleQuality = 0.2;
             r.PreventSelfIntersections = true;     // so that the result can be checked with NotCleanReason

@@ -19,7 +19,6 @@ namespace g3.Examples
             remesher.SetTargetEdgeLength(targetEdgeLength);
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, 30);
-            remesher.MinTriangleQuality = 0.2;
             for (int pass = 0; pass < 20; ++pass)
                 remesher.BasicRemeshPass();
 

@@ -21,7 +21,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Remesh(DMesh3 input, double target, double band, int passes = 8, bool parallel = true, bool project = false, Action<Remesher> set = null)
         {
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel, MaxDeviation = band };
             if (project) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(target);
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Cylinder();
             double delta = 2e-3 * input.CachedBounds.DiagonalLength;
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { MaxDeviation = delta };
+            var r = new Remesher(m) { MinTriangleQuality = 0, MaxDeviation = delta };
             r.SetTargetEdgeLength(0.1);
             r.SetDeviationReference(input);     // (else the reference is the mesh at the first check, taken below after the move)
             int e = m.EdgeIndices().First(x => !m.IsBoundaryEdge(x));
@@ -143,7 +143,7 @@ namespace geometry3Sharp.Tests
             DMesh3 run(double band)
             {
                 DMesh3 m = new DMesh3(input);
-                var r = new Remesher(m) { MaxDeviation = band, EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
+                var r = new Remesher(m) { MinTriangleQuality = 0, MaxDeviation = band, EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
                 var c = new MeshConstraints();
                 var target = new OffsetTarget(new Vector3d(0, 0, 5 * delta));
                 foreach (int e in m.EdgeIndices()) c.SetOrUpdateEdgeConstraint(e, new EdgeConstraint(EdgeRefineFlags.NoFlip, target));
@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
             DMesh3 run(double band)
             {
                 DMesh3 m = new DMesh3(input);
-                var r = new Remesher(m) { MaxDeviation = band, EnableSmoothing = false };
+                var r = new Remesher(m) { MinTriangleQuality = 0, MaxDeviation = band, EnableSmoothing = false };
                 r.SetProjectionTarget(new OffsetTarget(new Vector3d(0, 0, 5 * delta)));
                 r.SetTargetEdgeLength(0.15);
                 r.BasicRemeshPass();
@@ -211,7 +211,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Cylinder();
             double delta = 2e-3 * input.CachedBounds.DiagonalLength;
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { MaxDeviation = delta, EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
+            var r = new Remesher(m) { MinTriangleQuality = 0, MaxDeviation = delta, EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
             var c = new MeshConstraints();
             // (along the cap's normal, the axis: a move within the cap's plane would stay in the band)
             var target = new OffsetTarget(new Vector3d(0, 5 * delta, 0));
@@ -329,12 +329,12 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Remesh(input, 0.1, 0);
             Assert.Equal(0, lastRejected);
             DMesh3 b = new DMesh3(input);
-            var r = new Remesher(b) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(b) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(0.1);
             for (int k = 0; k < 8; ++k) r.BasicRemeshPass();
             Assert.Equal("", Invariance.Difference(a, b));
-            Assert.Equal(0.0, new Remesher(new DMesh3(input)).MaxDeviation);
+            Assert.Equal(0.0, new Remesher(new DMesh3(input)) { MinTriangleQuality = 0 }.MaxDeviation);
         }
 
         // the vertices (bits of the coordinates) and triangles of a mesh, in id order, hashed
@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6)));
             Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => r.ApplySafePreset())));
             DMesh3 m = new DMesh3(input);
-            var pro = new RemesherPro(m) { SmoothSpeedT = 0.5 };
+            var pro = new RemesherPro(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             pro.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(pro, 30);
             pro.SetTargetEdgeLength(0.1);
@@ -401,7 +401,7 @@ namespace geometry3Sharp.Tests
             DMesh3 run(bool pro, bool safe, Action<Remesher> set)
             {
                 DMesh3 m = new DMesh3(input);
-                Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+                Remesher r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
                 r.SmoothSpeedT = 0.5;
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
@@ -461,7 +461,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Cylinder();
             double delta = 2e-3 * input.CachedBounds.DiagonalLength;
             DMesh3 m = new DMesh3(input);
-            var r = new Remesher(m) { SmoothSpeedT = 0.5, MaxDeviation = delta };
+            var r = new Remesher(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, MaxDeviation = delta };
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(0.1);
             for (int k = 0; k < 4; ++k) r.BasicRemeshPass();

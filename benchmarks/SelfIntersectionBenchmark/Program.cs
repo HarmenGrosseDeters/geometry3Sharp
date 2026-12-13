@@ -215,7 +215,7 @@ static class Program
         if (only != null && !only.IsMatch(name)) return;
         double target = factor * MeanEdge(input);
         Run(name, input, runs, (mesh) => {
-            var r = new Remesher(mesh) { SmoothSpeedT = 0.5, PreventSelfIntersections = prevent };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, SmoothSpeedT = 0.5, PreventSelfIntersections = prevent };
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(target);
