@@ -112,6 +112,119 @@ public class RulePassAndFailureTests
     }
 
     [Fact]
+    public void LateBooleanFailure_AfterInitialBooleanMutatesState_RestoresVolumesApAndEarthReserve()
+    {
+        // Case 1: Dig mutates SolidTerrain, EarthReserve, AP, and TerrainEditsCount before post-edit WaterFlood fails
+        var digGame = GameState.CreateDefaultMatch();
+        var kaelDig = digGame.GetUnit("kael")!;
+        kaelDig.Position = new GridCoord(5, 16);
+        digGame.SnapAllUnitsToSurface();
+        digGame.DrainEvents();
+
+        int digApBefore = kaelDig.Ap;
+        double digReserveBefore = digGame.EarthReserve;
+        int digEditsBefore = digGame.TerrainEditsCount;
+        int digUndoBefore = digGame.UndoCount;
+        int digSolidTrisBefore = digGame.World.SolidTerrain.TriangleCount;
+        double digSolidVolBefore = digGame.World.ComputeSolidVolume();
+        double digWaterVolBefore = TerrainMeshOps.ComputeSignedVolume(digGame.World.WaterMesh);
+        double digWaterLevelBefore = digGame.World.WaterLevel;
+
+        bool sawDigOp = false;
+        bool sawFloodOp = false;
+        ActionResult digFailRes;
+        try
+        {
+            TerrainMeshOps.TestBooleanHook = (_, _, _, _, opName) =>
+            {
+                if (opName == "Dig")
+                    sawDigOp = true;
+                if (opName.StartsWith("WaterFlood:", StringComparison.Ordinal))
+                {
+                    sawFloodOp = true;
+                    return new BooleanResult(BooleanResultStatus.BooleanFailed, null, "Injected late flood boolean failure");
+                }
+                return null;
+            };
+
+            // Dig dike cell (7, 15) connecting pond to dry trench -> Dig succeeds, then WaterFlood runs and fails
+            digFailRes = TerrainActions.Dig(digGame, "kael", new GridCoord(7, 15));
+        }
+        finally
+        {
+            TerrainMeshOps.TestBooleanHook = null;
+        }
+
+        Assert.True(sawDigOp, "Expected primary Dig boolean to run and mutate terrain before flood failure.");
+        Assert.True(sawFloodOp, "Expected WaterFlood boolean to trigger after breaching the dike.");
+        Assert.False(digFailRes.Success);
+        Assert.Contains("Action failed", digFailRes.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(digGame.DrainEvents().OfType<FloatingTextEvent>(), e => e.Text == "ACTION FAILED" && e.ColorTag == "red");
+
+        Assert.Equal(digApBefore, digGame.GetUnit("kael")!.Ap);
+        Assert.Equal(digReserveBefore, digGame.EarthReserve, 6);
+        Assert.Equal(digEditsBefore, digGame.TerrainEditsCount);
+        Assert.Equal(digUndoBefore, digGame.UndoCount);
+        Assert.Equal(digSolidTrisBefore, digGame.World.SolidTerrain.TriangleCount);
+        Assert.InRange(digGame.World.ComputeSolidVolume(), digSolidVolBefore - 1e-6, digSolidVolBefore + 1e-6);
+        Assert.InRange(TerrainMeshOps.ComputeSignedVolume(digGame.World.WaterMesh), digWaterVolBefore - 1e-6, digWaterVolBefore + 1e-6);
+        Assert.Equal(digWaterLevelBefore, digGame.World.WaterLevel, 6);
+
+        // Case 2: Raise ramp inside pond overlaps WaterMesh: consumes EarthReserve and unions RaiseRamp into SolidTerrain before Raise:DisplaceWater fails
+        var raiseGame = GameState.CreateDefaultMatch();
+        raiseGame.EarthReserve = 4.0;
+        var kaelRaise = raiseGame.GetUnit("kael")!;
+        kaelRaise.Position = new GridCoord(6, 15);
+        raiseGame.SnapAllUnitsToSurface();
+        raiseGame.DrainEvents();
+
+        int raiseApBefore = kaelRaise.Ap;
+        double raiseReserveBefore = raiseGame.EarthReserve;
+        int raiseEditsBefore = raiseGame.TerrainEditsCount;
+        int raiseUndoBefore = raiseGame.UndoCount;
+        int raiseSolidTrisBefore = raiseGame.World.SolidTerrain.TriangleCount;
+        double raiseSolidVolBefore = raiseGame.World.ComputeSolidVolume();
+        double raiseWaterVolBefore = TerrainMeshOps.ComputeSignedVolume(raiseGame.World.WaterMesh);
+
+        bool sawRaiseRampOp = false;
+        bool sawDisplaceWaterOp = false;
+        ActionResult raiseFailRes;
+        try
+        {
+            TerrainMeshOps.TestBooleanHook = (_, _, _, _, opName) =>
+            {
+                if (opName == "RaiseRamp")
+                    sawRaiseRampOp = true;
+                if (opName == "Raise:DisplaceWater")
+                {
+                    sawDisplaceWaterOp = true;
+                    return new BooleanResult(BooleanResultStatus.BooleanFailed, null, "Injected Raise:DisplaceWater failure");
+                }
+                return null;
+            };
+
+            raiseFailRes = TerrainActions.Raise(raiseGame, "kael", new GridCoord(8, 15), isRamp: true, RampFacing.PosX);
+        }
+        finally
+        {
+            TerrainMeshOps.TestBooleanHook = null;
+        }
+
+        Assert.True(sawRaiseRampOp, "Expected RaiseRamp union to succeed and mutate SolidTerrain before water displacement.");
+        Assert.True(sawDisplaceWaterOp, "Expected Raise:DisplaceWater to execute and fail.");
+        Assert.False(raiseFailRes.Success);
+        Assert.Contains("Action failed", raiseFailRes.Message, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal(raiseApBefore, raiseGame.GetUnit("kael")!.Ap);
+        Assert.Equal(raiseReserveBefore, raiseGame.EarthReserve, 6);
+        Assert.Equal(raiseEditsBefore, raiseGame.TerrainEditsCount);
+        Assert.Equal(raiseUndoBefore, raiseGame.UndoCount);
+        Assert.Equal(raiseSolidTrisBefore, raiseGame.World.SolidTerrain.TriangleCount);
+        Assert.InRange(raiseGame.World.ComputeSolidVolume(), raiseSolidVolBefore - 1e-6, raiseSolidVolBefore + 1e-6);
+        Assert.InRange(TerrainMeshOps.ComputeSignedVolume(raiseGame.World.WaterMesh), raiseWaterVolBefore - 1e-6, raiseWaterVolBefore + 1e-6);
+    }
+
+    [Fact]
     public void HighGroundAndLowGround_ModifyAttackDamageAndEffectiveRange()
     {
         var world = new TerrainWorld();

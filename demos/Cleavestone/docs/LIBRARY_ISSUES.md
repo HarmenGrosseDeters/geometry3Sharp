@@ -22,7 +22,12 @@ For per-operation timing and triangle diagnostics in test stdout, filter to `Mul
 
 - **No silent fallback to `meshA`:** `TerrainMeshOps.ExecuteExactBoolean` returns a typed `BooleanResult` (`Success`, `RepairedSuccess`, `BooleanFailed`, `RepairFailed`, `UncleanResult`). Failed booleans return `Mesh = null` rather than substituting an unmodified copy of `meshA`.
 - **Unclean repair counts as failure:** When `SafeRounding` or `MeshRobustRepair.NotCleanReason(..., checkSelfIntersections: true)` reports an unclean mesh, Cleavestone runs `MeshRobustRepair` and re-validates cleanliness on the repaired mesh; if repair fails or leaves any defect, `ExecuteExactBoolean` fails explicitly.
-- **Transactional Undo rollback:** Terrain and elemental verbs capture a `TurnSnapshot` via `BeginRollbackableAction()`. On any boolean, union, or post-edit flood failure, `RollbackFailedAction` restores meshes, unit state, AP, Blast charges, and Earth reserve cleanly and surfaces `"Action failed: ..."` in the combat log and HUD error banner.
+- **Transactional Undo rollback:** Primary terrain and elemental verbs capture a `TurnSnapshot` via `BeginRollbackableAction()`. On any primary boolean, union, or post-edit flood failure, `RollbackFailedAction` restores meshes, volumes, unit state, AP, Blast charges, and Earth reserve cleanly and surfaces `"Action failed: ..."` in the combat log and HUD error banner.
+- **Secondary Post-Action Cascades (Best-Effort Fallbacks):** Secondary physics and round-tick cascades after an already-committed edit or move intentionally degrade gracefully instead of rolling back the triggering action or turn transition:
+  - `StructuralAnalysis.ResolveUnsupported`: if `Structural:ClipBedrock` or `Structural:DetachCantilever` fails, that cantilever step is skipped; if `Structural:LandUnion` fails, landed chunks fall back to `CombineComponents` concatenation rather than failing the completed Dig/Blast/Cut.
+  - `StructuralAnalysis.TryToppleTallPillar`: if `Topple:ClipBedrock` or `Topple:DetachBase` fails, the pillar remains upright; if `Topple:LandUnion` fails, the felled column falls back to `CombineComponents`.
+  - `NaturalTrapSimulation`: secondary rockfall/sinkhole booleans (`Sinkhole:ClipBedrock`, `Sinkhole:CaveIn`, `Boulder:SmashWoodEnv`, `Boulder:SmashWood`, `Boulder:ClipBedrock`, `Boulder:SettleUnion`, and post-trap `TryUpdateWaterFill`) skip failed steps best-effort so unit movement or trap activation does not throw mid-turn.
+  - `ElementalSimulation.TickRoundElements` (`FireBurn:Union`, `FireBurn:RemoveWood`) and `TerrainActions.ExecuteFreeTrapCut` (`TrapCut:ClipBedrock`, `TrapCut`): round-tick burnouts and free spring-trap cuts skip failed booleans rather than aborting turn advance or mid-path movement.
 
 ---
 
