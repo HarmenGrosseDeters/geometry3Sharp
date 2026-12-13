@@ -50,6 +50,7 @@ static class Program
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
                 SafeRounding = true, SimplifyFlatRegions = true
             };
+            typeof(MeshMiteredOffset).GetField("PerPlaneFacesEnabled", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(op, false);      // (diag only, #2640)
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
