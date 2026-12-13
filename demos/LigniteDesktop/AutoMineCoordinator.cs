@@ -285,10 +285,16 @@ namespace LigniteDesktop
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
 
-            double window = Math.Max(1.0, ActiveTerraceTopZ - ActiveTerraceFloorZ + 0.5);
+            double window = Math.Max(1.0, ActiveTerraceTopZ - ActiveTerraceFloorZ + 1.0);
             double rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
+            double deepWin = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
+            double stationFloorZ = Z - deepWin;
+            // Step each upper terrace outward along the batter plane so all top-down terraces join seamlessly into a single planar slope at BatterDeg (zero vertical cliff)
+            double rTerraceOut = tanB > 0.05
+                ? rOut + Math.Clamp((ActiveTerraceFloorZ - stationFloorZ) / tanB, 0.0, 65.0)
+                : rOut;
 
             // Advance the cutting front strip-by-strip (~1.4 deg = ~2 m arc at 85 m reach; widens smoothly at high
             // time-lapse / high-capacity specs) cleanly down to ActiveTerraceFloorZ with full depth (no scaleFrac
@@ -312,7 +318,7 @@ namespace LigniteDesktop
 
                 double[] before = (double[])store.RemovedByClass.Clone();
                 var cutTiles = store.CarveSector(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rOut, ActiveTerraceFloorZ, window, tanB, out double removed,
+                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out double removed,
                     maxVolumeM3: double.PositiveInfinity);
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
@@ -1207,7 +1213,7 @@ namespace LigniteDesktop
                     CutDepth = baseOpts?.CutDepth ?? 6f,
                     HighWindow = (float)Math.Min(baseOpts?.HighWindow ?? 24f, first.Spec.MaxBench),
                     DeepWindow = baseOpts?.DeepWindow ?? 8f,
-                    BatterDeg = baseOpts?.BatterDeg ?? 55f,
+                    BatterDeg = baseOpts?.BatterDeg ?? 38f,
                     Terraces = 0,
                     TopDown = true,
                     BothDirections = true,

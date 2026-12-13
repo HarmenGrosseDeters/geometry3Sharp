@@ -476,15 +476,17 @@ namespace LigniteDesktop
                     float curZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
                     var floors = ex.StationTerraceFloors;
                     if (floors != null && floors.Count > 0) {
+                        float baseFloor = curZ - deep;
                         for (int t = Math.Max(0, ex.TerraceIndex); t < floors.Count; ++t) {
                             float tFloor = (float)floors[t];
                             float tTop = t == 0 ? MathF.Max(tFloor + 2f, (float)ex.StationCrestZ) : (float)floors[t - 1];
                             float tWin = MathF.Max(2f, tTop - tFloor);
+                            float tROut = tanB > 0.05f ? rOut + Math.Clamp((tFloor - baseFloor) / tanB, 0f, 65f) : rOut;
                             Vector3 tCol = t == ex.TerraceIndex
                                 ? activeSliceCol
                                 : slicePalette[(t + 1) % slicePalette.Length];
-                            sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, tFloor, tWin, tanB, tCol));
-                            AppendSectorOutline(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, tFloor, tTop, tCol,
+                            sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, tROut, tFloor, tWin, tanB, tCol));
+                            AppendSectorOutline(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, tROut, tFloor, tTop, tCol,
                                 t == ex.TerraceIndex ? 0.90f : 0.65f);
                         }
                     } else {

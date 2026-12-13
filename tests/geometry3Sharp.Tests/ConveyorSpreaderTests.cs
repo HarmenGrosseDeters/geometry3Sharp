@@ -1159,5 +1159,93 @@ namespace geometry3Sharp.Tests
             spreader.SyncPoseFromBsw(store, net.DumpBenchSegment);
             Assert.True(spreader.BoomPitch > 0f, $"Tiefschuettung should dip boom gently down (positive Y-rot), got {spreader.BoomPitch:F3}");
         }
+
+        [Fact]
+        public void AutoExcavator_MultiTerraceCut_ProducesSmoothBatterSlopeWithoutVerticalCliff()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            // Wide 26 m tall plateau ahead of x = 490..650 so the full 38 deg slope (~33 m run) fits cleanly inside the wall
+            store.DumpTerrace(545.0, 460.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(595.0, 460.0, 96.0, 1_800_000.0, 1.5, out _);
+            store.DumpTerrace(595.0, 520.0, 96.0, 1_800_000.0, 1.5, out _);
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var fast = new G3Demos.Demos.ExcavatorSpec {
+                Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach,
+                CapacityLooseM3PerHour = 200_000
+            };
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 30f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 60f,
+                BatterDeg = 38f,
+                Spec = fast
+            };
+            var line = new List<Vector2> { new Vector2(490f, 460f), new Vector2(490f, 540f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
+            unit.SyncGround(store);
+            Assert.True(unit.TerraceCount >= 2);
+
+            var touched = new HashSet<int>();
+            int safety = 0;
+            while (unit.StationIndex == 0 && safety++ < 4000)
+                unit.Step(3.0f, 0.05f, store, net, touched);
+            Assert.True(unit.StationIndex >= 1, "Expected Station 0 to finish all top-down terraces.");
+
+            // Measure radial profile along the center of Station 0's cut arc (due +X from Pivot)
+            Vector2 piv = stations[0].Pivot;
+            double rOut = MiningPlan.OuterRadius(opts);
+            double zToe = store.SampleHeight(piv.X + rOut - 2.0, piv.Y);
+            Assert.True(zToe <= 72.0, $"Expected toe cut down to ~70 m, got {zToe:F1} m.");
+
+            double maxStepSlopeDeg = 0.0;
+            for (double r = rOut - 2.0; r <= rOut + 42.0; r += 2.0) {
+                double z0 = store.SampleHeight(piv.X + r, piv.Y);
+                double z1 = store.SampleHeight(piv.X + r + 2.0, piv.Y);
+                double slopeDeg = Math.Atan(Math.Abs(z1 - z0) / 2.0) * 180.0 / Math.PI;
+                if (slopeDeg > maxStepSlopeDeg) maxStepSlopeDeg = slopeDeg;
+            }
+            Assert.True(maxStepSlopeDeg <= 48.0,
+                $"Multi-terrace cut left an oversteep vertical cliff ({maxStepSlopeDeg:F1} deg vs 38 deg target)!");
+        }
+
+        [Fact]
+        public void DumpTerrace_OnSteepPitDrop_SlopesAtReposeAngleWithoutVerticalCurtain()
+        {
+            // Flat bench at z = 80 m dropping into a 40 m deep pit floor at z = 40 m
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(600.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, 40.0, 60.0, 1.0, out _);
+
+            double tanRepose = Math.Tan(24.0 * Math.PI / 180.0);
+            // Dump many small 300 m3 batches right over the 40 m pit drop (exact trigger of the old rMax=28 m vertical curtain)
+            double cx = 500.0, cy = 500.0;
+            double totalPlaced = 0.0;
+            for (int i = 0; i < 200; ++i) {
+                store.DumpTerrace(cx, cy, 80.0, 300.0, tanRepose, out double p);
+                totalPlaced += p;
+            }
+            Assert.True(totalPlaced > 40_000.0, $"Expected substantial spoil placed into pit void, got {totalPlaced:F0} m3.");
+
+            // Check radial profile downhill into the pit (+X toward x=600): no vertical curtain > 36 deg on dumped spoil!
+            double maxSpoilSlopeDeg = 0.0;
+            for (double x = cx; x <= cx + 120.0; x += 2.0) {
+                double z0 = store.SampleHeight(x, cy);
+                double z1 = store.SampleHeight(x + 2.0, cy);
+                // Only inspect cells raised above the original 40 m pit floor
+                if (z0 <= 41.0 && z1 <= 41.0) continue;
+                double slopeDeg = Math.Atan(Math.Abs(z1 - z0) / 2.0) * 180.0 / Math.PI;
+                if (slopeDeg > maxSpoilSlopeDeg) maxSpoilSlopeDeg = slopeDeg;
+            }
+            Assert.True(maxSpoilSlopeDeg <= 36.0,
+                $"DumpTerrace created a steep vertical curtain ({maxSpoilSlopeDeg:F1} deg vs 24 deg repose)!");
+        }
     }
 }

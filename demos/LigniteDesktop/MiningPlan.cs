@@ -35,7 +35,7 @@ namespace LigniteDesktop
         public float CutDepth = 6f;           // Schnitttiefe: thickness of the crescent at the middle of the swing (m)
         public float HighWindow = 30f;        // cut height above the standing level (m)
         public float DeepWindow = 8f;         // cut depth below the standing level (m)
-        public float BatterDeg = 55f;         // Arbeitsboeschung
+        public float BatterDeg = 38f;         // Arbeitsboeschung (Rhenish overburden 35-42 deg; coal up to 48-55 deg)
         public int Terraces = 0;              // 0 = automatic from the wheel diameter
         public bool TopDown = true;           // Scheibenabbau / Fallschnitt (top to bottom) — real-world BWE default
         public bool BothDirections = true;    // cut in both slewing directions

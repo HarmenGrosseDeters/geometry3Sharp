@@ -203,29 +203,35 @@ namespace LigniteDesktop
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
-            double d = Math.Clamp(candidateDistM, 0.0, dumpBench.LengthM);
-            Vector2 candBsw = dumpBench.SamplePointAt(d);
-            double candBswZ = store.SampleHeight(
-                Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0),
-                Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0));
-            double stepDist = Math.Max(1.0, Math.Abs(d - BswDistanceM));
-            double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 1.0) * Math.PI / 180.0);
-            // Block climbing or descending a steep bench slope along the belt
-            if (Math.Abs(candBswZ - BswZ) / stepDist > maxTan && Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) - 0.1)
+            double delta = candidateDistM - BswDistanceM;
+            if (Math.Abs(delta) < 1e-4) return true;
+            // Probe over a real crawler-track lookahead (8 m) so tiny 1 m DGM bumps never stall the spreader,
+            // while true steep walls/drop-offs along the Kippstrossenband are strictly blocked.
+            double lookSign = Math.Sign(delta);
+            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(8.0, Math.Abs(delta)), 0.0, dumpBench.LengthM);
+            double lookDist = Math.Max(1.0, Math.Abs(lookD - BswDistanceM));
+
+            Vector2 candBsw = dumpBench.SamplePointAt(lookD);
+            double bx = Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0);
+            double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
+            double candBswZ = store.SampleHeight(bx, by);
+            double maxBswTan = Math.Tan((MaxCrawlerSlopeDeg + 1.5) * Math.PI / 180.0);
+
+            bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.15;
+            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan && movingAwayFromPlanum)
                 return false;
-            if (Math.Abs(candBswZ - BenchPlanumZ) > 5.5 && Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ))
-                return false;
-            if (store.Gradient(Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0), Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0), 10.0) > maxTan * 1.35
-                && Math.Abs(candBswZ - BenchPlanumZ) > 2.5)
+            if (Math.Abs(candBswZ - BenchPlanumZ) > 6.0 && movingAwayFromPlanum)
                 return false;
 
+            // Check relative grade along the spreader's own crawler path (allows Tiefschuettung edge offset without stalling!)
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
             Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
-            double candSpZ = store.SampleHeight(
-                Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0),
-                Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0));
-            if (Math.Abs(candSpZ - BenchPlanumZ) > 6.5 && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ))
+            double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
+            double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
+            double candSpZ = store.SampleHeight(sx, sy);
+            double maxSpTan = Math.Tan(11.5 * Math.PI / 180.0);
+            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
                 return false;
             return true;
         }

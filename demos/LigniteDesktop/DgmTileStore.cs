@@ -405,57 +405,77 @@ namespace LigniteDesktop
             double curC = SampleHeight(cx, cy);
             const double rTopMax = 55.0;
 
-            // Tight search radius: small batches into open voids need only a compact neighborhood,
-            // while large batches or nearly full spots search out to rTopMax + repose skirt.
+            // Probe 8 compass directions to measure the actual downhill pit drop so the repose skirt
+            // always lands cleanly on the pit floor instead of being chopped off vertically at rMax.
+            double zMinDownhill = curC;
+            for (int k = 0; k < 8; ++k) {
+                double ang = k * (Math.PI * 0.25);
+                double ca = Math.Cos(ang), sa = Math.Sin(ang);
+                foreach (double rd in new[] { 25.0, 55.0, 90.0 }) {
+                    double px = Math.Clamp(cx + ca * rd, 1.0, WidthMetres - 1.0);
+                    double py = Math.Clamp(cy + sa * rd, 1.0, HeightMetres - 1.0);
+                    double zh = SampleHeight(px, py);
+                    if (zh < zMinDownhill) zMinDownhill = zh;
+                }
+            }
+
             double rConeEst = Math.Pow(3.0 * volume / (Math.PI * tanR), 1.0 / 3.0);
-            double estDrop = Math.Max(6.0, capZ - curC);
-            double rMax = curC < capZ - 1.5 && volume < 1500.0
-                ? Math.Clamp(rConeEst * 2.4 + 8.0, 14.0, 110.0)
-                : Math.Min(130.0, rTopMax + Math.Clamp(estDrop / tanR, 12.0, 75.0));
+            double dropNeeded = Math.Max(6.0, capZ - Math.Min(curC, zMinDownhill));
+            double rSkirtNeeded = dropNeeded / tanR;
+            double rMax = (curC < capZ - 1.5 && volume < 1500.0 && (curC - zMinDownhill) < 4.0)
+                ? Math.Clamp(rConeEst * 2.4 + 10.0, 18.0, 110.0)
+                : Math.Clamp(rTopMax + rSkirtNeeded + 10.0, 28.0, 155.0);
 
             int x0 = Math.Max(0, (int)Math.Floor(cx - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(cx + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(cy - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(cy + rMax + 1));
             int nx = x1 - x0 + 1, ny = y1 - y0 + 1;
             if (nx <= 0 || ny <= 0) return new List<int>();
 
-            // Cache current cell heights and radial distances for fast monotone volume solving
-            var curBuf = new double[nx * ny];
-            var distBuf = new double[nx * ny];
+            // Cache active cells (d < rMax && cur < capZ) and track outer-ring minimum height for the zero-cliff boundary cap
+            var actX = new List<int>(nx * ny / 2);
+            var actY = new List<int>(nx * ny / 2);
+            var actCur = new List<double>(nx * ny / 2);
+            var actDist = new List<double>(nx * ny / 2);
             double zMinLocal = capZ;
-            int idx = 0;
+            double zMinBoundary = capZ;
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - cy;
                 int ty = y / TileSize;
                 int row = TileSize - 1 - (y - ty * TileSize);
-                for (int x = x0; x <= x1; ++x, ++idx) {
+                for (int x = x0; x <= x1; ++x) {
                     double dx = (x + 0.5) - cx;
                     double d = Math.Sqrt(dx * dx + dy * dy);
-                    distBuf[idx] = d;
-                    if (d >= rMax) { curBuf[idx] = capZ; continue; }
+                    if (d >= rMax) continue;
                     int tx = x / TileSize;
                     ushort[] tile = Tiles[ty * TilesX + tx];
-                    double cur = tile != null
-                        ? ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0)
-                        : capZ;
-                    curBuf[idx] = cur;
+                    if (tile == null) continue;
+                    double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
+                    if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
+                    if (cur >= capZ) continue;
                     if (cur < zMinLocal) zMinLocal = cur;
+                    actX.Add(x);
+                    actY.Add(y);
+                    actCur.Add(cur);
+                    actDist.Add(d);
                 }
             }
+            if (actCur.Count == 0) return new List<int>();
 
             double pCone = Math.Max(0.0, capZ - zMinLocal);
-            double pMax = pCone + rTopMax * tanR;
+            // Zero-cliff invariant: at d = rMax, env(rMax) = zMinLocal + pMax - rMax * tanR <= zMinBoundary so no boundary cell ever forms a vertical drop
+            double pBoundaryCap = Math.Max(0.0, (zMinBoundary - zMinLocal) + rMax * tanR);
+            double pMax = Math.Min(pCone + rTopMax * tanR, pBoundaryCap);
             if (pMax <= 1e-6) return new List<int>();
 
+            int count = actCur.Count;
             double VolumeAt(double p)
             {
                 double sum = 0.0;
                 double baseCrown = zMinLocal + p;
-                for (int k = 0; k < curBuf.Length; ++k) {
-                    double d = distBuf[k];
-                    if (d >= rMax) continue;
-                    double env = baseCrown - d * tanR;
+                for (int k = 0; k < count; ++k) {
+                    double env = baseCrown - actDist[k] * tanR;
                     if (env > capZ) env = capZ;
-                    double gain = env - curBuf[k];
+                    double gain = env - actCur[k];
                     if (gain > 0.0) sum += gain;
                 }
                 return sum;
@@ -476,27 +496,22 @@ namespace LigniteDesktop
 
             double finalCrown = zMinLocal + pBest;
             double placed = 0.0;
-            idx = 0;
-            for (int y = y0; y <= y1; ++y) {
-                int ty = y / TileSize;
+            for (int k = 0; k < count; ++k) {
+                double env = finalCrown - actDist[k] * tanR;
+                if (env > capZ) env = capZ;
+                double cur = actCur[k];
+                if (env <= cur) continue;
+                int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);
+                double stored = ZMin + q * (span / 32767.0);
+                if (stored <= cur) continue;
+                int x = actX[k], y = actY[k];
+                int tx = x / TileSize, ty = y / TileSize;
+                int tileIdx = ty * TilesX + tx;
+                ushort[] tile = WritableTile(tileIdx);
                 int row = TileSize - 1 - (y - ty * TileSize);
-                for (int x = x0; x <= x1; ++x, ++idx) {
-                    double d = distBuf[idx];
-                    if (d >= rMax) continue;
-                    double env = finalCrown - d * tanR;
-                    if (env > capZ) env = capZ;
-                    double cur = curBuf[idx];
-                    if (env <= cur) continue;
-                    int q = Math.Clamp((int)Math.Round((env - ZMin) / span * 32767.0), 0, 32767);
-                    double stored = ZMin + q * (span / 32767.0);
-                    if (stored <= cur) continue;
-                    int tx = x / TileSize;
-                    int tileIdx = ty * TilesX + tx;
-                    ushort[] tile = WritableTile(tileIdx);
-                    placed += stored - cur;
-                    tile[row * TileSize + (x - tx * TileSize)] = (ushort)((q << 1) | 1);
-                    touched.Add(tileIdx);
-                }
+                placed += stored - cur;
+                tile[row * TileSize + (x - tx * TileSize)] = (ushort)((q << 1) | 1);
+                touched.Add(tileIdx);
             }
             placedLooseM3 = placed;
             SpoilLooseM3 += placed;

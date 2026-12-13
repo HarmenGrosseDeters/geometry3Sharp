@@ -425,8 +425,8 @@
                         <Slider x:Name="SweepSlider" Minimum="20" Maximum="140" Value="80" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="DepthLabelText" Text="Cut depth (center sickle): 6.0 m" />
                         <Slider x:Name="DepthSlider" Minimum="2" Maximum="14" Value="6" ValueChanged="Param_Changed" />
-                        <TextBlock x:Name="BatterLabelText" Text="Working slope batter: 55°" />
-                        <Slider x:Name="BatterSlider" Minimum="35" Maximum="80" Value="55" ValueChanged="Param_Changed" />
+                        <TextBlock x:Name="BatterLabelText" Text="Working slope batter: 38°" />
+                        <Slider x:Name="BatterSlider" Minimum="25" Maximum="75" Value="38" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="HighLabelText" Text="Cut height above floor: 30 m" />
                         <Slider x:Name="HighSlider" Minimum="8" Maximum="40" Value="30" ValueChanged="Param_Changed" />
                         <TextBlock x:Name="DeepLabelText" Text="Cut depth below floor: 8 m" />
