@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using LigniteDesktop;
 using Xunit;
@@ -354,6 +355,75 @@ namespace geometry3Sharp.Tests
             Assert.NotEmpty(res.SelectedBenches);
             Assert.True(res.CoalBankM3 > 0.0, "Expected optimizer to locate coal-bearing benches.");
             Assert.True(res.P10CoalM3 <= res.P50CoalM3 && res.P50CoalM3 <= res.P90CoalM3);
+        }
+
+        [Fact]
+        public void Strossenband_RemainsFixedWhileExcavatorMoves_AndHopperCarTracksAlongBelt()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var benchLine = new List<Vector2> { new Vector2(200f, 700f), new Vector2(800f, 700f) };
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(200f, 700f), (IReadOnlyList<Vector2>)benchLine, true) },
+                new[] { ("spreader0", (IReadOnlyList<Vector2>)dumpLine) },
+                coalBunkerPos: new Vector2(900f, 120f),
+                bandverteilerPos: new Vector2(850f, 450f));
+
+            var benchSeg = net.FaceBenchByExcavatorId["exc0"];
+            Vector2 origStart = benchSeg.Points[0];
+            Vector2 origEnd = benchSeg.Points[1];
+
+            // Excavator advances along the bench: the fixed Strossenband points must stay identical while the Trichterwagen slides along the belt
+            double prevDist = net.HopperDistanceByExcavatorId["exc0"];
+            foreach (float x in new[] { 350f, 550f, 750f }) {
+                net.UpdateExcavatorTail(store, new Vector2(x, 700f), 0f, "exc0");
+                Assert.Equal(origStart, benchSeg.Points[0]);
+                Assert.Equal(origEnd, benchSeg.Points[1]);
+                Assert.True(net.LoaderBridgeConnectedById["exc0"]);
+                double d = net.HopperDistanceByExcavatorId["exc0"];
+                Assert.True(d > prevDist, $"Expected Trichterwagen distance to advance ({d} > {prevDist}).");
+                prevDist = d;
+                Vector2 hopper = net.HopperByExcavatorId["exc0"].Position;
+                Assert.Equal(benchSeg.SamplePointAt(d).X, hopper.X, 3);
+                Assert.Equal(benchSeg.SamplePointAt(d).Y, hopper.Y, 3);
+            }
+
+            // Moving > 140 m away disconnects the short Beladegeraet bridge without stretching/dragging the belt
+            net.UpdateExcavatorTail(store, new Vector2(550f, 400f), 0f, "exc0");
+            Assert.False(net.LoaderBridgeConnectedById["exc0"]);
+            Assert.Equal(origStart, benchSeg.Points[0]);
+            Assert.Equal(origEnd, benchSeg.Points[1]);
+        }
+
+        [Fact]
+        public void EnqueueCut_OnFixedStrossenband_StartsAtHopperDistance_AndConservesVolume()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            var benchLine = new List<Vector2> { new Vector2(200f, 700f), new Vector2(800f, 700f) };
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+
+            net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
+
+            double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
+            Assert.True(expectedStart > 100.0, $"Expected Trichterwagen mid-belt distance > 100 m, got {expectedStart}.");
+
+            net.EnqueueCut(new double[] { 400.0, 600.0, 0.0, 250.0, 0.0 });
+            Assert.Equal(expectedStart, net.FaceSegment.Queue.Peek().DistanceM, 6);
+
+            for (int i = 0; i < 6000; ++i) {
+                net.Step(1.0, spreader);
+                spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: true);
+            }
+
+            Assert.Equal(250.0, net.CoalDeliveredBankM3, 6);
+            Assert.Equal(1000.0, net.OverburdenDeliveredBankM3, 6);
+            Assert.Equal(1000.0, spreader.DumpedBankM3, 6);
         }
     }
 }
