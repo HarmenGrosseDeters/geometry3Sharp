@@ -1041,5 +1041,59 @@ namespace geometry3Sharp.Tests
             Assert.True(looseRate <= spec.CapacityLooseM3PerHour * 1.0001, $"Exceeded capacity: {looseRate:F0} m3/h");
             Assert.True(looseRate >= spec.CapacityLooseM3PerHour * 0.50, $"Starved throughput (quantization loss?): {looseRate:F0} m3/h");
         }
+
+        [Fact]
+        public void AutoExcavator_AdvancesCrawlerBetweenStations_AndNeverStallsAfterStation0()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 70.0);
+            store.DumpTerrace(545.0, 460.0, 92.0, 900_000.0, 1.5, out _);
+            store.DumpTerrace(545.0, 520.0, 92.0, 900_000.0, 1.5, out _);
+
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var fast = new G3Demos.Demos.ExcavatorSpec {
+                Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach,
+                CapacityLooseM3PerHour = 120_000
+            };
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                FaceRight = true,
+                CutDepth = 6f,
+                HighWindow = 24f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 70f,
+                BatterDeg = 55f,
+                Spec = fast
+            };
+            var line = new List<Vector2> { new Vector2(490f, 455f), new Vector2(490f, 545f) };
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 4);
+
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
+            unit.SyncGround(store);
+
+            var touched = new HashSet<int>();
+            bool sawAdvancing = false;
+            double excAtStation1Start = 0.0;
+            bool reachedStation1Pos = false;
+
+            for (int i = 0; i < 4000; ++i) {
+                unit.Step(3.0f, 0.05f, store, net, touched);
+                if (unit.Phase == ExcavatorPhase.Advancing) sawAdvancing = true;
+                if (!reachedStation1Pos && unit.StationIndex >= 1 && Vector2.Distance(unit.Pos, stations[1].Pivot) < 1.5f) {
+                    reachedStation1Pos = true;
+                    excAtStation1Start = unit.ExcavatedBankM3;
+                }
+                if (reachedStation1Pos && unit.StationIndex >= 2 && unit.ExcavatedBankM3 > excAtStation1Start + 500.0)
+                    break;
+            }
+
+            Assert.True(sawAdvancing, "Expected excavator to enter Advancing phase after completing Station 0.");
+            Assert.True(reachedStation1Pos, $"Expected crawler to physically move to Station 1 ({stations[1].Pivot}), stuck at {unit.Pos}.");
+            Assert.True(unit.StationIndex >= 2, $"Expected progress past Station 1, got StationIndex={unit.StationIndex}.");
+            Assert.True(unit.ExcavatedBankM3 > excAtStation1Start + 500.0, "Expected continued excavation at Station 1.");
+        }
     }
 }

@@ -185,8 +185,6 @@ namespace LigniteDesktop
             if (Stations.Count == 0 || store == null) return;
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
-            if (!_terracesInitialized)
-                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
 
             _activeCuttingContact = false;
             Z = store.SampleHeight(Pos.X, Pos.Y);
@@ -246,14 +244,19 @@ namespace LigniteDesktop
                 return;
             }
 
+            // Initialize top-down terraces only once the machine is actually stationed (never overwrite Advancing/Bandruecken!)
+            if (!_terracesInitialized)
+                SetupStationTerraces(store, st, snapPose: !_hasEverPositioned);
+
             float axisRel = Wrap(st.Axis - Yaw);
             float lo = axisRel - st.Lo, hi = axisRel + st.Hi;
             float targetPitch = ComputeBoomPitchForTerrace(Spec, Z, ActiveTerraceFloorZ);
 
-            // 3. Boom hoist & empty slew positioning (top terrace start or terrace step-down)
+            // 3. Boom hoist & empty slew positioning (top terrace start or terrace step-down, shortest slew path)
             if (Phase == ExcavatorPhase.Positioning || Phase == ExcavatorPhase.SteppingTerrace) {
                 WheelSpin -= MathF.Min(realDt * 1.2f, MathF.Max(realDt * 0.25f, simDt * 0.08f));
                 BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
+                BoomSlew = _cutFrontSlew - Wrap(_cutFrontSlew - BoomSlew);
                 BoomSlew = MoveToward(BoomSlew, _cutFrontSlew, 0.018f * simDt);
                 if (MathF.Abs(BoomPitch - targetPitch) <= 0.015f && MathF.Abs(BoomSlew - _cutFrontSlew) <= 0.015f) {
                     BoomPitch = targetPitch;
