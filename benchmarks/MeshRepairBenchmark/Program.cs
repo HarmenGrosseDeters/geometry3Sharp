@@ -211,7 +211,7 @@ class Program
                 r["q_status"] = qr.Status.ToString(); r["q_pure"] = qr.PureQuadStatus.ToString(); r["q_pure_inverted"] = qr.InvertedTriangles; r["q_pure_flipped"] = qr.FlippedQuads; r["q_pure_s"] = qr.FlowSeconds + qr.RepairSeconds; r["q_field_status"] = qr.FieldStatus.ToString();
                 r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
                 r["q_remeshed"] = qr.RemeshedRun; r["q_finer"] = qr.FinerScale; r["q_adapted"] = qr.AdaptedEdgeLength / (rel * mesh.GetBounds().DiagonalLength); r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
-                r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
+                r["fill_why"] = QuadRemesher.DiagFillWhy ?? ""; r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {
                     var pm = PolyMeshMetrics.Compute(qr.Result);
                     r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;

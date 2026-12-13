@@ -463,7 +463,7 @@ namespace gs
             // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
             // QuadHoleFill; a result that closed before is never touched)
             if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
-                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
+                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added, out string whyFill); DiagFillWhy = (DiagFillWhy ?? "") + (whyFill ?? "closed") + " | ";
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
             }
             // (the retry on a remeshed copy: only where everything above failed, so a result that closes today is not touched)
@@ -727,6 +727,7 @@ namespace gs
         /// diagonal, TargetEdgeLength]; false (nothing of this instance changes) if the edge would not drop by more than 3 %, if the thickness cannot be computed, or if the run
         /// does not close as RemeshedRefusal judges it (the run has its own fallbacks and RetryFinerScales if set, no further adapted level)
         /// </summary>
+        [ThreadStatic] public static string DiagFillWhy; // TEMPORARY diagnostic
         bool TryAdaptedRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             double edge = AdaptedEdge(caller);
