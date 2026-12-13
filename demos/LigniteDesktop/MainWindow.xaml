@@ -235,9 +235,30 @@
                         </Grid>
                         <WrapPanel>
                             <Button x:Name="EvaluateWaterBtn" Content="Evaluate water" Style="{StaticResource PrimaryBtn}" Click="EvaluateWater_Click" />
+                            <Button x:Name="SolveDarcyBtn" Content="Solve Darcy 3D" Style="{StaticResource PrimaryBtn}" Click="SolveDarcy_Click" />
                             <Button Content="Clear overlay" Click="ClearWater_Click" />
                         </WrapPanel>
+                        <Grid Margin="0,4,0,4">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                                <TextBlock Text="K Sand (m/s)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKSandBox" Text="2e-4" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="2,0,2,0">
+                                <TextBlock Text="K Clay (m/s)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKClayBox" Text="1e-7" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                                <TextBlock Text="K Coal (m/s)" FontSize="10" Foreground="#94A3B8" />
+                                <TextBox x:Name="DarcyKCoalBox" Text="5e-6" Background="#0F172A" Foreground="#F8FAFC" BorderBrush="#334155" />
+                            </StackPanel>
+                        </Grid>
+                        <WrapPanel>
+                            <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
+                            <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
+                        </WrapPanel>
                         <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
+                        <TextBlock x:Name="DarcyMetricsText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#7DD3FC" />
                         <TextBlock x:Name="WaterPerWellText" Text="" FontFamily="Consolas" FontSize="10" Foreground="#CBD5E1" />
                     </StackPanel>
                 </Expander>

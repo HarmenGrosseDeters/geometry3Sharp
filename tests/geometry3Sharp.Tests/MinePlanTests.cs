@@ -190,6 +190,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]
         public void TetBlockModel_BuildForTerrain_ComputesPositiveTonnesAndIsDeterministic()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);

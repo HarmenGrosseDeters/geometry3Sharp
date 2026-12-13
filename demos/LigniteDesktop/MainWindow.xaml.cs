@@ -153,6 +153,8 @@ namespace LigniteDesktop
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+                _lastDarcyResult = null; _lastWaterMetrics = null;
+                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
                 _qualityModel = null; UpdateQualityUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
@@ -891,6 +893,9 @@ namespace LigniteDesktop
             if (name == "evaluate_plan") {
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
+            }
+            if (name == "solve_groundwater_darcy") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
             }
             if (name == "build_tet_quality_model") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));

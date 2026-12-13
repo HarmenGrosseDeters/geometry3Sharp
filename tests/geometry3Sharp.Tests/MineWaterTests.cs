@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using g3;
 using LigniteDesktop;
 using Xunit;
 
@@ -386,6 +388,279 @@ namespace geometry3Sharp.Tests
 
             Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"wells\": [{\"x\": 1, \"y\": 1, \"depthM\": 50, \"screenTopM\": 40, \"screenBottomM\": 60}]}}"));
             Assert.Throws<System.IO.InvalidDataException>(() => MinePlan.FromJson("{\"water\": {\"pumps\": [{\"capacityM3PerH\": 500, \"wellIndex\": 0}]}}"));
+        }
+
+        static TetMesh3 BuildColumnTetMesh(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k)
+                for (int j = 0; j <= ny; ++j)
+                    for (int i = 0; i <= nx; ++i)
+                        mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+
+            void AddPositiveTet(int a, int b, int c, int d)
+            {
+                Vector3d va = mesh.Vertices[a], vb = mesh.Vertices[b], vc = mesh.Vertices[c], vd = mesh.Vertices[d];
+                if ((vb - va).Cross(vc - va).Dot(vd - va) < 0) (c, d) = (d, c);
+                mesh.Tets.Add(new Index4i(a, b, c, d));
+            }
+
+            // 6 Kuhn tetrahedra per hexahedral cell along the (0,0,0)-(1,1,1) diagonal
+            int[,] perms = {
+                { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 }
+            };
+            for (int k = 0; k < nz; ++k)
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        for (int p = 0; p < 6; ++p) {
+                            int[] cur = { i, j, k };
+                            int[] v = new int[4];
+                            v[0] = Id(cur[0], cur[1], cur[2]);
+                            for (int s = 0; s < 3; ++s) {
+                                cur[perms[p, s]] += 1;
+                                v[s + 1] = Id(cur[0], cur[1], cur[2]);
+                            }
+                            AddPositiveTet(v[0], v[1], v[2], v[3]);
+                        }
+                    }
+            return mesh;
+        }
+
+        [Fact]
+        public void Darcy_1DColumnUniformK_MatchesAnalyticLinearHeadAndFlux()
+        {
+            double L = 100.0, W = 20.0, H = 20.0, K = 1e-4, h0 = 100.0, hL = 60.0;
+            var mesh = BuildColumnTetMesh(10, 2, 2, L, W, H);
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+            }
+
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out int iters, out bool conv);
+
+            Assert.True(conv);
+            Assert.Equal(1, iters);
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                double expected = h0 + (hL - h0) * (mesh.Vertices[i].x / L);
+                Assert.Equal(expected, h[i], 9);
+            }
+
+            double area = W * H;
+            double expectedFlux = K * area * (h0 - hL) / L;
+            double inflowLeft = dirNodes.Where(v => mesh.Vertices[v].x < 1e-9).Sum(v => flux[v]);
+            double outflowRight = -dirNodes.Where(v => mesh.Vertices[v].x > L - 1e-9).Sum(v => flux[v]);
+            Assert.Equal(expectedFlux, inflowLeft, 9);
+            Assert.Equal(expectedFlux, outflowRight, 9);
+        }
+
+        [Fact]
+        public void Darcy_1DColumnLayeredK_MatchesHarmonicMeanAnalyticSolution()
+        {
+            double L = 100.0, W = 20.0, H = 20.0, K1 = 2e-4, K2 = 2e-6, h0 = 100.0, hL = 60.0;
+            var mesh = BuildColumnTetMesh(10, 2, 2, L, W, H);
+            var tetK = new double[mesh.Tets.Count];
+            for (int c = 0; c < mesh.Tets.Count; ++c) {
+                Index4i t = mesh.Tets[c];
+                double cx = 0.25 * (mesh.Vertices[t.a].x + mesh.Vertices[t.b].x + mesh.Vertices[t.c].x + mesh.Vertices[t.d].x);
+                tetK[c] = cx < 50.0 ? K1 : K2;
+            }
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+            }
+
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out double[] flux, out _, out _, out bool conv);
+
+            Assert.True(conv);
+            double r1 = 50.0 / K1, r2 = 50.0 / K2;
+            double expectedFlux = (W * H) * (h0 - hL) / (r1 + r2);
+            double hMidExpected = h0 - (h0 - hL) * (r1 / (r1 + r2));
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                double x = mesh.Vertices[i].x;
+                double hExp = x <= 50.0
+                    ? h0 + (hMidExpected - h0) * (x / 50.0)
+                    : hMidExpected + (hL - hMidExpected) * ((x - 50.0) / 50.0);
+                Assert.Equal(hExp, h[i], 9);
+            }
+            double inflowLeft = dirNodes.Where(v => mesh.Vertices[v].x < 1e-9).Sum(v => flux[v]);
+            Assert.Equal(expectedFlux, inflowLeft, 9);
+        }
+
+        [Fact]
+        public void Darcy_TerrainWithWellsAndPit_LowersHeadAndBuildsSurfaces()
+        {
+            var terrain = PitTerrain();
+            var noWells = new PlanWater { WaterTableDepthM = 15.0 };
+            var withWells = Water(2, pumpCapacityM3PerH: 8000.0);
+            withWells.WaterTableDepthM = 15.0;
+            withWells.Wells[0].X = 420; withWells.Wells[0].Y = 500;
+            withWells.Wells[1].X = 580; withWells.Wells[1].Y = 500;
+
+            var r0 = DarcyGroundwater.SolveDarcyForTerrain(terrain, noWells, new DarcyOptions { TargetTets = 900, DomainGridN = 10 });
+            var r1 = DarcyGroundwater.SolveDarcyForTerrain(terrain, withWells, new DarcyOptions { TargetTets = 900, DomainGridN = 10 });
+
+            Assert.True(r0.Converged, string.Join(" | ", r0.Diagnostics));
+            Assert.True(r1.Converged, string.Join(" | ", r1.Diagnostics));
+            Assert.NotNull(r1.Mesh);
+            Assert.True(r1.Mesh.Tets.Count > 100);
+            Assert.True(double.IsFinite(r1.PitWaterLevelZ));
+            Assert.InRange(r1.PitWaterLevelZ, r1.MinPitFloorZ - 1e-6, r1.FarFieldHeadZ + 1e-6);
+            Assert.True(r1.TotalWellSinkM3PerDay > 0.0);
+            Assert.True(r1.DrawdownM.Average() > r0.DrawdownM.Average());
+            Assert.True(r1.TotalSeepageM3PerDay < r0.TotalSeepageM3PerDay);
+            Assert.NotEmpty(r1.WaterTableSurface.Indices);
+            Assert.NotEmpty(r1.DrawdownMapSurface.Indices);
+            Assert.All(r1.WaterTableSurface.Positions, p => Assert.True(double.IsFinite(p.Z)));
+            Assert.False(r1.Certified);
+            Assert.True(r1.Synthetic);
+            Assert.Contains("NON-CERTIFIED", r1.Disclaimer);
+        }
+
+        [Fact]
+        public void Darcy_SeepageNodeReleasedWhenSinkPullsHeadBelow_AndActivatedWhenInjectionPushesHeadAbove()
+        {
+            // Mutant B killer (seepage released when nodalFlux > 0, i.e. air would feed water in):
+            // 1D column x in [0, 100], Dirichlet x=0 at h=50 (maxDirHead=50), seepage node at x=100 with z_seep=20 (< 50, so starts ACTIVE).
+            // A strong sink at x=50 pulls the head below z_seep=20 so pinned node x=100 would inject water into domain -> must RELEASE!
+            double L = 100.0, W = 10.0, H = 10.0, K = 1e-4;
+            var meshB = BuildColumnTetMesh(4, 1, 1, L, W, H);
+            var tetKB = Enumerable.Repeat(K, meshB.Tets.Count).ToArray();
+            var dirNodesB = new List<int>();
+            var dirHeadB = new List<double>();
+            var seepNodesB = new List<int>();
+            var seepZB = new List<double>();
+            var srcB = new double[meshB.Vertices.Count];
+            for (int i = 0; i < meshB.Vertices.Count; ++i) {
+                double x = meshB.Vertices[i].x;
+                if (x < 1e-9) { dirNodesB.Add(i); dirHeadB.Add(50.0); }
+                else if (x > L - 1e-9) { seepNodesB.Add(i); seepZB.Add(20.0); }
+                else if (Math.Abs(x - 50.0) < 1e-9) { srcB[i] = -0.05; }
+            }
+
+            double[] hB = DarcyGroundwater.SolveSteadyDarcy(
+                meshB, tetKB, dirNodesB, dirHeadB, srcB, seepNodesB, seepZB,
+                maxSeepageIter: 8, seepageTolM: 0.05, out _, out bool[] activeB, out int iterB, out bool convB);
+
+            Assert.True(convB);
+            Assert.True(iterB >= 2);
+            foreach (int vid in seepNodesB) {
+                Assert.False(activeB[vid]);
+                Assert.True(hB[vid] < 20.0, $"Expected released seepage head < 20, got {hB[vid]}");
+            }
+
+            // Mutant D killer (seepage activated when h > z_seep + tol):
+            // Same mesh, x=0 Dirichlet h=10 (maxDirHead=10), x=100 seepage node z_seep=20 (>= 10, so starts INACTIVE).
+            // Internal injection source at x=50 pushes head above z_seep=20 -> must ACTIVATE and clamp h=20 with outflow q < 0!
+            var dirNodesD = new List<int>();
+            var dirHeadD = new List<double>();
+            var seepNodesD = new List<int>();
+            var seepZD = new List<double>();
+            var srcD = new double[meshB.Vertices.Count];
+            for (int i = 0; i < meshB.Vertices.Count; ++i) {
+                double x = meshB.Vertices[i].x;
+                if (x < 1e-9) { dirNodesD.Add(i); dirHeadD.Add(10.0); }
+                else if (x > L - 1e-9) { seepNodesD.Add(i); seepZD.Add(20.0); }
+                else if (Math.Abs(x - 50.0) < 1e-9) { srcD[i] = 0.05; }
+            }
+
+            double[] hD = DarcyGroundwater.SolveSteadyDarcy(
+                meshB, tetKB, dirNodesD, dirHeadD, srcD, seepNodesD, seepZD,
+                maxSeepageIter: 8, seepageTolM: 0.05, out double[] fluxD, out bool[] activeD, out int iterD, out bool convD);
+
+            Assert.True(convD);
+            Assert.True(iterD >= 2);
+            foreach (int vid in seepNodesD) {
+                Assert.True(activeD[vid]);
+                Assert.Equal(20.0, hD[vid], 9);
+                Assert.True(fluxD[vid] < 0.0, $"Expected outflow q < 0, got {fluxD[vid]}");
+            }
+        }
+
+        [Fact]
+        public void Darcy_SilentFailurePaths_ReturnNullOnFailedCholesky_AndCountDegenerateTets()
+        {
+            // Failed Cholesky: 0 Dirichlet nodes -> singular stiffness matrix -> Factorize() fails -> null heads + converged=false
+            var mesh = BuildColumnTetMesh(2, 1, 1, 10.0, 10.0, 10.0);
+            var tetK = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diagFail = new List<string>();
+            double[] failH = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetK, new List<int>(), new List<double>(), new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out bool convFail, out int degenFail, diagFail);
+
+            Assert.Null(failH);
+            Assert.False(convFail);
+            Assert.Equal(0, degenFail);
+            Assert.NotEmpty(diagFail);
+
+            // Degenerate zero-volume tet appended -> counted explicitly instead of silently skipped
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(50.0); }
+                else if (mesh.Vertices[i].x > 10.0 - 1e-9) { dirNodes.Add(i); dirHead.Add(40.0); }
+            }
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0)); // degenerate zero-volume tet
+            var tetKWithDegen = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diagDegen = new List<string>();
+            double[] okH = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetKWithDegen, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out bool convDegen, out int degenCount, diagDegen);
+
+            Assert.NotNull(okH);
+            Assert.True(convDegen);
+            Assert.Equal(1, degenCount);
+            Assert.Contains(diagDegen, d => d.Contains("1 degenerate"));
+        }
+
+        [Fact]
+        public void Darcy_SimilarityAll_ReuseAndDeterminism()
+        {
+            double L = 10.0, K = 1e-4, h0 = 100.0, hL = 60.0;
+            TetMesh3 RunFrame(Similarity s, out double[] headOut, out int degenOut)
+            {
+                var baseMesh = BuildColumnTetMesh(4, 1, 1, L, 4.0, 4.0);
+                var mesh = new TetMesh3();
+                var dirNodes = new List<int>();
+                var dirHead = new List<double>();
+                for (int i = 0; i < baseMesh.Vertices.Count; ++i) {
+                    Vector3d p = baseMesh.Vertices[i];
+                    mesh.Vertices.Add(s.Apply(p));
+                    if (p.x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                    else if (p.x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+                }
+                foreach (var t in baseMesh.Tets) mesh.Tets.Add(t);
+                var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+                headOut = DarcyGroundwater.SolveSteadyDarcy(
+                    mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                    null, null, 1, 0.05, out _, out _, out _, out bool conv, out degenOut);
+                Assert.True(conv);
+                return mesh;
+            }
+
+            RunFrame(Similarity.Identity, out double[] refH1, out int refDegen);
+            RunFrame(Similarity.Identity, out double[] refH2, out _);
+            Assert.Equal(0, refDegen);
+            // Exact bit-for-bit determinism / reuse
+            for (int i = 0; i < refH1.Length; ++i)
+                Assert.Equal(BitConverter.DoubleToInt64Bits(refH1[i]), BitConverter.DoubleToInt64Bits(refH2[i]));
+
+            foreach (Similarity s in Similarity.All()) {
+                RunFrame(s, out double[] simH, out int degen);
+                Assert.Equal(0, degen);
+                double tol = s.IsExact ? 1e-12 : 1e-6;
+                for (int i = 0; i < refH1.Length; ++i)
+                    Assert.True(Math.Abs(refH1[i] - simH[i]) <= tol, $"{s.Name} node {i}: ref={refH1[i]}, got={simH[i]}");
+            }
         }
     }
 }

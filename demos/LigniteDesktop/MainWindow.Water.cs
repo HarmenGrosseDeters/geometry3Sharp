@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -14,6 +17,9 @@ namespace LigniteDesktop
         int _selectedPumpIndex = -1;
         int _draggingWellIndex = -1;
         bool _syncingWaterUi;
+        WaterMetrics _lastWaterMetrics;
+        DarcyResult _lastDarcyResult;
+        bool _solvingDarcy;
 
         PlanWater EnsureWater()
         {
@@ -314,11 +320,31 @@ namespace LigniteDesktop
 
         void EvaluateWater_Click(object sender, RoutedEventArgs e) => EvaluateWaterLive(updateStatus: true);
 
+        async void SolveDarcy_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Load terrain before solving 3D Darcy groundwater flow."); return; }
+            if (_solvingDarcy) return;
+            await SolveDarcyAsync(showWaterTable: ShowWaterTableCheck?.IsChecked == true, showDrawdownMap: ShowDrawdownMapCheck?.IsChecked == true);
+        }
+
+        void DarcyOverlay_Changed(object sender, RoutedEventArgs e)
+        {
+            if (!_init) return;
+            Viewport.ShowWaterTable = ShowWaterTableCheck?.IsChecked == true && _lastDarcyResult != null;
+            Viewport.ShowDrawdownMap = ShowDrawdownMapCheck?.IsChecked == true && _lastDarcyResult != null;
+        }
+
         void ClearWater_Click(object sender, RoutedEventArgs e)
         {
             _waterContour = null;
+            _lastDarcyResult = null;
+            Viewport.ShowWaterTable = false;
+            Viewport.ShowDrawdownMap = false;
+            if (ShowWaterTableCheck != null) ShowWaterTableCheck.IsChecked = false;
+            if (ShowDrawdownMapCheck != null) ShowDrawdownMapCheck.IsChecked = false;
             RefreshOverlay();
             WaterMetricsText.Text = "Water overlay cleared (wells & pumps kept).";
+            if (DarcyMetricsText != null) DarcyMetricsText.Text = "";
             WaterPerWellText.Text = "";
         }
 
@@ -334,12 +360,16 @@ namespace LigniteDesktop
                 w.HorizonDays = (int)Math.Clamp(Math.Round(ParseDoubleInvariant(WaterHorizonBox.Text, w.HorizonDays)), 1, 3650);
                 w.Validate();
                 var metrics = MineWater.EvaluateLive(_store, w, out var contour);
+                _lastWaterMetrics = metrics;
                 _waterContour = contour;
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(metrics);
                 RefreshOverlay();
                 if (updateStatus) {
-                    string pitText = metrics.PitFootprintM2 > 0.0 ? $"pit level {metrics.WaterLevelEndZ:F2} m NHN" : "no pit detected";
+                    bool hasDarcy = _lastDarcyResult != null;
+                    string pitText = (hasDarcy || metrics.PitFootprintM2 > 0.0)
+                        ? $"pit level {(hasDarcy ? _lastDarcyResult.PitWaterLevelZ : metrics.WaterLevelEndZ):F2} m NHN"
+                        : "no pit detected";
                     Say($"Water evaluated ({pitText}), energy {metrics.TotalEnergyKWh:N0} kWh.");
                 }
             } catch (Exception ex) {
@@ -348,24 +378,129 @@ namespace LigniteDesktop
             }
         }
 
+        async Task<DarcyResult> SolveDarcyAsync(bool showWaterTable, bool showDrawdownMap)
+        {
+            _solvingDarcy = true;
+            if (SolveDarcyBtn != null) SolveDarcyBtn.IsEnabled = false;
+            try {
+                var w = EnsureWater();
+                w.PumpEfficiency = Math.Clamp(ParseDoubleInvariant(WaterEffBox.Text, w.PumpEfficiency), 0.05, 1.0);
+                w.HorizonDays = (int)Math.Clamp(Math.Round(ParseDoubleInvariant(WaterHorizonBox.Text, w.HorizonDays)), 1, 3650);
+                w.Validate();
+
+                var opts = new DarcyOptions {
+                    KSandMps = Math.Clamp(ParseDoubleInvariant(DarcyKSandBox?.Text, 2e-4), 1e-10, 1e-1),
+                    KClayMps = Math.Clamp(ParseDoubleInvariant(DarcyKClayBox?.Text, 1e-7), 1e-12, 1e-2),
+                    KCoalMps = Math.Clamp(ParseDoubleInvariant(DarcyKCoalBox?.Text, 5e-6), 1e-11, 1e-2)
+                };
+                if (DarcyMetricsText != null) DarcyMetricsText.Text = "Solving 3D steady Darcy flow on tet mesh...";
+                var store = _store;
+                var result = await Task.Run(() => DarcyGroundwater.SolveDarcyForTerrain(store, w, opts));
+                _lastDarcyResult = result;
+                _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
+                _waterContour = contour;
+
+                Viewport.SetWaterTable(result.WaterTableSurface);
+                Viewport.SetDrawdownMap(result.DrawdownMapSurface);
+                if (ShowWaterTableCheck != null) ShowWaterTableCheck.IsChecked = showWaterTable;
+                if (ShowDrawdownMapCheck != null) ShowDrawdownMapCheck.IsChecked = showDrawdownMap;
+                Viewport.ShowWaterTable = showWaterTable;
+                Viewport.ShowDrawdownMap = showDrawdownMap;
+
+                SyncWaterUi();
+                UpdateWaterMetricsDisplay(_lastWaterMetrics);
+                RefreshOverlay();
+                Say($"Darcy 3D solved ({result.Mesh?.Tets.Count ?? 0} tets, {result.SeepageIterations} iter): pit water level {result.PitWaterLevelZ:F2} m NHN.");
+                return result;
+            } catch (Exception ex) {
+                if (DarcyMetricsText != null) DarcyMetricsText.Text = "Darcy error: " + ex.Message;
+                Say("Darcy error: " + ex.Message);
+                return null;
+            } finally {
+                _solvingDarcy = false;
+                if (SolveDarcyBtn != null) SolveDarcyBtn.IsEnabled = true;
+            }
+        }
+
+        async Task<McpToolResult> ExecuteDarcyMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            if (args["kSandMps"] != null && DarcyKSandBox != null) DarcyKSandBox.Text = args["kSandMps"].GetValue<double>().ToString("G4", CultureInfo.InvariantCulture);
+            if (args["kClayMps"] != null && DarcyKClayBox != null) DarcyKClayBox.Text = args["kClayMps"].GetValue<double>().ToString("G4", CultureInfo.InvariantCulture);
+            if (args["kCoalMps"] != null && DarcyKCoalBox != null) DarcyKCoalBox.Text = args["kCoalMps"].GetValue<double>().ToString("G4", CultureInfo.InvariantCulture);
+            bool showWT = args["showWaterTable"]?.GetValue<bool>() ?? true;
+            bool showDD = args["showDrawdownMap"]?.GetValue<bool>() ?? true;
+            var r = await SolveDarcyAsync(showWT, showDD);
+            if (r == null || !r.Ok) return new McpToolResult { Text = r?.Error ?? "Darcy solver failed.", IsError = true };
+            return new McpToolResult {
+                Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
+                    converged = r.Converged,
+                    factorizationFailed = r.FactorizationFailed,
+                    degenerateTetCount = r.DegenerateTetCount,
+                    iterations = r.SeepageIterations,
+                    tetCount = r.Mesh?.Tets.Count ?? 0,
+                    vertexCount = r.Mesh?.Vertices.Count ?? 0,
+                    activeSeepageNodes = r.ActiveSeepageCount,
+                    pitWaterLevelZ = r.PitWaterLevelZ,
+                    minPitFloorZ = r.MinPitFloorZ,
+                    farFieldHeadZ = r.FarFieldHeadZ,
+                    maxDrawdownM = r.MaxDrawdownM,
+                    totalSeepageM3PerDay = r.TotalSeepageM3PerDay,
+                    totalWellSinkM3PerDay = r.TotalWellSinkM3PerDay,
+                    tetMs = r.TetMs,
+                    solveMs = r.SolveMs,
+                    minDihedralDeg = r.MinDihedralDeg,
+                    maxDihedralDeg = r.MaxDihedralDeg,
+                    diagnostics = r.Diagnostics
+                }, MetricsJson)
+            };
+        }
+
         void UpdateWaterMetricsDisplay(WaterMetrics m)
         {
             if (WaterMetricsText == null || WaterPerWellText == null) return;
             if (m == null) {
                 WaterMetricsText.Text = "No water calculation yet.";
+                if (DarcyMetricsText != null) DarcyMetricsText.Text = "";
                 WaterPerWellText.Text = "";
                 return;
             }
             double totalPumped = m.WellPumpedM3 + m.SumpPumpedM3;
             double effPct = (_water?.PumpEfficiency ?? 0.65) * 100.0;
-            string pitLine = m.PitFootprintM2 > 0.0
-                ? $"Pit water level: {m.WaterLevelEndZ:F2} m NHN (depth {m.PeakDepthOnFloorM:F2} m)"
+            bool hasDarcy = _lastDarcyResult != null;
+            double pitLevelZ = hasDarcy ? _lastDarcyResult.PitWaterLevelZ : m.WaterLevelEndZ;
+            double depthM = hasDarcy ? Math.Max(0.0, _lastDarcyResult.PitWaterLevelZ - _lastDarcyResult.MinPitFloorZ) : m.PeakDepthOnFloorM;
+            double drawdownM = hasDarcy ? _lastDarcyResult.MaxDrawdownM : m.DrawdownAtPitM;
+            string levelTag = hasDarcy ? "Darcy 3D" : "Theis fallback";
+            string pitLine = (hasDarcy || m.PitFootprintM2 > 0.0)
+                ? $"Pit water level ({levelTag}): {pitLevelZ:F2} m NHN (depth {depthM:F2} m)"
                 : "Pit water level: n/a (no pit detected in terrain state)";
+
             WaterMetricsText.Text =
+                "NON-CERTIFIED / synthetic demo water balance\n" +
                 $"Total pumped: {totalPumped:N0} m³ (wells {m.WellPumpedM3:N0} · sump {m.SumpPumpedM3:N0})\n" +
                 $"Energy: {m.TotalEnergyKWh:N0} kWh ({effPct:F0}% eff.)\n" +
                 $"{pitLine}\n" +
-                $"Drawdown at pit: {m.DrawdownAtPitM:F2} m · Permit area: {m.PermitAreaKm2:F2} km²";
+                $"Max drawdown: {drawdownM:F2} m · Permit area: {m.PermitAreaKm2:F2} km²";
+
+            if (DarcyMetricsText != null) {
+                if (hasDarcy) {
+                    var d = _lastDarcyResult;
+                    string diag = d.Diagnostics.Count > 0 ? "\nNotes: " + string.Join(" | ", d.Diagnostics) : "";
+                    string degen = d.DegenerateTetCount > 0 ? $" · {d.DegenerateTetCount} degenerate tets skipped" : "";
+                    DarcyMetricsText.Text =
+                        $"{d.Disclaimer}\n" +
+                        $"Darcy 3D: {(d.Ok ? "converged" : (d.FactorizationFailed ? "FAILED (Cholesky)" : "stopped"))} ({d.SeepageIterations} iter, {d.ActiveSeepageCount} seepage nodes{degen})\n" +
+                        $"Seepage: {d.TotalSeepageM3PerDay:N0} m³/d · Well sinks: {d.TotalWellSinkM3PerDay:N0} m³/d\n" +
+                        $"Tet mesh: {d.Mesh?.Tets.Count ?? 0} tets ({d.TetMs:F0} ms) · Cholesky: {d.SolveMs:F0} ms" + diag;
+                } else {
+                    DarcyMetricsText.Text = "NON-CERTIFIED / synthetic demo — Click 'Solve Darcy 3D' to replace fixed pit level with 3D FEM solution.";
+                }
+            }
 
             if (m.PerWell != null && m.PerWell.Count > 0) {
                 var lines = m.PerWell.Select(pw =>
