@@ -7,7 +7,7 @@ The cases run through the driver of thingi_modules.py (one process per case, one
 Every set also gets a canary case (canary-boxes, shard 0): two overlapping unit boxes whose union has volume 1.5; a wrong result makes the run invalid (summary
 exit code 2). No mesh is committed or uploaded; the data directory must be outside the repository.
 """
-import argparse, gzip, json, math, os, re, sys, time, urllib.parse, urllib.request, zipfile
+import argparse, gzip, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import thingi_modules as tm
 
@@ -26,8 +26,12 @@ CANARY = "canary-boxes"
 CANARY_VOLUME = 1.5
 
 def read_json(url):
-    with urllib.request.urlopen(url, timeout=120) as r:
-        data = r.read()
+    try:
+        with urllib.request.urlopen(url, timeout=120) as r:
+            data = r.read()
+    except urllib.error.HTTPError as e:      # (say which request failed: a bare 404 does not)
+        sys.stderr.write(f"HTTP {e.code} for {url}: {e.read(300)!r}\n")
+        raise
     return json.loads(gzip.decompress(data) if url.endswith(".gz") else data)
 
 def seeded(ids, seed=SEED):
@@ -85,7 +89,13 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
 def gso_names():
     names, page = [], 1
     while page <= MAX_PAGES:
-        got = read_json(f"{FUEL}?per_page=100&page={page}")
+        try:
+            got = read_json(f"{FUEL}?per_page=100&page={page}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404 and page > 1:      # (a page past the last one)
+                got = []
+            else:
+                raise
         if not got:
             return sorted(set(names))
         names += [m["name"] for m in got]
