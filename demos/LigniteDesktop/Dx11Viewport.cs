@@ -92,21 +92,53 @@ namespace LigniteDesktop
         struct TerrainCB
         {
             public Matrix4x4 ViewProj;
+            public Matrix4x4 LightViewProj;
             public Vector4 CamPos;      // xyz = camPos, w = zMin
             public Vector4 RingOrigin;  // xy = snapped origin, z = stepMetres, w = zMax
             public Vector4 TileMeta;    // x = tilesX, y = tilesY, z = tileSize (1000), w = zRef
             public Vector4 SunDir;      // xyz = sun dir, w = fogDist
             public Vector4 GeoDip;      // xy = dip slope (NW), zw = pit centre (x, y)
-            public Vector4 ViewMeta;    // x = viewMode (0=strata, 1=deposit/seam-depth, 2=contours)
+            public Vector4 ViewMeta;    // x = viewMode, y = shadowStrength
         }
 
         [StructLayout(LayoutKind.Sequential)]
-        struct MeshCB { public Matrix4x4 WorldViewProj; public Matrix4x4 World; public Vector4 SunDir; }
+        struct MeshCB
+        {
+            public Matrix4x4 WorldViewProj;
+            public Matrix4x4 World;
+            public Matrix4x4 LightViewProj;
+            public Vector4 SunDir;       // xyz = sun dir, w = alpha (0 => 1)
+            public Vector4 ShadowParams; // x = shadowStrength, y = beltAnimTime
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct ShadowCB { public Matrix4x4 LightWorldViewProj; }
+
+        const int ShadowMapSize = 2048;
+
+        const string ShadowHlsl = @"
+cbuffer ShadowCB : register(b0)
+{
+    float4x4 LightWorldViewProj;
+};
+
+struct VSIn {
+    float3 Pos : POSITION;
+    float3 Normal : NORMAL;
+    float3 Color : COLOR;
+};
+
+float4 VSMain(VSIn i) : SV_POSITION
+{
+    return mul(float4(i.Pos, 1.0), LightWorldViewProj);
+}
+";
 
         const string TerrainHlsl = @"
 cbuffer TerrainCB : register(b0)
 {
     float4x4 ViewProj;
+    float4x4 LightViewProj;
     float4 CamPos;
     float4 RingOrigin;
     float4 TileMeta;
@@ -116,6 +148,7 @@ cbuffer TerrainCB : register(b0)
 };
 
 Texture2DArray<float> HeightTiles : register(t0);
+Texture2D<float> ShadowMap : register(t1);
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -236,13 +269,38 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     return c * lines * (0.94 + 0.12 * grain);
 }
 
+float SampleShadow(float3 wp, float4x4 lightVP, float strength)
+{
+    if (strength <= 0.01) return 1.0;
+    float4 lp = mul(float4(wp, 1.0), lightVP);
+    float2 uv = lp.xy * float2(0.5, -0.5) + 0.5;
+    float z = lp.z / max(1e-5, lp.w);
+    if (uv.x <= 0.01 || uv.x >= 0.99 || uv.y <= 0.01 || uv.y >= 0.99 || z <= 0.0 || z >= 1.0)
+        return 1.0;
+    float fade = saturate(min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) * 16.0);
+    int2 c = int2(uv * 2048.0);
+    float bias = 0.0018;
+    float lit = 0.0;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            float d = ShadowMap.Load(int3(clamp(c + int2(dx, dy), int2(0, 0), int2(2047, 2047)), 0));
+            lit += (z - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    lit /= 9.0;
+    return lerp(1.0, lerp(1.0 - strength, 1.0, lit), fade);
+}
+
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
     bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
     float3 albedo = PitColor(input.WorldPos, n, fresh);
     float ndl = saturate(dot(n, normalize(SunDir.xyz)));
-    float3 lit = albedo * (0.38 + 0.72 * ndl);
+    float sh = SampleShadow(input.WorldPos, LightViewProj, ViewMeta.y);
+    float3 lit = albedo * (0.36 + 0.74 * ndl * sh);
     float dist = length(input.WorldPos - CamPos.xyz);
     float fog = saturate((dist - SunDir.w * 0.35) / max(100.0, SunDir.w * 0.65));
     float3 sky = float3(0.75, 0.83, 0.90);
@@ -255,8 +313,12 @@ cbuffer MeshCB : register(b0)
 {
     float4x4 WorldViewProj;
     float4x4 World;
+    float4x4 LightViewProj;
     float4 SunDir;
+    float4 ShadowParams;
 };
+
+Texture2D<float> ShadowMap : register(t1);
 
 struct VSIn {
     float3 Pos : POSITION;
@@ -268,6 +330,7 @@ struct PSIn {
     float4 Pos : SV_POSITION;
     float3 Normal : TEXCOORD0;
     float3 Color : TEXCOORD1;
+    float3 WorldPos : TEXCOORD2;
 };
 
 PSIn VSMain(VSIn i)
@@ -276,7 +339,30 @@ PSIn VSMain(VSIn i)
     o.Pos = mul(float4(i.Pos, 1.0), WorldViewProj);
     o.Normal = mul(float4(i.Normal, 0.0), World).xyz;
     o.Color = i.Color;
+    o.WorldPos = mul(float4(i.Pos, 1.0), World).xyz;
     return o;
+}
+
+float SampleMeshShadow(float3 wp, float4x4 lightVP, float strength)
+{
+    if (strength <= 0.01) return 1.0;
+    float4 lp = mul(float4(wp, 1.0), lightVP);
+    float2 uv = lp.xy * float2(0.5, -0.5) + 0.5;
+    float z = lp.z / max(1e-5, lp.w);
+    if (uv.x <= 0.01 || uv.x >= 0.99 || uv.y <= 0.01 || uv.y >= 0.99 || z <= 0.0 || z >= 1.0)
+        return 1.0;
+    int2 c = int2(uv * 2048.0);
+    float bias = 0.0018;
+    float lit = 0.0;
+    [unroll]
+    for (int dy = -1; dy <= 1; ++dy) {
+        [unroll]
+        for (int dx = -1; dx <= 1; ++dx) {
+            float d = ShadowMap.Load(int3(clamp(c + int2(dx, dy), int2(0, 0), int2(2047, 2047)), 0));
+            lit += (z - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return lerp(1.0 - strength, 1.0, lit / 9.0);
 }
 
 float4 PSMain(PSIn i) : SV_TARGET
@@ -284,7 +370,14 @@ float4 PSMain(PSIn i) : SV_TARGET
     float3 n = normalize(i.Normal);
     float ndl = saturate(dot(n, normalize(SunDir.xyz)));
     float alpha = SunDir.w > 0.01 ? SunDir.w : 1.0;
-    return float4(i.Color * (0.42 + 0.68 * ndl), alpha);
+    float3 col = i.Color;
+    // Animate rubber belt deck ribs along transport direction
+    if (abs(col.r - 0.10) < 0.02 && abs(col.g - 0.11) < 0.02 && abs(col.b - 0.13) < 0.02) {
+        float w = sin((i.WorldPos.x * 0.45 + i.WorldPos.y * 0.45) - ShadowParams.y * 7.5);
+        col *= (0.85 + 0.30 * step(0.35, w));
+    }
+    float sh = alpha > 0.98 ? SampleMeshShadow(i.WorldPos, LightViewProj, ShadowParams.x) : 1.0;
+    return float4(col * (0.42 + 0.68 * ndl * sh), alpha);
 }
 ";
 
@@ -306,14 +399,18 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11DepthStencilView _dsv;
         ID3D11Texture2D _depthTex;
 
-        ID3D11VertexShader _terrainVS, _meshVS;
+        ID3D11VertexShader _terrainVS, _meshVS, _shadowVS;
         ID3D11PixelShader _terrainPS, _meshPS;
         ID3D11InputLayout _terrainLayout, _meshLayout;
-        ID3D11Buffer _terrainCB, _meshCB;
-        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull;
+        ID3D11Buffer _terrainCB, _meshCB, _shadowCB;
+        ID3D11RasterizerState _rsTerrain, _rsMesh, _rsNoCull, _rsShadow;
+        ID3D11Texture2D _shadowTex;
+        ID3D11DepthStencilView _shadowDsv;
+        ID3D11ShaderResourceView _shadowSrv;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB; int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _subVB, _subIB;
+        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _subIdx;
         /// <summary> vertical section through the deposit (drawn over the terrain) </summary>
         public bool ShowSection;
         /// <summary> X-ray view: the subsurface horizons are drawn translucent over the terrain (no depth test against it) </summary>
@@ -324,6 +421,10 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowDrawdownMap;
         /// <summary> 3D critical slip surface (translucent over the pit slope) </summary>
         public bool ShowSlipSurface;
+        /// <summary> 3D post-mining pit lake water surface </summary>
+        public bool ShowPitLake;
+        /// <summary> 3D consolidation subsidence heatmap drape </summary>
+        public bool ShowSubsidenceMap;
 
         ID3D11Buffer _centerVB, _centerIB, _ringIB;
         int _centerIndices, _ringIndices;
@@ -335,6 +436,11 @@ float4 PSMain(PSIn i) : SV_TARGET
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
         ID3D11Buffer _spUnderVB, _spUnderIB, _spSuperVB, _spSuperIB, _spBoomVB, _spBoomIB, _bswVB, _bswIB, _hopperVB, _hopperIB, _bridgeVB, _bridgeIB, _cableVB, _cableIB;
         int _spUnderIdx, _spSuperIdx, _spBoomIdx, _bswIdx, _hopperIdx, _bridgeIdx, _cableIdx;
+        ID3D11Buffer _bvVB, _bvIB, _convVB, _convIB, _partVB, _partIB;
+        int _bvIdx, _convIdx, _partIdx;
+        Vector3? _bvPos;
+        bool _hasActiveFlow;
+        float _beltAnimTime;
         public bool ShowHeroExcavator = true;
         List<ExcavatorPose> _autoExcPoses = new List<ExcavatorPose>();
         List<SpreaderPose> _spreaderPoses = new List<SpreaderPose>();
@@ -687,6 +793,78 @@ float4 PSMain(PSIn i) : SV_TARGET
             _slipIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
+        public void SetPitLake(SubsurfaceMesh m)
+        {
+            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _lakeVB = null; _lakeIB = null; _lakeIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _lakeIdx = m.Indices.Length;
+            _lakeVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _lakeIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetSubsidenceMap(SubsurfaceMesh m)
+        {
+            _subVB?.Dispose(); _subIB?.Dispose(); _subVB = null; _subIB = null; _subIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _subIdx = m.Indices.Length;
+            _subVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _subIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetConveyorGeometry(IReadOnlyList<(List<Vector2> pts, bool isShiftable, bool isCoal)> flights, Vector3? bandverteilerPos, bool hasActiveFlow)
+        {
+            _bvPos = bandverteilerPos;
+            _hasActiveFlow = hasActiveFlow;
+            _convVB?.Dispose(); _convIB?.Dispose(); _convVB = null; _convIB = null; _convIdx = 0;
+            if (_device == null || _store == null || flights == null || flights.Count == 0) return;
+
+            var v = new List<VertexPNColor>();
+            var idx = new List<uint>();
+            var beltCol = new Vector3(0.10f, 0.11f, 0.13f);
+            var steelCol = new Vector3(0.45f, 0.48f, 0.54f);
+            var shiftRailCol = new Vector3(0.22f, 0.74f, 0.88f);
+            var coalRailCol = new Vector3(0.88f, 0.65f, 0.10f);
+            var sleeperCol = new Vector3(0.32f, 0.34f, 0.38f);
+
+            foreach (var (pts, isShiftable, isCoal) in flights) {
+                if (pts == null || pts.Count < 2) continue;
+                Vector3 railCol = isCoal ? coalRailCol : isShiftable ? shiftRailCol : steelCol;
+                for (int i = 0; i + 1 < pts.Count; ++i) {
+                    Vector2 a2 = pts[i], b2 = pts[i + 1];
+                    float len = Vector2.Distance(a2, b2);
+                    if (len < 1f) continue;
+                    int segs = Math.Max(1, (int)MathF.Ceiling(len / 28f));
+                    Vector2 dir = (b2 - a2) / len;
+                    Vector2 right = new Vector2(dir.Y, -dir.X);
+                    for (int k = 0; k < segs; ++k) {
+                        Vector2 p0 = Vector2.Lerp(a2, b2, (float)k / segs);
+                        Vector2 p1 = Vector2.Lerp(a2, b2, (float)(k + 1) / segs);
+                        float z0 = _store.SampleHeight(p0.X, p0.Y) + 2.6f;
+                        float z1 = _store.SampleHeight(p1.X, p1.Y) + 2.6f;
+                        var a3 = new Vector3(p0.X, p0.Y, z0);
+                        var b3 = new Vector3(p1.X, p1.Y, z1);
+                        AddBeam(v, idx, a3, b3, 2.8f, 0.65f, beltCol);
+                        AddRod(v, idx, a3 + new Vector3(right.X * 1.9f, right.Y * 1.9f, 0.1f), b3 + new Vector3(right.X * 1.9f, right.Y * 1.9f, 0.1f), 0.55f, railCol);
+                        AddRod(v, idx, a3 - new Vector3(right.X * 1.9f, right.Y * 1.9f, -0.1f), b3 - new Vector3(right.X * 1.9f, right.Y * 1.9f, -0.1f), 0.55f, railCol);
+                        // Ground sleepers & steel frame support every ~28 m
+                        AddBeam(v, idx,
+                            new Vector3(p0.X - right.X * 3.2f, p0.Y - right.Y * 3.2f, z0 - 1.2f),
+                            new Vector3(p0.X + right.X * 3.2f, p0.Y + right.Y * 3.2f, z0 - 1.2f),
+                            1.1f, 0.9f, sleeperCol);
+                    }
+                }
+            }
+
+            if (idx.Count == 0) return;
+            _convIdx = idx.Count;
+            _convVB = _device.CreateBuffer(v.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _convIB = _device.CreateBuffer(idx.ToArray().AsSpan(), BindFlags.IndexBuffer);
+        }
+
         public void SetTransparentVolumes(IReadOnlyList<OverlaySector> sectors, IReadOnlyList<OverlayBox> boxes = null)
         {
             _volVB?.Dispose(); _volIB?.Dispose(); _volVB = null; _volIB = null; _volIdx = 0;
@@ -793,9 +971,20 @@ float4 PSMain(PSIn i) : SV_TARGET
 
             _terrainCB = _device.CreateBuffer((uint)Marshal.SizeOf<TerrainCB>(), BindFlags.ConstantBuffer);
             _meshCB = _device.CreateBuffer((uint)Marshal.SizeOf<MeshCB>(), BindFlags.ConstantBuffer);
+            _shadowCB = _device.CreateBuffer((uint)Marshal.SizeOf<ShadowCB>(), BindFlags.ConstantBuffer);
+            var shVs = Compiler.Compile(ShadowHlsl, "VSMain", "shadow.hlsl", "vs_5_0");
+            _shadowVS = _device.CreateVertexShader(shVs.Span);
             _rsTerrain = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
             _rsMesh = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true });
             _rsNoCull = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid));
+            _rsShadow = _device.CreateRasterizerState(new RasterizerDescription(CullMode.Back, FillMode.Solid) { FrontCounterClockwise = true, DepthBias = 800, SlopeScaledDepthBias = 2.0f });
+            _shadowTex = _device.CreateTexture2D(new Texture2DDescription {
+                Width = ShadowMapSize, Height = ShadowMapSize, MipLevels = 1, ArraySize = 1,
+                Format = Format.R32_Typeless, SampleDescription = new SampleDescription(1, 0),
+                BindFlags = BindFlags.DepthStencil | BindFlags.ShaderResource
+            });
+            _shadowDsv = _device.CreateDepthStencilView(_shadowTex, new DepthStencilViewDescription(_shadowTex, DepthStencilViewDimension.Texture2D, Format.D32_Float, 0));
+            _shadowSrv = _device.CreateShaderResourceView(_shadowTex, new ShaderResourceViewDescription(_shadowTex, ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
             _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
             _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
@@ -1159,6 +1348,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _hopperVB?.Dispose(); _hopperIB?.Dispose();
             _bridgeVB?.Dispose(); _bridgeIB?.Dispose();
             _cableVB?.Dispose(); _cableIB?.Dispose();
+            _bvVB?.Dispose(); _bvIB?.Dispose();
 
             var yellow = new Vector3(0.95f, 0.68f, 0.05f);
             var orange = new Vector3(0.92f, 0.42f, 0.08f);
@@ -1284,6 +1474,25 @@ float4 PSMain(PSIn i) : SV_TARGET
             _cableIdx = ci.Count;
             _cableVB = _device.CreateBuffer(cv.ToArray().AsSpan(), BindFlags.VertexBuffer);
             _cableIB = _device.CreateBuffer(ci.ToArray().AsSpan(), BindFlags.IndexBuffer);
+
+            // 8. Detailed Industrial Bandverteiler Transfer Station
+            var bvv = new List<VertexPNColor>(); var bvi = new List<uint>();
+            AddBox(bvv, bvi, new Vector3(0, 0, 1.2f), new Vector3(24, 24, 2.4f), concrete);
+            foreach (float cx in new[] { -8.5f, 8.5f })
+                foreach (float cy in new[] { -8.5f, 8.5f })
+                    AddBox(bvv, bvi, new Vector3(cx, cy, 8f), new Vector3(1.6f, 1.6f, 12f), steel);
+            AddBox(bvv, bvi, new Vector3(0, 0, 13.5f), new Vector3(20, 20, 1.5f), steel);
+            AddBox(bvv, bvi, new Vector3(0, 0, 19.5f), new Vector3(16, 16, 10.5f), orange);
+            AddBox(bvv, bvi, new Vector3(0, 0, 25.5f), new Vector3(18, 18, 1.4f), dark);
+            // Cladding stripes, walkways & 3 transfer chutes
+            AddBox(bvv, bvi, new Vector3(0, 8.2f, 20.5f), new Vector3(12, 0.5f, 3.2f), glass);
+            AddBox(bvv, bvi, new Vector3(0, -8.2f, 20.5f), new Vector3(12, 0.5f, 3.2f), glass);
+            AddBox(bvv, bvi, new Vector3(10.5f, 0, 16.5f), new Vector3(6, 4.2f, 5.0f), yellow);
+            AddBox(bvv, bvi, new Vector3(-10.5f, 0, 16.5f), new Vector3(6, 4.2f, 5.0f), yellow);
+            AddBox(bvv, bvi, new Vector3(0, 10.5f, 16.5f), new Vector3(4.2f, 6, 5.0f), dark);
+            _bvIdx = bvi.Count;
+            _bvVB = _device.CreateBuffer(bvv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _bvIB = _device.CreateBuffer(bvi.ToArray().AsSpan(), BindFlags.IndexBuffer);
         }
 
         // ------------------------------------------------------------------ frame
@@ -1303,6 +1512,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateCamera(dt);
             UpdateExcavator(dt);
             float sdt = dt * (_driveTcs != null && _driveScale > 0f ? _driveScale : TimeScale);
+            _beltAnimTime += dt;
             OnFrameTick?.Invoke(sdt);
             RenderScene();
         }
@@ -1406,15 +1616,150 @@ float4 PSMain(PSIn i) : SV_TARGET
         void RenderScene()
         {
             if (_ctx == null || _rtv == null) return;
-            _ctx.OMSetRenderTargets(_rtv, _dsv);
-            _ctx.RSSetViewport(new Viewport(0, 0, _width, _height, 0f, 1f));
-            _ctx.ClearRenderTargetView(_rtv, new Color4(0.75f, 0.83f, 0.90f, 1.0f));
-            _ctx.ClearDepthStencilView(_dsv, DepthStencilClearFlags.Depth, 1.0f, 0);
 
             Vector3 camPos = Target - LookDir() * OrbitDist;
             GetViewProj(camPos, out Matrix4x4 view, out Matrix4x4 proj);
             Matrix4x4 vp = view * proj;
             Vector3 sunDir = Vector3.Normalize(new Vector3(-0.55f, -0.65f, 0.75f));
+
+            float shadowHalf = Math.Clamp(OrbitDist * 0.85f, 260f, 1800f);
+            Matrix4x4 lightView = Matrix4x4.CreateLookAt(Target + sunDir * 1200f, Target, Vector3.UnitZ);
+            Matrix4x4 lightProj = Matrix4x4.CreateOrthographicOffCenter(-shadowHalf, shadowHalf, -shadowHalf, shadowHalf, 50f, 3200f);
+            Matrix4x4 lightVP = lightView * lightProj;
+            const float shadowStrength = 0.46f;
+
+            void DrawOpaqueItem(bool shadowPass, ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world)
+            {
+                if (vb == null || ib == null || indexCount <= 0) return;
+                if (shadowPass) DrawShadowMesh(vb, ib, indexCount, world, lightVP);
+                else DrawMesh(vb, ib, indexCount, world, vp, lightVP, sunDir, shadowStrength);
+            }
+
+            void DrawCable(bool shadowPass, Vector3 a, Vector3 b)
+            {
+                if (_cableVB == null) return;
+                Vector3 d = b - a;
+                float len = d.Length();
+                if (len < 0.5f) return;
+                Vector3 dir = d / len;
+                Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+                Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+                Vector3 nup = Vector3.Cross(dir, right);
+                var cw = new Matrix4x4(
+                    dir.X * len, dir.Y * len, dir.Z * len, 0f,
+                    right.X, right.Y, right.Z, 0f,
+                    nup.X, nup.Y, nup.Z, 0f,
+                    a.X, a.Y, a.Z, 1f);
+                DrawOpaqueItem(shadowPass, _cableVB, _cableIB, _cableIdx, cw);
+            }
+
+            void DrawExcavatorAt(bool shadowPass, double ex, double ey, double ez, float eyaw, float epitch, float eroll, float eslew, float ebpitch, float ewspin)
+            {
+                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
+                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
+                DrawOpaqueItem(shadowPass, _underVB, _underIB, _underIdx, tilt);
+                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
+                DrawOpaqueItem(shadowPass, _superVB, _superIB, _superIdx, superWorld);
+                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
+                DrawOpaqueItem(shadowPass, _boomVB, _boomIB, _boomIdx, boomWorld);
+                float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
+                var relHubLocal = new Vector3((float)_builtSpec.Reach - 4f, 0, hubZ - 30f);
+                Vector3 spreaderTopLocal = relHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
+                float towerH = (float)_builtSpec.Height;
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, 5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), boomWorld));
+                DrawCable(shadowPass, Vector3.Transform(new Vector3(-4, -5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), boomWorld));
+                Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
+                    * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
+                DrawOpaqueItem(shadowPass, _wheelVB, _wheelIB, _wheelIdx, wheelWorld);
+            }
+
+            void DrawAllMachinesAndConveyors(bool shadowPass)
+            {
+                if (ShowHeroExcavator)
+                    DrawExcavatorAt(shadowPass, ExcX, ExcY, ExcZ, ExcYaw, ExcPitch, ExcRoll, ExcSlew, ExcBoomPitch, ExcWheelSpin);
+                foreach (var ep in _autoExcPoses) {
+                    float epitch = 0f, eroll = 0f;
+                    if (_store != null) {
+                        float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
+                        float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
+                        float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
+                        float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
+                        float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
+                        epitch = MathF.Atan2(zf - zb, 48f);
+                        eroll = MathF.Atan2(zl - zr, 40f);
+                    }
+                    DrawExcavatorAt(shadowPass, ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, epitch, eroll, ep.BoomSlew, ep.BoomPitch, ep.WheelSpin);
+                }
+                if (_spUnderVB != null) {
+                    foreach (var sp in _spreaderPoses) {
+                        Matrix4x4 bswWorld = Matrix4x4.CreateRotationZ(sp.BswHeading) * Matrix4x4.CreateTranslation(sp.BswPos.X, sp.BswPos.Y, (float)sp.BswZ);
+                        DrawOpaqueItem(shadowPass, _bswVB, _bswIB, _bswIdx, bswWorld);
+                        Matrix4x4 spBase = Matrix4x4.CreateRotationZ(sp.Yaw) * Matrix4x4.CreateTranslation(sp.Pos.X, sp.Pos.Y, (float)sp.Z);
+                        DrawOpaqueItem(shadowPass, _spUnderVB, _spUnderIB, _spUnderIdx, spBase);
+                        Matrix4x4 spSuper = Matrix4x4.CreateRotationZ(sp.BoomSlew) * spBase;
+                        DrawOpaqueItem(shadowPass, _spSuperVB, _spSuperIB, _spSuperIdx, spSuper);
+                        Matrix4x4 spBoom = Matrix4x4.CreateRotationY(sp.BoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 17f) * spSuper;
+                        DrawOpaqueItem(shadowPass, _spBoomVB, _spBoomIB, _spBoomIdx, spBoom);
+                        float spLen = (float)SpreaderAgent.BoomLengthM;
+                        Vector3 mastTopL = Vector3.Transform(new Vector3(-1, 4.2f, 48f), spSuper);
+                        Vector3 mastTopR = Vector3.Transform(new Vector3(-1, -4.2f, 48f), spSuper);
+                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.55f, 2.5f, 2.4f), spBoom));
+                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.55f, -2.5f, 2.4f), spBoom));
+                        DrawCable(shadowPass, mastTopL, Vector3.Transform(new Vector3(spLen * 0.94f, 2.5f, 2.4f), spBoom));
+                        DrawCable(shadowPass, mastTopR, Vector3.Transform(new Vector3(spLen * 0.94f, -2.5f, 2.4f), spBoom));
+                    }
+                }
+                if (_hopperVB != null) {
+                    foreach (var hp in _hopperPoses) {
+                        Matrix4x4 hWorld = Matrix4x4.CreateRotationZ(hp.Heading) * Matrix4x4.CreateTranslation(hp.Pos.X, hp.Pos.Y, (float)hp.Z);
+                        DrawOpaqueItem(shadowPass, _hopperVB, _hopperIB, _hopperIdx, hWorld);
+                    }
+                }
+                if (_bridgeVB != null) {
+                    foreach (var br in _bridgePoses) {
+                        Vector3 d = br.End - br.Start;
+                        float len = d.Length();
+                        if (len < 1f) continue;
+                        Vector3 dir = d / len;
+                        Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
+                        Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
+                        Vector3 nup = Vector3.Cross(dir, right);
+                        var bWorld = new Matrix4x4(
+                            dir.X * len, dir.Y * len, dir.Z * len, 0f,
+                            right.X, right.Y, right.Z, 0f,
+                            nup.X, nup.Y, nup.Z, 0f,
+                            br.Start.X, br.Start.Y, br.Start.Z, 1f);
+                        DrawOpaqueItem(shadowPass, _bridgeVB, _bridgeIB, _bridgeIdx, bWorld);
+                    }
+                }
+                if (_bvVB != null && _bvPos.HasValue)
+                    DrawOpaqueItem(shadowPass, _bvVB, _bvIB, _bvIdx, Matrix4x4.CreateTranslation(_bvPos.Value));
+                if (_convVB != null && _convIdx > 0)
+                    DrawOpaqueItem(shadowPass, _convVB, _convIB, _convIdx, Matrix4x4.Identity);
+            }
+
+            // 1. Directional Shadow Map Pass
+            if (_shadowDsv != null && _shadowVS != null) {
+                _ctx.PSSetShaderResource(1, null);
+                _ctx.OMSetRenderTargets((ID3D11RenderTargetView)null, _shadowDsv);
+                _ctx.RSSetViewport(new Viewport(0, 0, ShadowMapSize, ShadowMapSize, 0f, 1f));
+                _ctx.ClearDepthStencilView(_shadowDsv, DepthStencilClearFlags.Depth, 1.0f, 0);
+                _ctx.RSSetState(_rsShadow);
+                _ctx.IASetInputLayout(_meshLayout);
+                _ctx.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+                _ctx.VSSetShader(_shadowVS);
+                _ctx.PSSetShader(null);
+                _ctx.VSSetConstantBuffer(0, _shadowCB);
+                DrawAllMachinesAndConveyors(shadowPass: true);
+            }
+
+            // 2. Main Render Pass
+            _ctx.OMSetRenderTargets(_rtv, _dsv);
+            _ctx.RSSetViewport(new Viewport(0, 0, _width, _height, 0f, 1f));
+            _ctx.ClearRenderTargetView(_rtv, new Color4(0.75f, 0.83f, 0.90f, 1.0f));
+            _ctx.ClearDepthStencilView(_dsv, DepthStencilClearFlags.Depth, 1.0f, 0);
+
+            if (_shadowSrv != null) _ctx.PSSetShaderResource(1, _shadowSrv);
 
             if (_store != null && _heightSRV != null) {
                 _ctx.RSSetState(_rsTerrain);
@@ -1432,19 +1777,19 @@ float4 PSMain(PSIn i) : SV_TARGET
                 float st = 1f;
                 while (64f * st < maxExtent && steps.Count < 12) { st *= 2f; steps.Add(st); }
 
-                // coarse to fine: the finer rings overlap the coarse hole by two cells and win the depth test
                 for (int li = steps.Count - 1; li >= 0; --li) {
                     float step = steps[li];
                     float snapX = MathF.Round(Target.X / step) * step;
                     float snapY = MathF.Round(Target.Y / step) * step;
                     var cb = new TerrainCB {
                         ViewProj = Matrix4x4.Transpose(vp),
+                        LightViewProj = Matrix4x4.Transpose(lightVP),
                         CamPos = new Vector4(camPos, (float)_store.ZMin),
                         RingOrigin = new Vector4(snapX, snapY, step, (float)_store.ZMax),
                         TileMeta = new Vector4(_store.TilesX, _store.TilesY, DgmTileStore.TileSize, (float)_store.ZRef),
                         SunDir = new Vector4(sunDir, (float)_store.WidthMetres * 1.4f),
                         GeoDip = new Vector4((float)DgmTileStore.DipSlopeX, (float)DgmTileStore.DipSlopeY, (float)(_store.WidthMetres * 0.5), (float)(_store.HeightMetres * 0.5)),
-                        ViewMeta = new Vector4(ViewMode, 0, 0, 0)
+                        ViewMeta = new Vector4(ViewMode, shadowStrength, 0, 0)
                     };
                     _ctx.UpdateSubresource(cb, _terrainCB);
                     _ctx.IASetVertexBuffer(0, _centerVB, (uint)Marshal.SizeOf<Vector2>());
@@ -1466,171 +1811,89 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ctx.VSSetConstantBuffer(0, _meshCB);
             _ctx.PSSetConstantBuffer(0, _meshCB);
 
-            if (ShowSubsurface && _ssVB != null && _ssIdx > 0) {
-                _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoDepth);
-                _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_ssVB, _ssIB, _ssIdx, Matrix4x4.Identity, vp, sunDir, 0.22f);
-                _ctx.OMSetBlendState(null);
-                _ctx.OMSetDepthStencilState(null);
-                _ctx.RSSetState(_rsMesh);
-            }
-
-            if (ShowSection && _secVB != null && _secIdx > 0) {
-                _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoDepth);
-                _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_secVB, _secIB, _secIdx, Matrix4x4.Identity, vp, sunDir, 0.85f);
-                _ctx.OMSetBlendState(null);
-                _ctx.OMSetDepthStencilState(null);
-                _ctx.RSSetState(_rsMesh);
-            }
-
-            if (ShowWaterTable && _wtVB != null && _wtIdx > 0) {
-                _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoDepth);
-                _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_wtVB, _wtIB, _wtIdx, Matrix4x4.Identity, vp, sunDir, 0.36f);
-                _ctx.OMSetBlendState(null);
-                _ctx.OMSetDepthStencilState(null);
-                _ctx.RSSetState(_rsMesh);
-            }
-
-            if (ShowSlipSurface && _slipVB != null && _slipIdx > 0) {
-                _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoDepth);
-                _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_slipVB, _slipIB, _slipIdx, Matrix4x4.Identity, vp, sunDir, 0.72f);
-                _ctx.OMSetBlendState(null);
-                _ctx.OMSetDepthStencilState(null);
-                _ctx.RSSetState(_rsMesh);
-            }
-
-            if (ShowDrawdownMap && _ddVB != null && _ddIdx > 0) {
-                _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoWrite);
-                _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_ddVB, _ddIB, _ddIdx, Matrix4x4.Identity, vp, sunDir, 0.52f);
-                _ctx.OMSetBlendState(null);
-                _ctx.OMSetDepthStencilState(null);
-                _ctx.RSSetState(_rsMesh);
-            }
-
-            void DrawCable(Vector3 a, Vector3 b)
+            void DrawTranslucentSurface(ID3D11Buffer vb, ID3D11Buffer ib, int count, float alpha, bool noDepth)
             {
-                if (_cableVB == null) return;
-                Vector3 d = b - a;
-                float len = d.Length();
-                if (len < 0.5f) return;
-                Vector3 dir = d / len;
-                Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
-                Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
-                Vector3 nup = Vector3.Cross(dir, right);
-                var cw = new Matrix4x4(
-                    dir.X * len, dir.Y * len, dir.Z * len, 0f,
-                    right.X, right.Y, right.Z, 0f,
-                    nup.X, nup.Y, nup.Z, 0f,
-                    a.X, a.Y, a.Z, 1f);
-                DrawMesh(_cableVB, _cableIB, _cableIdx, cw, vp, sunDir);
-            }
-
-            void DrawExcavatorAt(double ex, double ey, double ez, float eyaw, float epitch, float eroll, float eslew, float ebpitch, float ewspin)
-            {
-                Matrix4x4 tilt = Matrix4x4.CreateRotationY(-epitch) * Matrix4x4.CreateRotationX(eroll) * Matrix4x4.CreateRotationZ(eyaw)
-                    * Matrix4x4.CreateTranslation((float)ex, (float)ey, (float)ez);
-                DrawMesh(_underVB, _underIB, _underIdx, tilt, vp, sunDir);
-                Matrix4x4 superWorld = Matrix4x4.CreateRotationZ(eslew) * tilt;
-                DrawMesh(_superVB, _superIB, _superIdx, superWorld, vp, sunDir);
-                Matrix4x4 boomWorld = Matrix4x4.CreateRotationY(ebpitch) * Matrix4x4.CreateTranslation(4f, 0f, 30f) * superWorld;
-                DrawMesh(_boomVB, _boomIB, _boomIdx, boomWorld, vp, sunDir);
-                float hubZ = (float)_builtSpec.Wheel / 2f + 1f;
-                var relHubLocal = new Vector3((float)_builtSpec.Reach - 4f, 0, hubZ - 30f);
-                Vector3 spreaderTopLocal = relHubLocal * 0.76f + new Vector3(0, 0, 8.0f);
-                float towerH = (float)_builtSpec.Height;
-                DrawCable(Vector3.Transform(new Vector3(-4, 5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, 3.0f, 0), boomWorld));
-                DrawCable(Vector3.Transform(new Vector3(-4, -5.0f, towerH), superWorld), Vector3.Transform(spreaderTopLocal + new Vector3(0, -3.0f, 0), boomWorld));
-                Matrix4x4 wheelWorld = Matrix4x4.CreateRotationY(ewspin) * Matrix4x4.CreateRotationZ(0.08f) * Matrix4x4.CreateRotationX(0.09f)
-                    * Matrix4x4.CreateTranslation((float)_builtSpec.Reach - 4f, 0f, hubZ - 30f) * boomWorld;
-                DrawMesh(_wheelVB, _wheelIB, _wheelIdx, wheelWorld, vp, sunDir);
-            }
-
-            // the undercarriage lies on the real ground: pitch and roll from the terrain under the tracks
-            if (ShowHeroExcavator)
-                DrawExcavatorAt(ExcX, ExcY, ExcZ, ExcYaw, ExcPitch, ExcRoll, ExcSlew, ExcBoomPitch, ExcWheelSpin);
-            foreach (var ep in _autoExcPoses) {
-                float epitch = 0f, eroll = 0f;
-                if (_store != null) {
-                    float c = MathF.Cos(ep.Yaw), s = MathF.Sin(ep.Yaw);
-                    float zf = _store.SampleHeight(ep.Pos.X + c * 24f, ep.Pos.Y + s * 24f);
-                    float zb = _store.SampleHeight(ep.Pos.X - c * 24f, ep.Pos.Y - s * 24f);
-                    float zl = _store.SampleHeight(ep.Pos.X - s * 20f, ep.Pos.Y + c * 20f);
-                    float zr = _store.SampleHeight(ep.Pos.X + s * 20f, ep.Pos.Y - c * 20f);
-                    epitch = MathF.Atan2(zf - zb, 48f);
-                    eroll = MathF.Atan2(zl - zr, 40f);
-                }
-                DrawExcavatorAt(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, epitch, eroll, ep.BoomSlew, ep.BoomPitch, ep.WheelSpin);
-            }
-
-            if (_spUnderVB != null) {
-                foreach (var sp in _spreaderPoses) {
-                    Matrix4x4 bswWorld = Matrix4x4.CreateRotationZ(sp.BswHeading)
-                        * Matrix4x4.CreateTranslation(sp.BswPos.X, sp.BswPos.Y, (float)sp.BswZ);
-                    DrawMesh(_bswVB, _bswIB, _bswIdx, bswWorld, vp, sunDir);
-
-                    Matrix4x4 spBase = Matrix4x4.CreateRotationZ(sp.Yaw)
-                        * Matrix4x4.CreateTranslation(sp.Pos.X, sp.Pos.Y, (float)sp.Z);
-                    DrawMesh(_spUnderVB, _spUnderIB, _spUnderIdx, spBase, vp, sunDir);
-                    Matrix4x4 spSuper = Matrix4x4.CreateRotationZ(sp.BoomSlew) * spBase;
-                    DrawMesh(_spSuperVB, _spSuperIB, _spSuperIdx, spSuper, vp, sunDir);
-                    Matrix4x4 spBoom = Matrix4x4.CreateRotationY(sp.BoomPitch) * Matrix4x4.CreateTranslation(4f, 0f, 17f) * spSuper;
-                    DrawMesh(_spBoomVB, _spBoomIB, _spBoomIdx, spBoom, vp, sunDir);
-                    float spLen = (float)SpreaderAgent.BoomLengthM;
-                    Vector3 mastTopL = Vector3.Transform(new Vector3(-1, 4.2f, 48f), spSuper);
-                    Vector3 mastTopR = Vector3.Transform(new Vector3(-1, -4.2f, 48f), spSuper);
-                    DrawCable(mastTopL, Vector3.Transform(new Vector3(spLen * 0.55f, 2.5f, 2.4f), spBoom));
-                    DrawCable(mastTopR, Vector3.Transform(new Vector3(spLen * 0.55f, -2.5f, 2.4f), spBoom));
-                    DrawCable(mastTopL, Vector3.Transform(new Vector3(spLen * 0.94f, 2.5f, 2.4f), spBoom));
-                    DrawCable(mastTopR, Vector3.Transform(new Vector3(spLen * 0.94f, -2.5f, 2.4f), spBoom));
-                }
-            }
-
-            if (_hopperVB != null) {
-                foreach (var hp in _hopperPoses) {
-                    Matrix4x4 hWorld = Matrix4x4.CreateRotationZ(hp.Heading)
-                        * Matrix4x4.CreateTranslation(hp.Pos.X, hp.Pos.Y, (float)hp.Z);
-                    DrawMesh(_hopperVB, _hopperIB, _hopperIdx, hWorld, vp, sunDir);
-                }
-            }
-
-            if (_bridgeVB != null) {
-                foreach (var br in _bridgePoses) {
-                    Vector3 d = br.End - br.Start;
-                    float len = d.Length();
-                    if (len < 1f) continue;
-                    Vector3 dir = d / len;
-                    Vector3 up = MathF.Abs(dir.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitX;
-                    Vector3 right = Vector3.Normalize(Vector3.Cross(up, dir));
-                    Vector3 nup = Vector3.Cross(dir, right);
-                    var bWorld = new Matrix4x4(
-                        dir.X * len, dir.Y * len, dir.Z * len, 0f,
-                        right.X, right.Y, right.Z, 0f,
-                        nup.X, nup.Y, nup.Z, 0f,
-                        br.Start.X, br.Start.Y, br.Start.Z, 1f);
-                    DrawMesh(_bridgeVB, _bridgeIB, _bridgeIdx, bWorld, vp, sunDir);
-                }
-            }
-            if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, sunDir);
-            if (_volVB != null && _volIdx > 0) {
+                if (vb == null || count <= 0) return;
                 _ctx.OMSetBlendState(_blendAlpha);
-                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.OMSetDepthStencilState(noDepth ? _dssNoDepth : _dssNoWrite);
                 _ctx.RSSetState(_rsNoCull);
-                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, sunDir, 0.28f);
+                DrawMesh(vb, ib, count, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, alpha);
                 _ctx.OMSetBlendState(null);
                 _ctx.OMSetDepthStencilState(null);
                 _ctx.RSSetState(_rsMesh);
             }
 
+            if (ShowSubsurface) DrawTranslucentSurface(_ssVB, _ssIB, _ssIdx, 0.22f, true);
+            if (ShowSection) DrawTranslucentSurface(_secVB, _secIB, _secIdx, 0.85f, true);
+            if (ShowWaterTable) DrawTranslucentSurface(_wtVB, _wtIB, _wtIdx, 0.36f, true);
+            if (ShowSlipSurface) DrawTranslucentSurface(_slipVB, _slipIB, _slipIdx, 0.72f, true);
+            if (ShowDrawdownMap) DrawTranslucentSurface(_ddVB, _ddIB, _ddIdx, 0.52f, false);
+            if (ShowSubsidenceMap) DrawTranslucentSurface(_subVB, _subIB, _subIdx, 0.48f, false);
+            if (ShowPitLake) DrawTranslucentSurface(_lakeVB, _lakeIB, _lakeIdx, 0.65f, false);
+
+            DrawAllMachinesAndConveyors(shadowPass: false);
+            UpdateAndDrawParticles(vp, lightVP, sunDir);
+
+            if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
+            if (_volVB != null && _volIdx > 0) DrawTranslucentSurface(_volVB, _volIB, _volIdx, 0.28f, false);
+
+            _ctx.PSSetShaderResource(1, null);
             _swapChain.Present(1, PresentFlags.None);
+        }
+
+        void UpdateAndDrawParticles(Matrix4x4 vp, Matrix4x4 lightVP, Vector3 sunDir)
+        {
+            var pv = new List<VertexPNColor>();
+            var pi = new List<uint>();
+
+            void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
+            {
+                float a = yaw + slew;
+                float r = (float)_builtSpec.Reach;
+                float wx = (float)ex + MathF.Cos(a) * r;
+                float wy = (float)ey + MathF.Sin(a) * r;
+                float wz = (float)ez + 14f - MathF.Sin(pitch) * r;
+                for (int k = 0; k < 8; ++k) {
+                    float ph = (_beltAnimTime * 2.2f + k * 0.37f) % 1f;
+                    float ang = k * 0.9f + _beltAnimTime;
+                    var pos = new Vector3(wx + MathF.Cos(ang) * (3f + ph * 6f), wy + MathF.Sin(ang) * (3f + ph * 6f), wz - ph * 10f + MathF.Sin(ph * MathF.PI) * 3f);
+                    var col = k % 3 == 0 ? new Vector3(0.18f, 0.16f, 0.14f) : new Vector3(0.84f, 0.68f, 0.40f);
+                    AddBox(pv, pi, pos, new Vector3(2.2f, 2.2f, 2.2f), col);
+                }
+            }
+
+            if (ShowHeroExcavator && _swingTcs != null && _cur.Cutting)
+                EmitWheelDust(ExcX, ExcY, ExcZ, ExcYaw, ExcSlew, ExcBoomPitch);
+            foreach (var ep in _autoExcPoses)
+                EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
+
+            if (_hasActiveFlow || _autoExcPoses.Count > 0) {
+                foreach (var sp in _spreaderPoses) {
+                    float a = sp.Yaw + sp.BoomSlew;
+                    float r = (float)SpreaderAgent.BoomLengthM;
+                    float tx = sp.Pos.X + MathF.Cos(a) * r;
+                    float ty = sp.Pos.Y + MathF.Sin(a) * r;
+                    float tipZ = (float)sp.Z + 17f - MathF.Sin(sp.BoomPitch) * r;
+                    float gZ = _store != null ? _store.SampleHeight(Math.Clamp(tx, 10f, (float)_store.WidthMetres - 10f), Math.Clamp(ty, 10f, (float)_store.HeightMetres - 10f)) : tipZ - 14f;
+                    float drop = Math.Clamp(tipZ - gZ, 4f, 35f);
+                    for (int k = 0; k < 10; ++k) {
+                        float ph = (_beltAnimTime * 1.4f + k * 0.1f) % 1f;
+                        float spread = ph * 5.5f;
+                        float ang = k * 1.1f;
+                        var pos = new Vector3(tx + MathF.Cos(a) * ph * 10f + MathF.Cos(ang) * spread,
+                            ty + MathF.Sin(a) * ph * 10f + MathF.Sin(ang) * spread,
+                            tipZ - ph * ph * drop);
+                        AddBox(pv, pi, pos, new Vector3(2.8f, 2.8f, 2.8f), new Vector3(0.82f, 0.66f, 0.36f));
+                    }
+                }
+            }
+
+            if (pi.Count == 0) return;
+            _partVB?.Dispose(); _partIB?.Dispose();
+            _partIdx = pi.Count;
+            _partVB = _device.CreateBuffer(pv.ToArray().AsSpan(), BindFlags.VertexBuffer);
+            _partIB = _device.CreateBuffer(pi.ToArray().AsSpan(), BindFlags.IndexBuffer);
+            DrawMesh(_partVB, _partIB, _partIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f);
         }
 
         public byte[] CapturePng()
@@ -1662,12 +1925,23 @@ float4 PSMain(PSIn i) : SV_TARGET
             }
         }
 
-        void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Vector3 sunDir, float alpha = 0f)
+        void DrawShadowMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 lightVP)
+        {
+            var cb = new ShadowCB { LightWorldViewProj = Matrix4x4.Transpose(world * lightVP) };
+            _ctx.UpdateSubresource(cb, _shadowCB);
+            _ctx.IASetVertexBuffer(0, vb, (uint)Marshal.SizeOf<VertexPNColor>());
+            _ctx.IASetIndexBuffer(ib, Format.R32_UInt, 0);
+            _ctx.DrawIndexed((uint)indexCount, 0, 0);
+        }
+
+        void DrawMesh(ID3D11Buffer vb, ID3D11Buffer ib, int indexCount, Matrix4x4 world, Matrix4x4 vp, Matrix4x4 lightVP, Vector3 sunDir, float shadowStrength, float alpha = 0f)
         {
             var cb = new MeshCB {
                 WorldViewProj = Matrix4x4.Transpose(world * vp),
                 World = Matrix4x4.Transpose(world),
-                SunDir = new Vector4(sunDir, alpha)
+                LightViewProj = Matrix4x4.Transpose(lightVP),
+                SunDir = new Vector4(sunDir, alpha),
+                ShadowParams = new Vector4(shadowStrength, _beltAnimTime, 0f, 0f)
             };
             _ctx.UpdateSubresource(cb, _meshCB);
             _ctx.IASetVertexBuffer(0, vb, (uint)Marshal.SizeOf<VertexPNColor>());
@@ -1704,11 +1978,16 @@ float4 PSMain(PSIn i) : SV_TARGET
             _spUnderVB?.Dispose(); _spUnderIB?.Dispose(); _spSuperVB?.Dispose(); _spSuperIB?.Dispose();
             _spBoomVB?.Dispose(); _spBoomIB?.Dispose(); _bswVB?.Dispose(); _bswIB?.Dispose();
             _hopperVB?.Dispose(); _hopperIB?.Dispose(); _bridgeVB?.Dispose(); _bridgeIB?.Dispose(); _cableVB?.Dispose(); _cableIB?.Dispose();
+            _bvVB?.Dispose(); _bvIB?.Dispose(); _convVB?.Dispose(); _convIB?.Dispose(); _partVB?.Dispose(); _partIB?.Dispose();
             _ovVB?.Dispose(); _ovIB?.Dispose(); _volVB?.Dispose(); _volIB?.Dispose();
             _centerVB?.Dispose(); _centerIB?.Dispose(); _ringIB?.Dispose();
-            _terrainCB?.Dispose(); _meshCB?.Dispose();
-            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose();
-            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose(); _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose(); _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose();
+            _terrainCB?.Dispose(); _meshCB?.Dispose(); _shadowCB?.Dispose();
+            _rsTerrain?.Dispose(); _rsMesh?.Dispose(); _rsNoCull?.Dispose(); _rsShadow?.Dispose();
+            _shadowSrv?.Dispose(); _shadowDsv?.Dispose(); _shadowTex?.Dispose(); _shadowVS?.Dispose();
+            _blendAlpha?.Dispose(); _dssNoWrite?.Dispose(); _dssNoDepth?.Dispose();
+            _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
+            _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose();
+            _lakeVB?.Dispose(); _lakeIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose();
             _rtv?.Dispose(); _dsv?.Dispose(); _depthTex?.Dispose();

@@ -349,6 +349,37 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.FinalLakeVolumeM3 > 0.0);
         }
 
+        [Fact]
+        public void MineLifecycle_BuildPitLakeSurface_GrowsMonotonicallyWithElevation()
+        {
+            var terrain = PitTerrain();
+            var lowMesh = MineLifecycleEvaluator.BuildPitLakeSurface(terrain, -45.0, gridN: 24);
+            Assert.Empty(lowMesh.Indices);
+
+            var midMesh = MineLifecycleEvaluator.BuildPitLakeSurface(terrain, 5.0, gridN: 24);
+            var highMesh = MineLifecycleEvaluator.BuildPitLakeSurface(terrain, 45.0, gridN: 24);
+            Assert.NotEmpty(midMesh.Indices);
+            Assert.True(highMesh.Indices.Length > midMesh.Indices.Length);
+            Assert.All(highMesh.Positions, p => {
+                Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z));
+                Assert.Equal(45.0f, p.Z, 2);
+            });
+        }
+
+        [Fact]
+        public void MineLifecycle_BuildSubsidenceSurface_ZeroWithoutDrawdownAndPositiveWithPumping()
+        {
+            var terrain = PitTerrain();
+            var dryWater = new PlanWater { WaterTableDepthM = 15.0, PitMinDepthM = 30.0 };
+            var emptySub = MineLifecycleEvaluator.BuildSubsidenceSurface(terrain, dryWater, null, skeletalStorageCoeff: 1.5e-3, gridN: 20);
+            Assert.Empty(emptySub.Indices);
+
+            dryWater.Wells.Add(new WaterWell { Name = "W1", X = 400, Y = 500, QM3PerH = 600, StartDay = -365 });
+            var activeSub = MineLifecycleEvaluator.BuildSubsidenceSurface(terrain, dryWater, null, skeletalStorageCoeff: 1.5e-3, gridN: 20);
+            Assert.NotEmpty(activeSub.Indices);
+            Assert.All(activeSub.Positions, p => Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z)));
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }

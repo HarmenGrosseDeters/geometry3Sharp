@@ -193,6 +193,7 @@ namespace LigniteDesktop
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
                 Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
+                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false;
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
@@ -683,23 +684,28 @@ namespace LigniteDesktop
 
         void AppendConveyorAndSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
         {
-            if (_conveyor.Segments.Count == 0) return;
-            var beltSteel = new Vector3(0.45f, 0.48f, 0.52f);
-            var shiftBelt = new Vector3(0.25f, 0.72f, 0.85f);
-            var coalBelt = new Vector3(0.18f, 0.18f, 0.22f);
+            if (_conveyor.Segments.Count == 0) {
+                Viewport.SetConveyorGeometry(null, null, false);
+                return;
+            }
+            var flights = new List<(List<Vector2> pts, bool isShiftable, bool isCoal)>();
 
             foreach (var seg in _conveyor.Segments) {
-                // Connecting bridges are rendered in 3D via Dx11Viewport._bridgeVB instead of thin sticks
+                // Connecting bridges are rendered in 3D via Dx11Viewport._bridgeVB instead of conveyor flights
                 if (seg.From == seg.To && (seg.Name.StartsWith("Beladegeraet") || seg.Name.StartsWith("BSW ->")))
                     continue;
-                var col = seg.IsCoalBranch ? coalBelt : seg.IsShiftable ? shiftBelt : beltSteel;
-                AddLine(rods, seg.Points, 2.4f, col, 2.2f);
+                flights.Add((seg.Points, seg.IsShiftable, seg.IsCoalBranch));
                 foreach (var pkt in seg.Packets) {
                     Vector2 p = seg.SamplePointAt(pkt.DistanceM);
                     var pCol = pkt.MaterialClass == 3 ? new Vector3(0.08f, 0.08f, 0.10f) : new Vector3(0.85f, 0.62f, 0.22f);
                     boxes.Add(new OverlayBox(P3(p, 4.5f), new Vector3(5.5f, 5.5f, 3.5f), pCol));
                 }
             }
+            Vector3? bvPos = _conveyor.Bandverteiler != null
+                ? new Vector3(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y, _store.SampleHeight(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y))
+                : null;
+            bool hasFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
+            Viewport.SetConveyorGeometry(flights, bvPos, hasFlow);
 
             // Drive & tension/tail stations on fixed Strossenbaender & Kippstrossenbaender + transfer towers (Uebergabestationen)
             foreach (var bench in _conveyor.FaceBenchByExcavatorId.Values) {
@@ -716,13 +722,6 @@ namespace LigniteDesktop
             foreach (var ts in _conveyor.TransferStations) {
                 boxes.Add(new OverlayBox(P3(ts, 5f), new Vector3(11f, 11f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
                 boxes.Add(new OverlayBox(P3(ts, 11f), new Vector3(7f, 7f, 4f), new Vector3(0.92f, 0.56f, 0.14f)));
-            }
-
-            // Bandverteiler (transfer & distribution tower)
-            if (_conveyor.Bandverteiler != null) {
-                var bv = _conveyor.Bandverteiler.Position;
-                boxes.Add(new OverlayBox(P3(bv, 10f), new Vector3(16f, 16f, 20f), new Vector3(0.95f, 0.55f, 0.12f)));
-                boxes.Add(new OverlayBox(P3(bv, 22f), new Vector3(10f, 10f, 6f), new Vector3(0.22f, 0.25f, 0.30f)));
             }
 
             // Coal bunker / power plant feed
@@ -954,6 +953,7 @@ namespace LigniteDesktop
             if (MinRadiusLabelText != null) MinRadiusLabelText.Text = UiStrings.Format("MinRadiusFmt", RadiusSlider.Value);
             if (TimeScaleLabelText != null) TimeScaleLabelText.Text = UiStrings.Format("TimeScaleFmt", TimeSlider.Value);
             if (TimelapseDurLabelText != null) TimelapseDurLabelText.Text = UiStrings.Format("TimelapseDurFmt", TimelapseSlider.Value);
+            if (PitLakeYearLabelText != null && PitLakeYearSlider != null) PitLakeYearLabelText.Text = UiStrings.Format("PitLakeYearFmt", PitLakeYearSlider.Value);
         }
 
         void ApplyLanguage(UiLanguage lang)
@@ -1064,6 +1064,8 @@ namespace LigniteDesktop
 
             if (LifecycleExpander != null) LifecycleExpander.Header = UiStrings.Get("LifecycleExpander");
             if (EvaluateLifecycleBtn != null) EvaluateLifecycleBtn.Content = UiStrings.Get("EvalLifecycleBtn");
+            if (ShowPitLakeCheck != null) ShowPitLakeCheck.Content = UiStrings.Get("ShowPitLakeCheck");
+            if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
             if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
 
             if (BaggerExpander != null) BaggerExpander.Header = UiStrings.Get("BaggerExpander");
@@ -1489,6 +1491,7 @@ namespace LigniteDesktop
                 case "set_water_pump": return ExecuteSetWaterPumpTool(args);
                 case "set_section_overlay": return ExecuteSetSectionOverlayTool(args);
                 case "evaluate_mine_lifecycle": return ExecuteEvaluateLifecycleTool(args);
+                case "set_lifecycle_overlay": return ExecuteSetLifecycleOverlayTool(args);
 
                 default:
                     return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };

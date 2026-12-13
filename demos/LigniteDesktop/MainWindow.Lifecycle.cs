@@ -18,8 +18,77 @@ namespace LigniteDesktop
             var rep = MineLifecycleEvaluator.Evaluate(_store, EnsureWater(), _lastDarcyResult);
             _lastLifecycleReport = rep;
             UpdateLifecycleUi(rep);
+            RefreshLifecycleOverlays();
             LifecycleExpander?.BringIntoView();
             Say($"Lifecycle evaluated: {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), peak subsidence {rep.PeakSubsidenceM:F2} m, lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
+        }
+
+        void LifecycleOverlay_Changed(object sender, RoutedEventArgs e) => RefreshLifecycleOverlays();
+
+        void PitLakeYear_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_init) {
+                if (PitLakeYearLabelText != null)
+                    PitLakeYearLabelText.Text = UiStrings.Format("PitLakeYearFmt", PitLakeYearSlider.Value);
+                if (ShowPitLakeCheck?.IsChecked == true) RefreshLifecycleOverlays();
+            }
+        }
+
+        void RefreshLifecycleOverlays()
+        {
+            if (_store == null) {
+                Viewport.ShowPitLake = false;
+                Viewport.ShowSubsidenceMap = false;
+                return;
+            }
+            bool showLake = ShowPitLakeCheck?.IsChecked == true;
+            bool showSub = ShowSubsidenceCheck?.IsChecked == true;
+            if ((showLake || showSub) && _lastLifecycleReport == null) {
+                _lastLifecycleReport = MineLifecycleEvaluator.Evaluate(_store, EnsureWater(), _lastDarcyResult);
+                UpdateLifecycleUi(_lastLifecycleReport);
+            }
+            if (showLake && _lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0) {
+                int yr = Math.Clamp((int)Math.Round(PitLakeYearSlider?.Value ?? 20.0), 0, _lastLifecycleReport.LakeSteps.Count);
+                double levelZ = yr == 0
+                    ? _lastLifecycleReport.PitFloorZ
+                    : _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ;
+                Viewport.SetPitLake(MineLifecycleEvaluator.BuildPitLakeSurface(_store, levelZ));
+                Viewport.ShowPitLake = true;
+            } else {
+                Viewport.ShowPitLake = false;
+            }
+
+            if (showSub) {
+                Viewport.SetSubsidenceMap(MineLifecycleEvaluator.BuildSubsidenceSurface(_store, EnsureWater(), _lastDarcyResult));
+                Viewport.ShowSubsidenceMap = true;
+            } else {
+                Viewport.ShowSubsidenceMap = false;
+            }
+        }
+
+        McpToolResult ExecuteSetLifecycleOverlayTool(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            if (args["lakeYear"] != null && PitLakeYearSlider != null)
+                PitLakeYearSlider.Value = Math.Clamp(args["lakeYear"].GetValue<int>(), 0, 40);
+            if (args["showPitLake"] != null && ShowPitLakeCheck != null)
+                ShowPitLakeCheck.IsChecked = args["showPitLake"].GetValue<bool>();
+            if (args["showSubsidence"] != null && ShowSubsidenceCheck != null)
+                ShowSubsidenceCheck.IsChecked = args["showSubsidence"].GetValue<bool>();
+            RefreshLifecycleOverlays();
+            int yr = (int)Math.Round(PitLakeYearSlider?.Value ?? 20.0);
+            double lakeZ = (_lastLifecycleReport != null && _lastLifecycleReport.LakeSteps.Count > 0 && yr > 0)
+                ? _lastLifecycleReport.LakeSteps[Math.Min(yr - 1, _lastLifecycleReport.LakeSteps.Count - 1)].LakeLevelZ
+                : (_lastLifecycleReport?.PitFloorZ ?? _store.ZRef);
+            return new McpToolResult {
+                Text = JsonSerializer.Serialize(new {
+                    showPitLake = Viewport.ShowPitLake,
+                    lakeYear = yr,
+                    lakeLevelZ = lakeZ,
+                    showSubsidence = Viewport.ShowSubsidenceMap,
+                    peakSubsidenceM = _lastLifecycleReport?.PeakSubsidenceM ?? 0.0
+                }, MetricsJson)
+            };
         }
 
         void UpdateLifecycleUi(MineLifecycleReport rep)
@@ -181,6 +250,7 @@ namespace LigniteDesktop
             var rep = MineLifecycleEvaluator.Evaluate(_store, EnsureWater(), _lastDarcyResult, opts);
             _lastLifecycleReport = rep;
             UpdateLifecycleUi(rep);
+            RefreshLifecycleOverlays();
             LifecycleExpander?.BringIntoView();
             return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson) };
         }
