@@ -2159,26 +2159,31 @@ namespace LigniteDesktop
             }
             water ??= new PlanWater();
 
-            // Locate steepest saturated pit slope (falling back to steepest overall slope if all cells sit above natural head)
+            // Locate steepest saturated slope inside the primary connected pit basin (fallback to global grid if needed)
             double w = store.WidthMetres, h = store.HeightMetres;
             double natHeadZ = store.ZRef - water.WaterTableDepthM;
-            double bestScore = 0.0, bestX = w * 0.5, bestY = h * 0.5, slideAz = 0.0;
+            var pitMask = AutoMineCoordinator.BuildPrimaryPitMask(store);
+            double bestScore = 0.0, bestX = pitMask.PitFloor.X, bestY = pitMask.PitFloor.Y, slideAz = 0.0;
             int stepN = 28;
             double probeStep = Math.Max(15.0, Math.Min(w, h) / 60.0);
-            for (int j = 2; j < stepN - 2; ++j) {
-                double y = h * j / stepN;
-                for (int i = 2; i < stepN - 2; ++i) {
-                    double x = w * i / stepN;
-                    double zc = store.SampleHeight(x, y);
-                    double gx = (store.SampleHeight(Math.Min(w - 1, x + probeStep), y) - store.SampleHeight(Math.Max(0, x - probeStep), y)) / (2.0 * probeStep);
-                    double gy = (store.SampleHeight(x, Math.Min(h - 1, y + probeStep)) - store.SampleHeight(x, Math.Max(0, y - probeStep))) / (2.0 * probeStep);
-                    double g = Math.Sqrt(gx * gx + gy * gy);
-                    double subWeight = zc < natHeadZ ? 2.5 : 1.0;
-                    double score = g * subWeight;
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestX = x; bestY = y;
-                        slideAz = Math.Atan2(-gy, -gx); // downhill azimuth
+            for (int pass = 0; pass < 2 && bestScore <= 0.0; ++pass) {
+                bool restrictToPrimary = pass == 0 && pitMask.HasPit;
+                for (int j = 2; j < stepN - 2; ++j) {
+                    double y = h * j / stepN;
+                    for (int i = 2; i < stepN - 2; ++i) {
+                        double x = w * i / stepN;
+                        if (restrictToPrimary && !pitMask.ContainsOrNearRim((float)x, (float)y)) continue;
+                        double zc = store.SampleHeight(x, y);
+                        double gx = (store.SampleHeight(Math.Min(w - 1, x + probeStep), y) - store.SampleHeight(Math.Max(0, x - probeStep), y)) / (2.0 * probeStep);
+                        double gy = (store.SampleHeight(x, Math.Min(h - 1, y + probeStep)) - store.SampleHeight(x, Math.Max(0, y - probeStep))) / (2.0 * probeStep);
+                        double g = Math.Sqrt(gx * gx + gy * gy);
+                        double subWeight = zc < natHeadZ ? 2.5 : 1.0;
+                        double score = g * subWeight;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestX = x; bestY = y;
+                            slideAz = Math.Atan2(-gy, -gx); // downhill azimuth
+                        }
                     }
                 }
             }

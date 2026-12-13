@@ -48,7 +48,8 @@ namespace LigniteDesktop
             excavatorCount = Math.Clamp(excavatorCount, 1, 4);
             bool hasExcZone = excZone != null && excZone.Count >= 3;
 
-            // 1. Gather candidate bench seeds (prioritizing deep pit slopes near the Hauptfloez and valid overburden benches)
+            // 1. Gather candidate bench seeds within the primary connected pit basin
+            var pitMask = hasExcZone ? null : AutoMineCoordinator.BuildPrimaryPitMask(store);
             const float step = 120f;
             float margin = 350f;
             var seeds = new List<(Vector2 pos, float z, float coalProx, float slopeDeg)>();
@@ -56,6 +57,7 @@ namespace LigniteDesktop
                 for (float x = margin; x <= store.WidthMetres - margin; x += step) {
                     var p = new Vector2(x, y);
                     if (hasExcZone && !AutoMineCoordinator.PointInPolygon(p, excZone)) continue;
+                    if (!hasExcZone && !pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     if (!hasExcZone && z >= store.ZRef - 8f) continue;
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
@@ -69,7 +71,7 @@ namespace LigniteDesktop
             if (seeds.Count == 0) {
                 var c = hasExcZone
                     ? new Vector2(excZone.Average(p => p.X), excZone.Average(p => p.Y))
-                    : new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
+                    : pitMask.PitFloor;
                 seeds.Add((c, store.SampleHeight(c.X, c.Y), 0.5f, 25f));
             }
 
