@@ -38,6 +38,7 @@ namespace gs
             public Func<Vector3i, double> Value;
             public long Stored;
             public bool TooLarge, Cancelled;
+            public double MaxInsideU;     // the largest distance among the stored nodes not known to be outside (as maxU of the dense path)
             public bool NothingKept;      // every cell was pruned at some level: F has no zero in the grid (proof)
         }
 
@@ -106,7 +107,7 @@ namespace gs
             var band = new SparseBand();
             double ad = Math.Abs(d);
             if (nx > SparseMaxAxis || ny > SparseMaxAxis || nz > SparseMaxAxis) { band.TooLarge = true; return band; }
-            long maxStored = Math.Min(MaxStoredNodes, 1L << 28);
+            long maxStored = Math.Min(MaxStoredNodes, 1L << 27);   // (2^27 doubles are 1 GB: the arrays stay below the 2 GB limit of net48)
             double reach = 1.5 * h;
             Func<int, int, int, double> uAt = (i, j, l) => {
                 double dsq;
@@ -154,7 +155,7 @@ namespace gs
                 if (keptCount == 0) { band.Cells = new List<Vector3i>(); band.NothingKept = true; band.Value = (Vector3i nd) => -cap; return band; }
                 if (k == 0) break;
                 // children inside the grid
-                if ((long)keptCount * 8 > int.MaxValue - 64) { band.TooLarge = true; return band; }     // the array of the children
+                if ((long)keptCount * 8 > (1L << 27)) { band.TooLarge = true; return band; }     // the array of the children (about 136 bytes per kept cell are alive at the peak of a level: children, cells, flags)
                 long[] next = new long[(long)keptCount * 8];
                 int nextCount = 0, km = k - 1;
                 for (int q = 0; q < keptCount; ++q) {
@@ -227,6 +228,10 @@ namespace gs
             for (int s = 0; s < n; ++s)
                 if (sideOf[s] == 0 && !(u[s] > reach))
                     sideOf[s] = nearSide(unpackI(nodeKeys[s]), unpackJ(nodeKeys[s]), unpackL(nodeKeys[s]));
+            double maxInsideU = 0;
+            for (int s = 0; s < n; ++s)
+                if (sideOf[s] <= 0 && u[s] > maxInsideU) maxInsideU = u[s];
+            band.MaxInsideU = maxInsideU;
             double[] f = new double[n];
             for (int s = 0; s < n; ++s)
                 f[s] = d - (sideOf[s] < 0 ? -u[s] : u[s]);

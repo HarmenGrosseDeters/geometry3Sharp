@@ -308,6 +308,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Success, Run(m, 0.6, 0.25, true).ResultStatus);
         }
 
+        // the dense grid's Empty (no node deep enough) on rotated boxes and spheres, which the pruning alone keeps cells around: the sparse grid says the same
+        [Theory]
+        [InlineData(0, -0.36)]
+        [InlineData(1, -0.33)]
+        [InlineData(2, -0.31)]
+        [InlineData(3, -0.4)]
+        public void Inset_Rotated_EmptyAsTheDenseGrid(int seed, double d)
+        {
+            var rand = new Random(seed);
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.7, 0.5));
+            var q = new Quaterniond(new Vector3d(rand.NextDouble() - 0.5, rand.NextDouble() - 0.5, rand.NextDouble() - 0.5).Normalized, 360 * rand.NextDouble());
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, q * m.GetVertex(v));
+            MeshOffset dense = Run(m, d, 0.25, false), sparse = Run(m, d, 0.25, true);
+            Assert.Equal(dense.ResultStatus, sparse.ResultStatus);
+            DMesh3 s = Sphere();
+            Assert.Equal(Run(s, -1.2, 0.25, false).ResultStatus, Run(s, -1.2, 0.25, true).ResultStatus);
+        }
+
         // a part thinner than the grid is left (a plate of 0.02 inset by 0.01: the zero set is its mid plane, between nodes): kept cells without a sign change are no proof of Empty:
         // NotResolved with the suggestion of a quarter of the cell (the sparse grid does not refine; the dense one halves, retries and finds nothing either at this size)
         [Fact]
@@ -326,7 +344,7 @@ namespace geometry3Sharp.Tests
         {
             var m = new DMesh3();
             var ed = new MeshEditor(m);
-            for (int i = 0; i < 9; ++i) for (int j = 0; j < 9; ++j) for (int k = 0; k < 9; ++k)
+            for (int i = 0; i < 12; ++i) for (int j = 0; j < 12; ++j) for (int k = 0; k < 12; ++k)
                         ed.AppendMesh(DegenerateFamilies.Box(new Vector3d(12 * i - 0.01, 12 * j - 0.01, 12 * k - 0.01), new Vector3d(12 * i + 0.01, 12 * j + 0.01, 12 * k + 0.01)));
             MeshOffset big = Run(m, 0.05, 0.5, false);
             Assert.Equal(MeshOffset.Status.Success, big.ResultStatus);

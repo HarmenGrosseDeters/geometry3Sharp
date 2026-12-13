@@ -118,7 +118,7 @@ namespace gs
         public long MaxGridNodes = 64000000;
         /// <summary>
         /// The sparse grid (where the dense one exceeds MaxGridNodes) refuses a band with more stored nodes than this (GridTooLarge); no pruning level may keep more cells than this either (a memory guard).
-        /// A stored node costs about 60 bytes in the sparse phase and about 430 bytes with the contouring (measured, #2679): the default of 10 million is about 4 GB at most. Never more than 2^28.
+        /// A stored node costs about 60 bytes in the sparse phase and about 430 bytes with the contouring (measured, #2679): the default of 10 million is about 4 GB at most. Never more than 2^27 (the arrays stay below the 2 GB limit of net48); a pruning level that keeps more than 2^24 cells is refused too (its arrays need about 136 bytes per kept cell at the peak).
         /// </summary>
         public long MaxStoredNodes = 10000000;
         /// <summary>
@@ -373,7 +373,7 @@ namespace gs
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
                     if (band.TooLarge) return fail(Status.GridTooLarge);
                     SparseStoredNodes = band.Stored;
-                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept;
+                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept || (d < 0 && band.MaxInsideU < ad - 0.8661 * h);
                     phase("sparse");
                 } else {
                 // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
@@ -478,8 +478,9 @@ namespace gs
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
                     if (useSparse) {
-                        // proof of Empty: every cell pruned (F has no zero in the grid, so an inset has nothing left; for an outward offset the surface always exists).
-                        // A kept cell without a sign change is no proof (a thin part can sit between equal-sign corners): NotResolved, the sparse path does not refine
+                        // proof of Empty: every cell pruned (F has no zero in the grid), or, as the dense path, no stored node that is not known to be outside is within 0.8661 h of
+                        // depth |d| (u is 1-Lipschitz: a part left would have a node of its cells there). For an outward offset the surface always exists.
+                        // Kept cells without a sign change are otherwise no proof (a thin part can sit between equal-sign corners): NotResolved, the sparse path does not refine
                         if (!(d < 0) || SparseNothingKept) return fail(Status.Empty);
                         SuggestedCellSize = 0.25 * h * sInv;
                         return fail(Status.NotResolved);
