@@ -635,5 +635,230 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void Reuse_ComputeTwiceOnOneDeformer_OnProcrustesPath_IsBitIdentical()
+        {
+            DMesh3 mesh = MakeSphere();
+            DMesh3 snapshot = new DMesh3(mesh);
+            double diag = mesh.GetBounds().DiagonalLength;
+            Vector3d center = mesh.GetBounds().Center;
+            List<int> handleIds = PickFpsHandles(mesh, mesh.VertexIndices().ToList(), 6);
+
+            Matrix3d r1 = new Quaterniond(new Vector3d(1.0, -2.0, 1.5).Normalized, 45.0).ToRotationMatrix();
+            Vector3d t1 = new Vector3d(0.4, -0.3, 0.25) * diag;
+            Func<int, Vector3d> expected1 = v => r1 * (mesh.GetVertex(v) - center) + center + t1;
+            var h1 = new Dictionary<int, Vector3d>();
+            foreach (int v in handleIds) h1[v] = expected1(v);
+
+            Matrix3d r2 = new Quaterniond(new Vector3d(-0.5, 1.0, 2.0).Normalized, 55.0).ToRotationMatrix();
+            Vector3d t2 = new Vector3d(-0.2, 0.5, -0.3) * diag;
+            var h2 = new Dictionary<int, Vector3d>();
+            foreach (int v in handleIds) h2[v] = r2 * (mesh.GetVertex(v) - center) + center + t2;
+
+            var deformer = new ArapMeshDeformer(mesh);
+            var first = deformer.Compute(h1);
+            var second = deformer.Compute(h1);
+            var other = deformer.Compute(h2);
+            var third = deformer.Compute(h1);
+
+            Assert.Equal(ArapMeshDeformer.Status.Success, first.Status);
+            Assert.Equal(ArapMeshDeformer.Status.Success, other.Status);
+            Assert.True(first.Iterations <= 2, $"first took {first.Iterations} iterations");
+            Assert.True(other.Iterations <= 2, $"other took {other.Iterations} iterations");
+            Assert.True(first.Mesh.CheckValidity());
+            AssertExactHandles(first.Mesh, h1);
+            Assert.True(MaxPosErrOverDiag(first.Mesh, mesh, expected1, diag) <= 1e-12);
+            AssertSameBits(snapshot, mesh);
+
+            foreach (var repeat in new[] { second, third }) {
+                Assert.Equal(first.Status, repeat.Status);
+                Assert.Equal(first.Iterations, repeat.Iterations);
+                Assert.Equal(Bits(first.Residual), Bits(repeat.Residual));
+                Assert.Equal(Bits(first.Energy), Bits(repeat.Energy));
+                AssertSameBits(first.Mesh, repeat.Mesh);
+            }
+        }
+
+        [Fact]
+        public void RigidRotation_OpenMeshWithBoundary_ConvergesInAtMostTwoIterations()
+        {
+            // Open curved cylinder with two boundary loops (not closed).
+            var mesh = new DMesh3();
+            int radial = 16, rings = 7;
+            for (int r = 0; r < rings; ++r)
+                for (int i = 0; i < radial; ++i) {
+                    double a = 2.0 * Math.PI * i / radial;
+                    double rad = 1.0 + 0.2 * Math.Sin(0.6 * r);
+                    mesh.AppendVertex(new Vector3d(rad * Math.Cos(a), rad * Math.Sin(a), 0.4 * r));
+                }
+            for (int r = 0; r + 1 < rings; ++r)
+                for (int i = 0; i < radial; ++i) {
+                    int j = (i + 1) % radial;
+                    int a = r * radial + i, b = r * radial + j, c = (r + 1) * radial + j, d = (r + 1) * radial + i;
+                    mesh.AppendTriangle(a, b, c);
+                    mesh.AppendTriangle(a, c, d);
+                }
+            Assert.False(mesh.IsClosed());
+            Assert.True(mesh.CheckValidity());
+
+            double diag = mesh.GetBounds().DiagonalLength;
+            Vector3d center = mesh.GetBounds().Center;
+            List<int> handleIds = PickFpsHandles(mesh, mesh.VertexIndices().ToList(), 6);
+
+            Matrix3d R = new Quaterniond(new Vector3d(0.7, -1.2, 0.5).Normalized, 48.0).ToRotationMatrix();
+            Vector3d tr = new Vector3d(-0.5, 0.8, 0.3) * diag;
+            Func<int, Vector3d> expected = v => R * (mesh.GetVertex(v) - center) + center + tr;
+
+            var handles = new Dictionary<int, Vector3d>();
+            foreach (int v in handleIds) handles[v] = expected(v);
+
+            var result = new ArapMeshDeformer(mesh).Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, result.Status);
+            Assert.True(result.Iterations <= 2, $"open boundary mesh rigid rotation took {result.Iterations} iterations");
+            Assert.NotNull(result.Mesh);
+            Assert.False(result.Mesh.IsClosed());
+            Assert.True(result.Mesh.CheckValidity());
+            Assert.True(result.Energy < 1e-20, $"energy={result.Energy:E3}");
+            double errOverDiag = MaxPosErrOverDiag(result.Mesh, mesh, expected, diag);
+            Assert.True(errOverDiag <= 1e-12, $"open boundary err/diag={errOverDiag:E3}");
+            AssertExactHandles(result.Mesh, handles);
+        }
+
+        [Fact]
+        public void MixedComponents_OneRotatedAndOneWithTwoHandles_FitsFirstAndFallsBackSecond()
+        {
+            // Component A: sphere with 6 handles rotated 45 deg (takes Procrustes fit).
+            // Component B: power-of-two box with only 2 handles rotated 45 deg (takes R_0 = I fallback).
+            DMesh3 sphere = MakeSphere(radius: 1.5);
+            DMesh3 box = MakePowerOfTwoOriginBox();
+            DMesh3 boxStandalone = new DMesh3(box);
+
+            var combined = new DMesh3(sphere);
+            var compA = new List<int>(sphere.VertexIndices());
+            var compB = new List<int>();
+            int[] mapB = new int[box.MaxVertexID];
+            for (int i = 0; i < mapB.Length; ++i) mapB[i] = DMesh3.InvalidID;
+            foreach (int v in box.VertexIndices()) {
+                int nv = combined.AppendVertex(box.GetVertex(v) + new Vector3d(12.0, 0, 0));
+                mapB[v] = nv;
+                compB.Add(nv);
+            }
+            foreach (int t in box.TriangleIndices()) {
+                Index3i tri = box.GetTriangle(t);
+                combined.AppendTriangle(mapB[tri.a], mapB[tri.b], mapB[tri.c]);
+            }
+
+            List<int> hA = PickFpsHandles(combined, compA, 6);
+            List<int> hBLocal = PickFpsHandles(boxStandalone, boxStandalone.VertexIndices().ToList(), 2);
+
+            Vector3d cA = Vector3d.Zero; foreach (int v in compA) cA += combined.GetVertex(v); cA /= compA.Count;
+            double diagA = sphere.GetBounds().DiagonalLength;
+            Matrix3d rA = new Quaterniond(new Vector3d(0.4, 1.0, -0.6).Normalized, 45.0).ToRotationMatrix();
+            Vector3d tA = new Vector3d(1.0, -0.7, 0.5);
+            Func<int, Vector3d> expectedA = v => rA * (combined.GetVertex(v) - cA) + cA + tA;
+
+            Matrix3d rB = new Quaterniond(new Vector3d(0.2, 0.9, 0.4).Normalized, 45.0).ToRotationMatrix();
+            Vector3d shiftB = new Vector3d(0.3, -0.4, 0.2);
+
+            var mixedHandles = new Dictionary<int, Vector3d>();
+            foreach (int v in hA) mixedHandles[v] = expectedA(v);
+            var boxHandles = new Dictionary<int, Vector3d>();
+            foreach (int vb in hBLocal) {
+                Vector3d pLocal = boxStandalone.GetVertex(vb);
+                Vector3d targetLocal = rB * pLocal + shiftB;
+                boxHandles[vb] = targetLocal;
+                mixedHandles[mapB[vb]] = targetLocal + new Vector3d(12.0, 0, 0);
+            }
+
+            // Plain 1-iteration run decouples Anderson across components: component A must already sit at its exact
+            // rotated pose (err/diag <= 1e-12), while component B matches its standalone R_0 = I fallback.
+            var mixedOne = new ArapMeshDeformer(combined);
+            mixedOne.Options.MaxIterations = 1;
+            mixedOne.Options.AccelerationDepth = 0;
+            var resMixedOne = mixedOne.Compute(mixedHandles);
+            Assert.NotNull(resMixedOne.Mesh);
+            Assert.True(resMixedOne.Mesh.CheckValidity());
+            AssertExactHandles(resMixedOne.Mesh, mixedHandles);
+
+            double maxErrA = 0;
+            foreach (int v in compA) maxErrA = Math.Max(maxErrA, (resMixedOne.Mesh.GetVertex(v) - expectedA(v)).Length);
+            Assert.True(maxErrA / diagA <= 1e-12, $"mixed component A 1-iter err/diag={maxErrA / diagA:E3}");
+
+            var legacyBoxStart = ComputeLegacyHarmonicStart(boxStandalone, boxHandles);
+            var boxOne = new ArapMeshDeformer(boxStandalone);
+            boxOne.Options.MaxIterations = 1;
+            boxOne.Options.AccelerationDepth = 0;
+            var resBoxLegacy = boxOne.Compute(boxHandles, legacyBoxStart);
+            foreach (int vb in boxStandalone.VertexIndices()) {
+                Vector3d actualB = resMixedOne.Mesh.GetVertex(mapB[vb]) - new Vector3d(12.0, 0, 0);
+                Vector3d expectedB = resBoxLegacy.Mesh.GetVertex(vb);
+                Assert.True(actualB.Distance(expectedB) <= 1e-12, $"component B vertex {vb} diff={actualB.Distance(expectedB):E3}");
+            }
+
+            // Default solve must also produce a valid finite mesh with exact handles and exact component A pose.
+            var resDefault = new ArapMeshDeformer(combined).Compute(mixedHandles);
+            Assert.True(resDefault.Status == ArapMeshDeformer.Status.Success || resDefault.Status == ArapMeshDeformer.Status.MaxIterations);
+            Assert.NotNull(resDefault.Mesh);
+            Assert.True(resDefault.Mesh.CheckValidity());
+            AssertExactHandles(resDefault.Mesh, mixedHandles);
+            double maxErrADefault = 0;
+            foreach (int v in compA) maxErrADefault = Math.Max(maxErrADefault, (resDefault.Mesh.GetVertex(v) - expectedA(v)).Length);
+            Assert.True(maxErrADefault / diagA <= 1e-10, $"mixed component A default err/diag={maxErrADefault / diagA:E3}");
+        }
+
+        [Fact]
+        public void PureTranslation_AtNormalized1e12_IsBitIdenticalToLegacyHarmonicPath()
+        {
+            // Box of extent 4.0 with EdgeVertices = 4 has non-dyadic coordinates (4/3, 8/3) while keeping
+            // origin = (0,0,0) and scale = 4.0 (exact 2^2 round-trip for ComputeLegacyHarmonicStart).
+            // Shifting by ~4e12 (normalized posScale ~ 1e12) introduces ~1e-4 ULP rounding differences in
+            // (positions[v] - rest[v]) - d0, exceeding 1e-12 but staying well below 64 * MathUtil.Epsilon * posScale (~1.4e-2).
+            // Kills dropping the posScale-proportional term from the pure-translation guard (M12).
+            var gen = new GridBox3Generator {
+                Box = new Box3d(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(2.0, 2.0, 2.0)),
+                EdgeVertices = 4
+            };
+            DMesh3 mesh = gen.Generate().MakeDMesh();
+            MeshTransforms.Translate(mesh, -mesh.GetVertex(0)); // origin = (0,0,0), scale = 4.0 (exact 2^2 round-trip)
+            var allVerts = mesh.VertexIndices().ToList();
+            // Pick handles with both integer and 4/3-grid X coordinates at asymmetric Y/Z so ULP rounding across the
+            // 2^40 binade boundary (~1.1e12 normalized on X, 0 on Y/Z) yields maxDispDiff = 2^-13 (~1.22e-4 >> 1e-12,
+            // << 64 * eps * posScale) and asymmetric torque if M12 runs Procrustes, exposing it in Y/Z.
+            var box = mesh.GetBounds();
+            int FindNear(Vector3d target) => allVerts.OrderBy(v => mesh.GetVertex(v).DistanceSquared(target)).First();
+            var handleIds = new[] {
+                FindNear(new Vector3d(box.Min.x, box.Min.y, box.Min.z)),
+                FindNear(new Vector3d(box.Min.x + 4.0 / 3.0, box.Min.y, box.Min.z)),
+                FindNear(new Vector3d(box.Min.x + 8.0 / 3.0, box.Max.y, box.Min.z)),
+                FindNear(new Vector3d(box.Max.x, box.Min.y, box.Max.z)),
+                FindNear(new Vector3d(box.Min.x + 4.0 / 3.0, box.Max.y, box.Max.z)),
+                FindNear(new Vector3d(box.Min.x, box.Max.y, box.Max.z))
+            }.Distinct().ToList();
+            Assert.Equal(6, handleIds.Count);
+            double signX = box.Max.x > 0 ? 1.0 : -1.0;
+            Vector3d shift = new Vector3d(signX * 4398046511103.0, 0.0, 0.0); // ±4 * (2^40 - 0.25), ~1.1e12 normalized on X
+            var handles = new Dictionary<int, Vector3d>();
+            foreach (int v in handleIds) handles[v] = mesh.GetVertex(v) + shift;
+            // Verify normalized displacement differences exceed 1e-12 (the M12 mutant threshold).
+            Vector3d d0 = (handles[handleIds[0]] / 4.0) - (mesh.GetVertex(handleIds[0]) / 4.0);
+            double maxDispDiff = handleIds.Max(v => Math.Abs(((handles[v] / 4.0) - (mesh.GetVertex(v) / 4.0) - d0).x));
+            Assert.True(maxDispDiff > 1e-12, $"expected ULP rounding diff > 1e-12, got {maxDispDiff:E3}");
+
+            var d1 = new ArapMeshDeformer(mesh); d1.Options.MaxIterations = 10;
+            var result = d1.Compute(handles);
+            var legacyStart = ComputeLegacyHarmonicStart(mesh, handles);
+            var d2 = new ArapMeshDeformer(mesh); d2.Options.MaxIterations = 10;
+            var legacyResult = d2.Compute(handles, legacyStart);
+
+            Assert.NotNull(result.Mesh);
+            Assert.True(result.Mesh.CheckValidity());
+            AssertExactHandles(result.Mesh, handles);
+            Assert.Equal(legacyResult.Status, result.Status);
+            Assert.Equal(legacyResult.Iterations, result.Iterations);
+            Assert.Equal(Bits(legacyResult.Residual), Bits(result.Residual));
+            Assert.Equal(Bits(legacyResult.Energy), Bits(result.Energy));
+            AssertSameBits(legacyResult.Mesh, result.Mesh);
+        }
     }
 }

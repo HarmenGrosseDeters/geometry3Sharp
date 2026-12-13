@@ -324,7 +324,6 @@ namespace g3
                 }
                 if (!anchored) { result.Status = Status.UnanchoredComponent; return result; }
                 if (activeComponent[root]) {
-                    ch.Sort();
                     compVertices.Add(verts.ToArray());
                     compHandles.Add(ch.ToArray());
                 }
