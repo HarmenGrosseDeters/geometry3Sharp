@@ -491,6 +491,13 @@ namespace LigniteDesktop
         public int ActiveSeepageCount { get; set; }
         public bool Converged { get; set; }
         public double TetMs { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer => "NON-CERTIFIED / synthetic demo estimate only; not for geotechnical or hydrogeological design.";
         public double SolveMs { get; set; }
         public double MinDihedralDeg { get; set; } = 180.0;
         public double MaxDihedralDeg { get; set; }
@@ -506,6 +513,7 @@ namespace LigniteDesktop
         public double SpecificStoragePerM { get; set; } = 1e-4;
         public double RechargeMmPerYear { get; set; } = 180.0;
         public double EvaporationMmPerYear { get; set; } = 450.0;
+        /// <summary>Enables a synthetic Erftsprung-style low-K fault barrier in the demo hydraulic model.</summary>
         public bool UseFaultBarrier { get; set; } = true;
         public double FaultBarrierKMps { get; set; } = 1e-8;
         public bool UsePumpCurve { get; set; } = true;
@@ -536,6 +544,13 @@ namespace LigniteDesktop
         public bool Converged { get; set; }
         public double TetMs { get; set; }
         public double SolveMs { get; set; }
+        public int DegenerateTetCount { get; set; }
+        public bool FactorizationFailed { get; set; }
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer => "NON-CERTIFIED / synthetic demo estimate only; not for geotechnical or hydrogeological design.";
         public double MinDihedralDeg { get; set; } = 180.0;
         public double MaxDihedralDeg { get; set; }
         public SubsurfaceMesh WaterTableSurface { get; set; } = new SubsurfaceMesh();
@@ -564,8 +579,16 @@ namespace LigniteDesktop
         internal static Dictionary<int, double>[] AssembleDarcyMatrix(
             TetMesh3 mesh, IReadOnlyList<double> tetK, double specificStoragePerM, out double[] lumpedStorage)
         {
+            return AssembleDarcyMatrix(mesh, tetK, specificStoragePerM, out lumpedStorage, out _, null);
+        }
+
+        internal static Dictionary<int, double>[] AssembleDarcyMatrix(
+            TetMesh3 mesh, IReadOnlyList<double> tetK, double specificStoragePerM,
+            out double[] lumpedStorage, out int degenerateTetCount, List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             lumpedStorage = new double[n];
+            degenerateTetCount = 0;
             var rows = new Dictionary<int, double>[n];
             for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
             void Accum(int r, int c, double v)
@@ -582,8 +605,16 @@ namespace LigniteDesktop
                 double kElem = idx < tetK.Count ? tetK[idx] : 1e-4;
                 ++idx;
                 pts[0] = mesh.Vertices[tet.a]; pts[1] = mesh.Vertices[tet.b]; pts[2] = mesh.Vertices[tet.c]; pts[3] = mesh.Vertices[tet.d];
+                double maxEdge = 0.0;
+                for (int a = 0; a < 4; ++a)
+                    for (int b = a + 1; b < 4; ++b)
+                        maxEdge = Math.Max(maxEdge, pts[a].Distance(pts[b]));
+                double edgeScale3 = maxEdge * maxEdge * maxEdge;
                 double vol = Math.Abs((pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0);
-                if (vol <= 1e-12) continue;
+                if (edgeScale3 <= 0.0 || vol <= 1e-12 * edgeScale3) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 if (specificStoragePerM > 0.0) {
                     double mNode = 0.25 * specificStoragePerM * vol;
@@ -597,16 +628,21 @@ namespace LigniteDesktop
                     var (i, j, k) = opp[a];
                     Vector3d c0 = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
                     double denom = c0.Dot(pts[a] - pts[i]);
-                    if (Math.Abs(denom) <= 1e-18) { okTet = false; break; }
+                    if (Math.Abs(denom) <= 1e-12 * edgeScale3) { okTet = false; break; }
                     grad[a] = c0 / denom;
                 }
-                if (!okTet) continue;
+                if (!okTet) {
+                    degenerateTetCount++;
+                    continue;
+                }
 
                 int[] nIds = { tet.a, tet.b, tet.c, tet.d };
                 for (int a = 0; a < 4; ++a)
                     for (int b = a; b < 4; ++b)
                         Accum(nIds[a], nIds[b], kElem * vol * grad[a].Dot(grad[b]));
             }
+            if (degenerateTetCount > 0)
+                diagnostics?.Add($"Skipped {degenerateTetCount} degenerate tet(s) during Darcy assembly.");
             return rows;
         }
 
@@ -677,7 +713,8 @@ namespace LigniteDesktop
 
                 if (!chol.Factorize()) {
                     diagnostics?.Add($"SparseCholesky.Factorize failed on {freeCount} free DOFs: {chol.Error}");
-                    break;
+                    converged = false;
+                    return null;
                 }
 
                 var xFree = new double[freeCount];
@@ -744,6 +781,30 @@ namespace LigniteDesktop
             out bool converged,
             List<string> diagnostics = null)
         {
+            return SolveSteadyDarcy(
+                mesh, tetK, dirichletNodes, dirichletHead, nodalSourceM3PerS,
+                seepageNodes, seepageElevZ, maxSeepageIter, seepageTolM,
+                out nodalFluxM3PerS, out activeSeepage, out iterations, out converged,
+                out _, diagnostics);
+        }
+
+        public static double[] SolveSteadyDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            IReadOnlyList<double> nodalSourceM3PerS,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[] nodalFluxM3PerS,
+            out bool[] activeSeepage,
+            out int iterations,
+            out bool converged,
+            out int degenerateTetCount,
+            List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             activeSeepage = new bool[n];
             var fixedMask = new bool[n];
@@ -760,7 +821,7 @@ namespace LigniteDesktop
             }
             if (!double.IsFinite(maxDirHead)) maxDirHead = 0.0;
 
-            var rows = AssembleDarcyMatrix(mesh, tetK, 0.0, out _);
+            var rows = AssembleDarcyMatrix(mesh, tetK, 0.0, out _, out degenerateTetCount, diagnostics);
 
             var seepZ = new double[n];
             var seepList = new List<int>();
@@ -802,10 +863,37 @@ namespace LigniteDesktop
             out bool converged,
             List<string> diagnostics = null)
         {
+            return SolveTransientDarcy(
+                mesh, tetK, specificStoragePerM, initialHeadM, dirichletNodes, dirichletHead,
+                sourceAtStepFn, seepageNodes, seepageElevZ, dtSeconds, timeSteps,
+                maxSeepageIter, seepageTolM,
+                out stepFluxM3PerS, out stepActiveSeepage, out converged, out _, diagnostics);
+        }
+
+        public static double[][] SolveTransientDarcy(
+            TetMesh3 mesh,
+            IReadOnlyList<double> tetK,
+            double specificStoragePerM,
+            IReadOnlyList<double> initialHeadM,
+            IReadOnlyList<int> dirichletNodes,
+            IReadOnlyList<double> dirichletHead,
+            Func<int, double[]> sourceAtStepFn,
+            IReadOnlyList<int> seepageNodes,
+            IReadOnlyList<double> seepageElevZ,
+            double dtSeconds,
+            int timeSteps,
+            int maxSeepageIter,
+            double seepageTolM,
+            out double[][] stepFluxM3PerS,
+            out bool[][] stepActiveSeepage,
+            out bool converged,
+            out int degenerateTetCount,
+            List<string> diagnostics = null)
+        {
             int n = mesh.Vertices.Count;
             int steps = Math.Max(1, timeSteps);
             double dt = Math.Max(1.0, dtSeconds);
-            var rows = AssembleDarcyMatrix(mesh, tetK, Math.Max(1e-12, specificStoragePerM), out double[] storage);
+            var rows = AssembleDarcyMatrix(mesh, tetK, Math.Max(1e-12, specificStoragePerM), out double[] storage, out degenerateTetCount, diagnostics);
             var mOverDt = new double[n];
             for (int i = 0; i < n; ++i) mOverDt[i] = storage[i] / dt;
 
@@ -849,6 +937,10 @@ namespace LigniteDesktop
                 double[] hNext = SolveDarcyStep(n, rows, fixedMask, fixedVal, src, mOverDt, hPrev,
                     seepList, seepZ, activeSeep, maxSeepageIter, seepageTolM,
                     out double[] flux, out _, out bool stepConv, diagnostics);
+                if (hNext == null) {
+                    converged = false;
+                    return null;
+                }
                 converged &= stepConv;
                 headHistory[step] = hNext;
                 stepFluxM3PerS[step] = flux;
@@ -1062,14 +1154,27 @@ namespace LigniteDesktop
             var swSolve = Stopwatch.StartNew();
             double[] head = SolveSteadyDarcy(mesh, tetK, dirNodes, dirHeads, sources, seepNodes, seepZ,
                 opts.MaxSeepageIterations, opts.SeepageHeadTolM,
-                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, res.Diagnostics);
+                out double[] flux, out bool[] activeSeep, out int iters, out bool conv, out int degenerateTetCount, res.Diagnostics);
             swSolve.Stop();
             res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
-            res.HeadM = head;
+            res.DegenerateTetCount = degenerateTetCount;
             res.NodalFluxM3PerS = flux;
             res.ActiveSeepage = activeSeep;
             res.SeepageIterations = iters;
             res.Converged = conv;
+            if (head == null) {
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.HeadM = null;
+                res.PitWaterLevelZ = double.NaN;
+                res.Ok = false;
+                res.Error = res.Diagnostics.Count > 0
+                    ? res.Diagnostics[res.Diagnostics.Count - 1]
+                    : "Steady Darcy Cholesky factorization failed.";
+                return res;
+            }
+            res.HeadM = head;
+            res.Ok = true;
 
             var dd = new double[nv];
             double maxDd = 0.0;
@@ -1283,10 +1388,24 @@ namespace LigniteDesktop
             double[][] headHist = SolveTransientDarcy(mesh, tetK, opts.SpecificStoragePerM, initialHead,
                 dirNodes, dirHeads, SourceAtStep, seepNodes, seepZ, dtSeconds, steps,
                 Math.Min(6, opts.MaxSeepageIterations), opts.SeepageHeadTolM,
-                out double[][] fluxHist, out bool[][] activeHist, out bool conv, res.Diagnostics);
+                out double[][] fluxHist, out bool[][] activeHist, out bool conv, out int degenerateTetCount, res.Diagnostics);
             swSolve.Stop();
             res.SolveMs = swSolve.Elapsed.TotalMilliseconds;
+            res.DegenerateTetCount = degenerateTetCount;
             res.Converged = conv;
+            if (headHist == null) {
+                res.FactorizationFailed = true;
+                res.Converged = false;
+                res.FinalHeadM = null;
+                res.FinalDrawdownM = null;
+                res.FinalPitWaterLevelZ = double.NaN;
+                res.Ok = false;
+                res.Error = res.Diagnostics.Count > 0
+                    ? res.Diagnostics[res.Diagnostics.Count - 1]
+                    : "Transient Darcy Cholesky factorization failed.";
+                return res;
+            }
+            res.Ok = true;
 
             double floorRef = double.IsFinite(minPitFloorZ) ? minPitFloorZ : farHead - 20.0;
             for (int step = 0; step < steps; ++step) {

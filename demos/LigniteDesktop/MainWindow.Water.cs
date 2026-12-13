@@ -474,6 +474,10 @@ namespace LigniteDesktop
                     SeepageIterations = result.Steps.Count,
                     ActiveSeepageCount = result.Steps.LastOrDefault()?.ActiveSeepageCount ?? 0,
                     Converged = result.Converged,
+                    FactorizationFailed = result.FactorizationFailed,
+                    DegenerateTetCount = result.DegenerateTetCount,
+                    Ok = result.Ok,
+                    Error = result.Error,
                     TetMs = result.TetMs,
                     SolveMs = result.SolveMs,
                     MinDihedralDeg = result.MinDihedralDeg,
@@ -481,6 +485,12 @@ namespace LigniteDesktop
                     WaterTableSurface = result.WaterTableSurface,
                     DrawdownMapSurface = result.DrawdownMapSurface
                 };
+                if (!result.Ok) {
+                    _lastDarcyResult.Diagnostics.AddRange(result.Diagnostics);
+                    UpdateWaterMetricsDisplay(_lastWaterMetrics);
+                    Say($"Transient Darcy failed: {result.Error}");
+                    return result;
+                }
                 _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
                 _waterContour = contour;
 
@@ -494,7 +504,7 @@ namespace LigniteDesktop
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(_lastWaterMetrics);
                 RefreshOverlay();
-                Say($"Transient Darcy ({result.Steps.Count} steps, {result.TotalWellSinkM3PerDay:N0} m³/d sinks): end pit level {result.FinalPitWaterLevelZ:F2} m NHN.");
+                Say($"Transient Darcy (NON-CERTIFIED / synthetic demo, {result.Steps.Count} steps, {result.TotalWellSinkM3PerDay:N0} m³/d sinks): end pit level {result.FinalPitWaterLevelZ:F2} m NHN.");
                 return result;
             } catch (Exception ex) {
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Transient Darcy error: " + ex.Message;
@@ -521,10 +531,17 @@ namespace LigniteDesktop
             bool showDD = args["showDrawdownMap"]?.GetValue<bool>() ?? true;
 
             var r = await SolveTransientDarcyAsync(totalDays, timeSteps, showWT, showDD);
-            if (r == null) return new McpToolResult { Text = "Transient Darcy solver failed.", IsError = true };
+            if (r == null || !r.Ok) return new McpToolResult { Text = r?.Error ?? "Transient Darcy solver failed.", IsError = true };
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
+                    syntheticFaultBarrier = TransientFaultCheck?.IsChecked == true,
                     converged = r.Converged,
+                    factorizationFailed = r.FactorizationFailed,
+                    degenerateTetCount = r.DegenerateTetCount,
                     tetCount = r.Mesh?.Tets.Count ?? 0,
                     finalPitWaterLevelZ = r.FinalPitWaterLevelZ,
                     minPitFloorZ = r.MinPitFloorZ,
@@ -548,10 +565,16 @@ namespace LigniteDesktop
             bool showWT = args["showWaterTable"]?.GetValue<bool>() ?? true;
             bool showDD = args["showDrawdownMap"]?.GetValue<bool>() ?? true;
             var r = await SolveDarcyAsync(showWT, showDD);
-            if (r == null) return new McpToolResult { Text = "Darcy solver failed.", IsError = true };
+            if (r == null || !r.Ok) return new McpToolResult { Text = r?.Error ?? "Darcy solver failed.", IsError = true };
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
                     converged = r.Converged,
+                    factorizationFailed = r.FactorizationFailed,
+                    degenerateTetCount = r.DegenerateTetCount,
                     iterations = r.SeepageIterations,
                     tetCount = r.Mesh?.Tets.Count ?? 0,
                     vertexCount = r.Mesh?.Vertices.Count ?? 0,
@@ -592,6 +615,7 @@ namespace LigniteDesktop
                 : "Pit water level: n/a (no pit detected in terrain state)";
 
             WaterMetricsText.Text =
+                "NON-CERTIFIED / synthetic demo water balance\n" +
                 $"Total pumped: {totalPumped:N0} m³ (wells {m.WellPumpedM3:N0} · sump {m.SumpPumpedM3:N0})\n" +
                 $"Energy: {m.TotalEnergyKWh:N0} kWh ({effPct:F0}% eff.)\n" +
                 $"{pitLine}\n" +
@@ -602,14 +626,16 @@ namespace LigniteDesktop
                     var d = _lastDarcyResult;
                     string diag = d.Diagnostics.Count > 0 ? "\nNotes: " + string.Join(" | ", d.Diagnostics) : "";
                     string transNote = _lastTransientResult != null && _lastTransientResult.Steps.Count > 0
-                        ? $"\nTransient: {_lastTransientResult.Steps.Count} steps (d{_lastTransientResult.Steps[0].Day:F0}={_lastTransientResult.Steps[0].MaxDrawdownM:F1}m -> d{_lastTransientResult.Steps[^1].Day:F0}={_lastTransientResult.Steps[^1].MaxDrawdownM:F1}m dd)"
+                        ? $"\nTransient (NON-CERTIFIED / synthetic): {_lastTransientResult.Steps.Count} steps (d{_lastTransientResult.Steps[0].Day:F0}={_lastTransientResult.Steps[0].MaxDrawdownM:F1}m -> d{_lastTransientResult.Steps[^1].Day:F0}={_lastTransientResult.Steps[^1].MaxDrawdownM:F1}m dd)"
                         : "";
+                    string degen = d.DegenerateTetCount > 0 ? $" · {d.DegenerateTetCount} degenerate tets skipped" : "";
                     DarcyMetricsText.Text =
-                        $"Darcy 3D: {(d.Converged ? "converged" : "stopped")} ({d.SeepageIterations} iter, {d.ActiveSeepageCount} seepage nodes)\n" +
+                        $"{d.Disclaimer}\n" +
+                        $"Darcy 3D: {(d.Ok ? "converged" : (d.FactorizationFailed ? "FAILED (Cholesky)" : "stopped"))} ({d.SeepageIterations} iter, {d.ActiveSeepageCount} seepage nodes{degen})\n" +
                         $"Seepage: {d.TotalSeepageM3PerDay:N0} m³/d · Well sinks: {d.TotalWellSinkM3PerDay:N0} m³/d\n" +
                         $"Tet mesh: {d.Mesh?.Tets.Count ?? 0} tets ({d.TetMs:F0} ms) · Cholesky: {d.SolveMs:F0} ms" + transNote + diag;
                 } else {
-                    DarcyMetricsText.Text = "Click 'Solve Darcy 3D' to replace fixed pit level with 3D FEM solution.";
+                    DarcyMetricsText.Text = "NON-CERTIFIED / synthetic demo — Click 'Solve Darcy 3D' to replace fixed pit level with 3D FEM solution.";
                 }
             }
 
