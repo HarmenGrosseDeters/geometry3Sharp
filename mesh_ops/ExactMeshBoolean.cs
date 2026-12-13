@@ -835,6 +835,12 @@ namespace g3
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;
         internal int CellGraphPatches, CellGraphCells, CellGraphAnchorRays, CellGraphChainReused, CellGraphFastCase1, CellGraphFastCase2, CellGraphRadialFallbacks;
+        List<int> cgFallbackFirsts;
+        List<int> cgFallbackW0;
+        bool cgFallbackReuseW0;
+        internal bool[] CellGraphBlockedPoints;
+        internal bool[] CellGraphCoveredPieces;
+        internal int[] CellGraphCoveredWinding;
         // for tests: the arrangement of the last Compute
         internal ExactMeshArrangement Arrangement { get { return arr; } }
         // for tests (the certifying checker, tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs): keep what the
@@ -2454,10 +2460,34 @@ namespace g3
             // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
             if (hasClosedMesh) {
                 if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    && openMeshes.Count == 0 && sheetRole == null) {
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
-                    PatchWindingEvaluated = CellGraphAnchorRays;
+                    int fallbackCount = 0;
+                    if (Cancellation.IsCancellationRequested == false && cgFallbackFirsts != null && cgFallbackFirsts.Count > 0) {
+                        List<int> fbFirsts = cgFallbackFirsts;
+                        List<int> fbW0 = cgFallbackW0;
+                        bool reuseW0 = cgFallbackReuseW0;
+                        bool[] covPieces = CellGraphCoveredPieces;
+                        int[] covWinding = CellGraphCoveredWinding;
+                        fallbackCount = fbFirsts.Count;
+                        gParallel.ForRange(fallbackCount, () => new List<int>(), (k, candidates) => {
+                            if (Cancellation.IsCancellationRequested)
+                                return;
+                            int r = fbFirsts[k];
+                            if (covPieces != null && covWinding != null && r < covPieces.Length && covPieces[r]) {
+                                patchWinding[find_const(parent, r)] = covWinding;
+                                return;
+                            }
+                            patchWinding[find_const(parent, r)] = reuseW0
+                                ? patch_winding_with_w0(r, fbW0[k], stack[r], closedTree, candidates)
+                                : patch_winding(r, stack[r], closedTree, noOpen, candidates);
+                        });
+                    }
+                    cgFallbackFirsts = null;
+                    cgFallbackW0 = null;
+                    cgFallbackReuseW0 = false;
+                    PatchWindingEvaluated = CellGraphAnchorRays + fallbackCount;
                 } else {
                     gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
                         if (Cancellation.IsCancellationRequested)
@@ -3165,6 +3195,45 @@ namespace g3
                 } else {
                     wm = threshold_generalized(front_generalized_winding(i, m, stack));
                 }
+                if (wm != 0) {
+                    sparse.Add(m);
+                    sparse.Add(wm);
+                }
+            }
+            return sparse.ToArray();
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        int[] patch_winding_with_w0(int i, int w0, List<int> stack, TriangleBoxTree closedTree, List<int> candidates)
+        {
+            var ot = arr.Output[i];
+            var center = new Center(centroid_point(ot, false));
+            center.Input = arr.ToInputVector(center.P);
+            Vector3d pv = center.Input;
+            double pad = 1e-9 * (Math.Abs(pv.x) + Math.Abs(pv.y) + Math.Abs(pv.z)) + 1e-300;
+            candidates.Clear();
+            closedTree.Query(new AxisAlignedBox3d(pv - pad * Vector3d.One, pv + pad * Vector3d.One), candidates);
+            for (int k = candidates.Count - 1; k >= 0; --k)
+                if (candidates[k] == 0 || ExactWinding[candidates[k]] == false)
+                    candidates.RemoveAt(k);
+            for (int a = 1; a < candidates.Count; ++a) {
+                int key = candidates[a];
+                int b = a - 1;
+                while (b >= 0 && candidates[b] > key) {
+                    candidates[b + 1] = candidates[b];
+                    b--;
+                }
+                candidates[b + 1] = key;
+            }
+            var rng = new FarRng(unchecked(Seed + 1000003 * i));
+            var sparse = new List<int>();
+            if (w0 != 0) {
+                sparse.Add(0);
+                sparse.Add(w0);
+            }
+            for (int idx = 0; idx < candidates.Count; ++idx) {
+                int m = candidates[idx];
+                int wm = front_winding(i, m, arr.Trees[m], rng, stack, center);
                 if (wm != 0) {
                     sparse.Add(m);
                     sparse.Add(wm);
@@ -10034,26 +10103,60 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
+        static int cg_delta_m0(List<ExactMeshArrangement.OutputTriangle> output, int[] firstPiece, int[][] deltas, int pid)
+        {
+            int fp = firstPiece[pid];
+            int[] d = deltas[fp];
+            if (d == null)
+                return output[fp].Mesh == 0 ? 1 : 0;
+            for (int k = 0; k < d.Length; k += 2)
+                if (d[k] == 0)
+                    return d[k + 1];
+            return 0;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static bool cg_is_zero_delta(int[] d)
+        {
+            return d != null && d.Length == 0;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static int[] cg_build_sparse(int[] w, int nonZeroCount, int nm)
+        {
+            if (nonZeroCount == 0)
+                return noWinding;
+            var sparse = new int[2 * nonZeroCount];
+            int pos = 0;
+            for (int m = 0; m < nm; ++m) {
+                int val = w[m];
+                if (val != 0) {
+                    sparse[pos++] = m;
+                    sparse[pos++] = val;
+                }
+            }
+            return sparse;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static bool cg_matches_sparse(int[] w, int nonZeroCount, int[] expected)
+        {
+            if (expected == null || 2 * nonZeroCount != expected.Length)
+                return false;
+            for (int k = 0; k < expected.Length; k += 2)
+                if (w[expected[k]] != expected[k + 1])
+                    return false;
+            return true;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
         static void cg_emit_cell(int cell, int[] w, int nonZeroCount, int nm,
             int[] cellRootOff, int[] cellRootIds, int[][] patchWinding)
         {
             int r0 = cellRootOff[cell], r1 = cellRootOff[cell + 1];
             if (r0 == r1)
                 return;
-            int[] sparse;
-            if (nonZeroCount == 0) {
-                sparse = noWinding;
-            } else {
-                sparse = new int[2 * nonZeroCount];
-                int pos = 0;
-                for (int m = 0; m < nm; ++m) {
-                    int val = w[m];
-                    if (val != 0) {
-                        sparse[pos++] = m;
-                        sparse[pos++] = val;
-                    }
-                }
-            }
+            int[] sparse = cg_build_sparse(w, nonZeroCount, nm);
             for (int k = r0; k < r1; ++k)
                 patchWinding[cellRootIds[k]] = sparse;
         }
@@ -10063,12 +10166,52 @@ namespace g3
             long[] edgeKeys, int[] edgeTri, int[] parent, List<int> firsts, int[][] patchWinding,
             TriangleBoxTree closedTree, List<int> noOpen, int nm)
         {
+            int nOrig = output.Count;
+            cgFallbackFirsts = null;
+            cgFallbackW0 = null;
+            cgFallbackReuseW0 = false;
+            bool[] blockedPoints = CellGraphBlockedPoints;
+            bool mesh0Culled = false;
+            if (arr.CulledCount > 0) {
+                var culledTris = new List<int>(arr.CulledCount);
+                for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
+                    if (arr.Culled[ti] && !arr.Triangles[ti].Degenerate) {
+                        culledTris.Add(ti);
+                        if (arr.Triangles[ti].Mesh == 0)
+                            mesh0Culled = true;
+                    }
+                }
+                Counts["cg_culled_walls"] = culledTris.Count;
+                if (culledTris.Count > 0) {
+                    var cgOutput = new List<ExactMeshArrangement.OutputTriangle>(nOrig + culledTris.Count);
+                    for (int i = 0; i < nOrig; ++i)
+                        cgOutput.Add(output[i]);
+                    var cgRep = new bool[nOrig + culledTris.Count];
+                    Array.Copy(representative, cgRep, nOrig);
+                    for (int k = 0; k < culledTris.Count; ++k) {
+                        int ti = culledTris[k];
+                        Index3i c = arr.Triangles[ti].Corners;
+                        int idx = cgOutput.Count;
+                        cgOutput.Add(new ExactMeshArrangement.OutputTriangle {
+                            Mesh = arr.Triangles[ti].Mesh,
+                            Source = ti,
+                            A = c.a, B = c.b, C = c.c
+                        });
+                        cgRep[idx] = true;
+                    }
+                    group_edges(cgOutput.Count, (i) => new Index3i(cgOutput[i].A, cgOutput[i].B, cgOutput[i].C), out edgeKeys, out edgeTri);
+                    output = cgOutput;
+                    representative = cgRep;
+                }
+            }
+            bool hasCulled = arr.CulledCount > 0 || blockedPoints != null;
+
             int n = output.Count;
             // 1. Canonical stack deltas for representative pieces (§2.3).
             var deltas = new int[n][];
             var scratchM = new List<int>();
             var scratchD = new List<int>();
-            for (int i = 0; i < n; ++i)
+            for (int i = 0; i < nOrig; ++i)
                 if (representative[i] && stack[i] != null)
                     deltas[i] = cg_canonical_delta(output, stack, i, scratchM, scratchD);
 
@@ -10118,7 +10261,7 @@ namespace g3
                     // patch would have no consistent front side and would glue the cells on both sides of the wall into one;
                     // the guard keeps every cell-graph patch oriented (EXACT_MESH_PARTITION.md section 2.3,
                     // ExactBooleanCellGraphTests.DegreeTwoSameDirection_ZeroNetStacks_StayApartAndMatchPerPatch))
-                    if (runs_piece(output[a], u, v) != runs_piece(output[b], u, v) && cg_same_delta(output, deltas, a, b)) {
+                    if ((a < nOrig) == (b < nOrig) && runs_piece(output[a], u, v) != runs_piece(output[b], u, v) && cg_same_delta(output, deltas, a, b)) {
                         cg_union(cgParent, a, b);
                         continue;
                     }
@@ -10168,6 +10311,67 @@ namespace g3
             int numCgPatches = firstPieceList.Count;
             CellGraphPatches = numCgPatches;
             int[] firstPiece = firstPieceList.ToArray();
+            bool[] patchBlocked = hasCulled ? new bool[numCgPatches] : null;
+            bool[] patchUnbal = hasCulled ? new bool[numCgPatches] : null;
+            if (hasCulled) {
+                var meshBal = new int[nm];
+                var meshTouched = new bool[nm];
+                var touchedM = new List<int>();
+                int nBndEdges = beU.Count;
+                for (int eIdx = 0; eIdx < nBndEdges; ++eIdx) {
+                    int len = beLen[eIdx];
+                    int st = beStart[eIdx];
+                    int eu = beU[eIdx], ev = beV[eIdx];
+                    bool dupPatch = false;
+                    for (int k = 0; k < len; ++k) {
+                        int p = bePieces[st + k];
+                        int pp = cgPatch[p];
+                        for (int k2 = 0; k2 < k; ++k2) {
+                            if (cgPatch[bePieces[st + k2]] == pp) {
+                                dupPatch = true;
+                                break;
+                            }
+                        }
+                        int dir = runs_piece(output[p], eu, ev) ? 1 : -1;
+                        int[] dp = deltas[p];
+                        if (dp == null) {
+                            int m = output[p].Mesh;
+                            if (!meshTouched[m]) { meshTouched[m] = true; touchedM.Add(m); }
+                            meshBal[m] += dir;
+                        } else {
+                            for (int j = 0; j < dp.Length; j += 2) {
+                                int m = dp[j];
+                                if (!meshTouched[m]) { meshTouched[m] = true; touchedM.Add(m); }
+                                meshBal[m] += dir * dp[j + 1];
+                            }
+                        }
+                    }
+                    bool unbal = false;
+                    for (int ti = 0; ti < touchedM.Count; ++ti) {
+                        int m = touchedM[ti];
+                        if (meshBal[m] != 0) unbal = true;
+                        meshBal[m] = 0;
+                        meshTouched[m] = false;
+                    }
+                    touchedM.Clear();
+                    if (unbal || dupPatch) {
+                        for (int k = 0; k < len; ++k) {
+                            int pp = cgPatch[bePieces[st + k]];
+                            patchBlocked[pp] = true;
+                            if (unbal) patchUnbal[pp] = true;
+                        }
+                    }
+                }
+                if (blockedPoints != null) {
+                    int bpLen = blockedPoints.Length;
+                    for (int i = 0; i < nOrig; ++i) {
+                        if (!representative[i]) continue;
+                        var ot = output[i];
+                        if ((ot.A < bpLen && blockedPoints[ot.A]) || (ot.B < bpLen && blockedPoints[ot.B]) || (ot.C < bpLen && blockedPoints[ot.C]))
+                            patchBlocked[cgPatch[i]] = true;
+                    }
+                }
+            }
 
             // 3. Patch-boundary radial sort, connected-chain dedup, and cell union-find (§2.4, §2.6).
             var cellParent = new int[2 * numCgPatches];
@@ -10402,14 +10606,47 @@ namespace g3
             var adjDeg = new int[numCells];
             for (int c = 0; c < numCells; ++c)
                 anchorPatch[c] = -1;
+            bool[] cellBlocked = hasCulled ? new bool[numCells] : null;
+            bool[] cellCulledWall = hasCulled ? new bool[numCells] : null;
+            bool[] cellUnbal = hasCulled ? new bool[numCells] : null;
             for (int pid = 0; pid < numCgPatches; ++pid) {
                 int cf = sideCell[2 * pid], cb = sideCell[2 * pid + 1];
-                if (anchorPatch[cf] < 0)
-                    anchorPatch[cf] = pid;
+                if (firstPiece[pid] < nOrig) {
+                    if (anchorPatch[cf] < 0)
+                        anchorPatch[cf] = pid;
+                } else if (hasCulled) {
+                    cellBlocked[cf] = true;
+                    cellBlocked[cb] = true;
+                    cellCulledWall[cf] = true;
+                    cellCulledWall[cb] = true;
+                }
+                if (hasCulled) {
+                    if (patchBlocked[pid]) {
+                        cellBlocked[cf] = true;
+                        cellBlocked[cb] = true;
+                        if (patchUnbal[pid]) {
+                            cellUnbal[cf] = true;
+                            cellUnbal[cb] = true;
+                        }
+                    }
+                    if (cf == cb && !cg_is_zero_delta(deltas[firstPiece[pid]]))
+                        cellBlocked[cf] = true;
+                }
                 if (cf != cb) {
                     adjDeg[cf]++;
                     adjDeg[cb]++;
                 }
+            }
+            if (hasCulled) {
+                int cWall = 0, cUnbal = 0, cBlk = 0;
+                for (int c = 0; c < numCells; ++c) {
+                    if (cellCulledWall[c]) cWall++;
+                    if (cellUnbal[c]) cUnbal++;
+                    if (cellBlocked[c]) cBlk++;
+                }
+                Counts["cg_cells_touching_culled_wall"] = cWall;
+                Counts["cg_cells_touching_unbalanced_edge"] = cUnbal;
+                Counts["cg_cells_blocked"] = cBlk;
             }
             var adjOff = new int[numCells + 1];
             for (int c = 0; c < numCells; ++c)
@@ -10451,97 +10688,325 @@ namespace g3
             }
 
             // 6. Exact per-component anchoring (1 patch_winding ray per connected cell-graph component) + iterative DFS (§2.6).
-            //    6a. The components and their start cells (the lowest cell of each), serially; integers only.
             var visited = new bool[numCells];
-            var compStart = new List<int>();
             var reach = new int[numCells];
-            for (int startCell = 0; startCell < numCells; ++startCell) {
-                if (visited[startCell])
-                    continue;
-                compStart.Add(startCell);
-                visited[startCell] = true;
-                int rp = 0;
-                reach[rp++] = startCell;
-                while (rp > 0) {
-                    int c = reach[--rp];
-                    for (int pos = adjOff[c]; pos < adjOff[c + 1]; ++pos) {
-                        int nc = adjTo[pos];
-                        if (visited[nc] == false) {
-                            visited[nc] = true;
-                            reach[rp++] = nc;
+            if (hasCulled == false) {
+                var compStart = new List<int>();
+                for (int startCell = 0; startCell < numCells; ++startCell) {
+                    if (visited[startCell])
+                        continue;
+                    compStart.Add(startCell);
+                    visited[startCell] = true;
+                    int rp = 0;
+                    reach[rp++] = startCell;
+                    while (rp > 0) {
+                        int c = reach[--rp];
+                        for (int pos = adjOff[c]; pos < adjOff[c + 1]; ++pos) {
+                            int nc = adjTo[pos];
+                            if (visited[nc] == false) {
+                                visited[nc] = true;
+                                reach[rp++] = nc;
+                            }
                         }
                     }
                 }
-            }
-            //    6b. One exact anchor ray per component, the components in parallel (as the per-patch path casts its rays).
-            int[][] anchorWinding = cg_anchor_rays(compStart, anchorPatch, firstPiece, stack, closedTree, noOpen);
-            if (Cancellation.IsCancellationRequested)
-                return;
-            CellGraphAnchorRays = compStart.Count;
-
-            //    6c. The DFS from each start cell in ascending order, serially.
-            Array.Clear(visited, 0, numCells);
-            var w = new int[nm];
-            int nonZeroCount = 0;
-            var dfsStack = new CellDfsFrame[numCells];
-
-            for (int comp = 0; comp < compStart.Count; ++comp) {
-                int startCell = compStart[comp];
+                int[][] anchorWinding = cg_anchor_rays(compStart, anchorPatch, firstPiece, stack, closedTree, noOpen);
                 if (Cancellation.IsCancellationRequested)
                     return;
-                int[] anchorSparse = anchorWinding[comp];
+                CellGraphAnchorRays = compStart.Count;
 
-                for (int k = 0; k < anchorSparse.Length; k += 2) {
-                    int m = anchorSparse[k], val = anchorSparse[k + 1];
-                    if (val != 0) {
-                        w[m] = val;
-                        nonZeroCount++;
+                Array.Clear(visited, 0, numCells);
+                var w = new int[nm];
+                int nonZeroCount = 0;
+                var dfsStack = new CellDfsFrame[numCells];
+
+                for (int comp = 0; comp < compStart.Count; ++comp) {
+                    int startCell = compStart[comp];
+                    if (Cancellation.IsCancellationRequested)
+                        return;
+                    int[] anchorSparse = anchorWinding[comp];
+
+                    for (int k = 0; k < anchorSparse.Length; k += 2) {
+                        int m = anchorSparse[k], val = anchorSparse[k + 1];
+                        if (val != 0) {
+                            w[m] = val;
+                            nonZeroCount++;
+                        }
+                    }
+
+                    visited[startCell] = true;
+                    cg_emit_cell(startCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
+                    int sp = 0;
+                    dfsStack[sp++] = new CellDfsFrame {
+                        AdjPos = adjOff[startCell],
+                        AdjEnd = adjOff[startCell + 1],
+                        UndoPatch = -1,
+                        UndoSign = 0
+                    };
+                    while (sp > 0) {
+                        int idx = sp - 1;
+                        int pos = dfsStack[idx].AdjPos;
+                        if (pos < dfsStack[idx].AdjEnd) {
+                            dfsStack[idx].AdjPos = pos + 1;
+                            int nextCell = adjTo[pos];
+                            if (visited[nextCell])
+                                continue;
+                            int crossPatch = adjPatch[pos];
+                            int crossSign = adjSign[pos];
+                            cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, crossSign);
+                            visited[nextCell] = true;
+                            cg_emit_cell(nextCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
+                            dfsStack[sp++] = new CellDfsFrame {
+                                AdjPos = adjOff[nextCell],
+                                AdjEnd = adjOff[nextCell + 1],
+                                UndoPatch = crossPatch,
+                                UndoSign = -crossSign
+                            };
+                        } else {
+                            int undoP = dfsStack[idx].UndoPatch;
+                            if (undoP >= 0)
+                                cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
+                            sp--;
+                        }
+                    }
+
+                    for (int k = 0; k < anchorSparse.Length; k += 2) {
+                        int m = anchorSparse[k], val = anchorSparse[k + 1];
+                        if (val != 0) {
+                            w[m] = 0;
+                            nonZeroCount--;
+                        }
                     }
                 }
+            } else {
+                var dfsStack = new CellDfsFrame[numCells];
+                int[] cellW0 = null;
+                bool w0Consistent = false;
+                int w0AnchorRays = 0;
 
-                visited[startCell] = true;
-                cg_emit_cell(startCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
-                int sp = 0;
-                dfsStack[sp++] = new CellDfsFrame {
-                    AdjPos = adjOff[startCell],
-                    AdjEnd = adjOff[startCell + 1],
-                    UndoPatch = -1,
-                    UndoSign = 0
-                };
-                while (sp > 0) {
-                    int idx = sp - 1;
-                    int pos = dfsStack[idx].AdjPos;
-                    if (pos < dfsStack[idx].AdjEnd) {
-                        dfsStack[idx].AdjPos = pos + 1;
-                        int nextCell = adjTo[pos];
-                        if (visited[nextCell])
+                // Pass 1 (only when mesh 0 is intact): propagate w[0] on full cell graph with cycle consistency check.
+                if (!mesh0Culled && blockedPoints == null) {
+                    var compStartW0 = new List<int>();
+                    for (int startCell = 0; startCell < numCells; ++startCell) {
+                        if (visited[startCell] || anchorPatch[startCell] < 0)
                             continue;
-                        int crossPatch = adjPatch[pos];
-                        int crossSign = adjSign[pos];
-                        cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, crossSign);
-                        visited[nextCell] = true;
-                        cg_emit_cell(nextCell, w, nonZeroCount, nm, cellRootOff, cellRootIds, patchWinding);
+                        compStartW0.Add(startCell);
+                        visited[startCell] = true;
+                        int rp = 0;
+                        reach[rp++] = startCell;
+                        while (rp > 0) {
+                            int c = reach[--rp];
+                            for (int pos = adjOff[c]; pos < adjOff[c + 1]; ++pos) {
+                                int nc = adjTo[pos];
+                                if (visited[nc] == false) {
+                                    visited[nc] = true;
+                                    reach[rp++] = nc;
+                                }
+                            }
+                        }
+                    }
+                    w0AnchorRays = compStartW0.Count;
+                    Counts["cg_w0_anchor_rays"] = w0AnchorRays;
+                    int[][] anchorW0 = cg_anchor_rays(compStartW0, anchorPatch, firstPiece, stack, closedTree, noOpen);
+                    if (Cancellation.IsCancellationRequested)
+                        return;
+
+                    cellW0 = new int[numCells];
+                    w0Consistent = true;
+                    Array.Clear(visited, 0, numCells);
+                    for (int comp = 0; comp < compStartW0.Count; ++comp) {
+                        int startCell = compStartW0[comp];
+                        if (Cancellation.IsCancellationRequested)
+                            return;
+                        int[] anchorSparse = anchorW0[comp];
+                        int curW0 = 0;
+                        for (int k = 0; k < anchorSparse.Length; k += 2) {
+                            if (anchorSparse[k] == 0) {
+                                curW0 = anchorSparse[k + 1];
+                                break;
+                            }
+                        }
+                        visited[startCell] = true;
+                        cellW0[startCell] = curW0;
+                        int sp = 0;
                         dfsStack[sp++] = new CellDfsFrame {
-                            AdjPos = adjOff[nextCell],
-                            AdjEnd = adjOff[nextCell + 1],
-                            UndoPatch = crossPatch,
-                            UndoSign = -crossSign
+                            AdjPos = adjOff[startCell],
+                            AdjEnd = adjOff[startCell + 1],
+                            UndoPatch = -1,
+                            UndoSign = 0
                         };
-                    } else {
-                        int undoP = dfsStack[idx].UndoPatch;
-                        if (undoP >= 0)
-                            cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
-                        sp--;
+                        while (sp > 0) {
+                            int idx = sp - 1;
+                            int pos = dfsStack[idx].AdjPos;
+                            if (pos < dfsStack[idx].AdjEnd) {
+                                dfsStack[idx].AdjPos = pos + 1;
+                                int nextCell = adjTo[pos];
+                                int crossPatch = adjPatch[pos];
+                                int crossSign = adjSign[pos];
+                                int d0 = cg_delta_m0(output, firstPiece, deltas, crossPatch) * crossSign;
+                                if (visited[nextCell]) {
+                                    if (cellW0[nextCell] != curW0 + d0)
+                                        w0Consistent = false;
+                                    continue;
+                                }
+                                curW0 += d0;
+                                visited[nextCell] = true;
+                                cellW0[nextCell] = curW0;
+                                dfsStack[sp++] = new CellDfsFrame {
+                                    AdjPos = adjOff[nextCell],
+                                    AdjEnd = adjOff[nextCell + 1],
+                                    UndoPatch = crossPatch,
+                                    UndoSign = -crossSign
+                                };
+                            } else {
+                                int undoP = dfsStack[idx].UndoPatch;
+                                if (undoP >= 0)
+                                    curW0 += cg_delta_m0(output, firstPiece, deltas, undoP) * dfsStack[idx].UndoSign;
+                                sp--;
+                            }
+                        }
                     }
                 }
 
-                for (int k = 0; k < anchorSparse.Length; k += 2) {
-                    int m = anchorSparse[k], val = anchorSparse[k + 1];
-                    if (val != 0) {
-                        w[m] = 0;
-                        nonZeroCount--;
+                // Pass 2: propagate full w on !cellBlocked subgraph with per-component cycle consistency check.
+                Array.Clear(visited, 0, numCells);
+                var compStartWm = new List<int>();
+                for (int startCell = 0; startCell < numCells; ++startCell) {
+                    if (visited[startCell] || cellBlocked[startCell] || anchorPatch[startCell] < 0)
+                        continue;
+                    compStartWm.Add(startCell);
+                    visited[startCell] = true;
+                    int rp = 0;
+                    reach[rp++] = startCell;
+                    while (rp > 0) {
+                        int c = reach[--rp];
+                        for (int pos = adjOff[c]; pos < adjOff[c + 1]; ++pos) {
+                            int nc = adjTo[pos];
+                            if (visited[nc] == false && cellBlocked[nc] == false && firstPiece[adjPatch[pos]] < nOrig) {
+                                visited[nc] = true;
+                                reach[rp++] = nc;
+                            }
+                        }
                     }
                 }
+                Counts["cg_wm_anchor_rays"] = compStartWm.Count;
+                int[][] anchorWm = cg_anchor_rays(compStartWm, anchorPatch, firstPiece, stack, closedTree, noOpen);
+                if (Cancellation.IsCancellationRequested)
+                    return;
+                CellGraphAnchorRays = w0AnchorRays + compStartWm.Count;
+
+                Array.Clear(visited, 0, numCells);
+                var cellSparse = new int[numCells][];
+                var compCells = new List<int>();
+                var w = new int[nm];
+                int nonZeroCount = 0;
+                int w0DfsMismatch = 0;
+                int inconsistentComps = 0;
+                for (int comp = 0; comp < compStartWm.Count; ++comp) {
+                    int startCell = compStartWm[comp];
+                    if (Cancellation.IsCancellationRequested)
+                        return;
+                    int[] anchorSparse = anchorWm[comp];
+                    for (int k = 0; k < anchorSparse.Length; k += 2) {
+                        int m = anchorSparse[k], val = anchorSparse[k + 1];
+                        if (val != 0) {
+                            w[m] = val;
+                            nonZeroCount++;
+                        }
+                    }
+                    bool compOk = true;
+                    if (w0Consistent && w[0] != cellW0[startCell]) {
+                        w0DfsMismatch++;
+                        compOk = false;
+                    }
+                    compCells.Clear();
+                    visited[startCell] = true;
+                    compCells.Add(startCell);
+                    int[] startSparse = cg_build_sparse(w, nonZeroCount, nm);
+                    cellSparse[startCell] = startSparse;
+                    for (int k = cellRootOff[startCell]; k < cellRootOff[startCell + 1]; ++k)
+                        patchWinding[cellRootIds[k]] = startSparse;
+                    int sp = 0;
+                    dfsStack[sp++] = new CellDfsFrame {
+                        AdjPos = adjOff[startCell],
+                        AdjEnd = adjOff[startCell + 1],
+                        UndoPatch = -1,
+                        UndoSign = 0
+                    };
+                    while (sp > 0) {
+                        int idx = sp - 1;
+                        int pos = dfsStack[idx].AdjPos;
+                        if (pos < dfsStack[idx].AdjEnd) {
+                            dfsStack[idx].AdjPos = pos + 1;
+                            int nextCell = adjTo[pos];
+                            int crossPatch = adjPatch[pos];
+                            if (cellBlocked[nextCell] || firstPiece[crossPatch] >= nOrig)
+                                continue;
+                            int crossSign = adjSign[pos];
+                            if (visited[nextCell]) {
+                                if (compOk) {
+                                    cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, crossSign);
+                                    if (!cg_matches_sparse(w, nonZeroCount, cellSparse[nextCell]))
+                                        compOk = false;
+                                    cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, -crossSign);
+                                }
+                                continue;
+                            }
+                            cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, crossPatch, crossSign);
+                            if (w0Consistent && w[0] != cellW0[nextCell]) {
+                                w0DfsMismatch++;
+                                compOk = false;
+                            }
+                            visited[nextCell] = true;
+                            compCells.Add(nextCell);
+                            int[] curSparse = cg_build_sparse(w, nonZeroCount, nm);
+                            cellSparse[nextCell] = curSparse;
+                            for (int k = cellRootOff[nextCell]; k < cellRootOff[nextCell + 1]; ++k)
+                                patchWinding[cellRootIds[k]] = curSparse;
+                            dfsStack[sp++] = new CellDfsFrame {
+                                AdjPos = adjOff[nextCell],
+                                AdjEnd = adjOff[nextCell + 1],
+                                UndoPatch = crossPatch,
+                                UndoSign = -crossSign
+                            };
+                        } else {
+                            int undoP = dfsStack[idx].UndoPatch;
+                            if (undoP >= 0)
+                                cg_apply_delta(output, firstPiece, deltas, w, ref nonZeroCount, undoP, dfsStack[idx].UndoSign);
+                            sp--;
+                        }
+                    }
+                    for (int k = 0; k < anchorSparse.Length; k += 2) {
+                        int m = anchorSparse[k], val = anchorSparse[k + 1];
+                        if (val != 0) {
+                            w[m] = 0;
+                            nonZeroCount--;
+                        }
+                    }
+                    if (!compOk) {
+                        inconsistentComps++;
+                        for (int ci = 0; ci < compCells.Count; ++ci)
+                            cellBlocked[compCells[ci]] = true;
+                    }
+                }
+                Counts["cg_w0_dfs_mismatches"] = w0DfsMismatch;
+                Counts["cg_inconsistent_comps"] = inconsistentComps;
+
+                // Pass 3: collect patches in blocked (or rejected) cells for exact fallback.
+                cgFallbackFirsts = new List<int>();
+                cgFallbackReuseW0 = w0Consistent;
+                if (w0Consistent)
+                    cgFallbackW0 = new List<int>();
+                for (int k = 0; k < firsts.Count; ++k) {
+                    int r = firsts[k];
+                    int c = sideCell[2 * cgPatch[r]];
+                    if (cellBlocked[c] || !visited[c]) {
+                        cgFallbackFirsts.Add(r);
+                        if (w0Consistent)
+                            cgFallbackW0.Add(cellW0[c]);
+                    }
+                }
+                Counts["cg_fallback_patches"] = cgFallbackFirsts.Count;
             }
         }
 
