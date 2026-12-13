@@ -110,7 +110,7 @@ namespace LigniteDesktop
                 sb.AppendLine(de
                     ? $"Bandverteiler: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Verdünnung {_conveyor.CoalDilutionPercent:F1}%"
                     : $"Flop-gate: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount} switches) · Dilution {_conveyor.CoalDilutionPercent:F1}%");
-                double dumpedLoose = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : _spreader.DumpedLooseM3;
+                double dumpedLoose = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : _spreader.DumpedLooseM3;
                 sb.Append(de
                     ? $"Absetzer verkippt: {dumpedLoose:N0} m³ lose"
                     : $"Spreader dumped: {dumpedLoose:N0} m³ loose");
@@ -139,7 +139,7 @@ namespace LigniteDesktop
             if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
             if (KpiSpoil != null) {
-                double dumpedLoose = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0);
+                double dumpedLoose = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0);
                 KpiSpoil.Text = $"{dumpedLoose:N0} m³";
             }
             if (KpiBelt != null) KpiBelt.Text = $"{_conveyor.CurrentThroughputM3PerHour:N0} m³/h";
@@ -189,6 +189,7 @@ namespace LigniteDesktop
                 _store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
+                _auto.Clear();
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
                 _lastDarcyResult = null; _lastWaterMetrics = null;
                 _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
@@ -248,6 +249,10 @@ namespace LigniteDesktop
 
         async Task DriveToAsync(Vector2 target)
         {
+            if (_auto.HasMachines && !_auto.IsActive) {
+                _auto.Clear();
+                RebuildDumpConveyor();
+            }
             var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
             var route = TerrainPlanner.PlanWithRamp(_store, cur, target, (float)SlopeSlider.Value,
                 out bool usedRamp, out var rampSeg, out string msg);
@@ -349,7 +354,7 @@ namespace LigniteDesktop
                 foreach (var pl in _lastCertSlope.BenchContourPolylines)
                     if (pl.Count >= 2) AddLine(rods, pl, 2.0f, contourGold, 2.5f);
             }
-            if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
+            if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive || _auto.HasMachines)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             AppendWaterOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
@@ -357,7 +362,7 @@ namespace LigniteDesktop
 
             var sectors = new List<OverlaySector>();
             var volBoxes = new List<OverlayBox>();
-            if (_auto.IsActive) {
+            if (_auto.IsActive || _auto.HasMachines) {
                 var autoCol = new Vector3(0.15f, 0.80f, 0.95f);
                 var activeCol = new Vector3(0.95f, 0.35f, 0.15f);
                 foreach (var ex in _auto.Excavators) {
@@ -477,6 +482,10 @@ namespace LigniteDesktop
         async Task RunPlanAsync(MiningOptions o)
         {
             if (_running) return;
+            if (_auto.HasMachines && !_auto.IsActive) {
+                _auto.Clear();
+                RebuildDumpConveyor();
+            }
             _running = true; _cancel = false;
             if (ConveyorEnabledCheck?.IsChecked == true && _marks.Count >= 2)
                 RebuildDumpConveyor();
@@ -721,7 +730,7 @@ namespace LigniteDesktop
             Vector3? bvPos = _conveyor.Bandverteiler != null
                 ? new Vector3(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y, _store.SampleHeight(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y))
                 : null;
-            bool hasFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
+            bool hasFlow = (_auto.IsActive || _running) && (_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01);
             Viewport.SetConveyorGeometry(flights, bvPos, hasFlow);
 
             // Drive & tension/tail stations on fixed Strossenbaender & Kippstrossenbaender + transfer towers (Uebergabestationen)
@@ -748,8 +757,9 @@ namespace LigniteDesktop
                 boxes.Add(new OverlayBox(P3(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
             }
 
-            // Keep yellow planned bench lines visible for auto excavators (detailed 3D machines come from SetMachinePoses)
-            if (_auto.IsActive) {
+            // Keep yellow planned bench lines and parked auto machines visible even when paused/stopped
+            bool hasAutoFleet = _auto.IsActive || _auto.HasMachines;
+            if (hasAutoFleet) {
                 foreach (var ex in _auto.Excavators)
                     if (ex.BenchLine.Count >= 2)
                         AddLine(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f);
@@ -759,11 +769,12 @@ namespace LigniteDesktop
         void UpdateMachinePoses()
         {
             if (_store == null) return;
-            bool showConveyor = ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive;
-            bool showHero = !_auto.IsActive;
+            bool hasAutoFleet = _auto.IsActive || _auto.HasMachines;
+            bool showConveyor = ConveyorEnabledCheck?.IsChecked == true || hasAutoFleet;
+            bool showHero = !hasAutoFleet;
 
             var autoExcs = new List<ExcavatorPose>(_auto.Excavators.Count);
-            if (_auto.IsActive) {
+            if (hasAutoFleet) {
                 foreach (var ex in _auto.Excavators)
                     autoExcs.Add(new ExcavatorPose(ex.Pos, ex.Z, ex.Yaw, ex.BoomSlew, ex.BoomPitch, ex.WheelSpin));
             }
@@ -771,7 +782,7 @@ namespace LigniteDesktop
             var spreaders = new List<SpreaderPose>();
             var bridges = new List<BridgePose>();
             if (showConveyor) {
-                if (_auto.IsActive) {
+                if (hasAutoFleet) {
                     foreach (var (_, _, agent, _) in _auto.Spreaders) {
                         spreaders.Add(new SpreaderPose(agent.Pos, agent.Z, agent.Yaw, agent.BoomSlew, agent.BoomPitch, agent.BswPos, agent.BswZ, agent.BswHeading));
                         bridges.Add(new BridgePose(
@@ -893,7 +904,7 @@ namespace LigniteDesktop
         void AutoStop_Click(object sender, RoutedEventArgs e)
         {
             _auto.Stop();
-            if (AutoStatusText != null) AutoStatusText.Text = "Auto-Betrieb gestoppt.";
+            if (AutoStatusText != null) AutoStatusText.Text = UiStrings.Current == UiLanguage.De ? "Auto-Betrieb pausiert (Geräte auf Strossen geparkt)." : "Auto mode paused (machines parked on benches).";
             RefreshOverlay();
         }
 
@@ -1213,21 +1224,21 @@ namespace LigniteDesktop
                     Viewport.SetPreset(k);
                     return true;
                 case "bagger1":
-                    if (_auto.IsActive && _auto.Excavators.Count >= 1) {
+                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 1) {
                         var b = _auto.Excavators[0];
                         Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
                         Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
                     } else Viewport.SetPreset("excavator");
                     return true;
                 case "bagger2":
-                    if (_auto.IsActive && _auto.Excavators.Count >= 2) {
+                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Excavators.Count >= 2) {
                         var b = _auto.Excavators[1];
                         Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
                         Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
                     } else FocusCameraBookmark("bagger1");
                     return true;
                 case "absetzer1":
-                    if (_auto.IsActive && _auto.Spreaders.Count >= 1) {
+                    if ((_auto.IsActive || _auto.HasMachines) && _auto.Spreaders.Count >= 1) {
                         var sp = _auto.Spreaders[0].agent;
                         Viewport.Target = new Vector3(sp.Pos.X, sp.Pos.Y, (float)sp.Z + 16f);
                         Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
@@ -1350,7 +1361,7 @@ namespace LigniteDesktop
                         viewMode = Viewport.ViewMode,
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
-                        spoilLooseM3 = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0),
+                        spoilLooseM3 = (_auto.IsActive || _auto.HasMachines) ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0),
                         throughputM3PerHour = _conveyor.CurrentThroughputM3PerHour,
                         conveyor = new {
                             flopGateState = _conveyor.LastFlopGateState.ToString(),

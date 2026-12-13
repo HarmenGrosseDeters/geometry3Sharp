@@ -178,9 +178,100 @@ namespace LigniteDesktop
         static float Wrap(float a) { while (a > MathF.PI) a -= 2f * MathF.PI; while (a < -MathF.PI) a += 2f * MathF.PI; return a; }
     }
 
+    public sealed class PrimaryPitMask
+    {
+        readonly float _x0, _y0, _cellSize, _w, _h;
+        readonly int _nx, _ny;
+        readonly bool[,] _inPit;
+        readonly bool[,] _inPitOrRim;
+        readonly int[,] _distFromPit;
+
+        public bool HasPit { get; }
+        public Vector2 PitFloor { get; }
+        public float MinZ { get; }
+        public float PitRadiusM { get; }
+
+        internal PrimaryPitMask(
+            float x0, float y0, float cellSize, float w, float h,
+            int nx, int ny, bool hasPit, Vector2 pitFloor, float minZ, float pitRadiusM,
+            bool[,] inPit, bool[,] inPitOrRim, int[,] distFromPit)
+        {
+            _x0 = x0; _y0 = y0; _cellSize = cellSize; _w = w; _h = h;
+            _nx = nx; _ny = ny; HasPit = hasPit; PitFloor = pitFloor; MinZ = minZ; PitRadiusM = pitRadiusM;
+            _inPit = inPit; _inPitOrRim = inPitOrRim; _distFromPit = distFromPit;
+        }
+
+        public bool ContainsPit(float x, float y)
+        {
+            if (!HasPit) return false;
+            int ix = Math.Clamp((int)MathF.Floor((x - _x0) / _cellSize), 0, _nx - 1);
+            int iy = Math.Clamp((int)MathF.Floor((y - _y0) / _cellSize), 0, _ny - 1);
+            return _inPit[ix, iy];
+        }
+
+        public bool ContainsOrNearRim(float x, float y)
+        {
+            if (!HasPit) return true;
+            int ix = Math.Clamp((int)MathF.Floor((x - _x0) / _cellSize), 0, _nx - 1);
+            int iy = Math.Clamp((int)MathF.Floor((y - _y0) / _cellSize), 0, _ny - 1);
+            return _inPitOrRim[ix, iy];
+        }
+
+        public Vector2 FindRimPivot(DgmTileStore store, Vector2 fallback)
+        {
+            if (!HasPit || store == null) return fallback;
+            float maxRimM = MathF.Min(950f, MathF.Min(_w, _h) * 0.14f);
+            int maxRimCells = Math.Max(3, (int)MathF.Ceiling(maxRimM / _cellSize));
+            float probeSpan = Math.Clamp(_cellSize * 0.35f, 8f, 25f);
+            float bestScore = float.MinValue;
+            Vector2 best = fallback;
+            bool foundFlatRim = false;
+
+            for (int iy = 0; iy < _ny; ++iy) {
+                for (int ix = 0; ix < _nx; ++ix) {
+                    int distCells = _distFromPit[ix, iy];
+                    if (distCells < 1 || distCells > maxRimCells) continue;
+                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
+                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
+                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float z = store.SampleHeight(x, y);
+                    if (z < store.ZRef - 38f) continue;
+
+                    float zx1 = store.SampleHeight(Math.Min(_w - 1f, x + probeSpan), y);
+                    float zx0 = store.SampleHeight(Math.Max(0f, x - probeSpan), y);
+                    float zy1 = store.SampleHeight(x, Math.Min(_h - 1f, y + probeSpan));
+                    float zy0 = store.SampleHeight(x, Math.Max(0f, y - probeSpan));
+                    float gx = (zx1 - zx0) / (2f * probeSpan);
+                    float gy = (zy1 - zy0) / (2f * probeSpan);
+                    float slopeDeg = MathF.Atan(MathF.Sqrt(gx * gx + gy * gy)) * 180f / MathF.PI;
+                    if (slopeDeg > 10f) continue;
+
+                    float swPref = -((x - PitFloor.X) + (y - PitFloor.Y)) / Math.Max(200f, PitRadiusM);
+                    float distM = distCells * _cellSize;
+                    float score = swPref - slopeDeg * 0.2f - MathF.Abs(distM - 350f) * 0.003f;
+                    if (score > bestScore) { bestScore = score; best = new Vector2(x, y); foundFlatRim = true; }
+                }
+            }
+            if (foundFlatRim) return best;
+
+            for (int iy = 0; iy < _ny; ++iy) {
+                for (int ix = 0; ix < _nx; ++ix) {
+                    if (_distFromPit[ix, iy] != 1) continue;
+                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
+                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
+                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float score = -((x - PitFloor.X) + (y - PitFloor.Y));
+                    if (score > bestScore) { bestScore = score; best = new Vector2(x, y); }
+                }
+            }
+            return best;
+        }
+    }
+
     public sealed class AutoMineCoordinator
     {
         public bool IsActive { get; private set; }
+        public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
@@ -190,6 +281,116 @@ namespace LigniteDesktop
             !string.IsNullOrEmpty(spreaderId) && _spreaderShiftCountById.TryGetValue(spreaderId, out int c) ? c : 0;
 
         public void Stop() => IsActive = false;
+
+        public void Clear()
+        {
+            IsActive = false;
+            Excavators.Clear();
+            Spreaders.Clear();
+            _spreaderById.Clear();
+            _spreaderShiftCountById.Clear();
+        }
+
+        /// <summary>
+        /// Isolates the single deepest open-pit basin via 8-connected flood-fill from the deepest terrain point
+        /// so auto-planned benches, dumps, distributor hubs, and critical slopes stay inside one connected mine.
+        /// </summary>
+        public static PrimaryPitMask BuildPrimaryPitMask(DgmTileStore store, float stepM = 80f, float depthThresholdM = 12f)
+        {
+            if (store == null || store.Tiles == null) {
+                return new PrimaryPitMask(0, 0, 80f, 1000f, 1000f, 1, 1, false, Vector2.Zero, 0f, 500f,
+                    new bool[1, 1], new bool[1, 1] { { true } }, new int[1, 1]);
+            }
+            float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
+            float minDim = MathF.Min(w, h);
+            float cellSize = Math.Clamp(stepM, MathF.Max(10f, minDim / 260f), MathF.Max(10f, minDim / 25f));
+            int nx = Math.Max(4, (int)MathF.Floor(w / cellSize));
+            int ny = Math.Max(4, (int)MathF.Floor(h / cellSize));
+            var elev = new float[nx, ny];
+            float minZ = float.MaxValue;
+            int minIx = nx / 2, minIy = ny / 2;
+            for (int iy = 0; iy < ny; ++iy) {
+                float y = Math.Clamp((iy + 0.5f) * cellSize, 0f, h - 1f);
+                for (int ix = 0; ix < nx; ++ix) {
+                    float x = Math.Clamp((ix + 0.5f) * cellSize, 0f, w - 1f);
+                    float z = store.SampleHeight(x, y);
+                    elev[ix, iy] = z;
+                    if (z < minZ) { minZ = z; minIx = ix; minIy = iy; }
+                }
+            }
+            var pitFloor = new Vector2((minIx + 0.5f) * cellSize, (minIy + 0.5f) * cellSize);
+            double pitRelief = Math.Max(0.0, store.ZRef - minZ);
+            double adaptiveDrop = Math.Clamp(pitRelief * 0.22, depthThresholdM, 85.0);
+            double cutoff = store.ZRef - adaptiveDrop;
+            var inPit = new bool[nx, ny];
+            var inPitOrRim = new bool[nx, ny];
+            var dist = new int[nx, ny];
+            for (int iy = 0; iy < ny; ++iy)
+                for (int ix = 0; ix < nx; ++ix)
+                    dist[ix, iy] = -1;
+
+            if (elev[minIx, minIy] >= cutoff) {
+                for (int iy = 0; iy < ny; ++iy)
+                    for (int ix = 0; ix < nx; ++ix)
+                        inPitOrRim[ix, iy] = true;
+                return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, false, pitFloor, minZ, minDim * 0.25f,
+                    inPit, inPitOrRim, dist);
+            }
+
+            // 8-connected BFS from deepest point across depressed cells (< ZRef - depthThresholdM)
+            var q = new Queue<(int x, int y)>();
+            inPit[minIx, minIy] = true;
+            dist[minIx, minIy] = 0;
+            q.Enqueue((minIx, minIy));
+            int pitCount = 0;
+            while (q.Count > 0) {
+                var (cx, cy) = q.Dequeue();
+                pitCount++;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx2 = cx + dx, ny2 = cy + dy;
+                        if (nx2 < 0 || nx2 >= nx || ny2 < 0 || ny2 >= ny || inPit[nx2, ny2]) continue;
+                        if (elev[nx2, ny2] < cutoff) {
+                            inPit[nx2, ny2] = true;
+                            dist[nx2, ny2] = 0;
+                            q.Enqueue((nx2, ny2));
+                        }
+                    }
+                }
+            }
+
+            // Multi-source BFS outwards from primary pit basin to mark immediate rim collar
+            var rq = new Queue<(int x, int y)>();
+            for (int iy = 0; iy < ny; ++iy)
+                for (int ix = 0; ix < nx; ++ix)
+                    if (inPit[ix, iy]) rq.Enqueue((ix, iy));
+
+            float rimHaloM = MathF.Min(750f, minDim * 0.10f);
+            int rimHaloCells = Math.Max(2, (int)MathF.Ceiling(rimHaloM / cellSize));
+            int maxSearchCells = Math.Max(rimHaloCells, (int)MathF.Ceiling(MathF.Min(950f, minDim * 0.14f) / cellSize));
+            while (rq.Count > 0) {
+                var (cx, cy) = rq.Dequeue();
+                int dNext = dist[cx, cy] + 1;
+                if (dNext > maxSearchCells) continue;
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx2 = cx + dx, ny2 = cy + dy;
+                        if (nx2 < 0 || nx2 >= nx || ny2 < 0 || ny2 >= ny || dist[nx2, ny2] >= 0) continue;
+                        dist[nx2, ny2] = dNext;
+                        rq.Enqueue((nx2, ny2));
+                    }
+                }
+            }
+            for (int iy = 0; iy < ny; ++iy)
+                for (int ix = 0; ix < nx; ++ix)
+                    inPitOrRim[ix, iy] = inPit[ix, iy] || (dist[ix, iy] > 0 && dist[ix, iy] <= rimHaloCells);
+
+            float pitRadiusM = MathF.Max(cellSize * 2f, MathF.Sqrt(pitCount * cellSize * cellSize / MathF.PI));
+            return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, true, pitFloor, minZ, pitRadiusM,
+                inPit, inPitOrRim, dist);
+        }
 
         public string StartOptimized(
             DgmTileStore store,
@@ -205,27 +406,21 @@ namespace LigniteDesktop
             _spreaderShiftCountById.Clear();
 
             spreaderCount = Math.Clamp(spreaderCount, 1, 3);
-            var pitFloor = new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
-            float minZ = float.MaxValue;
-            Vector2 rimPivot = new Vector2(550f, 550f);
-            float bestRimScore = float.MinValue;
-            var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
+            var pitMask = BuildPrimaryPitMask(store);
+            Vector2 pitFloor = pitMask.PitFloor;
             const float step = 120f;
             float margin = 350f;
+            var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
 
             for (float y = margin; y <= store.HeightMetres - margin; y += step) {
                 for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+                    if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
-                    if (z < minZ) { minZ = z; pitFloor = new Vector2(x, y); }
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
-                    if (slopeDeg <= 14f && z < store.ZRef - 30f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
-                    else if (slopeDeg <= 8f && z >= store.ZRef - 18f) {
-                        float swBias = -((x / (float)store.WidthMetres) + (y / (float)store.HeightMetres));
-                        float rScore = swBias * 400f - slopeDeg * 10f;
-                        if (rScore > bestRimScore) { bestRimScore = rScore; rimPivot = new Vector2(x, y); }
-                    }
+                    if (slopeDeg <= 14f && z < store.ZRef - 30f && z > pitMask.MinZ + 10f) dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
+            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(550f, 550f));
 
             bool hasDumpZone = dumpZone != null && dumpZone.Count >= 3;
             var chosenDumps = new List<(List<Vector2> line, bool recult, bool dumpRight)>();
@@ -269,9 +464,12 @@ namespace LigniteDesktop
 
             var excInputs = opt.SelectedBenches.Select((b, idx) => ($"Bagger_{idx + 1}", b.BenchLine[0], (IReadOnlyList<Vector2>)b.BenchLine, b.Options.FaceRight)).ToList();
             var spInputs = chosenDumps.Select((d, idx) => ($"Absetzer_{idx + 1}", (IReadOnlyList<Vector2>)d.line)).ToList();
+            Vector2 outDir = Vector2.DistanceSquared(rimPivot, pitFloor) > 1f
+                ? Vector2.Normalize(rimPivot - pitFloor)
+                : new Vector2(-1f, -1f) / MathF.Sqrt(2f);
             Vector2 bunkerPos = new Vector2(
-                Math.Clamp(rimPivot.X - 240f, 120f, (float)store.WidthMetres - 120f),
-                Math.Clamp(rimPivot.Y - 180f, 120f, (float)store.HeightMetres - 120f));
+                Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
+                Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
             net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
 
             for (int j = 0; j < spreaderCount; ++j) {
@@ -320,19 +518,19 @@ namespace LigniteDesktop
             excavatorCount = Math.Clamp(excavatorCount, 1, 4);
             spreaderCount = Math.Clamp(spreaderCount, 1, 3);
 
-            // 1. Sample terrain on an 80 m grid to locate steep mining benches and gentle Innenkippe dump terraces
+            // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
+            var pitMask = BuildPrimaryPitMask(store);
             const float step = 80f;
             float margin = 350f;
             var benchCandidates = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
-            Vector2 pitFloor = new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
-            Vector2 rimPivot = new Vector2(margin + 200f, margin + 200f);
-            float minZ = float.MaxValue, bestRimScore = float.MinValue;
+            Vector2 pitFloor = pitMask.PitFloor;
+            float minZ = pitMask.MinZ;
 
             for (float y = margin; y <= store.HeightMetres - margin; y += step) {
                 for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+                    if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
-                    if (z < minZ) { minZ = z; pitFloor = new Vector2(x, y); }
                     float zx1 = store.SampleHeight(x + 25f, y), zx0 = store.SampleHeight(x - 25f, y);
                     float zy1 = store.SampleHeight(x, y + 25f), zy0 = store.SampleHeight(x, y - 25f);
                     Vector2 grad = new Vector2((zx1 - zx0) / 50f, (zy1 - zy0) / 50f);
@@ -341,14 +539,9 @@ namespace LigniteDesktop
                         benchCandidates.Add((new Vector2(x, y), z, slopeDeg, grad));
                     else if (slopeDeg <= 14f && z < store.ZRef - 30f && z > minZ + 10f)
                         dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
-                    else if (slopeDeg <= 8f && z >= store.ZRef - 18f) {
-                        // Prefer SW rim (Drehpunkt / Bandsammelpunkt) near the pit edge
-                        float swBias = -((x / (float)store.WidthMetres) + (y / (float)store.HeightMetres));
-                        float rScore = swBias * 400f - slopeDeg * 10f;
-                        if (rScore > bestRimScore) { bestRimScore = rScore; rimPivot = new Vector2(x, y); }
-                    }
                 }
             }
+            Vector2 rimPivot = pitMask.FindRimPivot(store, new Vector2(margin + 200f, margin + 200f));
 
             // Order mining bench candidates by elevation diversity (upper overburden -> mid -> deep coal)
             bool hasExcZone = excZone != null && excZone.Count >= 3;
@@ -404,6 +597,7 @@ namespace LigniteDesktop
                 for (int i = 0; i < excavatorCount; ++i) {
                     float targetZ = targetBands[i % targetBands.Length];
                     Vector2 seed = new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
+                    if (!pitMask.ContainsOrNearRim(seed.X, seed.Y)) seed = pitFloor;
                     float bestScore = float.MinValue;
                     foreach (var c in filteredBenches) {
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < 650f)) continue;
@@ -481,7 +675,7 @@ namespace LigniteDesktop
                 }
             }
 
-            // 2. Build multi-branch conveyor network anchored at the SW Drehpunkt (Bandverteiler + Kohlebunker on the outer rim)
+            // 2. Build multi-branch conveyor network anchored at the primary pit's Bandverteiler + Kohlebunker on the outer rim
             var excInputs = new List<(string id, Vector2 pos, IReadOnlyList<Vector2> benchLine, bool faceOnRight)>();
             var spInputs = new List<(string id, IReadOnlyList<Vector2> dumpLine)>();
             for (int i = 0; i < excavatorCount; ++i)
@@ -489,9 +683,12 @@ namespace LigniteDesktop
             for (int j = 0; j < spreaderCount; ++j)
                 spInputs.Add(($"Absetzer_{j + 1}", chosenDumps[j].line));
 
+            Vector2 outDir = Vector2.DistanceSquared(rimPivot, pitFloor) > 1f
+                ? Vector2.Normalize(rimPivot - pitFloor)
+                : new Vector2(-1f, -1f) / MathF.Sqrt(2f);
             Vector2 bunkerPos = new Vector2(
-                Math.Clamp(rimPivot.X - 240f, 120f, (float)store.WidthMetres - 120f),
-                Math.Clamp(rimPivot.Y - 180f, 120f, (float)store.HeightMetres - 120f));
+                Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
+                Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
             net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
 
             // 3. Create spreaders oriented along their contour-matched Kippstrosse

@@ -560,6 +560,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(80.0f, terrain.SampleHeight(625.0, 500.0), 1);
         }
 
+        [Fact]
+        public void PrimaryPitMask_TwoSeparatePits_KeepsAutoConveyorsAndCriticalSlopeInsideDeepestPit()
+        {
+            // Build two disconnected basins inside 3000x3000: deep primary Pit A at x=900, shallower steep Pit B at x=2350
+            var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0, tiles: 3);
+            store.CarveSector(900.0, 1500.0, 0.0, Math.PI, Math.PI, 0.0, 420.0, -40.0, 125.0, 0.75, out _);
+            store.CarveSector(900.0, 1500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -70.0, 60.0, 1.0, out _);
+            store.CarveSector(2350.0, 1500.0, 0.0, Math.PI, Math.PI, 0.0, 250.0, 35.0, 50.0, 1.8, out _);
+
+            var mask = AutoMineCoordinator.BuildPrimaryPitMask(store, stepM: 80f, depthThresholdM: 12f);
+            Assert.True(mask.HasPit);
+            Assert.True(mask.ContainsPit(900f, 1500f));
+            Assert.False(mask.ContainsOrNearRim(2350f, 1500f));
+
+            var rim = mask.FindRimPivot(store, new System.Numerics.Vector2(350f, 1500f));
+            Assert.True(rim.X < 1650f, $"Rim pivot must border primary west pit, got x={rim.X}");
+
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f };
+            coord.BuildAndStart(store, net, 2, 1, opts);
+
+            Assert.True(coord.HasMachines);
+            Assert.All(coord.Excavators, ex => Assert.True(ex.Pos.X < 1650f, $"Excavator crossed into secondary pit: x={ex.Pos.X}"));
+            Assert.All(coord.Spreaders, sp => Assert.True(sp.agent.Pos.X < 1650f, $"Spreader crossed into secondary pit: x={sp.agent.Pos.X}"));
+            Assert.NotNull(net.Bandverteiler);
+            Assert.True(net.Bandverteiler.Position.X < 1650f, $"Bandverteiler crossed out of primary pit rim: x={net.Bandverteiler.Position.X}");
+
+            coord.Stop();
+            Assert.False(coord.IsActive);
+            Assert.True(coord.HasMachines); // parked machines remain attached to benches until Clear()
+            coord.Clear();
+            Assert.False(coord.HasMachines);
+
+            var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(store, new PlanWater(), null, DesignSituation.Transient_BS_T);
+            Assert.True(slope.PumpedLem.SlipCenterX < 1650.0, $"Critical slope jumped to secondary pit: x={slope.PumpedLem.SlipCenterX}");
+        }
+
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);
     }
 }
