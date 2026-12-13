@@ -202,7 +202,7 @@ namespace LigniteDesktop
     /// bank volume (m3 in the ground), loose volume (m3 after the swell factor) and tonnes (coal only, bunker books).
     /// Every line is either a measured quantity or a residual. A residual is not hidden: it is the deviation the UI and the tests show.
     /// <list type="bullet">
-    /// <item>Mined = enqueued on the belts + mined without a belt (manual dump heap, slope design cuts, class split rounding).</item>
+    /// <item>Mined = enqueued on the belts + removed without belt (manual carves, slope design cuts) + unbooked (class split rounding; a deviation).</item>
     /// <item>Enqueued = coal delivered + overburden delivered + on belts / in belt queues + belt residual (should be 0).</item>
     /// <item>Overburden delivered = received by spreaders + routing loss (a packet whose spreader does not exist; should be 0).</item>
     /// <item>Received by spreaders = dumped + pending (still open buffer); dumped loose = placed in the terrain + deviation.</item>
@@ -214,7 +214,10 @@ namespace LigniteDesktop
         // bank m3
         public double MinedBankM3 { get; set; }
         public double EnqueuedBankM3 { get; set; }
-        public double MinedWithoutBeltBankM3 { get; set; }
+        /// <summary> removed by manual carves without the conveyor and by slope-design cuts: booked, not a deviation </summary>
+        public double RemovedWithoutBeltBankM3 { get; set; }
+        /// <summary> mined - enqueued - removed without belt: class-split rounding and anything unbooked; 0 when the books close </summary>
+        public double MinedUnbookedBankM3 { get; set; }
         public double CoalDeliveredBankM3 { get; set; }
         public double OverburdenDeliveredBankM3 { get; set; }
         public double OnBeltsBankM3 { get; set; }
@@ -266,7 +269,8 @@ namespace LigniteDesktop
                 r.BunkerRejectedTonnes = net.Bunker.RejectedTonnes;
                 r.CoalResidualTonnes = r.CoalDeliveredTonnes - r.BunkerStoredTonnes - r.PlantDrawnTonnes - r.BunkerRejectedTonnes;
             }
-            r.MinedWithoutBeltBankM3 = r.MinedBankM3 - r.EnqueuedBankM3;
+            r.RemovedWithoutBeltBankM3 = store?.RemovedWithoutBeltM3 ?? 0.0;
+            r.MinedUnbookedBankM3 = r.MinedBankM3 - r.EnqueuedBankM3 - r.RemovedWithoutBeltBankM3;
 
             foreach (var s in sp) {
                 r.SpreaderReceivedBankM3 += s.ReceivedBankM3;
@@ -296,8 +300,8 @@ namespace LigniteDesktop
             string m3 = "m³";
             var l = new List<string> {
                 de ? "Massenbilanz (Bank-m³ · lose m³ · t getrennt)" : "Mass balance (bank m³ · loose m³ · t kept apart)",
-                de ? $"Abgebaut {MinedBankM3:N0} = Band {EnqueuedBankM3:N0} + ohne Band {MinedWithoutBeltBankM3:N0} {m3} (Bank)"
-                   : $"Mined {MinedBankM3:N0} = belts {EnqueuedBankM3:N0} + no belt {MinedWithoutBeltBankM3:N0} {m3} (bank)",
+                de ? $"Abgebaut {MinedBankM3:N0} = Band {EnqueuedBankM3:N0} + ohne Band {RemovedWithoutBeltBankM3:N0} + ungebucht {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (Bank)"
+                   : $"Mined {MinedBankM3:N0} = belts {EnqueuedBankM3:N0} + removed without belt {RemovedWithoutBeltBankM3:N0} + unbooked {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (bank)",
                 de ? $"Band {EnqueuedBankM3:N0} = Kohle {CoalDeliveredBankM3:N0} + Abraum {OverburdenDeliveredBankM3:N0} + unterwegs {OnBeltsBankM3:N0} + Rest {BeltResidualBankM3:N0} {m3}"
                    : $"Belts {EnqueuedBankM3:N0} = coal {CoalDeliveredBankM3:N0} + OB {OverburdenDeliveredBankM3:N0} + on belts {OnBeltsBankM3:N0} + residual {BeltResidualBankM3:N0} {m3}",
                 de ? $"Kippe: empfangen {SpreaderReceivedBankM3:N0} {m3} (Bank) · offen {SpreaderPendingBankM3:N0} · Fehlleitung {SpreaderRoutingLossBankM3:N0}"
@@ -312,7 +316,7 @@ namespace LigniteDesktop
 
         /// <summary> Anonymous object for the MCP telemetry. </summary>
         public object ToTelemetry() => new {
-            bankM3 = new { mined = MinedBankM3, enqueued = EnqueuedBankM3, minedWithoutBelt = MinedWithoutBeltBankM3, coalDelivered = CoalDeliveredBankM3,
+            bankM3 = new { mined = MinedBankM3, enqueued = EnqueuedBankM3, removedWithoutBelt = RemovedWithoutBeltBankM3, minedUnbooked = MinedUnbookedBankM3, coalDelivered = CoalDeliveredBankM3,
                 overburdenDelivered = OverburdenDeliveredBankM3, onBelts = OnBeltsBankM3, beltResidual = BeltResidualBankM3, spreaderReceived = SpreaderReceivedBankM3,
                 spreaderPending = SpreaderPendingBankM3, spreaderDumped = SpreaderDumpedBankM3, routingLoss = SpreaderRoutingLossBankM3, spreaderResidual = SpreaderResidualBankM3 },
             looseM3 = new { swellFactor = SwellFactor, requested = DumpRequestedLooseM3, placed = DumpPlacedLooseM3, deviation = DumpDeviationLooseM3,

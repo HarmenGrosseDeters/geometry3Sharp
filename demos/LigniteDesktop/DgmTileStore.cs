@@ -67,7 +67,7 @@ namespace LigniteDesktop
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
-                ExcavatedM3 = ExcavatedM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
+                ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _zRef = ZRef
             };
@@ -110,6 +110,9 @@ namespace LigniteDesktop
         /// <summary> removed volume (bank m3) per material class </summary>
         public double[] RemovedByClass { get; } = new double[5];
         /// <summary> loose volume piled up as spoil (m3) </summary>
+        /// <summary> bank m3 removed that never goes on a belt: manual carves without the conveyor, and slope-design cuts (see <see cref="NoteRemovedWithoutBelt"/>); part of <see cref="ExcavatedM3"/> </summary>
+        public double RemovedWithoutBeltM3 { get; private set; }
+        public void NoteRemovedWithoutBelt(double bankM3) { if (bankM3 > 0 && !double.IsNaN(bankM3) && !double.IsInfinity(bankM3)) RemovedWithoutBeltM3 += bankM3; }
         public double SpoilLooseM3 { get; private set; }
         /// <summary> loose volume (m3) that dump calls asked for; <see cref="SpoilLooseM3"/> is what the terrain received, the difference is a reported deviation of the mass balance </summary>
         public double SpoilRequestedLooseM3 { get; private set; }
@@ -472,6 +475,7 @@ namespace LigniteDesktop
             }
 
             ExcavatedM3 += removedM3;
+            RemovedWithoutBeltM3 += removedM3;
             SpoilLooseM3 += filledM3;
             return new List<int>(touched);
         }

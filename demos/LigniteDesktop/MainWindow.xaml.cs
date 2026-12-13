@@ -544,7 +544,10 @@ namespace LigniteDesktop
                 for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
                 var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(Viewport.ExcX, Viewport.ExcY, standZ) : null;
                 _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
-            } else if (DumpCheck.IsChecked == true && removed > 50) {
+            } else {
+                _store.NoteRemovedWithoutBelt(removed);
+            }
+            if (!(ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) && DumpCheck.IsChecked == true && removed > 50) {
                 // loose material (swell 1.25) piled behind the machine, opposite to the face
                 double bx = Viewport.ExcX - Math.Cos(st.Axis) * 95.0, by = Viewport.ExcY - Math.Sin(st.Axis) * 95.0;
                 foreach (int t in _store.DumpHeap(bx, by, removed * 1.25, Math.Tan(35.0 * Math.PI / 180.0), out _)) all.Add(t);
