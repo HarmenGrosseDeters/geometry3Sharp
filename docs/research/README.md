@@ -4,6 +4,7 @@ Prior-art checks, literature surveys, external library comparisons, and explorat
 
 | Study | Topic & Summary |
 |---|---|
+| [ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md](ROBUST_MEDIAL_AXIS_PRUNING_2026-12.md) | Literature study (no code): threshold-free medial axis pruning on noisy meshes across shape analysis, persistent homology, neuron/vessel tracing, Physarum, river networks and robotics; candidate rule "carried depth" (volume per footprint area) and a Z3 plan for counterexample fixtures |
 | [MESH_TO_CAD_2026-12.md](MESH_TO_CAD_2026-12.md) | Literature note for mesh to B-rep reconstruction (RANSAC, VSA, PolyFit/KSR, ParSeNet, ComplexGen, Point2CAD): pipeline, reused library parts, gaps (multi-primitive loop, curved exact edges, regularisation), kill rule 80 % of ABC parts, first measurement |
 | [SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md](SMALL_BUILDING_BLOCKS_AUDIT_2026-12.md) | Read audit (2026-12-10, not measured) for small speed-up blocks like #2549: ranked table, three `SortedSet` priority queues (`RemeshSizing`, `MeshDiscCut`, `MeshGeodesicPath`) as the next output-identical heap swaps |
 | [EXACT_TET_QUALITY_2026-12.md](EXACT_TET_QUALITY_2026-12.md) | Literature study (2026-12-12): a quality pass on an exact-surface tet mesh; the 12-12 baseline was stage 0 (the shipped mesher already meets the 5 degree kill rule), residual bad tets all touch the boundary so an interior-only pass cannot help, approaches A-H, cheapest measurements |
