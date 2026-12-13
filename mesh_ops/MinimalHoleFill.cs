@@ -391,7 +391,7 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
-            if (CheckFill && SmoothedHoleFill.FillIntersectsMesh(Mesh, changed_triangles(aroundBefore))) {
+            if (CheckFill && fill_intersects_mesh(aroundBefore)) {
                 foreach (int tid in FillTriangles)
                     if (Mesh.IsTriangle(tid))
                         Mesh.RemoveTriangle(tid, true, false);
@@ -407,6 +407,13 @@ namespace gs
 
 
 
+
+        // the exact tests cannot judge coordinates beyond their range (they throw): the fill is kept then, as before the check
+        bool fill_intersects_mesh(HashSet<(int, int, int)> before)
+        {
+            try { return SmoothedHoleFill.FillIntersectsMesh(Mesh, changed_triangles(before)); }
+            catch (ArgumentException) { return false; }
+        }
 
         static (int, int, int) triple(Index3i t)
         {

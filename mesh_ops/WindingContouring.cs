@@ -1789,7 +1789,7 @@ namespace gs
             }
             if (loops != null) {
                 foreach (EdgeLoop loop in loops) {
-                    MinimalHoleFill fill = new MinimalHoleFill(mesh, loop);
+                    MinimalHoleFill fill = new MinimalHoleFill(mesh, loop) { CheckFill = false };   // (the contouring does not need a clean fill: kept as before, #2657)
                     if (fill.Apply() == false)
                         new SimpleHoleFiller(mesh, loop).Fill();
                 }

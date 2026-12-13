@@ -277,7 +277,12 @@ namespace geometry3Sharp.Tests
             loop = InnerLoop(m);
             Assert.Equal(V, loop.Vertices);
 
-            var fill = new LiepaHoleFill(m, loop);
+            // (the existing chord lies in the hole's plane across the hole, so any fill covers it: the exact check, whose open box test
+            // used to skip such flat triangles, now refuses this hole; the chord rule itself is tested on the unchecked DP, #2657)
+            var refused = new LiepaHoleFill(new DMesh3(m), InnerLoop(new DMesh3(m)));
+            Assert.False(refused.Apply());
+            Assert.Contains("intersects", refused.FailureReason);
+            var fill = new LiepaHoleFill(m, loop) { CheckFill = false, AvoidMeshIntersections = false };
             Assert.True(fill.Apply(), fill.FailureReason);
             Assert.Equal(2, fill.FillTriangles.Length);
             foreach (int t in fill.FillTriangles) {
@@ -310,7 +315,7 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
 
             // without the check the same hole is filled
-            Assert.True(new LiepaHoleFill(m, InnerLoop(m)) { CheckFill = false }.Apply());
+            Assert.True(new LiepaHoleFill(m, InnerLoop(m)) { CheckFill = false, AvoidMeshIntersections = false }.Apply());
         }
 
         [Fact]
@@ -481,7 +486,7 @@ namespace geometry3Sharp.Tests
 
             // Reference MinimalHoleFill triangulation of the inner hole
             DMesh3 minRef = new DMesh3(m);
-            var mf = new MinimalHoleFill(minRef, InnerLoop(minRef));
+            var mf = new MinimalHoleFill(minRef, InnerLoop(minRef)) { CheckFill = false };   // (this scene has no clean fill: the unchecked one is the reference)
             Assert.True(mf.Apply());
             var expectedMinimal = new HashSet<string>(mf.FillTriangles.Select(t => PositionKey(minRef, t)));
             Assert.Equal(k - 2, expectedMinimal.Count);

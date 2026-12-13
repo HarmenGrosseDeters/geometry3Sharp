@@ -226,7 +226,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = FlatNested();
             // the grid tests a candidate triangle (here on the vertices of triangle 1) against the other mesh triangles by their boxes
-            var grid = new LiepaHoleFill.OldTriangleGrid(m, new[] { 3, 4, 5 });
+            var grid = LiepaHoleFill.OldTriangleGrid.TryBuild(m, new[] { 3, 4, 5 });
             Assert.True(grid.Intersects(3, 4, 5));
         }
 

@@ -243,7 +243,7 @@ namespace gs
                     return fail("initial 3-vertex fill triangle could not be added");
                 patchTris = new int[] { t0 };
             } else {
-                MinimalHoleFill initialFill = new MinimalHoleFill(local, localLoop);
+                MinimalHoleFill initialFill = new MinimalHoleFill(local, localLoop) { CheckFill = false };   // (only the initial surface of the solve, checked as a whole at the end)
                 if (initialFill.Apply() == false || initialFill.FillTriangles == null || initialFill.FillTriangles.Length == 0)
                     return fail("initial minimal hole triangulation failed (fan fill could not be added: non-manifold edge or valence limit)");
                 patchTris = initialFill.FillTriangles;

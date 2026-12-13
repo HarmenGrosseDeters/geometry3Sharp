@@ -154,7 +154,8 @@ namespace gs
             Vector3d[] nrm = new Vector3d[N];
             for (int k = 0; k < N; ++k) choice[k] = -1;
 
-            OldTriangleGrid old = AvoidMeshIntersections ? new OldTriangleGrid(Mesh, V) : null;
+            OldTriangleGrid old = AvoidMeshIntersections ? OldTriangleGrid.TryBuild(Mesh, V) : null;
+            bool skippedCandidate = false;
 
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {
@@ -205,8 +206,10 @@ namespace gs
 
                         if (found == false || better(ang, sumArea, maxShape, bA, bR, bS)) {
                             // (only a candidate that would become the best is tested: the best valid one is the same as testing all)
-                            if (old != null && old.Intersects(V[i], V[j], V[m]))
+                            if (old != null && old.Intersects(V[i], V[j], V[m])) {
+                                skippedCandidate = true;
                                 continue;
+                            }
                             found = true;
                             bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
                         }
@@ -219,7 +222,7 @@ namespace gs
 
             int top = 0 * n + (n - 1);
             if (choice[top] < 0)
-                return fail("no valid triangulation of the loop");
+                return fail(skippedCandidate ? "the fill intersects the mesh or folds over the loop" : "no valid triangulation of the loop");
 
             // collect the triangles of the optimum
             List<Index3i> tris = new List<Index3i>(n - 2);
@@ -326,7 +329,15 @@ namespace gs
             readonly int[] stamp;
             int stampNow;
 
-            internal OldTriangleGrid(DMesh3 mesh, int[] loop)
+            // null where the exact tests cannot judge the triangles (coordinates beyond their range): the DP then runs without the avoidance and
+            // the check of the finished fill decides, as before
+            internal static OldTriangleGrid TryBuild(DMesh3 mesh, int[] loop)
+            {
+                try { return new OldTriangleGrid(mesh, loop); }
+                catch (Exception) { return null; }
+            }
+
+            OldTriangleGrid(DMesh3 mesh, int[] loop)
             {
                 this.mesh = mesh;
                 var b = AxisAlignedBox3d.Empty;
@@ -337,6 +348,7 @@ namespace gs
                     Index3i it = mesh.GetTriangle(t);
                     var T = new Triangle3d(mesh.GetVertex(it.a), mesh.GetVertex(it.b), mesh.GetVertex(it.c));
                     var tb = new AxisAlignedBox3d(T.V0); tb.Contain(T.V1); tb.Contain(T.V2);
+                    if (!tb.Min.IsFinite || !tb.Max.IsFinite) continue;     // (an input triangle with a non-finite vertex: the final check judges it)
                     if (!SmoothedHoleFill.BoxesTouch(tb, box) || ExactTriangleIntersection.IsDegenerate(ref T)) continue;
                     idList.Add(it); triList.Add(T); boxList.Add(tb);
                 }
@@ -372,6 +384,12 @@ namespace gs
             internal bool Intersects(int a, int b, int c)
             {
                 var T = new Triangle3d(mesh.GetVertex(a), mesh.GetVertex(b), mesh.GetVertex(c));
+                try { return intersects(a, b, c, ref T); }
+                catch (ArgumentException) { return false; }     // (beyond the range of the exact tests: the final check decides)
+            }
+
+            bool intersects(int a, int b, int c, ref Triangle3d T)
+            {
                 if (ExactTriangleIntersection.IsDegenerate(ref T))
                     return false;
                 var tb = new AxisAlignedBox3d(T.V0); tb.Contain(T.V1); tb.Contain(T.V2);
