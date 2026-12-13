@@ -638,8 +638,8 @@ namespace gs
         /// or touched, if more than half of its surface by area lies inside that shell, measured on points at the depth of the samples, whether or not the
         /// box of the shell contains the component's (so that the choice does not depend on the frame, except where walls touch or are coplanar), unless
         /// that shell lies mostly inside this one too (then neither encloses the other, and each stands alone; the same for the mirror, an outward shell in
-        /// an inside-out body). Limits: a flagged inside-out shell that meets a container keeps its orientation, which the mirror (an outward shell) does not,
-        /// so some scenes differ from their mirror; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
+        /// an inside-out body). Limits: a flagged shell that meets a container keeps its orientation (a crossing part), so an outward cavity that touches the wall of an inside-out body
+        /// is not reversed, and the scene differs from its mirror; and a point that lies on another shell's wall is decided by rounding, which differs between frames. With the per-Apply cache (it holds the result of this rule).
         /// </summary>
         internal static List<int[]> OrientationFlips(DMesh3 mesh, InvertedComponentsCache cache)
         {
@@ -771,10 +771,9 @@ namespace gs
                     continue;
                 // nested only if the surfaces do not meet: crossing components (their interiors overlap, neither
                 // encloses the other) have no nesting and keep their orientation. (Tested only for a component that
-                // would be flagged, so a correctly oriented mesh pays nothing for it. Under the nonzero rule only for an
-                // inside-out one: a cavity that a second container makes "c = 2" keeps its orientation when it meets the first;
-                // an outward component that is flagged, the cavity of an inverted body, is reversed whatever it touches.)
-                if ((nonzero == false || inverted[i]) && nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
+                // would be flagged, so a correctly oriented mesh pays nothing for it. For every flagged shell, as in the
+                // parity rule: the real models (42322) need it, and the mirror of a dented cavity does not stay a cavity, a documented limit.)
+                if (nestedIn != null && nestedIn.Any(j => surfaces_meet(mesh, closed[i], subs[j], trees[j])))
                     continue;
                 result.Add(closed[i]);
             }
