@@ -62,7 +62,7 @@ namespace gs
     /// grid contouring; an inset deeper than half the thickness of a part removes it. Status Empty means that nothing is left: it is proven
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
     /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
-    /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes, which bound the work: the case returned Empty before, and nothing else runs more than
+    /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
     /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
@@ -94,7 +94,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited), or the retry grid would exceed MaxGridNodes: try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -124,26 +124,27 @@ namespace gs
         /// <summary>
         /// How often the cell is halved (8 times the nodes each) when nothing was found at the grid but the distances at the nodes cannot exclude a part thinner
         /// than the grid between them (an inset leaving a part thinner than about a cell, #1597): the first grid is the same for every input, and only
-        /// that case runs further, while the grid stays within MaxGridNodes and MaxRefinementNodes. 0 (or less) switches it off (NotResolved at once). UsedCellSize is the final cell.
+        /// that case runs further, while the dense grid stays within MaxGridNodes and MaxRefinementNodes; a halving beyond them runs on the sparse grid (at most min(MaxStoredNodes, MaxRefinementNodes) stored nodes, #2625) only where the dense retry at the suggested cell does not run. 0 (or less) switches it off (NotResolved at once). UsedCellSize is the final cell.
         /// </summary>
         public int MaxCellRefinements = 2;
         /// <summary>
         /// The largest grid (nodes) a refinement may run on (default 4 million: 8 times the nodes of the grid before it, so a first grid of up to 500000 nodes
-        /// is refined once; the repro of #1597 needs about 130000 nodes and takes 0.1 to 0.3 s). A refinement above it is not run: NotResolved with
+        /// is refined once; the repro of #1597 needs about 130000 nodes and takes 0.1 to 0.3 s). A dense refinement above it is not run: it runs on the sparse grid (at most
+        /// min(MaxStoredNodes, MaxRefinementNodes) stored nodes) where the dense retry at the suggested cell does not run, else NotResolved with
         /// SuggestedCellSize and RefinementLimited. It bounds the cost of an inset that is really empty but looks like a thin part: without it the work is
         /// 1 + 8 + 64 first grids (12.9 s for a first grid of 0.4 million nodes). Worst case with the default: a first grid of 500000 nodes, then
-        /// one of 4 million. A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
+        /// one of 4 million; the retry and the sparse grids add up to MaxStoredNodes stored nodes (about 4 GB with the contour; the contouring of millions of nodes takes tens of seconds, #2724). A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
         /// <summary>
         /// When the halvings above end without a decision (NotResolved), the grid is built once more at the suggested cell (a quarter of the last one, 64 times the nodes) if
-        /// that grid fits MaxGridNodes (MaxRefinementNodes does not apply to this last step: it exists to keep the repeated halvings cheap, and this is one grid). The
+        /// that grid fits MaxGridNodes, else on the sparse grid within MaxStoredNodes (MaxRefinementNodes does not apply to this last step: it exists to keep the repeated halvings cheap, and this is one grid). The
         /// answer then is Empty (proven from its nodes), a result of the finer grid, or, if even that grid cannot decide, NotResolved. false: NotResolved at once, as before. RetriedAtSuggestedCell reports the retry.
         /// </summary>
         public bool RetryAtSuggestedCell = true;
         /// <summary> the last grid was the retry at the suggested cell (RetryAtSuggestedCell) </summary>
         public bool RetriedAtSuggestedCell;
-        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes or MaxRefinementNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
+        /// <summary> with Status.NotResolved: the refinement stopped at MaxGridNodes, MaxRefinementNodes or MaxStoredNodes, not at MaxCellRefinements (SuggestedCellSize may then give GridTooLarge: raise the limit, or accept the coarser cell); false after a retry at the suggested cell, which MaxRefinementNodes does not limit </summary>
         public bool RefinementLimited;
         public bool UseParallel = true;
         /// <summary>
@@ -248,7 +249,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; SparseNothingKept = false; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -336,6 +337,10 @@ namespace gs
             // the grid is built again at half the cell while nothing is found and a part may still be left between the nodes (see below)
             int refinements = 0, nonManifold = 0;
             bool retry, selfFree = false, retriedAtSuggested = false;
+            // the next grid runs on the sparse grid (the dense one would not fit), with at most sparseLimit stored nodes; hPrev, lastIsRetry: for a refinement that does not fit
+            bool nextSparse = false, lastIsRetry = false, laterGrid = false;
+            long sparseLimit = MaxStoredNodes;
+            double hPrev = h;
             DMesh3 result = null;
             // does the grid of cell hh stay within MaxGridNodes and the hard limits (the test at the top of the loop, for the retry)
             Func<double, bool> GridFits = (hh) => {
@@ -344,6 +349,56 @@ namespace gs
                 Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
                 double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
                 return a * b * c <= MaxGridNodes && a * b * c <= (1 << 28) && Math.Max(a, Math.Max(b, c)) <= int.MaxValue;
+            };
+            bool halvingFailed = false, halvingRefused = false;     // halvingRefused: a halving was not run for the limits (RefinementLimited, also after a retry that does not fit)
+            double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
+            // after a grid that found nothing and cannot be excluded as empty: another grid (true; h, retry state and nextSparse set), or the final status (false, set by fail)
+            Func<bool, bool> decide = (allowHalving) => {
+                // the next grid: dense where it fits the limits, else the sparse grid (stored nodes about 4 times as many per halving) within the refinement limits
+                bool denseNextFits = emptyDenseCount * 8 <= MaxGridNodes && emptyDenseCount * 8 <= (1 << 28) && emptyDenseCount * 8 <= MaxRefinementNodes;
+                long halvingLimit = Math.Min(MaxStoredNodes, MaxRefinementNodes);
+                bool withinLimits = denseNextFits || !(emptyUseSparse && emptyStored * 2 > halvingLimit);
+                // master's order (bit for bit): a dense halving where it fits, else the dense retry where that runs; the sparse halving only where master ends NotResolved
+                bool masterRetry = RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h);
+                if (allowHalving && refinements < MaxCellRefinements && !withinLimits) halvingRefused = true;
+                if (allowHalving && refinements < MaxCellRefinements && (denseNextFits || (withinLimits && !masterRetry))) {
+                    ++refinements;
+                    hPrev = h; lastIsRetry = false; laterGrid = true;
+                    nextSparse = !denseNextFits; sparseLimit = halvingLimit;
+                    h *= 0.5;
+                    UsedCellSize = h * sInv;
+                    if (CancelF()) { fail(Status.Cancelled); return false; }
+                    return true;
+                }
+                bool retryDense = GridFits(0.25 * h);
+                if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > MaxStoredNodes))) {
+                    // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes (MaxStoredNodes on the sparse grid) alone
+                    retriedAtSuggested = true; RetriedAtSuggestedCell = true; halvingFailed = false;   // (the verdict of the retry grid is not "limited")
+                    refinements = MaxCellRefinements;   // no more halvings from here
+                    hPrev = h; lastIsRetry = true; laterGrid = true;
+                    nextSparse = false; sparseLimit = MaxStoredNodes;      // (a grid over MaxGridNodes is the sparse grid by itself)
+                    h *= 0.25;
+                    UsedCellSize = h * sInv;
+                    if (CancelF()) { fail(Status.Cancelled); return false; }
+                    return true;
+                }
+                RefinementLimited = halvingFailed || (refinements < MaxCellRefinements && !withinLimits);
+                SuggestedCellSize = 0.25 * h * sInv;
+                fail(Status.NotResolved);
+                return false;
+            };
+            // a halving or the retry whose sparse grid does not fit: the limits of the dense path (the cell before it is reported; a failed halving goes on to the retry)
+            Func<bool> laterTooLarge = () => {
+                h = hPrev; UsedCellSize = h * sInv;
+                UsedSparseGrid = emptyUseSparse; SparseStoredNodes = emptyStored;      // (the grid that was built last is the one before)
+                if (lastIsRetry) {
+                    RetriedAtSuggestedCell = false; RefinementLimited = halvingRefused;
+                    SuggestedCellSize = 0.25 * h * sInv;
+                    fail(Status.NotResolved);
+                    return false;
+                }
+                halvingFailed = true; halvingRefused = true;
+                return decide(false);
             };
             do {
                 retry = false;
@@ -355,12 +410,14 @@ namespace gs
                 double nxd = Math.Ceiling((far.x - origin.x) / h) + 1, nyd = Math.Ceiling((far.y - origin.y) / h) + 1, nzd = Math.Ceiling((far.z - origin.z) / h) + 1;
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
-                bool useSparse = !denseFits || ForceSparseForTests;
-                UsedSparseGrid = useSparse; SparseStoredNodes = 0; SparseNothingKept = false;
+                bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
+                double denseCount = nxd * nyd * nzd;
+                UsedSparseGrid = useSparse; SparseStoredNodes = 0;
                 if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
-                    return fail(Status.GridTooLarge);
+                    { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                 int nx = (int)nxd, ny = (int)nyd, nz = (int)nzd;
                 long nodeCount = useSparse ? 0 : (long)nx * ny * nz;
+                long limitForThisGrid = sparseLimit;
                 Func<int, int, int, long> idx = (i, j, l) => i + (long)nx * (j + (long)ny * l);
                 Func<int, int, int, Vector3d> nodePos = (i, j, l) => new Vector3d(origin.x + h * i, origin.y + h * j, origin.z + h * l);
 
@@ -369,11 +426,11 @@ namespace gs
                 List<Vector3i> cells;
                 Func<Vector3i, double> nodeValue;
                 if (useSparse) {
-                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap);
+                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
-                    if (band.TooLarge) return fail(Status.GridTooLarge);
+                    if (band.TooLarge) { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     SparseStoredNodes = band.Stored;
-                    cells = band.Cells; nodeValue = band.Value; SparseNothingKept = band.NothingKept || (d < 0 && NodesExcludeAPart(band.MaxInsideU, ad, h));
+                    cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, at least as strong as the dense proof (MaxInsideU is a maximum over a subset of the dense nodes)
                     phase("sparse");
                 } else {
                 // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)
@@ -477,38 +534,11 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
-                    if (useSparse) {
-                        // proof of Empty: every cell pruned (F has no zero in the grid), or, as the dense path, no stored node that is not known to be outside is within 0.8661 h of
-                        // depth |d| (u is 1-Lipschitz: a part left would have a node of its cells there). For an outward offset the surface always exists.
-                        // Kept cells without a sign change are otherwise no proof (a thin part can sit between equal-sign corners): NotResolved, the sparse path does not refine
-                        if (!(d < 0) || SparseNothingKept) return fail(Status.Empty);
-                        SuggestedCellSize = 0.25 * h * sInv;
-                        return fail(Status.NotResolved);
-                    }
                     if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
-                    bool withinLimits = nodeCount * 8 <= MaxGridNodes && nodeCount * 8 <= (1 << 28) && nodeCount * 8 <= MaxRefinementNodes;
-                    if (refinements < MaxCellRefinements && withinLimits) {
-                        ++refinements;
-                        h *= 0.5;
-                        UsedCellSize = h * sInv;
-                        if (CancelF()) return fail(Status.Cancelled);
-                        retry = true;
-                        continue;
-                    }
-                    if (RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h)) {
-                        // one grid at the suggested cell (a quarter of this one): the halvings are over or were limited, this step is bounded by MaxGridNodes alone
-                        retriedAtSuggested = true; RetriedAtSuggestedCell = true;
-                        refinements = MaxCellRefinements;   // no more halvings from here
-                        h *= 0.25;
-                        UsedCellSize = h * sInv;
-                        if (CancelF()) return fail(Status.Cancelled);
-                        retry = true;
-                        continue;
-                    }
-                    RefinementLimited = refinements < MaxCellRefinements && !withinLimits;
-                    SuggestedCellSize = 0.25 * h * sInv;
-                    return fail(Status.NotResolved);
+                    emptyDenseCount = denseCount; emptyUseSparse = useSparse; emptyStored = SparseStoredNodes;
+                    if (decide(true)) { retry = true; continue; }
+                    return false;
                 }
                 NonManifoldTriangles = nonManifold;
                 SelfIntersectionFree = selfFree;
