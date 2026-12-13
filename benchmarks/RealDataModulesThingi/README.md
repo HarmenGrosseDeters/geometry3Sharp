@@ -18,6 +18,7 @@ per module with their rates and the worst cases. Verdicts: `ok`, `defects`, `ref
 | `tpms` | the model is the `DomainMesh` of a gyroid sheet (30 %) and a Schwarz D skeletal lattice (40 %), cell size diagonal / 6, 12 cubes per cell: status `Ok` (`NotResolved` / `TooLarge` are refusals) and a result that passes `NotCleanReason`, sampled vertices inside the domain (at most a quarter cube outside), mesh volume over domain volume equal to `RealizedVolumeFraction`, a second `Compute` and a fresh instance give the same bits; the realized fraction over the target is reported |
 | `remesh` | second set (`Program.Extra.cs`): `Remesher` with the CLI recipe (projection onto the input, creases 30 degrees, smoothing 0.5, 10 passes) at max(mean edge, diagonal / 120), defaults and `ApplySafePreset`: closed, manifold, oriented, no self-intersections (`NotCleanReason`), finite, topology unchanged, certified-bound Hausdorff distance to the input at most half the target edge (untuned; ratio in the row), the safe configuration twice with the same bits |
 | `contour` | `MeshWindingNumberSolidify` at resolution 64, plain and adaptive with the topology certificate: `NotCleanReason`, volume IoU at least `MinVolumeIoU`, a certified result has the input's topology, a second run gives the same bits; topology changes of uncertified results are reported as a rate |
+| `repair` | scanned-sets workflow (`Program.Scanned.cs`): `MeshRobustRepair` with its defaults on inputs that are not clean. Verdict `refused` where `Apply()` is false (with `ResultReason`), defect classes `apply_true_not_clean` (a silent success), `apply_over_20s` (CLAUDE.md: a potential defect) and `result_empty`; the row also has the input's defect flags, the path, `UsedInput`, the phases and the result volume |
 | `slice2d` | two parallel planar sections of the model (loops of `MeshIsoCurves`, even-odd): Clipper2 union / intersection / xor / difference with the area identities (inclusion-exclusion, xor, difference), offset in and out monotone, determinism; `ConstrainedDelaunayMesh2` of the segments of both sections (they cross), without and with `SnapTolerance` = diagonal x 1e-6: Success, one triangle orientation, every constraint piece is an edge, local Delaunay of every other edge (error-bounded incircle), determinism |
 
 The thresholds are the documented accuracy of each module, not pass criteria of the benchmark; a defect class with many cases and a small value is a report of the documented band being wrong or too tight, not necessarily a bug.
@@ -34,3 +35,18 @@ python3 benchmarks/RealDataModulesThingi/test_thingi_modules.py
 ```
 
 Workflow: `.github/workflows/real-data-modules-thingi.yml` (manual, GitHub-hosted runners; inputs `ref`, `modules`, `count`, `shards`, `max_tris`, `ids`, `timeout_s`, `budget_s`). A new workflow can be dispatched only once it is on master.
+
+## Scanned sets: Objaverse and Google Scanned Objects (issue #2729)
+
+`scanned_sets.py` plans and fetches two other sets for the same driver (`run` and the rows are those of `thingi_modules.py`): Objaverse (only objects whose metadata licence is `by` or `cc0`, one metadata shard of 5000 objects, seeded order, glb files) and the Google Scanned Objects (CC-BY 4.0, the primary source Gazebo Fuel, `meshes/model.obj` of each zip; `G3_WELD=1` joins the open texture seams of the OBJ files before the module runs). Nothing is committed or uploaded: the data directory must be outside the repository. Every plan has the canary `canary-boxes` (two overlapping unit boxes, union volume 1.5); `summary` exits with 2 when it is wrong, and it prints the share of refused or failed cases with the 95 % Wilson interval.
+
+```
+S=benchmarks/RealDataModulesThingi/scanned_sets.py
+python3 -I $S plan cases.jsonl --dataset objaverse --count 400 --meta-shard 000-000 --max-faces 50000 --shard 0 --shards 32
+python3 -I $S fetch ~/scanned-data cases.jsonl
+python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl ~/scanned-data rows.jsonl --timeout 300 --budget 60
+python3 -I $S summary rows.jsonl
+python3 benchmarks/RealDataModulesThingi/test_scanned_sets.py
+```
+
+Workflow: `.github/workflows/real-data-scanned-sets.yml` (manual, GitHub-hosted; inputs `ref`, `dataset`, `modules`, `count`, `meta_shard`, `max_faces`, `shards`, `timeout_s`, `budget_s`). The Fuel download is not tested from the environment this was written in.
