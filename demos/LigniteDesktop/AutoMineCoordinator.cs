@@ -24,6 +24,10 @@ namespace LigniteDesktop
         public float BoomPitch { get; private set; }
         public float WheelSpin { get; private set; }
         public double ExcavatedBankM3 { get; private set; }
+        public int CompletedPasses { get; private set; }
+        public int BeltShiftCount { get; private set; }
+        public double PassCutBankM3 { get; private set; }
+        public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
 
         float _slewDir = 1f;
         bool _advancing;
@@ -54,7 +58,8 @@ namespace LigniteDesktop
             if (store != null) Z = store.SampleHeight(Pos.X, Pos.Y);
         }
 
-        public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles)
+        public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             WheelSpin += realDt * 4.5f;
             if (Stations.Count == 0 || store == null) return;
@@ -112,13 +117,27 @@ namespace LigniteDesktop
                 foreach (int t in cutTiles) touchedTiles.Add(t);
                 if (removed > 0.1) {
                     ExcavatedBankM3 += removed;
+                    PassCutBankM3 += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
-                    net.EnqueueCut(delta, Id, AssignedSpreaderId);
+                    var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
+                        ? coalAssayFn(Pos.X, Pos.Y, standZ)
+                        : null;
+                    net.EnqueueCut(delta, Id, AssignedSpreaderId,
+                        assay?.cal, assay?.ash, assay?.sul);
                 }
 
-                StationIndex = (StationIndex + 1) % Stations.Count;
-                _cooldown = MinDigSeconds(removed, Spec) - _sweepSeconds;
+                int nextIdx = (StationIndex + 1) % Stations.Count;
+                float extraDowntime = 0f;
+                if (nextIdx == 0 && PassCutBankM3 > 0.1 && BenchLine.Count >= 2 && Stations.Count >= 2) {
+                    PerformBandruecken(store, net);
+                    CompletedPasses++;
+                    BeltShiftCount++;
+                    PassCutBankM3 = 0.0;
+                    extraDowntime = BandrueckenDowntimeSeconds;
+                }
+                StationIndex = nextIdx;
+                _cooldown = MathF.Max(0f, MinDigSeconds(removed, Spec) - _sweepSeconds) + extraDowntime;
                 _sweepSeconds = 0f;
                 if (_cooldown <= 0f) { _cooldown = 0f; _advancing = true; }
             }
@@ -132,6 +151,30 @@ namespace LigniteDesktop
             return (float)(bankM3 * SpreaderAgent.SwellFactor / spec.CapacityLooseM3PerHour * 3600.0);
         }
 
+        void PerformBandruecken(DgmTileStore store, ConveyorNetwork net)
+        {
+            Vector2 d = BenchLine[BenchLine.Count - 1] - BenchLine[0];
+            if (d.LengthSquared() < 1f) return;
+            d = Vector2.Normalize(d);
+            // FaceRight=true places the cut face to the right of BenchLine -> advance vector into the face is (d.Y, -d.X)
+            Vector2 advanceDir = _opts.FaceRight ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
+            float shiftM = Math.Clamp(_opts.CutDepth * 2f, 8f, 14f);
+            Vector2 delta = advanceDir * shiftM;
+            float w = (float)(store?.WidthMetres ?? 10000);
+            float h = (float)(store?.HeightMetres ?? 10000);
+            Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
+
+            for (int i = 0; i < BenchLine.Count; ++i)
+                BenchLine[i] = ClampPt(BenchLine[i] + delta);
+            for (int i = 0; i < Stations.Count; ++i) {
+                var stCopy = Stations[i];
+                stCopy.Pivot = ClampPt(stCopy.Pivot + delta);
+                Stations[i] = stCopy;
+            }
+            // ShiftFaceConveyor uses left normal (-d.Y, d.X): pass -shiftM when advancing right, +shiftM when advancing left
+            net?.ShiftFaceConveyor(store, Id, _opts.FaceRight ? -shiftM : shiftM);
+        }
+
         static float Wrap(float a) { while (a > MathF.PI) a -= 2f * MathF.PI; while (a < -MathF.PI) a += 2f * MathF.PI; return a; }
     }
 
@@ -141,6 +184,10 @@ namespace LigniteDesktop
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
+        readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
+
+        public int GetSpreaderShiftCount(string spreaderId) =>
+            !string.IsNullOrEmpty(spreaderId) && _spreaderShiftCountById.TryGetValue(spreaderId, out int c) ? c : 0;
 
         public void Stop() => IsActive = false;
 
@@ -155,6 +202,7 @@ namespace LigniteDesktop
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
+            _spreaderShiftCountById.Clear();
 
             spreaderCount = Math.Clamp(spreaderCount, 1, 3);
             var pitFloor = new Vector2((float)store.WidthMetres * 0.5f, (float)store.HeightMetres * 0.5f);
@@ -266,6 +314,7 @@ namespace LigniteDesktop
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
+            _spreaderShiftCountById.Clear();
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
             excavatorCount = Math.Clamp(excavatorCount, 1, 4);
@@ -559,14 +608,15 @@ namespace LigniteDesktop
             return inside;
         }
 
-        public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, out List<int> touchedTiles)
+        public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, out List<int> touchedTiles,
+            Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             touchedTiles = new List<int>();
             if (!IsActive || store == null) return;
             var touched = new HashSet<int>();
 
             foreach (var ex in Excavators) {
-                ex.Step(simDt, realDt, store, net, touched);
+                ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
 
@@ -575,6 +625,13 @@ namespace LigniteDesktop
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
+                if (agent.ConsumePassWrapped()) {
+                    // Retreat the dump conveyor away from the active pit void after a full bench lift
+                    float shift = agent.DumpToRight ? 24f : -24f;
+                    net.ShiftDumpConveyor(store, sid, shift);
+                    agent.SyncPoseFromBsw(store, bench);
+                    _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                }
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 

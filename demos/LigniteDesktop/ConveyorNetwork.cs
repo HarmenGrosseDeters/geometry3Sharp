@@ -16,12 +16,74 @@ namespace LigniteDesktop
         CoalBunker
     }
 
+    public enum FlopGateState
+    {
+        Idle,
+        CoalToBunker,
+        OverburdenToKippe,
+        SelectiveSplit
+    }
+
+    public sealed class CoalBunkerState
+    {
+        public double CapacityTonnes { get; set; } = 300_000.0;
+        public double StoredTonnes { get; private set; }
+        public double TotalDeliveredTonnes { get; private set; }
+        public double TotalPowerPlantDrawTonnes { get; private set; }
+        public double PowerPlantDrawTPerH { get; set; } = 4500.0;
+        public double MeanCalorificMJPerKg { get; private set; } = 10.8;
+        public double MeanAshPercent { get; private set; } = 5.2;
+        public double MeanSulphurPercent { get; private set; } = 0.35;
+        public CoalQualityClass QualityClass => SeamBlockModelBuilder.Classify(MeanCalorificMJPerKg, MeanAshPercent, MeanSulphurPercent);
+        public double DilutionPercent { get; set; }
+
+        static bool IsFinite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+
+        public void Reset()
+        {
+            StoredTonnes = 0.0;
+            TotalDeliveredTonnes = 0.0;
+            TotalPowerPlantDrawTonnes = 0.0;
+            MeanCalorificMJPerKg = 10.8;
+            MeanAshPercent = 5.2;
+            MeanSulphurPercent = 0.35;
+            DilutionPercent = 0.0;
+        }
+
+        public void FeedCoal(double bankM3, double calorificMJPerKg, double ashPct, double sulphurPct, double densityTPerM3 = 1.3)
+        {
+            if (bankM3 <= 0.0 || !IsFinite(bankM3)) return;
+            double tonnes = bankM3 * Math.Max(0.1, densityTPerM3);
+            double prev = StoredTonnes;
+            double next = prev + tonnes;
+            if (next > 1e-9 && IsFinite(calorificMJPerKg) && IsFinite(ashPct) && IsFinite(sulphurPct)) {
+                MeanCalorificMJPerKg = (MeanCalorificMJPerKg * prev + calorificMJPerKg * tonnes) / next;
+                MeanAshPercent = (MeanAshPercent * prev + ashPct * tonnes) / next;
+                MeanSulphurPercent = (MeanSulphurPercent * prev + sulphurPct * tonnes) / next;
+            }
+            StoredTonnes = Math.Min(CapacityTonnes, next);
+            TotalDeliveredTonnes += tonnes;
+        }
+
+        public void StepDraw(double simDt)
+        {
+            if (simDt <= 0.0 || StoredTonnes <= 0.0 || PowerPlantDrawTPerH <= 0.0) return;
+            double draw = Math.Min(StoredTonnes, PowerPlantDrawTPerH * simDt / 3600.0);
+            StoredTonnes -= draw;
+            TotalPowerPlantDrawTonnes += draw;
+        }
+    }
+
     public sealed class BeltPacket
     {
         public int MaterialClass;
         public double BankVolumeM3;
         public double DistanceM;
         public string TargetSpreaderId;
+        public bool HasAssay;
+        public double CalorificMJPerKg;
+        public double AshPercent;
+        public double SulphurPercent;
     }
 
     public sealed class ConveyorNode
@@ -83,7 +145,16 @@ namespace LigniteDesktop
                     Queue.Dequeue();
                     Packets.Add(p);
                 } else {
-                    var part = new BeltPacket { MaterialClass = p.MaterialClass, BankVolumeM3 = _admitBudgetM3, DistanceM = p.DistanceM, TargetSpreaderId = p.TargetSpreaderId };
+                    var part = new BeltPacket {
+                        MaterialClass = p.MaterialClass,
+                        BankVolumeM3 = _admitBudgetM3,
+                        DistanceM = p.DistanceM,
+                        TargetSpreaderId = p.TargetSpreaderId,
+                        HasAssay = p.HasAssay,
+                        CalorificMJPerKg = p.CalorificMJPerKg,
+                        AshPercent = p.AshPercent,
+                        SulphurPercent = p.SulphurPercent
+                    };
                     p.BankVolumeM3 -= _admitBudgetM3;
                     _admitBudgetM3 = 0;
                     Packets.Add(part);
@@ -199,6 +270,12 @@ namespace LigniteDesktop
         public double TotalEnqueuedBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
         public double OverburdenDeliveredBankM3 { get; private set; }
+        public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
+        public int FlopGateSwitchCount { get; private set; }
+        public double CoalDilutionPercent { get; private set; }
+        public CoalBunkerState Bunker { get; } = new CoalBunkerState();
+        double _totalCutCoalForDilution;
+        double _totalMixedObInCoalCuts;
 
         public double OverburdenInTransitBankM3
         {
@@ -460,11 +537,29 @@ namespace LigniteDesktop
             }
         }
 
-        public void EnqueueCut(double[] bankDeltaByClass, string excavatorId = null, string targetSpreaderId = null)
+        public void EnqueueCut(double[] bankDeltaByClass, string excavatorId = null, string targetSpreaderId = null,
+            double? coalCalMJPerKg = null, double? coalAshPct = null, double? coalSulphurPct = null)
         {
             string key = excavatorId ?? FaceBenchByExcavatorId.Keys.FirstOrDefault() ?? "";
             ConveyorSegment faceSeg = !string.IsNullOrEmpty(key) && FaceSegmentsById.TryGetValue(key, out var fs) ? fs : FaceSegment;
             if (faceSeg == null || bankDeltaByClass == null) return;
+
+            double coalInCut = bankDeltaByClass.Length > 3 ? Math.Max(0.0, bankDeltaByClass[3]) : 0.0;
+            double obInCut = 0.0;
+            for (int c = 0; c < bankDeltaByClass.Length; ++c)
+                if (c != 3 && bankDeltaByClass[c] > 0.0) obInCut += bankDeltaByClass[c];
+            if (coalInCut > 0.01 && obInCut > 0.01) {
+                _totalCutCoalForDilution += coalInCut;
+                _totalMixedObInCoalCuts += obInCut;
+                CoalDilutionPercent = 100.0 * _totalMixedObInCoalCuts / (_totalCutCoalForDilution + _totalMixedObInCoalCuts);
+                Bunker.DilutionPercent = CoalDilutionPercent;
+            }
+
+            bool hasAssay = coalCalMJPerKg.HasValue && coalAshPct.HasValue && coalSulphurPct.HasValue;
+            double cal = coalCalMJPerKg ?? 10.8;
+            double ash = coalAshPct ?? 5.2;
+            double sul = coalSulphurPct ?? 0.35;
+
             double startDist = !string.IsNullOrEmpty(key) && HopperDistanceByExcavatorId.TryGetValue(key, out double d) ? d : 0.0;
             for (int c = 0; c < bankDeltaByClass.Length; ++c) {
                 double vol = bankDeltaByClass[c];
@@ -472,7 +567,11 @@ namespace LigniteDesktop
                 faceSeg.OfferAt(new BeltPacket {
                     MaterialClass = c,
                     BankVolumeM3 = vol,
-                    TargetSpreaderId = targetSpreaderId
+                    TargetSpreaderId = targetSpreaderId,
+                    HasAssay = c == 3 && hasAssay,
+                    CalorificMJPerKg = c == 3 ? cal : 0.0,
+                    AshPercent = c == 3 ? ash : 0.0,
+                    SulphurPercent = c == 3 ? sul : 0.0
                 }, startDist);
                 TotalEnqueuedBankM3 += vol;
             }
@@ -509,23 +608,30 @@ namespace LigniteDesktop
         /// Shifts the dump bench conveyor (Bandruecken) laterally by <paramref name="lateralOffsetM"/> metres.
         /// </summary>
         public void ShiftDumpConveyor(DgmTileStore store, float lateralOffsetM)
+            => ShiftDumpConveyor(store, null, lateralOffsetM);
+
+        /// <summary>
+        /// Shifts a specific spreader's dump bench conveyor (or the primary dump bench when <paramref name="spreaderId"/> is null) laterally.
+        /// </summary>
+        public void ShiftDumpConveyor(DgmTileStore store, string spreaderId, float lateralOffsetM)
         {
-            if (DumpBenchSegment == null || DumpBenchSegment.Points.Count < 2) return;
-            Vector2 dir = DumpBenchSegment.Points[DumpBenchSegment.Points.Count - 1] - DumpBenchSegment.Points[0];
+            ConveyorSegment seg = (!string.IsNullOrEmpty(spreaderId) && DumpBenchBySpreaderId.TryGetValue(spreaderId, out var sb)) ? sb : DumpBenchSegment;
+            if (seg == null || seg.Points.Count < 2) return;
+            Vector2 dir = seg.Points[seg.Points.Count - 1] - seg.Points[0];
             if (dir.LengthSquared() < 1f) return;
             dir = Vector2.Normalize(dir);
             Vector2 normal = new Vector2(-dir.Y, dir.X) * lateralOffsetM;
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
-            for (int i = 0; i < DumpBenchSegment.Points.Count; ++i) {
-                Vector2 p = DumpBenchSegment.Points[i] + normal;
-                DumpBenchSegment.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
+            for (int i = 0; i < seg.Points.Count; ++i) {
+                Vector2 p = seg.Points[i] + normal;
+                seg.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
-            DumpBenchSegment.RecomputeLength();
-            // Update link segment endpoint to match new dump start
-            var link = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == TripperBsw);
+            seg.RecomputeLength();
+            ConveyorNode targetBsw = (!string.IsNullOrEmpty(spreaderId) && BswBySpreaderId.TryGetValue(spreaderId, out var bn)) ? bn : TripperBsw;
+            var link = targetBsw != null ? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw) : null;
             if (link != null && link.Points.Count >= 2) {
-                link.Points[link.Points.Count - 1] = DumpBenchSegment.Points[0];
+                link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
             }
         }
@@ -552,6 +658,7 @@ namespace LigniteDesktop
                 }
             }
 
+            bool sawCoalAtBv = false, sawObAtBv = false;
             foreach (var (seg, pkt) in arrivals) {
                 switch (seg.To.Kind) {
                     case ConveyorNodeKind.FaceDriveStation:
@@ -563,22 +670,26 @@ namespace LigniteDesktop
                     case ConveyorNodeKind.Bandverteiler:
                         ConveyorSegment next = null;
                         if (pkt.MaterialClass == 3) {
+                            sawCoalAtBv = true;
                             next = CoalSegment;
-                        } else if (BswBySpreaderId.Count > 1) {
-                            // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe (index 0),
-                            // sand/gravel (1,4) -> Stuetzkoerper (index 1 % N), loess/topsoil (0) -> recultivation (last)
-                            var keys = BswBySpreaderId.Keys.ToList();
-                            string chosenSid = pkt.MaterialClass switch {
-                                2 => keys[0],
-                                0 => keys[keys.Count - 1],
-                                _ => keys[Math.Min(1, keys.Count - 1)]
-                            };
-                            if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
-                                next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
-                        } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
-                            next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
+                        } else {
+                            sawObAtBv = true;
+                            if (BswBySpreaderId.Count > 1) {
+                                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe (index 0),
+                                // sand/gravel (1,4) -> Stuetzkoerper (index 1 % N), loess/topsoil (0) -> recultivation (last)
+                                var keys = BswBySpreaderId.Keys.ToList();
+                                string chosenSid = pkt.MaterialClass switch {
+                                    2 => keys[0],
+                                    0 => keys[keys.Count - 1],
+                                    _ => keys[Math.Min(1, keys.Count - 1)]
+                                };
+                                if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
+                                    next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
+                            } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
+                                next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
+                            }
+                            next ??= Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
                         }
-                        next ??= Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
                         if (next != null) {
                             next.Offer(pkt);
                         }
@@ -586,6 +697,10 @@ namespace LigniteDesktop
 
                     case ConveyorNodeKind.CoalBunker:
                         CoalDeliveredBankM3 += pkt.BankVolumeM3;
+                        Bunker.FeedCoal(pkt.BankVolumeM3,
+                            pkt.HasAssay ? pkt.CalorificMJPerKg : 10.8,
+                            pkt.HasAssay ? pkt.AshPercent : 5.2,
+                            pkt.HasAssay ? pkt.SulphurPercent : 0.35);
                         break;
 
                     case ConveyorNodeKind.TripperCarBsw:
@@ -601,6 +716,16 @@ namespace LigniteDesktop
                         break;
                 }
             }
+
+            if (sawCoalAtBv || sawObAtBv) {
+                FlopGateState nextGate = (sawCoalAtBv && sawObAtBv)
+                    ? FlopGateState.SelectiveSplit
+                    : sawCoalAtBv ? FlopGateState.CoalToBunker : FlopGateState.OverburdenToKippe;
+                if (LastFlopGateState != FlopGateState.Idle && nextGate != LastFlopGateState)
+                    FlopGateSwitchCount++;
+                LastFlopGateState = nextGate;
+            }
+            Bunker.StepDraw(simDt);
         }
     }
 }
