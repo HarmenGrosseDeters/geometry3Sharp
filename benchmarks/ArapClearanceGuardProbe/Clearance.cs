@@ -78,6 +78,7 @@ static class Clearance
         for (int e = 0; e < ea.Count; ++e) meanEdge += (pos[ea[e]] - pos[eb[e]]).Length;
         meanEdge /= Math.Max(1, ea.Count);
         double r = radiusEdges * meanEdge, cap = gamma * r;   // stencils farther than r cannot lower a bound below gamma * r: sound
+        for (int i = 0; i < n; ++i) c[i] = r;
         double cs = Math.Max(r, 2 * meanEdge);
         // point grid
         var pgrid = new Dictionary<long, List<int>>();
@@ -93,6 +94,7 @@ static class Clearance
             double miny = Math.Min(pa.y, Math.Min(pb.y, pc.y)) - r, maxy = Math.Max(pa.y, Math.Max(pb.y, pc.y)) + r;
             double minz = Math.Min(pa.z, Math.Min(pb.z, pc.z)) - r, maxz = Math.Max(pa.z, Math.Max(pb.z, pc.z)) + r;
             var tr = new Triangle3d(pa, pb, pc);
+            double tminx = minx + r, tmaxx = maxx - r, tminy = miny + r, tmaxy = maxy - r, tminz = minz + r, tmaxz = maxz - r;
             for (int ix = (int)Math.Floor(minx / cs); ix <= (int)Math.Floor(maxx / cs); ++ix)
             for (int iy = (int)Math.Floor(miny / cs); iy <= (int)Math.Floor(maxy / cs); ++iy)
             for (int iz = (int)Math.Floor(minz / cs); iz <= (int)Math.Floor(maxz / cs); ++iz) {
@@ -100,7 +102,10 @@ static class Clearance
                 foreach (int y in l) {
                     Vector3d p = pos[y];
                     if (p.x < minx || p.x > maxx || p.y < miny || p.y > maxy || p.z < minz || p.z > maxz) continue;
-                    if (near[a].Contains(y) || near[b].Contains(y) || near[cc].Contains(y)) continue;
+                    if (near == null ? (y == a || y == b || y == cc) : (near[a].Contains(y) || near[b].Contains(y) || near[cc].Contains(y))) continue;
+                    double lim = Math.Max(Math.Max(c[y], c[a]), Math.Max(c[b], c[cc]));
+                    double gx = Math.Max(0, Math.Max(tminx - p.x, p.x - tmaxx)), gy = Math.Max(0, Math.Max(tminy - p.y, p.y - tmaxy)), gz = Math.Max(0, Math.Max(tminz - p.z, p.z - tmaxz));
+                    if (gx * gx + gy * gy + gz * gz >= lim * lim) continue;   // the box already lies farther than every bound it could lower
                     ++bd.VfPairs;
                     Vector3d q, bc; double d = Math.Sqrt(DistPoint3Triangle3.DistanceSqr(ref p, ref tr, out q, out bc));
                     if (d < c[y]) c[y] = d; if (d < c[a]) c[a] = d; if (d < c[b]) c[b] = d; if (d < c[cc]) c[cc] = d;
@@ -128,9 +133,15 @@ static class Clearance
                 foreach (int f in l) {
                     if (f <= e || stamp[f] == e) continue; stamp[f] = e;
                     int cI = ea[f], dI = eb[f];
-                    if (near[a].Contains(cI) || near[a].Contains(dI) || near[b].Contains(cI) || near[b].Contains(dI)) continue;
+                    if (near == null ? (a == cI || a == dI || b == cI || b == dI) : (near[a].Contains(cI) || near[a].Contains(dI) || near[b].Contains(cI) || near[b].Contains(dI))) continue;
+                    double lim = Math.Max(Math.Max(c[a], c[b]), Math.Max(c[cI], c[dI]));
+                    Vector3d pc = pos[cI], pd = pos[dI];
+                    double gx = Math.Max(0, Math.Max(Math.Min(p.x, q.x) - Math.Max(pc.x, pd.x), Math.Min(pc.x, pd.x) - Math.Max(p.x, q.x)));
+                    double gy = Math.Max(0, Math.Max(Math.Min(p.y, q.y) - Math.Max(pc.y, pd.y), Math.Min(pc.y, pd.y) - Math.Max(p.y, q.y)));
+                    double gz = Math.Max(0, Math.Max(Math.Min(p.z, q.z) - Math.Max(pc.z, pd.z), Math.Min(pc.z, pd.z) - Math.Max(p.z, q.z)));
+                    if (gx * gx + gy * gy + gz * gz >= lim * lim) continue;
                     ++bd.EePairs;
-                    Vector3d c1, c2; double d = Math.Sqrt(SegSegDistSq(p, q, pos[cI], pos[dI], out c1, out c2));
+                    Vector3d c1, c2; double d = Math.Sqrt(SegSegDistSq(p, q, pc, pd, out c1, out c2));
                     if (d < c[a]) c[a] = d; if (d < c[b]) c[b] = d; if (d < c[cI]) c[cI] = d; if (d < c[dI]) c[dI] = d;
                 }
             }
