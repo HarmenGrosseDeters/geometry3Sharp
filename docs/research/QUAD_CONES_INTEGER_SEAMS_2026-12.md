@@ -1,6 +1,6 @@
 # Cone placement and integer seams for quad remeshing (literature study and spike proposal)
 
-Status: literature and repository reading (2026-12-13, research track 5 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)), plus the stage 0 census of section 8 (run 49084735928). No library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
+Status: literature and repository reading (2026-12-13, research track 5 of [the open-work plan](../plans/open-work-plan-2026-12-12.md)), plus the stage 0 census of section 8 (runs 49084735928 and 49090493494). No library change. Papers only; no GPL source was opened. Sources marked *(memory)* were cited from memory of the paper and need a check before they are quoted elsewhere; the others were opened (abstract or page text) on 2026-12-13. Claims marked *hypothesis* are untested.
 
 ## Question
 
@@ -131,11 +131,43 @@ The failure predictors by the area under the ROC curve (failing against closed, 
 - **H-cones: alive, and larger than expected.** The index sum equals chi on only 55 of the 163 failures (34 %; 576 of 687 closed, 84 %), so on two thirds of the failing models the field violates the Poincare-Hopf sum, before any integer step. The median failing model has 662 singular faces against a minimum of 40 (13.5 times the larger of 4 |chi| and 8; 159 of 163 are above 1.5 times); the closed ones have 64 against 8 (4.5 times). 86 % of the singular faces of a failing model have an opposite-sign partner within three triangle rings (39 % on closed models): dipoles, not cones. The kill rule of section 6 (a consistent field and at most 1.5 times the minimum) holds for 4 of 163, so it does not stop the track.
 - **The position field's own matching is inconsistent on the failures.** The quarter turns of the transport around a triangle disagree with the field's index on 12 % of the faces of a failing model (median 1057 faces) against 0.4 % on closed ones. The nearest-rotation matching of `PositionField` is not cycle consistent there, which a global map (one cut graph, one transition per cut) would not allow.
 - **H-handle: not tested, and the stage 0 test was ill posed.** The integer offsets are integers by construction, so a cycle sum is an integer whether or not the lattice is consistent; what is lost is a real-valued translation that the local rounding cannot represent, and that shows as dislocations near the cycle. The dislocation count is a weak discriminator (0.67; median 26 per 1000 faces on failures against 12 on closed ones, but 0.4 per cone against 1.8), the lattice area ratio after the flow is below 0.75 on 80 of 162 failures (49 %) and on 105 of 687 closed ones (15 %). A direct test needs the real-valued holonomy of a tree-cotree generator (stage 1).
-- **H-thin: the data point at it.** The thin share is the best predictor, 86 % of failures are thin models, and without thin walls even genus 8 or more fails only 7.5 %. Not yet a cause: a test that separates the extraction from the field (an intrinsic extraction on the same position field) is needed.
+- **H-thin: refined by 8.1.** The thin share is the best predictor, but the defects of the field do not sit on thin faces; they sit at sharp creases (the rims of thin walls). The opposite wall is not what the field sees.
 
 **Flow diagnostics.** On the failures the pure-quad flow ends `BudgetExceeded` on 161 of 163, on the closed models on 330 of 687 (`FlippedFaces` 210, `Success` 60): not a discriminator, the repair is outside its contract on most inputs.
 
-**Consequence for the spike.** The expensive route (stage 1, a global seamless solve, about a week) would first need a field that satisfies the index sum, which two thirds of the failing models do not have. Cheaper first: (a) a field with prescribed cones and consistent holonomy by one linear solve (trivial connections, section 3) on the 140 thin failures, measuring whether the index sum and the transport consistency come out right (no integer step); (b) the intrinsic extraction test of H-thin. Both run on the same census rows as controls. Open for the owner: which of (a), (b) and stage 1 first; the recommendation is (a) then (b).
+### 8.1 Where the defects sit (run 49090493494)
+
+**Question (pre-registered on #2535, no threshold).** Is the cause an intrinsic defect of the field (a field spike helps) or 3D proximity of the opposite wall / the extraction (it does not)? Measured per face of the position field's mesh: the distance to the opposite wall in target edges (inward ray) and whether the face lies at a sharp crease (an edge with a dihedral angle above 45 degrees); for dipoles, isolated singular faces, position-field inconsistencies, dislocations and tears (hole boundary vertices of the failed result mapped to the nearest input face); and, for dipoles, whether they persist when the field is recomputed on an isolated open patch (15 triangle rings around the face, so the opposite wall is in it only if reachable over a rim).
+
+**Validation.** All 850 rows have the status of run 48966412729 (0 differences, 0 exceptions); the self-test passes (thickness and crease classes on a slab next to a torus, tear points on the slab and on the torus, the scale of the result, and on an ellipsoid with a bump a patch that is the whole mesh keeps all 6 tested cones with 0 of 6 spurious at the controls). Not covered by a canary: the patch test on a real dipole (none is known on a procedural mesh), and 39 % of the patch field computations on the failing models failed (open patches), so the persistence rates cover the rest.
+
+**Pooled over the faces of the 163 failures** (large models weigh most; per-model medians below):
+
+| defect | faces | opposite wall within 0.5 edge | at a crease | thin and not at a crease | thin or next to a thin face |
+|---|---|---|---|---|---|
+| all faces | 7.25 M | 51 % | 22 % | 39 % | 58 % |
+| dipole | 285 k | 52 % | 64 % | 16 % | 73 % |
+| isolated singular face | 32 k | 53 % | 77 % | 12 % | |
+| position-field inconsistency | 399 k | 47 % | 90 % | 6 % | 79 % |
+| dislocation | 88 k | 54 % | 60 % | 19 % | |
+| tear point | 23.5 k | 48 % | 35 % | 35 % | 61 % |
+
+On the 139 failing models with 5 % or more thin faces the same holds: thin faces are 64 % of all faces, 55 % of the dipoles, 54 % of the tear points, 48 % of the inconsistencies (median per-model enrichment of dipoles over the thin share: 0.92; 32 of 139 models above 1.2). On the 687 closed models: 2 % of the faces are thin and 23 % of the dipoles are; the crease share is 7 % of the faces and 55 % of the dipoles (median per-model enrichment 4.9; failing models 1.3, because creases are 22 % of their faces).
+
+**Isolated patch.** Dipoles persist on a patch without the opposite wall in 329 of 537 cases on the failures (61 %): 269 of 357 at a crease (75 %), 60 of 180 away from creases (33 %). The controls (faces without a singular face) show a singular face in 142 of 622 patches: 114 of 221 at a crease (52 %), 28 of 401 away from creases (7 %). Away from creases the persistence is 33 % against 7 % spurious: intrinsic to the field on that mesh, but only a third of the dipoles; at creases the test does not discriminate (a patch field makes singular faces at half of the control creases).
+
+**Joint effect on the failure rate** (per model; thin = 5 % or more thin faces):
+
+| | crease share below 10 % | 10 to 25 % | 25 % or more |
+|---|---|---|---|
+| thin share below 5 % | 13 / 321 (4 %) | 3 / 264 (1 %) | 8 / 57 (14 %) |
+| thin share 5 % or more | 23 / 47 (49 %) | 19 / 57 (33 %) | 97 / 104 (93 %) |
+
+**What the data supports.** (1) The opposite wall is not where the defects are: no enrichment of dipoles, inconsistencies or tears on thin faces, and in sheet interiors away from creases they are depleted (dipoles 16 % against 39 % of the faces). A mechanism where the 3D proximity of the other sheet disturbs the field is not supported (as expected, the field is intrinsic). (2) The defects of the field concentrate at sharp creases, where an intrinsic smoothest field has to turn within a rim strip that is narrower than its mesh; dipoles away from creases persist on an isolated patch (5 times the spurious rate), so at least part of the defect is a property of the field on that mesh, not of the extraction. (3) Thin walls matter through their rims: thin models with many creases fail 93 %, thin models with few 49 %, creased models without thin walls 14 %. (4) Tears sit at creases (1.6 times their share) and not on thin faces (1.0 times).
+
+So the explanation the data supports is neither "a smoother field" nor "3D proximity": it is the field and the position field at the rims of thin plates. A field spike is justified only in a crease-aware form (the existing `CrossField.AlignCreases` option aligns the field with the creases; it is off in the default run and was never measured on its own, `PreserveCreases` changes the position field too and lost 198 closed models). Limits: single inward ray for the thickness (a face tilted against its normal may miss the wall), crease threshold 45 degrees, pooled shares dominated by large models, patch tests failed on 39 % of the attempts.
+
+**Consequence for the spike.** The global seamless solve (stage 1) is not first: a field that is wrong at the rims makes a seamless map wrong at the rims. Cheapest next measurement, no new code but one switch: the census with `AlignCreases` on (index sum, dipoles, inconsistencies, closed count on the 163 and on the 687 as control), and the same with the crease angle at 30 and 60 degrees. If dipoles at creases drop and closures rise, the crease-aware field is the lever; if not, the rim strip is a mesh-resolution problem (the strip is narrower than one edge) and the lever is the mesh (a remesh that keeps creases and rims at the target edge), not the field.
 
 ## Sources
 
