@@ -326,19 +326,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Run(s, -1.2, 0.25, false).ResultStatus, Run(s, -1.2, 0.25, true).ResultStatus);
         }
 
-        // a part thinner than the grid is left (a plate of 0.02 inset by 0.01: the zero set is its mid plane, between nodes): kept cells without a sign change are no proof of Empty:
-        // NotResolved with the suggestion of a quarter of the cell (the sparse grid does not refine; the dense one halves, retries and finds nothing either at this size)
+        // a part thinner than the grid is left (a plate of 0.02 inset by 0.01: the zero set is its mid plane, between nodes): kept cells without a sign change are no proof of Empty;
+        // the sparse grid halves the cell and retries at the suggested cell as the dense one (without room for a sparse refinement it is NotResolved with the cell before it)
         [Fact]
-        public void Inset_ThinPartLeft_IsNotResolved_WithTheSuggestedCell()
+        public void Inset_ThinPartLeft_IsNotResolved_WithTheSuggestedCell_WhereTheSparseGridCannotRefine()
         {
             DMesh3 m = DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.6, 0.02));
-            MeshOffset sparse = Run(m, -0.01, 0.25, true);
+            MeshOffset sparse = Run(m, -0.01, 0.25, true, true, o => { o.MaxRefinementNodes = 100; o.RetryAtSuggestedCell = false; });
             Assert.Equal(MeshOffset.Status.NotResolved, sparse.ResultStatus);
             Assert.Equal(0.25 * sparse.UsedCellSize, sparse.SuggestedCellSize, 15);
             Assert.Equal(0.0025, sparse.UsedCellSize, 12);
+            Assert.True(sparse.RefinementLimited);
         }
 
-        // (Slow: 7-9 s for 1728 parts, the size the old per-level rule needs to refuse)
         // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxStoredNodes = the stored nodes is allowed, one less is not
         [Fact]
         [Trait("Category", "Slow")]
@@ -365,6 +365,31 @@ namespace geometry3Sharp.Tests
             var o = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.125, CancelF = () => ++calls > 4 };
             try { MeshOffset.ForceSparseForTests = true; Assert.False(o.Compute()); } finally { MeshOffset.ForceSparseForTests = false; }
             Assert.Equal(MeshOffset.Status.Cancelled, o.ResultStatus);
+        }
+
+        // the two memory caps are pinned: the stored-node limit is cut to 2^27 - 16 (the hash table stays below 2 GiB), the children array is refused above its entry limit
+        [Fact]
+        public void StoredNodeLimit_IsCutTo2Pow27Minus16_WhateverTheOption()
+        {
+            var o = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.25, MaxStoredNodes = long.MaxValue };
+            MeshOffset.ForceSparseForTests = true;
+            try { o.Compute(); } finally { MeshOffset.ForceSparseForTests = false; }
+            Assert.Equal((1L << 27) - 16, o.SparseStoredLimitUsed);
+            Assert.True(MeshOffset.ChildrenArrayTooLarge((1L << 24) + 1));
+            Assert.False(MeshOffset.ChildrenArrayTooLarge(1L << 24));
+        }
+
+        [Fact]
+        public void ChildrenArrayAboveItsLimit_IsGridTooLarge()
+        {
+            var ok = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.125 };
+            MeshOffset.ForceSparseForTests = true;
+            try { ok.Compute(); } finally { MeshOffset.ForceSparseForTests = false; }
+            Assert.Equal(MeshOffset.Status.Success, ok.ResultStatus);
+            var o = new MeshOffset(Sphere(), 0.2) { RelativeCellSize = 0.125 };
+            MeshOffset.ForceSparseForTests = true; MeshOffset.ChildrenEntriesLimitForTests = 16;
+            try { o.Compute(); } finally { MeshOffset.ForceSparseForTests = false; MeshOffset.ChildrenEntriesLimitForTests = 0; }
+            Assert.Equal(MeshOffset.Status.GridTooLarge, o.ResultStatus);
         }
 
         [Fact]
@@ -474,6 +499,64 @@ namespace geometry3Sharp.Tests
             Assert.False(o.Compute());
             Assert.Equal(MeshOffset.Status.GridTooLarge, o.ResultStatus);
             Assert.True(o.UsedSparseGrid);
+        }
+
+        // the halvings and the retry on the sparse grid: with the sparse grid forced on every grid, the verdict, the cell and the mesh are those of the dense refinement
+        [Theory]
+        [InlineData(-0.235)]
+        [InlineData(-0.245)]
+        [InlineData(-0.2525)]
+        public void SparseRefinement_IsTheDenseRefinement(double d)
+        {
+            DMesh3 m = Box();
+            MeshOffset dense = Run(m, d, 0.25, false), sparse = Run(m, d, 0.25, true);
+            Assert.True(sparse.UsedSparseGrid);
+            Assert.Equal(dense.RetriedAtSuggestedCell, sparse.RetriedAtSuggestedCell);
+            Assert.Equal(dense.RefinementLimited, sparse.RefinementLimited);
+            Assert.Equal(dense.SuggestedCellSize, sparse.SuggestedCellSize);
+            AssertSame(dense, sparse);
+        }
+
+        // an inset beyond the part: the sparse grid proves Empty at the first grid (every cell pruned), the dense one after its halvings and its retry
+        [Fact]
+        public void InsetBeyondThePart_SparseIsEmptyAtOnce_DenseAfterTheRetry()
+        {
+            DMesh3 m = Box();
+            MeshOffset dense = Run(m, -0.26, 0.25, false), sparse = Run(m, -0.26, 0.25, true);
+            Assert.Equal(MeshOffset.Status.Empty, dense.ResultStatus);
+            Assert.Equal(MeshOffset.Status.Empty, sparse.ResultStatus);
+            Assert.False(sparse.RetriedAtSuggestedCell);
+        }
+
+        // a halving whose dense grid is over MaxRefinementNodes (the old verdict: NotResolved, limited) runs on the sparse grid and gives the result of the dense halving with room
+        [Fact]
+        public void HalvingOverTheDenseBudget_RunsOnTheSparseGrid()
+        {
+            DMesh3 m = Box();
+            MeshOffset room = Run(m, -0.245, 0.25, false, true, o => o.RetryAtSuggestedCell = false);
+            Assert.Equal(MeshOffset.Status.Success, room.ResultStatus);
+            Assert.True(room.UsedCellSize < 0.25 * 0.245);                     // it was refined
+            MeshOffset tight = Run(m, -0.245, 0.25, false, true, o => { o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 20000; });
+            Assert.True(tight.UsedSparseGrid);
+            Assert.Equal(MeshOffset.Status.Success, tight.ResultStatus);
+            AssertSame(room, tight);
+        }
+
+        // the retry at the suggested cell where its dense grid is over MaxGridNodes: the sparse grid gives the run of CellSize = the cell of the retry (a quarter of the first)
+        [Fact]
+        public void RetryOverTheDenseLimit_RunsOnTheSparseGrid()
+        {
+            DMesh3 m = Box();
+            double d = -0.2525;
+            MeshOffset retry = Run(m, d, 0.25, false, true, o => { o.MaxCellRefinements = 0; o.MaxGridNodes = 50000; });
+            Assert.True(retry.RetriedAtSuggestedCell);
+            Assert.True(retry.UsedSparseGrid);
+            Assert.Equal(0.25 * 0.25 * 0.2525, retry.UsedCellSize, 12);
+            var byHand = new MeshOffset(m, d) { CellSize = retry.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
+            byHand.Compute();
+            Assert.False(byHand.UsedSparseGrid);
+            Assert.Equal(byHand.ResultStatus, retry.ResultStatus);
+            if (byHand.Result != null) Assert.Equal("", Invariance.Difference(byHand.Result, retry.Result));
         }
     }
 }

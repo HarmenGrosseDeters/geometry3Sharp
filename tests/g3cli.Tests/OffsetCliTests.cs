@@ -370,8 +370,11 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal("ok", S(r["offset_status"]));
             Assert.InRange(D(r["mesh"]["volume"]), 0.002288 * 0.9, 0.002288 * 1.1);
-            // too few cells to refine: not resolved, with a suggested cell
-            var (e2, r2) = Run("offset", thin, m.Path_("box_thin_nr.obj"), "--distance=-0.24", "--max-cells", "6000", "--method", "mesh_offset", "--compact");
+            // the narrow band refines within max_cells (6000 stored nodes resolve this part); with too few nodes to refine: not resolved, with a suggested cell
+            var (e3, r3) = Run("offset", thin, m.Path_("box_thin_6000.obj"), "--distance=-0.24", "--max-cells", "6000", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, e3);
+            Assert.Equal("ok", S(r3["offset_status"]));
+            var (e2, r2) = Run("offset", thin, m.Path_("box_thin_nr.obj"), "--distance=-0.24", "--max-cells", "400", "--method", "mesh_offset", "--compact");
             AssertError(e2, r2, "operation_failed");
             Assert.Equal("not_resolved", S(r2["offset_status"]));
             Assert.Contains("try cell_size", S(r2["message"]));

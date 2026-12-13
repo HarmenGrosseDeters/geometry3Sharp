@@ -82,11 +82,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, defaults.MaxCellRefinements);
             Assert.Equal(4000000L, defaults.MaxRefinementNodes);
             Assert.Equal(0.25, defaults.RelativeCellSize);
-            var fits = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxRefinementNodes = 41888 };
+            var fits = new MeshOffset(Box(), -0.24) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxRefinementNodes = 41888 };
             Assert.True(fits.Compute(), fits.ResultStatus.ToString());      // (the part, 0.02 thick, is found at the halved cell)
             Assert.Equal(0.03, fits.UsedCellSize, 12);
             Assert.True(fits.Result.IsClosed());
-            var over = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxRefinementNodes = 41887 };
+            var over = new MeshOffset(Box(), -0.24) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxRefinementNodes = 41887 };
             Assert.False(over.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, over.ResultStatus);
             Assert.Equal(0.06, over.UsedCellSize, 12);

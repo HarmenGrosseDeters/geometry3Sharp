@@ -25,7 +25,6 @@ namespace gs
         internal Vector3i FieldDimsForTests;
         /// <summary> the last Compute() ran on the narrow-band (sparse) grid, because the dense grid would have exceeded MaxGridNodes (#2624) </summary>
         public bool UsedSparseGrid;
-        bool SparseNothingKept;
         /// <summary> (tests) nodes stored by the sparse grid of the last Compute() (0 for the dense path) </summary>
         internal long SparseStoredNodes;
 
@@ -45,7 +44,11 @@ namespace gs
         /// <summary> (internal) the stored nodes allowed: MaxStoredNodes, at most 2^27 - 16 (2^27 doubles are 1 GB, the arrays stay below the 2 GB limit of net48; the hash table of 2 x the nodes, a power of two, stays at 2^28 ints with the 8 nodes of the last cell added before the check) </summary>
         internal static long EffectiveStoredLimit(long maxStoredNodes) { return Math.Min(maxStoredNodes, (1L << 27) - 16); }
         /// <summary> (internal) the array of the children of a level (8 per kept cell, longs) is refused above 2^27 entries (1 GB): more than 2^24 kept cells </summary>
-        internal static bool ChildrenArrayTooLarge(long keptCount) { return keptCount * 8 > (1L << 27); }
+        internal static bool ChildrenArrayTooLarge(long keptCount, long limitEntries = 1L << 27) { return keptCount * 8 > limitEntries; }
+        /// <summary> (tests) a smaller limit for the entries of the children array of a level, on this thread (0: the default 2^27) </summary>
+        [ThreadStatic] internal static long ChildrenEntriesLimitForTests;
+        /// <summary> (tests) the stored-node limit the last sparse grid ran with (after EffectiveStoredLimit) </summary>
+        internal long SparseStoredLimitUsed;
 
         static long pack(int i, int j, int l) { return ((long)l << (2 * SparseKeyBits)) | ((long)j << SparseKeyBits) | (long)i; }
         static int unpackI(long k) { return (int)(k & (SparseMaxAxis - 1)); }
@@ -107,12 +110,13 @@ namespace gs
         }
 
         // The sparse grid of the dense grid (origin, h, nx, ny, nz) of the offset d, nodes valued as the dense path (cap = |d| + 2 h)
-        SparseBand build_sparse_band(DMeshAABBTree3 tree, double d, double h, Vector3d origin, int nx, int ny, int nz, double cap)
+        SparseBand build_sparse_band(DMeshAABBTree3 tree, double d, double h, Vector3d origin, int nx, int ny, int nz, double cap, long storedLimit)
         {
             var band = new SparseBand();
             double ad = Math.Abs(d);
             if (nx > SparseMaxAxis || ny > SparseMaxAxis || nz > SparseMaxAxis) { band.TooLarge = true; return band; }
-            long maxStored = EffectiveStoredLimit(MaxStoredNodes);
+            long maxStored = EffectiveStoredLimit(storedLimit);
+            SparseStoredLimitUsed = maxStored;
             double reach = 1.5 * h;
             Func<int, int, int, double> uAt = (i, j, l) => {
                 double dsq;
@@ -160,7 +164,7 @@ namespace gs
                 if (keptCount == 0) { band.Cells = new List<Vector3i>(); band.NothingKept = true; band.Value = (Vector3i nd) => -cap; return band; }
                 if (k == 0) break;
                 // children inside the grid
-                if (ChildrenArrayTooLarge(keptCount)) { band.TooLarge = true; return band; }     // the array of the children (about 136 bytes per kept cell are alive at the peak of a level: children, cells, flags)
+                if (ChildrenArrayTooLarge(keptCount, ChildrenEntriesLimitForTests > 0 ? ChildrenEntriesLimitForTests : 1L << 27)) { band.TooLarge = true; return band; }     // the array of the children (about 136 bytes per kept cell are alive at the peak of a level: children, cells, flags)
                 long[] next = new long[(long)keptCount * 8];
                 int nextCount = 0, km = k - 1;
                 for (int q = 0; q < keptCount; ++q) {
