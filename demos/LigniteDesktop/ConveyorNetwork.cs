@@ -273,6 +273,8 @@ namespace LigniteDesktop
         public List<Vector2> TransferStations { get; } = new List<Vector2>();
 
         public double TotalEnqueuedBankM3 { get; private set; }
+        /// <summary> bank m3 that was still on the belts or in their queues when the topology was rebuilt and so left the network </summary>
+        public double DiscardedOnRebuildBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
         public double OverburdenDeliveredBankM3 { get; private set; }
         public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
@@ -354,6 +356,8 @@ namespace LigniteDesktop
             Vector2? coalBunkerPos = null,
             Vector2? bandverteilerPos = null)
         {
+            // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
+            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
             Nodes.Clear();
             Segments.Clear();
             FaceSegmentsById.Clear();

@@ -654,6 +654,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void RebuildingTheTopology_BooksWhatWasStillOnTheBelts()
+        {
+            var (store, net, spreader) = Rig(pit: true);
+            net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
+            Assert.True(net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3 > 0.0);
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) }, new Vector2(850f, 120f));
+            var rep = MassBalanceReport.Build(store, net, new[] { spreader });
+            Assert.Equal(3500.0, rep.DiscardedOnRebuildBankM3, 6);
+            Assert.Equal(0.0, rep.BeltResidualBankM3, 6);
+            Assert.True(rep.Closes());
+        }
+
+        [Fact]
         public void FullBunker_RejectedTonnesAreBooked()
         {
             var b = new CoalBunkerState();

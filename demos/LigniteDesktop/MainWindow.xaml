@@ -496,7 +496,7 @@
 
                 <Expander x:Name="StatsExpander" Header="Material Statistics &amp; Telemetry" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="Wrap" />
                         <Separator Background="#26354D" Margin="0,6" />
                         <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="11" FontFamily="Consolas" Foreground="#94A3B8" />
                     </StackPanel>
