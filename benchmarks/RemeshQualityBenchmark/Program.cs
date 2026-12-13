@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Remesher.MinTriangleQuality (opt-in quality safeguards) on and off, with the settings of `g3cli remesh` (20 passes,
+// Remesher.MinTriangleQuality (quality safeguards, default 0.2 since #2664) on and off, with the settings of `g3cli remesh` (20 passes,
 // smoothing 0.5, projection onto the input, boundary and 30 degree creases kept): per case the poor and flat
 // triangles, self-intersecting triangle pairs, inside-out components, Hausdorff distance and time, and how many cases
 // get worse. Procedural primitives, gears and thin-walled tubes (targets far above the wall thickness); optionally the

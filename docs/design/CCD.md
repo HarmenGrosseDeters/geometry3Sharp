@@ -864,3 +864,51 @@ checks), and `LinearBezierTClip_SoundDeterministicReusableAndCutsIterations` (20
 `NormalSqHi`, each of the 4 `UpdateTClip` `.Lo`/`.Hi` rounding directions, disabling `t`-clipping, and the three `Solve`
 post-clip guards for `TimeLimit`, `heap[0].t0`, and re-queue `push(b)`).
 
+
+### 10.14 Resting contacts (`ClassifyRestingContacts`, issue 2703, 2026-12-13)
+
+A pair of solids that touch at t = 0 reported a contact at time 0 whatever the motion did (separating, sliding, resting), so a caller
+could not find the first approaching contact. `MeshSweepCollision.ClassifyRestingContacts` (default false: no change) moves the
+pairs that an exact certificate proves non-penetrating from `Contacts` / `EarliestTimeOfImpact` / `EarliestNearContactTime` /
+`Status` to `RestingContacts`. The CCD solver is interval-based, so the sign of a normal velocity is not available from it; the
+certificate is a separate exact test on the touching pair (`spatial/MeshSweepCollisionResting.cs`).
+
+**Contract.** Closed, consistently oriented (outward normals) manifold solids; no self sweep; `MinSeparation = 0`; one mesh static
+(end = start for every vertex) and the other moved by one common translation (checked exactly: `end - start` as a sum of two
+doubles, compared bit for bit). Otherwise nothing is classified and the result is the default one.
+
+**Certificate** for a pair that CCD reports as a contact. Let `M` be the moving mesh, `S` the static one, the *star* of a primitive
+the triangles at its vertices (a vertex, the three vertices of a triangle, the two of an edge). The pair is resting if some triangle
+`T` of the star of `S`'s primitive, with outward normal `n` and plane `P`, gives:
+
+1. the star of `S`'s primitive is behind `P` or on it (`Orient3d`), and the vertices of `S`'s primitive on `P` (`g_S`, not empty)
+   are all vertices of one star triangle in `P` with outward normal `n`;
+2. the star of `M`'s primitive is in front of `P` or on it, and `g_M` (not empty) lies in one star triangle in `P` with outward
+   normal `-n` (the orientation test is the sign of the 2D orientation along the axis of the largest normal component);
+3. `M` moves to the front of `P` or along it: a vertex of `g_M` is on `P` at t = 0, so the sign of `Orient3d` of its end position
+   is the sign of `n . w`, and it must not be negative.
+
+**Why it is sound.** Everything is evaluated at t = 0 and holds for the whole step: `S` is static, and `M` moves by `w` with
+`n . w >= 0`, so its star stays in front of `P`. A contact point at any time lies in `P` (S behind, M in front), in `g_S` and in
+`g_M` at that time, hence in the closure of a coplanar triangle of each solid. The surface of `S` near the contact is inside its
+star, which is behind `P`; the open half-space in front of `P` is connected, meets that surface nowhere, and contains points just
+outside the coplanar triangle (a point of its interior near the contact, offset along `n`), so it is outside `S` entirely: `S` is
+near the contact in its closed back half-space. The same holds for `M` in the front half-space. The interiors are disjoint near
+every contact of this pair at every time, so the pair touches but does not penetrate. Any penetration of the two solids starts at
+a contact of some pair that is not certified, so `EarliestTimeOfImpact` of the remaining pairs stays a lower bound of the first
+interior overlap (tested against an analytic oracle). Resting pairs are also left out of the bound that abandons later pairs of a
+batch (`AbandonAfter`); a test with one pair per chunk fails when they are not.
+
+**Conservative cases (not certified, stay contacts).** Vertex on a face with no coplanar face of the other solid; edges crossing at
+an angle; a star that reaches over the plane (a notch: a solid in the inside corner of an L); rotation or deformation; both meshes
+moving; open or non-manifold meshes (outside the contract: the option may then classify wrongly, keep it off).
+
+**Tests** (`MeshSweepRestingContactTests`): the rows of the issue (side face slides down / moves away, on top slides sideways / moves
+up, real hits stay at 0, above and moving down gives the real time), a later impact found after a resting contact, edge contacts,
+roles swapped (B moves), L-shaped notch hits in both roles, non-rigid motion, `MinSeparation`, reuse and parallel = serial,
+2^k scales, and 600 random box sweeps against an analytic overlap oracle (no overlap is ever hidden; more than 50 touching cases
+without overlap are classified). Hand mutants killed: the three motion/star conditions, the orientation conditions (both),
+the rigid-motion check, the `MinSeparation` guard, the motion sign, the `AbandonAfter` bound. Survivors: the two coverage
+conditions (`g` inside a star triangle) and the `g` not empty guard: no example was found where the star and plane conditions pass and
+the coverage fails, so they stay as part of the proof, untested by an example. Weakest point: procedural boxes and L-shapes only; no
+real game data, and the contract (closed, oriented) is not checked.
