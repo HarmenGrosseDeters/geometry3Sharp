@@ -11,8 +11,11 @@ namespace gs
     /// <summary>
     /// Fill one boundary loop of a mesh, in place. Work in progress: the idea is that this class analyzes
     /// the hole and chooses the filling strategy. Currently the classification always picks the minimal fill,
-    /// so Apply() runs MinimalHoleFill and, only if that fails, SmoothedHoleFill (remeshed to TargetEdgeLength,
-    /// constrained to the hole). Using MinimalHoleFill directly is equivalent except for that fallback.
+    /// so Apply() runs MinimalHoleFill and, only if that fails (or its fill intersects the mesh, #2657), LiepaHoleFill
+    /// (loop vertices only, triangles that meet the mesh are never chosen; loops up to its MaxLoopVertices) and then
+    /// SmoothedHoleFill (remeshed to TargetEdgeLength, constrained to the hole). Each stage's fill is checked for
+    /// intersections with the mesh; a true Apply() has none (a false one leaves the mesh's triangles as they were).
+    /// Using MinimalHoleFill directly is equivalent except for the fallbacks.
     ///
     /// Also contains prototype of filler that decomposes hole into spans based on normals and
     /// then uses PlanarSpansFiller. See comments, is not really functional.
@@ -78,6 +81,9 @@ namespace gs
             else
                 bResult = fill_smooth();
 
+            if (bResult == false && type == UseFillType.MinimalFill)
+                bResult = fill_liepa();     // (a minimal fill that cuts through the surround: a triangulation of the loop that does not)
+
             if (bResult == false && type != UseFillType.SmoothFill)
                 bResult = fill_smooth();
 
@@ -122,6 +128,13 @@ namespace gs
         }
 
 
+
+
+        bool fill_liepa()
+        {
+            LiepaHoleFill liepa = new LiepaHoleFill(Mesh, FillLoop);
+            return liepa.Apply();
+        }
 
 
         bool fill_smooth()

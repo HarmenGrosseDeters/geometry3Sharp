@@ -19,9 +19,13 @@ namespace gs
     /// quality (OptimizeTriangles). Good for mechanical / CAD holes; use SmoothedHoleFill for a smooth,
     /// evenly tessellated patch, PlanarHoleFiller for (possibly nested) planar holes.
     ///
-    /// The mesh is modified in place. Apply() returns false only if the initial fan fill fails (eg the fill
-    /// would create non-manifold edges); no triangles are added then. Its parameters are
-    /// scale independent.
+    /// The mesh is modified in place. Apply() returns false if the initial fan fill fails (eg the fill
+    /// would create non-manifold edges), or, with <see cref="CheckFill"/> (default), if the finished fill intersects the
+    /// mesh or itself (the fill only uses the loop vertices, so on a bumpy or curved surround its chords can cut through
+    /// the surface: 7 % of 20-triangle holes and more than half of 2000-triangle holes of real models, #2657); the fill is
+    /// removed again then, the mesh keeps its triangles and <see cref="FailureReason"/> says why. Use LiepaHoleFill, which
+    /// only picks triangles that do not meet the mesh, or SmoothedHoleFill for such a hole (AutoHoleFill tries them in turn).
+    /// Its parameters are scale independent.
     /// </summary>
     public class MinimalHoleFill
     {
@@ -38,6 +42,14 @@ namespace gs
         public bool OptimizeTriangles = true;
         /// <summary> allowed change of the curvature metric for a quality-improving flip </summary>
         public double DevelopabilityTolerance = 0.0001;
+        /// <summary>
+        /// check the finished fill exactly for intersections with the mesh and itself; if it has one, remove the fill and
+        /// return false (<see cref="FailureReason"/>). Cost: a scan of the mesh's triangle boxes and the exact test of the
+        /// triangles near the fill.
+        /// </summary>
+        public bool CheckFill = true;
+        /// <summary> why the last Apply() returned false (empty after a success) </summary>
+        public string FailureReason = "";
 
         /*
          *  Outputs
@@ -71,12 +83,15 @@ namespace gs
         /// <returns>false if the initial fan fill failed (mesh unchanged), true otherwise</returns>
         public bool Apply()
         {
+            FailureReason = "";
             // do a simple fill
             SimpleHoleFiller simplefill = new SimpleHoleFiller(Mesh, FillLoop);
             int fill_gid = Mesh.AllocateTriangleGroup();
             bool bOK = simplefill.Fill(fill_gid);
-			if (bOK == false)
-				return false;
+			if (bOK == false) {
+                FailureReason = "the fan fill could not be added (non-manifold edge)";
+                return false;
+            }
 
             if (FillLoop.Vertices.Length <= 3) {
                 FillTriangles = simplefill.NewTriangles;
@@ -373,6 +388,15 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
+            if (CheckFill && SmoothedHoleFill.FillIntersectsMesh(Mesh, FillTriangles)) {
+                foreach (int tid in FillTriangles)
+                    if (Mesh.IsTriangle(tid))
+                        Mesh.RemoveTriangle(tid, true, false);
+                FillTriangles = new int[0];
+                FillVertices = new int[0];
+                FailureReason = "the fill intersects the mesh";
+                return false;
+            }
             return true;
 
         }

@@ -484,6 +484,29 @@ namespace gs
                 if (LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(mesh, pair.a), LiepaHoleFill.UnitTriNormal(mesh, pair.b)) * MathUtil.Rad2Deg > limit)
                     return false;
 
+            return !FillIntersectsMesh(mesh, fillList);
+        }
+
+        // true if a triangle of fillTriangles intersects another triangle of the mesh or one another (exact test of
+        // MeshRepairMetrics; only pairs with a fill triangle count: intersections of the input are not ours). Ids that are no
+        // triangle are skipped.
+        internal static bool FillIntersectsMesh(DMesh3 mesh, IEnumerable<int> fillTriangles)
+        {
+            List<int> fillList = new List<int>();
+            foreach (int tid in fillTriangles)
+                if (mesh.IsTriangle(tid))
+                    fillList.Add(tid);
+            HashSet<int> fill = new HashSet<int>(fillList);
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in fillList) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = mesh.GetVertex(t[j]);
+                    if (is_finite(v.x) == false || is_finite(v.y) == false || is_finite(v.z) == false)
+                        return true;
+                    box.Contain(v);
+                }
+            }
             List<int> near = new List<int>(fillList);
             foreach (int tid in mesh.TriangleIndices()) {
                 if (fill.Contains(tid))
@@ -502,9 +525,9 @@ namespace gs
             sub.Compute(near);
             foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(sub.SubMesh)) {
                 if (fill.Contains(sub.MapTriangleToBaseMesh(pair.a)) || fill.Contains(sub.MapTriangleToBaseMesh(pair.b)))
-                    return false;
+                    return true;
             }
-            return true;
+            return false;
         }
 
         static bool is_finite(double x) { return double.IsNaN(x) == false && double.IsInfinity(x) == false; }

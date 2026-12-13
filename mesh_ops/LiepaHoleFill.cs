@@ -49,6 +49,14 @@ namespace gs
         public int MaxLoopVertices = 500;
         /// <summary> check the fill exactly for intersections with the mesh and folds over the loop; remove it if it fails </summary>
         public bool CheckFill = true;
+        /// <summary>
+        /// never choose a candidate triangle that intersects a triangle of the mesh (exact test; a triangle that shares a vertex or an
+        /// edge with a mesh triangle meets it only there): the DP then finds the best triangulation among those that do not cut the
+        /// surround, where the check alone refuses the best one (#2657). A hole whose best triangulation does not meet the mesh gets
+        /// a fill of the same weight as without (a tie within the tolerances may pick another triangulation). Cost: a few exact tests per DP cell (the candidates that would become its best), against the
+        /// mesh triangles inside the loop's box.
+        /// </summary>
+        public bool AvoidMeshIntersections = true;
 
         internal const double AngleTolerance = 1e-9;
         internal const double RelativeTolerance = 1e-9;
@@ -146,6 +154,8 @@ namespace gs
             Vector3d[] nrm = new Vector3d[N];
             for (int k = 0; k < N; ++k) choice[k] = -1;
 
+            OldTriangleGrid old = AvoidMeshIntersections ? new OldTriangleGrid(Mesh, V) : null;
+
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {
                     int j = i + d;
@@ -194,6 +204,9 @@ namespace gs
                             ang = Math.Max(ang, NormalAngleR(tUnit, ext[n - 1]));
 
                         if (found == false || better(ang, sumArea, maxShape, bA, bR, bS)) {
+                            // (only a candidate that would become the best is tested: the best valid one is the same as testing all)
+                            if (old != null && old.Intersects(V[i], V[j], V[m]))
+                                continue;
                             found = true;
                             bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
                         }
@@ -298,6 +311,88 @@ namespace gs
             if (len == 0 || double.IsInfinity(len) || double.IsNaN(len))
                 return Vector3d.Zero;
             return nn / len;
+        }
+
+        // the triangles of the mesh inside the box of the loop, in a uniform grid, for the exact test of a candidate triangle
+        internal sealed class OldTriangleGrid
+        {
+            readonly DMesh3 mesh;
+            readonly AxisAlignedBox3d box;
+            readonly int cells;
+            readonly List<int>[] cell;
+            readonly Index3i[] ids;
+            readonly Triangle3d[] tri;
+            readonly AxisAlignedBox3d[] tboxes;
+            readonly int[] stamp;
+            int stampNow;
+
+            internal OldTriangleGrid(DMesh3 mesh, int[] loop)
+            {
+                this.mesh = mesh;
+                var b = AxisAlignedBox3d.Empty;
+                foreach (int v in loop) b.Contain(mesh.GetVertex(v));
+                box = b;
+                var idList = new List<Index3i>(); var triList = new List<Triangle3d>(); var boxList = new List<AxisAlignedBox3d>();
+                foreach (int t in mesh.TriangleIndices()) {
+                    Index3i it = mesh.GetTriangle(t);
+                    var T = new Triangle3d(mesh.GetVertex(it.a), mesh.GetVertex(it.b), mesh.GetVertex(it.c));
+                    var tb = new AxisAlignedBox3d(T.V0); tb.Contain(T.V1); tb.Contain(T.V2);
+                    if (!tb.Intersects(box) || ExactTriangleIntersection.IsDegenerate(ref T)) continue;
+                    idList.Add(it); triList.Add(T); boxList.Add(tb);
+                }
+                ids = idList.ToArray(); tri = triList.ToArray(); tboxes = boxList.ToArray();
+                stamp = new int[ids.Length];
+                cells = Math.Max(1, Math.Min(24, (int)Math.Round(Math.Pow(ids.Length, 1.0 / 3.0))));
+                cell = new List<int>[cells * cells * cells];
+                for (int k = 0; k < ids.Length; ++k) {
+                    Range(tboxes[k], out int x0, out int x1, out int y0, out int y1, out int z0, out int z1);
+                    for (int x = x0; x <= x1; ++x)
+                        for (int y = y0; y <= y1; ++y)
+                            for (int z = z0; z <= z1; ++z)
+                                (cell[(x * cells + y) * cells + z] ?? (cell[(x * cells + y) * cells + z] = new List<int>())).Add(k);
+                }
+            }
+
+            int clampc(double v, double lo, double ext)
+            {
+                if (!(ext > 0)) return 0;
+                int c = (int)Math.Floor((v - lo) / ext * cells);
+                return c < 0 ? 0 : (c >= cells ? cells - 1 : c);
+            }
+
+            void Range(AxisAlignedBox3d b, out int x0, out int x1, out int y0, out int y1, out int z0, out int z1)
+            {
+                Vector3d e = box.Max - box.Min;
+                x0 = clampc(b.Min.x, box.Min.x, e.x); x1 = clampc(b.Max.x, box.Min.x, e.x);
+                y0 = clampc(b.Min.y, box.Min.y, e.y); y1 = clampc(b.Max.y, box.Min.y, e.y);
+                z0 = clampc(b.Min.z, box.Min.z, e.z); z1 = clampc(b.Max.z, box.Min.z, e.z);
+            }
+
+            /// <summary> the triangle (a, b, c) of mesh vertices intersects a mesh triangle (shared vertices and edges aside) </summary>
+            internal bool Intersects(int a, int b, int c)
+            {
+                var T = new Triangle3d(mesh.GetVertex(a), mesh.GetVertex(b), mesh.GetVertex(c));
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    return false;
+                var tb = new AxisAlignedBox3d(T.V0); tb.Contain(T.V1); tb.Contain(T.V2);
+                var ia = new Index3i(a, b, c);
+                ++stampNow;
+                Range(tb, out int x0, out int x1, out int y0, out int y1, out int z0, out int z1);
+                for (int x = x0; x <= x1; ++x)
+                    for (int y = y0; y <= y1; ++y)
+                        for (int z = z0; z <= z1; ++z) {
+                            List<int> l = cell[(x * cells + y) * cells + z];
+                            if (l == null) continue;
+                            foreach (int k in l) {
+                                if (stamp[k] == stampNow) continue;
+                                stamp[k] = stampNow;
+                                if (!tboxes[k].Intersects(tb)) continue;
+                                if (Remesher.pair_intersects(ia, ref T, ids[k], ref tri[k]))
+                                    return true;
+                            }
+                        }
+                return false;
+            }
         }
 
         void remove(List<int> added)
