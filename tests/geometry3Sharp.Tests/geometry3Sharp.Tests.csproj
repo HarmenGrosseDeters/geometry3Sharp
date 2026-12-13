@@ -146,6 +146,7 @@
     <!-- the evaluation of a UV atlas (UVAtlasBenchmark evaluate mode, the same code for every atlas tool) -->
     <Compile Include="..\..\benchmarks\Shared\UvEvaluation.cs" Link="UvEvaluation\UvEvaluation.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\DgmGeoTiffImport.cs" Link="LigniteDesktop\DgmGeoTiffImport.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />

@@ -22,7 +22,7 @@ namespace geometry3Sharp.Tests
             return vals;
         }
 
-        static byte[] BuildGeoTiff(
+        internal static byte[] BuildGeoTiff(
             bool littleEndian,
             int nx,
             int ny,
