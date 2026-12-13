@@ -459,7 +459,7 @@ namespace LigniteDesktop
                     nonCertified = true,
                     synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
-                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    janbuNote = "Simplified Janbu with the empirical correction factor f0 (Janbu 1973; d/L from the slip base chord).",
                     x,
                     y,
                     situation = r.Situation.ToString(),
@@ -508,8 +508,8 @@ namespace LigniteDesktop
             string flagLine = flags.Count > 0 ? "\nFlags: " + string.Join(" · ", flags) : "";
             SlopeMetricsText.Text =
                 $"{r.Disclaimer}\n" +
-                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(no f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
-                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(no f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
+                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
+                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
                 $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
             SlopeMetricsText.BringIntoView();
         }
@@ -534,7 +534,7 @@ namespace LigniteDesktop
                     nonCertified = true,
                     synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
-                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
+                    janbuNote = "Simplified Janbu with the empirical correction factor f0 (Janbu 1973; d/L from the slip base chord).",
                     situation = r.Situation.ToString(),
                     pumped = new {
                         r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
