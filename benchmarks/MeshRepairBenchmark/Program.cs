@@ -191,6 +191,23 @@ class Program
                 r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
                 r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
                 r["in_closed"] = mesh.IsClosed();
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_THIN") == "1") {
+                    // TEMPORARY diagnostic (#2535): share of thin faces of the input (inscribed-sphere wall thickness below 1 and 0.5 target edges), by count and by area, before Compute()
+                    try {
+                        double edgeLen0 = rel * mesh.GetBounds().DiagonalLength;
+                        var wt0 = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+                        if (wt0.Compute()) {
+                            int nT = 0, n1 = 0, n05 = 0; double aT = 0, a1 = 0, a05 = 0; var xs = new System.Collections.Generic.List<double>();
+                            foreach (int t in mesh.TriangleIndices()) {
+                                double th = wt0.TriangleThickness[t]; if (double.IsNaN(th)) continue; double ar = mesh.GetTriArea(t), x = th / edgeLen0;
+                                nT++; aT += ar; xs.Add(x); if (x < 1) { n1++; a1 += ar; } if (x < 0.5) { n05++; a05 += ar; }
+                            }
+                            xs.Sort();
+                            r["thin_tris"] = nT; r["thin_cnt_lt1"] = nT > 0 ? (double)n1 / nT : double.NaN; r["thin_cnt_lt05"] = nT > 0 ? (double)n05 / nT : double.NaN;
+                            r["thin_area_lt1"] = aT > 0 ? a1 / aT : double.NaN; r["thin_area_lt05"] = aT > 0 ? a05 / aT : double.NaN; r["thin_p05"] = xs.Count > 0 ? xs[xs.Count / 20] : double.NaN;
+                        } else r["thin_error"] = "ComputeFalse";
+                    } catch (Exception ex) { r["thin_error"] = ex.GetType().Name; }
+                }
                 DMesh3 qin = mesh;
                 if (Environment.GetEnvironmentVariable("BENCH_QUAD_PREREMESH") == "1") {
                     // the input the library's quad gates always get: isotropic Remesher passes at half the target edge, projected onto the source
