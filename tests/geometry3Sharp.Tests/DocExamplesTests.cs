@@ -1621,5 +1621,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, warmed.InsideMismatches);
             Assert.Equal(0, warmed.ExactWindingVsCrossingsMismatches);
         }
+
+        [Fact]
+        public void Tutorial02MeshSimplificationExample_RunsOldAndNewRoutesAndVerifiesDifferences()
+        {
+            var utm = Tutorial02MeshSimplificationExample.InspectClassicVsUtmAndBoundary();
+            Assert.Equal(2700, utm.InputSphereTriangles);
+            Assert.Equal(500, utm.OriginReducedTriangles);
+            Assert.Equal(500, utm.UtmReducedTriangles);
+            Assert.True(utm.UtmHausdorffUpper < 0.02, $"UtmHausdorffUpper={utm.UtmHausdorffUpper}");
+            Assert.True(utm.UtmCheckValidity);
+            Assert.Equal("", utm.UtmNotCleanReason);
+            Assert.Equal(128, utm.PlateInputTriangles);
+            Assert.Equal(32, utm.UnconstrainedReducedTriangles);
+            Assert.True(utm.UnconstrainedMaxBoundaryDrift > 0.25, $"UnconstrainedMaxBoundaryDrift={utm.UnconstrainedMaxBoundaryDrift}");
+            Assert.Equal(32, utm.DefaultReducedTriangles);
+            Assert.True(utm.DefaultMaxBoundaryDrift < 1e-12, $"DefaultMaxBoundaryDrift={utm.DefaultMaxBoundaryDrift}");
+
+            var dev = Tutorial02MeshSimplificationExample.CompareOneSidedVsTwoSidedDeviation(0.05);
+            Assert.Equal(22, dev.InputTriangles);
+            Assert.Equal(1.5, dev.InputMaxZ, 12);
+            Assert.Equal(EnvelopeStatus.Ready, dev.EnvelopeStatus);
+            Assert.Equal(14, dev.OneSidedTriangles);
+            Assert.True(dev.OneSidedMaxZ < 1.01, $"OneSidedMaxZ={dev.OneSidedMaxZ}");
+            Assert.True(dev.OneSidedResToInUpper <= 0.05 + 1e-9, $"OneSidedResToIn={dev.OneSidedResToInUpper}");
+            Assert.Equal(0.5, dev.OneSidedInToResUpper, 4);
+            Assert.Equal(14, dev.OneSidedEnvelopeInside);
+            Assert.Equal(20, dev.TwoSidedTriangles);
+            Assert.Equal(1.5, dev.TwoSidedMaxZ, 12);
+            Assert.True(dev.TwoSidedResToInUpper <= 0.05 + 1e-9, $"TwoSidedResToIn={dev.TwoSidedResToInUpper}");
+            Assert.True(dev.TwoSidedInToResUpper <= 0.05 + 1e-9, $"TwoSidedInToRes={dev.TwoSidedInToResUpper}");
+            Assert.Equal(20, dev.TwoSidedEnvelopeInside);
+
+            var si = Tutorial02MeshSimplificationExample.CompareSelfIntersectionGuard();
+            Assert.Equal(92, si.InputTriangles);
+            Assert.Equal(36, si.UnsafeTriangles);
+            Assert.Equal("self-intersections", si.UnsafeNotCleanReason);
+            Assert.Equal(36, si.SafeTriangles);
+            Assert.Equal("", si.SafeNotCleanReason);
+
+            var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
+                44, 1e-6, warmupRuns: 1, timedRuns: 1);
+            Assert.Equal(22188, part.InputTriangles);
+            Assert.Equal(940, part.SerialTriangles);
+            Assert.Equal(970, part.PartitionedSerialTriangles);
+            Assert.Equal(970, part.PartitionedParallelTriangles);
+            Assert.True(part.UsedPartition);
+            Assert.Equal(0, part.ParallelVsSerialBitMismatches);
+            Assert.Equal("", part.PartitionedNotCleanReason);
+            Assert.True(part.PartitionedParallelMs > 0);
+        }
     }
 }

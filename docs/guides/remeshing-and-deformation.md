@@ -137,7 +137,7 @@ Cost: about 160-210 us per output vertex on smooth inputs of about 10k output ve
 - **Namespace & classes:** `g3.Reducer`, `gs.PartitionedReducer`, `gs.MeshEnvelope`
 - **Input / mutability:** `Reducer` modifies `DMesh3` in place. `PartitionedReducer` returns a new simplified mesh without attributes.
 - **Guarantees & limits:** Uses Quadric Error Metrics (QEM) centered at `quadricOrigin` (bounds center), with `PreserveBoundaryShape` (default on) and `PreventFoldOver` (default on, guarding against multi-collapse surface folding and vertical boundary walls). Bowtie vertices are pinned automatically.
-- **Example:** [SimplificationExample.cs](../examples/SimplificationExample.cs)
+- **Example:** [SimplificationExample.cs](../examples/SimplificationExample.cs), [Tutorial02MeshSimplificationExample.cs](../examples/Tutorial02MeshSimplificationExample.cs) ([Tutorial 2 — Then and Now](tutorials/02-mesh-simplification.md))
 - **Further reading:** [BOUNDED_SIMPLIFICATION.md](../design/BOUNDED_SIMPLIFICATION.md), [ReducerBenchmark README](../../benchmarks/ReducerBenchmark/README.md)
 
 ```csharp
