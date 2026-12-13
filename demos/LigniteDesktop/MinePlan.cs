@@ -324,6 +324,11 @@ namespace LigniteDesktop
         public double PitRimZ { get; set; }
         public double FinalLakeVolumeM3 { get; set; }
         public int YearsTo95PctFill { get; set; }
+        public bool Certified => false;
+        public bool NonCertified => true;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED / synthetic demo estimate only (lake level and subsidence are not for geotechnical, hydrological, or permitting design).";
+        public string SubsidenceDisclaimer { get; set; } = "Toy linear drawdown subsidence model (S_sk * drawdown) without a geotechnical or regional compaction reference.";
         public string Note { get; set; } = "";
     }
 

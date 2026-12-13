@@ -413,11 +413,18 @@ namespace LigniteDesktop
                 return;
             }
             string status = r.PumpedLem.Geo3Utilization <= 1.0 ? "GEO-3 OK (mu<=1)" : "GEO-3 EXCEEDED (mu>1)";
+            var flags = new List<string>();
+            if (!r.PumpedLem.BishopConverged || !r.PumpedLem.JanbuConverged) flags.Add("LEM non-converged");
+            if (r.PumpedLem.FsClamped) flags.Add("Fs clamped");
+            if (r.PumpedLem.ZeroDrivingForce) flags.Add("zero driving force");
+            if (!r.PumpedFemSsr.Ok) flags.Add("FEM SSR failed");
+            if (r.PumpedFemSsr.DegenerateTetCount > 0) flags.Add($"{r.PumpedFemSsr.DegenerateTetCount} degen tets");
+            string flagLine = flags.Count > 0 ? "\nFlags: " + string.Join(" · ", flags) : "";
             SlopeMetricsText.Text =
                 $"{r.Disclaimer}\n" +
-                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
-                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
-                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)";
+                $"Pumped  ({r.Situation}): Bishop {r.PumpedLem.BishopFs:F2} · Janbu(no f0) {r.PumpedLem.JanbuFs:F2} · Hovland {r.PumpedLem.HovlandFs:F2} | mu={r.PumpedLem.Geo3Utilization:F2} ({status})\n" +
+                $"Unpumped           : Bishop {r.UnpumpedLem.BishopFs:F2} · Janbu(no f0) {r.UnpumpedLem.JanbuFs:F2} | DeltaFs pumping = {r.DeltaFsFromPumping:+0.000;-0.000}\n" +
+                $"3D FEM SSR         : Pumped F={r.PumpedFemSsr.StrengthReductionFactor:F2} vs Unpumped F={r.UnpumpedFemSsr.StrengthReductionFactor:F2} ({r.PumpedFemSsr.SolveMs:F0} ms, u={r.PumpedLem.MeanPorePressureKPa:F0} kPa)" + flagLine;
             SlopeMetricsText.BringIntoView();
         }
 
@@ -425,27 +432,49 @@ namespace LigniteDesktop
         {
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
             string sitStr = args["situation"]?.GetValue<string>() ?? "Transient_BS_T";
-            DesignSituation sit = sitStr.Contains("P", StringComparison.OrdinalIgnoreCase) && !sitStr.Contains("T", StringComparison.OrdinalIgnoreCase)
-                ? DesignSituation.Permanent_BS_P
-                : sitStr.Contains("A", StringComparison.OrdinalIgnoreCase) && !sitStr.Contains("T", StringComparison.OrdinalIgnoreCase)
-                    ? DesignSituation.Accidental_BS_A
-                    : DesignSituation.Transient_BS_T;
-            if (Enum.TryParse<DesignSituation>(sitStr, true, out var parsedSit)) sit = parsedSit;
+            if (!SlopeStability3D.TryParseDesignSituation(sitStr, out DesignSituation sit))
+                return new McpToolResult {
+                    Text = $"Invalid design situation '{sitStr}'. Allowed values: Permanent_BS_P (BS-P), Transient_BS_T (BS-T), Accidental_BS_A (BS-A).",
+                    IsError = true
+                };
             if (SlopeSituationCombo != null) SlopeSituationCombo.SelectedIndex = (int)sit;
             bool showSlip = args["showSlipSurface"]?.GetValue<bool>() ?? true;
             var r = await EvaluateSlopeAsync(sit, showSlip);
             if (r == null) return new McpToolResult { Text = "Slope evaluation failed.", IsError = true };
             return new McpToolResult {
+                IsError = !r.PumpedFemSsr.Ok,
                 Text = JsonSerializer.Serialize(new {
                     certified = r.Certified,
                     nonCertified = true,
-                    synthetic = true,
+                    synthetic = r.Synthetic,
                     disclaimer = r.Disclaimer,
+                    janbuNote = "Simplified Janbu without empirical correction factor f0.",
                     situation = r.Situation.ToString(),
-                    pumped = new { r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs, r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization, r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa },
-                    unpumped = new { r.UnpumpedLem.BishopFs, r.UnpumpedLem.JanbuFs, r.UnpumpedLem.HovlandFs, r.UnpumpedLem.Geo3Utilization, r.UnpumpedLem.MeanPorePressureKPa },
+                    pumped = new {
+                        r.PumpedLem.BishopFs, r.PumpedLem.JanbuFs, r.PumpedLem.HovlandFs,
+                        r.PumpedLem.BishopConverged, r.PumpedLem.JanbuConverged,
+                        r.PumpedLem.BishopIterations, r.PumpedLem.JanbuIterations,
+                        r.PumpedLem.FsClamped, r.PumpedLem.ZeroDrivingForce,
+                        r.PumpedLem.Geo3PartialFactor, r.PumpedLem.Geo3Utilization,
+                        r.PumpedLem.ActiveColumns, r.PumpedLem.SlidingVolumeM3, r.PumpedLem.MeanPorePressureKPa
+                    },
+                    unpumped = new {
+                        r.UnpumpedLem.BishopFs, r.UnpumpedLem.JanbuFs, r.UnpumpedLem.HovlandFs,
+                        r.UnpumpedLem.BishopConverged, r.UnpumpedLem.JanbuConverged,
+                        r.UnpumpedLem.FsClamped, r.UnpumpedLem.ZeroDrivingForce,
+                        r.UnpumpedLem.Geo3Utilization, r.UnpumpedLem.MeanPorePressureKPa
+                    },
                     deltaFsFromPumping = r.DeltaFsFromPumping,
-                    femSsr = new { pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor, unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor, r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs }
+                    femSsr = new {
+                        ok = r.PumpedFemSsr.Ok,
+                        factorizationFailed = r.PumpedFemSsr.FactorizationFailed,
+                        degenerateTetCount = r.PumpedFemSsr.DegenerateTetCount,
+                        error = r.PumpedFemSsr.Error,
+                        pumpedSsr = r.PumpedFemSsr.StrengthReductionFactor,
+                        unpumpedSsr = r.UnpumpedFemSsr.StrengthReductionFactor,
+                        r.PumpedFemSsr.YieldedTets, r.PumpedFemSsr.TotalTets, r.PumpedFemSsr.SolveMs
+                    },
+                    diagnostics = r.Diagnostics
                 }, MetricsJson)
             };
         }
@@ -562,6 +591,10 @@ namespace LigniteDesktop
                     SeepageIterations = result.Steps.Count,
                     ActiveSeepageCount = result.Steps.LastOrDefault()?.ActiveSeepageCount ?? 0,
                     Converged = result.Converged,
+                    FactorizationFailed = result.FactorizationFailed,
+                    DegenerateTetCount = result.DegenerateTetCount,
+                    Ok = result.Ok,
+                    Error = result.Error,
                     TetMs = result.TetMs,
                     SolveMs = result.SolveMs,
                     MinDihedralDeg = result.MinDihedralDeg,
@@ -569,6 +602,12 @@ namespace LigniteDesktop
                     WaterTableSurface = result.WaterTableSurface,
                     DrawdownMapSurface = result.DrawdownMapSurface
                 };
+                if (!result.Ok) {
+                    _lastDarcyResult.Diagnostics.AddRange(result.Diagnostics);
+                    UpdateWaterMetricsDisplay(_lastWaterMetrics);
+                    Say($"Transient Darcy failed: {result.Error}");
+                    return result;
+                }
                 _lastWaterMetrics = MineWater.EvaluateLive(_store, w, out var contour);
                 _waterContour = contour;
 
@@ -582,7 +621,7 @@ namespace LigniteDesktop
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(_lastWaterMetrics);
                 RefreshOverlay();
-                Say($"Transient Darcy ({result.Steps.Count} steps, {result.TotalWellSinkM3PerDay:N0} m³/d sinks): end pit level {result.FinalPitWaterLevelZ:F2} m NHN.");
+                Say($"Transient Darcy (NON-CERTIFIED / synthetic demo, {result.Steps.Count} steps, {result.TotalWellSinkM3PerDay:N0} m³/d sinks): end pit level {result.FinalPitWaterLevelZ:F2} m NHN.");
                 return result;
             } catch (Exception ex) {
                 if (DarcyMetricsText != null) DarcyMetricsText.Text = "Transient Darcy error: " + ex.Message;
@@ -609,10 +648,17 @@ namespace LigniteDesktop
             bool showDD = args["showDrawdownMap"]?.GetValue<bool>() ?? true;
 
             var r = await SolveTransientDarcyAsync(totalDays, timeSteps, showWT, showDD);
-            if (r == null) return new McpToolResult { Text = "Transient Darcy solver failed.", IsError = true };
+            if (r == null || !r.Ok) return new McpToolResult { Text = r?.Error ?? "Transient Darcy solver failed.", IsError = true };
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
+                    syntheticFaultBarrier = TransientFaultCheck?.IsChecked == true,
                     converged = r.Converged,
+                    factorizationFailed = r.FactorizationFailed,
+                    degenerateTetCount = r.DegenerateTetCount,
                     tetCount = r.Mesh?.Tets.Count ?? 0,
                     finalPitWaterLevelZ = r.FinalPitWaterLevelZ,
                     minPitFloorZ = r.MinPitFloorZ,
@@ -636,10 +682,16 @@ namespace LigniteDesktop
             bool showWT = args["showWaterTable"]?.GetValue<bool>() ?? true;
             bool showDD = args["showDrawdownMap"]?.GetValue<bool>() ?? true;
             var r = await SolveDarcyAsync(showWT, showDD);
-            if (r == null) return new McpToolResult { Text = "Darcy solver failed.", IsError = true };
+            if (r == null || !r.Ok) return new McpToolResult { Text = r?.Error ?? "Darcy solver failed.", IsError = true };
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
+                    certified = r.Certified,
+                    nonCertified = true,
+                    synthetic = r.Synthetic,
+                    disclaimer = r.Disclaimer,
                     converged = r.Converged,
+                    factorizationFailed = r.FactorizationFailed,
+                    degenerateTetCount = r.DegenerateTetCount,
                     iterations = r.SeepageIterations,
                     tetCount = r.Mesh?.Tets.Count ?? 0,
                     vertexCount = r.Mesh?.Vertices.Count ?? 0,
@@ -680,6 +732,7 @@ namespace LigniteDesktop
                 : "Pit water level: n/a (no pit detected in terrain state)";
 
             WaterMetricsText.Text =
+                "NON-CERTIFIED / synthetic demo water balance\n" +
                 $"Total pumped: {totalPumped:N0} m³ (wells {m.WellPumpedM3:N0} · sump {m.SumpPumpedM3:N0})\n" +
                 $"Energy: {m.TotalEnergyKWh:N0} kWh ({effPct:F0}% eff.)\n" +
                 $"{pitLine}\n" +
@@ -690,14 +743,16 @@ namespace LigniteDesktop
                     var d = _lastDarcyResult;
                     string diag = d.Diagnostics.Count > 0 ? "\nNotes: " + string.Join(" | ", d.Diagnostics) : "";
                     string transNote = _lastTransientResult != null && _lastTransientResult.Steps.Count > 0
-                        ? $"\nTransient: {_lastTransientResult.Steps.Count} steps (d{_lastTransientResult.Steps[0].Day:F0}={_lastTransientResult.Steps[0].MaxDrawdownM:F1}m -> d{_lastTransientResult.Steps[^1].Day:F0}={_lastTransientResult.Steps[^1].MaxDrawdownM:F1}m dd)"
+                        ? $"\nTransient (NON-CERTIFIED / synthetic): {_lastTransientResult.Steps.Count} steps (d{_lastTransientResult.Steps[0].Day:F0}={_lastTransientResult.Steps[0].MaxDrawdownM:F1}m -> d{_lastTransientResult.Steps[^1].Day:F0}={_lastTransientResult.Steps[^1].MaxDrawdownM:F1}m dd)"
                         : "";
+                    string degen = d.DegenerateTetCount > 0 ? $" · {d.DegenerateTetCount} degenerate tets skipped" : "";
                     DarcyMetricsText.Text =
-                        $"Darcy 3D: {(d.Converged ? "converged" : "stopped")} ({d.SeepageIterations} iter, {d.ActiveSeepageCount} seepage nodes)\n" +
+                        $"{d.Disclaimer}\n" +
+                        $"Darcy 3D: {(d.Ok ? "converged" : (d.FactorizationFailed ? "FAILED (Cholesky)" : "stopped"))} ({d.SeepageIterations} iter, {d.ActiveSeepageCount} seepage nodes{degen})\n" +
                         $"Seepage: {d.TotalSeepageM3PerDay:N0} m³/d · Well sinks: {d.TotalWellSinkM3PerDay:N0} m³/d\n" +
                         $"Tet mesh: {d.Mesh?.Tets.Count ?? 0} tets ({d.TetMs:F0} ms) · Cholesky: {d.SolveMs:F0} ms" + transNote + diag;
                 } else {
-                    DarcyMetricsText.Text = "Click 'Solve Darcy 3D' to replace fixed pit level with 3D FEM solution.";
+                    DarcyMetricsText.Text = "NON-CERTIFIED / synthetic demo — Click 'Solve Darcy 3D' to replace fixed pit level with 3D FEM solution.";
                 }
             }
 
