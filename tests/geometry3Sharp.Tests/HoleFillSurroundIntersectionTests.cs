@@ -188,6 +188,48 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(a));
         }
 
+        // two flat triangles of the plane z = 0, the second inside the first and sharing no vertex: boxes of zero thickness, which the open
+        // AxisAlignedBox3d.Intersects never meets (the check missed such pairs on axis-aligned models, #2657)
+        static DMesh3 FlatNested()
+        {
+            var m = new DMesh3();
+            foreach (var p in new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(0, 4, 0), new Vector3d(1, 1, 0), new Vector3d(2, 1, 0), new Vector3d(1, 2, 0) })
+                m.AppendVertex(p);
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(3, 4, 5);
+            return m;
+        }
+
+        [Fact]
+        public void FlatTrianglesOfOnePlane_AreSeenAsIntersecting()
+        {
+            DMesh3 m = FlatNested();
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(m));
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 1 }));
+            Assert.True(SmoothedHoleFill.FillIntersectsMesh(m, new[] { 0 }));
+            Assert.False(SmoothedHoleFill.FillIsSound(m, new[] { 1 }));
+            // the same pair apart: no intersection
+            var apart = new DMesh3(m);
+            for (int v = 3; v < 6; ++v) apart.SetVertex(v, apart.GetVertex(v) + new Vector3d(10, 0, 0));
+            Assert.False(SmoothedHoleFill.FillIntersectsMesh(apart, new[] { 1 }));
+            // triangles whose boxes only touch at a face: no intersection, none reported
+            var touch = new DMesh3();
+            foreach (var p in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 1), new Vector3d(1, 0, 0.5), new Vector3d(2, 0, 0), new Vector3d(1, 1, 1) })
+                touch.AppendVertex(p);
+            touch.AppendTriangle(0, 1, 2);
+            touch.AppendTriangle(3, 4, 5);
+            Assert.Equal(MeshRepairMetrics.HasSelfIntersections(touch), SmoothedHoleFill.FillIntersectsMesh(touch, new[] { 1 }));
+        }
+
+        [Fact]
+        public void LiepaCandidateTest_SeesAFlatTriangleInsideAFlatOne()
+        {
+            DMesh3 m = FlatNested();
+            // the grid tests a candidate triangle (here on the vertices of triangle 1) against the other mesh triangles by their boxes
+            var grid = new LiepaHoleFill.OldTriangleGrid(m, new[] { 3, 4, 5 });
+            Assert.True(grid.Intersects(3, 4, 5));
+        }
+
         [Fact]
         public void Auto_ReuseOnAFreshCopyGivesTheSameFill()
         {

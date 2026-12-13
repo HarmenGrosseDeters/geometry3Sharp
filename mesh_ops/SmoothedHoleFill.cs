@@ -518,7 +518,7 @@ namespace gs
                 if (is_finite(tb.Min.x) == false || is_finite(tb.Min.y) == false || is_finite(tb.Min.z) == false ||
                     is_finite(tb.Max.x) == false || is_finite(tb.Max.y) == false || is_finite(tb.Max.z) == false)
                     continue;
-                if (box.Intersects(tb))
+                if (BoxesTouch(box, tb))
                     near.Add(tid);
             }
             DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
@@ -528,6 +528,13 @@ namespace gs
                     return true;
             }
             return false;
+        }
+
+        // boxes that overlap or touch (AxisAlignedBox3d.Intersects is open: flat triangles of one plane, as in axis-aligned CAD models, have
+        // boxes of zero thickness that it never meets, and triangles that touch at a box face would be missed: #2657)
+        internal static bool BoxesTouch(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        {
+            return !(b.Max.x < a.Min.x || b.Min.x > a.Max.x || b.Max.y < a.Min.y || b.Min.y > a.Max.y || b.Max.z < a.Min.z || b.Min.z > a.Max.z);
         }
 
         static bool is_finite(double x) { return double.IsNaN(x) == false && double.IsInfinity(x) == false; }

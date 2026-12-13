@@ -337,7 +337,7 @@ namespace gs
                     Index3i it = mesh.GetTriangle(t);
                     var T = new Triangle3d(mesh.GetVertex(it.a), mesh.GetVertex(it.b), mesh.GetVertex(it.c));
                     var tb = new AxisAlignedBox3d(T.V0); tb.Contain(T.V1); tb.Contain(T.V2);
-                    if (!tb.Intersects(box) || ExactTriangleIntersection.IsDegenerate(ref T)) continue;
+                    if (!SmoothedHoleFill.BoxesTouch(tb, box) || ExactTriangleIntersection.IsDegenerate(ref T)) continue;
                     idList.Add(it); triList.Add(T); boxList.Add(tb);
                 }
                 ids = idList.ToArray(); tri = triList.ToArray(); tboxes = boxList.ToArray();
@@ -386,7 +386,7 @@ namespace gs
                             foreach (int k in l) {
                                 if (stamp[k] == stampNow) continue;
                                 stamp[k] = stampNow;
-                                if (!tboxes[k].Intersects(tb)) continue;
+                                if (!SmoothedHoleFill.BoxesTouch(tboxes[k], tb)) continue;
                                 if (Remesher.pair_intersects(ia, ref T, ids[k], ref tri[k]))
                                     return true;
                             }
