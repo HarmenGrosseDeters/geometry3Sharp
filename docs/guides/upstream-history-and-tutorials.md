@@ -17,6 +17,12 @@ Several introductory tutorials for the core `DMesh3` API were published by Ryan 
 - [DMesh3: A Dynamic Indexed Triangle Mesh](http://www.gradientspace.com/tutorials/dmesh3) — deep dive into `DMesh3` internal data structures and operations.
 - [Surfacing Point Sets with Fast Winding Numbers](http://www.gradientspace.com/tutorials/2018/9/14/point-set-fast-winding) — Fast Mesh/PointSet Winding Numbers and how to use the g3Sharp implementation.
 
+## "Then and Now" Tutorials
+
+The [Then and Now series](tutorials/README.md) revisits those topics using compiled, test-verified examples in this repository and runs the same procedural inputs through the 1.0.324 route and the current fork route:
+
+- [Tutorial 1 — Mesh Creation, File I/O, and Spatial Queries](tutorials/01-mesh-creation-and-queries.md) ([Tutorial01MeshCreationAndQueriesExample.cs](../examples/Tutorial01MeshCreationAndQueriesExample.cs))
+
 ## Related Upstream & Community Branches
 
 - Upstream `gradientspace/geometry3Sharp` has a separate [`dotnet8` branch](https://github.com/gradientspace/geometry3Sharp/tree/dotnet8) with breaking API changes (including removal of `float` vector/math types). This fork intentionally stays API-compatible with `1.0.324` (`net10.0` + `netstandard2.0`).

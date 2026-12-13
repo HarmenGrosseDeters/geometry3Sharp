@@ -1555,5 +1555,71 @@ namespace geometry3Sharp.Tests
             Assert.Equal(28.0, hollowOp.Result.Cells[0].Volume, 12);
             Assert.Equal(28.0, hollowOp.Result.Cells[1].Volume, 12);
         }
+
+        [Fact]
+        public void Tutorial01MeshCreationAndQueriesExample_RunsOldAndNewRoutesAndVerifiesDifferences()
+        {
+            var tet = Tutorial01MeshCreationAndQueriesExample.BuildUnitTetrahedron();
+            var tetInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(tet);
+            Assert.Equal(4, tetInfo.VertexCount);
+            Assert.Equal(4, tetInfo.TriangleCount);
+            Assert.True(tetInfo.IsClosed);
+            Assert.True(tetInfo.CheckValidity);
+            Assert.Equal("", tetInfo.NotCleanReason);
+            Assert.Equal(1.0 / 6.0, tetInfo.Volume, 12);
+
+            var sphere = Tutorial01MeshCreationAndQueriesExample.CreateUtmSphere(16);
+            var sphereInfo = Tutorial01MeshCreationAndQueriesExample.InspectMesh(sphere);
+            Assert.Equal(1352, sphereInfo.VertexCount);
+            Assert.Equal(2700, sphereInfo.TriangleCount);
+            Assert.True(sphereInfo.IsClosed);
+            Assert.True(sphereInfo.CheckValidity);
+            Assert.Equal("", sphereInfo.NotCleanReason);
+            Assert.True(sphereInfo.Volume > 4.0);
+
+            string dir = MeshFormatTestUtil.TempDir();
+            try {
+                var io = Tutorial01MeshCreationAndQueriesExample.CompareFileIo(dir, sphere);
+                var byFmt = io.ToDictionary(x => x.Format);
+                Assert.True(byFmt["stl-binary"].MaxVertexError > 0.05, $"bin stl error={byFmt["stl-binary"].MaxVertexError}");
+                Assert.True(byFmt["stl-ascii"].MaxVertexError < 1e-9, $"asc stl error={byFmt["stl-ascii"].MaxVertexError}");
+                Assert.True(byFmt["ply-binary"].MaxVertexError < 1e-12, $"ply error={byFmt["ply-binary"].MaxVertexError}");
+                Assert.True(byFmt["glb"].MaxVertexError < 1e-5, $"glb error={byFmt["glb"].MaxVertexError}");
+                Assert.True(byFmt["3mf"].MaxVertexError < 1e-9, $"3mf error={byFmt["3mf"].MaxVertexError}");
+                Assert.False(byFmt["stl-binary"].Closed, "binary STL at UTM collapses edges into an unclosed mesh");
+                foreach (string fmt in new[] { "stl-ascii", "ply-binary", "glb", "3mf" })
+                    Assert.True(byFmt[fmt].Closed, fmt);
+            } finally {
+                Directory.Delete(dir, true);
+            }
+
+            var wt = Tutorial01MeshCreationAndQueriesExample.VerifyWatertightQueries(sphere);
+            Assert.Equal(386, wt.WatertightTotalRays);
+            Assert.Equal(386, wt.WatertightHits);
+            Assert.True(wt.InsideInterior);
+            Assert.False(wt.InsideExterior);
+            Assert.Equal(1.0, wt.WindingInterior, 12);
+            Assert.Equal(0.0, wt.WindingExterior, 12);
+            Assert.Equal(0.5, wt.WindingFace, 12);
+            Assert.Equal(0.25, wt.WindingEdge, 12);
+            Assert.Equal(0.125, wt.WindingCorner, 12);
+            Assert.Equal(162, wt.BruteForceCount);
+            Assert.Equal(162, wt.TraversalCount);
+
+            var batch = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 2048);
+            Assert.Equal(2048, batch.QueryCount);
+            Assert.True(batch.RayHits > 1500);
+            Assert.Equal(1024, batch.InsideCount);
+            Assert.Equal(0, batch.RayMismatches);
+            Assert.Equal(0, batch.NearestMismatches);
+            Assert.Equal(0, batch.InsideMismatches);
+            Assert.Equal(0, batch.ExactWindingVsCrossingsMismatches);
+
+            var warmed = Tutorial01MeshCreationAndQueriesExample.CompareSingleVsBatchQueries(sphere, 64, warmupRuns: 1, timedRuns: 3);
+            Assert.Equal(0, warmed.RayMismatches);
+            Assert.Equal(0, warmed.NearestMismatches);
+            Assert.Equal(0, warmed.InsideMismatches);
+            Assert.Equal(0, warmed.ExactWindingVsCrossingsMismatches);
+        }
     }
 }
