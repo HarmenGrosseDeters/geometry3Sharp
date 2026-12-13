@@ -100,7 +100,7 @@
                     </Border>
                     <Border Background="#162032" BorderBrush="#26354D" BorderThickness="1" CornerRadius="5" Padding="8,6" Margin="0,0,4,0">
                         <StackPanel>
-                            <TextBlock x:Name="KpiSpoilLabel" Text="SPOIL DUMP (LOOSE)" FontSize="9.5" Foreground="#94A3B8" />
+                            <TextBlock x:Name="KpiSpoilLabel" Text="SPOIL IN TERRAIN (LOOSE)" FontSize="9.5" Foreground="#94A3B8" />
                             <TextBlock x:Name="KpiSpoil" Text="0 m³" FontSize="14" FontWeight="Bold" Foreground="#34D399" />
                         </StackPanel>
                     </Border>
@@ -122,7 +122,7 @@
                         <Button x:Name="LoadNrwBtn" Content="Load Hambach Pit" Style="{StaticResource PrimaryBtn}" Click="LoadNrw_Click" />
                         <TextBlock x:Name="ShaderLabelText" Text="Shading Mode" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
-                            <ComboBoxItem x:Name="ViewModeItem0" Content="Geological Strata (Reality)" />
+                            <ComboBoxItem x:Name="ViewModeItem0" Content="Synthetic Geological Strata (modelled)" />
                             <ComboBoxItem x:Name="ViewModeItem1" Content="Deposit: Seam Depth &amp; Synthetic Erftsprung" />
                             <ComboBoxItem x:Name="ViewModeItem2" Content="Elevation Contours (20 m) + Strata" />
                         </ComboBox>
@@ -330,7 +330,7 @@
                     </StackPanel>
                 </Expander>
 
-                <Expander x:Name="CertTerrainExpander" Header="Certified Terrain Design (geometry3Sharp)" IsExpanded="False">
+                <Expander x:Name="CertTerrainExpander" Header="Slope Geometry Design (geometry certified, not a stability proof)" IsExpanded="False">
                     <StackPanel>
                         <TextBlock x:Name="CertDirLabelText" Text="Operation" FontSize="10" Foreground="#94A3B8" />
                         <ComboBox x:Name="CertDirCombo" SelectedIndex="0" Margin="0,2,0,4">
@@ -365,7 +365,7 @@
                             </StackPanel>
                         </Grid>
                         <WrapPanel Margin="0,2,0,4">
-                            <Button x:Name="CertDesignBtn" Content="Compute certified design" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
+                            <Button x:Name="CertDesignBtn" Content="Compute slope geometry" Style="{StaticResource PrimaryBtn}" Click="DesignCertifiedSlope_Click" />
                             <Button x:Name="CertApplyBtn" Content="Apply to terrain" Click="ApplyCertifiedSlope_Click" />
                             <Button x:Name="CertClearBtn" Content="Clear overlay" Click="ClearCertifiedSlope_Click" />
                         </WrapPanel>
@@ -496,7 +496,7 @@
 
                 <Expander x:Name="StatsExpander" Header="Material Statistics &amp; Telemetry" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="NoWrap" />
+                        <TextBlock x:Name="MaterialText" FontFamily="Consolas" FontSize="11" Foreground="#E2E8F0" TextWrapping="Wrap" />
                         <Separator Background="#26354D" Margin="0,6" />
                         <TextBlock x:Name="TelemetryText" Text="FPS: -" FontSize="11" FontFamily="Consolas" Foreground="#94A3B8" />
                     </StackPanel>

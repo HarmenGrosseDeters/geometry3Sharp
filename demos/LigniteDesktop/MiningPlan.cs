@@ -182,7 +182,7 @@ namespace LigniteDesktop
 
             ["KpiExcavated"] = ("EXCAVATED (BANK)", "ABGETRAGEN (BANK)"),
             ["KpiCoal"] = ("COAL -> POWER PLANT", "KOHLE -> KRAFTWERK"),
-            ["KpiSpoil"] = ("SPOIL DUMP (LOOSE)", "KIPPE (LOSE)"),
+            ["KpiSpoil"] = ("SPOIL IN TERRAIN (LOOSE)", "KIPPE IM GELÄNDE (LOSE)"),
             ["KpiBelt"] = ("BELT THROUGHPUT", "BANDDURCHSATZ"),
 
             ["TerrainExpander"] = ("Terrain & Deposit View", "Gelände & Lagerstätten-Ansicht"),
@@ -191,7 +191,7 @@ namespace LigniteDesktop
             ["Region20"] = ("20 x 20 km (400 tiles)", "20 x 20 km (400 Kacheln)"),
             ["LoadTerrainBtn"] = ("Load Hambach Pit", "Tagebau Hambach laden"),
             ["ShaderLabel"] = ("Shading Mode", "Darstellung (Shader)"),
-            ["ShaderStrata"] = ("Geological Strata (Reality)", "Geologische Schichten (Realität)"),
+            ["ShaderStrata"] = ("Synthetic Geological Strata (modelled)", "Synthetische Schichten (modelliert)"),
             ["ShaderSeam"] = ("Deposit: Seam Depth & Synthetic Erftsprung", "Lagerstätte: Flöz-Tiefe & synthetischer Erftsprung"),
             ["ShaderContours"] = ("Elevation Contours (20 m) + Strata", "Höhenlinien (20 m) + Schichten"),
             ["SubsurfaceCheck"] = ("Seam surfaces below the terrain (x-ray view)", "Flöz-Horizonte unter Gelände (Röntgenansicht)"),
@@ -287,7 +287,7 @@ namespace LigniteDesktop
             ["ShowSubsidenceCheck"] = ("Show subsidence contour drape", "Senkungs-Overlay anzeigen"),
             ["LifecycleEmptyText"] = ("No mine lifecycle evaluation yet.", "Noch keine Lebenszyklus-Auswertung."),
 
-            ["CertTerrainExpander"] = ("Certified Terrain Design (geometry3Sharp)", "Zertifizierte Böschungskonstruktion (geometry3Sharp)"),
+            ["CertTerrainExpander"] = ("Slope Geometry Design (geometry certified, not a stability proof)", "Böschungsgeometrie (Geometrie zertifiziert, kein Standsicherheitsnachweis)"),
             ["CertDirLabel"] = ("Operation", "Betriebsart"),
             ["CertDirCut"] = ("Cut pit (upward slope)", "Tagebau-Einschnitt (Böschung aufwärts)"),
             ["CertDirFill"] = ("Fill dump (downward cone)", "Kippe / Schüttung (Böschung abwärts)"),
@@ -297,10 +297,10 @@ namespace LigniteDesktop
             ["CertRampCheck"] = ("Include R1 haul ramp", "R1-Transportrampe einbauen"),
             ["CertRampGradeLabel"] = ("Ramp grade (%)", "Rampenneigung (%)"),
             ["CertSafetyDistLabel"] = ("Crest setback (m)", "Sicherheitsabstand (m)"),
-            ["CertDesignBtn"] = ("Compute certified design", "Zertifiziert berechnen"),
+            ["CertDesignBtn"] = ("Compute slope geometry", "Böschungsgeometrie berechnen"),
             ["CertApplyBtn"] = ("Apply to terrain", "Auf Gelände anwenden"),
             ["CertClearBtn"] = ("Clear overlay", "Overlay löschen"),
-            ["CertEmptyText"] = ("Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) & TerrainSafetyLines.", "Nutzt Abbau-/Kipp-Umring (oder Gruben-Achteck) mit TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D-Schichten) & TerrainSafetyLines."),
+            ["CertEmptyText"] = ("Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) & TerrainSafetyLines. " + DemoLabels.CertifiedSlopeScopeEn, "Nutzt Abbau-/Kipp-Umring (oder Gruben-Achteck) mit TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D-Schichten) & TerrainSafetyLines. " + DemoLabels.CertifiedSlopeScopeDe),
 
             ["BaggerExpander"] = ("Excavator Spec", "Bagger-Typ"),
             ["MethodExpander"] = ("Cutting Method", "Abbauverfahren"),
@@ -410,5 +410,26 @@ namespace LigniteDesktop
             }
             return missing;
         }
+    }
+
+    /// <summary> Wording of claims the demo may make. One place, so the UI, the MCP tools and the tests say the same thing. </summary>
+    public static class DemoLabels
+    {
+        /// <summary> Seam shift assumed by the sensitivity study of <see cref="SliceOptimizer"/> (uniform in +/- this many metres). </summary>
+        public const double SensitivityShiftM = 6.0;
+
+        public const string CertifiedSlopeScopeEn =
+            "Geometry certified only: every slope triangle is verified exactly to be no steeper than the specified face angle, and the composite surface lies within the stated tolerance of the ideal cut/fill surface. "
+            + "This is not a geotechnical stability proof: strength, groundwater and failure mechanisms are not assessed.";
+
+        public const string CertifiedSlopeScopeDe =
+            "Nur die Geometrie ist zertifiziert: jedes Böschungsdreieck ist exakt als nicht steiler als der vorgegebene Böschungswinkel geprüft, und die Gesamtfläche liegt innerhalb der angegebenen Toleranz um die ideale Abtrags-/Auftragsfläche. "
+            + "Das ist kein geotechnischer Standsicherheitsnachweis: Scherfestigkeit, Grundwasser und Versagensmechanismen werden nicht bewertet.";
+
+        public const string SensitivityStudyEn =
+            "Sensitivity study, not a calibrated uncertainty: 25 draws of a seam shift assumed uniform within +/-6 m; P10/P50/P90 are percentiles of those draws only.";
+
+        public const string SensitivityStudyDe =
+            "Sensitivitätsstudie, keine kalibrierte Unsicherheit: 25 Ziehungen einer angenommenen, gleichverteilten Flözverschiebung von +/-6 m; P10/P50/P90 sind nur Perzentile dieser Ziehungen.";
     }
 }

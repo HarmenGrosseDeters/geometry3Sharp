@@ -282,6 +282,18 @@ namespace LigniteDesktop
 
         public void Stop() => IsActive = false;
 
+        /// <summary> True after <see cref="Stop"/> while the machines still exist: belts and spreaders stand still (nothing is delivered), they are not handed to the manual spreader. </summary>
+        public bool FreezesBelts => HasMachines && !IsActive;
+
+        /// <summary> Terrain counters at the start of the current run; the mass balance of a run is measured against it. </summary>
+        public MassBalanceBaseline RunBaseline { get; private set; }
+
+        void BeginRun(DgmTileStore store, ConveyorNetwork net)
+        {
+            net.ResetRunCounters();
+            RunBaseline = MassBalanceBaseline.Capture(store);
+        }
+
         public void Clear()
         {
             IsActive = false;
@@ -496,6 +508,7 @@ namespace LigniteDesktop
                 Excavators.Add(unit);
             }
 
+            BeginRun(store, net);
             IsActive = true;
             return opt.Summary;
         }
@@ -735,6 +748,7 @@ namespace LigniteDesktop
                 Excavators.Add(unit);
             }
 
+            BeginRun(store, net);
             IsActive = true;
             string modeStr = (hasExcZone || hasDumpZone) ? "Halbautomatik" : "Auto-Betrieb";
             return $"{modeStr} aktiv: {Excavators.Count} Bagger · {Spreaders.Count} Absetzer · Bandverteiler -> Kohle/Kippe.";

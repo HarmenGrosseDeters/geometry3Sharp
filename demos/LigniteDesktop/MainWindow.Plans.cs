@@ -74,7 +74,7 @@ namespace LigniteDesktop
             RebuildPlan();
             RefreshOverlay();
             if (_store == null || string.IsNullOrEmpty(p.Terrain.Id)) return "";
-            return MinePlan.TerrainRefOf(_store).Id == p.Terrain.Id ? "" : "The plan was made on a different terrain (" + p.Terrain.Summary + "); points may lie outside the loaded area.";
+            return MinePlan.TerrainRefOf(_store).Id == p.Terrain.Id ? "" : "The plan was made on a different terrain state (" + p.Terrain.Summary + "): another region or heights changed by mining or design; points may lie outside the loaded area or on different ground.";
         }
 
         void SavePlan_Click(object sender, RoutedEventArgs e)

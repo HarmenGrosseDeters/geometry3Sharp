@@ -556,6 +556,7 @@ namespace geometry3Sharp.Tests
             Assert.True(removed > 50_000.0);
             Assert.Equal(0.0, filled, 6);
             Assert.Equal(removed, terrain.ExcavatedM3, 6);
+            Assert.Equal(removed, terrain.RemovedWithoutBeltM3, 6);   // a slope-design cut never goes on a belt: booked as its own line
             Assert.True(terrain.SampleHeight(600.0, 500.0) < 80.0f);
             Assert.Equal(80.0f, terrain.SampleHeight(625.0, 500.0), 1);
         }

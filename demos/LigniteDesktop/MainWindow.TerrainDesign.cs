@@ -97,7 +97,7 @@ namespace LigniteDesktop
                 return;
             }
             var sb = new StringBuilder();
-            sb.AppendLine($"Status: {rep.Status} ({rep.StatusKind}) · Certified={rep.Certified} · LocalFrame={rep.LocalFrameUsed}");
+            sb.AppendLine($"Status: {rep.Status} ({rep.StatusKind}) · GeometryCertified={rep.Certified} (slope angle and tolerance only; not a stability proof) · LocalFrame={rep.LocalFrameUsed}");
             sb.AppendLine($"TIN: {rep.TinTriangles} tris (err<={rep.TinSurfaceErrorM:F2} m) · Shell: {rep.SlopeTriangles} tris");
             sb.AppendLine($"Geometry: {rep.BenchCount} bench(es), face {rep.FaceSlopeDeg:F1}°, inter-ramp {rep.InterRampAngleDeg:F1}°, min berm {rep.MinBermWidthM:F1} m, R1 ramp={rep.RampBuilt}");
             sb.AppendLine($"Volumes (3D bands): Cut {rep.CutVolumeM3:N0} m³ (Coal {rep.CoalCutTonnes:N0} t, OB {rep.OverburdenCutM3:N0} m³) · Fill {rep.FillVolumeM3:N0} m³");

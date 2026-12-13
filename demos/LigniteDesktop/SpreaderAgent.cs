@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 namespace LigniteDesktop
@@ -54,6 +55,12 @@ namespace LigniteDesktop
         public double PendingBankM3 { get; private set; }
         public double DumpedBankM3 { get; private set; }
         public double DumpedLooseM3 { get; private set; }
+        /// <summary> bank m3 this spreader received from the belts (= dumped + pending) </summary>
+        public double ReceivedBankM3 { get; private set; }
+        /// <summary> loose m3 the terrain really received from this spreader (measured on the stored heights) </summary>
+        public double PlacedLooseM3 { get; private set; }
+        /// <summary> dumped (requested) minus placed loose volume: the part of the request that did not become geometry (positive) or overfill (negative) </summary>
+        public double DumpDeviationLooseM3 => DumpedLooseM3 - PlacedLooseM3;
         bool _passWrapped;
         double _passDumpedBankM3;
 
@@ -73,6 +80,8 @@ namespace LigniteDesktop
             PendingBankM3 = 0;
             DumpedBankM3 = 0;
             DumpedLooseM3 = 0;
+            ReceivedBankM3 = 0;
+            PlacedLooseM3 = 0;
             BswDistanceM = 40.0;
             BoomSlew = 0f;
             SlewDirection = 1;
@@ -114,6 +123,7 @@ namespace LigniteDesktop
             if (materialClass == 3 || bankVolumeM3 <= 0) return;
             LastMaterialClass = materialClass;
             PendingBankM3 += bankVolumeM3;
+            ReceivedBankM3 += bankVolumeM3;
         }
 
         public void Step(double simDt, DgmTileStore store, ConveyorSegment dumpBench, out List<int> touchedTiles, bool flushAll = false)
@@ -165,7 +175,8 @@ namespace LigniteDesktop
                 }
 
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
-                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose);
+                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
+                PlacedLooseM3 += placedLoose;
                 DumpedBankM3 += dumpBank;
                 DumpedLooseM3 += looseVol;
                 _passDumpedBankM3 += dumpBank;
@@ -184,5 +195,147 @@ namespace LigniteDesktop
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Closed material balance of the demo, independent of WPF and DirectX. Three quantities are kept apart and never mixed:
+    /// bank volume (m3 in the ground), loose volume (m3 after the swell factor) and tonnes (coal only, bunker books).
+    /// Every line is either a measured quantity or a residual. A residual is not hidden: it is the deviation the UI and the tests show.
+    /// <list type="bullet">
+    /// <item>Mined = enqueued on the belts + removed without belt (manual carves, slope design cuts) + unbooked (class split rounding; a deviation).</item>
+    /// <item>Enqueued = coal delivered + overburden delivered + on belts / in belt queues + dropped at topology rebuild + belt residual (should be 0).</item>
+    /// <item>Overburden delivered = received by spreaders + routing loss (a packet whose spreader does not exist; should be 0).</item>
+    /// <item>Received by spreaders = dumped + pending (still open buffer); dumped loose = placed in the terrain + deviation.</item>
+    /// <item>Coal delivered (tonnes) = bunker stock + drawn by the plant + rejected by the full bunker.</item>
+    /// </list>
+    /// </summary>
+    public sealed class MassBalanceBaseline
+    {
+        public double MinedBankM3 { get; private set; }
+        public double RemovedWithoutBeltBankM3 { get; private set; }
+        public double SpoilLooseM3 { get; private set; }
+        public double SpoilRequestedLooseM3 { get; private set; }
+        public static MassBalanceBaseline Capture(DgmTileStore s) => s == null ? new MassBalanceBaseline() : new MassBalanceBaseline {
+            MinedBankM3 = s.ExcavatedM3, RemovedWithoutBeltBankM3 = s.RemovedWithoutBeltM3, SpoilLooseM3 = s.SpoilLooseM3, SpoilRequestedLooseM3 = s.SpoilRequestedLooseM3 };
+    }
+
+    public sealed class MassBalanceReport
+    {
+        // bank m3
+        public double MinedBankM3 { get; set; }
+        public double EnqueuedBankM3 { get; set; }
+        /// <summary> removed by manual carves without the conveyor and by slope-design cuts: booked, not a deviation </summary>
+        public double RemovedWithoutBeltBankM3 { get; set; }
+        /// <summary> mined - enqueued - removed without belt: class-split rounding and anything unbooked; 0 when the books close </summary>
+        public double MinedUnbookedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double OnBeltsBankM3 { get; set; }
+        public double DiscardedOnRebuildBankM3 { get; set; }
+        public double BeltResidualBankM3 { get; set; }
+        public double SpreaderReceivedBankM3 { get; set; }
+        public double SpreaderRoutingLossBankM3 { get; set; }
+        public double SpreaderPendingBankM3 { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double SpreaderResidualBankM3 { get; set; }
+
+        // loose m3
+        public double SwellFactor { get; set; } = SpreaderAgent.SwellFactor;
+        public double DumpRequestedLooseM3 { get; set; }
+        public double DumpPlacedLooseM3 { get; set; }
+        public double DumpDeviationLooseM3 { get; set; }
+        public double DumpPendingLooseM3 { get; set; }
+        /// <summary> received (bank) * swell - placed - pending - deviation; 0 when the books close </summary>
+        public double DumpResidualLooseM3 { get; set; }
+        /// <summary> loose volume the whole terrain received, from any source (spreaders, heaps, slope fills) </summary>
+        public double TerrainSpoilLooseM3 { get; set; }
+        /// <summary> loose volume that dump calls requested on the terrain, from any source </summary>
+        public double TerrainSpoilRequestedLooseM3 { get; set; }
+
+        // tonnes (coal)
+        public double CoalDeliveredTonnes { get; set; }
+        public double BunkerStoredTonnes { get; set; }
+        public double PlantDrawnTonnes { get; set; }
+        public double BunkerRejectedTonnes { get; set; }
+        public double CoalResidualTonnes { get; set; }
+
+        public static MassBalanceReport Build(DgmTileStore store, ConveyorNetwork net, IEnumerable<SpreaderAgent> spreaders, MassBalanceBaseline since = null)
+        {
+            since ??= new MassBalanceBaseline();
+            var r = new MassBalanceReport();
+            var sp = spreaders?.Where(s => s != null).ToList() ?? new List<SpreaderAgent>();
+            if (store != null) {
+                r.MinedBankM3 = store.ExcavatedM3 - since.MinedBankM3;
+                r.TerrainSpoilLooseM3 = store.SpoilLooseM3 - since.SpoilLooseM3;
+                r.TerrainSpoilRequestedLooseM3 = store.SpoilRequestedLooseM3 - since.SpoilRequestedLooseM3;
+            }
+            if (net != null) {
+                r.EnqueuedBankM3 = net.TotalEnqueuedBankM3;
+                r.CoalDeliveredBankM3 = net.CoalDeliveredBankM3;
+                r.OverburdenDeliveredBankM3 = net.OverburdenDeliveredBankM3;
+                r.OnBeltsBankM3 = net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3;
+                r.DiscardedOnRebuildBankM3 = net.DiscardedOnRebuildBankM3;
+                r.BeltResidualBankM3 = r.EnqueuedBankM3 - r.CoalDeliveredBankM3 - r.OverburdenDeliveredBankM3 - r.OnBeltsBankM3 - r.DiscardedOnRebuildBankM3;
+                r.CoalDeliveredTonnes = net.Bunker.TotalDeliveredTonnes;
+                r.BunkerStoredTonnes = net.Bunker.StoredTonnes;
+                r.PlantDrawnTonnes = net.Bunker.TotalPowerPlantDrawTonnes;
+                r.BunkerRejectedTonnes = net.Bunker.RejectedTonnes;
+                r.CoalResidualTonnes = r.CoalDeliveredTonnes - r.BunkerStoredTonnes - r.PlantDrawnTonnes - r.BunkerRejectedTonnes;
+            }
+            r.RemovedWithoutBeltBankM3 = (store?.RemovedWithoutBeltM3 ?? 0.0) - since.RemovedWithoutBeltBankM3;
+            r.MinedUnbookedBankM3 = r.MinedBankM3 - r.EnqueuedBankM3 - r.RemovedWithoutBeltBankM3;
+
+            foreach (var s in sp) {
+                r.SpreaderReceivedBankM3 += s.ReceivedBankM3;
+                r.SpreaderPendingBankM3 += s.PendingBankM3;
+                r.SpreaderDumpedBankM3 += s.DumpedBankM3;
+                r.DumpRequestedLooseM3 += s.DumpedLooseM3;
+                r.DumpPlacedLooseM3 += s.PlacedLooseM3;
+            }
+            r.SpreaderRoutingLossBankM3 = r.OverburdenDeliveredBankM3 - r.SpreaderReceivedBankM3;
+            r.SpreaderResidualBankM3 = r.SpreaderReceivedBankM3 - r.SpreaderPendingBankM3 - r.SpreaderDumpedBankM3;
+            r.DumpDeviationLooseM3 = r.DumpRequestedLooseM3 - r.DumpPlacedLooseM3;
+            r.DumpPendingLooseM3 = r.SpreaderPendingBankM3 * r.SwellFactor;
+            r.DumpResidualLooseM3 = r.SpreaderReceivedBankM3 * r.SwellFactor - r.DumpPlacedLooseM3 - r.DumpPendingLooseM3 - r.DumpDeviationLooseM3;
+            return r;
+        }
+
+        /// <summary> The identities that must hold exactly (up to rounding): belt, spreader and bunker books. Deviations (no belt, dump placement) are not residuals. </summary>
+        public bool Closes(double tolerance = 1e-6)
+            => Math.Abs(BeltResidualBankM3) <= tolerance * Math.Max(1.0, EnqueuedBankM3)
+            && Math.Abs(SpreaderResidualBankM3) <= tolerance * Math.Max(1.0, SpreaderReceivedBankM3)
+            && Math.Abs(DumpResidualLooseM3) <= tolerance * Math.Max(1.0, SpreaderReceivedBankM3 * SwellFactor)
+            && Math.Abs(CoalResidualTonnes) <= tolerance * Math.Max(1.0, CoalDeliveredTonnes);
+
+        /// <summary> Fixed-width lines for the material panel: measured parts first, then every deviation with its sign. </summary>
+        public IReadOnlyList<string> Lines(bool de)
+        {
+            string m3 = "m³";
+            var l = new List<string> {
+                de ? "Massenbilanz (Bank-m³ · lose m³ · t getrennt)" : "Mass balance (bank m³ · loose m³ · t kept apart)",
+                de ? $"Abgebaut {MinedBankM3:N0} = Band {EnqueuedBankM3:N0} + ohne Band {RemovedWithoutBeltBankM3:N0} + ungebucht {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (Bank)"
+                   : $"Mined {MinedBankM3:N0} = belts {EnqueuedBankM3:N0} + removed without belt {RemovedWithoutBeltBankM3:N0} + unbooked {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (bank)",
+                de ? $"Band {EnqueuedBankM3:N0} = Kohle {CoalDeliveredBankM3:N0} + Abraum {OverburdenDeliveredBankM3:N0} + unterwegs {OnBeltsBankM3:N0} + beim Umbau verworfen {DiscardedOnRebuildBankM3:N0} + Rest {BeltResidualBankM3:N0} {m3}"
+                   : $"Belts {EnqueuedBankM3:N0} = coal {CoalDeliveredBankM3:N0} + OB {OverburdenDeliveredBankM3:N0} + on belts {OnBeltsBankM3:N0} + dropped at rebuild {DiscardedOnRebuildBankM3:N0} + residual {BeltResidualBankM3:N0} {m3}",
+                de ? $"Kippe: empfangen {SpreaderReceivedBankM3:N0} {m3} (Bank) · offen {SpreaderPendingBankM3:N0} · Fehlleitung {SpreaderRoutingLossBankM3:N0}"
+                   : $"Dump: received {SpreaderReceivedBankM3:N0} {m3} (bank) · open {SpreaderPendingBankM3:N0} · misrouted {SpreaderRoutingLossBankM3:N0}",
+                de ? $"Kippe lose: angefordert {DumpRequestedLooseM3:N0} · im Gelände {DumpPlacedLooseM3:N0} · Abweichung {DumpDeviationLooseM3:+#,0;-#,0;0} {m3}"
+                   : $"Dump loose: requested {DumpRequestedLooseM3:N0} · placed in terrain {DumpPlacedLooseM3:N0} · deviation {DumpDeviationLooseM3:+#,0;-#,0;0} {m3}",
+                de ? $"Kohle t: geliefert {CoalDeliveredTonnes:N0} = Bunker {BunkerStoredTonnes:N0} + Kraftwerk {PlantDrawnTonnes:N0} + abgewiesen {BunkerRejectedTonnes:N0}"
+                   : $"Coal t: delivered {CoalDeliveredTonnes:N0} = bunker {BunkerStoredTonnes:N0} + plant {PlantDrawnTonnes:N0} + rejected {BunkerRejectedTonnes:N0}",
+            };
+            return l;
+        }
+
+        /// <summary> Anonymous object for the MCP telemetry. </summary>
+        public object ToTelemetry() => new {
+            bankM3 = new { mined = MinedBankM3, enqueued = EnqueuedBankM3, removedWithoutBelt = RemovedWithoutBeltBankM3, minedUnbooked = MinedUnbookedBankM3, coalDelivered = CoalDeliveredBankM3,
+                overburdenDelivered = OverburdenDeliveredBankM3, onBelts = OnBeltsBankM3, discardedOnRebuild = DiscardedOnRebuildBankM3, beltResidual = BeltResidualBankM3, spreaderReceived = SpreaderReceivedBankM3,
+                spreaderPending = SpreaderPendingBankM3, spreaderDumped = SpreaderDumpedBankM3, routingLoss = SpreaderRoutingLossBankM3, spreaderResidual = SpreaderResidualBankM3 },
+            looseM3 = new { swellFactor = SwellFactor, requested = DumpRequestedLooseM3, placed = DumpPlacedLooseM3, deviation = DumpDeviationLooseM3,
+                pending = DumpPendingLooseM3, residual = DumpResidualLooseM3, terrainReceived = TerrainSpoilLooseM3, terrainRequested = TerrainSpoilRequestedLooseM3 },
+            tonnesCoal = new { delivered = CoalDeliveredTonnes, bunkerStored = BunkerStoredTonnes, plantDrawn = PlantDrawnTonnes, bunkerRejected = BunkerRejectedTonnes, residual = CoalResidualTonnes },
+            closes = Closes()
+        };
     }
 }
