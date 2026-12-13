@@ -19,14 +19,18 @@ K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature F
 
 ## Biharmonic displacement deformation (`BiharmonicMeshDeformer`)
 
-Implemented from the papers; no libigl source (MPL) or other solver code was read or ported. The solve uses the existing `SparseCholesky`.
+Implemented from the papers; no libigl source (MPL), CSparse, CHOLMOD, or other solver code was read or ported. Uses the existing `SparseCholesky`.
 
 | Part | Source |
 |---|---|
 | Squared-Laplacian displacement energy `L^T M^-1 L` with a lumped mass matrix and equality constraints (sections 3.1 and 3.4; the paper's bounds, skinning weights and affine handles are not implemented) | A. Jacobson, I. Baran, J. Popović, O. Sorkine, *Bounded Biharmonic Weights for Real-Time Deformation*, ACM Trans. Graph. 30(4), 2011, [doi:10.1145/1964921.1964973](https://doi.org/10.1145/1964921.1964973) |
 | Cotangent stiffness matrix of a triangle mesh | U. Pinkall, K. Polthier, *Computing Discrete Minimal Surfaces and Their Conjugates*, Experimental Mathematics 2(1), 1993, [doi:10.1080/10586458.1993.10504266](https://doi.org/10.1080/10586458.1993.10504266) |
 | Barycentric (one third of each incident triangle) lumped mass | M. Meyer, M. Desbrun, P. Schröder, A. H. Barr, *Discrete Differential-Geometry Operators for Triangulated 2-Manifolds*, VisMath 2002 (Springer, 2003), [doi:10.1007/978-3-662-05105-4_2](https://doi.org/10.1007/978-3-662-05105-4_2) |
-| Biharmonic energy as the thin-plate / membrane minimizer with point constraints (the continuous background) | M. Botsch, O. Sorkine, *On Linear Variational Surface Deformation Methods*, IEEE TVCG 14(1), 2008, [doi:10.1109/TVCG.2007.1054](https://doi.org/10.1109/TVCG.2007.1054) |
+| Mixed KKT / Schur complement saddle-point formulation avoiding condition squaring | M. Botsch, O. Sorkine, *On Linear Variational Surface Deformation Methods*, IEEE TVCG 14(1), 2008, [doi:10.1109/TVCG.2007.1054](https://doi.org/10.1109/TVCG.2007.1054); A. Jacobson, E. Tosun, O. Sorkine, D. Zorin, *Mixed Finite Elements for Variational Surface Modeling*, SGP 2010, [doi:10.1111/j.1467-8659.2010.01765.x](https://doi.org/10.1111/j.1467-8659.2010.01765.x) |
+| Sparse orthogonal factorization by Givens rotations (`SparseQR` fallback) | A. George, M. T. Heath, *Solution of sparse linear least squares problems using Givens rotations*, Linear Algebra Appl. 34, 69–83, 1980 |
+| Corrected semi-normal equations (CSNE) refinement for sparse QR and least squares | Å. Björck, *Iterative refinement of linear least squares solutions I*, BIT 7(4), 257–278, 1967; Å. Björck, *Numerical Methods for Least Squares Problems*, SIAM, 1996 |
+| Iterative refinement and forward/backward error bounds | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM, 2002 |
+| Error-free `TwoSum` and Dekker split `TwoProduct` (no FMA) | D. E. Knuth, *The Art of Computer Programming*, Vol. 2, Theorem B, 1969; T. J. Dekker, *A floating-point technique for extending the available precision*, Numer. Math. 18, 224–242, 1971 |
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
