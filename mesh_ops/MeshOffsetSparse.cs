@@ -106,7 +106,7 @@ namespace gs
             var band = new SparseBand();
             double ad = Math.Abs(d);
             if (nx > SparseMaxAxis || ny > SparseMaxAxis || nz > SparseMaxAxis) { band.TooLarge = true; return band; }
-            long maxStored = Math.Min(MaxGridNodes, 1L << 28);
+            long maxStored = Math.Min(MaxStoredNodes, 1L << 28);
             double reach = 1.5 * h;
             Func<int, int, int, double> uAt = (i, j, l) => {
                 double dsq;
@@ -154,7 +154,8 @@ namespace gs
                 if (keptCount == 0) { band.Cells = new List<Vector3i>(); band.NothingKept = true; band.Value = (Vector3i nd) => -cap; return band; }
                 if (k == 0) break;
                 // children inside the grid
-                long[] next = new long[Math.Min((long)keptCount * 8, int.MaxValue - 64)];
+                if ((long)keptCount * 8 > int.MaxValue - 64) { band.TooLarge = true; return band; }     // the array of the children
+                long[] next = new long[(long)keptCount * 8];
                 int nextCount = 0, km = k - 1;
                 for (int q = 0; q < keptCount; ++q) {
                     int I = unpackI(kept[q]) * 2, J = unpackJ(kept[q]) * 2, L = unpackL(kept[q]) * 2;

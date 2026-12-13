@@ -111,13 +111,16 @@ namespace gs
         /// <summary> how often a result triangle is split (into 4) for the band certificate before its bound is taken as it is; negative is InvalidParameters </summary>
         public int MaxBandSplitDepth = 6;
         /// <summary>
-        /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs, and the limit counts the nodes it stores (#2624; GridTooLarge if the band
-        /// does not fit, or an axis has more than 2^21 cells; a level of the pruning may not keep more cells than this either: a memory guard). Memory: about 17 bytes per dense node alive together (distance, field,
-        /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. A stored node of the sparse grid costs about 60 bytes (hash, keys, distance, side, field) and about 430 bytes with the
-        /// contouring, so a sparse grid at the limit needs far more memory than a dense one (lower the limit for it); the arrays of the sparse grid are limited to 2^28 nodes. Grids above 2^28 nodes (2 GB of doubles, the
+        /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs (#2624), bounded by MaxStoredNodes instead. About 17 bytes per node are alive together (distance, field,
+        /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. Grids above 2^28 nodes (2 GB of doubles, the
         /// array limit of net48 without gcAllowVeryLargeObjects) or above 2^31 nodes along an axis are always refused.
         /// </summary>
         public long MaxGridNodes = 64000000;
+        /// <summary>
+        /// The sparse grid (where the dense one exceeds MaxGridNodes) refuses a band with more stored nodes than this (GridTooLarge); no pruning level may keep more cells than this either (a memory guard).
+        /// A stored node costs about 60 bytes in the sparse phase and about 430 bytes with the contouring (measured, #2679): the default of 10 million is about 4 GB at most. Never more than 2^28.
+        /// </summary>
+        public long MaxStoredNodes = 10000000;
         /// <summary>
         /// How often the cell is halved (8 times the nodes each) when nothing was found at the grid but the distances at the nodes cannot exclude a part thinner
         /// than the grid between them (an inset leaving a part thinner than about a cell, #1597): the first grid is the same for every input, and only

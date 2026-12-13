@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// The narrow-band (sparse) grid of MeshOffset (#2624, docs/design/MESH_OFFSET_NARROW_BAND.md): it must give the result of the dense grid bit
     /// for bit wherever both run (forced here with MeshOffset.ForceSparseForTests), in every similarity frame, serial and parallel, and it
-    /// carries MaxGridNodes as a limit on the stored nodes.
+    /// is bounded by MaxStoredNodes (the dense limit MaxGridNodes only chooses the path).
     /// </summary>
     public class MeshOffsetSparseTests
     {
@@ -266,13 +266,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Success, small.ResultStatus);
             if (small.UsedSparseGrid) AssertSame(reference, small);
             // the stored nodes exactly are allowed, one less is not
-            MeshOffset exact = Run(m, 0.2, 0.125, true, true, o => o.MaxGridNodes = stored);
+            MeshOffset exact = Run(m, 0.2, 0.125, true, true, o => o.MaxStoredNodes = stored);
             Assert.Equal(MeshOffset.Status.Success, exact.ResultStatus);
             Assert.Equal(stored, exact.SparseStoredNodes);
-            MeshOffset one = Run(m, 0.2, 0.125, true, true, o => o.MaxGridNodes = stored - 1);
+            MeshOffset one = Run(m, 0.2, 0.125, true, true, o => o.MaxStoredNodes = stored - 1);
             Assert.Equal(MeshOffset.Status.GridTooLarge, one.ResultStatus);
             // below the stored nodes: GridTooLarge
-            MeshOffset tight = Run(m, 0.2, 0.125, true, true, o => o.MaxGridNodes = stored / 2);
+            MeshOffset tight = Run(m, 0.2, 0.125, true, true, o => o.MaxStoredNodes = stored / 2);
             Assert.Equal(MeshOffset.Status.GridTooLarge, tight.ResultStatus);
             Assert.Null(tight.Result);
         }
@@ -293,7 +293,7 @@ namespace geometry3Sharp.Tests
             double steiner = 1 + 6 * r + Math.PI * 3 * r * r + 4.0 / 3.0 * Math.PI * r * r * r;
             double vol = MeshMeasurements.VolumeArea(o.Result, o.Result.TriangleIndices(), o.Result.GetVertex).x;
             Assert.True(Math.Abs(vol - steiner) < 7 * o.BandDeviation, $"{vol} vs {steiner}");
-            var tight = new MeshOffset(m, r) { RelativeCellSize = 0.2, MaxGridNodes = 50000 };
+            var tight = new MeshOffset(m, r) { RelativeCellSize = 0.2, MaxGridNodes = 1000000, MaxStoredNodes = 50000 };
             Assert.False(tight.Compute());
             Assert.Equal(MeshOffset.Status.GridTooLarge, tight.ResultStatus);
         }
@@ -320,9 +320,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0025, sparse.UsedCellSize, 12);
         }
 
-        // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxGridNodes = the stored nodes is allowed, one less is not
+        // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxStoredNodes = the stored nodes is allowed, one less is not
         [Fact]
-        public void ScatteredParts_MaxGridNodesAtTheStoredNodes_Succeeds()
+        public void ScatteredParts_MaxStoredNodesAtTheStoredNodes_Succeeds()
         {
             var m = new DMesh3();
             var ed = new MeshEditor(m);
@@ -332,10 +332,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Success, big.ResultStatus);
             Assert.True(big.UsedSparseGrid);
             long stored = big.SparseStoredNodes;
-            MeshOffset exact = Run(m, 0.05, 0.5, false, true, o => o.MaxGridNodes = stored);
+            MeshOffset exact = Run(m, 0.05, 0.5, false, true, o => o.MaxStoredNodes = stored);
             Assert.Equal(MeshOffset.Status.Success, exact.ResultStatus);
             Assert.Equal("", Invariance.Difference(big.Result, exact.Result));
-            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(m, 0.05, 0.5, false, true, o => o.MaxGridNodes = stored - 1).ResultStatus);
+            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(m, 0.05, 0.5, false, true, o => o.MaxStoredNodes = stored - 1).ResultStatus);
         }
 
         [Fact]
