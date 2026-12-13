@@ -25,7 +25,7 @@ import thingi_pairs as tp
 OPS = ["union", "intersection", "difference"]
 KINDS = {"normal": "pairs.csv", "size": "pairs_size.csv", "cgal": "pairs_cgal_sample.csv"}
 CLASS_OF = {"normal": "thingi-pairs", "size": "thingi-pairs-size", "cgal": "thingi-pairs"}
-ALL_METHODS = ["ours", "manifold", "cgal_epeck"]
+ALL_METHODS = ["ours", "manifold", "cgal_epeck", "ours_labels"]
 SLOW_S = (5, 20)        # operations above these times are counted (CLAUDE.md: a test above 5 s is slow, a library operation above 20 s a potential defect)
 
 def read_list(kind):
@@ -267,6 +267,49 @@ def compare(base_paths, final_paths, method="ours", floor_ms=100):
     compare.regressions = len(lost)
     return "\n".join(out)
 
+def labels(base_paths, final_paths, method="ours_labels"):
+    """#2709: the method ours_labels of two runs (the library of master and the one with the fix; the same workflow, the same shard sizes).
+    Per pair and operation: the grouped result must be the plain result bit for bit (geom_identical), the two runs must have the same
+    geometry (geom_hash), and a different label_hash is a label change. The canary (the scene of #2709) must be right in the final run
+    and wrong in the baseline, or the comparison is invalid."""
+    base, final = load([base_paths] if isinstance(base_paths, str) else base_paths), load([final_paths] if isinstance(final_paths, str) else final_paths)
+    keys = sorted(k for k in base if k[2] == method and k in final)
+    n = same_geom = changed = notident = canary_b = canary_f = 0
+    changes, geomdiff = [], []
+    for k in keys:
+        for op in OPS:
+            rb, rf = base[k].get(f"{op}_label_hash"), final[k].get(f"{op}_label_hash")
+            if rb is None or rf is None:
+                continue
+            n += 1
+            tag = f"{k[0]} {k[1]} {op}"
+            if base[k].get(f"{op}_geom_identical") is False or final[k].get(f"{op}_geom_identical") is False:
+                notident += 1
+            if base[k].get(f"{op}_geom_hash") == final[k].get(f"{op}_geom_hash"):
+                same_geom += 1
+                if rb != rf:
+                    changed += 1
+                    changes.append((tag, base[k].get(f"{op}_area_g1"), final[k].get(f"{op}_area_g1"), base[k].get(f"{op}_area_g2"), final[k].get(f"{op}_area_g2")))
+            else:
+                geomdiff.append(tag)
+    first = base[keys[0]] if keys else {}
+    firstf = final[keys[0]] if keys else {}
+    def canary(r):
+        return (r.get("union_canary_overlap_tris"), r.get("union_canary_overlap_group2_tris"))
+    cb, cf = canary(first), canary(firstf)
+    valid = bool(keys) and cf[0] and cf[0] == cf[1] and cb[0] != cb[1]
+    out = [f"Labels (#2709), method {method}: {len(keys)} pairs in both runs, {n} operations with rows in both.", "",
+           "| | operations |", "|---|---|",
+           f"| grouped result differs from the plain result (informational, by design: group boundaries are kept) | {notident} |",
+           f"| same geometry hash in both runs | {same_geom} |",
+           f"| different geometry hash (the libraries differ in geometry) | {len(geomdiff)} |",
+           f"| same geometry, different labels | {changed} |", "",
+           f"Canary (overlap triangles, of them group 2): baseline {cb}, final {cf}. Comparison valid: {valid}."]
+    if changes:
+        out += ["", "| pair and operation | area g1 before | area g1 after | area g2 before | area g2 after |", "|---|---|---|---|---|"]
+        out += [f"| {t} | {a} | {b} | {c} | {d} |" for t, a, b, c, d in changes[:100]]
+    return "\n".join(out)
+
 def main(a):
     def opt(name, default, cast=str):
         return cast(a[a.index(name) + 1]) if name in a else default
@@ -276,6 +319,7 @@ def main(a):
     elif a[:1] == ["shard"]: write_shard(a[1], int(a[2]), int(a[3]), a[4])
     elif a[:1] == ["fetch"]: cmd_fetch(a[1], a[2])
     elif a[:1] == ["summary"]: print(summary(a[1:]))
+    elif a[:1] == ["labels"]: print(labels(a[1], a[2]))
     elif a[:1] == ["compare"]:
         print(compare(a[1], a[2], opt("--method", "ours"), opt("--floor-ms", 100, float)))
         if "--strict" in a and compare.regressions:

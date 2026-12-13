@@ -46,6 +46,9 @@ def commands(method, op, a, b, out):
     if method in ("ours", "ours_closed"):
         # (ours_closed: the library default, open inputs refused; ours: AllowOpenMeshes, as the benchmark has always run it)
         return tool + ["run", a, b, op, out + ".off"]
+    if method == "ours_labels":
+        # PreserveTriangleGroups + TrackFaceProvenance next to the plain run, labels of #2709 (LabelRun.cs); writes no result file
+        return tool + ["run-labels", a, b, op]
     if method in ("pipeline", "pipeline_cad"):
         # SolidBooleanPipeline (input repair, exact boolean, reduction, final check); pipeline_cad: InputGrid relative to the model size
         return tool + ["run-pipeline", a, b, op, out + ".off", "cad" if method == "pipeline_cad" else "default"]
