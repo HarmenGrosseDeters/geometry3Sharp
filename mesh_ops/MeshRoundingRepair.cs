@@ -2031,7 +2031,7 @@ namespace g3
             // Only active for normal runs with axes enabled (skipExact == false stays the ground-truth reference for
             // CheckOnThisThread; NoSeparatingAxesOnThisThread stays the axes-off reference). near() is untouched so
             // effort / MaxPairTests budgeting on budget-capped runs is unchanged.
-            if (skipExact && useAxes && OutlierBoxPartition.DisableOnThisThread == false && tris.Length >= 2) {
+            if (skipExact && useAxes && OutlierBoxPartition.Disabled == false && tris.Length >= 2) {
                 var triBoxes = new AxisAlignedBox3d[tris.Length];
                 gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
                     int end = Math.Min(tris.Length, (b + 1) * TriangleBlock);
@@ -2526,7 +2526,7 @@ namespace g3
                 }
             }
 
-            bool useTighterBv = useAxes && OutlierBoxPartition.DisableOnThisThread == false;
+            bool useTighterBv = useAxes && OutlierBoxPartition.Disabled == false;
             TriangleBoxTree treeN = null;
             OutlierBoxPartition partN = null;
             long[] ooCandsN = null;
