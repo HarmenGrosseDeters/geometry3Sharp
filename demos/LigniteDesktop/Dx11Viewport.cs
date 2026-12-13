@@ -149,6 +149,7 @@ cbuffer TerrainCB : register(b0)
 
 Texture2DArray<float> HeightTiles : register(t0);
 Texture2D<float> ShadowMap : register(t1);
+Texture2DArray<float> DeltaTiles : register(t2);   // height change since the original DGM, R16_SNORM: value * (zMax - zMin) metres
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -168,6 +169,19 @@ uint LoadRaw(int2 g)
     int lx = g.x - tx * ts;
     int row = ts - 1 - (g.y - ty * ts);
     return (uint)round(HeightTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * 65535.0);
+}
+
+float LoadDelta(int2 g)
+{
+    int ts = (int)TileMeta.z;
+    int maxX = (int)TileMeta.x * ts - 1;
+    int maxY = (int)TileMeta.y * ts - 1;
+    g = clamp(g, int2(0, 0), int2(maxX, maxY));
+    int tx = g.x / ts;
+    int ty = g.y / ts;
+    int lx = g.x - tx * ts;
+    int row = ts - 1 - (g.y - ty * ts);
+    return DeltaTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * (RingOrigin.w - CamPos.w);
 }
 
 float LoadH(int2 g)
@@ -259,7 +273,7 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
             c *= 0.65 + 0.35 * lineMask;
         }
         if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
-    } else if (ViewMeta.x >= 1.5) {
+    } else if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
         // Crisp 20 m elevation / bedding contours
         float cz = abs(frac(wp.z / 20.0) - 0.5);
         float cMask = smoothstep(0.025, 0.06, cz);
@@ -298,6 +312,24 @@ float4 PSMain(PSIn input) : SV_TARGET
     float3 n = normalize(input.Normal);
     bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
     float3 albedo = PitColor(input.WorldPos, n, fresh);
+    if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
+        // cut / fill difference to the original DGM: cut (lowered) warm, fill (raised) blue, untouched ground grey
+        float dz = LoadDelta(int2(floor(input.WorldPos.xy)));
+        float t = saturate(sqrt(abs(dz) / 30.0));
+        float3 grey = float3(dot(albedo, float3(0.3, 0.59, 0.11)).xxx) * 0.8 + 0.1;
+        float3 hot = dz < 0.0 ? float3(0.95, 0.35, 0.10) : float3(0.15, 0.45, 0.95);
+        albedo = abs(dz) < 0.05 ? grey : lerp(float3(0.95, 0.92, 0.55), hot, t);
+        float iso = abs(frac(dz / 5.0) - 0.5);
+        if (abs(dz) >= 0.05) albedo *= 0.75 + 0.25 * smoothstep(0.03, 0.08, iso);   // 5 m difference lines
+    } else if (ViewMeta.x >= 3.5) {
+        // slope angle classes: crawler <= 6, conveyor <= 16, dump <= 22, <= 35 steep, above oversteep
+        float deg = degrees(acos(saturate(n.z)));
+        albedo = deg <= 6.0 ? float3(0.20, 0.70, 0.30)
+               : deg <= 16.0 ? float3(0.62, 0.80, 0.22)
+               : deg <= 22.0 ? float3(0.95, 0.82, 0.15)
+               : deg <= 35.0 ? float3(0.95, 0.52, 0.12)
+               : float3(0.85, 0.15, 0.15);
+    }
     float ndl = saturate(dot(n, normalize(SunDir.xyz)));
     float sh = SampleShadow(input.WorldPos, LightViewProj, ViewMeta.y);
     float3 lit = albedo * (0.36 + 0.74 * ndl * sh);
@@ -433,6 +465,9 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Texture2D _heightArray;
         ID3D11ShaderResourceView _heightSRV;
+        ID3D11Texture2D _deltaArray;
+        ID3D11ShaderResourceView _deltaSRV;
+        readonly short[] _deltaBuf = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
@@ -657,8 +692,23 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             if (_store == null || _heightArray == null || tileIndices == null) return;
             foreach (int idx in tileIndices)
+            {
                 _ctx.UpdateSubresource(_store.Tiles[idx].AsSpan(), _heightArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                UpdateDeltaSlice(idx);
+            }
         }
+
+        /// <summary> the height change of a tile against the original DGM for the difference view (CPU side in DgmTileStore.ComputeDeltaTile) </summary>
+        void UpdateDeltaSlice(int idx)
+        {
+            if (_store == null || _deltaArray == null || _store.Original == null) return;
+            bool any = _store.ComputeDeltaTile(idx, _deltaBuf);
+            if (any || _deltaTouched.Contains(idx)) {
+                _ctx.UpdateSubresource(_deltaBuf.AsSpan(), _deltaArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                if (any) _deltaTouched.Add(idx); else _deltaTouched.Remove(idx);
+            }
+        }
+        readonly HashSet<int> _deltaTouched = new HashSet<int>();
 
         public void SetExcavatorSpec(ExcavatorSpec spec)
         {
@@ -1039,6 +1089,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _heightSRV?.Dispose();
             _heightArray?.Dispose();
+            _deltaSRV?.Dispose();
+            _deltaArray?.Dispose();
+            _deltaTouched.Clear();
             if (_store == null) return;
             var desc = new Texture2DDescription {
                 Width = DgmTileStore.TileSize, Height = DgmTileStore.TileSize,
@@ -1050,6 +1103,10 @@ float4 PSMain(PSIn i) : SV_TARGET
             for (int i = 0; i < _store.Tiles.Length; ++i)
                 _ctx.UpdateSubresource(_store.Tiles[i].AsSpan(), _heightArray, (uint)i, (uint)(DgmTileStore.TileSize * 2), 0);
             _heightSRV = _device.CreateShaderResourceView(_heightArray);
+            desc.Format = Format.R16_SNorm;
+            _deltaArray = _device.CreateTexture2D(desc);   // zero-initialised: no change
+            _deltaSRV = _device.CreateShaderResourceView(_deltaArray);
+            for (int i = 0; i < _store.Tiles.Length; ++i) UpdateDeltaSlice(i);
         }
 
         static void AddBox(List<VertexPNColor> v, List<uint> idx, Vector3 c, Vector3 s, Vector3 col)
@@ -1784,6 +1841,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.PSSetConstantBuffer(0, _terrainCB);
                 _ctx.VSSetShaderResource(0, _heightSRV);
                 _ctx.PSSetShaderResource(0, _heightSRV);
+                if (_deltaSRV != null) _ctx.PSSetShaderResource(2, _deltaSRV);
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
                 var steps = new List<float> { 1f };
@@ -1986,7 +2044,7 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void DisposeD3D11()
         {
-            _heightSRV?.Dispose(); _heightArray?.Dispose();
+            _heightSRV?.Dispose(); _heightArray?.Dispose(); _deltaSRV?.Dispose(); _deltaArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
             _spUnderVB?.Dispose(); _spUnderIB?.Dispose(); _spSuperVB?.Dispose(); _spSuperIB?.Dispose();

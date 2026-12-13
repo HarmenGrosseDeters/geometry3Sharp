@@ -372,6 +372,12 @@ namespace LigniteDesktop
         public List<Vector2> ToePolygon { get; set; } = new List<Vector2>();
         /// <summary> True = open-pit cut design (upward cone envelope); False = spoil-dump fill design (downward cone envelope). </summary>
         public bool IsCut { get; set; } = true;
+        /// <summary>
+        /// Mixed design (TerrainSlopeDesign.Directions.Auto): the toe polygon at one level becomes a platform that is cut where the ground lies above it
+        /// and filled where it lies below, with certified slopes on both sides. Single stage (no benches); overrides <see cref="IsCut"/>.
+        /// The default toe level is the mean terrain height at the toe (offset 0).
+        /// </summary>
+        public bool Auto { get; set; } = false;
         /// <summary> Face slope angle in degrees (10..70 deg). Verified conservatively against SlopeSpec.Degrees. </summary>
         public double FaceSlopeDeg { get; set; } = 38.0;
         /// <summary> Absolute elevation (m NHN) for the base toe; NaN = relative offset from local mean terrain elevation. </summary>
@@ -400,6 +406,8 @@ namespace LigniteDesktop
         public bool Certified { get; set; }
         public bool IsComplete { get; set; }
         public bool IsCut { get; set; }
+        /// <summary> the design cut and fills (Directions.Auto) </summary>
+        public bool IsMixed { get; set; }
         public string Status { get; set; } = "";
         public string StatusKind { get; set; } = "";
         public string Message { get; set; } = "";
@@ -432,6 +440,16 @@ namespace LigniteDesktop
         public List<List<Vector2>> BenchContourPolylines { get; set; } = new List<List<Vector2>>();
         public DMesh3 CompositeTin { get; set; }
         public DMesh3 ShellTin { get; set; }
+        /// <summary> the TIN of the 1 m DEM the design was made on </summary>
+        public DMesh3 BaseTin { get; set; }
+        /// <summary> the toe polygon (counter-clockwise) and its level: the floor or platform inside it is not part of the slope design and is baked separately </summary>
+        public List<Vector2> ToePolygon { get; set; } = new List<Vector2>();
+        public double ToeZ { get; set; }
+        /// <summary> the floor / platform inside the toe (already included in the cut, fill and stratum volumes) </summary>
+        public double FloorCutM3 { get; set; }
+        public double FloorFillM3 { get; set; }
+        /// <summary> single-stage designs: only the replaced patch of <see cref="CompositeTin"/> (CompositeKinds.Replacement); null for multi-bench </summary>
+        public DMesh3 PatchTin { get; set; }
     }
 
     /// <summary>
@@ -475,7 +493,8 @@ namespace LigniteDesktop
                 return rep;
             }
             req ??= new CertifiedSlopeRequest();
-            rep.IsCut = req.IsCut;
+            rep.IsCut = req.IsCut && !req.Auto;
+            rep.IsMixed = req.Auto;
             double faceDeg = Math.Clamp(req.FaceSlopeDeg, 10.0, 70.0);
             rep.FaceSlopeDeg = faceDeg;
 
@@ -491,7 +510,7 @@ namespace LigniteDesktop
 
             double cx = rawToe.Average(p => p.X), cy = rawToe.Average(p => p.Y);
             double meanZ = rawToe.Average(p => (double)store.SampleHeight(p.X, p.Y));
-            double defaultOffset = req.IsCut ? -40.0 : 25.0;
+            double defaultOffset = req.Auto ? 0.0 : (req.IsCut ? -40.0 : 25.0);
             double offset = (!double.IsNaN(req.ToeElevationOffsetM) && !double.IsInfinity(req.ToeElevationOffsetM))
                 ? req.ToeElevationOffsetM : defaultOffset;
             double toeZ = (!double.IsNaN(req.ToeElevationZ) && !double.IsInfinity(req.ToeElevationZ))
@@ -499,7 +518,7 @@ namespace LigniteDesktop
                 : Math.Clamp(meanZ + offset, store.ZMin + 5.0, store.ZMax - 5.0);
 
             double tanFace = Math.Tan(faceDeg * Math.PI / 180.0);
-            bool multiBench = req.IsCut && req.BenchHeightM > 2.0 && req.BermWidthM > 1.0 && !req.IncludeRamp;
+            bool multiBench = !req.Auto && req.IsCut && req.BenchHeightM > 2.0 && req.BermWidthM > 1.0 && !req.IncludeRamp;
             double estRelief = Math.Max(40.0, Math.Abs(meanZ - toeZ) + 60.0);
             double bermAllow = multiBench ? Math.Max(1, (int)Math.Ceiling(estRelief / req.BenchHeightM)) * req.BermWidthM : 0.0;
             double reachPad = Math.Clamp(estRelief / Math.Max(0.2, tanFace) + bermAllow + Math.Max(0.0, req.SafetyDistanceM) + 120.0, 140.0, 1200.0);
@@ -541,7 +560,8 @@ namespace LigniteDesktop
 
             if (!multiBench) {
                 var toe3 = rawToe.Select(p => new Vector3d(p.X, p.Y, toeZ)).ToList();
-                var d = RunSingleDesign(baseTin, toe3, faceDeg, req.IsCut, double.NaN, null, tol, req.IncludeRamp, req.RampGradePct, req.RampWidthM, out bool rampUsed, out string note);
+                var dir = req.Auto ? TerrainSlopeDesign.Directions.Auto : (req.IsCut ? TerrainSlopeDesign.Directions.Cut : TerrainSlopeDesign.Directions.Fill);
+                var d = RunSingleDesign(baseTin, toe3, faceDeg, dir, double.NaN, null, tol, req.IncludeRamp, req.RampGradePct, req.RampWidthM, out bool rampUsed, out string note, replacement: true);
                 if (!string.IsNullOrEmpty(note)) notes.Add(note);
                 if (d == null || d.SlopeSurface == null) {
                     rep.Status = d?.Status.ToString() ?? "Failed";
@@ -568,6 +588,17 @@ namespace LigniteDesktop
                     if (th.Points.Count >= 2)
                         rep.BenchContourPolylines.Add(ToPolyline2(th.Points, th.Closed));
                 finalComposite = d.Composite ?? baseTin;
+                if (d.Replacement != null) {
+                    // the patch is what is baked into the DEM; the full composite (volumes, safety lines) is the patch joined to the TIN
+                    rep.PatchTin = d.Replacement;
+                    finalComposite = TerrainBake.ForceJoinFailure ? null : TerrainBake.JoinReplacement(baseTin, d.Replacement, d.ReplacedTerrainTriangles, d.TerrainCompositeVertices);
+                    if (finalComposite == null) {
+                        // not a manifold join: the volumes come from the full composite; the patch is still what is baked
+                        // (the full composite is the 10 m TIN away from the design and must never be written into the 1 m DEM)
+                        var full = RunSingleDesign(baseTin, toe3, faceDeg, dir, double.NaN, null, tol, req.IncludeRamp, req.RampGradePct, req.RampWidthM, out _, out _, replacement: false);
+                        finalComposite = full?.Composite ?? baseTin;
+                    }
+                }
                 finalCatchLines = d.CatchLines ?? new List<CatchLine>();
             } else {
                 // Sequential multi-bench cut with exact conservative berm offsets via TerrainSlopeDesign against baseTin
@@ -581,7 +612,7 @@ namespace LigniteDesktop
                     if (curZ > tinMaxZ - 1.0) break;
                     var toe3 = curToe2.Select(p => new Vector3d(p.X, p.Y, curZ)).ToList();
                     var thList = new List<double> { crestZ };
-                    var d = RunSingleDesign(baseTin, toe3, faceDeg, isCut: true, heightLimit: crestZ + 0.05, targetHeights: thList, tol: tol,
+                    var d = RunSingleDesign(baseTin, toe3, faceDeg, TerrainSlopeDesign.Directions.Cut, heightLimit: crestZ + 0.05, targetHeights: thList, tol: tol,
                         includeRamp: (b == 0 && req.IncludeRamp), rampGradePct: req.RampGradePct, rampWidthM: req.RampWidthM,
                         out bool rampUsed, out string note);
                     if (!string.IsNullOrEmpty(note)) notes.Add(note);
@@ -709,6 +740,35 @@ namespace LigniteDesktop
                 notes.Add($"TerrainCellVolumes failed (rhf={cellVols.RequireHeightField}, bOvl={cellVols.BeforeOverlaps}, aOvl={cellVols.AfterOverlaps}); using TerrainSlopeDesign totals.");
             }
 
+            // The region inside the toe is not part of the slope design: the floor (cut) or platform (fill) that TerrainBake bakes there is added,
+            // by the 1 m cells of the DEM and the strata of DgmTileStore, so the design's volumes agree with what the bake books.
+            if (rep.PatchTin != null && rawToe.Count >= 3) {
+                var floorCut = new double[5];
+                double floorFill = 0.0;
+                int fx0 = Math.Max(0, (int)Math.Floor(rawToe.Min(p => p.X))), fx1 = Math.Min((int)w - 1, (int)Math.Ceiling(rawToe.Max(p => p.X)));
+                int fy0 = Math.Max(0, (int)Math.Floor(rawToe.Min(p => p.Y))), fy1 = Math.Min((int)h - 1, (int)Math.Ceiling(rawToe.Max(p => p.Y)));
+                bool wantCut = req.Auto || req.IsCut, wantFill = req.Auto || !req.IsCut;
+                for (int fy = fy0; fy <= fy1; ++fy)
+                    for (int fx = fx0; fx <= fx1; ++fx) {
+                        double cxm = fx + 0.5, cym = fy + 0.5;
+                        if (!PointInPolygon(rawToe, cxm, cym)) continue;
+                        double z0 = store.SampleHeight(cxm, cym);
+                        if (wantCut && toeZ < z0 - 0.02) store.AccumulateClasses(cxm, cym, z0, toeZ, floorCut);
+                        else if (wantFill && toeZ > z0 + 0.02) floorFill += toeZ - z0;
+                    }
+                double floorCutSum = floorCut.Sum();
+                rep.FloorCutM3 = floorCutSum;
+                rep.FloorFillM3 = floorFill;
+                rep.CutVolumeM3 += floorCutSum;
+                rep.FillVolumeM3 += floorFill;
+                for (int k = 0; k < 5; ++k) rep.StratumCutM3[k] += floorCut[k];
+                rep.StratumFillM3[4] += floorFill;
+                double ob2 = rep.StratumCutM3[0] + rep.StratumCutM3[1] + rep.StratumCutM3[2] + rep.StratumCutM3[4];
+                rep.OverburdenCutM3 = ob2;
+                rep.CoalCutTonnes = rep.StratumCutM3[3] * DgmTileStore.ClassDensity[3];
+                rep.StrippingRatio = rep.StratumCutM3[3] > 1.0 ? ob2 / rep.StratumCutM3[3] : 0.0;
+            }
+
             // Collect catch lines and compute certified crest safety setback via gs.TerrainSafetyLines
             var safetyPolylines = new List<List<Vector3d>>();
             var safetyVerts = new List<Vector3d>();
@@ -751,6 +811,9 @@ namespace LigniteDesktop
                 Indices = shellIdx.ToArray()
             };
             rep.CompositeTin = finalComposite;
+            rep.BaseTin = baseTin;
+            rep.ToePolygon = new List<Vector2>(rawToe);
+            rep.ToeZ = toeZ;
             rep.ShellTin = shellMesh.TriangleCount > 0 ? shellMesh : null;
             rep.SlopeTriangles = shellMesh.TriangleCount;
             rep.Ok = rep.Certified && rep.SlopeTriangles > 0;
@@ -760,12 +823,23 @@ namespace LigniteDesktop
             return rep;
         }
 
+        static bool PointInPolygon(IReadOnlyList<Vector2> poly, double px, double py)
+        {
+            bool inside = false;
+            for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++) {
+                Vector2 a = poly[i], b = poly[j];
+                if ((a.Y > py) != (b.Y > py) && px < (b.X - a.X) * (py - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+            }
+            return inside;
+        }
+
         static TerrainSlopeDesign RunSingleDesign(
-            DMesh3 terrain, List<Vector3d> toe3, double faceDeg, bool isCut,
+            DMesh3 terrain, List<Vector3d> toe3, double faceDeg, TerrainSlopeDesign.Directions direction,
             double heightLimit, List<double> targetHeights, double tol,
             bool includeRamp, double rampGradePct, double rampWidthM,
-            out bool rampUsed, out string note)
+            out bool rampUsed, out string note, bool replacement = false)
         {
+            bool isCut = direction == TerrainSlopeDesign.Directions.Cut;
             rampUsed = false;
             note = "";
             if (targetHeights == null) {
@@ -807,9 +881,9 @@ namespace LigniteDesktop
                     Toes = new List<SlopeToe> { SlopeToe.Constant(toe3, closed: true, SlopeToe.Sides.Outside, SlopeSpec.Degrees(faceDeg)) },
                     Terrain = terrain,
                     BuildComposite = true,
-                    CompositeKind = TerrainSlopeDesign.CompositeKinds.Full,
+                    CompositeKind = replacement ? TerrainSlopeDesign.CompositeKinds.Replacement : TerrainSlopeDesign.CompositeKinds.Full,
                     LocalFrame = true,
-                    Direction = isCut ? TerrainSlopeDesign.Directions.Cut : TerrainSlopeDesign.Directions.Fill,
+                    Direction = direction,
                     HeightLimit = heightLimit,
                     TargetHeights = targetHeights,
                     Tolerance = tol,
@@ -846,6 +920,7 @@ namespace LigniteDesktop
             ShiftMesh(d.SlopeSurface, o);
             ShiftMesh(d.SlopeRegion, o);
             ShiftMesh(d.Composite, o);
+            ShiftMesh(d.Replacement, o);
             if (d.CatchLines != null)
                 foreach (var cl in d.CatchLines)
                     if (cl?.Points != null)

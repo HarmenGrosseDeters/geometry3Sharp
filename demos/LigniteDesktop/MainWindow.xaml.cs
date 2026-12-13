@@ -185,6 +185,8 @@ namespace LigniteDesktop
             LoadNrwBtn.IsEnabled = false;
             try {
                 _store = await DgmTileStore.DownloadHambach1mAsync(km, msg => Dispatcher.BeginInvoke(() => Say(msg)));
+                _store.CaptureOriginal();   // the surface of the cut/fill difference view
+                _terrainEdits.Clear();
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
                 _auto.Clear();
@@ -1010,6 +1012,8 @@ namespace LigniteDesktop
             if (ViewModeItem0 != null) ViewModeItem0.Content = UiStrings.Get("ShaderStrata");
             if (ViewModeItem1 != null) ViewModeItem1.Content = UiStrings.Get("ShaderSeam");
             if (ViewModeItem2 != null) ViewModeItem2.Content = UiStrings.Get("ShaderContours");
+            if (ViewModeItem3 != null) ViewModeItem3.Content = UiStrings.Get("ShaderDelta");
+            if (ViewModeItem4 != null) ViewModeItem4.Content = UiStrings.Get("ShaderSlope");
             if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
             if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
             if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
@@ -1105,6 +1109,8 @@ namespace LigniteDesktop
             if (CertDirLabelText != null) CertDirLabelText.Text = UiStrings.Get("CertDirLabel");
             if (CertDirItem0 != null) CertDirItem0.Content = UiStrings.Get("CertDirCut");
             if (CertDirItem1 != null) CertDirItem1.Content = UiStrings.Get("CertDirFill");
+            if (CertDirItem2 != null) CertDirItem2.Content = UiStrings.Get("CertDirAuto");
+            if (CertUndoBtn != null) CertUndoBtn.Content = UiStrings.Get("CertUndoBtn");
             if (CertSlopeDegLabelText != null) CertSlopeDegLabelText.Text = UiStrings.Get("CertSlopeDegLabel");
             if (CertBenchHLabelText != null) CertBenchHLabelText.Text = UiStrings.Get("CertBenchHLabel");
             if (CertBermWLabelText != null) CertBermWLabelText.Text = UiStrings.Get("CertBermWLabel");
@@ -1309,7 +1315,7 @@ namespace LigniteDesktop
 
         void ViewMode_Changed(object sender, SelectionChangedEventArgs e)
         {
-            if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 2);
+            if (_init && ViewModeCombo != null) Viewport.ViewMode = Math.Clamp(ViewModeCombo.SelectedIndex, 0, 4);
         }
 
         // ------------------------------------------------------------------ MCP AI bridge
@@ -1449,7 +1455,7 @@ namespace LigniteDesktop
                 }
 
                 case "set_view_mode": {
-                    int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 2);
+                    int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
                     Viewport.ViewMode = mode;
                     if (ViewModeCombo != null) ViewModeCombo.SelectedIndex = mode;
                     return new McpToolResult { Text = $"ViewMode set to {mode}" };
@@ -1555,6 +1561,7 @@ namespace LigniteDesktop
                 case "evaluate_mine_lifecycle": return ExecuteEvaluateLifecycleTool(args);
                 case "set_lifecycle_overlay": return ExecuteSetLifecycleOverlayTool(args);
                 case "clear_certified_slope": return ExecuteClearCertifiedSlopeTool();
+                case "undo_terrain_edit": return ExecuteUndoTerrainEditTool();
 
                 default:
                     return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };
