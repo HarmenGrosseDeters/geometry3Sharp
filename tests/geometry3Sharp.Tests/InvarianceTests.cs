@@ -540,7 +540,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 Remesh(DMesh3 mesh, double edge)
             {
-                var r = new Remesher(mesh) { EnableParallelSmooth = false, EnableParallelProjection = false };
+                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
                 r.SetTargetEdgeLength(edge);
                 for (int k = 0; k < 5; ++k) r.BasicRemeshPass();
                 Assert.True(Invariance.AllFinite(mesh));
@@ -565,7 +565,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             DMesh3 Remesh(DMesh3 mesh, DMesh3 target, double edge, bool faceAligned)
             {
-                var r = new RemesherPro(mesh) { UseFaceAlignedProjection = faceAligned };
+                var r = new RemesherPro(mesh) { MinTriangleQuality = 0, UseFaceAlignedProjection = faceAligned };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(target));
                 r.SetTargetEdgeLength(edge);
                 r.FastestRemesh();
@@ -645,7 +645,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(Reduce(BumpySphere()), Invariance.MappedBack(Reduce(Invariance.Transformed(BumpySphere(), s)), s)));
             DMesh3 Remesh(DMesh3 mesh, double edge)
             {
-                var r = new Remesher(mesh) { EnableParallelSmooth = false, EnableParallelProjection = false, PreventNormalFlips = true };
+                var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false, PreventNormalFlips = true };
                 r.SetTargetEdgeLength(edge);
                 for (int k = 0; k < 5; ++k) r.BasicRemeshPass();
                 return mesh;

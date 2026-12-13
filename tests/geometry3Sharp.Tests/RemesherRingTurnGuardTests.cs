@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
 
         internal static Remesher Make(DMesh3 m, bool pro, double quality, bool preventFlips, bool parallel = false, SphereTarget target = null, double scale = 1)
         {
-            Remesher r = pro ? new RemesherPro(m) : new Remesher(m);
+            Remesher r = pro ? new RemesherPro(m) { MinTriangleQuality = 0 }: new Remesher(m) { MinTriangleQuality = 0 };
             r.MinTriangleQuality = quality;
             r.PreventNormalFlips = preventFlips;
             r.EnableParallelSmooth = parallel;

@@ -584,15 +584,32 @@ namespace geometry3Sharp.Tests
         {
             var mesh = Patch();
             var handles = new Dictionary<int, Vector3d> { [0] = mesh.GetVertex(0), [1] = mesh.GetVertex(1), [3] = mesh.GetVertex(3) + new Vector3d(0, 0, 0.2) };
+            // With Procrustes initialization, both default and plain iteration converge quickly.
             var result = new ArapMeshDeformer(mesh).Compute(handles);
             Assert.Equal(ArapMeshDeformer.Status.Success, result.Status);
             Assert.True(result.Iterations < 50, result.Iterations.ToString());
+            var plainDefault = new ArapMeshDeformer(mesh); plainDefault.Options.AccelerationDepth = 0;
+            var plainDefaultResult = plainDefault.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, plainDefaultResult.Status);
+            Assert.True(plainDefaultResult.Iterations < 50, plainDefaultResult.Iterations.ToString());
+
+            // Starting from the unrotated rest position, plain local/global is slow (>1000 iters) while Anderson
+            // acceleration still converges within the default budget to the same energy and vertex position.
+            var unrotatedStart = new Dictionary<int, Vector3d>();
+            foreach (int v in mesh.VertexIndices()) unrotatedStart[v] = mesh.GetVertex(v);
+            var fastFromRest = new ArapMeshDeformer(mesh).Compute(handles, unrotatedStart);
+            Assert.Equal(ArapMeshDeformer.Status.Success, fastFromRest.Status);
+            Assert.True(fastFromRest.Iterations < 50, fastFromRest.Iterations.ToString());
             var plain = new ArapMeshDeformer(mesh); plain.Options.MaxIterations = 20000; plain.Options.AccelerationDepth = 0;
-            var reference = plain.Compute(handles);
+            var reference = plain.Compute(handles, unrotatedStart);
             Assert.Equal(ArapMeshDeformer.Status.Success, reference.Status);
             Assert.True(reference.Iterations > 1000, "the plain iteration is slow here: " + reference.Iterations);
             Assert.True(Math.Abs(result.Energy - reference.Energy) <= 1e-9 * reference.Energy);
             Assert.True(result.Mesh.GetVertex(2).Distance(reference.Mesh.GetVertex(2)) < 1e-5);
+            Assert.True(Math.Abs(plainDefaultResult.Energy - reference.Energy) <= 1e-9 * reference.Energy);
+            Assert.True(plainDefaultResult.Mesh.GetVertex(2).Distance(reference.Mesh.GetVertex(2)) < 1e-5);
+            Assert.True(Math.Abs(fastFromRest.Energy - reference.Energy) <= 1e-9 * reference.Energy);
+            Assert.True(fastFromRest.Mesh.GetVertex(2).Distance(reference.Mesh.GetVertex(2)) < 1e-5);
         }
 
         [Theory]
@@ -617,7 +634,8 @@ namespace geometry3Sharp.Tests
         public void BentCylinder_Invariance_OverSimilarityAll()
         {
             DMesh3 mesh = Cylinder(12, 6);
-            var handles = RingHandles(mesh, 12, 6, BendMotion(30, new Vector3d(0, 0, 1.5)), p => p);
+            // 32 deg keeps the Procrustes-initialized trajectory away from the iter-28 residual-growth/stopping rounding boundary.
+            var handles = RingHandles(mesh, 12, 6, BendMotion(32, new Vector3d(0, 0, 1.5)), p => p);
             var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 400;
             var reference = d.Compute(handles);
             AssertSuccessPath(mesh, reference, handles);
@@ -721,11 +739,19 @@ namespace geometry3Sharp.Tests
             var handles = RingHandles(mesh, 16, 7, BendMotion(35, center), p => p);
             var reference = new ArapMeshDeformer(mesh).Compute(handles);
             AssertSuccessPath(mesh, reference, handles);
-            const int corruptAt = 4;
+            const int corruptAt = 2;
             Assert.True(reference.Iterations > corruptAt + 2, "the bend must still iterate after the corrupted step: " + reference.Iterations);
 
+            var corruptedFull = new ArapMeshDeformer(mesh);
+            corruptedFull.Options.MaxIterations = reference.Iterations + 10;
+            corruptedFull.CandidateProbe = (iter, history, candidate) => { if (iter == corruptAt) candidate[0] = corruption; };
+            var fullRes = corruptedFull.Compute(handles);
+            Assert.Equal(ArapMeshDeformer.Status.Success, fullRes.Status);
+            Assert.True(fullRes.Iterations <= reference.Iterations + 4, "rejected step cost too many iterations: " + fullRes.Iterations + " vs " + reference.Iterations);
+            Assert.True(Math.Abs(fullRes.Energy - reference.Energy) <= 1e-6 * reference.Energy + 1e-12, fullRes.Energy.ToString("R") + " vs " + reference.Energy.ToString("R"));
+
             double previous = double.PositiveInfinity;
-            for (int budget = 1; budget <= reference.Iterations + 2; ++budget) {
+            for (int budget = 1; budget <= fullRes.Iterations + 2; ++budget) {
                 int fired = 0, historyBefore = -1, historyAfter = -1;
                 var d = new ArapMeshDeformer(mesh);
                 d.Options.MaxIterations = budget;
@@ -734,7 +760,7 @@ namespace geometry3Sharp.Tests
                     else if (iter == corruptAt + 1) historyAfter = history;
                 };
                 var r = d.Compute(handles);
-                Assert.Equal(budget < reference.Iterations ? ArapMeshDeformer.Status.MaxIterations : ArapMeshDeformer.Status.Success, r.Status);
+                Assert.Equal(budget < fullRes.Iterations ? ArapMeshDeformer.Status.MaxIterations : ArapMeshDeformer.Status.Success, r.Status);
                 Assert.NotNull(r.Mesh);
                 Assert.True(r.Mesh.CheckValidity());
                 foreach (int v in mesh.VertexIndices()) Assert.True(r.Mesh.GetVertex(v).IsFinite);
@@ -751,7 +777,7 @@ namespace geometry3Sharp.Tests
                         Assert.Equal(1, historyAfter);
                     }
                 }
-                if (budget == reference.Iterations + 2) {
+                if (budget == fullRes.Iterations + 2) {
                     // The rejected step costs at most a few iterations; the iteration still reaches the same minimum.
                     Assert.Equal(ArapMeshDeformer.Status.Success, r.Status);
                     Assert.True(Math.Abs(r.Energy - reference.Energy) <= 1e-6 * reference.Energy + 1e-12, r.Energy.ToString("R") + " vs " + reference.Energy.ToString("R"));

@@ -288,7 +288,7 @@ namespace gs
                 if (MathUtil.IsFinite(estTris) == false || estTris > MaxFillTriangles)
                     return fail("TargetEdgeLength would exceed MaxFillTriangles");
 
-                RegionRemesher rem = new RegionRemesher(local, patchTris);
+                RegionRemesher rem = new RegionRemesher(local, patchTris) { MinTriangleQuality = 0 };
                 rem.SetTargetEdgeLength(normTarget);
                 rem.SmoothSpeedT = 0.5;
                 rem.EnableParallelSmooth = false;

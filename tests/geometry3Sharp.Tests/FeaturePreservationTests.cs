@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 original = LShape();
             DMesh3 mesh = new DMesh3(original);
-            var remesher = new Remesher(mesh);
+            var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, 30);
             remesher.SetTargetEdgeLength(1.3);
             for (int k = 0; k < 20; ++k)
@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 original = GridBox(6);
             DMesh3 mesh = new DMesh3(original);
-            var remesher = new Remesher(mesh);
+            var remesher = new Remesher(mesh) { MinTriangleQuality = 0 };
             remesher.SetProjectionTarget(MeshProjectionTarget.Auto(original));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, 30);
             remesher.SetTargetEdgeLength(0.8);
@@ -187,7 +187,7 @@ namespace geometry3Sharp.Tests
             // corners are Fixed, the tip's edges are on the curve) and no flip improved the valence, so it stayed.
             // Its base is flipped away now
             DMesh3 mesh = SquareWithBoundaryEar();
-            var r = new Remesher(mesh);
+            var r = new Remesher(mesh) { MinTriangleQuality = 0 };
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
             r.SetTargetEdgeLength(1);
             for (int k = 0; k < 5; ++k)
@@ -227,7 +227,7 @@ namespace geometry3Sharp.Tests
             // vertex (4,3) onto the midpoint of the diagonal (3,3)-(4,4)
             mesh.SetVertex(ids[4, 3], new Vector3d(3.5, 3.5, 0));
             Assert.Equal(1, mesh.TriangleIndices().Count(tid => mesh.GetTriArea(tid) < 1e-9));
-            var r = new Remesher(mesh) { EnableCollapses = false, EnableSplits = false, EnableSmoothing = false };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableCollapses = false, EnableSplits = false, EnableSmoothing = false };
             r.SetTargetEdgeLength(1);
             // several passes: the next pass must not flip it back to improve the valence (it did, so the
             // result alternated with the number of passes)
@@ -251,7 +251,7 @@ namespace geometry3Sharp.Tests
             int c = mesh.AppendVertex(new Vector3d(2, 0, 0)), d = mesh.AppendVertex(new Vector3d(0.5, -1, 0));
             mesh.AppendTriangle(a, b, c);
             mesh.AppendTriangle(b, a, d);
-            var r = new Remesher(mesh) { EnableCollapses = false, EnableSplits = false, EnableSmoothing = false };
+            var r = new Remesher(mesh) { MinTriangleQuality = 0, EnableCollapses = false, EnableSplits = false, EnableSmoothing = false };
             r.SetTargetEdgeLength(1);
             r.BasicRemeshPass();
             Assert.True(mesh.FindEdge(a, b) >= 0, "flipped");
