@@ -1,5 +1,6 @@
 using System;
 using g3;
+using gs;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -43,6 +44,37 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             Assert.Equal(ToleranceBandStatus.OpenInput, op.Status);
             AssertMessage(op.Error);
+        }
+
+        // #2651: SolidBooleanPipeline sets AllowOpenMeshes = false itself and exposes no such option; where it forwards the boolean's
+        // OpenInput text (the boolean calls the inputs open, the pipeline's own check does not: ForceGeneralizedWinding makes the
+        // boolean read closed solids as open), the Error names InputRoles and InputRepair, whatever InputRepair is and for both boolean
+        // call sites (the one-pass boolean and the batched union)
+        [Theory]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse, 2, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.AutoRepair, 2, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, 2, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse, 12, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.AutoRepair, 12, false)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.Refuse, 4, true)]
+        [InlineData(SolidBooleanPipeline.InputRepairModes.AutoRepair, 12, true)]
+        public void SolidBooleanPipeline_ForwardedOpenInput_NamesItsOwnOptionsOnly(SolidBooleanPipeline.InputRepairModes mode, int count, bool batched)
+        {
+            var inputs = new System.Collections.Generic.List<DMesh3>();
+            for (int i = 0; i < count; ++i) {
+                var b = Box(1, false);
+                for (int v = 0; v < b.MaxVertexID; ++v)
+                    b.SetVertex(v, b.GetVertex(v) + new Vector3d(i * 0.5, 0, 0));
+                inputs.Add(b);
+            }
+            var op = new SolidBooleanPipeline(inputs, ExactMeshBoolean.Operations.Union) { InputRepair = mode, ConfigureBoolean = o => o.ForceGeneralizedWinding = true };
+            if (batched)
+                op.BatchUnion = SolidBooleanPipeline.BatchUnionModes.ForceBatched;
+            op.Compute();
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, op.Status);
+            Assert.DoesNotContain("AllowOpenMeshes", op.Error);
+            Assert.Contains("InputRoles", op.Error);
+            Assert.Contains("InputRepair", op.Error);
         }
     }
 }
