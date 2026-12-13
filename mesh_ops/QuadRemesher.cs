@@ -512,6 +512,11 @@ namespace gs
             // the input missing; a Success of a closed input is closed here, by the backstop)
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
                 Coverage(Result, caller, out double cover);
+                // (the crease ladder also takes a closed input whose result is refused for its coverage: no other tier runs for it)
+                if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && TryAlignCreasesLadder(caller, openOf)) {
+                    if (Result != null) openOf(Result);
+                    Coverage(Result, caller, out cover);
+                }
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
