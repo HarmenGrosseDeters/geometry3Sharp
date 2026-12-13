@@ -336,10 +336,11 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // #2625 Group B: a closed wedge (ridge line along x, height 0.1 over a 2L x 2W base) whose thickness is 2|d| at the ridge: the inset leaves a sliver
-        // thinner than the grid between the nodes. One halving (MaxCellRefinements 1) and then the retry at the suggested cell (a quarter of the last cell)
-        // do not find it: NotResolved, with the cell sizes pinned. A hair deeper (d * 1.0029) is proven Empty from the nodes.
-        // Small procedural input (about 1.5 s): a plate or a longer ridge only adds grid nodes (the grid of the retry is 64 times the nodes of the last).
+        // #2625 Group B: a closed wedge (ridge line along x, height 0.1 over a 2L x 2W base; the vertical thickness at the ridge is 2|d|). The inradius of its
+        // cross-section is 0.1 / (1 + sqrt(1.0625)) = 0.04924 < |d| = 0.05, so the exact inset is empty. The grid cannot prove it: the gap |d| - r = 0.00076 is below
+        // the node bound sqrt(3) / 2 h = 0.00135 at h = |d| / 32, so one halving (MaxCellRefinements 1) and then the retry at the suggested cell (a quarter of the last
+        // cell) end in NotResolved, with the cell sizes pinned. A hair deeper (d * 1.0029) is proven Empty from the nodes.
+        // Two computes only (about 2 s each: the grid of the retry has 64 times the nodes of the last); a plate or a longer ridge only adds grid nodes.
         [Fact]
         public void GroupB_SharpRidge_AtTwiceDistance_PinsNotResolvedVsEmptyWithRetry()
         {
@@ -365,22 +366,21 @@ namespace geometry3Sharp.Tests
             ridge.AppendTriangle(v1, v2, v5);
 
             double d = 0.05;
-            var at2d = new MeshOffset(new DMesh3(ridge), -d) { MaxCellRefinements = 1 };
-            Assert.False(at2d.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, at2d.ResultStatus);
-            Assert.True(at2d.RetriedAtSuggestedCell);
-            Assert.False(at2d.RefinementLimited);
+            // the decision flips between d * 1.0028 and d * 1.0029 (bisected: 1.00285842): the node test "maxU >= |d| - sqrt(3) / 2 h" pinned from both sides
+            double dNot = d * 1.0028, dEmpty = d * 1.0029;
+            var notResolved = new MeshOffset(new DMesh3(ridge), -dNot) { MaxCellRefinements = 1 };
+            Assert.False(notResolved.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, notResolved.ResultStatus);
+            Assert.True(notResolved.RetriedAtSuggestedCell);
+            Assert.False(notResolved.RefinementLimited);
             // UsedCellSize is the cell of the retry grid (|d| / 32: the first cell, halved once, then a quarter), SuggestedCellSize a quarter of it
-            Assert.Equal(d / 32, at2d.UsedCellSize, 15);
-            Assert.Equal(at2d.UsedCellSize / 4, at2d.SuggestedCellSize, 15);
+            Assert.Equal(dNot / 32, notResolved.UsedCellSize, 15);
+            Assert.Equal(dNot / 128, notResolved.SuggestedCellSize, 15);
 
-            // the decision flips between d * 1.0028 and d * 1.0029 (measured by bisection: 1.00285842): the node test "maxU >= |d| - sqrt(3) / 2 h" pinned from both sides
-            foreach (var (factor, expected) in new[] { (1.0028, MeshOffset.Status.NotResolved), (1.0029, MeshOffset.Status.Empty), (1.01, MeshOffset.Status.Empty) }) {
-                var deeper = new MeshOffset(new DMesh3(ridge), -d * factor) { MaxCellRefinements = 1 };
-                Assert.False(deeper.Compute());
-                Assert.Equal(expected, deeper.ResultStatus);
-                Assert.Equal(expected == MeshOffset.Status.Empty ? 0.0 : d * factor / 128, deeper.SuggestedCellSize, 15);
-            }
+            var empty = new MeshOffset(new DMesh3(ridge), -dEmpty) { MaxCellRefinements = 1 };
+            Assert.False(empty.Compute());
+            Assert.Equal(MeshOffset.Status.Empty, empty.ResultStatus);
+            Assert.Equal(0.0, empty.SuggestedCellSize);
         }
     }
 }
