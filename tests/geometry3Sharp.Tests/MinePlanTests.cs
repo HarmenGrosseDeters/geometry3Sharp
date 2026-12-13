@@ -28,11 +28,11 @@ namespace geometry3Sharp.Tests
             p.ExcavationZone = MinePlan.FromVectors(new[] { new System.Numerics.Vector2(1, 2), new System.Numerics.Vector2(30, 2), new System.Numerics.Vector2(30, 40) });
             var q = MinePlan.FromJson(p.ToJson());
             Assert.Equal(p.ToJson(), q.ToJson());
-            Assert.Contains("\"schemaVersion\": 1", p.ToJson());
+            Assert.Contains("\"schemaVersion\": 2", p.ToJson());
         }
 
         [Theory]
-        [InlineData("{\"schemaVersion\": 2}")]
+        [InlineData("{\"schemaVersion\": 3}")]
         [InlineData("{\"schemaVersion\": 0}")]
         [InlineData("{\"mode\": \"fly\"}")]
         [InlineData("{\"pathMarks\": [[1]]}")]
@@ -146,6 +146,183 @@ namespace geometry3Sharp.Tests
             terrain.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 300.0, -60.0, 200.0, 0.8, out _);   // the live terrain changes after the copy
             var m = PlanEvaluator.EvaluateInPlace(copy, SmallPlan());
             Assert.Equal(Newtonsoft(reference), Newtonsoft(m));
+        }
+
+        [Fact]
+        public void TetBlockModel_ProceduralBoxSeam_MatchesKnownVolumeAndTonnesByClass()
+        {
+            // 200 x 100 x 50 m box = 1,000,000 m³ -> 1,300,000 t at 1.3 t/m³; eastern half removed by pit box = 500,000 m³ remaining
+            var pitCut = SeamBlockModelBuilder.BuildPrismMesh(100.0, 0.0, 200.0, 100.0, (_, _) => -10.0, (_, _) => 60.0, 1, 1);
+            var boreholes = new[] {
+                new BoreholeSample { Name = "BH-H", X = 40, Y = 50, Z = 25, CalorificMJPerKg = 11.4, AshPercent = 7.5, SulphurPercent = 0.40 },
+                new BoreholeSample { Name = "BH-L", X = 160, Y = 50, Z = 25, CalorificMJPerKg = 7.8, AshPercent = 20.0, SulphurPercent = 1.40 }
+            };
+
+            var a = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, pitCut, boreholes, seed: 42, targetTets: 350, densityTPerM3: 1.3);
+            var b = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, pitCut, boreholes, seed: 42, targetTets: 350, densityTPerM3: 1.3);
+
+            Assert.True(a.Ok);
+            Assert.True(a.Synthetic);
+            Assert.Equal(SeamBlockModelStatus.Ok, a.Status);
+            Assert.Empty(a.ValidityIssues);
+            Assert.Equal(1_000_000.0, a.WholeTotalVolumeM3, 3);
+            Assert.Equal(1_300_000.0, a.WholeTotalTonnes, 3);
+            Assert.Equal(500_000.0, a.RemainingTotalVolumeM3, 3);
+            Assert.Equal(650_000.0, a.RemainingTotalTonnes, 3);
+            Assert.Equal(a.WholeTotalTonnes, a.ByClass.Sum(c => c.WholeTonnes), 6);
+            Assert.Equal(a.RemainingTotalTonnes, a.ByClass.Sum(c => c.RemainingTonnes), 6);
+            Assert.Equal(a.WholeTotalTonnes, b.WholeTotalTonnes, 9);
+            Assert.Equal(a.RemainingTotalTonnes, b.RemainingTotalTonnes, 9);
+        }
+
+        [Fact]
+        public void TetBlockModel_UniformBoreholes_AssignSingleQualityClass()
+        {
+            var boreholes = new[] {
+                new BoreholeSample { Name = "B1", X = 25, Y = 25, Z = 25, CalorificMJPerKg = 11.5, AshPercent = 6.5, SulphurPercent = 0.35 },
+                new BoreholeSample { Name = "B2", X = 175, Y = 75, Z = 25, CalorificMJPerKg = 11.2, AshPercent = 7.0, SulphurPercent = 0.42 }
+            };
+            var m = SeamBlockModelBuilder.BuildForBoxSeam(0.0, 0.0, 200.0, 100.0, 0.0, 50.0, null, boreholes, seed: 7, targetTets: 250, densityTPerM3: 1.2);
+            Assert.True(m.Ok);
+            var high = m.ByClass.Single(c => c.Class == CoalQualityClass.HighGrade);
+            Assert.Equal(m.WholeTotalTonnes, high.WholeTonnes, 6);
+            Assert.All(m.ByClass.Where(c => c.Class != CoalQualityClass.HighGrade), c => Assert.Equal(0.0, c.WholeTonnes));
+        }
+
+        [Fact]
+        public void TetBlockModel_BuildForTerrain_ComputesPositiveTonnesAndIsDeterministic()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 250.0, -430.0, 480.0, 0.7, out _);
+            var a = SeamBlockModelBuilder.BuildForTerrain(store, seed: 42, boreholeCount: 12, targetTetsPerBench: 400);
+            var b = SeamBlockModelBuilder.BuildForTerrain(store, seed: 42, boreholeCount: 12, targetTetsPerBench: 400);
+
+            Assert.True(a.Ok, a.Error);
+            Assert.True(a.Synthetic);
+            Assert.True(a.WholeTotalTonnes > 0.0);
+            Assert.True(a.RemainingTotalTonnes > 0.0 && a.RemainingTotalTonnes < a.WholeTotalTonnes);
+            Assert.Equal(a.WholeTotalTonnes, a.ByClass.Sum(c => c.WholeTonnes), 4);
+            Assert.Equal(a.RemainingTotalTonnes, a.ByClass.Sum(c => c.RemainingTonnes), 4);
+            Assert.Equal(a.WholeTotalTonnes, b.WholeTotalTonnes, 9);
+            Assert.Equal(a.RemainingTotalTonnes, b.RemainingTotalTonnes, 9);
+        }
+
+        [Fact]
+        public void InterpolateIdw_ReproducesConstant_MatchesBorehole_AndRejectsEmptyOrNonFinite()
+        {
+            var constant = new[] {
+                new BoreholeSample { Name = "A", X = 100, Y = 200, Z = 10, CalorificMJPerKg = 10.8, AshPercent = 8.0, SulphurPercent = 0.4 },
+                new BoreholeSample { Name = "B", X = 300, Y = 400, Z = 30, CalorificMJPerKg = 10.8, AshPercent = 8.0, SulphurPercent = 0.4 }
+            };
+            var cRes = SeamBlockModelBuilder.InterpolateIdw(constant, new g3.Vector3d(210, 290, 22));
+            Assert.Equal(10.8, cRes.Calorific, 12);
+            Assert.Equal(8.0, cRes.Ash, 12);
+            Assert.Equal(0.4, cRes.Sulphur, 12);
+            Assert.Equal(CoalQualityClass.HighGrade, cRes.Class);
+
+            var mixed = new[] {
+                new BoreholeSample { Name = "A", X = 0, Y = 0, Z = 0, CalorificMJPerKg = 12.0, AshPercent = 6.0, SulphurPercent = 0.3 },
+                new BoreholeSample { Name = "B", X = 100, Y = 0, Z = 0, CalorificMJPerKg = 6.0, AshPercent = 28.0, SulphurPercent = 1.6 }
+            };
+            var atA = SeamBlockModelBuilder.InterpolateIdw(mixed, new g3.Vector3d(0, 0, 0));
+            Assert.Equal(12.0, atA.Calorific, 12);
+            Assert.Equal(CoalQualityClass.HighGrade, mixed[0].Class);
+            Assert.Equal(CoalQualityClass.Waste, mixed[1].Class);
+
+            Assert.False(SeamBlockModelBuilder.TryInterpolateIdw(Array.Empty<BoreholeSample>(), new g3.Vector3d(0, 0, 0), out _, out _, out _, out _, out _));
+            Assert.Throws<ArgumentException>(() => SeamBlockModelBuilder.InterpolateIdw(Array.Empty<BoreholeSample>(), new g3.Vector3d(0, 0, 0)));
+            Assert.False(SeamBlockModelBuilder.TryInterpolateIdw(mixed, new g3.Vector3d(double.NaN, 0, 0), out _, out _, out _, out _, out _));
+
+            var withNaN = new[] { new BoreholeSample { Name = "Bad", X = 0, Y = 0, Z = 0, CalorificMJPerKg = double.NaN, AshPercent = 10, SulphurPercent = 0.5 } };
+            Assert.False(SeamBlockModelBuilder.TryInterpolateIdw(withNaN, new g3.Vector3d(10, 0, 0), out _, out _, out _, out _, out _));
+        }
+
+        [Fact]
+        public void TetBlockModel_UtmOffsetInvariance_MatchesUnshiftedVolumeAndClasses()
+        {
+            const double dx = 500_000.0, dy = 5_600_000.0;
+            var localPit = SeamBlockModelBuilder.BuildPrismMesh(100.0, 0.0, 200.0, 100.0, (_, _) => -10.0, (_, _) => 60.0, 1, 1);
+            var utmPit = SeamBlockModelBuilder.BuildPrismMesh(dx + 100.0, dy + 0.0, dx + 200.0, dy + 100.0, (_, _) => -10.0, (_, _) => 60.0, 1, 1);
+
+            var localBh = new[] {
+                new BoreholeSample { Name = "H", X = 40, Y = 50, Z = 25, CalorificMJPerKg = 11.4, AshPercent = 7.5, SulphurPercent = 0.40 },
+                new BoreholeSample { Name = "L", X = 160, Y = 50, Z = 25, CalorificMJPerKg = 7.8, AshPercent = 20.0, SulphurPercent = 1.40 }
+            };
+            var utmBh = localBh.Select(b => new BoreholeSample {
+                Name = b.Name, X = b.X + dx, Y = b.Y + dy, Z = b.Z,
+                CalorificMJPerKg = b.CalorificMJPerKg, AshPercent = b.AshPercent, SulphurPercent = b.SulphurPercent
+            }).ToArray();
+
+            var mLocal = SeamBlockModelBuilder.BuildForBoxSeam(0, 0, 200, 100, 0, 50, localPit, localBh, seed: 42, targetTets: 300);
+            var mUtm = SeamBlockModelBuilder.BuildForBoxSeam(dx, dy, dx + 200, dy + 100, 0, 50, utmPit, utmBh, seed: 42, targetTets: 300);
+
+            Assert.True(mUtm.Ok, mUtm.Error);
+            Assert.Equal(mLocal.WholeTotalVolumeM3, mUtm.WholeTotalVolumeM3, 3);
+            Assert.Equal(mLocal.RemainingTotalVolumeM3, mUtm.RemainingTotalVolumeM3, 3);
+            Assert.Equal(mLocal.ByClass.Sum(c => c.WholeTonnes), mUtm.ByClass.Sum(c => c.WholeTonnes), 2);
+            var idwLocal = SeamBlockModelBuilder.InterpolateIdw(localBh, new g3.Vector3d(85, 50, 25));
+            var idwUtm = SeamBlockModelBuilder.InterpolateIdw(utmBh, new g3.Vector3d(dx + 85, dy + 50, 25));
+            Assert.Equal(idwLocal.Calorific, idwUtm.Calorific, 9);
+        }
+
+        [Fact]
+        public void TetBlockModel_FailurePaths_SetStatusAndDoNotReturnSilentSuccess()
+        {
+            var noBh = SeamBlockModelBuilder.BuildForBoxSeam(0, 0, 200, 100, 0, 50, null, Array.Empty<BoreholeSample>());
+            Assert.False(noBh.Ok);
+            Assert.Equal(SeamBlockModelStatus.NoBoreholes, noBh.Status);
+            Assert.Equal(0.0, noBh.WholeTotalTonnes);
+
+            var nullStore = SeamBlockModelBuilder.BuildForTerrain(null);
+            Assert.False(nullStore.Ok);
+            Assert.Equal(SeamBlockModelStatus.InvalidInput, nullStore.Status);
+
+            var openNonManifoldPit = new g3.DMesh3();
+            int v0 = openNonManifoldPit.AppendVertex(new g3.Vector3d(0, 0, 0));
+            int v1 = openNonManifoldPit.AppendVertex(new g3.Vector3d(100, 0, 0));
+            int v2 = openNonManifoldPit.AppendVertex(new g3.Vector3d(50, 100, 50));
+            openNonManifoldPit.AppendTriangle(v0, v1, v2);
+            var bh = new[] { new BoreholeSample { Name = "B1", X = 50, Y = 50, Z = 25, CalorificMJPerKg = 11, AshPercent = 8, SulphurPercent = 0.4 } };
+            var boolFail = SeamBlockModelBuilder.BuildForBoxSeam(0, 0, 200, 100, 0, 50, openNonManifoldPit, bh, targetTets: 120);
+            Assert.False(boolFail.Ok);
+            Assert.Equal(SeamBlockModelStatus.BooleanFailed, boolFail.Status);
+
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
+            var driftFail = SeamBlockModelBuilder.BuildForTerrain(store, seed: 42, boreholeCount: 8, targetTetsPerBench: 120, maxVolumeDriftPercent: 1e-6);
+            Assert.False(driftFail.Ok);
+            Assert.Equal(SeamBlockModelStatus.VolumeDriftExceeded, driftFail.Status);
+        }
+
+        [Fact]
+        public void QualitySectionOverlay_ColorsSeamCellsDifferentlyByField()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
+            var boreholes = SeamBlockModelBuilder.GenerateSyntheticBoreholes(
+                0.0, 0.0, store.WidthMetres, store.HeightMetres,
+                (x, y) => (store.LocalHorizonZRef(x, y) - 380.0, store.LocalHorizonZRef(x, y) - 445.0),
+                12, seed: 42);
+            var model = new SeamTetBlockModel { Seed = 42, Status = SeamBlockModelStatus.Ok };
+            model.Boreholes.AddRange(boreholes);
+
+            var a = new System.Numerics.Vector2(0f, (float)(store.HeightMetres * 0.5));
+            var b = new System.Numerics.Vector2((float)store.WidthMetres, (float)(store.HeightMetres * 0.5));
+            var lith = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.Lithology, stepM: 50.0);
+            var qcls = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.QualityClass, stepM: 50.0);
+            var heat = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.CalorificValue, stepM: 50.0);
+
+            Assert.Equal(lith.Positions.Length, qcls.Positions.Length);
+            Assert.NotEmpty(qcls.Indices);
+            int seamDiffs = 0;
+            for (int i = 0; i < lith.Colors.Length; ++i)
+                if (System.Numerics.Vector3.DistanceSquared(lith.Colors[i], qcls.Colors[i]) > 1e-4f &&
+                    System.Numerics.Vector3.DistanceSquared(qcls.Colors[i], heat.Colors[i]) > 1e-4f)
+                    ++seamDiffs;
+            Assert.True(seamDiffs >= 4);
+
+            // Failed model falls back cleanly to lithology colors
+            model.Status = SeamBlockModelStatus.BooleanFailed;
+            var fallback = GeologySurfaces.BuildQualitySection(store, a, b, model, QualityOverlayField.QualityClass, stepM: 50.0);
+            Assert.Equal(lith.Colors, fallback.Colors);
         }
 
         static string Newtonsoft(PlanMetrics m) => System.Text.Json.JsonSerializer.Serialize(m);

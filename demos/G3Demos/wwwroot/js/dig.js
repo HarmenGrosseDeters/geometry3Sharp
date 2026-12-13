@@ -1,7 +1,7 @@
 // Render and input layer of the tunnel digger demo (Pages/DigGame.razor, Demos/DigGame.cs). All geometry, digging and checks are computed in C#;
 // this file draws the chunk meshes with three.js, moves the camera (z is up, as in the library), and picks the point under the pointer.
 // Controls:
-//  - Tunnel / Road tunnel: drag = look, W A S D = move, Q / E = down / up, Shift = fast, click = dig
+//  - Tunnel: drag = look, W A S D = move, Q / E = down / up, Shift = fast, click = dig
 //  - Lignite mine (orbit mode): left-drag = orbit, right/middle-drag (or Shift+left-drag) = pan, scroll = zoom, W A S D / Q E = move target, F = focus excavator, click = action
 import * as THREE from 'three';
 

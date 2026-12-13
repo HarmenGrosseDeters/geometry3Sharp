@@ -8,6 +8,7 @@ to [archive](../archive/README.md) when the item is done or dropped.
 | Plan | Topic | Former draft PR |
 |---|---|---|
 | [week-2026-12-15.md](week-2026-12-15.md) | draft week plan 2026-12-15 to 2026-12-20: goals, items with lane, exit criterion and tier, owner decisions | — |
+| [open-work-plan-2026-12-12.md](open-work-plan-2026-12-12.md) | open work plan of 2026-12-12: all open issues and PRs ranked, week order, owner decisions | — |
 | [week-2026-12-08.md](week-2026-12-08.md) | week plan 2026-12-08 to 2026-12-13: lanes, queues, dependencies, open owner decisions | — |
 | [alphawrap-remove-cgal-wrap-and-second-ref.md](alphawrap-remove-cgal-wrap-and-second-ref.md) | remove `external/cgal_wrap.cpp` and evaluate a second alpha-wrap reference | #1260 |
 | [boolean-40-stages-1b-1c.md](boolean-40-stages-1b-1c.md) | Exact Boolean 4.0 stages 1b and 1c | #1254 |

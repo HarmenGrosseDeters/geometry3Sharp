@@ -201,6 +201,14 @@ a time ratio of two runs as coarse. The raw rows (no mesh, no derived mesh) go t
 `run-<run id>-<label>/` (one `results-<job>.jsonl` per job, `lib_sha.txt` with the commits, the CGAL and Manifold versions and the core count,
 `table.md`).
 
+Cold and warm (#2673, 2026-12-13): one boolean per process is a cold call, so its time includes the JIT compilation of the code the small
+warm-up does not reach (about 70 % of a 200 ms boolean on 4 cores; about 400 more methods compiled since 2026-11-18). `run` therefore also
+runs the same boolean a second time in the process when the cold call took at most 10 s (`BOOLCMP_WARM=0` turns it off) and writes
+`<op>_warm_ms`, `<op>_warm_phases`, and the JIT time and compiled methods of the cold call on the measuring thread (`<op>_jit_ms`,
+`<op>_jit_methods`; net10.0 only); `summary` adds a cold-against-warm table. Read an algorithm change in the warm time, the cost of code growth in
+the difference. The tool also sets `TieredPGO=false` (the instrumentation costs about 17 % of the cold time), so rows from before this
+change are not comparable in the cold time.
+
 The baseline tree `7cb08f69` has the commands the workflow calls (`thingi-pair`, `run`, `eval`, `thingi-filter`; `Program.cs` and
 `ThingiPairs.cs` of that commit), so the baseline is measured with exactly that commit and no later ref.
 

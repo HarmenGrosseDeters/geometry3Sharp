@@ -150,6 +150,24 @@ int main(int argc, char** argv) {
         xatlas::Destroy(atlas);
         return 0;
     }
+    // xatlas gives each chart an arbitrary handedness (about half of the charts come out clockwise, each chart consistently),
+    // and packs charts interlocked inside each other's bounding boxes, so a chart cannot be mirrored in place. The evaluation
+    // counts a clockwise UV triangle as flipped, which would call every xatlas atlas invalid. A triangle of a chart with a
+    // clockwise majority is written with its last two corners swapped: the UVs stay exactly where xatlas put them (packing,
+    // distortion, coverage and overlaps unchanged), only the winding of the chart is read the other way.
+    std::vector<char> swap_face(m.indexCount / 3, 0);
+    for (uint32_t c = 0; c < m.chartCount; ++c) {
+        const xatlas::Chart& ch = m.chartArray[c];
+        long ccw = 0, cw = 0;
+        for (uint32_t k = 0; k < ch.faceCount; ++k) {
+            const uint32_t* t = &m.indexArray[3 * (size_t)ch.faceArray[k]];
+            const float* a = m.vertexArray[t[0]].uv; const float* b = m.vertexArray[t[1]].uv; const float* d = m.vertexArray[t[2]].uv;
+            double ar = ((double)b[0] - a[0]) * ((double)d[1] - a[1]) - ((double)b[1] - a[1]) * ((double)d[0] - a[0]);
+            if (ar > 0) ccw++; else if (ar < 0) cw++;
+        }
+        if (cw > ccw)
+            for (uint32_t k = 0; k < ch.faceCount; ++k) swap_face[ch.faceArray[k]] = 1;
+    }
     std::ofstream out(argv[2]);
     out.precision(9);
     for (uint32_t v = 0; v < m.vertexCount; ++v) {
@@ -161,7 +179,8 @@ int main(int argc, char** argv) {
     for (size_t f = 0; f < nf; ++f) {
         if (out_of_face[f] < 0) continue;   // not emitted by xatlas: the evaluation reports the atlas as incomplete
         const uint32_t* t = &m.indexArray[3 * (size_t)out_of_face[f]];
-        out << "f " << t[0] + 1 << '/' << t[0] + 1 << ' ' << t[1] + 1 << '/' << t[1] + 1 << ' ' << t[2] + 1 << '/' << t[2] + 1 << '\n';
+        const uint32_t i1 = swap_face[out_of_face[f]] ? t[2] : t[1], i2 = swap_face[out_of_face[f]] ? t[1] : t[2];
+        out << "f " << t[0] + 1 << '/' << t[0] + 1 << ' ' << i1 + 1 << '/' << i1 + 1 << ' ' << i2 + 1 << '/' << i2 + 1 << '\n';
     }
     out.close();
     Json(file, "ok", ms, atlas->chartCount, "");

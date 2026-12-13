@@ -48,12 +48,10 @@
     <Compile Include="..\..\demos\G3Demos\Demos\Core.cs" Link="DigDemo\Core.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\ComplexShapes.cs" Link="DigDemo\ComplexShapes.cs" />
     <Compile Include="..\..\demos\G3Demos\Demos\CorridorDemo.cs" Link="DigDemo\CorridorDemo.cs" />
-    <Compile Include="..\..\demos\G3Demos\Demos\TunnelGame.cs" Link="DigDemo\TunnelGame.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true' Or '$(TargetFramework)' != 'net10.0'">
     <Compile Remove="DigChunksTests.cs" />
     <Compile Remove="CorridorDemoTests.cs" />
-    <Compile Remove="TunnelGameTests.cs" />
     <Compile Remove="DigGameTests.cs" />
     <Compile Remove="MineGameTests.cs" />
     <Compile Remove="TunnelBoringTests.cs" />
@@ -150,6 +148,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\DgmTileStore.cs" Link="LigniteDesktop\DgmTileStore.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ConveyorNetwork.cs" Link="LigniteDesktop\ConveyorNetwork.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MinePlan.cs" Link="LigniteDesktop\MinePlan.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\MineWater.cs" Link="LigniteDesktop\MineWater.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\GeologySurfaces.cs" Link="LigniteDesktop\GeologySurfaces.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\SpreaderAgent.cs" Link="LigniteDesktop\SpreaderAgent.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\MiningPlan.cs" Link="LigniteDesktop\MiningPlan.cs" />
@@ -164,6 +163,7 @@
     <Compile Remove="UVAtlasEvaluationTests.cs" />
     <Compile Remove="ConveyorSpreaderTests.cs" />
     <Compile Remove="MinePlanTests.cs" />
+    <Compile Remove="MineWaterTests.cs" />
     <Compile Remove="McpBridgeServerTests.cs" />
   </ItemGroup>
   <!-- dotnet test -p:UseNuGetG3=true runs the tests against the old NuGet package (1.0.324) -->

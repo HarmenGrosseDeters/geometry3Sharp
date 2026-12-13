@@ -68,7 +68,7 @@ namespace LigniteDesktop
     /// </summary>
     public sealed class MinePlan
     {
-        public const int CurrentSchemaVersion = 1;
+        public const int CurrentSchemaVersion = 2;   // 2: optional "water" section (wells, sump pumps, aquifer); version 1 files still load
         public int SchemaVersion { get; set; } = CurrentSchemaVersion;
         public string Name { get; set; } = "plan";
         public string Notes { get; set; } = "";
@@ -83,6 +83,8 @@ namespace LigniteDesktop
         public List<float[]> ExcavationZone { get; set; } = new List<float[]>();
         public List<float[]> DumpZone { get; set; } = new List<float[]>();
         public PlanSimulation Simulation { get; set; } = new PlanSimulation();
+        /// <summary> water management (Suempfung): wells, sump pumps, aquifer; null = not simulated </summary>
+        public PlanWater Water { get; set; }
 
         static readonly JsonSerializerOptions Json = new JsonSerializerOptions {
             WriteIndented = true,
@@ -115,6 +117,7 @@ namespace LigniteDesktop
             }
             if (!(p.Simulation.StepS >= 0.1f && p.Simulation.StepS <= 30f)) throw new InvalidDataException("simulation.stepS must be 0.1..30");
             p.Simulation.Steps = Math.Clamp(p.Simulation.Steps, 1, 43200);
+            p.Water?.Validate();
             return p;
         }
 
@@ -188,6 +191,10 @@ namespace LigniteDesktop
         /// <summary> hash of the final terrain: two runs of the same plan on the same terrain give the same fingerprint </summary>
         public string TerrainFingerprint { get; set; } = "";
         public string Message { get; set; } = "";
+        /// <summary> water management result when the plan has a water section </summary>
+        public WaterMetrics Water { get; set; }
+        /// <summary> the permit line as segments (x0, y0, x1, y1), for the overlay; not part of the metrics JSON </summary>
+        [JsonIgnore] public List<float[]> WaterContour { get; set; }
     }
 
     /// <summary> Runs a plan headless on a copy of the terrain with a fixed step: no wall clock, no random numbers, so a plan always gives the same metrics </summary>
@@ -204,6 +211,7 @@ namespace LigniteDesktop
         public static PlanMetrics EvaluateInPlace(DgmTileStore store, MinePlan plan)
         {
             var net = new ConveyorNetwork();
+            DgmTileStore original = plan.Water != null ? store.Clone() : null;   // copy-on-write: the terrain before the run, for the pit of the water balance
             var coord = new AutoMineCoordinator();
             var opts = plan.Options.ToMiningOptions();
             var ez = plan.ExcavationZone.Count >= 3 ? MinePlan.ToVectors(plan.ExcavationZone) : null;
@@ -245,6 +253,7 @@ namespace LigniteDesktop
             foreach (var seg in net.Segments) foreach (var p in seg.Queue) m.BeltQueuedBankM3AtEnd += p.BankVolumeM3;
             m.RemovedByClassBankM3 = (double[])store.RemovedByClass.Clone();
             m.TerrainFingerprint = Fingerprint(store);
+            if (plan.Water != null) { m.Water = MineWater.Evaluate(original, store, plan.Water, out var contour); m.WaterContour = contour; }
             return m;
         }
 

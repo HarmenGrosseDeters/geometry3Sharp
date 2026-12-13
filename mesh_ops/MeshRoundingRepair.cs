@@ -408,6 +408,45 @@ namespace g3
                 return;
             }
         }
+        /// <summary>
+        /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
+        /// thicker than maxThickness and MaxLength (RemovedComponentInfo.MeasuredThickness: 2 |V| / A before the edits, positive area, and measured); volume: the summed |volume| of those (#2642,
+        /// ExactMeshBoolean.AcceptThinRemovedThickness)
+        /// </summary>
+        internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
+        {
+            volume = 0;
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+                || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
+                return false;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                // (what was measured before the edits, with a positive finite area: a thickness of 0 from no area is not thin; NotMeasured: unknown)
+                if (info.MeasuredBefore == false || !(info.MeasuredArea > 0) || !(info.MeasuredThickness <= maxThickness && info.MeasuredThickness <= maxLength))
+                    return false;
+                volume += Math.Abs(info.MeasuredVolume);
+            }
+            return true;
+        }
+        /// <summary>
+        /// (diagnostics, #2642) the text with every removed component that counts in RemovedResolvable, one entry each (at most 8): reason, whether it was measured before
+        /// the edits, its thickness then, and its triangles; for the text of a strict rounding that AcceptThinRemovedThickness did not accept
+        /// </summary>
+        internal string WithRemovedResolvable(string text)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(text).Append("; removed solids that count: ");
+            int n = 0;
+            foreach (RemovedComponentInfo info in RemovedComponentInfos) {
+                if (info.Resolvable == false)
+                    continue;
+                if (n++ == 8)
+                    break;
+                sb.Append(n == 1 ? "" : ", ").Append(string.Format(inv, "({0}, {1}, {2} triangles, thickness {3:G3})", new object[] { info.Reason, info.MeasuredBefore ? "measured" : "not measured", info.Triangles, info.MeasuredThickness }));
+            }
+            return sb.ToString();
+        }
         // the centre of the box of the first component kept for ScaleDisparity in this Apply (#1805)
         bool scaleDisparityLocated;
         Vector3d scaleDisparityAt;
@@ -455,6 +494,13 @@ namespace g3
             /// Never: BelowResolution, InsideOutResidue and the ZeroVolume of a component no edit touched
             /// </summary>
             public bool Resolvable;
+            /// <summary>
+            /// area, volume and thickness (2 |V| / A) as measured before the edits, where they were (every Reason but NotMeasured, and the untouched
+            /// ZeroVolume and InsideOutResidue, which no edit changed); for ZeroVolume (edited) they differ from Area, Volume and Thickness, which
+            /// are those after the edits. MeasuredBefore is false for NotMeasured: nothing is known of its thickness then (#2642)
+            /// </summary>
+            internal double MeasuredArea, MeasuredVolume, MeasuredThickness;
+            internal bool MeasuredBefore;
         }
         /// <summary> the removed components (RemovedComponents of them), in the order of their removal </summary>
         public List<RemovedComponentInfo> RemovedComponentInfos = new List<RemovedComponentInfo>();
@@ -916,7 +962,7 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
-            Vector3d centre = gs.MeshRepairMetrics.TriangleBounds(Mesh).Center;
+            Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
@@ -927,6 +973,28 @@ namespace g3
             } finally {
                 VolumeAfter = signed_volume(centre);
             }
+        }
+
+        // the box of all triangles (gs.MeshRepairMetrics.TriangleBounds), per block of triangle ids in parallel and the blocks' boxes
+        // joined in block order: a box is a min and a max per axis, exact in any order, so the box is that of the serial scan
+        internal AxisAlignedBox3d triangle_bounds()
+        {
+            int blocks = triangle_blocks(Mesh);
+            if (blocks <= 1)
+                return gs.MeshRepairMetrics.TriangleBounds(Mesh);
+            var boxes = new AxisAlignedBox3d[blocks];
+            gParallel.ForRange(blocks, (b) => {
+                var box = AxisAlignedBox3d.Empty;
+                int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                for (int tid = b * TriangleBlock; tid < end; ++tid)
+                    if (Mesh.IsTriangle(tid))
+                        box.Contain(Mesh.GetTriBounds(tid));
+                boxes[b] = box;
+            });
+            var all = AxisAlignedBox3d.Empty;
+            for (int b = 0; b < blocks; ++b)
+                all.Contain(boxes[b]);
+            return all;
         }
 
         // the signed volume of the mesh about c (the volume enclosed, for a closed, outward oriented mesh): the terms of
@@ -957,7 +1025,7 @@ namespace g3
         internal const int VolumeBlock = 16384;
         // blocks from which they are summed in parallel (tests may lower it: the bits do not depend on it)
         internal int VolumeParallelFrom = DefaultVolumeParallelFrom;
-        internal const int DefaultVolumeParallelFrom = 32;
+        internal const int DefaultVolumeParallelFrom = 2;
 
         // the sum of VolumeArea's terms over the triangle ids [from, to), in id order
         [MethodImpl(JitHints.Optimize)]
@@ -1131,18 +1199,48 @@ namespace g3
                 int localCap = collectLocal ? (cleanUntouchedF != null ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
                 if (localCap > 0)
                     localNonExactTids = new List<int>();
-                foreach (int tid in Mesh.TriangleIndices()) {
-                    Index3i tv = Mesh.GetTriangle(tid);
-                    if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
-                        exactAtStart[tid] = tv;
-                    } else {
-                        exactAtStart[tid] = new Index3i(-1, -1, -1);
-                        if (localNonExactTids != null) {
-                            if (localNonExactTids.Count >= localCap)
-                                localNonExactTids = null;
-                            else
-                                localNonExactTids.Add(tid);
+                // (per block of triangle ids in parallel, each block into its own slots of exactAtStart and its own list of the non-exact
+                // triangles, which are joined in block order, so in triangle order: the same list as one serial scan makes, and none where
+                // there are more than localCap of them. The delegates are lookups in arrays that are not written)
+                int exactBlocks = triangle_blocks(Mesh);
+                var nonExactIn = localNonExactTids != null ? new List<int>[exactBlocks] : null;
+                Action<int> flagBlock = (b) => {
+                    int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                    List<int> mine = null;
+                    for (int tid = b * TriangleBlock; tid < end; ++tid) {
+                        if (Mesh.IsTriangle(tid) == false)
+                            continue;
+                        Index3i tv = Mesh.GetTriangle(tid);
+                        if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
+                            exactAtStart[tid] = tv;
+                        } else {
+                            exactAtStart[tid] = new Index3i(-1, -1, -1);
+                            if (nonExactIn != null && (mine == null || mine.Count <= localCap)) {
+                                if (mine == null) mine = new List<int>();
+                                mine.Add(tid);
+                            }
                         }
+                    }
+                    if (nonExactIn != null)
+                        nonExactIn[b] = mine;
+                };
+                if (exactBlocks <= 1) {
+                    if (exactBlocks == 1)
+                        flagBlock(0);
+                } else {
+                    gParallel.ForRange(exactBlocks, flagBlock);
+                }
+                if (nonExactIn != null) {
+                    int total = 0;
+                    foreach (List<int> l in nonExactIn)
+                        if (l != null)
+                            total += l.Count;
+                    if (total > localCap) {
+                        localNonExactTids = null;
+                    } else {
+                        foreach (List<int> l in nonExactIn)
+                            if (l != null)
+                                localNonExactTids.AddRange(l);
                     }
                 }
             }
@@ -7508,8 +7606,10 @@ namespace g3
                 if (reason == RemovalReasons.ZeroVolume) {
                     // (as it is now: what the report says of a zero volume)
                     bool resolvable = info.Resolvable;
+                    RemovedComponentInfo measured = info;
                     info = removed_info(comp.Count, sum, volume, largest, bounds, reason);
                     info.Resolvable = resolvable;
+                    keep_measured_before(info, measured);
                 }
                 infos.Add(info);
             }
@@ -7639,10 +7739,20 @@ namespace g3
             return result;
         }
 
+        /// <summary>
+        /// an edited ZeroVolume component is listed with its values after the edits (zero), but what OnlyThinRemovedBlocks judges (#2642) is
+        /// what was measured before them: area, volume and thickness of the component as it was, and MeasuredBefore true
+        /// </summary>
+        internal static void keep_measured_before(RemovedComponentInfo listed, RemovedComponentInfo before)
+        {
+            listed.MeasuredArea = before.Area; listed.MeasuredVolume = before.Volume; listed.MeasuredThickness = before.Thickness; listed.MeasuredBefore = true;
+        }
+
         static RemovedComponentInfo removed_info(int triangles, double area, double volume, double largest, AxisAlignedBox3d bounds, RemovalReasons reason)
         {
             double thickness = area > 0 ? 2 * Math.Abs(volume) / area : 0;
-            return new RemovedComponentInfo() { Triangles = triangles, Area = area, Volume = volume, Thickness = thickness, ThicknessUlps = thickness / ulp(largest), Bounds = bounds, Reason = reason };
+            return new RemovedComponentInfo() { Triangles = triangles, Area = area, Volume = volume, Thickness = thickness, ThicknessUlps = thickness / ulp(largest), Bounds = bounds, Reason = reason,
+                MeasuredArea = area, MeasuredVolume = volume, MeasuredThickness = thickness, MeasuredBefore = reason != RemovalReasons.NotMeasured };
         }
 
         // whether the edits changed the volume of the component by more than a factor 2, or its sign: exact, the volume sum of
