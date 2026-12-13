@@ -55,7 +55,9 @@ namespace LigniteDesktop
                         var well = w.Wells[i];
                         string label = string.IsNullOrWhiteSpace(well.Name) ? $"Well {i + 1}" : well.Name;
                         double effRate = MineWater.EffectiveWellRateM3PerH(w, i);
-                        wellItems.Add($"{label} ({well.X:F0}, {well.Y:F0}) D={well.DepthM:F0}m [{well.ScreenTopM:F0}-{well.ScreenBottomM:F0}m] Q={effRate:F0} m³/h");
+                        bool hasPump = w.Pumps.Any(p => p.WellIndex == i);
+                        string rateStr = hasPump ? $"Q={effRate:F0}/{well.QM3PerH:F0}" : $"Q={effRate:F0}";
+                        wellItems.Add($"{label} ({well.X:F0}, {well.Y:F0}) D={well.DepthM:F0}m [{well.ScreenTopM:F0}-{well.ScreenBottomM:F0}m] {rateStr} m³/h");
                     }
                 }
                 WellListBox.ItemsSource = wellItems;
@@ -151,8 +153,8 @@ namespace LigniteDesktop
         {
             if (_draggingWellIndex < 0 || _water == null || _draggingWellIndex >= _water.Wells.Count) return;
             var w = _water.Wells[_draggingWellIndex];
-            w.X = hit.X;
-            w.Y = hit.Y;
+            w.X = Math.Clamp(hit.X, -1e7, 1e7);
+            w.Y = Math.Clamp(hit.Y, -1e7, 1e7);
             RefreshOverlay();
         }
 
@@ -172,18 +174,23 @@ namespace LigniteDesktop
 
         void PlaceWellAt(Vector2 p)
         {
+            if (_running || _loading) return;
             var w = EnsureWater();
-            double depth = Math.Max(5.0, ParseDoubleInvariant(WellDepthBox.Text, 120.0));
+            if (w.Wells.Count >= 100) {
+                Say("Maximum of 100 wells reached.");
+                return;
+            }
+            double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, 120.0), 5.0, 1000.0);
             double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, 40.0), 0.0, depth - 1.0);
             double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, Math.Min(depth, 110.0)), top + 1.0, depth);
-            double rate = Math.Max(0.0, ParseDoubleInvariant(WellRateBox.Text, 350.0));
-            double start = ParseDoubleInvariant(WellStartDayBox.Text, -365.0);
+            double rate = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, 350.0), 0.0, 20000.0);
+            double start = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, -365.0), -36500.0, 36500.0);
 
             int num = w.Wells.Count + 1;
             w.Wells.Add(new WaterWell {
                 Name = $"W{num}",
-                X = p.X,
-                Y = p.Y,
+                X = Math.Clamp(p.X, -1e7, 1e7),
+                Y = Math.Clamp(p.Y, -1e7, 1e7),
                 DepthM = depth,
                 ScreenTopM = top,
                 ScreenBottomM = bot,
@@ -207,19 +214,20 @@ namespace LigniteDesktop
 
         void ApplyWell_Click(object sender, RoutedEventArgs e)
         {
+            if (_running || _loading) return;
             if (_water == null || _selectedWellIndex < 0 || _selectedWellIndex >= _water.Wells.Count) {
                 Say("Select a well first (or switch to Well mode and click the terrain to place one).");
                 return;
             }
             var well = _water.Wells[_selectedWellIndex];
-            double depth = Math.Max(5.0, ParseDoubleInvariant(WellDepthBox.Text, well.DepthM));
+            double depth = Math.Clamp(ParseDoubleInvariant(WellDepthBox.Text, well.DepthM), 5.0, 1000.0);
             double top = Math.Clamp(ParseDoubleInvariant(WellScreenTopBox.Text, well.ScreenTopM), 0.0, depth - 1.0);
             double bot = Math.Clamp(ParseDoubleInvariant(WellScreenBotBox.Text, well.ScreenBottomM), top + 1.0, depth);
             well.DepthM = depth;
             well.ScreenTopM = top;
             well.ScreenBottomM = bot;
-            well.QM3PerH = Math.Max(0.0, ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH));
-            well.StartDay = ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay);
+            well.QM3PerH = Math.Clamp(ParseDoubleInvariant(WellRateBox.Text, well.QM3PerH), 0.0, 20000.0);
+            well.StartDay = Math.Clamp(ParseDoubleInvariant(WellStartDayBox.Text, well.StartDay), -36500.0, 36500.0);
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             else RefreshOverlay();
@@ -228,6 +236,7 @@ namespace LigniteDesktop
 
         void DeleteWell_Click(object sender, RoutedEventArgs e)
         {
+            if (_running || _loading) return;
             if (_water == null || _selectedWellIndex < 0 || _selectedWellIndex >= _water.Wells.Count) return;
             int removed = _selectedWellIndex;
             _water.Wells.RemoveAt(removed);
@@ -251,10 +260,16 @@ namespace LigniteDesktop
 
         void AddPump_Click(object sender, RoutedEventArgs e)
         {
+            if (_running || _loading) return;
             var w = EnsureWater();
-            double cap = Math.Max(0.0, ParseDoubleInvariant(PumpCapBox.Text, 800.0));
+            if (w.Pumps.Count >= 20) {
+                Say("Maximum of 20 pumps reached.");
+                return;
+            }
+            double cap = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, 800.0), 0.0, 20000.0);
             bool on = PumpEnabledCheck.IsChecked == true;
-            int wellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+            int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+            int wellIdx = Math.Clamp(rawWellIdx, -1, w.Wells.Count - 1);
             int num = w.Pumps.Count + 1;
             w.Pumps.Add(new WaterPump {
                 Name = $"P{num}",
@@ -270,14 +285,16 @@ namespace LigniteDesktop
 
         void ApplyPump_Click(object sender, RoutedEventArgs e)
         {
+            if (_running || _loading) return;
             if (_water == null || _selectedPumpIndex < 0 || _selectedPumpIndex >= _water.Pumps.Count) {
                 Say("Select or add a pump first.");
                 return;
             }
             var pump = _water.Pumps[_selectedPumpIndex];
-            pump.CapacityM3PerH = Math.Max(0.0, ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH));
+            pump.CapacityM3PerH = Math.Clamp(ParseDoubleInvariant(PumpCapBox.Text, pump.CapacityM3PerH), 0.0, 20000.0);
             pump.Enabled = PumpEnabledCheck.IsChecked == true;
-            pump.WellIndex = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+            int rawWellIdx = PumpAssignCombo.SelectedIndex > 0 ? PumpAssignCombo.SelectedIndex - 1 : -1;
+            pump.WellIndex = Math.Clamp(rawWellIdx, -1, _water.Wells.Count - 1);
             SyncWaterUi();
             if (_waterContour != null) EvaluateWaterLive(updateStatus: false);
             Say($"Updated pump {_selectedPumpIndex + 1}.");
@@ -285,6 +302,7 @@ namespace LigniteDesktop
 
         void DeletePump_Click(object sender, RoutedEventArgs e)
         {
+            if (_running || _loading) return;
             if (_water == null || _selectedPumpIndex < 0 || _selectedPumpIndex >= _water.Pumps.Count) return;
             int removed = _selectedPumpIndex;
             _water.Pumps.RemoveAt(removed);
@@ -310,18 +328,20 @@ namespace LigniteDesktop
                 if (updateStatus) Say("Load terrain before evaluating water.");
                 return;
             }
-            var w = EnsureWater();
-            w.PumpEfficiency = Math.Clamp(ParseDoubleInvariant(WaterEffBox.Text, w.PumpEfficiency), 0.05, 1.0);
-            w.HorizonDays = (int)Math.Clamp(Math.Round(ParseDoubleInvariant(WaterHorizonBox.Text, w.HorizonDays)), 1, 3650);
-            w.Validate();
             try {
+                var w = EnsureWater();
+                w.PumpEfficiency = Math.Clamp(ParseDoubleInvariant(WaterEffBox.Text, w.PumpEfficiency), 0.05, 1.0);
+                w.HorizonDays = (int)Math.Clamp(Math.Round(ParseDoubleInvariant(WaterHorizonBox.Text, w.HorizonDays)), 1, 3650);
+                w.Validate();
                 var metrics = MineWater.EvaluateLive(_store, w, out var contour);
                 _waterContour = contour;
                 SyncWaterUi();
                 UpdateWaterMetricsDisplay(metrics);
                 RefreshOverlay();
-                if (updateStatus)
-                    Say($"Water evaluated: pit level {metrics.WaterLevelEndZ:F2} m NHN, energy {metrics.TotalEnergyKWh:N0} kWh.");
+                if (updateStatus) {
+                    string pitText = metrics.PitFootprintM2 > 0.0 ? $"pit level {metrics.WaterLevelEndZ:F2} m NHN" : "no pit detected";
+                    Say($"Water evaluated ({pitText}), energy {metrics.TotalEnergyKWh:N0} kWh.");
+                }
             } catch (Exception ex) {
                 WaterMetricsText.Text = "Water calculation error: " + ex.Message;
                 if (updateStatus) Say("Water calculation error: " + ex.Message);
@@ -338,10 +358,13 @@ namespace LigniteDesktop
             }
             double totalPumped = m.WellPumpedM3 + m.SumpPumpedM3;
             double effPct = (_water?.PumpEfficiency ?? 0.65) * 100.0;
+            string pitLine = m.PitFootprintM2 > 0.0
+                ? $"Pit water level: {m.WaterLevelEndZ:F2} m NHN (depth {m.PeakDepthOnFloorM:F2} m)"
+                : "Pit water level: n/a (no pit detected in terrain state)";
             WaterMetricsText.Text =
                 $"Total pumped: {totalPumped:N0} m³ (wells {m.WellPumpedM3:N0} · sump {m.SumpPumpedM3:N0})\n" +
                 $"Energy: {m.TotalEnergyKWh:N0} kWh ({effPct:F0}% eff.)\n" +
-                $"Pit water level: {m.WaterLevelEndZ:F2} m NHN (depth {m.PeakDepthOnFloorM:F2} m)\n" +
+                $"{pitLine}\n" +
                 $"Drawdown at pit: {m.DrawdownAtPitM:F2} m · Permit area: {m.PermitAreaKm2:F2} km²";
 
             if (m.PerWell != null && m.PerWell.Count > 0) {

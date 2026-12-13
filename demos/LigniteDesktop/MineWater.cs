@@ -14,10 +14,11 @@ namespace LigniteDesktop
         /// <summary> terrain coordinates in metres (like the path marks) </summary>
         public double X { get; set; }
         public double Y { get; set; }
-        /// <summary> total bore depth below surface in metres </summary>
+        /// <summary> total bore depth below surface in metres (validated, saved to JSON, and drawn in 3D overlay; not used by Stage-1 Theis drawdown, lift, or energy) </summary>
         public double DepthM { get; set; } = 120.0;
-        /// <summary> top and bottom of the perforated screen interval below surface in metres </summary>
+        /// <summary> top and bottom of the perforated screen interval below surface in metres (validated, saved to JSON, and drawn in 3D overlay; not used by Stage-1 Theis drawdown, lift, or energy) </summary>
         public double ScreenTopM { get; set; } = 40.0;
+        /// <summary> bottom of the perforated screen interval below surface in metres (validated, saved to JSON, and drawn in 3D overlay; not used by Stage-1 Theis drawdown, lift, or energy) </summary>
         public double ScreenBottomM { get; set; } = 110.0;
         /// <summary> pumping rate in m3 per hour (assumed; the public sources give district totals only) </summary>
         public double QM3PerH { get; set; } = 300.0;
@@ -191,8 +192,10 @@ namespace LigniteDesktop
         }
 
         /// <summary>
-        /// Effective pumping rate of well <paramref name="wellIndex"/> in m3/h: if one or more pumps are assigned to this well,
-        /// sums the capacities of the enabled assigned pumps; otherwise falls back to <see cref="WaterWell.QM3PerH"/> for JSON compatibility.
+        /// Effective pumping rate of well <paramref name="wellIndex"/> in m3/h (also drives <see cref="Drawdown"/> and well lift/energy):
+        /// when one or more pumps are assigned to this well, caps the well demand <see cref="WaterWell.QM3PerH"/> by the sum of enabled assigned pump capacities
+        /// (<c>min(QM3PerH, sum(enabled capacity))</c>, or <c>0</c> when all assigned pumps are disabled);
+        /// otherwise falls back to <see cref="WaterWell.QM3PerH"/> for JSON compatibility.
         /// </summary>
         public static double EffectiveWellRateM3PerH(PlanWater w, int wellIndex)
         {
@@ -205,13 +208,17 @@ namespace LigniteDesktop
                     if (p.Enabled) sum += p.CapacityM3PerH;
                 }
             }
-            return hasAssigned ? sum : w.Wells[wellIndex].QM3PerH;
+            return hasAssigned ? Math.Min(w.Wells[wellIndex].QM3PerH, sum) : w.Wells[wellIndex].QM3PerH;
         }
 
-        /// <summary> hydraulic energy in kWh: rho * g * head * volume / (efficiency * 3.6e6) </summary>
+        /// <summary> hydraulic energy in kWh: rho * g * head * volume / (efficiency * 3.6e6); returns 0 for non-positive or non-finite inputs </summary>
         public static double ComputeEnergyKWh(double volumeM3, double headM, double efficiency)
         {
-            if (volumeM3 <= 0.0 || headM <= 0.0 || efficiency <= 0.0) return 0.0;
+            if (double.IsNaN(volumeM3) || double.IsInfinity(volumeM3) ||
+                double.IsNaN(headM) || double.IsInfinity(headM) ||
+                double.IsNaN(efficiency) || double.IsInfinity(efficiency) ||
+                volumeM3 <= 0.0 || headM <= 0.0 || efficiency <= 0.0)
+                return 0.0;
             return Rho * G * headM * volumeM3 / (efficiency * 3.6e6);
         }
 
