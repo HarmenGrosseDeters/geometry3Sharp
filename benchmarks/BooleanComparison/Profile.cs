@@ -121,7 +121,12 @@ static class Profile
                 }
                 nearStats = NearStats.Compute(a, b);
                 proxy = new Dictionary<string, object>();
-                foreach (string pop in ops) proxy[pop] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3);
+                foreach (string pop in ops) {
+                    proxy[pop] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3, true);
+                    proxy[pop + "_nolid"] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 3, 3, false);
+                    proxy[pop + "_nolid_r1"] = OutputSensitiveProxy.Run(a, b, opOf[pop], safe, 1, 3, false);
+                }
+                proxy["procedural"] = ProceduralLidCheck.Get(safe);
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -201,8 +206,12 @@ static class Profile
                     };
                     if (nearStats != null)
                         best["near"] = nearStats;
-                    if (proxy != null && proxy.ContainsKey(run.Key))
+                    if (proxy != null && proxy.ContainsKey(run.Key)) {
                         best["proxy"] = proxy[run.Key];
+                        best["proxy_nolid"] = proxy[run.Key + "_nolid"];
+                        best["proxy_nolid_r1"] = proxy[run.Key + "_nolid_r1"];
+                        best["proxy_procedural"] = proxy["procedural"];
+                    }
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;

@@ -14,9 +14,9 @@ using gs;
 
 static class OutputSensitiveProxy
 {
-    public static Dictionary<string, object> Run(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int rings, int repeat)
+    public static Dictionary<string, object> Run(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, bool safe, int rings, int repeat, bool lids = true)
     {
-        var res = new Dictionary<string, object> { ["rings"] = rings };
+        var res = new Dictionary<string, object> { ["rings"] = rings, ["lids"] = lids };
         try {
             var times = new List<double[]>(); bool anyOk = false; string status = null; int subTris = 0, farTris = 0, patches = 0;
             for (int r = 0; r < repeat; ++r) {
@@ -28,7 +28,7 @@ static class OutputSensitiveProxy
                 foreach (var p in q.Points) { sa.Add(p.t0); sb.Add(p.t1); }
                 double tSeed = sw.Elapsed.TotalMilliseconds; sw.Restart();
                 bool[] nearA = NearStats.NearSet(a, sa, rings), nearB = NearStats.NearSet(b, sb, rings);
-                DMesh3 subA = closed_part(a, nearA), subB = closed_part(b, nearB);
+                DMesh3 subA = closed_part(a, nearA, lids), subB = closed_part(b, nearB, lids);
                 double tPart = sw.Elapsed.TotalMilliseconds; sw.Restart();
                 var bool3 = new ExactMeshBoolean(subA, subB, op) { AllowOpenMeshes = true, SafeRounding = safe };
                 bool ok = false;
@@ -48,11 +48,12 @@ static class OutputSensitiveProxy
             res["ok"] = anyOk; res["status"] = status; res["subTris"] = subTris; res["farTris"] = farTris; res["farPatches"] = patches;
             res["ms_seed"] = Math.Round(med[0], 1); res["ms_part"] = Math.Round(med[1], 1);
             res["ms_subboolean"] = Math.Round(med[2], 1); res["ms_far"] = Math.Round(med[3], 1); res["ms_total"] = Math.Round(med.Sum(), 1);
+            res["us_per_subtri"] = subTris > 0 ? Math.Round(med[2] * 1000.0 / subTris, 1) : 0.0;
         } catch (Exception e) { res["error"] = e.GetType().Name + ": " + e.Message; }
         return res;
     }
 
-    static DMesh3 closed_part(DMesh3 m, bool[] near)
+    static DMesh3 closed_part(DMesh3 m, bool[] near, bool lids)
     {
         var sub = new DMesh3();
         var map = new Dictionary<int, int>();
@@ -63,6 +64,7 @@ static class OutputSensitiveProxy
                 if (map.ContainsKey(tri[k]) == false) map[tri[k]] = sub.AppendVertex(m.GetVertex(tri[k]));
             sub.AppendTriangle(map[tri.a], map[tri.b], map[tri.c]);
         }
+        if (lids == false) return sub;
         // lids: centroid fan on every boundary loop
         var next = new Dictionary<int, List<int>>();
         foreach (int e in sub.BoundaryEdgeIndices()) {
