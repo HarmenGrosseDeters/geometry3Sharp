@@ -948,13 +948,17 @@ namespace LigniteDesktop
                             _lastDarcyResult.MaxDrawdownM
                         },
                         qualityModel = _qualityModel == null ? null : new {
+                            ok = _qualityModel.Ok,
+                            status = _qualityModel.Status.ToString(),
+                            synthetic = _qualityModel.Synthetic,
                             _qualityModel.Seed,
                             boreholes = _qualityModel.Boreholes.Count,
                             _qualityModel.WholeTotalTonnes,
                             _qualityModel.RemainingTotalTonnes
                         },
                         slopeStability = _lastSlopeReport == null ? null : new {
-                            _lastSlopeReport.Disclaimer,
+                            certified = _lastSlopeReport.Certified,
+                            disclaimer = _lastSlopeReport.Disclaimer,
                             situation = _lastSlopeReport.Situation.ToString(),
                             pumpedBishopFs = _lastSlopeReport.PumpedLem.BishopFs,
                             unpumpedBishopFs = _lastSlopeReport.UnpumpedLem.BishopFs,
