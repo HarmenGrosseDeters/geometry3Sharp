@@ -712,7 +712,7 @@ namespace gs
         /// with exact integer winding via <see cref="ExactWindingCache"/> (aborts cleanly if winding is outside {0, 1}).
         /// In Inward mode, runs a targeted deep branch-and-bound empty proof up to depth <see cref="OctreeMaxEmptyDepth"/>.
         /// </summary>
-        internal CertifiedOctree build_certified_octree(DMesh3 workMesh, double dWork, bool isOutward)
+        internal CertifiedOctree build_certified_octree(DMesh3 workMesh, double dWork, bool isOutward, bool recordDropStats = true)
         {
             if (workMesh == null || workMesh.TriangleCount == 0 || !(dWork > 0.0) || !MathUtil.IsFinite(dWork))
                 return null;
@@ -752,7 +752,8 @@ namespace gs
 
             var aabbTree = new DMeshAABBTree3(workMesh, autoBuild: true);
             if (isOutward && !any_prism_top_near_surface(workMesh, aabbTree, dWork)) {
-                OctreeSkippedNoBuriedCandidate = true;
+                if (recordDropStats)
+                    OctreeSkippedNoBuriedCandidate = true;
                 return null;
             }
             ExactWindingCache exactWinding = aabbTree.GetExactWindingCache();
@@ -868,8 +869,10 @@ namespace gs
             Vector3d rMin = new Vector3d(-rootHalf, -rootHalf, -rootHalf);
             Vector3d rMax = new Vector3d(rootHalf, rootHalf, rootHalf);
             CertifiedOctNode root = build_node(rMin, rMax, 0, 0, 0, 0);
-            OctreeNodesVisited = nodeCount;
-            OctreeHitNodeCap = hitNodeCap;
+            if (recordDropStats) {
+                OctreeNodesVisited = nodeCount;
+                OctreeHitNodeCap = hitNodeCap;
+            }
             if (aborted)
                 return null;
 

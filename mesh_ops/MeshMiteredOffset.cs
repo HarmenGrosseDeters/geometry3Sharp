@@ -1425,6 +1425,17 @@ namespace gs
                             CellGraphMinPatches = CellGraphMinPatches,
                             Cancellation = Cancellation
                         };
+                        if (OutwardIdea5Clip && !OutwardOctreeDrop && !thinRimCornerLost && !hasOpenOrOddEdge) {
+                            var octSw = System.Diagnostics.Stopwatch.StartNew();
+                            CertifiedOctree idea5Oct = build_certified_octree(workMesh, dWork, isOutward: true, recordDropStats: false);
+                            octSw.Stop();
+                            Idea5OctreeMs = octSw.ElapsedMilliseconds;
+                            if (idea5Oct != null) {
+                                booleanOp.Idea5Clipper = build_idea5_clipper(idea5Oct);
+                                if (booleanOp.Idea5Clipper != null)
+                                    booleanOp.CoplanarWalk = false;
+                            }
+                        }
                     } else {
                         OutwardPreCheckFellBack = true;
                         if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
