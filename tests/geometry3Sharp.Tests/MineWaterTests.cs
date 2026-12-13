@@ -662,5 +662,197 @@ namespace geometry3Sharp.Tests
                     Assert.True(Math.Abs(refH1[i] - simH[i]) <= tol, $"{s.Name} node {i}: ref={refH1[i]}, got={simH[i]}");
             }
         }
+
+        [Fact]
+        public void DarcyTransient_1DColumn_MonotonicallyApproachesSteadyAnalyticSolution()
+        {
+            double L = 100.0, W = 20.0, H = 20.0, K = 1e-3, Ss = 1e-4, h0 = 100.0, hL = 60.0;
+            var mesh = BuildColumnTetMesh(10, 2, 2, L, W, H);
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+            }
+
+            var steady = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out _);
+            var hInit = Enumerable.Repeat(h0, mesh.Vertices.Count).ToArray();
+
+            double[][] hist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead,
+                _ => new double[mesh.Vertices.Count], null, null, 86400.0 * 5.0, 10, 1, 0.05,
+                out _, out _, out bool conv);
+
+            Assert.True(conv);
+            double prevErr = double.PositiveInfinity;
+            for (int s = 0; s < hist.Length; ++s) {
+                double l2 = 0.0;
+                for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                    double d = hist[s][i] - steady[i];
+                    l2 += d * d;
+                }
+                Assert.True(l2 < prevErr + 1e-12);
+                prevErr = l2;
+            }
+            Assert.True(prevErr < 1.0);
+        }
+
+        [Fact]
+        public void DarcyTransient_PumpCurveAndDelayedWells_ShowProgressiveDrawdown()
+        {
+            double q0 = 500.0;
+            Assert.Equal(500.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 0.0, 250.0), 9);
+            Assert.Equal(0.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 300.0, 250.0), 9);
+            Assert.Equal(375.0, DarcyGroundwater.PumpCurveRateM3PerH(q0, 125.0, 250.0), 6);
+
+            var terrain = PitTerrain();
+            var water = Water(2, pumpCapacityM3PerH: 8000.0);
+            water.WaterTableDepthM = 15.0;
+            water.Wells[0].StartDay = 0; water.Wells[0].X = 420; water.Wells[0].Y = 500;
+            water.Wells[1].StartDay = 100; water.Wells[1].X = 580; water.Wells[1].Y = 500;
+
+            var tRes = DarcyGroundwater.SolveTransientForTerrain(terrain, water, new DarcyTransientOptions {
+                TotalDays = 200, TimeSteps = 4, TargetTets = 800, DomainGridN = 10
+            });
+            Assert.True(tRes.Ok);
+            Assert.False(tRes.Certified);
+            Assert.True(tRes.Synthetic);
+            Assert.Contains("NON-CERTIFIED", tRes.Disclaimer);
+            Assert.True(tRes.Converged);
+            Assert.Equal(4, tRes.Steps.Count);
+            Assert.True(tRes.Steps[^1].TotalWellSinkM3PerDay > tRes.Steps[0].TotalWellSinkM3PerDay);
+            Assert.True(tRes.Steps[^1].MaxDrawdownM >= tRes.Steps[0].MaxDrawdownM);
+            Assert.NotEmpty(tRes.WaterTableSurface.Indices);
+        }
+
+        [Fact]
+        public void DarcyTransient_1DDiffusionDecay_MatchesAnalyticTimeScale()
+        {
+            const int nx = 20;
+            double L = 100.0, W = 10.0, H = 10.0, K = 1e-3, Ss = 1e-4;
+            var mesh = BuildColumnTetMesh(nx, 1, 1, L, W, H);
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            var midNodes = new List<int>();
+            var hInit = new double[mesh.Vertices.Count];
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                double x = mesh.Vertices[i].x;
+                hInit[i] = Math.Sin(Math.PI * x / L);
+                if (x < 1e-9 || x > L - 1e-9) {
+                    dirNodes.Add(i);
+                    dirHead.Add(0.0);
+                    hInit[i] = 0.0;
+                } else if (Math.Abs(x - 0.5 * L) < 1e-6) {
+                    midNodes.Add(i);
+                }
+            }
+
+            double tau = (L * L) / (Math.PI * Math.PI * (K / Ss));
+            double dt = 25.0;
+            int steps = 4;
+            double[][] hist1 = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead,
+                null, null, null, dt, steps, 1, 0.05, out _, out _, out bool conv1, out int degen1);
+            Assert.NotNull(hist1);
+            Assert.True(conv1);
+            Assert.Equal(0, degen1);
+
+            double mid1 = midNodes.Average(v => hist1[steps - 1][v]);
+            double rDiscrete = 1.0 / (1.0 + dt / tau);
+            double expectedMid1 = Math.Pow(rDiscrete, steps);
+            Assert.InRange(Math.Abs(mid1 - expectedMid1), 0.0, 0.03);
+
+            // Doubling Ss doubles the diffusion time scale tau; any mutant corrupting Ss, dt, or M/dt scaling fails here.
+            double[][] hist2 = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 2.0 * Ss, hInit, dirNodes, dirHead,
+                null, null, null, dt, steps, 1, 0.05, out _, out _, out bool conv2, out _);
+            Assert.NotNull(hist2);
+            Assert.True(conv2);
+            double mid2 = midNodes.Average(v => hist2[steps - 1][v]);
+            double expectedMid2 = Math.Pow(1.0 / (1.0 + dt / (2.0 * tau)), steps);
+            Assert.InRange(Math.Abs(mid2 - expectedMid2), 0.0, 0.03);
+            Assert.True(mid2 > mid1 + 0.10, $"Expected slower decay with 2*Ss: mid2={mid2}, mid1={mid1}");
+        }
+
+        [Fact]
+        public void DarcyTransient_SilentFailurePaths_ReturnNullOnFailedCholesky_AndCountDegenerateTets()
+        {
+            double L = 40.0, W = 20.0, H = 20.0;
+            var mesh = BuildColumnTetMesh(2, 1, 1, L, W, H);
+            var hInit = Enumerable.Repeat(10.0, mesh.Vertices.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(10.0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(0.0); }
+            }
+
+            // 1. Coplanar degenerate tet among valid vertices must be counted and diagnosed.
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0));
+            var tetK = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diag1 = new List<string>();
+            double[][] okHist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, hInit, dirNodes, dirHead,
+                null, null, null, 86400.0, 2, 1, 0.05, out _, out _, out bool okConv, out int degenCount, diag1);
+            Assert.NotNull(okHist);
+            Assert.True(okConv);
+            Assert.Equal(1, degenCount);
+            Assert.Contains(diag1, d => d.Contains("degenerate", StringComparison.OrdinalIgnoreCase));
+
+            // 2. Disconnected free vertex gives singular zero-diagonal system; Cholesky must return null, never zeros.
+            mesh.Vertices.Add(new Vector3d(999.0, 0.0, 0.0));
+            var hInitSing = Enumerable.Repeat(10.0, mesh.Vertices.Count).ToArray();
+            var diag2 = new List<string>();
+            double[][] badHist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, hInitSing, dirNodes, dirHead,
+                null, null, null, 86400.0, 2, 1, 0.05, out _, out _, out bool badConv, out _, diag2);
+            Assert.Null(badHist);
+            Assert.False(badConv);
+            Assert.Contains(diag2, d => d.Contains("Factorize failed", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void DarcyTransient_SimilarityAll_ReuseAndDeterminism()
+        {
+            var terrain = PitTerrain();
+            var water = Water(1, pumpCapacityM3PerH: 4000.0);
+            var opts = new DarcyTransientOptions { TotalDays = 60, TimeSteps = 3, TargetTets = 700, DomainGridN = 10 };
+            var r1 = DarcyGroundwater.SolveTransientForTerrain(terrain, water, opts);
+            var r2 = DarcyGroundwater.SolveTransientForTerrain(terrain, water, opts);
+            Assert.True(r1.Ok);
+            Assert.False(r1.Certified);
+            Assert.True(r1.Synthetic);
+            Assert.Contains("NON-CERTIFIED", r1.Disclaimer);
+            Assert.Equal(r1.Steps.Count, r2.Steps.Count);
+            Assert.Equal(r1.FinalPitWaterLevelZ, r2.FinalPitWaterLevelZ);
+            Assert.Equal(r1.FinalHeadM, r2.FinalHeadM);
+
+            double L = 60.0, W = 20.0, H = 20.0, K = 1e-3, Ss = 1e-4;
+            var baseMesh = BuildColumnTetMesh(6, 2, 2, L, W, H);
+            var tetK = Enumerable.Repeat(K, baseMesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            var hInit = new double[baseMesh.Vertices.Count];
+            for (int i = 0; i < baseMesh.Vertices.Count; ++i) {
+                double x = baseMesh.Vertices[i].x;
+                hInit[i] = Math.Sin(Math.PI * x / L);
+                if (x < 1e-9 || x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(0.0); hInit[i] = 0.0; }
+            }
+            double[][] refHist = DarcyGroundwater.SolveTransientDarcy(baseMesh, tetK, Ss, hInit, dirNodes, dirHead,
+                null, null, null, 20.0, 3, 1, 0.05, out _, out _, out bool refConv, out _);
+            Assert.True(refConv);
+
+            foreach (var s in Similarity.All()) {
+                var tm = new TetMesh3();
+                foreach (Vector3d v in baseMesh.Vertices) tm.Vertices.Add(s.Apply(v));
+                foreach (Index4i t in baseMesh.Tets) tm.Tets.Add(t);
+                double ssScaled = Ss / (s.Scale * s.Scale);
+                double[][] simHist = DarcyGroundwater.SolveTransientDarcy(tm, tetK, ssScaled, hInit, dirNodes, dirHead,
+                    null, null, null, 20.0, 3, 1, 0.05, out _, out _, out bool simConv, out _);
+                Assert.True(simConv, s.Name);
+                double tol = s.IsExact ? 1e-12 : 1e-6;
+                for (int step = 0; step < refHist.Length; ++step)
+                    for (int i = 0; i < refHist[step].Length; ++i)
+                        Assert.True(Math.Abs(refHist[step][i] - simHist[step][i]) <= tol, $"{s.Name} step {step} node {i}");
+            }
+        }
     }
 }

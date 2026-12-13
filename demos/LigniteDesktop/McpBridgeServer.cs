@@ -212,7 +212,7 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+Erftsprung, 2=20m contours.",
+                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours.",
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
                 Tool("set_camera", "Set camera preset (overview, pit, excavator, top) or explicit target/orbit.",
                     Schema(new JsonObject {
@@ -252,6 +252,18 @@ namespace LigniteDesktop
                         ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
                         ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
                         ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("solve_groundwater_transient", "Solve transient 3D Darcy flow (backward Euler + lumped storage + synthetic Erftsprung fault barrier + recharge + pump curve + time-dependent well starts; NON-CERTIFIED / synthetic demo estimate only).",
+                    Schema(new JsonObject {
+                        ["totalDays"] = new JsonObject { ["type"] = "number", ["default"] = 365 },
+                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 2, ["maximum"] = 60, ["default"] = 12 },
+                        ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
+                        ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
+                        ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["useFaultBarrier"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
