@@ -237,6 +237,10 @@ namespace gs
         public int RimCollapsedEdges { get; private set; }
         /// <summary> of the last Compute(): the largest distance of a vertex of the result of RetryRimCollapse from the input before projection (0: not the result) </summary>
         public double RimDeviation { get; private set; }
+        /// <summary> of the last Compute(): how many edges the attempt of RetryRimCollapse collapsed on its copy, also if the run was not the result (-1: no attempt) </summary>
+        public int RimAttemptEdges { get; private set; } = -1;
+        /// <summary> of the last Compute(): the status of the run on the collapsed copy, also if it was not the result (empty: no run) </summary>
+        public string RimAttemptStatus { get; private set; } = "";
 
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
@@ -383,7 +387,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; RimCollapsedEdges = 0; RimDeviation = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; RimCollapsedEdges = 0; RimDeviation = 0; RimAttemptEdges = -1; RimAttemptStatus = "";
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -767,12 +771,14 @@ namespace gs
         bool TryRimCollapseRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
         {
             DMesh3 copy = RimCollapsedCopy(caller, 0.5 * TargetEdgeLength, out int collapsed);
+            RimAttemptEdges = copy == null ? -2 : collapsed;
             if (copy == null || collapsed == 0) return false;
             var second = (QuadRemesher)MemberwiseClone();
             second.Mesh = copy;
             second.RemeshRetry = false;
             second.RetryRimCollapse = false;     // (no further level)
             second.ComputeCore();
+            RimAttemptStatus = second.Status + (second.Result == null ? "" : ":" + openOf(second.Result));
             if (second.Status != QuadRemeshStatus.Success || second.Result == null) return false;
             // (the vertices back onto the input; the deviation is measured before)
             var tree = new DMeshAABBTree3(caller, true);
