@@ -2709,6 +2709,7 @@ namespace g3
         /// <summary>True if the last Compute() used the Stage 5 proxy-BVH pair path (diagnostic for tests).</summary>
         internal bool UsedLinearCoplanarPairs;
 
+        PhaseClock dbgClock;
         [MethodImpl(JitHints.Optimize)]
         void find_intersections(PhaseClock clock)
         {
@@ -2757,9 +2758,12 @@ namespace g3
                 }
                 skipLinearForPrecomputed = nonEmpty <= 1 && covered == nonEmpty;
             }
+            dbgClock = clock;
+            clock.Lap("x.pre_linear");
             bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections && skipLinearForPrecomputed == false
                 && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraCrossTouches, out extraPointTouches, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
+            clock.Lap("x.linear");
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
                 // in the order (ma, mb), mb >= ma (> ma without self-intersections)
@@ -2874,6 +2878,7 @@ namespace g3
             if (linearState != null)
                 apply_active_plane_reps(linearState, rep);
             planeRep = rep;
+            clock.Lap("x.bucket");
             if (RegionClipping) {
                 build_regions(needed);
                 if (linearState != null)
