@@ -55,6 +55,8 @@ namespace g3
         const ushort CompressionNone = 1;
         const ushort CompressionAdobeDeflate = 8;
         const ushort CompressionDeflate = 32946;
+        // RFC 1951 theoretical maximum compression ratio (~1032:1 for all-zero blocks).
+        const long MaxDeflateExpansionRatio = 1032;
 
         struct TagEntry
         {
@@ -84,8 +86,12 @@ namespace g3
         public static HeightGridReadResult Read(Stream stream, HeightGridReadOptions options = null)
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
+            if (options == null) options = new HeightGridReadOptions();
+            long maxNodes = Math.Min(Math.Max(1L, options.MaxNodes), 1L << 27);
+            long maxStreamBytes = Math.Min(16L * 1024 * 1024 + maxNodes * 8L, (long)int.MaxValue - 1024);
             try {
-                byte[] bytes = ReadAllBytes(stream);
+                if (!TryReadBoundedBytes(stream, maxStreamBytes, out byte[] bytes))
+                    return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "GeoTIFF stream exceeds maximum allowed size");
                 return Read(bytes, options);
             } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) {
                 return HeightGridReadResult.Fail(HeightGridStatus.IoError, e.Message);
@@ -287,12 +293,17 @@ namespace g3
             if (offsets.Length != expectedStrips || byteCounts.Length != expectedStrips)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "strip offset/byteCount array length mismatch");
 
+            long totalCompressedBytes = 0;
             for (int s = 0; s < offsets.Length; ++s) {
                 int rowsInStrip = (int)Math.Min(rowsPerStrip, ny - (long)s * rowsPerStrip);
                 long expectedRawBytes = (long)rowsInStrip * nx * bytesPerSample;
                 if (!ValidateChunkRange(bytes, offsets[s], byteCounts[s], compression, expectedRawBytes, out status, out msg))
                     return HeightGridReadResult.Fail(status, msg);
+                totalCompressedBytes += byteCounts[s];
             }
+            long effectiveCompressedBytes = Math.Min(totalCompressedBytes, (long)bytes.Length);
+            if (compression != CompressionNone && (long)nx * ny * bytesPerSample > MaxDeflateExpansionRatio * effectiveCompressedBytes + 4096L)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed strips exceed maximum Deflate expansion ratio");
 
             double[] z = null;
             byte[] scratch = new byte[8];
@@ -358,8 +369,9 @@ namespace g3
                 return HeightGridReadResult.Fail(status, msg ?? "missing TileLength tag");
             if (tileWU == 0 || tileLU == 0)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "tile dimensions must be positive");
-            if ((long)tileWU * tileLU > maxNodes)
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile size exceeds MaxNodes");
+            long tileNodesMax = Math.Min(maxNodes, Math.Max((long)nx * ny * 16L, 512L * 512L));
+            if (tileWU > Math.Max((uint)nx, 4096U) || tileLU > Math.Max((uint)ny, 4096U) || (long)tileWU * tileLU > tileNodesMax)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile size exceeds image/MaxNodes limits");
             int tileW = (int)tileWU;
             int tileH = (int)tileLU;
 
@@ -379,10 +391,15 @@ namespace g3
                 return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "tile byte size exceeds integer limit");
             int expectedRawBytes = (int)expectedRawBytesLong;
 
+            long totalCompressedBytes = 0;
             for (int t = 0; t < offsets.Length; ++t) {
                 if (!ValidateChunkRange(bytes, offsets[t], byteCounts[t], compression, expectedRawBytes, out status, out msg))
                     return HeightGridReadResult.Fail(status, msg);
+                totalCompressedBytes += byteCounts[t];
             }
+            long effectiveCompressedBytes = Math.Min(totalCompressedBytes, (long)bytes.Length);
+            if (compression != CompressionNone && expectedTiles * expectedRawBytes > MaxDeflateExpansionRatio * effectiveCompressedBytes + 4096L)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed tiles exceed maximum Deflate expansion ratio");
 
             double[] z = null;
             byte[] scratch = new byte[8];
@@ -455,9 +472,14 @@ namespace g3
                     return false;
                 }
             } else {
-                if (byteCount < 2) {
+                if (byteCount < 6) {
                     status = HeightGridStatus.Truncated;
-                    msg = "compressed strip/tile is shorter than zlib header";
+                    msg = "compressed strip/tile is shorter than zlib header + trailer";
+                    return false;
+                }
+                if (expectedRawBytes > MaxDeflateExpansionRatio * byteCount + 1024L) {
+                    status = HeightGridStatus.TooLarge;
+                    msg = "compressed strip/tile exceeds maximum Deflate expansion ratio";
                     return false;
                 }
                 byte cmf = bytes[offset];
@@ -486,57 +508,56 @@ namespace g3
                 return true;
 
             try {
+                if (reuseBuffer == null || reuseBuffer.Length < expectedRawBytes)
+                    reuseBuffer = new byte[expectedRawBytes];
+
                 using (var ms = new MemoryStream(src, offset + 2, byteCount - 2, false))
                 using (var ds = new DeflateStream(ms, CompressionMode.Decompress, false)) {
-                    if (reuseBuffer != null && reuseBuffer.Length >= expectedRawBytes) {
-                        int totalRead = 0;
-                        while (totalRead < expectedRawBytes) {
-                            int n = ds.Read(reuseBuffer, totalRead, expectedRawBytes - totalRead);
-                            if (n == 0) {
-                                status = HeightGridStatus.Truncated;
-                                msg = "compressed strip/tile decoded fewer bytes than expected";
-                                return false;
-                            }
-                            totalRead += n;
-                        }
-                        int extra = ds.ReadByte();
-                        if (extra >= 0) {
-                            status = HeightGridStatus.BadValue;
-                            msg = "compressed strip/tile decoded more bytes than expected";
+                    int totalRead = 0;
+                    while (totalRead < expectedRawBytes) {
+                        int n = ds.Read(reuseBuffer, totalRead, expectedRawBytes - totalRead);
+                        if (n == 0) {
+                            status = HeightGridStatus.Truncated;
+                            msg = "compressed strip/tile decoded fewer bytes than expected";
                             return false;
                         }
-                        return true;
+                        totalRead += n;
                     }
 
-                    byte[] chunk = new byte[Math.Min(expectedRawBytes, 8192)];
-                    using (var outMs = new MemoryStream(Math.Min(expectedRawBytes, Math.Max(4096, byteCount * 4)))) {
-                        int totalRead = 0;
-                        while (totalRead < expectedRawBytes) {
-                            int want = Math.Min(chunk.Length, expectedRawBytes - totalRead);
-                            int n = ds.Read(chunk, 0, want);
-                            if (n == 0) {
-                                status = HeightGridStatus.Truncated;
-                                msg = "compressed strip/tile decoded fewer bytes than expected";
-                                return false;
-                            }
-                            outMs.Write(chunk, 0, n);
-                            totalRead += n;
-                        }
-                        int extra = ds.ReadByte();
-                        if (extra >= 0) {
-                            status = HeightGridStatus.BadValue;
-                            msg = "compressed strip/tile decoded more bytes than expected";
-                            return false;
-                        }
-                        reuseBuffer = outMs.ToArray();
-                        return true;
+                    int extra = ds.ReadByte();
+                    if (extra >= 0) {
+                        status = HeightGridStatus.BadValue;
+                        msg = "compressed strip/tile decoded more bytes than expected";
+                        return false;
                     }
                 }
+
+                uint expectedAdler = ReadUInt32(src, offset + byteCount - 4, false);
+                uint actualAdler = ComputeAdler32(reuseBuffer, 0, expectedRawBytes);
+                if (actualAdler != expectedAdler) {
+                    status = HeightGridStatus.BadValue;
+                    msg = "zlib Adler-32 checksum mismatch in compressed strip/tile";
+                    return false;
+                }
+                return true;
             } catch (InvalidDataException e) {
                 status = HeightGridStatus.BadValue;
                 msg = "corrupt Deflate stream: " + e.Message;
                 return false;
             }
+        }
+
+        static uint ComputeAdler32(byte[] buf, int offset, int count)
+        {
+            const uint mod = 65521;
+            uint s1 = 1, s2 = 0;
+            for (int i = 0; i < count; ++i) {
+                s1 += buf[offset + i];
+                if (s1 >= mod) s1 -= mod;
+                s2 += s1;
+                if (s2 >= mod) s2 -= mod;
+            }
+            return (s2 << 16) | s1;
         }
 
         static bool TryResolvePlacement(
@@ -877,19 +898,43 @@ namespace g3
             return bytesPerSample == 4 && v == (double)(float)noData.Value;
         }
 
-        static byte[] ReadAllBytes(Stream stream)
+        static bool TryReadBoundedBytes(Stream stream, long maxBytes, out byte[] bytes)
         {
+            if (stream.CanSeek) {
+                long remaining = stream.Length - stream.Position;
+                if (remaining > maxBytes) {
+                    bytes = null;
+                    return false;
+                }
+            }
             if (stream is MemoryStream ms && ms.TryGetBuffer(out ArraySegment<byte> seg)) {
                 int remaining = seg.Count - (int)ms.Position;
-                if (remaining <= 0)
-                    return new byte[0];
-                byte[] copy = new byte[remaining];
-                Buffer.BlockCopy(seg.Array, seg.Offset + (int)ms.Position, copy, 0, remaining);
-                return copy;
+                if (remaining <= 0) {
+                    bytes = new byte[0];
+                    return true;
+                }
+                if (remaining > maxBytes) {
+                    bytes = null;
+                    return false;
+                }
+                bytes = new byte[remaining];
+                Buffer.BlockCopy(seg.Array, seg.Offset + (int)ms.Position, bytes, 0, remaining);
+                return true;
             }
             using (var copy = new MemoryStream()) {
-                stream.CopyTo(copy);
-                return copy.ToArray();
+                byte[] chunk = new byte[81920];
+                long total = 0;
+                int n;
+                while ((n = stream.Read(chunk, 0, chunk.Length)) > 0) {
+                    total += n;
+                    if (total > maxBytes) {
+                        bytes = null;
+                        return false;
+                    }
+                    copy.Write(chunk, 0, n);
+                }
+                bytes = copy.ToArray();
+                return true;
             }
         }
     }

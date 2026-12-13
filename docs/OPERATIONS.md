@@ -14,7 +14,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Guide | Topics covered |
 |---|---|
 | [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, Unity interop |
-| [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `TetMeshWriter`, `HeightGridReader` |
+| [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `TetMeshWriter`, `HeightGridReader`, `GeoTiffReader` |
 | [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ToleranceBandBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
 | [Repair & Wrapping](guides/repair-and-wrapping.md) | `MeshAutoRepair`, `MeshRobustRepair`, hole fillers, `MeshWindingNumberSolidify`, `MeshAlphaWrap`, `PassageWrap` |
 | [Remeshing & Deformation](guides/remeshing-and-deformation.md) | `Remesher`/`Pro`, `Reducer`, `PartitionedReducer`, `MeshEnvelope`, `QuadRemesher`, smoothing, ARAP, Biharmonic, `MeshPlaneCut` |
@@ -82,7 +82,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Mesh comparison, fidelity, curvature, quality & topology | `gs.MeshFidelityMetrics`, `gs.MeshCurvature`, `gs.TriangleQualityStatistics`, `gs.MeshTopologySummary` | [Analysis & Queries](guides/analysis-and-queries.md) | [FidelityMetricsExample](examples/FidelityMetricsExample.cs) |
 | Deviation maps, wall thickness, primitive fit, CCD | `gs.MeshDeviation`, `gs.MeshWallThickness`, `PrimitiveFit3`, `ContinuousCollision` | [Analysis & Queries](guides/analysis-and-queries.md) | [AnalysisBuildingBlocksExample](examples/AnalysisBuildingBlocksExample.cs), [BatchQueriesAndCcdExample](examples/BatchQueriesAndCcdExample.cs) |
 | Certified terrain slope design | `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopeRamp` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainSlopeExample](examples/TerrainSlopeExample.cs) |
-| Height grids (DGM/DTM), certified TINs & cell volumes | `HeightGridReader`, `gs.TerrainGridTin`, `gs.TerrainCellVolumes`, `gs.ClothSimulationFilter` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainToolsExample](examples/TerrainToolsExample.cs), [TerrainPipelineExample](examples/TerrainPipelineExample.cs) (TIN, volumes, crests, safety line) |
+| Height grids (DGM/DTM), certified TINs & cell volumes | `HeightGridReader`, `GeoTiffReader`, `gs.TerrainGridTin`, `gs.TerrainCellVolumes`, `gs.ClothSimulationFilter` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainToolsExample](examples/TerrainToolsExample.cs), [TerrainPipelineExample](examples/TerrainPipelineExample.cs) (TIN, volumes, crests, safety line) |
 | Point cloud normals & surface reconstruction | `gs.PointCloudNormals`, `gs.PointCloudSurface`, `gs.MeshAlphaWrap` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [PointCloudExample](examples/PointCloudExample.cs) |
 
 ---

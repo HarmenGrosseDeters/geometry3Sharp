@@ -40,7 +40,8 @@ namespace geometry3Sharp.Tests
             double[] transformation = null,
             ushort[] geoKeys = null,
             string gdalNoData = null,
-            ushort magic = 42)
+            ushort magic = 42,
+            byte[][] overrideChunks = null)
         {
             var ms = new MemoryStream();
             bool le = littleEndian;
@@ -65,7 +66,16 @@ namespace geometry3Sharp.Tests
             bool tiled = tileW > 0 && tileH > 0;
             byte[][] chunks;
 
-            if (tiled) {
+            if (overrideChunks != null) {
+                chunks = overrideChunks;
+                if (tiled) {
+                    tags.Add((322, 4, 1, EncodeU32((uint)tileW, le)));
+                    tags.Add((323, 4, 1, EncodeU32((uint)tileH, le)));
+                } else {
+                    int rps = rowsPerStrip > 0 ? rowsPerStrip : ny;
+                    tags.Add((278, 4, 1, EncodeU32((uint)rps, le)));
+                }
+            } else if (tiled) {
                 int tilesX = (nx + tileW - 1) / tileW;
                 int tilesY = (ny + tileH - 1) / tileH;
                 chunks = new byte[tilesX * tilesY][];
@@ -549,6 +559,112 @@ namespace geometry3Sharp.Tests
             } finally {
                 if (File.Exists(tmp)) File.Delete(tmp);
             }
+        }
+
+        [Fact]
+        public void GeoTiff_RejectsDeflateBombsAndOversizedTilesWithoutLargeAllocation()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+            byte[] smallZlib = MaybeCompress(new byte[32], 8);
+
+            // 4096 x 4096 float64 = 134 MB expected, backed by a tiny 1-strip zlib chunk (> 1032x ratio)
+            byte[] stripBomb = BuildGeoTiff(
+                littleEndian: true, nx: 4096, ny: 4096, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 4096, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { smallZlib });
+#if NETCOREAPP
+            long beforeStrip = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            HeightGridReadResult stripRes = GeoTiffReader.Read(stripBomb);
+#if NETCOREAPP
+            long allocStrip = GC.GetAllocatedBytesForCurrentThread() - beforeStrip;
+            Assert.True(allocStrip < 1024 * 1024, $"allocated {allocStrip} bytes rejecting strip bomb");
+#endif
+            Assert.Equal(HeightGridStatus.TooLarge, stripRes.Status);
+
+            // Tiny 4 x 4 image claiming 4096 x 4096 tile extent
+            byte[] tileBomb = BuildGeoTiff(
+                littleEndian: true, nx: 4, ny: 4, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8,
+                tileW: 4096, tileH: 4096, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { smallZlib });
+            Assert.Equal(HeightGridStatus.TooLarge, GeoTiffReader.Read(tileBomb).Status);
+
+            // Multi-strip valid Deflate bomb (512 strips of 1x2048 float64 compressed into small strips; still stays within per-strip ratio if small, OR huge per-file alias check)
+            // Build a 1024-row x 256-col float64 compressed with 256 strips of 4 rows each = 8192 bytes raw per strip compressed to ~30 bytes each (<1032x per strip? 8192/30 = 273x -> valid! Wait: what about 64 strips of 32768 raw bytes vs huge total aliasing?):
+            // 1 strip per row for nx=1024, ny=200 (8192 bytes raw/strip) with 12-byte compressed zero chunk (~682:1 per strip, <1032:1 per strip), but if aliased below:
+            // Here test 1-strip 4096x64 float64 = 2.09 MB raw from 1 KB zlib (>1032x per strip AND file)
+            byte[] mediumZlib = MaybeCompress(new byte[1024], 8);
+            byte[] mediumBomb = BuildGeoTiff(
+                littleEndian: true, nx: 4096, ny: 64, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 64, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { mediumZlib });
+            Assert.Equal(HeightGridStatus.TooLarge, GeoTiffReader.Read(mediumBomb).Status);
+
+            // Valid high-ratio all-zero 512x512 float32 compressed raster (~950:1 < 1032:1) succeeds cleanly
+            int zeroN = 512;
+            byte[] zeroTiff = BuildGeoTiff(
+                littleEndian: true, nx: zeroN, ny: zeroN, northFirstValues: new double[zeroN * zeroN],
+                bitsPerSample: 32, sampleFormat: 3, compression: 8,
+                rowsPerStrip: zeroN, pixelScale: scale, tiepoint: tie);
+            HeightGridReadResult zeroRes = GeoTiffReader.Read(zeroTiff);
+            Assert.Equal(HeightGridStatus.Ok, zeroRes.Status);
+            Assert.Equal(0.0, zeroRes.Grid[250, 250]);
+
+            // Stream byte cap: non-seekable-compatible check with small MaxNodes (limit ~16 MB)
+            byte[] bigPayload = new byte[17 * 1024 * 1024];
+            Buffer.BlockCopy(stripBomb, 0, bigPayload, 0, stripBomb.Length);
+            using (var bigStream = new MemoryStream(bigPayload)) {
+                HeightGridReadResult streamRes = GeoTiffReader.Read(bigStream, new HeightGridReadOptions { MaxNodes = 4 });
+                Assert.Equal(HeightGridStatus.TooLarge, streamRes.Status);
+            }
+        }
+
+        [Fact]
+        public void GeoTiff_KillsDeflateTruncatedTrailingAdler32AndZeroScaleMutants()
+        {
+            double[] vals = new[] { 1.0, 2.0, 3.0, 4.0 };
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+
+            // Complete valid zlib stream that decodes 12 bytes instead of expected 16 -> Truncated
+            byte[] shortZlib = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 2, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { MaybeCompress(new byte[12], 8) });
+            Assert.Equal(HeightGridStatus.Truncated, GeoTiffReader.Read(shortZlib).Status);
+
+            // Complete valid zlib stream that decodes 20 bytes instead of expected 16 -> BadValue
+            byte[] longZlib = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 8,
+                rowsPerStrip: 2, pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { MaybeCompress(new byte[20], 8) });
+            Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(longZlib).Status);
+
+            // Flip last byte (Adler-32 trailer) of a valid compressed GeoTIFF -> BadValue
+            byte[] badAdler = BuildGeoTiff(true, 2, 2, vals, compression: 8, pixelScale: scale, tiepoint: tie);
+            badAdler[badAdler.Length - 1] ^= 0x01;
+            Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(badAdler).Status);
+
+            // Zero and negative pixel scales
+            Assert.Equal(HeightGridStatus.BadHeader,
+                GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: new[] { 0.0, 1.0, 0.0 }, tiepoint: tie)).Status);
+            Assert.Equal(HeightGridStatus.BadHeader,
+                GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: new[] { 1.0, 0.0, 0.0 }, tiepoint: tie)).Status);
+            Assert.Equal(HeightGridStatus.UnsupportedFormat,
+                GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: new[] { -1.0, 1.0, 0.0 }, tiepoint: tie)).Status);
+
+            Assert.Equal(HeightGridStatus.BadHeader,
+                GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: null, tiepoint: null,
+                    transformation: new double[] { 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 })).Status);
+            Assert.Equal(HeightGridStatus.BadHeader,
+                GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: null, tiepoint: null,
+                    transformation: new double[] { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 })).Status);
         }
     }
 }
