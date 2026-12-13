@@ -102,9 +102,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Build the benchmark
+        env:
+          DATASET: ${{ inputs.dataset }}
         run: |
           dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
-          { git rev-parse HEAD; nproc; dotnet --version; echo "dataset ${{ inputs.dataset }}"; } > lib_sha.txt
+          { git rev-parse HEAD; nproc; dotnet --version; echo "dataset $DATASET"; } > lib_sha.txt
       - name: Plan and fetch the shard's objects (outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -151,7 +153,7 @@ jobs:
       - name: Summary (also in this log); fails when the canary is wrong
         run: |
           set -o pipefail
-          python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I benchmarks/RealDataModulesThingi/scanned_sets.py summary --require-canary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

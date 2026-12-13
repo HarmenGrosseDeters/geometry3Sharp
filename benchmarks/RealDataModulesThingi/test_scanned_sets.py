@@ -1,5 +1,5 @@
 # python3 benchmarks/RealDataModulesThingi/test_scanned_sets.py: planning, licence filter, canary, zip extraction and summary of scanned_sets.py (no network, no dotnet)
-import contextlib, io, json, os, sys, tempfile, unittest, zipfile
+import contextlib, io, json, os, re, sys, tempfile, unittest, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import scanned_sets as s
 
@@ -8,15 +8,19 @@ def meta(**kw):
     m.update(kw)
     return m
 
+H = lambda n: f"{n:032x}"
 META = {"a1": meta(), "a2": meta(license="cc0"), "a3": meta(license="by-nc"), "a4": meta(license="by-sa"), "a5": meta(license="by-nc-sa"), "a6": meta(animationCount=3),
         "a7": meta(faceCount=999), "a8": meta(faceCount=50001), "a9": meta(), "b1": meta(faceCount=50000), "b2": meta(license=None)}
-PATHS = {k: f"glbs/000-000/{k}.glb" for k in META if k != "a9"}      # (a9 has no path)
+META = {H(int(re.sub("[^0-9]", "", k)) + (100 if k[0] == "b" else 0)): v for k, v in META.items()}      # (names a1 .. b2 become 32 hex digits: a1 -> ...01, b1 -> ...65)
+PATHS = {k: f"glbs/000-000/{k}.glb" for k in META if k != H(9)}      # (a9 has no path)
+PATHS[H(200)] = "glbs/000-000/../../evil.glb"; META[H(200)] = meta()      # (a path that is not a glb of the dataset)
+META["../x"] = meta(); PATHS["../x"] = f"glbs/000-000/{H(1)}.glb"      # (a uid that would be a path as a file name, with a path that is fine)
 
 class Select(unittest.TestCase):
     def test_only_by_and_cc0_in_range_without_animation_with_a_path(self):
         sel = s.select_objaverse(META, PATHS, 1000, 50000)
-        self.assertEqual(sorted(sel), ["a1", "a2", "b1"])
-        self.assertEqual(sel["a1"], ("glbs/000-000/a1.glb", 5000))
+        self.assertEqual(sorted(sel), [H(1), H(2), H(101)])      # (not a3 .. a9, b2, the path with .., the id that is not 32 hex digits)
+        self.assertEqual(sel[H(1)], (f"glbs/000-000/{H(1)}.glb", 5000))
 
 class Plan(unittest.TestCase):
     def cases(self, dataset="objaverse", **kw):
@@ -48,7 +52,7 @@ class Plan(unittest.TestCase):
 
     def test_unusable_id_is_rejected(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
-            self.cases(ids=["a3"])
+            self.cases(ids=[H(3)])
 
     def test_gso_ids_are_file_name_safe_and_keep_the_name(self):
         cs = self.real(self.cases("gso"))
@@ -91,6 +95,62 @@ class Canary(unittest.TestCase):
                 self.assertEqual(s.summary([p]), 2)
             self.assertIn("FAIL", out.getvalue())
             self.assertIn("1 cases, 1 refused or failed", out.getvalue())      # (the canary is not counted among the objects)
+
+class Gate(unittest.TestCase):
+    def rows(self, d, canary):
+        p = os.path.join(d, "r.jsonl")
+        with open(p, "w") as f:
+            if canary:
+                f.write(json.dumps({"case": "c-repair", "id": s.CANARY, "module": "repair", "verdict": "ok", "vol_out": 1.5}) + "\n")
+            f.write(json.dumps({"case": "a-repair", "id": "a", "module": "repair", "verdict": "ok", "tris_in": 5}) + "\n")
+        return p
+
+    def test_missing_canary_fails_only_when_required(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
+            p = self.rows(d, False)
+            self.assertEqual(s.summary([p]), 0)
+            self.assertEqual(s.summary([p], require_canary=True), 2)
+            self.assertIn("MISSING", out.getvalue())
+            self.assertEqual(s.summary([self.rows(d, True)], require_canary=True), 0)
+
+    def test_workflow_requires_the_canary(self):
+        with open(os.path.join(s.tm.ROOT, ".github", "workflows", "real-data-scanned-sets.yml")) as f:
+            self.assertIn("scanned_sets.py summary --require-canary", f.read())
+
+class Caps(unittest.TestCase):
+    def test_zip_member_over_the_cap_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            zp = os.path.join(d, "m.zip")
+            with zipfile.ZipFile(zp, "w") as z:
+                z.writestr("meshes/model.obj", "v 0 0 0\n" * 100)
+            old, s.MAX_MODEL = s.MAX_MODEL, 100
+            try:
+                with zipfile.ZipFile(zp) as z, self.assertRaises(ValueError):
+                    s.extract_model(z, os.path.join(d, "x.obj"))
+            finally:
+                s.MAX_MODEL = old
+            self.assertFalse(os.path.exists(os.path.join(d, "x.obj")))
+
+    def test_download_over_the_cap_is_refused_and_leaves_no_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "src.bin")
+            with open(src, "wb") as f:
+                f.write(b"x" * 5000)
+            url = "file://" + src
+            with self.assertRaises(ValueError):
+                s.download(url, os.path.join(d, "o", "a.bin"), cap=4999)
+            self.assertEqual(os.listdir(os.path.join(d, "o")), ["a.bin.part"])      # (the partial file is never taken for a model: only the final name is read)
+            s.download(url, os.path.join(d, "o", "b.bin"), cap=5000)
+            self.assertTrue(os.path.exists(os.path.join(d, "o", "b.bin")))
+
+    def test_listing_page_cap(self):
+        old = s.read_json
+        s.read_json = lambda url: [{"name": "m" + url[-3:]}]
+        try:
+            with self.assertRaises(SystemExit):
+                s.gso_names()
+        finally:
+            s.read_json = old
 
 class Zip(unittest.TestCase):
     def test_model_obj_is_extracted_by_name_not_by_path(self):

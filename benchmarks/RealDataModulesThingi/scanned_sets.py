@@ -7,7 +7,7 @@ The cases run through the driver of thingi_modules.py (one process per case, one
 Every set also gets a canary case (canary-boxes, shard 0): two overlapping unit boxes whose union has volume 1.5; a wrong result makes the run invalid (summary
 exit code 2). No mesh is committed or uploaded; the data directory must be outside the repository.
 """
-import argparse, gzip, json, math, os, re, sys, urllib.request, zipfile
+import argparse, gzip, json, math, os, re, sys, time, urllib.parse, urllib.request, zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import thingi_modules as tm
 
@@ -15,6 +15,11 @@ tp = tm.tp
 SEED = 20261213
 HF = "https://huggingface.co/datasets/allenai/objaverse/resolve/main"
 FUEL = "https://fuel.gazebosim.org/1.0/GoogleResearch/models"
+MAX_DOWNLOAD = 300 * 1024 * 1024     # (bytes of one downloaded file; a larger one is refused, not read)
+MAX_MODEL = 300 * 1024 * 1024        # (bytes of model.obj in a zip)
+MAX_PAGES = 100                      # (pages of 100 names in the Fuel listing; about 11 are expected)
+UID = re.compile(r"[0-9a-f]{32}")
+OBJAVERSE_PATH = re.compile(r"glbs/[0-9]{3}-[0-9]{3}/[0-9a-f]{32}\.glb")
 OBJAVERSE_LICENSES = ("by", "cc0")      # (not by-sa, by-nc, by-nc-sa: only licences without a share-alike or non-commercial term)
 SETS = ("objaverse", "gso")
 CANARY = "canary-boxes"
@@ -37,7 +42,7 @@ def select_objaverse(meta, paths, min_faces, max_faces):
     """uid -> path of the objects that may be used: licence by or cc0, no animation, faces in range, a path known"""
     out = {}
     for uid, m in meta.items():
-        if m.get("license") in OBJAVERSE_LICENSES and not m.get("animationCount") and min_faces <= int(m.get("faceCount") or 0) <= max_faces and uid in paths:
+        if UID.fullmatch(uid) and OBJAVERSE_PATH.fullmatch(str(paths.get(uid, ""))) and m.get("license") in OBJAVERSE_LICENSES and not m.get("animationCount") and min_faces <= int(m.get("faceCount") or 0) <= max_faces and uid in paths:
             out[uid] = (paths[uid], int(m["faceCount"]))
     return out
 
@@ -79,12 +84,13 @@ def plan(out, dataset, modules, count, meta_shard, min_faces, max_faces, shard, 
 
 def gso_names():
     names, page = [], 1
-    while True:
+    while page <= MAX_PAGES:
         got = read_json(f"{FUEL}?per_page=100&page={page}")
         if not got:
             return sorted(set(names))
         names += [m["name"] for m in got]
         page += 1
+    sys.exit(f"the Fuel listing has more than {MAX_PAGES} pages: refused")
 
 def canary_obj():
     """two closed unit boxes, the second moved by 0.5 in x (they overlap); the union has the volume 1.5"""
@@ -106,10 +112,46 @@ def extract_model(zf, dest):
     name = next((n for n in zf.namelist() if n.replace("\\", "/").lower().endswith("meshes/model.obj")), None)
     if name is None:
         raise ValueError("no meshes/model.obj in the zip")
+    if zf.getinfo(name).file_size > MAX_MODEL:
+        raise ValueError("model.obj is larger than the cap")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     with zf.open(name) as src, open(dest + ".part", "wb") as w:
-        w.write(src.read())
+        left = MAX_MODEL + 1
+        while True:
+            b = src.read(min(1 << 20, left))
+            if not b:
+                break
+            left -= len(b)
+            if left <= 0:
+                raise ValueError("model.obj is larger than the cap")   # (the declared size can lie)
+            w.write(b)
     os.replace(dest + ".part", dest)
+
+def download(url, path, cap=MAX_DOWNLOAD):
+    """a file of at most cap bytes, with retries; a larger one is an error (the models are untrusted input)"""
+    if os.path.exists(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r, open(path + ".part", "wb") as w:
+                n = 0
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    n += len(b)
+                    if n > cap:
+                        raise ValueError("download larger than the cap")
+                    w.write(b)
+            os.replace(path + ".part", path)
+            return
+        except ValueError:
+            raise
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(2 * (attempt + 1))
 
 def fetch(d, cases):
     if not tm.outside_repository(d):
@@ -123,10 +165,10 @@ def fetch(d, cases):
             with open(os.path.join(d, "meshes", CANARY + ".obj"), "w") as w:
                 w.write(canary_obj())
         elif "path" in c:        # objaverse
-            tp.fetch_file(f"{HF}/{c['path']}", os.path.join(d, "meshes", k + ".glb"))
+            download(f"{HF}/{c['path']}", os.path.join(d, "meshes", k + ".glb"))
         elif "name" in c:        # gso
             z = os.path.join(d, "zips", k + ".zip")
-            tp.fetch_file(f"{FUEL}/{c['name']}.zip", z)
+            download(f"{FUEL}/{urllib.parse.quote(c['name'], safe='')}.zip", z)
             with zipfile.ZipFile(z) as zf:
                 extract_model(zf, os.path.join(d, "meshes", k + ".obj"))
             os.remove(z)
@@ -149,10 +191,10 @@ def wilson(k, n, z=1.96):
     h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
     return ((c - h) / den, (c + h) / den)
 
-def summary(paths):
+def summary(paths, require_canary=False):
     rows = tm.load_rows(paths)
     ok = canary_ok(rows)
-    print(f"canary {CANARY}: " + ("not in the rows (a shard other than 0 only)" if ok is None else "PASS (union volume 1.5)" if ok else "FAIL: the run is invalid"))
+    print(f"canary {CANARY}: " + (("MISSING: the run is invalid" if require_canary else "not in the rows (a shard other than 0 only)") if ok is None else "PASS (union volume 1.5)" if ok else "FAIL: the run is invalid"))
     real = [r for r in rows if r.get("id") != CANARY]
     if real:
         seen = {}
@@ -172,7 +214,7 @@ def summary(paths):
             for r in real:
                 w.write(json.dumps(r) + "\n")
         tm.summary([f])
-    return 0 if ok in (None, True) else 2
+    return 0 if ok is True or (ok is None and not require_canary) else 2
 
 def main():
     ap = argparse.ArgumentParser()
@@ -181,7 +223,7 @@ def main():
     p.add_argument("--count", type=int, default=0); p.add_argument("--meta-shard", default="000-000"); p.add_argument("--min-faces", type=int, default=1000)
     p.add_argument("--max-faces", type=int, default=50000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--ids", default="")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
-    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--require-canary", action="store_true")
     a = ap.parse_args()
     if a.cmd == "plan":
         if not re.fullmatch(r"[0-9]{3}-[0-9]{3}", a.meta_shard):
@@ -193,7 +235,7 @@ def main():
     elif a.cmd == "fetch":
         fetch(a.dir, a.cases)
     else:
-        sys.exit(summary(a.paths))
+        sys.exit(summary(a.paths, a.require_canary))
 
 if __name__ == "__main__":
     main()
