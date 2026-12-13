@@ -347,6 +347,18 @@ git apply -R benchmarks/SelfIntersectionBenchmark/probe/tritri_probe.patch
 (`RunAnalyzers=false`: the determinism analyzer rejects the probe's timers in the exact files.) Raw output in
 `probe/results/`.
 
+**(h) Remesher, Verlet-style candidate lists and a per-vertex skin (13 December 2026, #2669).** Idea from molecular dynamics: keep
+per-triangle neighbour lists across passes, valid while no vertex moved farther than a skin, and run the exact check only
+when the skin is used up. Upper bound measured on master 972e317 (4 cores, `remesher only=_si runs=3`, 2 rounds, noisy
++-15 %): the grid query of the edge-operation checks and the AABB traversal of `first_round_reverts` done twice with a trivial
+callback (the cost of a perfect, free candidate list). Time with the check minus without: bumpy sphere about 850 ms, the
+doubled traversal adds 200-300 ms (25-30 % of the check); plates 10-12 %; box grid 17-20 %. A real list still has to be
+walked, box-tested per candidate and rebuilt once the skin is used up, and it does not reduce the pair tests (the remaining
+cost, see (c) and (e): no repeated pairs, clearance filter at most 5-10 %). Realistic saving below 10 % of the check, at the
+price of list maintenance and a second candidate path that must stay bit-identical. Not built (kill rule: small saving);
+Thingi10K runs not started, the procedural bound is already below the threshold. To re-run: wrap the two traversals in a scratch
+`if (probe) { trivial traversal }` and compare `remesher only=_si`.
+
 **(g) The candidate pairs: where `TriangleTriangleFilter`'s time goes (24 November 2026).** Probe and in-place upper
 bounds of fewer candidate pairs, a plane pretest of neighbours and a cheaper filter call, in
 [docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md](../../docs/research/TRI_TRI_CANDIDATE_PAIRS_2026-11.md):
