@@ -8,7 +8,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Remesher.MinTriangleQuality (opt-in): with feature curves kept (PreserveBoundaryAndFeatures, as g3cli remesh), the
+    /// Remesher.MinTriangleQuality (default 0.2 since #2664; these tests set 0 or 0.2 explicitly): with feature curves kept (PreserveBoundaryAndFeatures, as g3cli remesh), the
     /// remesher left flat triangles (curve vertices smoothed off their curve and projected onto another part of it,
     /// collapses joining two vertices of a straight feature over a third, splits onto a vertex lying on the edge)
     /// and self-intersections (collapses and flips that flip a normal). Faceted cylinders, cones and boxes: their
