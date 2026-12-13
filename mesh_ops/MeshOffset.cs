@@ -94,7 +94,7 @@ namespace gs
             Failed,
             /// <summary> CancelF returned true </summary>
             Cancelled,
-            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes or MaxRefinementNodes (RefinementLimited), or the retry grid would exceed MaxGridNodes: try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
+            /// <summary> not resolved at this grid: the inset may have left a part thinner than the grid between the nodes (the distances at the nodes cannot exclude it) and MaxCellRefinements halvings of the cell and the retry at the suggested cell (RetryAtSuggestedCell) did not find it, or a refinement would exceed MaxGridNodes, MaxRefinementNodes or MaxStoredNodes (RefinementLimited), or the retry grid would exceed MaxStoredNodes (sparse) or MaxGridNodes (dense): try SuggestedCellSize (with a larger MaxGridNodes). Empty, in contrast, means that nothing is left (proven from the distances at the nodes) </summary>
             NotResolved
         }
 
@@ -129,10 +129,11 @@ namespace gs
         public int MaxCellRefinements = 2;
         /// <summary>
         /// The largest grid (nodes) a refinement may run on (default 4 million: 8 times the nodes of the grid before it, so a first grid of up to 500000 nodes
-        /// is refined once; the repro of #1597 needs about 130000 nodes and takes 0.1 to 0.3 s). A refinement above it is not run: NotResolved with
+        /// is refined once; the repro of #1597 needs about 130000 nodes and takes 0.1 to 0.3 s). A dense refinement above it is not run: it runs on the sparse grid (at most
+        /// min(MaxStoredNodes, MaxRefinementNodes) stored nodes) where the dense retry at the suggested cell does not run, else NotResolved with
         /// SuggestedCellSize and RefinementLimited. It bounds the cost of an inset that is really empty but looks like a thin part: without it the work is
         /// 1 + 8 + 64 first grids (12.9 s for a first grid of 0.4 million nodes). Worst case with the default: a first grid of 500000 nodes, then
-        /// one of 4 million. A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
+        /// one of 4 million; the retry and the sparse grids add up to MaxStoredNodes stored nodes (about 4 GB with the contour; the contouring of millions of nodes takes tens of seconds, #2724). A negative MaxCellRefinements acts as 0. Independent of MaxGridNodes, which caps every grid.
         /// </summary>
         public long MaxRefinementNodes = 4000000;
         /// <summary>
@@ -429,7 +430,7 @@ namespace gs
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
                     if (band.TooLarge) { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     SparseStoredNodes = band.Stored;
-                    cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, more conservative than the dense proof
+                    cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, at least as strong as the dense proof (MaxInsideU is a maximum over a subset of the dense nodes)
                     phase("sparse");
                 } else {
                 // unsigned distance at the nodes, up to |d| + 2h (farther nodes keep that value: only their sign matters)

@@ -570,6 +570,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, o.SparseStoredNodes);
         }
 
+        // the dense retry is gated on the quarter cell (a quarter, not a half, of the cell: 64 times the nodes)
+        [Fact]
+        public void DenseRetryGate_IsTheQuarterCell()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, MaxGridNodes = 50000 };
+            o.Compute();
+            Assert.False(o.RetriedAtSuggestedCell);       // the dense retry does not fit MaxGridNodes: the halving runs on the sparse grid
+            Assert.Equal(MeshOffset.Status.Success, o.ResultStatus);
+            Assert.True(o.UsedSparseGrid);
+        }
+
+        // a halving that is not run for the limits is reported, even where the retry is then refused too
+        [Fact]
+        public void HalvingNotRunForTheLimits_IsRefinementLimited()
+        {
+            var o = new MeshOffset(Box(), -0.245) { RelativeCellSize = 0.25, MaxGridNodes = 1000, MaxRefinementNodes = 186, MaxStoredNodes = 744 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.RefinementLimited);
+        }
+
         // the halving's sparse grid is bounded by MaxRefinementNodes, the retry's by MaxStoredNodes alone
         [Fact]
         public void SparseHalving_IsBoundedByMaxRefinementNodes()
