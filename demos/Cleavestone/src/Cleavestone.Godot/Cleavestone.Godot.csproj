@@ -1,0 +1,14 @@
+<Project Sdk="Godot.NET.Sdk/4.8.0">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Cleavestone.Godot</RootNamespace>
+    <AssemblyName>Cleavestone.Godot</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Cleavestone.Core\Cleavestone.Core.csproj" />
+  </ItemGroup>
+</Project>
