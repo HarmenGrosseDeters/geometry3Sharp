@@ -411,11 +411,19 @@ static class Program
                 int[] fillTris = null; bool ok; var sw = Stopwatch.StartNew();
                 try {
                     switch (filler) {
-                        case "minimal": { var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "minimal": {
+                            var f = new MinimalHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles;
+                            if (!ok) {   // (#2657: why declined, and what the unchecked fill would have been)
+                                row[k + "_reason"] = Head(f.FailureReason);
+                                var u = new DMesh3(punched); var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
+                                if (uf.Apply()) { row[k + "_unchecked_fim"] = SmoothedHoleFill.FillIntersectsMesh(u, uf.FillTriangles); row[k + "_unchecked_notclean"] = MeshRobustRepair.NotCleanReason(u, true); }
+                            }
+                            break;
+                        }
                         case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
-                        default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
                     }
                 } catch (Exception e) { Defect(filler + "_exception", 1); row[k + "_error"] = Head(e.GetType().Name + ": " + e.Message); continue; }
                 row[k + "_ms"] = sw.ElapsedMilliseconds;

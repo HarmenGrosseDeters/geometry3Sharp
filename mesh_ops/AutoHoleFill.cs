@@ -42,6 +42,9 @@ namespace gs
         /// <summary> Currently never set by Apply() (stays null): use MinimalHoleFill directly to get the fill triangles </summary>
         public int[] FillTriangles;
 
+        /// <summary> the filler that made the fill of the last Apply(): "minimal", "liepa" or "smoothed" ("" after a false one) </summary>
+        public string UsedFill = "";
+
 
         /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
         public AutoHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
@@ -67,6 +70,7 @@ namespace gs
         public bool Apply()
         {
             UseFillType type = classify_hole();
+            UsedFill = "";
 
             bool bResult = false;
 
@@ -81,11 +85,18 @@ namespace gs
             else
                 bResult = fill_smooth();
 
-            if (bResult == false && type == UseFillType.MinimalFill)
-                bResult = fill_liepa();     // (a minimal fill that cuts through the surround: a triangulation of the loop that does not)
+            if (bResult)
+                UsedFill = type == UseFillType.MinimalFill ? "minimal" : (type == UseFillType.SmoothFill ? "smoothed" : "other");
 
-            if (bResult == false && type != UseFillType.SmoothFill)
+            if (bResult == false && type == UseFillType.MinimalFill) {
+                bResult = fill_liepa();     // (a minimal fill that cuts through the surround: a triangulation of the loop that does not)
+                if (bResult) UsedFill = "liepa";
+            }
+
+            if (bResult == false && type != UseFillType.SmoothFill) {
                 bResult = fill_smooth();
+                if (bResult) UsedFill = "smoothed";
+            }
 
             return bResult;
         }
