@@ -163,6 +163,7 @@ namespace g3cli
                     $"method mesh_offset needs a cell of at most half of |distance| (cell {cell:G4}, distance {distance:G4}): use a smaller cell_size or relative_cell_size");
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
             var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel") };
+            o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
             try {
                 o.Compute();
             } catch (OutOfMemoryException) {
@@ -173,7 +174,7 @@ namespace g3cli
                 case gs.MeshOffset.Status.Success:
                     break;
                 case gs.MeshOffset.Status.GridTooLarge:
-                    throw new CommandException(ResultCodes.InvalidArguments, $"the grid would have more than {maxNodes} nodes (max_cells{(maxNodes < maxCells ? ", capped at MeshOffset's limit of 2^28" : "")}): use a larger cell_size or relative_cell_size",
+                    throw new CommandException(ResultCodes.InvalidArguments, $"the narrow band would have more than {o.MaxStoredNodes} stored nodes (MaxStoredNodes, bounded by max_cells) or an axis of more than 2^21 cells: use a larger cell_size or relative_cell_size",
                         new JsonObject() { ["offset_status"] = "grid_too_large", ["enclosure_claim"] = "none" });
                 case gs.MeshOffset.Status.Empty:
                     throw new CommandException(ResultCodes.OperationFailed, "nothing is left: a negative distance beyond the inner half thickness of every part removes it",

@@ -1,0 +1,8 @@
+bin/
+obj/
+.godot/
+.mono/
+*.user
+*.suo
+.vs/
+docs/screenshots/*.import

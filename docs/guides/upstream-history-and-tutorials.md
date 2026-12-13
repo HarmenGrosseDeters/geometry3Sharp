@@ -22,6 +22,7 @@ Several introductory tutorials for the core `DMesh3` API were published by Ryan 
 The [Then and Now series](tutorials/README.md) revisits those topics using compiled, test-verified examples in this repository and runs the same procedural inputs through the 1.0.324 route and the current fork route:
 
 - [Tutorial 1 — Mesh Creation, File I/O, and Spatial Queries](tutorials/01-mesh-creation-and-queries.md) ([Tutorial01MeshCreationAndQueriesExample.cs](../examples/Tutorial01MeshCreationAndQueriesExample.cs))
+- [Tutorial 2 — Mesh Simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`)](tutorials/02-mesh-simplification.md) ([Tutorial02MeshSimplificationExample.cs](../examples/Tutorial02MeshSimplificationExample.cs))
 
 ## Related Upstream & Community Branches
 

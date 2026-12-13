@@ -14,7 +14,7 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
@@ -25,6 +25,7 @@ namespace LigniteDesktop
         readonly List<Vector2> _dumpZone = new List<Vector2>();
         List<MiningPass> _plan = new List<MiningPass>();
         List<Vector2> _driveRoute;
+        List<Vector2> _rampSegment;
         readonly ConveyorNetwork _conveyor = new ConveyorNetwork();
         readonly SpreaderAgent _spreader = new SpreaderAgent();
         readonly AutoMineCoordinator _auto = new AutoMineCoordinator();
@@ -39,12 +40,16 @@ namespace LigniteDesktop
             Environment.CurrentDirectory = AppContext.BaseDirectory;
             InitializeComponent();
             Viewport.OnTerrainClicked += Viewport_OnTerrainClicked;
+            Viewport.OnTerrainLeftDown += HandleTerrainLeftDown;
+            Viewport.OnTerrainDrag += HandleTerrainDrag;
+            Viewport.OnTerrainDragEnd += HandleTerrainDragEnd;
             Viewport.OnCursorMoved += hit => Dispatcher.BeginInvoke(() => { _lastCursor = hit; UpdateTelemetry(); });
             Viewport.OnFpsUpdated += fps => Dispatcher.BeginInvoke(() => { _lastFps = fps; UpdateTelemetry(); });
             Viewport.OnFrameTick += Viewport_OnFrameTick;
             Viewport.TimeScale = (float)TimeSlider.Value;
             Viewport.MinTurnRadius = (float)RadiusSlider.Value;
             _init = true;
+            ApplyLanguage(UiLanguage.En);
             UpdateMethodInfo();
             Loaded += MainWindow_Loaded;
             Closed += (_, __) => _mcp?.Dispose();
@@ -52,7 +57,7 @@ namespace LigniteDesktop
             _mcp = new McpBridgeServer(DispatchMcpToolAsync);
             bool mcpOk = _mcp.TryStart();
             if (McpStatusText != null)
-                McpStatusText.Text = mcpOk ? "MCP Server: http://127.0.0.1:5199/mcp" : "MCP Server: Port 5199 belegt";
+                McpStatusText.Text = mcpOk ? "MCP Server: http://127.0.0.1:5199/mcp" : "MCP Server: Port 5199 busy";
         }
 
         async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -67,39 +72,70 @@ namespace LigniteDesktop
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2 * MathF.PI; while (a < -MathF.PI) a += 2 * MathF.PI; return a; }
 
+        (double cal, double ash, double sul)? ResolveCoalAssayAt(double x, double y, double z)
+        {
+            if (_qualityModel == null || !_qualityModel.Ok || _qualityModel.Boreholes.Count == 0)
+                return null;
+            if (SeamBlockModelBuilder.TryInterpolateIdw(_qualityModel.Boreholes, new g3.Vector3d(x, y, z),
+                    out double cal, out double ash, out double sul, out _, out _))
+                return (cal, ash, sul);
+            return null;
+        }
+
         string BuildMaterialText()
         {
             if (_store == null) return "";
             var sb = new System.Text.StringBuilder();
             double[] r = _store.RemovedByClass;
             double total = r.Sum();
-            sb.AppendLine("Material              m³ (Bank)         t");
+            bool de = UiStrings.Current == UiLanguage.De;
+            sb.AppendLine(de ? "Material              m³ (Bank)         t" : "Material              m³ (bank)         t");
             for (int i = 0; i < r.Length; ++i)
                 sb.AppendLine($"{DgmTileStore.ClassNames[i],-21}{r[i],11:N0}{r[i] * DgmTileStore.ClassDensity[i],11:N0}");
             double overburden = r[0] + r[1] + r[2] + r[4], coal = r[3];
-            sb.AppendLine($"{"gesamt",-21}{total,11:N0}");
-            sb.AppendLine($"Abraum : Kohle = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1");
-            sb.AppendLine($"Kippe (lose): {_store.SpoilLooseM3:N0} m³");
+            sb.AppendLine($"{(de ? "gesamt" : "total"),-21}{total,11:N0}");
+            sb.AppendLine(de
+                ? $"Abraum : Kohle = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1"
+                : $"OB : Coal = {(coal > 1 ? (overburden / coal).ToString("F1") : "-")} : 1");
+            sb.AppendLine(de
+                ? $"Kippe (lose): {_store.SpoilLooseM3:N0} m³"
+                : $"Spoil (loose): {_store.SpoilLooseM3:N0} m³");
             if (ConveyorEnabledCheck?.IsChecked == true) {
-                sb.AppendLine($"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)");
-                sb.AppendLine($"Kohle -> Kraftwerk: {_conveyor.CoalDeliveredBankM3:N0} m³");
+                sb.AppendLine(de
+                    ? $"Band unterwegs: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)"
+                    : $"In transit: {_conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3:N0} m³ ({_conveyor.CurrentThroughputM3PerHour:N0} m³/h)");
+                sb.AppendLine(de
+                    ? $"Kohle -> Kraftwerk: {_conveyor.CoalDeliveredBankM3:N0} m³ · Bunker {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg, {_conveyor.Bunker.MeanAshPercent:F1}% Asche)"
+                    : $"Coal -> Plant: {_conveyor.CoalDeliveredBankM3:N0} m³ · Bunker {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg, {_conveyor.Bunker.MeanAshPercent:F1}% ash)");
+                sb.AppendLine(de
+                    ? $"Bandverteiler: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Verdünnung {_conveyor.CoalDilutionPercent:F1}%"
+                    : $"Flop-gate: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount} switches) · Dilution {_conveyor.CoalDilutionPercent:F1}%");
                 double dumpedLoose = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : _spreader.DumpedLooseM3;
-                sb.Append($"Absetzer verkippt: {dumpedLoose:N0} m³ lose");
+                sb.Append(de
+                    ? $"Absetzer verkippt: {dumpedLoose:N0} m³ lose"
+                    : $"Spreader dumped: {dumpedLoose:N0} m³ loose");
             }
             return sb.ToString();
         }
 
         void UpdateTelemetry()
         {
+            bool de = UiStrings.Current == UiLanguage.De;
             string cur = _lastCursor.HasValue && _store != null
                 ? $"E {_store.OriginEasting + _lastCursor.Value.X:F0}  N {_store.OriginNorthing + _lastCursor.Value.Y:F0}  Z {_lastCursor.Value.Z:F1} m"
                 : "-";
             double t = Viewport.SimSeconds;
             string sim = $"{(int)(t / 3600):D2}:{(int)(t % 3600 / 60):D2}:{(int)(t % 60):D2}";
-            string pos = _store != null ? $"x {Viewport.ExcX:F0}  y {Viewport.ExcY:F0}  z {Viewport.ExcZ:F1}  Kurs {Viewport.ExcYaw * 180 / Math.PI:F0}°" : "-";
+            string pos = _store != null
+                ? $"x {Viewport.ExcX:F0}  y {Viewport.ExcY:F0}  z {Viewport.ExcZ:F1}  {(de ? "Kurs" : "Hdg")} {Viewport.ExcYaw * 180 / Math.PI:F0}°"
+                : "-";
             MaterialText.Text = BuildMaterialText();
-            string tilt = $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°";
-            TelemetryText.Text = $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³";
+            string tilt = de
+                ? $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°"
+                : $"Pitch {Viewport.ExcPitch * 180 / Math.PI:F1}°  Roll {Viewport.ExcRoll * 180 / Math.PI:F1}°";
+            TelemetryText.Text = de
+                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³"
+                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
             if (KpiSpoil != null) {
@@ -107,6 +143,10 @@ namespace LigniteDesktop
                 KpiSpoil.Text = $"{dumpedLoose:N0} m³";
             }
             if (KpiBelt != null) KpiBelt.Text = $"{_conveyor.CurrentThroughputM3PerHour:N0} m³/h";
+            if (HudBunkerText != null)
+                HudBunkerText.Text = de
+                    ? $"Weiche: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg)"
+                    : $"Gate: {_conveyor.LastFlopGateState} ({_conveyor.FlopGateSwitchCount}x) · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t ({_conveyor.Bunker.MeanCalorificMJPerKg:F1} MJ/kg)";
         }
 
         MiningOptions ReadOptions() => new MiningOptions {
@@ -150,8 +190,15 @@ namespace LigniteDesktop
                 Viewport.SetTileStore(_store);
                 Viewport.SetExcavatorSpec(_spec);
                 _marks.Clear(); _dumpMarks.Clear(); _plan.Clear(); _driveRoute = null;
+                _lastDarcyResult = null; _lastWaterMetrics = null;
+                _lastTransientResult = null; _lastSlopeReport = null; _lastLifecycleReport = null;
+                Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false; Viewport.ShowSlipSurface = false;
+                Viewport.ShowPitLake = false; Viewport.ShowSubsidenceMap = false; Viewport.ShowCertifiedSlope = false;
+                _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
+                _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
                 RebuildDumpConveyor();
                 RefreshOverlay();
+                SyncWaterUi();
                 Say(_store.Summary + $" Referenzfläche ca. {_store.ZRef:F0} m NHN (Schichten zählen von dort nach unten)." + "\nModus „Fahren“: Klick ins Gelände fährt den Bagger dorthin.");
                 UpdateTelemetry();
             } catch (Exception ex) {
@@ -190,20 +237,34 @@ namespace LigniteDesktop
                     UpdateZoneInfo();
                     RefreshOverlay();
                     break;
+                case Mode.Well:
+                    PlaceWellAt(p);
+                    break;
+                case Mode.SlopeInspect:
+                    await InspectSlopeAtPointAsync(p, (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2), showSlip: true);
+                    break;
             }
         }
 
         async Task DriveToAsync(Vector2 target)
         {
             var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
-            var route = TerrainPlanner.Plan(_store, cur, target, (float)SlopeSlider.Value, out string msg);
+            var route = TerrainPlanner.PlanWithRamp(_store, cur, target, (float)SlopeSlider.Value,
+                out bool usedRamp, out var rampSeg, out string msg);
             if (route == null) { Say(msg); return; }
             _driveRoute = route;
+            _rampSegment = usedRamp ? rampSeg : null;
             RefreshOverlay();
-            Say("Fahre: " + msg);
+            Say((UiStrings.Current == UiLanguage.De ? "Fahre: " : "Driving: ") + msg);
             _running = true; _cancel = false;
             try { await Viewport.DriveAlongAsync(route, null, false, Lapse()); }
-            finally { _running = false; _driveRoute = null; RefreshOverlay(); Say(_cancel ? "Gestoppt." : "Angekommen."); }
+            finally {
+                _running = false; _driveRoute = null; _rampSegment = null;
+                RefreshOverlay();
+                Say(_cancel
+                    ? (UiStrings.Current == UiLanguage.De ? "Gestoppt." : "Stopped.")
+                    : (UiStrings.Current == UiLanguage.De ? "Angekommen." : "Arrived."));
+            }
         }
 
         async Task SingleCutAsync(Vector2 face)
@@ -265,6 +326,8 @@ namespace LigniteDesktop
             for (int i = 0; i < _marks.Count; ++i)
                 boxes.Add(new OverlayBox(P3(_marks[i], 25f), new Vector3(7, 7, 50), i == 0 ? new Vector3(0.1f, 0.8f, 0.3f) : new Vector3(0.9f, 0.15f, 0.12f)));
             if (_driveRoute != null) AddLine(rods, _driveRoute, 3.5f, new Vector3(0.1f, 0.6f, 1f), 3f);
+            if (_rampSegment != null && _rampSegment.Count >= 2)
+                AddLine(rods, _rampSegment, 5.0f, new Vector3(0.98f, 0.48f, 0.08f), 4.5f);
             var blue = new Vector3(0.35f, 0.55f, 0.95f);
             foreach (var pass in _plan) {
                 var piv = pass.Stations.Select(s => s.Pivot).ToList();
@@ -275,10 +338,22 @@ namespace LigniteDesktop
             }
             AppendZoneOutline(rods, boxes, _excZone, new Vector3(0.15f, 0.85f, 0.95f));
             AppendZoneOutline(rods, boxes, _dumpZone, new Vector3(0.35f, 0.90f, 0.45f));
+            if (_lastCertSlope != null) {
+                var lime = new Vector3(0.25f, 0.96f, 0.35f);
+                var safetyRed = new Vector3(0.95f, 0.20f, 0.16f);
+                var contourGold = new Vector3(0.96f, 0.82f, 0.16f);
+                foreach (var pl in _lastCertSlope.CatchLinePolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 3.2f, lime, 3.2f);
+                foreach (var pl in _lastCertSlope.SafetyLinePolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 2.8f, safetyRed, 3.5f);
+                foreach (var pl in _lastCertSlope.BenchContourPolylines)
+                    if (pl.Count >= 2) AddLine(rods, pl, 2.0f, contourGold, 2.5f);
+            }
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             AppendWaterOverlay(rods, boxes);
             Viewport.SetOverlay(rods, boxes);
+            UpdateMachinePoses();
 
             var sectors = new List<OverlaySector>();
             var volBoxes = new List<OverlayBox>();
@@ -348,12 +423,23 @@ namespace LigniteDesktop
             Viewport.SetTransparentVolumes(sectors, volBoxes);
         }
 
-        /// <summary> the wells of the plan's water section (blue posts) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
+        /// <summary> the wells of the plan's water section (blue posts, selected well cyan, screen depth marker) and the drawdown permit line of the last evaluation (cyan, on the terrain) </summary>
         void AppendWaterOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
         {
             if (_store == null || _water == null) return;
-            foreach (var w in _water.Wells)
-                boxes.Add(new OverlayBox(P3(new Vector2((float)w.X, (float)w.Y), 20f), new Vector3(8, 8, 40), new Vector3(0.1f, 0.45f, 0.95f)));
+            for (int i = 0; i < _water.Wells.Count; ++i) {
+                var w = _water.Wells[i];
+                bool selected = i == _selectedWellIndex;
+                var col = selected ? new Vector3(0.2f, 0.95f, 1.0f) : new Vector3(0.1f, 0.45f, 0.95f);
+                Vector2 wp = new Vector2((float)w.X, (float)w.Y);
+                float surfZ = _store.SampleHeight(wp.X, wp.Y);
+                float headHeight = selected ? 52f : 40f;
+                boxes.Add(new OverlayBox(new Vector3(wp.X, wp.Y, surfZ + headHeight * 0.5f), new Vector3(selected ? 12f : 8f, selected ? 12f : 8f, headHeight), col));
+                float screenTopZ = surfZ - (float)w.ScreenTopM;
+                float screenBotZ = surfZ - (float)Math.Max(w.ScreenTopM + 2.0, w.ScreenBottomM);
+                rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, surfZ + 2f), new Vector3(wp.X, wp.Y, screenTopZ), 1.6f, col));
+                rods.Add(new OverlayRod(new Vector3(wp.X, wp.Y, screenTopZ), new Vector3(wp.X, wp.Y, screenBotZ), 3.0f, new Vector3(0.15f, 0.85f, 0.55f)));
+            }
             if (_waterContour == null) return;
             var cyan = new Vector3(0.1f, 0.9f, 0.95f);
             foreach (var seg in _waterContour)
@@ -392,6 +478,8 @@ namespace LigniteDesktop
         {
             if (_running) return;
             _running = true; _cancel = false;
+            if (ConveyorEnabledCheck?.IsChecked == true && _marks.Count >= 2)
+                RebuildDumpConveyor();
             double removed = 0; int done = 0, total = _plan.Sum(p => p.Stations.Count);
             try {
                 foreach (var pass in _plan) {
@@ -400,13 +488,14 @@ namespace LigniteDesktop
                     var cur = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
                     List<Vector2> route;
                     if (Vector2.Distance(cur, first.Pivot) > 3f) {
-                        route = TerrainPlanner.Plan(_store, cur, first.Pivot, (float)SlopeSlider.Value, out string msg);
+                        route = TerrainPlanner.PlanWithRamp(_store, cur, first.Pivot, (float)SlopeSlider.Value, out bool usedRamp, out var rampSeg, out string msg);
                         if (route == null) { Say(msg); break; }
-                    } else route = new List<Vector2> { cur, first.Pivot };
+                        _rampSegment = usedRamp ? rampSeg : null;
+                    } else { route = new List<Vector2> { cur, first.Pivot }; _rampSegment = null; }
                     _driveRoute = route; RefreshOverlay();
-                    Say($"{pass.Name}: Anfahrt zum ersten Standort ({TerrainPlanner.PathLength(route):F0} m) ...");
+                    Say($"{pass.Name}: approach ({TerrainPlanner.PathLength(route):F0} m) ...");
                     if (!await Viewport.DriveAlongAsync(route, first.TravelHeading, false, Lapse())) break;
-                    _driveRoute = null; RefreshOverlay();
+                    _driveRoute = null; _rampSegment = null; RefreshOverlay();
 
                     for (int i = 0; i < pass.Stations.Count; ++i) {
                         if (_cancel) break;
@@ -446,7 +535,8 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
                 double[] delta = new double[before.Length];
                 for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
-                _conveyor.EnqueueCut(delta);
+                var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(Viewport.ExcX, Viewport.ExcY, standZ) : null;
+                _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
             } else if (DumpCheck.IsChecked == true && removed > 50) {
                 // loose material (swell 1.25) piled behind the machine, opposite to the face
                 double bx = Viewport.ExcX - Math.Cos(st.Axis) * 95.0, by = Viewport.ExcY - Math.Sin(st.Axis) * 95.0;
@@ -509,6 +599,8 @@ namespace LigniteDesktop
                 : ModeDump.IsChecked == true ? Mode.Dump
                 : ModeExcZone.IsChecked == true ? Mode.ExcZone
                 : ModeDumpZone.IsChecked == true ? Mode.DumpZone
+                : ModeWell.IsChecked == true ? Mode.Well
+                : ModeSlopeInspect?.IsChecked == true ? Mode.SlopeInspect
                 : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
@@ -516,6 +608,8 @@ namespace LigniteDesktop
                 Mode.Dump => "Kippstrosse setzen: Punkte entlang der Kippenseite setzen (ab 2 Punkten entsteht das Kippstrossenband).",
                 Mode.ExcZone => "Abbau-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Abbaugebiet im Gelände anklicken.",
                 Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
+                Mode.Well => "Well mode: click terrain to place a well, or drag an existing well to move it.",
+                Mode.SlopeInspect => UiStrings.Get("ModeSlopeInspect"),
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -529,7 +623,8 @@ namespace LigniteDesktop
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
             if (_auto.IsActive) {
                 float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
-                _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles);
+                _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles, ResolveCoalAssayAt);
+                UpdateMachinePoses();
                 if (autoTiles.Count > 0) {
                     Viewport.UpdateTileSlices(autoTiles);
                     UpdateTelemetry();
@@ -548,6 +643,7 @@ namespace LigniteDesktop
             _conveyor.Step(sdt, _spreader);
             _spreader.Step(sdt, _store, _conveyor.DumpBenchSegment, out var dumpedTiles);
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
+            UpdateMachinePoses();
 
             if (dumpedTiles.Count > 0) {
                 Viewport.UpdateTileSlices(dumpedTiles);
@@ -567,11 +663,14 @@ namespace LigniteDesktop
         {
             if (_store == null) return;
             var exc = new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY);
-            _conveyor.BuildTopology(_store, exc, _dumpMarks);
+            bool faceOnRight = SideCombo == null || SideCombo.SelectedIndex == 0;
+            _conveyor.BuildTopology(_store, exc, _dumpMarks, benchLine: _marks.Count >= 2 ? _marks : null, faceOnRight: faceOnRight);
+            _conveyor.UpdateExcavatorTail(_store, exc, Viewport.ExcYaw);
             ApplySpreaderParams();
             _spreader.ResetToConveyor(_store, _conveyor.DumpBenchSegment);
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
             UpdateConveyorStatus();
+            UpdateMachinePoses();
         }
 
         void ApplySpreaderParams()
@@ -586,43 +685,60 @@ namespace LigniteDesktop
         void UpdateConveyorStatus()
         {
             if (ConveyorStatusText == null) return;
+            bool de = UiStrings.Current == UiLanguage.De;
             string modeName = _spreader.Mode switch {
-                DumpMode.Tiefschuettung => "Tiefschüttung",
-                DumpMode.Hochschuettung => "Hochschüttung",
-                _ => "Schwenkbetrieb"
+                DumpMode.Tiefschuettung => de ? "Tiefschüttung" : "Low dump",
+                DumpMode.Hochschuettung => de ? "Hochschüttung" : "High dump",
+                _ => de ? "Schwenkbetrieb" : "Fan slew"
             };
-            string custom = _dumpMarks.Count >= 2 ? $"{_dumpMarks.Count} Kipp-Punkte" : "Standard-Innenkippe";
-            ConveyorStatusText.Text = $"Absetzer: {modeName} ({custom}) · Kohleband -> Kraftwerk";
+            string custom = _dumpMarks.Count >= 2
+                ? (de ? $"{_dumpMarks.Count} Kipp-Punkte" : $"{_dumpMarks.Count} dump pts")
+                : (de ? "Standard-Innenkippe" : "Default inside dump");
+            ConveyorStatusText.Text = de
+                ? $"Absetzer: {modeName} ({custom}) · Weiche: {_conveyor.LastFlopGateState} · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t"
+                : $"Spreader: {modeName} ({custom}) · Gate: {_conveyor.LastFlopGateState} · Bunker: {_conveyor.Bunker.StoredTonnes:N0} t";
         }
 
         void AppendConveyorAndSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes)
         {
-            if (_conveyor.Segments.Count == 0) return;
-            var beltSteel = new Vector3(0.45f, 0.48f, 0.52f);
-            var shiftBelt = new Vector3(0.25f, 0.72f, 0.85f);
-            var coalBelt = new Vector3(0.18f, 0.18f, 0.22f);
+            if (_conveyor.Segments.Count == 0) {
+                Viewport.SetConveyorGeometry(null, null, false);
+                return;
+            }
+            var flights = new List<(List<Vector2> pts, bool isShiftable, bool isCoal)>();
 
             foreach (var seg in _conveyor.Segments) {
-                var col = seg.IsCoalBranch ? coalBelt : seg.IsShiftable ? shiftBelt : beltSteel;
-                AddLine(rods, seg.Points, 2.4f, col, 2.2f);
+                // Connecting bridges are rendered in 3D via Dx11Viewport._bridgeVB instead of conveyor flights
+                if (seg.From == seg.To && (seg.Name.StartsWith("Beladegeraet") || seg.Name.StartsWith("BSW ->")))
+                    continue;
+                flights.Add((seg.Points, seg.IsShiftable, seg.IsCoalBranch));
                 foreach (var pkt in seg.Packets) {
                     Vector2 p = seg.SamplePointAt(pkt.DistanceM);
                     var pCol = pkt.MaterialClass == 3 ? new Vector3(0.08f, 0.08f, 0.10f) : new Vector3(0.85f, 0.62f, 0.22f);
                     boxes.Add(new OverlayBox(P3(p, 4.5f), new Vector3(5.5f, 5.5f, 3.5f), pCol));
                 }
             }
+            Vector3? bvPos = _conveyor.Bandverteiler != null
+                ? new Vector3(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y, _store.SampleHeight(_conveyor.Bandverteiler.Position.X, _conveyor.Bandverteiler.Position.Y))
+                : null;
+            bool hasFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
+            Viewport.SetConveyorGeometry(flights, bvPos, hasFlow);
 
-            // Transfer stations (Uebergabestationen / Schurren) at every angle change between straight belt flights
+            // Drive & tension/tail stations on fixed Strossenbaender & Kippstrossenbaender + transfer towers (Uebergabestationen)
+            foreach (var bench in _conveyor.FaceBenchByExcavatorId.Values) {
+                if (bench.Points.Count < 2) continue;
+                boxes.Add(new OverlayBox(P3(bench.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                Vector2 drv = bench.Points[bench.Points.Count - 1];
+                boxes.Add(new OverlayBox(P3(drv, 6.5f), new Vector3(14f, 12f, 13f), new Vector3(0.95f, 0.62f, 0.10f)));
+            }
+            foreach (var dump in _conveyor.DumpBenchBySpreaderId.Values) {
+                if (dump.Points.Count < 2) continue;
+                boxes.Add(new OverlayBox(P3(dump.Points[0], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+                boxes.Add(new OverlayBox(P3(dump.Points[dump.Points.Count - 1], 5f), new Vector3(12f, 9f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
+            }
             foreach (var ts in _conveyor.TransferStations) {
                 boxes.Add(new OverlayBox(P3(ts, 5f), new Vector3(11f, 11f, 10f), new Vector3(0.32f, 0.35f, 0.40f)));
                 boxes.Add(new OverlayBox(P3(ts, 11f), new Vector3(7f, 7f, 4f), new Vector3(0.92f, 0.56f, 0.14f)));
-            }
-
-            // Bandverteiler (transfer & distribution tower)
-            if (_conveyor.Bandverteiler != null) {
-                var bv = _conveyor.Bandverteiler.Position;
-                boxes.Add(new OverlayBox(P3(bv, 10f), new Vector3(16f, 16f, 20f), new Vector3(0.95f, 0.55f, 0.12f)));
-                boxes.Add(new OverlayBox(P3(bv, 22f), new Vector3(10f, 10f, 6f), new Vector3(0.22f, 0.25f, 0.30f)));
             }
 
             // Coal bunker / power plant feed
@@ -632,66 +748,73 @@ namespace LigniteDesktop
                 boxes.Add(new OverlayBox(P3(cb, 25f), new Vector3(30f, 14f, 4f), new Vector3(0.9f, 0.72f, 0.1f)));
             }
 
-            // Bandschleifenwagen (BSW) + Articulated Absetzer(s)
+            // Keep yellow planned bench lines visible for auto excavators (detailed 3D machines come from SetMachinePoses)
             if (_auto.IsActive) {
                 foreach (var ex in _auto.Excavators)
-                    AppendExcavatorOverlay(rods, boxes, ex);
-                foreach (var (_, _, agent, _) in _auto.Spreaders)
-                    AppendSpreaderOverlay(rods, boxes, agent);
-            } else {
-                AppendSpreaderOverlay(rods, boxes, _spreader);
+                    if (ex.BenchLine.Count >= 2)
+                        AddLine(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f);
             }
         }
 
-        void AppendSpreaderOverlay(List<OverlayRod> rods, List<OverlayBox> boxes, SpreaderAgent spAgent)
+        void UpdateMachinePoses()
         {
-            Vector2 bsw = spAgent.BswPos;
-            boxes.Add(new OverlayBox(P3(bsw, 4f), new Vector3(14f, 10f, 8f), new Vector3(0.2f, 0.65f, 0.9f)));
-            rods.Add(new OverlayRod(P3(bsw, 4f), P3(bsw + new Vector2(MathF.Cos(spAgent.BswHeading), MathF.Sin(spAgent.BswHeading)) * 18f, 11f), 2.2f, new Vector3(0.95f, 0.72f, 0.12f)));
+            if (_store == null) return;
+            bool showConveyor = ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive;
+            bool showHero = !_auto.IsActive;
 
-            Vector2 sp = spAgent.Pos;
-            boxes.Add(new OverlayBox(P3(sp, 6f), new Vector3(24f, 18f, 8f), new Vector3(0.30f, 0.32f, 0.36f)));
-            boxes.Add(new OverlayBox(P3(sp, 14f), new Vector3(18f, 14f, 10f), new Vector3(0.92f, 0.68f, 0.08f)));
-            Vector2 cw = sp - new Vector2(MathF.Cos(spAgent.Yaw + spAgent.BoomSlew), MathF.Sin(spAgent.Yaw + spAgent.BoomSlew)) * 22f;
-            boxes.Add(new OverlayBox(P3(cw, 16f), new Vector3(12f, 10f, 8f), new Vector3(0.20f, 0.22f, 0.25f)));
+            var autoExcs = new List<ExcavatorPose>(_auto.Excavators.Count);
+            if (_auto.IsActive) {
+                foreach (var ex in _auto.Excavators)
+                    autoExcs.Add(new ExcavatorPose(ex.Pos, ex.Z, ex.Yaw, ex.BoomSlew, ex.BoomPitch, ex.WheelSpin));
+            }
 
-            Vector3 mastTop = P3(sp, 46f);
-            rods.Add(new OverlayRod(P3(sp, 16f), mastTop, 2.0f, new Vector3(0.65f, 0.68f, 0.72f)));
-            Vector2 tip = spAgent.DischargeTip;
-            float tipLift = 16f + (float)SpreaderAgent.BoomLengthM * MathF.Sin(spAgent.BoomPitch);
-            Vector3 tip3 = P3(tip, Math.Max(8f, tipLift));
-            rods.Add(new OverlayRod(P3(sp, 16f), tip3, 3.0f, new Vector3(0.95f, 0.72f, 0.10f)));
-            rods.Add(new OverlayRod(mastTop, tip3, 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
-            rods.Add(new OverlayRod(mastTop, P3(cw, 19f), 0.9f, new Vector3(0.5f, 0.53f, 0.56f)));
-            boxes.Add(new OverlayBox(tip3, new Vector3(5f, 5f, 5f), new Vector3(0.9f, 0.25f, 0.15f)));
-        }
+            var spreaders = new List<SpreaderPose>();
+            var bridges = new List<BridgePose>();
+            if (showConveyor) {
+                if (_auto.IsActive) {
+                    foreach (var (_, _, agent, _) in _auto.Spreaders) {
+                        spreaders.Add(new SpreaderPose(agent.Pos, agent.Z, agent.Yaw, agent.BoomSlew, agent.BoomPitch, agent.BswPos, agent.BswZ, agent.BswHeading));
+                        bridges.Add(new BridgePose(
+                            new Vector3(agent.BswPos.X, agent.BswPos.Y, (float)agent.BswZ + 9.5f),
+                            new Vector3(agent.Pos.X, agent.Pos.Y, (float)agent.Z + 11.5f)));
+                    }
+                } else if (_conveyor.Segments.Count > 0) {
+                    spreaders.Add(new SpreaderPose(_spreader.Pos, _spreader.Z, _spreader.Yaw, _spreader.BoomSlew, _spreader.BoomPitch, _spreader.BswPos, _spreader.BswZ, _spreader.BswHeading));
+                    bridges.Add(new BridgePose(
+                        new Vector3(_spreader.BswPos.X, _spreader.BswPos.Y, (float)_spreader.BswZ + 9.5f),
+                        new Vector3(_spreader.Pos.X, _spreader.Pos.Y, (float)_spreader.Z + 11.5f)));
+                }
+            }
 
-        void AppendExcavatorOverlay(List<OverlayRod> rods, List<OverlayBox> boxes, AutoExcavatorUnit ex)
-        {
-            if (ex.BenchLine.Count >= 2)
-                AddLine(rods, ex.BenchLine, 2.0f, new Vector3(0.95f, 0.85f, 0.2f), 2.0f);
-            Vector2 p = ex.Pos;
-            float boomYaw = ex.Yaw + ex.BoomSlew;
-            Vector2 dir = new Vector2(MathF.Cos(boomYaw), MathF.Sin(boomYaw));
-            boxes.Add(new OverlayBox(P3(p, 6f), new Vector3(34f, 28f, 10f), new Vector3(0.28f, 0.30f, 0.34f)));
-            boxes.Add(new OverlayBox(P3(p, 16f), new Vector3(24f, 20f, 14f), new Vector3(0.95f, 0.70f, 0.08f)));
-            Vector2 cw = p - dir * 32f;
-            boxes.Add(new OverlayBox(P3(cw, 20f), new Vector3(16f, 14f, 12f), new Vector3(0.20f, 0.22f, 0.26f)));
-            Vector3 mastTop = P3(p, 58f);
-            rods.Add(new OverlayRod(P3(p, 20f), mastTop, 2.4f, new Vector3(0.68f, 0.70f, 0.74f)));
-            Vector2 tip = p + dir * (float)ex.Spec.Reach;
-            float tipLift = 22f + (float)ex.Spec.Reach * MathF.Sin(ex.BoomPitch);
-            Vector3 tip3 = P3(tip, Math.Max(8f, tipLift));
-            rods.Add(new OverlayRod(P3(p, 22f), tip3, 3.2f, new Vector3(0.95f, 0.72f, 0.10f)));
-            rods.Add(new OverlayRod(mastTop, tip3, 1.0f, new Vector3(0.55f, 0.58f, 0.62f)));
-            rods.Add(new OverlayRod(mastTop, P3(cw, 24f), 1.0f, new Vector3(0.55f, 0.58f, 0.62f)));
-            boxes.Add(new OverlayBox(tip3, new Vector3(8f, (float)ex.Spec.Wheel * 0.8f, (float)ex.Spec.Wheel * 0.8f), new Vector3(0.90f, 0.55f, 0.08f)));
+            var hoppers = new List<HopperPose>();
+            if (showConveyor) {
+                foreach (var kvp in _conveyor.HopperByExcavatorId) {
+                    float hdg = 0f;
+                    if (_conveyor.FaceBenchByExcavatorId.TryGetValue(kvp.Key, out var bench)) {
+                        double d = _conveyor.HopperDistanceByExcavatorId.TryGetValue(kvp.Key, out double hd) ? hd : 0.0;
+                        hdg = bench.TangentAt(d);
+                    }
+                    hoppers.Add(new HopperPose(kvp.Value.Position, kvp.Value.ElevationM, hdg));
+                }
+                foreach (var kvp in _conveyor.LoaderBridgeByExcavatorId) {
+                    if (!_conveyor.LoaderBridgeConnectedById.TryGetValue(kvp.Key, out bool conn) || !conn) continue;
+                    var seg = kvp.Value;
+                    if (seg.Points.Count < 2) continue;
+                    Vector2 p0 = seg.Points[0], p1 = seg.Points[1];
+                    bridges.Add(new BridgePose(
+                        new Vector3(p0.X, p0.Y, _store.SampleHeight(p0.X, p0.Y) + 12.0f),
+                        new Vector3(p1.X, p1.Y, _store.SampleHeight(p1.X, p1.Y) + 8.5f)));
+                }
+            }
+
+            Viewport.SetMachinePoses(showHero, autoExcs, spreaders, hoppers, bridges);
         }
 
         void UpdateAutoStatus()
         {
             if (AutoStatusText == null || !_auto.IsActive) return;
-            var parts = _auto.Excavators.Select(e => $"{e.Label} -> {e.AssignedSpreaderId} ({e.ExcavatedBankM3:N0} m³)");
+            var parts = _auto.Excavators.Select(e =>
+                $"{e.Label}->{e.AssignedSpreaderId} ({e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)");
             AutoStatusText.Text = string.Join(" · ", parts);
         }
 
@@ -752,7 +875,7 @@ namespace LigniteDesktop
         void UpdateZoneInfo()
         {
             if (ZoneInfoText != null)
-                ZoneInfoText.Text = $"Umringe: Abbau {_excZone.Count} Pkt · Kippe {_dumpZone.Count} Pkt (mind. 3 je Umring).";
+                ZoneInfoText.Text = UiStrings.Format("ZoneInfoFmt", _excZone.Count, _dumpZone.Count);
         }
 
         void AppendZoneOutline(List<OverlayRod> rods, List<OverlayBox> boxes, IReadOnlyList<Vector2> poly, Vector3 col)
@@ -808,8 +931,250 @@ namespace LigniteDesktop
         void Param_Changed(object sender, RoutedEventArgs e)
         {
             if (!_init) return;
+            UpdateSliderLabels();
             UpdateMethodInfo();
             if (_mode == Mode.Path && _marks.Count >= 2) RebuildPlan();
+        }
+
+        void SliderLabel_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_init) UpdateSliderLabels();
+        }
+
+        void LanguageToggle_Click(object sender, RoutedEventArgs e)
+        {
+            ApplyLanguage(UiStrings.Current == UiLanguage.En ? UiLanguage.De : UiLanguage.En);
+        }
+
+        void LegendToggle_Changed(object sender, RoutedEventArgs e)
+        {
+            if (LegendPanel != null)
+                LegendPanel.Visibility = LegendToggleBtn?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void UpdateSliderLabels()
+        {
+            if (!_init) return;
+            if (AutoExcCountText != null) AutoExcCountText.Text = UiStrings.Format("AutoExcCountFmt", AutoExcCountSlider.Value);
+            if (AutoSpreaderCountText != null) AutoSpreaderCountText.Text = UiStrings.Format("AutoSpreaderCountFmt", AutoSpreaderCountSlider.Value);
+            if (SweepLabelText != null) SweepLabelText.Text = UiStrings.Format("SweepFmt", SweepSlider.Value);
+            if (DepthLabelText != null) DepthLabelText.Text = UiStrings.Format("DepthFmt", DepthSlider.Value);
+            if (BatterLabelText != null) BatterLabelText.Text = UiStrings.Format("BatterFmt", BatterSlider.Value);
+            if (HighLabelText != null) HighLabelText.Text = UiStrings.Format("HighFmt", HighSlider.Value);
+            if (DeepLabelText != null) DeepLabelText.Text = UiStrings.Format("DeepFmt", DeepSlider.Value);
+            if (SlicesLabelText != null) SlicesLabelText.Text = UiStrings.Format("SlicesFmt", SlicesSlider.Value);
+            if (TerraceLabelText != null) TerraceLabelText.Text = UiStrings.Format("TerraceFmt", TerraceSlider.Value);
+            if (DumpLiftLabelText != null) DumpLiftLabelText.Text = UiStrings.Format("DumpLiftFmt", DumpLiftSlider.Value);
+            if (DumpArcLabelText != null) DumpArcLabelText.Text = UiStrings.Format("DumpArcFmt", DumpArcSlider.Value);
+            if (MaxSlopeLabelText != null) MaxSlopeLabelText.Text = UiStrings.Format("MaxSlopeFmt", SlopeSlider.Value);
+            if (MinRadiusLabelText != null) MinRadiusLabelText.Text = UiStrings.Format("MinRadiusFmt", RadiusSlider.Value);
+            if (TimeScaleLabelText != null) TimeScaleLabelText.Text = UiStrings.Format("TimeScaleFmt", TimeSlider.Value);
+            if (TimelapseDurLabelText != null) TimelapseDurLabelText.Text = UiStrings.Format("TimelapseDurFmt", TimelapseSlider.Value);
+            if (PitLakeYearLabelText != null && PitLakeYearSlider != null) PitLakeYearLabelText.Text = UiStrings.Format("PitLakeYearFmt", PitLakeYearSlider.Value);
+        }
+
+        void ApplyLanguage(UiLanguage lang)
+        {
+            UiStrings.Current = lang;
+            Title = UiStrings.Get("WindowTitle");
+            if (HeaderTitleText != null) HeaderTitleText.Text = UiStrings.Get("HeaderTitle");
+            if (HeaderSubtitleText != null) HeaderSubtitleText.Text = UiStrings.Get("HeaderSubtitle");
+            if (LanguageToggleBtn != null) {
+                LanguageToggleBtn.Content = UiStrings.Get("LangBtnEn");
+                LanguageToggleBtn.ToolTip = UiStrings.Get("LangTooltip");
+            }
+            if (KpiExcavatedLabel != null) KpiExcavatedLabel.Text = UiStrings.Get("KpiExcavated");
+            if (KpiCoalLabel != null) KpiCoalLabel.Text = UiStrings.Get("KpiCoal");
+            if (KpiSpoilLabel != null) KpiSpoilLabel.Text = UiStrings.Get("KpiSpoil");
+            if (KpiBeltLabel != null) KpiBeltLabel.Text = UiStrings.Get("KpiBelt");
+
+            if (TerrainExpander != null) TerrainExpander.Header = UiStrings.Get("TerrainExpander");
+            if (RegionItem6 != null) RegionItem6.Content = UiStrings.Get("Region6");
+            if (RegionItem10 != null) RegionItem10.Content = UiStrings.Get("Region10");
+            if (RegionItem20 != null) RegionItem20.Content = UiStrings.Get("Region20");
+            if (LoadNrwBtn != null) LoadNrwBtn.Content = UiStrings.Get("LoadTerrainBtn");
+            if (ShaderLabelText != null) ShaderLabelText.Text = UiStrings.Get("ShaderLabel");
+            if (ViewModeItem0 != null) ViewModeItem0.Content = UiStrings.Get("ShaderStrata");
+            if (ViewModeItem1 != null) ViewModeItem1.Content = UiStrings.Get("ShaderSeam");
+            if (ViewModeItem2 != null) ViewModeItem2.Content = UiStrings.Get("ShaderContours");
+            if (SubsurfaceCheck != null) SubsurfaceCheck.Content = UiStrings.Get("SubsurfaceCheck");
+            if (SectionCheck != null) SectionCheck.Content = UiStrings.Get("SectionCheck");
+            if (SectionAlongYCheck != null) SectionAlongYCheck.Content = UiStrings.Get("SectionYCheck");
+            if (_store == null && StatusText != null) StatusText.Text = UiStrings.Get("StatusReady");
+
+            if (PlansExpander != null) PlansExpander.Header = UiStrings.Get("PlansExpander");
+            if (PlanNameBox != null) PlanNameBox.ToolTip = UiStrings.Get("PlanNameTooltip");
+            if (SavePlanBtn != null) SavePlanBtn.Content = UiStrings.Get("SavePlanBtn");
+            if (LoadPlanBtn != null) LoadPlanBtn.Content = UiStrings.Get("LoadPlanBtn");
+            if (RefreshPlansBtn != null) RefreshPlansBtn.Content = UiStrings.Get("RefreshPlansBtn");
+            if (ComparePlansBtn != null) ComparePlansBtn.Content = UiStrings.Get("ComparePlansBtn");
+            if (PlanStorageNoteText != null) PlanStorageNoteText.Text = UiStrings.Get("PlanStorageNote");
+
+            if (AutoExpander != null) AutoExpander.Header = UiStrings.Get("AutoExpander");
+            if (AutoStartBtn != null) AutoStartBtn.Content = UiStrings.Get("AutoStartBtn");
+            if (SemiAutoStartBtn != null) SemiAutoStartBtn.Content = UiStrings.Get("SemiAutoStartBtn");
+            if (OptimizeCoalBtn != null) OptimizeCoalBtn.Content = UiStrings.Get("OptimizeCoalBtn");
+            if (AutoStopBtn != null) AutoStopBtn.Content = UiStrings.Get("AutoStopBtn");
+            if (ClearZonesBtn != null) ClearZonesBtn.Content = UiStrings.Get("ClearZonesBtn");
+            UpdateZoneInfo();
+            if (!_auto.IsActive && AutoStatusText != null) AutoStatusText.Text = UiStrings.Get("AutoReadyText");
+
+            if (ModeExpander != null) ModeExpander.Header = UiStrings.Get("ModeExpander");
+            if (ModeDrive != null) ModeDrive.Content = UiStrings.Get("ModeDrive");
+            if (ModeSingle != null) ModeSingle.Content = UiStrings.Get("ModeSingle");
+            if (ModePath != null) ModePath.Content = UiStrings.Get("ModePath");
+            if (ModeDump != null) ModeDump.Content = UiStrings.Get("ModeDump");
+            if (ModeExcZone != null) ModeExcZone.Content = UiStrings.Get("ModeExcZone");
+            if (ModeDumpZone != null) ModeDumpZone.Content = UiStrings.Get("ModeDumpZone");
+            if (ModeWell != null) ModeWell.Content = UiStrings.Get("ModeWell");
+            if (ModeSlopeInspect != null) ModeSlopeInspect.Content = UiStrings.Get("ModeSlopeInspect");
+
+            if (WaterExpander != null) WaterExpander.Header = UiStrings.Get("WaterExpander");
+            if (WellsHeaderText != null) WellsHeaderText.Text = UiStrings.Get("WellsHeader");
+            if (WellDepthLabelText != null) WellDepthLabelText.Text = UiStrings.Get("WellDepthLabel");
+            if (WellScreenTopLabelText != null) WellScreenTopLabelText.Text = UiStrings.Get("WellScreenTopLabel");
+            if (WellScreenBotLabelText != null) WellScreenBotLabelText.Text = UiStrings.Get("WellScreenBotLabel");
+            if (WellQLabelText != null) WellQLabelText.Text = UiStrings.Get("WellQLabel");
+            if (WellStartDayLabelText != null) WellStartDayLabelText.Text = UiStrings.Get("WellStartDayLabel");
+            if (ApplyWellBtn != null) ApplyWellBtn.Content = UiStrings.Get("ApplyWellBtn");
+            if (DeleteWellBtn != null) DeleteWellBtn.Content = UiStrings.Get("DeleteWellBtn");
+            if (PumpsHeaderText != null) PumpsHeaderText.Text = UiStrings.Get("PumpsHeader");
+            if (PumpCapLabelText != null) PumpCapLabelText.Text = UiStrings.Get("PumpCapLabel");
+            if (PumpEnabledCheck != null) PumpEnabledCheck.Content = UiStrings.Get("PumpOnCheck");
+            if (PumpAssignLabelText != null) PumpAssignLabelText.Text = UiStrings.Get("PumpAssignLabel");
+            if (AddPumpBtn != null) AddPumpBtn.Content = UiStrings.Get("AddPumpBtn");
+            if (ApplyPumpBtn != null) ApplyPumpBtn.Content = UiStrings.Get("ApplyPumpBtn");
+            if (DeletePumpBtn != null) DeletePumpBtn.Content = UiStrings.Get("DeletePumpBtn");
+            if (EffLabelText != null) EffLabelText.Text = UiStrings.Get("EffLabel");
+            if (HorizonLabelText != null) HorizonLabelText.Text = UiStrings.Get("HorizonLabel");
+            if (EvaluateWaterBtn != null) EvaluateWaterBtn.Content = UiStrings.Get("EvalWaterBtn");
+            if (SolveDarcyBtn != null) SolveDarcyBtn.Content = UiStrings.Get("SolveDarcyBtn");
+            if (SolveTransientBtn != null) SolveTransientBtn.Content = UiStrings.Get("SolveTransientBtn");
+            if (ClearWaterBtn != null) ClearWaterBtn.Content = UiStrings.Get("ClearWaterBtn");
+            if (KSandLabelText != null) KSandLabelText.Text = UiStrings.Get("KSandLabel");
+            if (KClayLabelText != null) KClayLabelText.Text = UiStrings.Get("KClayLabel");
+            if (KCoalLabelText != null) KCoalLabelText.Text = UiStrings.Get("KCoalLabel");
+            if (ShowWaterTableCheck != null) ShowWaterTableCheck.Content = UiStrings.Get("WaterTableCheck");
+            if (ShowDrawdownMapCheck != null) ShowDrawdownMapCheck.Content = UiStrings.Get("DrawdownCheck");
+            if (TransientFaultCheck != null) TransientFaultCheck.Content = UiStrings.Get("FaultBarrierCheck");
+            if (TransientPumpCurveCheck != null) TransientPumpCurveCheck.Content = UiStrings.Get("PumpCurveCheck");
+            if (_lastWaterMetrics == null && WaterMetricsText != null) WaterMetricsText.Text = UiStrings.Get("WaterMetricsEmpty");
+
+            if (SlopeHeaderText != null) SlopeHeaderText.Text = UiStrings.Get("SlopeHeader");
+            if (SlopeSitLabelText != null) SlopeSitLabelText.Text = UiStrings.Get("SlopeSitLabel");
+            if (SlopeSitItem0 != null) SlopeSitItem0.Content = UiStrings.Get("SlopeSitP");
+            if (SlopeSitItem1 != null) SlopeSitItem1.Content = UiStrings.Get("SlopeSitT");
+            if (SlopeSitItem2 != null) SlopeSitItem2.Content = UiStrings.Get("SlopeSitA");
+            if (EvaluateSlopeBtn != null) EvaluateSlopeBtn.Content = UiStrings.Get("EvalSlopeBtn");
+            if (ShowSlipSurfaceCheck != null) ShowSlipSurfaceCheck.Content = UiStrings.Get("ShowSlipCheck");
+            if (_lastSlopeReport == null && SlopeMetricsText != null) SlopeMetricsText.Text = UiStrings.Get("SlopeEmptyText");
+
+            if (QualityExpander != null) QualityExpander.Header = UiStrings.Get("QualityExpander");
+            if (SeedLabelText != null) SeedLabelText.Text = UiStrings.Get("SeedLabel");
+            if (BoreholesLabelText != null) BoreholesLabelText.Text = UiStrings.Get("BoreholesLabel");
+            if (BuildQualityModelBtn != null) BuildQualityModelBtn.Content = UiStrings.Get("BuildQualityBtn");
+            if (QualityFieldLabelText != null) QualityFieldLabelText.Text = UiStrings.Get("QualityFieldLabel");
+            if (QualityFieldItem0 != null) QualityFieldItem0.Content = UiStrings.Get("QualityFieldLitho");
+            if (QualityFieldItem1 != null) QualityFieldItem1.Content = UiStrings.Get("QualityFieldCal");
+            if (QualityFieldItem2 != null) QualityFieldItem2.Content = UiStrings.Get("QualityFieldAsh");
+            if (QualityFieldItem3 != null) QualityFieldItem3.Content = UiStrings.Get("QualityFieldSul");
+            if (QualityFieldItem4 != null) QualityFieldItem4.Content = UiStrings.Get("QualityFieldClass");
+            if (_qualityModel == null && QualitySummaryText != null) QualitySummaryText.Text = UiStrings.Get("QualityEmptyText");
+
+            if (LifecycleExpander != null) LifecycleExpander.Header = UiStrings.Get("LifecycleExpander");
+            if (EvaluateLifecycleBtn != null) EvaluateLifecycleBtn.Content = UiStrings.Get("EvalLifecycleBtn");
+            if (EvaluateCoupledScheduleBtn != null) EvaluateCoupledScheduleBtn.Content = UiStrings.Get("EvalCoupledBtn");
+            if (ShowPitLakeCheck != null) ShowPitLakeCheck.Content = UiStrings.Get("ShowPitLakeCheck");
+            if (ShowSubsidenceCheck != null) ShowSubsidenceCheck.Content = UiStrings.Get("ShowSubsidenceCheck");
+            if (_lastLifecycleReport == null && LifecycleSummaryText != null) LifecycleSummaryText.Text = UiStrings.Get("LifecycleEmptyText");
+
+            if (CertTerrainExpander != null) CertTerrainExpander.Header = UiStrings.Get("CertTerrainExpander");
+            if (CertDirLabelText != null) CertDirLabelText.Text = UiStrings.Get("CertDirLabel");
+            if (CertDirItem0 != null) CertDirItem0.Content = UiStrings.Get("CertDirCut");
+            if (CertDirItem1 != null) CertDirItem1.Content = UiStrings.Get("CertDirFill");
+            if (CertSlopeDegLabelText != null) CertSlopeDegLabelText.Text = UiStrings.Get("CertSlopeDegLabel");
+            if (CertBenchHLabelText != null) CertBenchHLabelText.Text = UiStrings.Get("CertBenchHLabel");
+            if (CertBermWLabelText != null) CertBermWLabelText.Text = UiStrings.Get("CertBermWLabel");
+            if (CertRampCheck != null) CertRampCheck.Content = UiStrings.Get("CertRampCheck");
+            if (CertRampGradeLabelText != null) CertRampGradeLabelText.Text = UiStrings.Get("CertRampGradeLabel");
+            if (CertSafetyDistLabelText != null) CertSafetyDistLabelText.Text = UiStrings.Get("CertSafetyDistLabel");
+            if (CertDesignBtn != null) CertDesignBtn.Content = UiStrings.Get("CertDesignBtn");
+            if (CertApplyBtn != null) CertApplyBtn.Content = UiStrings.Get("CertApplyBtn");
+            if (CertClearBtn != null) CertClearBtn.Content = UiStrings.Get("CertClearBtn");
+            if (_lastCertSlope == null && CertTerrainSummaryText != null) CertTerrainSummaryText.Text = UiStrings.Get("CertEmptyText");
+
+            if (BaggerExpander != null) BaggerExpander.Header = UiStrings.Get("BaggerExpander");
+            if (MethodExpander != null) MethodExpander.Header = UiStrings.Get("MethodExpander");
+            if (MethodLabelText != null) MethodLabelText.Text = UiStrings.Get("MethodLabel");
+            if (MethodItem0 != null) MethodItem0.Content = UiStrings.Get("Method0");
+            if (MethodItem1 != null) MethodItem1.Content = UiStrings.Get("Method1");
+            if (MethodItem2 != null) MethodItem2.Content = UiStrings.Get("Method2");
+            if (MethodItem3 != null) MethodItem3.Content = UiStrings.Get("Method3");
+            if (KindLabelText != null) KindLabelText.Text = UiStrings.Get("KindLabel");
+            if (KindItem0 != null) KindItem0.Content = UiStrings.Get("Kind0");
+            if (KindItem1 != null) KindItem1.Content = UiStrings.Get("Kind1");
+            if (KindItem2 != null) KindItem2.Content = UiStrings.Get("Kind2");
+            if (SideLabelText != null) SideLabelText.Text = UiStrings.Get("SideLabel");
+            if (SideItem0 != null) SideItem0.Content = UiStrings.Get("Side0");
+            if (SideItem1 != null) SideItem1.Content = UiStrings.Get("Side1");
+            if (OrderLabelText != null) OrderLabelText.Text = UiStrings.Get("OrderLabel");
+            if (OrderItem0 != null) OrderItem0.Content = UiStrings.Get("Order0");
+            if (OrderItem1 != null) OrderItem1.Content = UiStrings.Get("Order1");
+            if (BothCheck != null) BothCheck.Content = UiStrings.Get("BothCheck");
+            if (DumpCheck != null) DumpCheck.Content = UiStrings.Get("DumpFallbackCheck");
+            if (PendelCheck != null) PendelCheck.Content = UiStrings.Get("PendelCheck");
+
+            if (ConveyorExpander != null) ConveyorExpander.Header = UiStrings.Get("ConveyorExpander");
+            if (ConveyorEnabledCheck != null) ConveyorEnabledCheck.Content = UiStrings.Get("ConveyorEnabledCheck");
+            if (DumpModeLabelText != null) DumpModeLabelText.Text = UiStrings.Get("DumpModeLabel");
+            if (DumpModeItem0 != null) DumpModeItem0.Content = UiStrings.Get("DumpMode0");
+            if (DumpModeItem1 != null) DumpModeItem1.Content = UiStrings.Get("DumpMode1");
+            if (DumpModeItem2 != null) DumpModeItem2.Content = UiStrings.Get("DumpMode2");
+            if (DumpSideCheck != null) DumpSideCheck.Content = UiStrings.Get("DumpSideCheck");
+            if (ShiftConveyorBtn != null) ShiftConveyorBtn.Content = UiStrings.Get("ShiftConveyorBtn");
+            if (ClearDumpBtn != null) ClearDumpBtn.Content = UiStrings.Get("ClearDumpBtn");
+
+            if (PathExpander != null) PathExpander.Header = UiStrings.Get("PathExpander");
+            if (ExecuteBtn != null) ExecuteBtn.Content = UiStrings.Get("ExecuteBtn");
+            if (StopBtn != null) StopBtn.Content = UiStrings.Get("StopBtn");
+            if (UndoBtn != null) UndoBtn.Content = UiStrings.Get("UndoBtn");
+            if (ClearPathBtn != null) ClearPathBtn.Content = UiStrings.Get("ClearPathBtn");
+            if (_marks.Count == 0 && PathInfo != null) PathInfo.Text = UiStrings.Get("PathInit");
+
+            if (TravelExpander != null) TravelExpander.Header = UiStrings.Get("TravelExpander");
+            if (TimelapseCheck != null) TimelapseCheck.Content = UiStrings.Get("TimelapseCheck");
+
+            if (CamExpander != null) CamExpander.Header = UiStrings.Get("CamExpander");
+            if (CamOverviewBtn != null) CamOverviewBtn.Content = UiStrings.Get("CamOverview");
+            if (CamPitBtn != null) CamPitBtn.Content = UiStrings.Get("CamPit");
+            if (CamBaggerBtn != null) CamBaggerBtn.Content = UiStrings.Get("CamBagger");
+            if (CamTopBtn != null) CamTopBtn.Content = UiStrings.Get("CamTop");
+            if (FollowCheck != null) FollowCheck.Content = UiStrings.Get("FollowCheck");
+            if (CamHelpText != null) CamHelpText.Text = UiStrings.Get("CamHelp");
+            if (StatsExpander != null) StatsExpander.Header = UiStrings.Get("StatsExpander");
+
+            if (BookmarkOverviewBtn != null) BookmarkOverviewBtn.Content = UiStrings.Get("BookmarkOverview");
+            if (BookmarkBagger1Btn != null) BookmarkBagger1Btn.Content = UiStrings.Get("BookmarkBagger1");
+            if (BookmarkBagger2Btn != null) BookmarkBagger2Btn.Content = UiStrings.Get("BookmarkBagger2");
+            if (BookmarkAbsetzer1Btn != null) BookmarkAbsetzer1Btn.Content = UiStrings.Get("BookmarkAbsetzer1");
+            if (BookmarkBandverteilerBtn != null) BookmarkBandverteilerBtn.Content = UiStrings.Get("BookmarkBandverteiler");
+            if (BookmarkDeepestPitBtn != null) BookmarkDeepestPitBtn.Content = UiStrings.Get("BookmarkDeepestPit");
+            if (LegendToggleBtn != null) LegendToggleBtn.Content = UiStrings.Get("LegendBtn");
+            if (LegendTitleText != null) LegendTitleText.Text = UiStrings.Get("LegendTitle");
+            if (LegendLoessText != null) LegendLoessText.Text = UiStrings.Get("LegendLoess");
+            if (LegendSandText != null) LegendSandText.Text = UiStrings.Get("LegendSand");
+            if (LegendClayText != null) LegendClayText.Text = UiStrings.Get("LegendClay");
+            if (LegendCoalText != null) LegendCoalText.Text = UiStrings.Get("LegendCoal");
+            if (LegendHighText != null) LegendHighText.Text = UiStrings.Get("LegendHigh");
+            if (LegendStdText != null) LegendStdText.Text = UiStrings.Get("LegendStd");
+            if (LegendLowText != null) LegendLowText.Text = UiStrings.Get("LegendLow");
+            if (LegendWaterTableText != null) LegendWaterTableText.Text = UiStrings.Get("LegendWaterTable");
+            if (LegendDrawdownText != null) LegendDrawdownText.Text = UiStrings.Get("LegendDrawdown");
+            if (LegendPitLakeText != null) LegendPitLakeText.Text = UiStrings.Get("LegendPitLake");
+
+            UpdateSliderLabels();
+            UpdateConveyorStatus();
+            UpdateTelemetry();
         }
 
         void UpdateMethodInfo()
@@ -820,14 +1185,85 @@ namespace LigniteDesktop
         void Undo_Click(object sender, RoutedEventArgs e) { if (_running) return; if (_marks.Count > 0) _marks.RemoveAt(_marks.Count - 1); RebuildPlan(); }
         void Clear_Click(object sender, RoutedEventArgs e) { if (_running) return; _marks.Clear(); RebuildPlan(); }
 
-        void Radius_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) Viewport.MinTurnRadius = (float)RadiusSlider.Value; }
-        void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) Viewport.TimeScale = (float)TimeSlider.Value; }
+        void Radius_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.MinTurnRadius = (float)RadiusSlider.Value; UpdateSliderLabels(); } }
+        void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.TimeScale = (float)TimeSlider.Value; UpdateSliderLabels(); } }
 
         void CamOverview_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("overview");
         void CamPit_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("pit");
         void CamBagger_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("excavator");
         void CamTop_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("top");
         void Follow_Changed(object sender, RoutedEventArgs e) => Viewport.FollowExcavator = FollowCheck.IsChecked == true;
+
+        void BookmarkOverview_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("overview");
+        void BookmarkBagger1_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("bagger1");
+        void BookmarkBagger2_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("bagger2");
+        void BookmarkAbsetzer1_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("absetzer1");
+        void BookmarkBandverteiler_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("bandverteiler");
+        void BookmarkDeepestPit_Click(object sender, RoutedEventArgs e) => FocusCameraBookmark("deepest_pit");
+
+        bool FocusCameraBookmark(string key)
+        {
+            if (_store == null) return false;
+            string k = (key ?? "").Trim().ToLowerInvariant();
+            switch (k) {
+                case "overview":
+                case "pit":
+                case "top":
+                case "excavator":
+                    Viewport.SetPreset(k);
+                    return true;
+                case "bagger1":
+                    if (_auto.IsActive && _auto.Excavators.Count >= 1) {
+                        var b = _auto.Excavators[0];
+                        Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
+                        Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
+                    } else Viewport.SetPreset("excavator");
+                    return true;
+                case "bagger2":
+                    if (_auto.IsActive && _auto.Excavators.Count >= 2) {
+                        var b = _auto.Excavators[1];
+                        Viewport.Target = new Vector3(b.Pos.X, b.Pos.Y, (float)b.Z + 18f);
+                        Viewport.OrbitDist = 380f; Viewport.Pitch = -0.45f;
+                    } else FocusCameraBookmark("bagger1");
+                    return true;
+                case "absetzer1":
+                    if (_auto.IsActive && _auto.Spreaders.Count >= 1) {
+                        var sp = _auto.Spreaders[0].agent;
+                        Viewport.Target = new Vector3(sp.Pos.X, sp.Pos.Y, (float)sp.Z + 16f);
+                        Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
+                    } else {
+                        Viewport.Target = new Vector3(_spreader.Pos.X, _spreader.Pos.Y, (float)_spreader.Z + 16f);
+                        Viewport.OrbitDist = 420f; Viewport.Pitch = -0.45f;
+                    }
+                    return true;
+                case "bandverteiler":
+                case "distributor":
+                    if (_conveyor.Bandverteiler != null) {
+                        var bv = _conveyor.Bandverteiler;
+                        Viewport.Target = new Vector3(bv.Position.X, bv.Position.Y, (float)bv.ElevationM + 15f);
+                        Viewport.OrbitDist = 450f; Viewport.Pitch = -0.50f;
+                    }
+                    return true;
+                case "deepest_pit": {
+                    double minZ = double.MaxValue;
+                    double bx = _store.WidthMetres * 0.5, by = _store.HeightMetres * 0.5;
+                    int samples = 40;
+                    for (int j = 2; j < samples - 2; ++j) {
+                        double y = _store.HeightMetres * j / samples;
+                        for (int i = 2; i < samples - 2; ++i) {
+                            double x = _store.WidthMetres * i / samples;
+                            double z = _store.SampleHeight(x, y);
+                            if (z < minZ) { minZ = z; bx = x; by = y; }
+                        }
+                    }
+                    Viewport.Target = new Vector3((float)bx, (float)by, (float)minZ + 10f);
+                    Viewport.OrbitDist = 750f; Viewport.Pitch = -0.52f;
+                    return true;
+                }
+                default:
+                    return false;
+            }
+        }
         void Section_SliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) Section_Changed(null, null); }
 
         void Section_Changed(object sender, RoutedEventArgs e)
@@ -840,7 +1276,7 @@ namespace LigniteDesktop
             bool alongY = SectionAlongYCheck.IsChecked == true;
             Vector2 a = alongY ? new Vector2(f * w, 0f) : new Vector2(0f, f * h);
             Vector2 b = alongY ? new Vector2(f * w, h) : new Vector2(w, f * h);
-            Viewport.SetSection(GeologySurfaces.BuildSection(_store, a, b, Math.Max(5.0, Math.Max(w, h) / 1500.0)));
+            Viewport.SetSection(GeologySurfaces.BuildQualitySection(_store, a, b, _qualityModel, CurrentQualityField(), Math.Max(5.0, Math.Max(w, h) / 1500.0), 480.0, _lastDarcyResult));
             _sectionFor = _store;
         }
 
@@ -871,6 +1307,30 @@ namespace LigniteDesktop
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
             }
+            if (name == "solve_groundwater_darcy") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
+            }
+            if (name == "solve_groundwater_transient") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteTransientDarcyMcpToolAsync(args));
+            }
+            if (name == "evaluate_slope_stability") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSlopeMcpToolAsync(args));
+            }
+            if (name == "evaluate_slope_at_point") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteSlopeAtPointMcpToolAsync(args));
+            }
+            if (name == "evaluate_coupled_schedule") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteEvaluateCoupledScheduleMcpToolAsync(args));
+            }
+            if (name == "compare_plans") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteComparePlansMcpToolAsync(args));
+            }
+            if (name == "build_tet_quality_model") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteQualityMcpToolAsync(args));
+            }
+            if (name == "design_certified_slope") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteDesignCertifiedSlopeMcpToolAsync(args));
+            }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());
             return await Dispatcher.InvokeAsync(() => ExecuteMcpToolOnUiThread(name, args));
@@ -882,6 +1342,7 @@ namespace LigniteDesktop
                 case "get_simulation_state": {
                     var state = new {
                         terrainLoaded = _store != null,
+                        language = UiStrings.Current == UiLanguage.De ? "de" : "en",
                         widthMetres = _store?.WidthMetres ?? 0,
                         heightMetres = _store?.HeightMetres ?? 0,
                         zRef = _store?.ZRef ?? 0,
@@ -891,9 +1352,64 @@ namespace LigniteDesktop
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
                         spoilLooseM3 = _auto.IsActive ? _auto.Spreaders.Sum(s => s.agent.DumpedLooseM3) : (_store?.SpoilLooseM3 ?? 0),
                         throughputM3PerHour = _conveyor.CurrentThroughputM3PerHour,
+                        conveyor = new {
+                            flopGateState = _conveyor.LastFlopGateState.ToString(),
+                            flopGateSwitchCount = _conveyor.FlopGateSwitchCount,
+                            coalDilutionPercent = _conveyor.CoalDilutionPercent,
+                            bunker = new {
+                                storedTonnes = _conveyor.Bunker.StoredTonnes,
+                                totalDeliveredTonnes = _conveyor.Bunker.TotalDeliveredTonnes,
+                                meanCalorificMJPerKg = _conveyor.Bunker.MeanCalorificMJPerKg,
+                                meanAshPercent = _conveyor.Bunker.MeanAshPercent,
+                                meanSulphurPercent = _conveyor.Bunker.MeanSulphurPercent,
+                                qualityClass = _conveyor.Bunker.QualityClass.ToString()
+                            }
+                        },
                         removedByClass = _store?.RemovedByClass,
-                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3 }),
-                        autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, s.agent.DumpedLooseM3 })
+                        autoExcavators = _auto.Excavators.Select(e => new { e.Id, e.Label, x = e.Pos.X, y = e.Pos.Y, e.Z, e.ExcavatedBankM3, e.CompletedPasses, e.BeltShiftCount }),
+                        autoSpreaders = _auto.Spreaders.Select(s => new { s.id, s.label, mode = s.agent.Mode.ToString(), x = s.agent.Pos.X, y = s.agent.Pos.Y, z = s.agent.Z, s.agent.DumpedLooseM3, dumpShiftCount = _auto.GetSpreaderShiftCount(s.id) }),
+                        water = _water == null ? null : new {
+                            wells = _water.Wells.Count,
+                            pumps = _water.Pumps.Count,
+                            _water.PumpEfficiency,
+                            _water.HorizonDays,
+                            pitWaterLevelZ = _lastDarcyResult?.PitWaterLevelZ ?? _lastWaterMetrics?.WaterLevelEndZ,
+                            totalEnergyKWh = _lastWaterMetrics?.TotalEnergyKWh,
+                            wellPumpedM3 = _lastWaterMetrics?.WellPumpedM3
+                        },
+                        darcy = _lastDarcyResult == null ? null : new {
+                            _lastDarcyResult.Converged,
+                            tetCount = _lastDarcyResult.Mesh?.Tets.Count ?? 0,
+                            _lastDarcyResult.PitWaterLevelZ,
+                            _lastDarcyResult.TotalSeepageM3PerDay,
+                            _lastDarcyResult.TotalWellSinkM3PerDay,
+                            _lastDarcyResult.MaxDrawdownM
+                        },
+                        qualityModel = _qualityModel == null ? null : new {
+                            ok = _qualityModel.Ok,
+                            status = _qualityModel.Status.ToString(),
+                            synthetic = _qualityModel.Synthetic,
+                            _qualityModel.Seed,
+                            boreholes = _qualityModel.Boreholes.Count,
+                            _qualityModel.WholeTotalTonnes,
+                            _qualityModel.RemainingTotalTonnes
+                        },
+                        slopeStability = _lastSlopeReport == null ? null : new {
+                            certified = _lastSlopeReport.Certified,
+                            disclaimer = _lastSlopeReport.Disclaimer,
+                            situation = _lastSlopeReport.Situation.ToString(),
+                            pumpedBishopFs = _lastSlopeReport.PumpedLem.BishopFs,
+                            unpumpedBishopFs = _lastSlopeReport.UnpumpedLem.BishopFs,
+                            _lastSlopeReport.DeltaFsFromPumping,
+                            pumpedFemSsr = _lastSlopeReport.PumpedFemSsr.StrengthReductionFactor
+                        },
+                        lifecycle = _lastLifecycleReport == null ? null : new {
+                            _lastLifecycleReport.TotalCoalTonnes,
+                            _lastLifecycleReport.OverallStrippingRatio,
+                            _lastLifecycleReport.PeakSubsidenceM,
+                            _lastLifecycleReport.EquilibriumLakeZ,
+                            _lastLifecycleReport.YearsTo95PctFill
+                        }
                     };
                     return new McpToolResult { Text = JsonSerializer.Serialize(state) };
                 }
@@ -927,7 +1443,7 @@ namespace LigniteDesktop
 
                 case "set_camera": {
                     string preset = args["preset"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(preset)) Viewport.SetPreset(preset);
+                    if (!string.IsNullOrEmpty(preset)) FocusCameraBookmark(preset);
                     if (args["targetX"] != null && args["targetY"] != null) {
                         float tx = args["targetX"].GetValue<float>(), ty = args["targetY"].GetValue<float>();
                         float tz = args["targetZ"]?.GetValue<float>() ?? (_store?.SampleHeight(tx, ty) ?? 0f);
@@ -935,6 +1451,15 @@ namespace LigniteDesktop
                     }
                     if (args["orbitDist"] != null) Viewport.OrbitDist = Math.Max(50f, args["orbitDist"].GetValue<float>());
                     return new McpToolResult { Text = "Camera updated" };
+                }
+
+                case "set_language": {
+                    string ls = (args["language"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    UiLanguage lang = ls == "de" || ls == "german" || ls == "deutsch" ? UiLanguage.De
+                        : ls == "en" || ls == "english" ? UiLanguage.En
+                        : throw new ArgumentException("language must be 'en' or 'de'");
+                    ApplyLanguage(lang);
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { language = lang == UiLanguage.De ? "de" : "en" }) };
                 }
 
                 case "start_auto_mode": {
@@ -1008,6 +1533,13 @@ namespace LigniteDesktop
                         })
                     };
                 }
+
+                case "set_water_well": return ExecuteSetWaterWellTool(args);
+                case "set_water_pump": return ExecuteSetWaterPumpTool(args);
+                case "set_section_overlay": return ExecuteSetSectionOverlayTool(args);
+                case "evaluate_mine_lifecycle": return ExecuteEvaluateLifecycleTool(args);
+                case "set_lifecycle_overlay": return ExecuteSetLifecycleOverlayTool(args);
+                case "clear_certified_slope": return ExecuteClearCertifiedSlopeTool();
 
                 default:
                     return new McpToolResult { Text = $"Unknown tool: {name}", IsError = true };

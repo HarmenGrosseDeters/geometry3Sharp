@@ -72,7 +72,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NodeBudget_StopsTheRefinement()
         {
-            var op = new MeshOffset(Box(), -0.24) { RetryAtSuggestedCell = false, MaxGridNodes = 20000 };       // the first grid has 5236 nodes: 8 times it is above
+            var op = new MeshOffset(Box(), -0.24) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxGridNodes = 20000 };       // the first grid has 5236 nodes: 8 times it is above
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.Equal(0.06, op.UsedCellSize, 12);
@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
         public void RefinementNodeBudget_StopsTheRefinement_AndIsReported()
         {
             double d = -0.245, first = 0.25 * Math.Abs(d);
-            var op = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
+            var op = new MeshOffset(Box(), d) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.True(op.RefinementLimited);
@@ -107,7 +107,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.12, 200000)]
         public void NearLimitEmpty_CostsAtMostOneRefinement(double relativeCellSize, long maxRefinementNodes)
         {
-            var op = new MeshOffset(Box(), -0.252) { RetryAtSuggestedCell = false, RelativeCellSize = relativeCellSize, MaxRefinementNodes = maxRefinementNodes };
+            var op = new MeshOffset(Box(), -0.252) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, RelativeCellSize = relativeCellSize, MaxRefinementNodes = maxRefinementNodes };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.True(op.RefinementLimited);
@@ -213,14 +213,14 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.26)]      // nothing is left: Empty
         public void RetryAtSuggestedCell_GivesTheRunAtTheSuggestedCell(double d)
         {
-            var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
+            var off = new MeshOffset(Box(), d) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
             Assert.False(off.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, off.ResultStatus);
             Assert.False(off.RetriedAtSuggestedCell);
             var hand = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize };
             bool handOk = hand.Compute();
 
-            var op = new MeshOffset(Box(), d) { MaxRefinementNodes = 100000 };
+            var op = new MeshOffset(Box(), d) { MaxStoredNodes = 1, MaxRefinementNodes = 100000 };
             bool ok = op.Compute();
             Assert.True(op.RetriedAtSuggestedCell);
             Assert.NotEqual(MeshOffset.Status.NotResolved, op.ResultStatus);
@@ -240,22 +240,22 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryAtSuggestedCell_NeedsRoomInMaxGridNodes()
         {
-            var op = new MeshOffset(Box(), -0.245) { MaxCellRefinements = 0, MaxGridNodes = 100000 };   // the first grid has 5.8k nodes, 64 times it is above
+            var op = new MeshOffset(Box(), -0.245) { MaxStoredNodes = 1, MaxCellRefinements = 0, MaxGridNodes = 100000 };   // the first grid has 5.8k nodes, 64 times it is above
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.False(op.RetriedAtSuggestedCell);
             Assert.True(op.SuggestedCellSize > 0);
         }
 
-        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize is not GridTooLarge (one node more or less decides)
+        // the boundary of the room: the retry runs exactly where the run at CellSize = SuggestedCellSize fits the dense grid (one node more or less decides)
         [Fact]
         public void RetryAtSuggestedCell_RoomBoundary_IsTheNodeCountOfTheGrid()
         {
             double d = -0.245;
             var off = new MeshOffset(Box(), d) { RetryAtSuggestedCell = false, MaxCellRefinements = 0 };
             Assert.False(off.Compute());
-            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return o.ResultStatus != MeshOffset.Status.GridTooLarge; };
-            Func<long, bool> retries = n => { var o = new MeshOffset(Box(), d) { MaxCellRefinements = 0, MaxGridNodes = n }; o.Compute(); return o.RetriedAtSuggestedCell; };
+            Func<long, bool> fitsByHand = n => { var o = new MeshOffset(Box(), d) { MaxStoredNodes = 1, CellSize = off.SuggestedCellSize, MaxGridNodes = n }; o.Compute(); return !o.UsedSparseGrid; };   // (a dense grid over the limit runs on the sparse grid now, MeshOffsetSparseTests)
+            Func<long, bool> retries = n => { var o = new MeshOffset(Box(), d) { MaxStoredNodes = 1, MaxCellRefinements = 0, MaxGridNodes = n }; o.Compute(); return o.RetriedAtSuggestedCell; };
             long lo = 1000, hi = 100000000;                                   // the smallest limit at which the grid at the suggested cell is allowed
             while (lo < hi) { long mid = (lo + hi) / 2; if (fitsByHand(mid)) hi = mid; else lo = mid + 1; }
             Assert.True(lo > 100000 && lo < 100000000, lo.ToString());
@@ -282,7 +282,7 @@ namespace geometry3Sharp.Tests
         public void RetryAtSuggestedCell_AfterALimitedHalving_IsNotReportedAsLimited()
         {
             double d = -0.2525, first = 0.25 * Math.Abs(d);
-            var op = new MeshOffset(Box(), d) { MaxRefinementNodes = 100000 };      // one halving runs (46k nodes), the second does not
+            var op = new MeshOffset(Box(), d) { MaxStoredNodes = 1, MaxRefinementNodes = 100000 };      // one halving runs (46k nodes), the second does not
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
             Assert.True(op.RetriedAtSuggestedCell);

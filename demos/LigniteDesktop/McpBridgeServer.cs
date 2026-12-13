@@ -212,9 +212,9 @@ namespace LigniteDesktop
                         ["y1"] = new JsonObject { ["type"] = "number" },
                         ["stepM"] = new JsonObject { ["type"] = "number", ["default"] = 200 }
                     }, "x0", "y0", "x1", "y1")),
-                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+Erftsprung, 2=20m contours.",
+                Tool("set_view_mode", "Switch DX11 shader view mode: 0=strata, 1=deposit/seam-depth+synthetic Erftsprung, 2=20m contours.",
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 2 } }, "mode")),
-                Tool("set_camera", "Set camera preset (overview, pit, excavator, top) or explicit target/orbit.",
+                Tool("set_camera", "Set camera preset (overview, pit, excavator, top, bagger1, bagger2, absetzer1, bandverteiler, deepest_pit) or explicit target/orbit.",
                     Schema(new JsonObject {
                         ["preset"] = new JsonObject { ["type"] = "string" },
                         ["targetX"] = new JsonObject { ["type"] = "number" },
@@ -222,6 +222,8 @@ namespace LigniteDesktop
                         ["targetZ"] = new JsonObject { ["type"] = "number" },
                         ["orbitDist"] = new JsonObject { ["type"] = "number" }
                     })),
+                Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
+                    Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
@@ -240,13 +242,125 @@ namespace LigniteDesktop
                         ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
                     })),
                 Tool("list_plans", "List the saved mine plans (versioned JSON files in the user plan folder).", Schema(new JsonObject())),
-                Tool("save_plan", "Save a plan under a name: the object in 'plan' (schemaVersion 1, see load_plan output) or, without it, the current UI state.",
+                Tool("save_plan", "Save a plan under a name: the object in 'plan' (schemaVersion 1, see load_plan output) or, without it, the current UI state. In water.wells: name, x, y, depthM (1..1000, metadata/overlay only), screenTopM, screenBottomM, qM3PerH (0..20000), startDay (-36500..36500). In water.pumps: name, capacityM3PerH (0..20000), enabled, wellIndex (-1=sump, >=0 caps that well at min(qM3PerH, sum(enabled capacity))).",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" } }, "name")),
                 Tool("load_plan", "Load a saved plan, return its JSON and (apply=true, default) set the UI to it.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true } }, "name")),
-                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section also the water balance of the pit, well and pump volumes and energy, drawdown and the 1 m permit line, which is drawn on the terrain). Same plan, same terrain, same result.",
+                Tool("evaluate_plan", "Run a plan (by name or inline 'plan') headless on a copy of the terrain with a fixed step; returns metrics (volumes, stripping ratio, excavator utilization, belt queue, terrain fingerprint; with a 'water' section [wells: name, x, y, depthM/screenTopM/screenBottomM metadata, qM3PerH, startDay; pumps: name, capacityM3PerH, enabled, wellIndex where >=0 caps well at min(qM3PerH, sum(enabled capacity)) and -1 is pit sump] also the pit water balance, well/pump volumes and energy, drawdown and the 1 m permit line). Same plan, same terrain, same result.",
                     Schema(new JsonObject { ["name"] = new JsonObject { ["type"] = "string" }, ["plan"] = new JsonObject { ["type"] = "object" }, ["steps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 43200 }, ["showOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true } })),
                 Tool("clear_water_overlay", "Remove the drawdown permit line and the wells drawn on the terrain by the last evaluate_plan of a plan with a water section.", Schema(new JsonObject())),
+                Tool("set_water_well", "Add, update, move, or delete an individual dewatering well without replacing the full mine plan JSON.",
+                    Schema(new JsonObject {
+                        ["action"] = new JsonObject { ["type"] = "string", ["default"] = "add" },
+                        ["index"] = new JsonObject { ["type"] = "integer" },
+                        ["name"] = new JsonObject { ["type"] = "string" },
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["depthM"] = new JsonObject { ["type"] = "number" },
+                        ["screenTopM"] = new JsonObject { ["type"] = "number" },
+                        ["screenBottomM"] = new JsonObject { ["type"] = "number" },
+                        ["qM3PerH"] = new JsonObject { ["type"] = "number" },
+                        ["startDay"] = new JsonObject { ["type"] = "number" }
+                    }, "action")),
+                Tool("set_water_pump", "Add, update, or delete an individual pump and assign its capacity and on/off state to a well (-1 for pit sump).",
+                    Schema(new JsonObject {
+                        ["action"] = new JsonObject { ["type"] = "string", ["default"] = "add" },
+                        ["index"] = new JsonObject { ["type"] = "integer" },
+                        ["name"] = new JsonObject { ["type"] = "string" },
+                        ["capacityM3PerH"] = new JsonObject { ["type"] = "number" },
+                        ["enabled"] = new JsonObject { ["type"] = "boolean" },
+                        ["wellIndex"] = new JsonObject { ["type"] = "integer" }
+                    }, "action")),
+                Tool("set_section_overlay", "Toggle the vertical geological section curtain (and cyan NON-CERTIFIED / synthetic Darcy phreatic ribbon) and choose quality field/position without rebuilding the tet mesh.",
+                    Schema(new JsonObject {
+                        ["show"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["field"] = new JsonObject { ["type"] = "string" },
+                        ["alongY"] = new JsonObject { ["type"] = "boolean" },
+                        ["posPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
+                    })),
+                Tool("evaluate_mine_lifecycle", "Evaluate multi-period extraction sequencing & stripping ratio, toy linear drawdown subsidence (without a geotechnical reference), and synthetic post-mining pit lake refilling (NON-CERTIFIED / synthetic demo estimate only).",
+                    Schema(new JsonObject {
+                        ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 60, ["default"] = 10 },
+                        ["periodDays"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3650, ["default"] = 180 },
+                        ["lakeRecoveryYears"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 200, ["default"] = 40 },
+                        ["riverFeedM3PerYear"] = new JsonObject { ["type"] = "number", ["default"] = 40000000 },
+                        ["skeletalStorageCoeff"] = new JsonObject { ["type"] = "number", ["default"] = 0.0015 }
+                    })),
+                Tool("set_lifecycle_overlay", "Toggle the 3D post-mining pit lake water surface (at year 0..40) and groundwater subsidence contour heatmap.",
+                    Schema(new JsonObject {
+                        ["showPitLake"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["lakeYear"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["maximum"] = 40, ["default"] = 20 },
+                        ["showSubsidence"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("solve_groundwater_darcy", "Solve 3D steady-state Darcy groundwater flow on the tetrahedralized layered aquifer (SparseCholesky + pit seepage face + Step 1 well sinks), build water-table and drawdown surfaces, and update the Water panel pit water level (NON-CERTIFIED / synthetic demo estimate only).",
+                    Schema(new JsonObject {
+                        ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
+                        ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
+                        ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("solve_groundwater_transient", "Solve transient 3D Darcy flow (backward Euler + lumped storage + synthetic Erftsprung fault barrier + recharge + pump curve + time-dependent well starts; NON-CERTIFIED / synthetic demo estimate only).",
+                    Schema(new JsonObject {
+                        ["totalDays"] = new JsonObject { ["type"] = "number", ["default"] = 365 },
+                        ["timeSteps"] = new JsonObject { ["type"] = "integer", ["minimum"] = 2, ["maximum"] = 60, ["default"] = 12 },
+                        ["kSandMps"] = new JsonObject { ["type"] = "number", ["default"] = 2e-4 },
+                        ["kClayMps"] = new JsonObject { ["type"] = "number", ["default"] = 1e-7 },
+                        ["kCoalMps"] = new JsonObject { ["type"] = "number", ["default"] = 5e-6 },
+                        ["useFaultBarrier"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["usePumpCurve"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showWaterTable"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showDrawdownMap"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("build_tet_quality_model", "Tetrahedralize the coal seam, subtract the current pit via exact boolean, interpolate procedural boreholes, report synthetic demo tonnes by quality class (1.3 t/m3 in-bank, not a resource estimate), and overlay the field on the section view. field: Lithology, CalorificValue, AshPercent, SulphurPercent, QualityClass.",
+                    Schema(new JsonObject {
+                        ["seed"] = new JsonObject { ["type"] = "integer", ["default"] = 42 },
+                        ["boreholes"] = new JsonObject { ["type"] = "integer", ["minimum"] = 3, ["maximum"] = 100, ["default"] = 16 },
+                        ["field"] = new JsonObject { ["type"] = "string", ["default"] = "QualityClass" },
+                        ["showSection"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["sectionAlongY"] = new JsonObject { ["type"] = "boolean" },
+                        ["sectionPosPct"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 100 }
+                    })),
+                Tool("evaluate_slope_stability", "Evaluate 3D limit equilibrium on columns (Hovland, Simplified Janbu without f0 correction, Simplified Bishop with DIN 1054 / EC7 GEO-3 utilization) and 3D FEM strength reduction coupled with Darcy pore pressures (NON-CERTIFIED / synthetic engineering demo only).",
+                    Schema(new JsonObject {
+                        ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
+                        ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    })),
+                Tool("evaluate_slope_at_point", "Evaluate 3D limit equilibrium & focused FEM SSR centered at clicked/specified (x, y) terrain coordinates along the local steepest-descent azimuth (NON-CERTIFIED / synthetic engineering demo only).",
+                    Schema(new JsonObject {
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" },
+                        ["showSlipSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
+                    }, new[] { "x", "y" })),
+                Tool("evaluate_coupled_schedule", "Run coupled multi-period excavation deepening + 3D Darcy dewatering (filtering wells by StartDay) + Bishop/GEO-3 slope stability + toy subsidence per period (NON-CERTIFIED / synthetic engineering demo only).",
+                    Schema(new JsonObject {
+                        ["periods"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 12, ["default"] = 4 },
+                        ["periodDays"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 730, ["default"] = 90 },
+                        ["situation"] = new JsonObject { ["type"] = "string", ["default"] = "Transient_BS_T" }
+                    })),
+                Tool("compare_plans", "Deterministically compare two mine plans (saved plan names or inline plan JSON; defaults planB to current UI state) and report coal, overburden, water energy, and Bishop Fs KPI deltas (NON-CERTIFIED / synthetic demo KPIs).",
+                    Schema(new JsonObject {
+                        ["planAName"] = new JsonObject { ["type"] = "string" },
+                        ["planBName"] = new JsonObject { ["type"] = "string" },
+                        ["planA"] = new JsonObject { ["type"] = "object" },
+                        ["planB"] = new JsonObject { ["type"] = "object" }
+                    })),
+                Tool("design_certified_slope", "Build a certified open-pit cut (single or multi-bench with berms and optional R1 haul ramp) or spoil fill shell using TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D stratum bands), and TerrainSafetyLines, optionally applying it to the 1 m DEM.",
+                    Schema(new JsonObject {
+                        ["isCut"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["toePolygon"] = new JsonObject { ["type"] = "array" },
+                        ["faceSlopeDeg"] = new JsonObject { ["type"] = "number", ["minimum"] = 10, ["maximum"] = 70, ["default"] = 38 },
+                        ["toeElevationZ"] = new JsonObject { ["type"] = "number" },
+                        ["toeElevationOffsetM"] = new JsonObject { ["type"] = "number" },
+                        ["benchHeightM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 200, ["default"] = 40 },
+                        ["bermWidthM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 150, ["default"] = 35 },
+                        ["includeRamp"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["rampGradePct"] = new JsonObject { ["type"] = "number", ["minimum"] = 2, ["maximum"] = 20, ["default"] = 8 },
+                        ["safetyDistanceM"] = new JsonObject { ["type"] = "number", ["minimum"] = 0, ["maximum"] = 250, ["default"] = 25 },
+                        ["applyToTerrain"] = new JsonObject { ["type"] = "boolean", ["default"] = false }
+                    })),
+                Tool("clear_certified_slope", "Clear the certified TerrainSlopeDesign 3D overlay, catch lines, and crest safety lines.", Schema(new JsonObject())),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using LigniteDesktop;
 using Xunit;
@@ -354,6 +355,180 @@ namespace geometry3Sharp.Tests
             Assert.NotEmpty(res.SelectedBenches);
             Assert.True(res.CoalBankM3 > 0.0, "Expected optimizer to locate coal-bearing benches.");
             Assert.True(res.P10CoalM3 <= res.P50CoalM3 && res.P50CoalM3 <= res.P90CoalM3);
+        }
+
+        [Fact]
+        public void Strossenband_RemainsFixedWhileExcavatorMoves_AndHopperCarTracksAlongBelt()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var benchLine = new List<Vector2> { new Vector2(200f, 700f), new Vector2(800f, 700f) };
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(200f, 700f), (IReadOnlyList<Vector2>)benchLine, true) },
+                new[] { ("spreader0", (IReadOnlyList<Vector2>)dumpLine) },
+                coalBunkerPos: new Vector2(900f, 120f),
+                bandverteilerPos: new Vector2(850f, 450f));
+
+            var benchSeg = net.FaceBenchByExcavatorId["exc0"];
+            Vector2 origStart = benchSeg.Points[0];
+            Vector2 origEnd = benchSeg.Points[1];
+
+            // Excavator advances along the bench: the fixed Strossenband points must stay identical while the Trichterwagen slides along the belt
+            double prevDist = net.HopperDistanceByExcavatorId["exc0"];
+            foreach (float x in new[] { 350f, 550f, 750f }) {
+                net.UpdateExcavatorTail(store, new Vector2(x, 700f), 0f, "exc0");
+                Assert.Equal(origStart, benchSeg.Points[0]);
+                Assert.Equal(origEnd, benchSeg.Points[1]);
+                Assert.True(net.LoaderBridgeConnectedById["exc0"]);
+                double d = net.HopperDistanceByExcavatorId["exc0"];
+                Assert.True(d > prevDist, $"Expected Trichterwagen distance to advance ({d} > {prevDist}).");
+                prevDist = d;
+                Vector2 hopper = net.HopperByExcavatorId["exc0"].Position;
+                Assert.Equal(benchSeg.SamplePointAt(d).X, hopper.X, 3);
+                Assert.Equal(benchSeg.SamplePointAt(d).Y, hopper.Y, 3);
+            }
+
+            // Moving > 140 m away disconnects the short Beladegeraet bridge without stretching/dragging the belt
+            net.UpdateExcavatorTail(store, new Vector2(550f, 400f), 0f, "exc0");
+            Assert.False(net.LoaderBridgeConnectedById["exc0"]);
+            Assert.Equal(origStart, benchSeg.Points[0]);
+            Assert.Equal(origEnd, benchSeg.Points[1]);
+        }
+
+        [Fact]
+        public void EnqueueCut_OnFixedStrossenband_StartsAtHopperDistance_AndConservesVolume()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            var benchLine = new List<Vector2> { new Vector2(200f, 700f), new Vector2(800f, 700f) };
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+
+            net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
+
+            double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
+            Assert.True(expectedStart > 100.0, $"Expected Trichterwagen mid-belt distance > 100 m, got {expectedStart}.");
+
+            net.EnqueueCut(new double[] { 400.0, 600.0, 0.0, 250.0, 0.0 });
+            Assert.Equal(expectedStart, net.FaceSegment.Queue.Peek().DistanceM, 6);
+
+            for (int i = 0; i < 6000; ++i) {
+                net.Step(1.0, spreader);
+                spreader.Step(1.0, store, net.DumpBenchSegment, out _, flushAll: true);
+            }
+
+            Assert.Equal(250.0, net.CoalDeliveredBankM3, 6);
+            Assert.Equal(1000.0, net.OverburdenDeliveredBankM3, 6);
+            Assert.Equal(1000.0, spreader.DumpedBankM3, 6);
+        }
+        [Fact]
+        public void UiStrings_HasCompleteDeAndEnTranslations()
+        {
+            Assert.Empty(UiStrings.ValidateCompleteness());
+            Assert.NotEqual(UiStrings.Get("WindowTitle", UiLanguage.En), UiStrings.Get("WindowTitle", UiLanguage.De));
+            Assert.NotEqual(UiStrings.Get("LoadTerrainBtn", UiLanguage.En), UiStrings.Get("LoadTerrainBtn", UiLanguage.De));
+            Assert.NotEqual(UiStrings.Get("LegendTitle", UiLanguage.En), UiStrings.Get("LegendTitle", UiLanguage.De));
+        }
+
+        [Fact]
+        public void AutoBandruecken_ShiftsFaceConveyorAndBenchAfterFullPass()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var net = new ConveyorNetwork();
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var fastTestSpec = new G3Demos.Demos.ExcavatorSpec {
+                Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach,
+                CapacityLooseM3PerHour = 250_000
+            };
+            var opts = new MiningOptions { HighWindow = 12f, DeepWindow = 4f, CutDepth = 4f, BatterDeg = 55f, SweepTotalDeg = 40f, FaceRight = false, Spec = fastTestSpec };
+            var line = new List<Vector2> { new Vector2(200f, 460f), new Vector2(200f, 540f) };
+            var passes = MiningPlan.Build(line, opts);
+            var stations = passes.SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 2);
+
+            net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(700f, 250f), new Vector2(850f, 250f) }, null, line, opts.FaceRight);
+            string key = net.FaceBenchByExcavatorId.Keys.First();
+            Vector2 beltStartBefore = net.FaceBenchByExcavatorId[key].Points[0];
+            Vector2 benchStartBefore = line[0];
+
+            var unit = new AutoExcavatorUnit(key, "Bagger 288", "spreader0", fastTestSpec, line, stations, opts) {
+                BandrueckenDowntimeSeconds = 0f
+            };
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 15000 && unit.CompletedPasses < 1; ++i) {
+                unit.Step(4.0f, 0.05f, store, net, touched);
+                net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
+            }
+
+            Assert.True(unit.CompletedPasses >= 1, "Expected unit to complete at least one full bench pass.");
+            Assert.True(unit.BeltShiftCount >= 1, "Expected automated Bandruecken after pass completion.");
+            Vector2 beltStartAfter = net.FaceBenchByExcavatorId[key].Points[0];
+            Assert.True(Vector2.Distance(beltStartBefore, beltStartAfter) >= 7.5f, "Expected Strossenband to shift laterally.");
+            Assert.True(Vector2.Distance(benchStartBefore, unit.BenchLine[0]) >= 7.5f, "Expected BenchLine to advance laterally.");
+        }
+
+        [Fact]
+        public void CoalBunker_BlendsWeightedQualityAndTracksFlopGateAndDilution()
+        {
+            var store = DgmTileStore.CreateFlatForTest();
+            var net = new ConveyorNetwork();
+            var spreader = new SpreaderAgent();
+            var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
+            net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
+            spreader.ResetToConveyor(store, net.DumpBenchSegment);
+
+            // First cut: pure overburden -> switches flop gate to OverburdenToKippe
+            net.EnqueueCut(new double[] { 0.0, 500.0, 0.0, 0.0, 0.0 });
+            for (int i = 0; i < 600; ++i) net.Step(1.0, spreader);
+
+            // Disable plant draw while verifying exact mass-weighted quality blending across cuts
+            net.Bunker.PowerPlantDrawTPerH = 0.0;
+
+            // Second cut: mixed coal + parting overburden (dilution) -> switches to SelectiveSplit
+            net.EnqueueCut(new double[] { 0.0, 0.0, 100.0, 100.0, 0.0 }, null, null, coalCalMJPerKg: 12.0, coalAshPct: 6.0, coalSulphurPct: 0.30);
+            for (int i = 0; i < 1200; ++i) net.Step(1.0, spreader);
+
+            // Third cut: pure coal with different assay -> blends into CoalBunker
+            net.EnqueueCut(new double[] { 0.0, 0.0, 0.0, 100.0, 0.0 }, null, null, coalCalMJPerKg: 8.0, coalAshPct: 14.0, coalSulphurPct: 0.90);
+            for (int i = 0; i < 1200; ++i) net.Step(1.0, spreader);
+
+            Assert.True(net.FlopGateSwitchCount >= 1);
+            Assert.Equal(50.0, net.CoalDilutionPercent, 3);
+            Assert.Equal(200.0, net.CoalDeliveredBankM3, 6);
+            Assert.Equal(260.0, net.Bunker.StoredTonnes, 4); // 200 m3 * 1.3 t/m3
+            Assert.Equal(10.0, net.Bunker.MeanCalorificMJPerKg, 4);
+            Assert.Equal(10.0, net.Bunker.MeanAshPercent, 4);
+            Assert.Equal(0.60, net.Bunker.MeanSulphurPercent, 4);
+
+            // Verify power-plant bunker draw
+            net.Bunker.PowerPlantDrawTPerH = 100.0;
+            net.Bunker.StepDraw(3600.0); // 1 hour = 100 t
+            Assert.Equal(160.0, net.Bunker.StoredTonnes, 4);
+        }
+
+        [Fact]
+        public void TerrainPlanner_PlanWithRamp_ConnectsTwoBenchesAcrossSteepWall()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 100.0);
+            // Carve a steep closed pit depression inside 350..650 so normal 6 deg driving fails between rim and pit floor
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 180.0, -20.0, 140.0, 1.5, out _);
+
+            var rimPt = new Vector2(120f, 500f);
+            var pitPt = new Vector2(500f, 500f);
+            Assert.Null(TerrainPlanner.Plan(store, rimPt, pitPt, 6f, out _));
+
+            var route = TerrainPlanner.PlanWithRamp(store, rimPt, pitPt, 6f, out bool usedRamp, out var rampSeg, out string status);
+            Assert.NotNull(route);
+            Assert.True(usedRamp, status);
+            Assert.True(rampSeg.Count >= 4);
+            double dz = Math.Abs(store.SampleHeight(pitPt.X, pitPt.Y) - store.SampleHeight(rimPt.X, rimPt.Y));
+            double minLen = dz / Math.Tan(6.0 * Math.PI / 180.0);
+            Assert.True(TerrainPlanner.PathLength(route) >= minLen * 0.95, $"Ramp path {TerrainPlanner.PathLength(route):F0} m too short for dZ={dz:F1} m at 6 deg.");
         }
     }
 }

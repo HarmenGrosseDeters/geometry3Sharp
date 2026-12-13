@@ -101,6 +101,7 @@ static class Program
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);
+            case "run-labels": return LabelRun.Run(args.Skip(1).ToArray());
             case "run-pipeline": return RunPipeline(args[1], args[2], args[3], args[4], args.Length > 5 ? args[5] : "default");
             case "obb": return ObbRunner.Run(args.Skip(1).ToArray());
             case "eval": return Eval(args[1]);
@@ -262,6 +263,8 @@ static class Program
         return m.TriangleCount <= 300000 ? MeshRepairMetrics.SelfIntersections(m) : -1;
     }
 
+    const long WarmMaxColdMs = 10000;
+
     static int Run(string fa, string fb, string op, string fout)
     {
         DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);
@@ -277,6 +280,12 @@ static class Program
             Configure(new ExactMeshBoolean(w1, w2, o) { AllowOpenMeshes = true }).Compute();
         int gc0 = GC.CollectionCount(0), gc2 = GC.CollectionCount(2);
         TimeSpan pause0 = NetCompat.GcPause();
+#if NET5_0_OR_GREATER
+        // JIT time on the measuring thread during the cold boolean (the warm-up above is small; code it does not reach is compiled inside the
+        // measured time, #2673): the compilation time and the methods compiled
+        TimeSpan jit0 = System.Runtime.JitInfo.GetCompilationTime(true);
+        long jitMethods0 = System.Runtime.JitInfo.GetCompiledMethodCount(true);
+#endif
         var sw = Stopwatch.StartNew();
         // BOOLCMP_ALLOW_OPEN=0: the library default (open inputs refused, Status OpenInput; compare.py method ours_closed); otherwise
         // the generalized winding number rule for open inputs, as the benchmark has always run ours
@@ -284,11 +293,28 @@ static class Program
         var boolean = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
         bool ok = boolean.Compute();
         long ms = sw.ElapsedMilliseconds;
+#if NET5_0_OR_GREATER
+        long jitMs = (long)(System.Runtime.JitInfo.GetCompilationTime(true) - jit0).TotalMilliseconds;
+        long jitMethods = System.Runtime.JitInfo.GetCompiledMethodCount(true) - jitMethods0;
+#endif
         var gc = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen2"] = GC.CollectionCount(2) - gc2,
             ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds };
         if (ok)
             WriteOFF(boolean.Result, fout);
         var r = new Dictionary<string, object> { ["ms"] = ms, ["ok"] = ok, ["phases"] = boolean.PhaseMilliseconds, ["counts"] = boolean.Counts, ["gc"] = gc };
+#if NET5_0_OR_GREATER
+        r["jit_ms"] = jitMs;
+        r["jit_methods"] = jitMethods;
+#endif
+        // the same boolean a second time in this process (BOOLCMP_WARM=0: off; only when the cold call took at most WarmMaxColdMs) (warm: no JIT of the first call, tiered code), so that the algorithm's
+        // time and the JIT growth of the library are told apart (#2673); the result of the cold call is the one that is written
+        if (Environment.GetEnvironmentVariable("BOOLCMP_WARM") != "0" && ms <= WarmMaxColdMs) {
+            var warm = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
+            var swWarm = Stopwatch.StartNew();
+            warm.Compute();
+            r["warm_ms"] = swWarm.ElapsedMilliseconds;
+            r["warm_phases"] = warm.PhaseMilliseconds;
+        }
         if (!ok) r["error"] = boolean.Error;
         if (boolean.Rounding != null) {
             r["rounding_clean"] = boolean.RoundingClean;

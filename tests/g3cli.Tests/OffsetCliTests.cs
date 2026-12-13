@@ -264,6 +264,11 @@ namespace g3cli.Tests
             AssertError(exit, r, "invalid_arguments");
             Assert.Equal("grid_too_large", S(r["offset_status"]));
             Assert.False(File.Exists(never));
+            Assert.Contains("stored nodes (MaxStoredNodes", S(r["message"]));
+            // an axis of more than 2^21 cells: refused as well, the message names the axis limit
+            var (ea, ra) = Run("offset", m.Cube, never, "--distance", "1e-7", "--cell-size", "5e-8", "--method", "mesh_offset", "--compact");
+            AssertError(ea, ra, "invalid_arguments");
+            Assert.Contains("2^21 cells", S(ra["message"]));
             var (e2, r2) = Run("offset", m.Cube, m.Path_("mo_ok.obj"), "--distance", "0.5", "--cell-size", "0.1", "--max-cells", "200000", "--method", "mesh_offset", "--compact");
             Assert.Equal(0, e2);
         }
@@ -365,8 +370,11 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal("ok", S(r["offset_status"]));
             Assert.InRange(D(r["mesh"]["volume"]), 0.002288 * 0.9, 0.002288 * 1.1);
-            // too few cells to refine: not resolved, with a suggested cell
-            var (e2, r2) = Run("offset", thin, m.Path_("box_thin_nr.obj"), "--distance=-0.24", "--max-cells", "6000", "--method", "mesh_offset", "--compact");
+            // the narrow band refines within max_cells (6000 stored nodes resolve this part); with too few nodes to refine: not resolved, with a suggested cell
+            var (e3, r3) = Run("offset", thin, m.Path_("box_thin_6000.obj"), "--distance=-0.24", "--max-cells", "6000", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, e3);
+            Assert.Equal("ok", S(r3["offset_status"]));
+            var (e2, r2) = Run("offset", thin, m.Path_("box_thin_nr.obj"), "--distance=-0.24", "--max-cells", "400", "--method", "mesh_offset", "--compact");
             AssertError(e2, r2, "operation_failed");
             Assert.Equal("not_resolved", S(r2["offset_status"]));
             Assert.Contains("try cell_size", S(r2["message"]));

@@ -50,7 +50,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 concurrency:
-  group: repair-fidelity-thingi-${{ inputs.ids == '' && 'all' || 'ids' }}   # (a run of chosen models does not wait for a full run)
+  group: repair-fidelity-thingi-${{ inputs.ids == '' && 'all' || 'ids' }}-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
   cancel-in-progress: false
 
 jobs:

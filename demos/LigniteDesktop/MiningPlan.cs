@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using G3Demos.Demos;
 
@@ -156,5 +157,258 @@ namespace LigniteDesktop
             MiningMethod.ContinuousParallel => "Strossenschnitt im Fahren (vereinfacht): Ausleger fest 90° zum Fahrwerk, Bagger kriecht in kleinen Schritten an der Böschung entlang.",
             _ => "Frontalschnitt (Kreissichelschnitt): Fahrwerk zeigt in die Böschung, Schwenk um die Fahrwerksachse, Fahrschritt = Schnitttiefe in das Material."
         };
+    }
+
+    public enum UiLanguage
+    {
+        En,
+        De
+    }
+
+    /// <summary>
+    /// Bilingual UI dictionary (English / German) supporting live runtime switching across the WPF panel,
+    /// camera bookmarks bar, color legend HUD, and MCP status responses.
+    /// </summary>
+    public static class UiStrings
+    {
+        public static UiLanguage Current { get; set; } = UiLanguage.En;
+
+        static readonly Dictionary<string, (string En, string De)> Table = new Dictionary<string, (string En, string De)>(StringComparer.Ordinal) {
+            ["WindowTitle"] = ("geometry3Sharp — Hambach Open-Pit 1 m (DirectX 11)", "geometry3Sharp — Tagebau Hambach 1 m (DirectX 11)"),
+            ["HeaderTitle"] = ("HAMBACH OPEN-PIT · 1 m DGM1", "TAGEBAU HAMBACH · 1 m DGM1"),
+            ["HeaderSubtitle"] = ("DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net", "DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz"),
+            ["LangBtnEn"] = ("EN | de", "en | DE"),
+            ["LangTooltip"] = ("Switch UI language between English and German", "UI-Sprache live zwischen Englisch und Deutsch umschalten"),
+
+            ["KpiExcavated"] = ("EXCAVATED (BANK)", "ABGETRAGEN (BANK)"),
+            ["KpiCoal"] = ("COAL -> POWER PLANT", "KOHLE -> KRAFTWERK"),
+            ["KpiSpoil"] = ("SPOIL DUMP (LOOSE)", "KIPPE (LOSE)"),
+            ["KpiBelt"] = ("BELT THROUGHPUT", "BANDDURCHSATZ"),
+
+            ["TerrainExpander"] = ("Terrain & Deposit View", "Gelände & Lagerstätten-Ansicht"),
+            ["Region6"] = ("6 x 6 km (36 tiles)", "6 x 6 km (36 Kacheln)"),
+            ["Region10"] = ("10 x 10 km (100 tiles)", "10 x 10 km (100 Kacheln)"),
+            ["Region20"] = ("20 x 20 km (400 tiles)", "20 x 20 km (400 Kacheln)"),
+            ["LoadTerrainBtn"] = ("Load Hambach Pit", "Tagebau Hambach laden"),
+            ["ShaderLabel"] = ("Shading Mode", "Darstellung (Shader)"),
+            ["ShaderStrata"] = ("Geological Strata (Reality)", "Geologische Schichten (Realität)"),
+            ["ShaderSeam"] = ("Deposit: Seam Depth & Synthetic Erftsprung", "Lagerstätte: Flöz-Tiefe & synthetischer Erftsprung"),
+            ["ShaderContours"] = ("Elevation Contours (20 m) + Strata", "Höhenlinien (20 m) + Schichten"),
+            ["SubsurfaceCheck"] = ("Seam surfaces below the terrain (x-ray view)", "Flöz-Horizonte unter Gelände (Röntgenansicht)"),
+            ["SectionCheck"] = ("Vertical section through the deposit", "Vertikalschnitt durch die Lagerstätte"),
+            ["SectionYCheck"] = ("Section runs north-south (otherwise west-east)", "Schnitt Nord–Süd (sonst West–Ost)"),
+            ["StatusReady"] = ("Ready. Load the terrain first.", "Bereit. Zuerst das Gelände laden."),
+
+            ["PlansExpander"] = ("Plans (save & load)", "Pläne (Speichern & Laden)"),
+            ["PlanNameTooltip"] = ("Plan name: letters, digits, _ - .", "Planname: Buchstaben, Ziffern, _ - ."),
+            ["SavePlanBtn"] = ("Save plan", "Plan speichern"),
+            ["LoadPlanBtn"] = ("Load plan", "Plan laden"),
+            ["RefreshPlansBtn"] = ("Refresh list", "Liste aktualisieren"),
+            ["ComparePlansBtn"] = ("Compare baseline vs. current", "Pläne vergleichen (Basis vs. Aktuell)"),
+            ["PlanStorageNote"] = ("Files are kept in the user folder (LocalAppData/LigniteDesktop/plans); terrain is referenced by id only.", "Dateien liegen im Benutzerordner (LocalAppData/LigniteDesktop/plans); das Gelände wird nur über ID referenziert."),
+
+            ["AutoExpander"] = ("Auto & Semi-Auto Operation (Multi-Bagger & Spreaders)", "Auto- & Halbautomatik-Betrieb (Mehrere Bagger & Absetzer)"),
+            ["AutoExcCountFmt"] = ("Excavators: {0:F0}", "Anzahl Bagger: {0:F0}"),
+            ["AutoSpreaderCountFmt"] = ("Spreaders: {0:F0}", "Anzahl Absetzer: {0:F0}"),
+            ["AutoStartBtn"] = ("Auto-Plan & Start", "Auto-Plan & Start"),
+            ["SemiAutoStartBtn"] = ("Semi-Auto (Zones)", "Halbautomatisch (Umringe)"),
+            ["OptimizeCoalBtn"] = ("Coal Optimization (Monte Carlo)", "Kohle-Optimierung (Monte Carlo)"),
+            ["AutoStopBtn"] = ("Stop", "Stopp"),
+            ["ClearZonesBtn"] = ("Clear zones", "Umringe löschen"),
+            ["ZoneInfoFmt"] = ("Zones: Cut {0} pts · Dump {1} pts (set in Interaction Mode).", "Umringe: Abbau {0} Pkt · Kippe {1} Pkt (im Bedienmodus setzen)."),
+            ["AutoReadyText"] = ("Auto mode ready (once terrain is loaded).", "Auto-Betrieb bereit (nach Gelände-Laden)."),
+
+            ["ModeExpander"] = ("Interaction Mode (Left-Click Terrain)", "Bedienmodus (Linksklick im Gelände)"),
+            ["ModeDrive"] = ("Drive — move excavator to point (with bench ramps)", "Fahren — Bagger zum Punkt fahren (inkl. Rampen)"),
+            ["ModeSingle"] = ("Single Cut — cut one block at this point", "Einzelschnitt — ein Block an diesem Punkt"),
+            ["ModePath"] = ("Mark Path — set bench crest line, then Execute", "Pfad markieren — Böschungslinie setzen, dann Ausführen"),
+            ["ModeDump"] = ("Set Dump Bench — points for spreader conveyor line", "Kippstrosse setzen — Punkte für Absetzer-Bandlinie"),
+            ["ModeExcZone"] = ("Set Cut Zone — polygon corners for mining area", "Abbau-Umring setzen — Eckpunkte für Abbaugebiet"),
+            ["ModeDumpZone"] = ("Set Dump Zone — polygon corners for dumping area", "Kipp-Umring setzen — Eckpunkte für Kippgebiet"),
+            ["ModeWell"] = ("Place / Drag Wells — click terrain to place, drag to move", "Brunnen setzen — Klick platziert, Ziehen verschiebt"),
+            ["ModeSlopeInspect"] = ("Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)", "Böschung prüfen (3D) — Klick zeigt Bishop Fs (NICHT ZERTIFIZIERT)"),
+
+            ["WaterExpander"] = ("Water Management (Wells & Pumps) & 3D Slope Stability", "Wasserhaltung (Brunnen & Pumpen) & 3D-Böschungsstandsicherheit"),
+            ["WellsHeader"] = ("Wells (click terrain in Well mode to place, drag to move):", "Brunnen (im Brunnen-Modus klicken/ziehen):"),
+            ["WellDepthLabel"] = ("Depth (m)", "Tiefe (m)"),
+            ["WellScreenTopLabel"] = ("Screen top (m)", "Filter OK (m)"),
+            ["WellScreenBotLabel"] = ("Screen bot (m)", "Filter UK (m)"),
+            ["WellQLabel"] = ("Well Q (m³/h)", "Brunnen Q (m³/h)"),
+            ["WellStartDayLabel"] = ("Start day", "Starttag"),
+            ["ApplyWellBtn"] = ("Apply well", "Brunnen übernehmen"),
+            ["DeleteWellBtn"] = ("Delete well", "Brunnen löschen"),
+            ["PumpsHeader"] = ("Pumps (assigned to a well or to Pit sump):", "Pumpen (Brunnen oder Restwasser-Sumpf zugewiesen):"),
+            ["PumpCapLabel"] = ("Capacity (m³/h)", "Leistung (m³/h)"),
+            ["PumpOnCheck"] = ("On", "Ein"),
+            ["PumpAssignLabel"] = ("Assigned to", "Zugewiesen an"),
+            ["AddPumpBtn"] = ("Add pump", "Pumpe hinzufügen"),
+            ["ApplyPumpBtn"] = ("Apply pump", "Pumpe übernehmen"),
+            ["DeletePumpBtn"] = ("Delete pump", "Pumpe löschen"),
+            ["EffLabel"] = ("Efficiency (0.05..1)", "Wirkungsgrad (0.05..1)"),
+            ["HorizonLabel"] = ("Horizon (days)", "Horizont (Tage)"),
+            ["EvalWaterBtn"] = ("Evaluate water", "Wasser berechnen"),
+            ["SolveDarcyBtn"] = ("Solve Darcy 3D", "Darcy 3D lösen"),
+            ["SolveTransientBtn"] = ("Solve Transient", "Instationär lösen"),
+            ["ClearWaterBtn"] = ("Clear overlay", "Overlay löschen"),
+            ["KSandLabel"] = ("K Sand (m/s)", "kf Sand (m/s)"),
+            ["KClayLabel"] = ("K Clay (m/s)", "kf Ton (m/s)"),
+            ["KCoalLabel"] = ("K Coal (m/s)", "kf Kohle (m/s)"),
+            ["WaterTableCheck"] = ("Water table surface (Darcy)", "Grundwasserspiegel (Darcy)"),
+            ["DrawdownCheck"] = ("Drawdown map (Darcy)", "Absenkungskarte (Darcy)"),
+            ["FaultBarrierCheck"] = ("Synthetic Erftsprung fault barrier", "Synthetische Erftsprung-Störungsbarriere"),
+            ["PumpCurveCheck"] = ("Pump H-Q curve", "Pumpen-Kennlinie (H-Q)"),
+            ["WaterMetricsEmpty"] = ("No water calculation yet.", "Noch keine Wasserberechnung."),
+            ["SlopeHeader"] = ("3D Slope Stability (RfS / DIN 4084 / EC7 GEO-3 — NON-CERTIFIED)", "3D-Böschungsstandsicherheit (RfS / DIN 4084 / EC7 GEO-3 — NICHT ZERTIFIZIERT)"),
+            ["SlopeSitLabel"] = ("Design situation (DIN 1054 GEO-3)", "Bemessungssituation (DIN 1054 GEO-3)"),
+            ["SlopeSitP"] = ("BS-P Permanent (gamma = 1.25)", "BS-P Ständig (gamma = 1.25)"),
+            ["SlopeSitT"] = ("BS-T Transient (gamma = 1.15)", "BS-T Vorübergehend (gamma = 1.15)"),
+            ["SlopeSitA"] = ("BS-A Accidental (gamma = 1.10)", "BS-A Außergewöhnlich (gamma = 1.10)"),
+            ["EvalSlopeBtn"] = ("Evaluate 3D slope & SSR", "3D-Böschung & SSR prüfen"),
+            ["ShowSlipCheck"] = ("Show 3D slip surface", "3D-Gleitfläche anzeigen"),
+            ["SlopeEmptyText"] = ("No slope stability evaluation yet (NON-CERTIFIED).", "Noch keine Böschungsprüfung (NICHT ZERTIFIZIERT)."),
+
+            ["QualityExpander"] = ("Tet Block Model & Coal Quality", "Tet-Blockmodell & Kohlequalität"),
+            ["SeedLabel"] = ("Seed", "Seed"),
+            ["BoreholesLabel"] = ("Boreholes", "Bohrungen"),
+            ["BuildQualityBtn"] = ("Build tet block model (seam minus pit)", "Tet-Blockmodell bauen (Flöz minus Grube)"),
+            ["QualityFieldLabel"] = ("Section overlay field", "Schnitt-Farbfeld"),
+            ["QualityFieldLitho"] = ("Lithology (strata)", "Lithologie (Schichten)"),
+            ["QualityFieldCal"] = ("Calorific value (MJ/kg)", "Heizwert (MJ/kg)"),
+            ["QualityFieldAsh"] = ("Ash content (%)", "Aschegehalt (%)"),
+            ["QualityFieldSul"] = ("Sulphur content (%)", "Schwefelgehalt (%)"),
+            ["QualityFieldClass"] = ("Coal quality class", "Kohlequalitätsklasse"),
+            ["QualityEmptyText"] = ("No tet block model built yet.", "Noch kein Tet-Blockmodell berechnet."),
+
+            ["LifecycleExpander"] = ("Mine Lifecycle (Sequencing, Subsidence & Pit Lake)", "Tagebau-Lebenszyklus (Sequenz, Senkung & Restsee)"),
+            ["EvalLifecycleBtn"] = ("Evaluate sequencing, subsidence & pit lake", "Sequenz, Senkung & Restsee berechnen"),
+            ["EvalCoupledBtn"] = ("Evaluate coupled hydro-slope schedule", "Gekoppelten Hydro-Böschungs-Zeitplan prüfen"),
+            ["ShowPitLakeCheck"] = ("Show 3D pit lake surface", "3D-Restsee-Oberfläche anzeigen"),
+            ["PitLakeYearFmt"] = ("Pit lake year: {0:F0} yr", "Restsee-Jahr: {0:F0} J."),
+            ["ShowSubsidenceCheck"] = ("Show subsidence contour drape", "Senkungs-Overlay anzeigen"),
+            ["LifecycleEmptyText"] = ("No mine lifecycle evaluation yet.", "Noch keine Lebenszyklus-Auswertung."),
+
+            ["CertTerrainExpander"] = ("Certified Terrain Design (geometry3Sharp)", "Zertifizierte Böschungskonstruktion (geometry3Sharp)"),
+            ["CertDirLabel"] = ("Operation", "Betriebsart"),
+            ["CertDirCut"] = ("Cut pit (upward slope)", "Tagebau-Einschnitt (Böschung aufwärts)"),
+            ["CertDirFill"] = ("Fill dump (downward cone)", "Kippe / Schüttung (Böschung abwärts)"),
+            ["CertSlopeDegLabel"] = ("Face slope (°)", "Böschung (°)"),
+            ["CertBenchHLabel"] = ("Bench height (m)", "Strossenhöhe (m)"),
+            ["CertBermWLabel"] = ("Berm width (m)", "Bermenbreite (m)"),
+            ["CertRampCheck"] = ("Include R1 haul ramp", "R1-Transportrampe einbauen"),
+            ["CertRampGradeLabel"] = ("Ramp grade (%)", "Rampenneigung (%)"),
+            ["CertSafetyDistLabel"] = ("Crest setback (m)", "Sicherheitsabstand (m)"),
+            ["CertDesignBtn"] = ("Compute certified design", "Zertifiziert berechnen"),
+            ["CertApplyBtn"] = ("Apply to terrain", "Auf Gelände anwenden"),
+            ["CertClearBtn"] = ("Clear overlay", "Overlay löschen"),
+            ["CertEmptyText"] = ("Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) & TerrainSafetyLines.", "Nutzt Abbau-/Kipp-Umring (oder Gruben-Achteck) mit TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D-Schichten) & TerrainSafetyLines."),
+
+            ["BaggerExpander"] = ("Excavator Spec", "Bagger-Typ"),
+            ["MethodExpander"] = ("Cutting Method", "Abbauverfahren"),
+            ["MethodLabel"] = ("Method", "Verfahren"),
+            ["Method0"] = ("Full-block parallel (Standard)", "Vollblock parallel (Standard)"),
+            ["Method1"] = ("Half-block parallel (Side block)", "Halbblock parallel (Seitenblock)"),
+            ["Method2"] = ("Terrace pass while driving (Fixed wheel 90°)", "Strossenschnitt im Fahren (Rad fest 90°)"),
+            ["Method3"] = ("Frontal sickle cut (Into slope)", "Frontalschnitt / Kreissichel (in die Böschung)"),
+            ["KindLabel"] = ("Cut height vs. crawler level", "Schnittart (Höhe zur Standebene)"),
+            ["Kind0"] = ("High cut (Above bench floor)", "Hochschnitt (Material über dem Planum)"),
+            ["Kind1"] = ("Deep cut (Below bench floor)", "Tiefschnitt (unter dem Planum)"),
+            ["Kind2"] = ("High & Deep cut (Two-pass mode)", "Hoch- und Tiefschnitt (Zweischnittbetrieb)"),
+            ["SideLabel"] = ("Slope side along path", "Böschung liegt von der Pfadrichtung aus"),
+            ["Side0"] = ("Right (Excavator left of path)", "rechts (Bagger links vom Pfad)"),
+            ["Side1"] = ("Left (Excavator right of path)", "links (Bagger rechts vom Pfad)"),
+            ["OrderLabel"] = ("Terrace sequence", "Schnittfolge der Terrassen"),
+            ["Order0"] = ("Terrace cut (bottom to top)", "Terrassenschnitt (unten nach oben)"),
+            ["Order1"] = ("Drop cut (top to bottom)", "Fallschnitt (oben nach unten)"),
+            ["SweepFmt"] = ("Total swing arc: {0:F0}°", "Schwenkbereich gesamt: {0:F0}°"),
+            ["DepthFmt"] = ("Cut depth (center sickle): {0:F1} m", "Schnitttiefe (Sichel in der Mitte): {0:F1} m"),
+            ["BatterFmt"] = ("Working slope batter: {0:F0}°", "Arbeitsböschung: {0:F0}°"),
+            ["HighFmt"] = ("Cut height above floor: {0:F0} m", "Schnitthöhe über Planum: {0:F0} m"),
+            ["DeepFmt"] = ("Cut depth below floor: {0:F0} m", "Schnitttiefe unter Planum: {0:F0} m"),
+            ["SlicesFmt"] = ("Parallel slices: {0:F0}", "Scheiben (Parallelschnitte): {0:F0}"),
+            ["TerraceFmt"] = ("Terraces per swing (0 = auto): {0:F0}", "Terrassen je Schwenk (0 = automatisch): {0:F0}"),
+            ["BothCheck"] = ("Cut in both swing directions", "in beide Schwenkrichtungen schneiden"),
+            ["DumpFallbackCheck"] = ("Dump spoil behind excavator (fallback)", "Abraum hinter dem Bagger verkippen (Fallback)"),
+            ["PendelCheck"] = ("Alternate slice direction", "Scheiben pendeln"),
+
+            ["ConveyorExpander"] = ("Conveyor Belt Net & Spreader", "Bandanlage & Absetzer"),
+            ["ConveyorEnabledCheck"] = ("Conveyor transport (7.5 m/s) & spreader active", "Bandtransport (7,5 m/s) & Absetzer aktiv"),
+            ["DumpModeLabel"] = ("Dumping mode (Spreader)", "Verkippungsart (Absetzer)"),
+            ["DumpMode0"] = ("Low dump (below bench into pit)", "Tiefschüttung (unter Planum in die Grube)"),
+            ["DumpMode1"] = ("High dump (above bench / recultivation)", "Hochschüttung (über Planum / Rekultivierung)"),
+            ["DumpMode2"] = ("Fan slewing dump along BSW", "Schwenkbetrieb (Fächerkippe entlang BSW)"),
+            ["DumpLiftFmt"] = ("Target lift relative to BSW level: {0:F0} m", "Zielniveau relativ zum BSW-Planum: {0:F0} m"),
+            ["DumpArcFmt"] = ("Spreader swing arc: ±{0:F0}°", "Absetzer-Schwenkwinkel: ±{0:F0}°"),
+            ["DumpSideCheck"] = ("Discharge right of dump bench", "Abwurf rechts von der Kippstrosse"),
+            ["ShiftConveyorBtn"] = ("Shift dump belt (+30 m)", "Bandrücken (+30 m)"),
+            ["ClearDumpBtn"] = ("Clear dump line", "Kippstrosse löschen"),
+
+            ["PathExpander"] = ("Path / Execute", "Pfad / Ausführen"),
+            ["ExecuteBtn"] = ("Execute", "Ausführen"),
+            ["StopBtn"] = ("Stop", "Stopp"),
+            ["UndoBtn"] = ("Undo point", "Letzter Punkt weg"),
+            ["ClearPathBtn"] = ("Clear path", "Pfad löschen"),
+            ["PathInit"] = ("Mark Path mode: place points along bench crest.", "Modus „Pfad markieren“: Punkte entlang der Böschung setzen."),
+
+            ["TravelExpander"] = ("Undercarriage & Time", "Fahrwerk & Zeit"),
+            ["MaxSlopeFmt"] = ("Max drivable grade: {0:F0}° (1:10 ≈ 6°)", "max. befahrbare Steigung: {0:F0}° (1:10 ≈ 6°)"),
+            ["MinRadiusFmt"] = ("Min turning radius: {0:F0} m", "min. Kurvenradius: {0:F0} m"),
+            ["TimeScaleFmt"] = ("Time-lapse: x{0:F0} (real: 2–10 m/min)", "Zeitraffer: x{0:F0} (echt: 2–10 m/min Fahrt)"),
+            ["TimelapseCheck"] = ("Time-lapse drive with chase camera", "Fahrt im Zeitraffer mit Verfolgerkamera"),
+            ["TimelapseDurFmt"] = ("Full drive in {0:F0} s", "ganze Fahrt in {0:F0} s"),
+
+            ["CamExpander"] = ("Camera", "Kamera"),
+            ["CamOverview"] = ("Overview", "Übersicht"),
+            ["CamPit"] = ("Pit", "Grube"),
+            ["CamBagger"] = ("Excavator (F)", "Bagger (F)"),
+            ["CamTop"] = ("Top-down", "Draufsicht"),
+            ["FollowCheck"] = ("Follow excavator", "Bagger folgen"),
+            ["CamHelp"] = ("LMB: orbit · RMB/MMB: pan · Wheel: zoom · WASD/QE: move · F: focus", "Linke Maus: drehen · Rechte/mittlere: verschieben · Rad: Zoom · WASD/QE: bewegen · F: Bagger"),
+
+            ["StatsExpander"] = ("Material Statistics & Telemetry", "Material-Statistik & Telemetrie"),
+
+            ["BookmarkOverview"] = ("Overview", "Übersicht"),
+            ["BookmarkBagger1"] = ("Bagger 1", "Bagger 1"),
+            ["BookmarkBagger2"] = ("Bagger 2", "Bagger 2"),
+            ["BookmarkAbsetzer1"] = ("Absetzer 1", "Absetzer 1"),
+            ["BookmarkBandverteiler"] = ("Distributor", "Bandverteiler"),
+            ["BookmarkDeepestPit"] = ("Deepest Pit", "Tiefster Punkt"),
+            ["LegendBtn"] = ("Legend", "Legende"),
+            ["LegendTitle"] = ("GEOLOGY, QUALITY & OVERLAY LEGEND", "GEOLOGIE-, QUALITÄTS- & OVERLAY-LEGENDE"),
+            ["LegendLoess"] = ("Topsoil / Loess", "Mutterboden / Löss"),
+            ["LegendSand"] = ("Sand / Gravel", "Sand / Kies"),
+            ["LegendClay"] = ("Clay / Silt / Parting", "Ton / Schluff / Zwischenmittel"),
+            ["LegendCoal"] = ("Hauptflöz Lignite", "Hauptflöz Braunkohle"),
+            ["LegendHigh"] = ("HighGrade Coal", "Kohle HighGrade"),
+            ["LegendStd"] = ("Standard Coal", "Kohle Standard"),
+            ["LegendLow"] = ("LowGrade / Waste", "Kohle LowGrade / Abfall"),
+            ["LegendWaterTable"] = ("Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)", "Darcy-Grundwasserspiegel (NICHT ZERTIFIZIERT / synthetisch)"),
+            ["LegendDrawdown"] = ("Drawdown / Slip Surface", "Absenkung / Gleitfläche"),
+            ["LegendPitLake"] = ("Post-Mining Pit Lake", "Restsee (Rekultivierung)"),
+        };
+
+        public static string Get(string key, UiLanguage? lang = null)
+        {
+            UiLanguage target = lang ?? Current;
+            if (Table.TryGetValue(key, out var pair))
+                return target == UiLanguage.De ? pair.De : pair.En;
+            return key;
+        }
+
+        public static string Format(string key, params object[] args)
+            => string.Format(CultureInfo.CurrentCulture, Get(key), args);
+
+        public static IReadOnlyList<string> ValidateCompleteness()
+        {
+            var missing = new List<string>();
+            if (Table.Count == 0) {
+                missing.Add("<empty>");
+                return missing;
+            }
+            foreach (var kv in Table) {
+                if (string.IsNullOrWhiteSpace(kv.Value.En)) missing.Add($"{kv.Key}:En");
+                if (string.IsNullOrWhiteSpace(kv.Value.De)) missing.Add($"{kv.Key}:De");
+            }
+            return missing;
+        }
     }
 }

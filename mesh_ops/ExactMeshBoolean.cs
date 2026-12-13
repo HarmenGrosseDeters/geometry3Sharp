@@ -9275,10 +9275,22 @@ namespace g3
                         break;
                     }
 
+                // (#2709: candidates within the rounding drift of the nearest one all contain the triangle's centroid: a
+                // coplanar same-orientation overlap. The exact path gives that overlap to the lowest input, so the lowest
+                // input among them wins here too; the distance only decides inside that input.)
+                int lowestMesh = int.MaxValue;
+                for (int i = 0; i < cands.Count; ++i) {
+                    if ((hasAlignedNear && aligned[i] == false) || double.IsNaN(dists[i]) || dists[i] > alignCeiling)
+                        continue;
+                    if (cands[i].MeshIndex < lowestMesh)
+                        lowestMesh = cands[i].MeshIndex;
+                }
                 TriangleProvenance best = TriangleProvenance.None;
                 double bestD = double.PositiveInfinity;
                 for (int i = 0; i < cands.Count; ++i) {
                     if (hasAlignedNear && aligned[i] == false)
+                        continue;
+                    if (lowestMesh != int.MaxValue && cands[i].MeshIndex != lowestMesh)
                         continue;
                     double d = dists[i];
                     if (double.IsNaN(d))

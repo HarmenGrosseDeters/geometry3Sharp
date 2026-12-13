@@ -1,8 +1,8 @@
-// Real-data checks of the modules that were tested on procedural shapes only: geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices.
+// Real-data checks of the modules that were tested on procedural shapes only: geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices; second set (Program.Extra.cs): remesher, winding-number contouring, Clipper2 and the constrained Delaunay triangulation on planar sections.
 // One process = one case (clean closed Thingi10K model x module); one JSON row on stdout (ids, sizes, verdict, ratios, defect classes; never a
 // coordinate or a mesh). The driver is thingi_modules.py (README.md).
 //
-//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms> [budget_s]
+//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]
 //
 // Every module has oracles that need no external tool. A violated oracle is a defect class: it is put into the row's "defects" (class -> worst value) and
 // the summary counts it per module; a clean row has none. The verdict is "ok" (no defect), "defects", "refused" (the library says no and says so: a status, not a
@@ -17,7 +17,7 @@ using System.Text.Json;
 using g3;
 using gs;
 
-static class Program
+static partial class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
     static Dictionary<string, object> row;
@@ -30,7 +30,7 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
@@ -46,10 +46,13 @@ static class Program
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
-                case "arap": Deform(mesh, diag, seed, true); break;
+                case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
+                case "remesh": Remesh(mesh, diag, seed); break;
+                case "contour": Contour(mesh, diag, seed); break;
+                case "slice2d": Slice2d(mesh, diag, seed); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
@@ -303,6 +306,17 @@ static class Program
                     if (prep.Status == ArapMeshDeformer.Status.Success) {
                         var s2 = d.Solve(prep, h);
                         if (s2.Mesh != null && !SamePositions(r, s2.Mesh)) Defect("prepare_solve_differs_from_compute", 1);
+                    }
+                }
+                if (arap && Environment.GetEnvironmentVariable("ARAP_GUARD_PROBE") == "1") {
+                    // spike (research track 4, stopped; off unless ARAP_GUARD_PROBE=1; run 49090382666 used commit d41f291f where it was on): the clearance guard against a sweep per frame on the bend case as a drag
+                    var rest = new Dictionary<int, Vector3d>(); foreach (var kv in h) rest[kv.Key] = mesh.GetVertex(kv.Key);
+                    Func<double, Dictionary<int, Vector3d>> at = t => { var hh = new Dictionary<int, Vector3d>(); foreach (var kv in h) hh[kv.Key] = rest[kv.Key] + (kv.Value - rest[kv.Key]) * t; return hh; };
+                    foreach (var dens in new[] { 0.5, 0.1 }) {
+                        string tag = "guard_d" + (dens == 0.5 ? "05" : "01") + "_";
+                        var gr = GuardRun.Measure(mesh, at, dens, 200, tag);
+                        foreach (var kv in gr) row[kv.Key] = kv.Value;
+                        if (gr.TryGetValue(tag + "same_stop", out object ss) && (!(bool)ss || (int)gr[tag + "disagree"] != 0 || !(bool)gr[tag + "final_clean"])) Defect("arap_guard_unsound_" + tag.Trim('_'), 1);
                     }
                 }
             }

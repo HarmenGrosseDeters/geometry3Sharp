@@ -273,4 +273,619 @@ namespace LigniteDesktop
             return BitConverter.ToString(sha.Hash).Replace("-", "").Substring(0, 16).ToLowerInvariant();
         }
     }
+
+    public sealed class MineLifecycleOptions
+    {
+        public int Periods { get; set; } = 10;
+        public int PeriodDays { get; set; } = 180;
+        public double SkeletalStorageCoeff { get; set; } = 1.5e-3;
+        public int LakeRecoveryYears { get; set; } = 40;
+        public double LakeRainMmPerYear { get; set; } = 720.0;
+        public double LakeEvapMmPerYear { get; set; } = 650.0;
+        public double RiverFeedM3PerYear { get; set; } = 40_000_000.0;
+        public double ConductanceM2PerDay { get; set; } = 8_000.0;
+    }
+
+    public sealed class SequencingPeriod
+    {
+        public int PeriodIndex { get; set; }
+        public double StartDay { get; set; }
+        public double EndDay { get; set; }
+        public double OverburdenM3 { get; set; }
+        public double CoalM3 { get; set; }
+        public double CoalTonnes { get; set; }
+        public double StrippingRatio { get; set; }
+        public double CumulativeCoalTonnes { get; set; }
+        public double PeakSubsidenceM { get; set; }
+    }
+
+    public sealed class LakeRecoveryStep
+    {
+        public int Year { get; set; }
+        public double LakeLevelZ { get; set; }
+        public double LakeVolumeM3 { get; set; }
+        public double LakeAreaKm2 { get; set; }
+        public double GroundwaterInflowM3PerYear { get; set; }
+        public double NetSurfaceFluxM3PerYear { get; set; }
+    }
+
+    public sealed class MineLifecycleReport
+    {
+        public List<SequencingPeriod> Periods { get; } = new List<SequencingPeriod>();
+        public List<LakeRecoveryStep> LakeSteps { get; } = new List<LakeRecoveryStep>();
+        public double TotalOverburdenM3 { get; set; }
+        public double TotalCoalM3 { get; set; }
+        public double TotalCoalTonnes { get; set; }
+        public double OverallStrippingRatio { get; set; }
+        public double PeakSubsidenceM { get; set; }
+        public double MeanSubsidenceM { get; set; }
+        public double EquilibriumLakeZ { get; set; }
+        public double PitFloorZ { get; set; }
+        public double PitRimZ { get; set; }
+        public double FinalLakeVolumeM3 { get; set; }
+        public int YearsTo95PctFill { get; set; }
+        public bool Certified => false;
+        public bool NonCertified => true;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED / synthetic demo estimate only (lake level and subsidence are not for geotechnical, hydrological, or permitting design).";
+        public string SubsidenceDisclaimer { get; set; } = "Toy linear drawdown subsidence model (S_sk * drawdown) without a geotechnical or regional compaction reference.";
+        public string Note { get; set; } = "";
+    }
+
+    public static class MineLifecycleEvaluator
+    {
+        public static MineLifecycleReport Evaluate(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull, MineLifecycleOptions opts = null)
+        {
+            var rep = new MineLifecycleReport();
+            if (store == null || store.Tiles == null) {
+                rep.Note = "No terrain loaded.";
+                return rep;
+            }
+            opts ??= new MineLifecycleOptions();
+            water ??= new PlanWater();
+
+            int nPeriods = Math.Clamp(opts.Periods, 1, 60);
+            int periodDays = Math.Clamp(opts.PeriodDays, 1, 3650);
+            double coalDensity = DgmTileStore.ClassDensity[3];
+
+            // Sample subsurface columns & pit hypsometry over a deterministic 28x28 grid
+            const int gn = 28;
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double cellArea = (w / gn) * (h / gn);
+            double zTargetLake = store.ZRef - water.WaterTableDepthM;
+            double pitThresholdZ = store.ZRef - water.PitMinDepthM;
+
+            var obPerSlice = new double[nPeriods];
+            var coalPerSlice = new double[nPeriods];
+            var pitElevs = new List<double>();
+            double ddSum = 0.0, maxDd = 0.0;
+
+            double SampleDrawdown(double x, double y, double totalDays)
+            {
+                if (darcyOrNull?.Mesh != null && darcyOrNull.DrawdownM != null && darcyOrNull.Mesh.Vertices.Count > 0) {
+                    double wSum = 0.0, dSum = 0.0;
+                    for (int vi = 0; vi < darcyOrNull.Mesh.Vertices.Count; ++vi) {
+                        var v = darcyOrNull.Mesh.Vertices[vi];
+                        double dx = v.x - x, dy = v.y - y, d2 = dx * dx + dy * dy + 25.0;
+                        double wt = 1.0 / d2;
+                        wSum += wt;
+                        dSum += wt * Math.Max(0.0, darcyOrNull.DrawdownM[vi]);
+                    }
+                    return wSum > 0.0 ? dSum / wSum : 0.0;
+                }
+                return MineWater.Drawdown(water, x, y, totalDays);
+            }
+
+            double totalDays = nPeriods * (double)periodDays;
+            for (int j = 0; j < gn; ++j) {
+                double y = (j + 0.5) * (h / gn);
+                for (int i = 0; i < gn; ++i) {
+                    double x = (i + 0.5) * (w / gn);
+                    double zSurf = store.SampleHeight(x, y);
+                    double zRef = store.LocalHorizonZRef(x, y);
+                    double zSeamBase = zRef - 445.0;
+                    double dd = SampleDrawdown(x, y, totalDays);
+                    ddSum += dd;
+                    if (dd > maxDd) maxDd = dd;
+
+                    if (zSurf <= pitThresholdZ) pitElevs.Add(zSurf);
+
+                    // Top-down vertical extraction bench allocation from zSurf down to seam base across nPeriods
+                    if (zSurf > zSeamBase + 0.5) {
+                        double dzTotal = zSurf - zSeamBase;
+                        double dzStep = dzTotal / nPeriods;
+                        for (int p = 0; p < nPeriods; ++p) {
+                            double zTop = zSurf - p * dzStep;
+                            double zBot = zTop - dzStep;
+                            double d0 = zRef - zTop, d1 = zRef - zBot;
+                            double coalH = Math.Max(0.0, Math.Min(d1, 405.0) - Math.Max(d0, 380.0))
+                                         + Math.Max(0.0, Math.Min(d1, 445.0) - Math.Max(d0, 409.0));
+                            double obH = Math.Max(0.0, dzStep - coalH);
+                            obPerSlice[p] += obH * cellArea;
+                            coalPerSlice[p] += coalH * cellArea;
+                        }
+                    }
+                }
+            }
+
+            double ssk = Math.Max(0.0, opts.SkeletalStorageCoeff);
+            rep.MeanSubsidenceM = ssk * (ddSum / (gn * gn));
+            rep.PeakSubsidenceM = ssk * maxDd;
+
+            double cumCoalT = 0.0, totOb = 0.0, totCoal = 0.0;
+            for (int p = 0; p < nPeriods; ++p) {
+                double coalT = coalPerSlice[p] * coalDensity;
+                cumCoalT += coalT;
+                totOb += obPerSlice[p];
+                totCoal += coalPerSlice[p];
+                rep.Periods.Add(new SequencingPeriod {
+                    PeriodIndex = p + 1,
+                    StartDay = p * periodDays,
+                    EndDay = (p + 1) * periodDays,
+                    OverburdenM3 = obPerSlice[p],
+                    CoalM3 = coalPerSlice[p],
+                    CoalTonnes = coalT,
+                    StrippingRatio = coalPerSlice[p] > 1.0 ? obPerSlice[p] / coalPerSlice[p] : 0.0,
+                    CumulativeCoalTonnes = cumCoalT,
+                    PeakSubsidenceM = rep.PeakSubsidenceM * ((p + 1.0) / nPeriods)
+                });
+            }
+            rep.TotalOverburdenM3 = totOb;
+            rep.TotalCoalM3 = totCoal;
+            rep.TotalCoalTonnes = totCoal * coalDensity;
+            rep.OverallStrippingRatio = totCoal > 1.0 ? totOb / totCoal : 0.0;
+
+            // Post-mining pit lake recovery on exact pit cell elevation curve
+            if (pitElevs.Count == 0) {
+                rep.PitFloorZ = store.ZRef;
+                rep.PitRimZ = store.ZRef;
+                rep.EquilibriumLakeZ = store.ZRef;
+                rep.Note = "No open-pit depression below PitMinDepthM; pit lake stage skipped.";
+                return rep;
+            }
+            pitElevs.Sort();
+            double floorZ = pitElevs[0];
+            double rimZ = Math.Max(floorZ + 1.0, Math.Min(store.ZRef, zTargetLake));
+            rep.PitFloorZ = floorZ;
+            rep.PitRimZ = rimZ;
+
+            double LakeVolAt(double z)
+            {
+                double v = 0.0;
+                foreach (double ez in pitElevs) if (z > ez) v += (z - ez) * cellArea;
+                return v;
+            }
+            double LakeAreaAt(double z)
+            {
+                int c = 0;
+                foreach (double ez in pitElevs) if (z > ez) ++c;
+                return Math.Max(cellArea, c * cellArea);
+            }
+            double InvertLakeLevel(double targetVol)
+            {
+                if (targetVol <= 0.0) return floorZ;
+                double lo = floorZ, hi = rimZ;
+                for (int it = 0; it < 36; ++it) {
+                    double mid = 0.5 * (lo + hi);
+                    if (LakeVolAt(mid) < targetVol) lo = mid; else hi = mid;
+                }
+                return 0.5 * (lo + hi);
+            }
+
+            double maxPitVol = LakeVolAt(rimZ);
+            double vol = 0.0, levelZ = floorZ;
+            int years = Math.Clamp(opts.LakeRecoveryYears, 1, 200);
+            double condPerYear = Math.Max(0.0, opts.ConductanceM2PerDay) * 365.0;
+            double rainMPerYear = Math.Max(0.0, opts.LakeRainMmPerYear) / 1000.0;
+            double evapMPerYear = Math.Max(0.0, opts.LakeEvapMmPerYear) / 1000.0;
+            double footprintM2 = pitElevs.Count * cellArea;
+            int year95 = years;
+            bool hit95 = false;
+
+            for (int yr = 1; yr <= years; ++yr) {
+                double lakeArea = LakeAreaAt(levelZ);
+                double gwIn = condPerYear * Math.Max(0.0, zTargetLake - levelZ);
+                double surfFlux = rainMPerYear * footprintM2 + opts.RiverFeedM3PerYear - evapMPerYear * lakeArea;
+                vol = Math.Clamp(vol + gwIn + surfFlux, 0.0, maxPitVol);
+                levelZ = InvertLakeLevel(vol);
+                if (!hit95 && maxPitVol > 0.0 && vol >= 0.95 * maxPitVol) { year95 = yr; hit95 = true; }
+                rep.LakeSteps.Add(new LakeRecoveryStep {
+                    Year = yr,
+                    LakeLevelZ = levelZ,
+                    LakeVolumeM3 = vol,
+                    LakeAreaKm2 = lakeArea / 1e6,
+                    GroundwaterInflowM3PerYear = gwIn,
+                    NetSurfaceFluxM3PerYear = surfFlux
+                });
+            }
+            rep.EquilibriumLakeZ = levelZ;
+            rep.FinalLakeVolumeM3 = vol;
+            rep.YearsTo95PctFill = hit95 ? year95 : years;
+            rep.Note = $"Conserved {nPeriods} extraction slices + {years}-yr lake refill curve.";
+            return rep;
+        }
+
+        /// <summary>
+        /// Builds a translucent 3D post-mining pit lake surface mesh covering all open-pit terrain cells below <paramref name="lakeLevelZ"/>.
+        /// </summary>
+        public static SubsurfaceMesh BuildPitLakeSurface(DgmTileStore store, double lakeLevelZ, int gridN = 64)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            int n = Math.Clamp(gridN, 8, 128);
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var pos = new Vector3[(n + 1) * (n + 1)];
+            var col = new Vector3[pos.Length];
+            var sub = new bool[pos.Length];
+
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    double zSurf = store.SampleHeight(x, y);
+                    int k = j * (n + 1) + i;
+                    double depth = Math.Max(0.0, lakeLevelZ - zSurf);
+                    sub[k] = zSurf < lakeLevelZ - 0.1;
+                    pos[k] = new Vector3((float)x, (float)y, (float)lakeLevelZ);
+                    float dFrac = (float)Math.Clamp(depth / 140.0, 0.0, 1.0);
+                    col[k] = Vector3.Lerp(new Vector3(0.14f, 0.72f, 0.84f), new Vector3(0.06f, 0.25f, 0.62f), dFrac);
+                }
+            }
+
+            var idx = new List<uint>();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    if (sub[a] || sub[b] || sub[d]) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (sub[a] || sub[d] || sub[c]) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+
+            if (idx.Count == 0) return mesh;
+            mesh.Positions = pos;
+            mesh.Colors = col;
+            mesh.Indices = idx.ToArray();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Builds a translucent surface heatmap draped at terrain + 2 m showing consolidation subsidence from groundwater drawdown.
+        /// Returns an empty mesh when maximum predicted settlement is negligible.
+        /// </summary>
+        public static SubsurfaceMesh BuildSubsidenceSurface(
+            DgmTileStore store, PlanWater water, DarcyResult darcyOrNull, double skeletalStorageCoeff = 1.5e-3, int gridN = 48)
+        {
+            var mesh = new SubsurfaceMesh();
+            if (store == null || store.Tiles == null) return mesh;
+            water ??= new PlanWater();
+            int n = Math.Clamp(gridN, 8, 96);
+            double w = store.WidthMetres, h = store.HeightMetres;
+            double ssk = Math.Max(0.0, skeletalStorageCoeff);
+            if (ssk <= 0.0) return mesh;
+
+            var pos = new Vector3[(n + 1) * (n + 1)];
+            var set = new double[pos.Length];
+            double maxS = 0.0;
+
+            double SampleDd(double x, double y)
+            {
+                if (darcyOrNull?.Mesh != null && darcyOrNull.DrawdownM != null && darcyOrNull.Mesh.Vertices.Count > 0) {
+                    double wSum = 0.0, dSum = 0.0;
+                    for (int vi = 0; vi < darcyOrNull.Mesh.Vertices.Count; ++vi) {
+                        var v = darcyOrNull.Mesh.Vertices[vi];
+                        double dx = v.x - x, dy = v.y - y, d2 = dx * dx + dy * dy + 25.0;
+                        double wt = 1.0 / d2;
+                        wSum += wt;
+                        dSum += wt * Math.Max(0.0, darcyOrNull.DrawdownM[vi]);
+                    }
+                    return wSum > 0.0 ? dSum / wSum : 0.0;
+                }
+                return MineWater.Drawdown(water, x, y, Math.Max(1.0, water.HorizonDays));
+            }
+
+            for (int j = 0; j <= n; ++j) {
+                double y = h * j / n;
+                for (int i = 0; i <= n; ++i) {
+                    double x = w * i / n;
+                    int k = j * (n + 1) + i;
+                    double zSurf = store.SampleHeight(x, y);
+                    double dd = SampleDd(x, y);
+                    double s = ssk * Math.Max(0.0, dd);
+                    pos[k] = new Vector3((float)x, (float)y, (float)(zSurf + 2.0));
+                    set[k] = s;
+                    if (s > maxS) maxS = s;
+                }
+            }
+
+            if (maxS <= 1e-6) return mesh;
+            var col = new Vector3[pos.Length];
+            for (int k = 0; k < pos.Length; ++k) {
+                float u = (float)Math.Clamp(set[k] / maxS, 0.0, 1.0);
+                col[k] = u < 0.5f
+                    ? Vector3.Lerp(new Vector3(0.15f, 0.75f, 0.70f), new Vector3(0.95f, 0.75f, 0.15f), u * 2f)
+                    : Vector3.Lerp(new Vector3(0.95f, 0.75f, 0.15f), new Vector3(0.95f, 0.18f, 0.15f), (u - 0.5f) * 2f);
+            }
+
+            double thresh = maxS * 0.05;
+            var idx = new List<uint>();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    uint a = (uint)(j * (n + 1) + i), b = a + 1, c = a + (uint)(n + 1), d = c + 1;
+                    if (set[a] > thresh || set[b] > thresh || set[d] > thresh) { idx.Add(a); idx.Add(b); idx.Add(d); }
+                    if (set[a] > thresh || set[d] > thresh || set[c] > thresh) { idx.Add(a); idx.Add(d); idx.Add(c); }
+                }
+
+            if (idx.Count == 0) return mesh;
+            mesh.Positions = pos;
+            mesh.Colors = col;
+            mesh.Indices = idx.ToArray();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Steps forward over <paramref name="periods"/> sequential bench deepening stages on a cloned terrain,
+        /// filtering wells active by <c>StartDay</c>, solving compact 3D Darcy flow (<c>DomainGridN=6, TargetTets=220</c>),
+        /// and evaluating coupled 3D Bishop/GEO-3 slope stability + elastic dewatering subsidence per period.
+        /// NON-CERTIFIED engineering demo estimate only.
+        /// </summary>
+        public static CoupledScheduleReport EvaluateCoupledSchedule(
+            DgmTileStore store, PlanWater water, int periods = 4, double periodDays = 90.0,
+            DesignSituation situation = DesignSituation.Transient_BS_T)
+        {
+            var rep = new CoupledScheduleReport { Situation = situation };
+            if (store == null || store.Tiles == null) {
+                rep.Note = "No terrain loaded.";
+                return rep;
+            }
+            int nPeriods = Math.Clamp(periods, 1, 12);
+            double dtDays = Math.Clamp(periodDays, 1.0, 730.0);
+            var baseWater = water ?? new PlanWater();
+            var simStore = store.Clone();
+
+            // Find lowest pit floor point on a 16x16 grid as the deepening target
+            double w = simStore.WidthMetres, h = simStore.HeightMetres;
+            double pitX = w * 0.5, pitY = h * 0.5, lowestZ = double.MaxValue;
+            for (int j = 1; j < 15; ++j) {
+                double y = h * j / 16.0;
+                for (int i = 1; i < 15; ++i) {
+                    double x = w * i / 16.0;
+                    double z = simStore.SampleHeight(x, y);
+                    if (z < lowestZ) { lowestZ = z; pitX = x; pitY = y; }
+                }
+            }
+            double cutRadius = Math.Clamp(Math.Min(w, h) * 0.14, 60.0, 200.0);
+
+            double minFs = double.MaxValue, maxUtil = 0.0, maxSub = 0.0;
+            int critIdx = 1;
+            const double cutPerStep = 12.0;
+
+            for (int p = 0; p < nPeriods; ++p) {
+                double endDay = (p + 1) * dtDays;
+                if (p > 0) {
+                    double curFloor = simStore.SampleHeight(pitX, pitY);
+                    double targetFloor = Math.Max(simStore.ZMin + 5.0, curFloor - cutPerStep);
+                    simStore.CarveSector(pitX, pitY, 0.0, Math.PI + 0.01, Math.PI + 0.01, 0.0, cutRadius, targetFloor, cutPerStep, 1.0, out _);
+                }
+
+                // Filter wells active on or before endDay, remapping assigned pump well indices cleanly
+                var activeWater = new PlanWater {
+                    KMps = baseWater.KMps,
+                    Storativity = baseWater.Storativity,
+                    ThicknessM = baseWater.ThicknessM,
+                    WaterTableDepthM = baseWater.WaterTableDepthM,
+                    PitMinDepthM = baseWater.PitMinDepthM,
+                    RainMmPerYear = baseWater.RainMmPerYear,
+                    PumpEfficiency = baseWater.PumpEfficiency,
+                    SumpLossM = baseWater.SumpLossM,
+                    WellLossM = baseWater.WellLossM,
+                    EcoShare = baseWater.EcoShare,
+                    ProcessShare = baseWater.ProcessShare,
+                    PermitLineM = baseWater.PermitLineM,
+                    ContourCellM = baseWater.ContourCellM,
+                    HorizonDays = (int)Math.Clamp(Math.Round(endDay), 1, 3650)
+                };
+                var idxMap = new Dictionary<int, int>();
+                for (int wi = 0; wi < baseWater.Wells.Count; ++wi) {
+                    var well = baseWater.Wells[wi];
+                    if (well.StartDay <= endDay) {
+                        idxMap[wi] = activeWater.Wells.Count;
+                        activeWater.Wells.Add(new WaterWell {
+                            Name = well.Name, X = well.X, Y = well.Y, DepthM = well.DepthM,
+                            ScreenTopM = well.ScreenTopM, ScreenBottomM = well.ScreenBottomM,
+                            QM3PerH = well.QM3PerH, StartDay = well.StartDay
+                        });
+                    }
+                }
+                foreach (var pump in baseWater.Pumps) {
+                    int mapped = pump.WellIndex == -1 ? -1 : (idxMap.TryGetValue(pump.WellIndex, out int nw) ? nw : -99);
+                    if (mapped != -99) {
+                        activeWater.Pumps.Add(new WaterPump {
+                            Name = pump.Name, CapacityM3PerH = pump.CapacityM3PerH,
+                            Enabled = pump.Enabled, WellIndex = mapped
+                        });
+                    }
+                }
+
+                var darcy = DarcyGroundwater.SolveDarcyForTerrain(simStore, activeWater, new DarcyOptions {
+                    DomainGridN = 6,
+                    TargetTets = 220
+                });
+                var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(simStore, activeWater, darcy, situation);
+
+                double subsidence = 1.5e-3 * Math.Max(0.0, darcy.MaxDrawdownM);
+                double fs = slope.PumpedLem.BishopFs;
+                double util = slope.PumpedLem.Geo3Utilization;
+                if (fs < minFs) { minFs = fs; critIdx = p + 1; }
+                if (util > maxUtil) maxUtil = util;
+                if (subsidence > maxSub) maxSub = subsidence;
+
+                rep.Periods.Add(new CoupledPeriodResult {
+                    PeriodIndex = p + 1,
+                    EndDay = endDay,
+                    CutDepthM = p * cutPerStep,
+                    ActiveWells = activeWater.Wells.Count,
+                    TotalWellSinkM3PerDay = darcy.TotalWellSinkM3PerDay,
+                    PitWaterLevelZ = darcy.PitWaterLevelZ,
+                    MaxDrawdownM = darcy.MaxDrawdownM,
+                    PumpedBishopFs = fs,
+                    UnpumpedBishopFs = slope.UnpumpedLem.BishopFs,
+                    Geo3Utilization = util,
+                    PassesGeo3 = util <= 1.0,
+                    MeanPorePressureKPa = slope.PumpedLem.MeanPorePressureKPa,
+                    SubsidenceM = subsidence
+                });
+            }
+
+            rep.MinPumpedBishopFs = minFs == double.MaxValue ? 0.0 : minFs;
+            rep.MaxGeo3Utilization = maxUtil;
+            rep.CriticalPeriodIndex = critIdx;
+            rep.MaxSubsidenceM = maxSub;
+            rep.Ok = rep.Periods.Count > 0;
+            rep.Note = $"Coupled schedule: {rep.Periods.Count} periods, critical P{rep.CriticalPeriodIndex} Bishop Fs={rep.MinPumpedBishopFs:F2} (mu={rep.MaxGeo3Utilization:F2}). NON-CERTIFIED.";
+            return rep;
+        }
+    }
+
+    public sealed class CoupledPeriodResult
+    {
+        public int PeriodIndex { get; set; }
+        public double EndDay { get; set; }
+        public double CutDepthM { get; set; }
+        public int ActiveWells { get; set; }
+        public double TotalWellSinkM3PerDay { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double MaxDrawdownM { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double UnpumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+        public bool PassesGeo3 { get; set; }
+        public double MeanPorePressureKPa { get; set; }
+        public double SubsidenceM { get; set; }
+    }
+
+    public sealed class CoupledScheduleReport
+    {
+        public bool Ok { get; set; }
+        public bool Certified => false;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED — coupled hydro-geomechanical demo schedule only";
+        public DesignSituation Situation { get; set; } = DesignSituation.Transient_BS_T;
+        public List<CoupledPeriodResult> Periods { get; } = new List<CoupledPeriodResult>();
+        public double MinPumpedBishopFs { get; set; }
+        public double MaxGeo3Utilization { get; set; }
+        public int CriticalPeriodIndex { get; set; }
+        public double MaxSubsidenceM { get; set; }
+        public string Note { get; set; } = "";
+    }
+
+    public sealed class PlanKpiSnapshot
+    {
+        public string Name { get; set; } = "";
+        public string Mode { get; set; } = "";
+        public double ExcavatedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double ExcavatorUtilization { get; set; }
+        public double WaterPumpedM3 { get; set; }
+        public double WaterEnergyKWh { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+        public bool Certified => false;
+    }
+
+    public sealed class PlanKpiDelta
+    {
+        public double ExcavatedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double WaterPumpedM3 { get; set; }
+        public double WaterEnergyKWh { get; set; }
+        public double PitWaterLevelZ { get; set; }
+        public double PumpedBishopFs { get; set; }
+        public double Geo3Utilization { get; set; }
+    }
+
+    public sealed class PlanComparisonReport
+    {
+        public bool Ok { get; set; }
+        public bool Certified => false;
+        public bool NonCertified => true;
+        public bool Synthetic => true;
+        public string Disclaimer { get; set; } = "NON-CERTIFIED / synthetic — deterministic plan KPI comparison (demo estimates only)";
+        public PlanKpiSnapshot PlanA { get; set; } = new PlanKpiSnapshot();
+        public PlanKpiSnapshot PlanB { get; set; } = new PlanKpiSnapshot();
+        public PlanKpiDelta Delta { get; set; } = new PlanKpiDelta();
+        public string Summary { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Deterministically compares two <see cref="MinePlan"/> variants side-by-side from identical initial terrain copies,
+    /// computing excavation/coal/OB/dump KPIs, water energy/balance, compact Darcy heads, and NON-CERTIFIED 3D slope safety.
+    /// </summary>
+    public static class PlanComparator
+    {
+        public static PlanComparisonReport Compare(DgmTileStore store, MinePlan planA, MinePlan planB)
+        {
+            var rep = new PlanComparisonReport();
+            if (store == null || store.Tiles == null || planA == null || planB == null) {
+                rep.Summary = "Terrain and both plans are required for comparison.";
+                return rep;
+            }
+
+            static PlanKpiSnapshot RunOne(DgmTileStore baseStore, MinePlan p)
+            {
+                var before = baseStore.Clone();
+                var work = baseStore.Clone();
+                var m = PlanEvaluator.EvaluateInPlace(work, p);
+                var w = p.Water ?? new PlanWater();
+                var wm = m.Water ?? MineWater.Evaluate(before, work, w, out _);
+                DarcyResult darcy = DarcyGroundwater.SolveDarcyForTerrain(work, w, new DarcyOptions { DomainGridN = 6, TargetTets = 220 });
+                var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(work, w, darcy, DesignSituation.Transient_BS_T);
+
+                return new PlanKpiSnapshot {
+                    Name = string.IsNullOrWhiteSpace(p.Name) ? "unnamed" : p.Name,
+                    Mode = p.Mode ?? "",
+                    ExcavatedBankM3 = m.ExcavatedBankM3,
+                    CoalDeliveredBankM3 = m.CoalDeliveredBankM3,
+                    OverburdenDeliveredBankM3 = m.OverburdenDeliveredBankM3,
+                    StrippingRatio = m.StrippingRatio,
+                    SpreaderDumpedBankM3 = m.SpreaderDumpedBankM3,
+                    ExcavatorUtilization = m.ExcavatorUtilization,
+                    WaterPumpedM3 = wm.WellPumpedM3 + wm.SumpPumpedM3,
+                    WaterEnergyKWh = wm.TotalEnergyKWh,
+                    PitWaterLevelZ = darcy.PitWaterLevelZ,
+                    PumpedBishopFs = slope.PumpedLem.BishopFs,
+                    Geo3Utilization = slope.PumpedLem.Geo3Utilization
+                };
+            }
+
+            var a = RunOne(store, planA);
+            var b = RunOne(store, planB);
+            rep.PlanA = a;
+            rep.PlanB = b;
+            rep.Delta = new PlanKpiDelta {
+                ExcavatedBankM3 = b.ExcavatedBankM3 - a.ExcavatedBankM3,
+                CoalDeliveredBankM3 = b.CoalDeliveredBankM3 - a.CoalDeliveredBankM3,
+                OverburdenDeliveredBankM3 = b.OverburdenDeliveredBankM3 - a.OverburdenDeliveredBankM3,
+                StrippingRatio = b.StrippingRatio - a.StrippingRatio,
+                SpreaderDumpedBankM3 = b.SpreaderDumpedBankM3 - a.SpreaderDumpedBankM3,
+                WaterPumpedM3 = b.WaterPumpedM3 - a.WaterPumpedM3,
+                WaterEnergyKWh = b.WaterEnergyKWh - a.WaterEnergyKWh,
+                PitWaterLevelZ = b.PitWaterLevelZ - a.PitWaterLevelZ,
+                PumpedBishopFs = b.PumpedBishopFs - a.PumpedBishopFs,
+                Geo3Utilization = b.Geo3Utilization - a.Geo3Utilization
+            };
+            rep.Ok = true;
+            rep.Summary =
+                $"{a.Name} vs {b.Name}: Coal {rep.Delta.CoalDeliveredBankM3:+0;-0;0} m³ | " +
+                $"OB {rep.Delta.OverburdenDeliveredBankM3:+0;-0;0} m³ | Water {rep.Delta.WaterEnergyKWh:+0;-0;0} kWh | " +
+                $"Bishop Fs {rep.Delta.PumpedBishopFs:+0.000;-0.000;0.000} (NON-CERTIFIED)";
+            return rep;
+        }
+    }
 }

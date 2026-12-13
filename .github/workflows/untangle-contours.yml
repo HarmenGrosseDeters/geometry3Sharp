@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: untangle-contours
+  group: untangle-contours-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
   cancel-in-progress: false
 
 jobs:

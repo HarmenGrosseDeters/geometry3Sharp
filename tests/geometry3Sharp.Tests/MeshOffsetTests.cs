@@ -416,7 +416,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.InvalidParameters, Run(box, double.NaN).ResultStatus);
             Assert.Equal(MeshOffset.Status.InvalidParameters, Run(box, 0.1, o => o.RelativeCellSize = 0.6).ResultStatus);
             Assert.Equal(MeshOffset.Status.InvalidParameters, Run(box, 0.1, o => o.CellSize = 0.06).ResultStatus);
-            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(box, 0.1, o => o.MaxGridNodes = 1000).ResultStatus);
+            Assert.Equal(MeshOffset.Status.GridTooLarge, Run(box, 0.1, o => { o.MaxGridNodes = 1000; o.MaxStoredNodes = 1000; }).ResultStatus);
             var open = new DMesh3(box);
             open.RemoveTriangle(open.TriangleIndices().First());
             Assert.Equal(MeshOffset.Status.NotClosed, Run(open, 0.1).ResultStatus);

@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
+using g3;
+using gs;
 
 namespace LigniteDesktop
 {
@@ -32,6 +35,79 @@ namespace LigniteDesktop
             }
             status = $"Kein befahrbarer Weg (Steigung über {maxSlopeDeg:F0}°): Zielpunkt liegt hinter einer Böschung ohne Rampe.";
             return null;
+        }
+
+        /// <summary>
+        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/>, automatically synthesizing
+        /// a grade-limited switchback inter-bench ramp when no existing ramp connects two benches within <paramref name="maxSlopeDeg"/>.
+        /// </summary>
+        public static List<Vector2> PlanWithRamp(
+            DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg,
+            out bool usedRamp, out List<Vector2> rampSegment, out string status)
+        {
+            usedRamp = false;
+            rampSegment = new List<Vector2>();
+            if (s == null || s.Tiles == null) {
+                status = "No terrain loaded.";
+                return null;
+            }
+            var direct = Plan(s, from, to, maxSlopeDeg, out status);
+            if (direct != null) return direct;
+
+            float w = (float)s.WidthMetres, h = (float)s.HeightMetres;
+            Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 25f, w - 25f), Math.Clamp(p.Y, 25f, h - 25f));
+            from = ClampPt(from);
+            to = ClampPt(to);
+
+            float z0 = s.SampleHeight(from.X, from.Y);
+            float z1 = s.SampleHeight(to.X, to.Y);
+            float dz = MathF.Abs(z1 - z0);
+            float tanMax = MathF.Max(0.03f, MathF.Tan(Math.Clamp(maxSlopeDeg, 2f, 20f) * MathF.PI / 180f));
+            float minRampLen = MathF.Max(dz / tanMax * 1.15f, 120f);
+
+            Vector2 span = to - from;
+            float directDist = span.Length();
+            if (directDist < 5f) return new List<Vector2> { from, to };
+            Vector2 fwd = span / directDist;
+            Vector2 right = new Vector2(fwd.Y, -fwd.X);
+
+            // Place the switchback ramp across the central inter-bench transition zone
+            Vector2 rStart = Vector2.Lerp(from, to, 0.25f);
+            Vector2 rEnd = Vector2.Lerp(from, to, 0.75f);
+            float transDist = MathF.Max(30f, Vector2.Distance(rStart, rEnd));
+
+            // Allow switchbacks up to 42% of domain width/height along the perpendicular direction (clamped cleanly by ClampPt)
+            float maxSwing = MathF.Max(140f, MathF.Min(w, h) * 0.42f);
+
+            List<Vector2> smoothed = null;
+            List<Vector2> rampPts = null;
+            for (int legs = 3; legs <= 15; legs += 2) {
+                float reqLegLen = (minRampLen * 1.35f) / legs; // compensate for Chaikin corner smoothing
+                float alongPerLeg = transDist / legs;
+                float lateralSwing = MathF.Sqrt(MathF.Max(80f * 80f, reqLegLen * reqLegLen - alongPerLeg * alongPerLeg)) * 0.65f;
+                lateralSwing = MathF.Min(lateralSwing, maxSwing);
+
+                var raw = new List<Vector2> { from, rStart };
+                rampPts = new List<Vector2> { rStart };
+                for (int k = 1; k < legs; ++k) {
+                    float t = (float)k / legs;
+                    float sign = (k % 2 == 1) ? 1f : -1f;
+                    Vector2 wp = ClampPt(Vector2.Lerp(rStart, rEnd, t) + right * (sign * lateralSwing));
+                    raw.Add(wp);
+                    rampPts.Add(wp);
+                }
+                raw.Add(rEnd);
+                rampPts.Add(rEnd);
+                raw.Add(to);
+
+                smoothed = Resample(Chaikin(raw, 1), 6f);
+                if (PathLength(smoothed) >= minRampLen) break;
+            }
+
+            rampSegment = Resample(Chaikin(rampPts, 1), 8f);
+            usedRamp = true;
+            status = $"Switchback bench ramp: {PathLength(smoothed):F0} m (ramp {PathLength(rampSegment):F0} m, max {maxSlopeDeg:F0}°, dZ {dz:F1} m)";
+            return smoothed;
         }
 
         /// <summary>
@@ -287,6 +363,708 @@ namespace LigniteDesktop
             }
             if (Vector2.Distance(res[res.Count - 1], p[p.Count - 1]) > 0.5f) res.Add(p[p.Count - 1]);
             return res;
+        }
+    }
+
+    public sealed class CertifiedSlopeRequest
+    {
+        /// <summary> Optional closed toe polyline in XY (metres). When empty/null (&lt; 3 pts), a centered octagon is synthesized at the pit floor. </summary>
+        public List<Vector2> ToePolygon { get; set; } = new List<Vector2>();
+        /// <summary> True = open-pit cut design (upward cone envelope); False = spoil-dump fill design (downward cone envelope). </summary>
+        public bool IsCut { get; set; } = true;
+        /// <summary> Face slope angle in degrees (10..70 deg). Verified conservatively against SlopeSpec.Degrees. </summary>
+        public double FaceSlopeDeg { get; set; } = 38.0;
+        /// <summary> Absolute elevation (m NHN) for the base toe; NaN = relative offset from local mean terrain elevation. </summary>
+        public double ToeElevationZ { get; set; } = double.NaN;
+        /// <summary> Relative offset from mean terrain Z when ToeElevationZ is NaN (default -40 m for cut, +25 m for fill). </summary>
+        public double ToeElevationOffsetM { get; set; } = double.NaN;
+        /// <summary> Height per bench step (m) for multi-bench cut with berms; &lt;= 0 uses single continuous slope to daylight. </summary>
+        public double BenchHeightM { get; set; } = 40.0;
+        /// <summary> Horizontal safety berm width (m) inserted between benches in multi-bench cut mode; &lt;= 0 disables berms. </summary>
+        public double BermWidthM { get; set; } = 35.0;
+        /// <summary> Surface approximation error bound (m) passed to TerrainGridTin. </summary>
+        public double TinEpsilonM { get; set; } = 0.5;
+        /// <summary> Include an R1 haul/access ramp cut along the first toe segment (single-stage cut mode or first bench). </summary>
+        public bool IncludeRamp { get; set; } = false;
+        /// <summary> Ramp grade (%) when IncludeRamp is enabled. </summary>
+        public double RampGradePct { get; set; } = 8.0;
+        /// <summary> Ramp road width (m) when IncludeRamp is enabled. </summary>
+        public double RampWidthM { get; set; } = 25.0;
+        /// <summary> Horizontal crest safety setback distance (m) computed by TerrainSafetyLines; &lt;= 0 skips. </summary>
+        public double SafetyDistanceM { get; set; } = 25.0;
+    }
+
+    public sealed class CertifiedSlopeReport
+    {
+        public bool Ok { get; set; }
+        public bool Certified { get; set; }
+        public bool IsComplete { get; set; }
+        public bool IsCut { get; set; }
+        public string Status { get; set; } = "";
+        public string StatusKind { get; set; } = "";
+        public string Message { get; set; } = "";
+        public int TinTriangles { get; set; }
+        public double TinSurfaceErrorM { get; set; }
+        public int SlopeTriangles { get; set; }
+        public double FaceSlopeDeg { get; set; }
+        public int BenchCount { get; set; }
+        public double InterRampAngleDeg { get; set; }
+        public double MinBermWidthM { get; set; }
+        public bool RampBuilt { get; set; }
+        public double CutVolumeM3 { get; set; }
+        public double FillVolumeM3 { get; set; }
+        public double SlopeAreaM2 { get; set; }
+        public double[] StratumCutM3 { get; set; } = new double[5];
+        public double[] StratumFillM3 { get; set; } = new double[5];
+        public double CoalCutTonnes { get; set; }
+        public double OverburdenCutM3 { get; set; }
+        public double StrippingRatio { get; set; }
+        public int CatchLineCount { get; set; }
+        public int SafetyLineCount { get; set; }
+        public bool SafetyLineCertified { get; set; }
+        public double MinSafetyDistanceM { get; set; }
+        public double CoordinateRatio { get; set; }
+        public bool LocalFrameUsed { get; set; }
+
+        public SubsurfaceMesh SlopeMesh { get; set; } = new SubsurfaceMesh();
+        public List<List<Vector2>> CatchLinePolylines { get; set; } = new List<List<Vector2>>();
+        public List<List<Vector2>> SafetyLinePolylines { get; set; } = new List<List<Vector2>>();
+        public List<List<Vector2>> BenchContourPolylines { get; set; } = new List<List<Vector2>>();
+        public DMesh3 CompositeTin { get; set; }
+        public DMesh3 ShellTin { get; set; }
+    }
+
+    /// <summary>
+    /// Bridges LigniteDesktop's 1 m DGM tile store with <c>geometry3Sharp</c>'s certified terrain stack:
+    /// <see cref="TerrainGridTin"/>, <see cref="TerrainSlopeDesign"/> (with R1 <see cref="SlopeRamp"/> and multi-bench berm offsets),
+    /// <see cref="TerrainCellVolumes"/> (3D stratum elevation bands), and <see cref="TerrainSafetyLines"/>.
+    /// </summary>
+    public static class CertifiedTerrainDesigner
+    {
+        public static HeightGrid CropToHeightGrid(DgmTileStore store, double x0, double y0, double x1, double y1, double targetCellSizeM = 10.0)
+        {
+            if (store == null || store.Tiles == null) return null;
+            double maxX = Math.Max(1.0, store.WidthMetres - 1.0);
+            double maxY = Math.Max(1.0, store.HeightMetres - 1.0);
+            double ax0 = Math.Clamp(Math.Min(x0, x1), 0.0, maxX - 10.0);
+            double ax1 = Math.Clamp(Math.Max(x0, x1), ax0 + 10.0, maxX);
+            double ay0 = Math.Clamp(Math.Min(y0, y1), 0.0, maxY - 10.0);
+            double ay1 = Math.Clamp(Math.Max(y0, y1), ay0 + 10.0, maxY);
+
+            double span = Math.Max(ax1 - ax0, ay1 - ay0);
+            double cs = Math.Max(1.0, Math.Max(targetCellSizeM, span / 68.0));
+            int nx = Math.Clamp((int)Math.Ceiling((ax1 - ax0) / cs) + 1, 4, 72);
+            int ny = Math.Clamp((int)Math.Ceiling((ay1 - ay0) / cs) + 1, 4, 72);
+            var z = new double[nx * ny];
+            for (int j = 0; j < ny; ++j) {
+                double y = Math.Min(maxY, ay0 + j * cs);
+                for (int i = 0; i < nx; ++i) {
+                    double x = Math.Min(maxX, ax0 + i * cs);
+                    z[i + nx * j] = store.SampleHeight(x, y);
+                }
+            }
+            return new HeightGrid(z, nx, ny, ax0, ay0, cs);
+        }
+
+        public static CertifiedSlopeReport Design(DgmTileStore store, CertifiedSlopeRequest req)
+        {
+            var rep = new CertifiedSlopeReport();
+            if (store == null || store.Tiles == null) {
+                rep.Status = "NoTerrain";
+                rep.Message = "Load terrain before running certified terrain design.";
+                return rep;
+            }
+            req ??= new CertifiedSlopeRequest();
+            rep.IsCut = req.IsCut;
+            double faceDeg = Math.Clamp(req.FaceSlopeDeg, 10.0, 70.0);
+            rep.FaceSlopeDeg = faceDeg;
+
+            double w = store.WidthMetres, h = store.HeightMetres;
+            var rawToe = CleanPolygon(req.ToePolygon);
+            if (rawToe.Count < 3) rawToe = BuildDefaultPitOctagon(store, w, h);
+            EnsureCcw(rawToe);
+            if (rawToe.Count < 3) {
+                rep.Status = "InvalidInput";
+                rep.Message = "Toe polygon requires at least 3 distinct vertices.";
+                return rep;
+            }
+
+            double cx = rawToe.Average(p => p.X), cy = rawToe.Average(p => p.Y);
+            double meanZ = rawToe.Average(p => (double)store.SampleHeight(p.X, p.Y));
+            double defaultOffset = req.IsCut ? -40.0 : 25.0;
+            double offset = (!double.IsNaN(req.ToeElevationOffsetM) && !double.IsInfinity(req.ToeElevationOffsetM))
+                ? req.ToeElevationOffsetM : defaultOffset;
+            double toeZ = (!double.IsNaN(req.ToeElevationZ) && !double.IsInfinity(req.ToeElevationZ))
+                ? Math.Clamp(req.ToeElevationZ, store.ZMin + 5.0, store.ZMax - 5.0)
+                : Math.Clamp(meanZ + offset, store.ZMin + 5.0, store.ZMax - 5.0);
+
+            double tanFace = Math.Tan(faceDeg * Math.PI / 180.0);
+            bool multiBench = req.IsCut && req.BenchHeightM > 2.0 && req.BermWidthM > 1.0 && !req.IncludeRamp;
+            double estRelief = Math.Max(40.0, Math.Abs(meanZ - toeZ) + 60.0);
+            double bermAllow = multiBench ? Math.Max(1, (int)Math.Ceiling(estRelief / req.BenchHeightM)) * req.BermWidthM : 0.0;
+            double reachPad = Math.Clamp(estRelief / Math.Max(0.2, tanFace) + bermAllow + Math.Max(0.0, req.SafetyDistanceM) + 120.0, 140.0, 1200.0);
+
+            double bx0 = rawToe.Min(p => p.X) - reachPad;
+            double bx1 = rawToe.Max(p => p.X) + reachPad;
+            double by0 = rawToe.Min(p => p.Y) - reachPad;
+            double by1 = rawToe.Max(p => p.Y) + reachPad;
+            HeightGrid grid = CropToHeightGrid(store, bx0, by0, bx1, by1, Math.Max(4.0, reachPad / 25.0));
+            var tinBuilder = new TerrainGridTin {
+                Grid = grid,
+                Epsilon = Math.Clamp(req.TinEpsilonM, 0.05, 5.0)
+            };
+            if (!tinBuilder.Compute() || tinBuilder.Result == null) {
+                rep.Status = tinBuilder.Status.ToString();
+                rep.Message = "TerrainGridTin failed: " + tinBuilder.Message;
+                return rep;
+            }
+            DMesh3 baseTin = tinBuilder.Result;
+            rep.TinTriangles = baseTin.TriangleCount;
+            rep.TinSurfaceErrorM = tinBuilder.SurfaceError;
+
+            double tol = Math.Max(0.25, Math.Clamp(req.TinEpsilonM, 0.05, 5.0));
+            var shellPos = new List<Vector3>();
+            var shellCol = new List<Vector3>();
+            var shellIdx = new List<uint>();
+            var shellMesh = new DMesh3();
+            var cutCol = new Vector3(0.10f, 0.78f, 0.50f);
+            var fillCol = new Vector3(0.88f, 0.62f, 0.18f);
+            var roadCol = new Vector3(0.45f, 0.48f, 0.54f);
+            var bermCol = new Vector3(0.92f, 0.78f, 0.22f);
+
+            DMesh3 finalComposite = baseTin;
+            List<CatchLine> finalCatchLines = new List<CatchLine>();
+            var notes = new List<string>();
+            double minBermMeasured = double.PositiveInfinity;
+            double maxCrestReached = toeZ;
+            double designCutVol = 0.0, designFillVol = 0.0;
+
+            if (!multiBench) {
+                var toe3 = rawToe.Select(p => new Vector3d(p.X, p.Y, toeZ)).ToList();
+                var d = RunSingleDesign(baseTin, toe3, faceDeg, req.IsCut, double.NaN, null, tol, req.IncludeRamp, req.RampGradePct, req.RampWidthM, out bool rampUsed, out string note);
+                if (!string.IsNullOrEmpty(note)) notes.Add(note);
+                if (d == null || d.SlopeSurface == null) {
+                    rep.Status = d?.Status.ToString() ?? "Failed";
+                    rep.StatusKind = d?.StatusKind.ToString() ?? "Internal";
+                    rep.Message = d?.Message ?? "TerrainSlopeDesign failed.";
+                    return rep;
+                }
+                rep.Certified = d.Status == TerrainSlopeDesign.Statuses.Success || d.Status == TerrainSlopeDesign.Statuses.NoDaylight;
+                rep.IsComplete = d.IsComplete;
+                rep.Status = d.Status.ToString();
+                rep.StatusKind = d.StatusKind.ToString();
+                rep.BenchCount = 1;
+                rep.RampBuilt = rampUsed;
+                rep.InterRampAngleDeg = faceDeg;
+                rep.CoordinateRatio = d.CoordinateRatio;
+                rep.LocalFrameUsed = d.LocalFrame && !d.LocalFrameFallback;
+                rep.SlopeAreaM2 = d.SlopeArea;
+                designCutVol = d.CutVolume;
+                designFillVol = d.FillVolume;
+
+                DMesh3 vis = d.SlopeRegion ?? d.SlopeSurface;
+                AppendDesignMesh(vis, d.Pieces, req.IsCut ? cutCol : fillCol, roadCol, shellPos, shellCol, shellIdx, shellMesh);
+                foreach (var th in d.TargetHeightLines)
+                    if (th.Points.Count >= 2)
+                        rep.BenchContourPolylines.Add(ToPolyline2(th.Points, th.Closed));
+                finalComposite = d.Composite ?? baseTin;
+                finalCatchLines = d.CatchLines ?? new List<CatchLine>();
+            } else {
+                // Sequential multi-bench cut with exact conservative berm offsets via TerrainSlopeDesign against baseTin
+                double tinMaxZ = grid.Z.Max();
+                var curToe2 = new List<Vector2>(rawToe);
+                double curZ = toeZ;
+                int benchesBuilt = 0;
+
+                for (int b = 0; b < 8; ++b) {
+                    double crestZ = curZ + req.BenchHeightM;
+                    if (curZ > tinMaxZ - 1.0) break;
+                    var toe3 = curToe2.Select(p => new Vector3d(p.X, p.Y, curZ)).ToList();
+                    var thList = new List<double> { crestZ };
+                    var d = RunSingleDesign(baseTin, toe3, faceDeg, isCut: true, heightLimit: crestZ + 0.05, targetHeights: thList, tol: tol,
+                        includeRamp: (b == 0 && req.IncludeRamp), rampGradePct: req.RampGradePct, rampWidthM: req.RampWidthM,
+                        out bool rampUsed, out string note);
+                    if (!string.IsNullOrEmpty(note)) notes.Add(note);
+                    if (d == null || d.SlopeSurface == null) {
+                        if (b == 0) {
+                            rep.Status = d?.Status.ToString() ?? "Failed";
+                            rep.StatusKind = d?.StatusKind.ToString() ?? "Internal";
+                            rep.Message = d?.Message ?? "First bench failed.";
+                            return rep;
+                        }
+                        break;
+                    }
+                    benchesBuilt++;
+                    if (rampUsed) rep.RampBuilt = true;
+                    rep.Certified = d.Status == TerrainSlopeDesign.Statuses.Success || d.Status == TerrainSlopeDesign.Statuses.NoDaylight;
+                    rep.IsComplete = d.IsComplete;
+                    rep.Status = d.Status.ToString();
+                    rep.StatusKind = d.StatusKind.ToString();
+                    rep.CoordinateRatio = d.CoordinateRatio;
+                    rep.LocalFrameUsed |= (d.LocalFrame && !d.LocalFrameFallback);
+                    rep.SlopeAreaM2 += d.SlopeArea;
+                    designCutVol += d.CutVolume;
+                    designFillVol += d.FillVolume;
+
+                    DMesh3 vis = d.SlopeRegion ?? d.SlopeSurface;
+                    AppendDesignMesh(vis, d.Pieces, cutCol, roadCol, shellPos, shellCol, shellIdx, shellMesh);
+                    maxCrestReached = Math.Max(maxCrestReached, crestZ);
+                    if (d.Composite != null && benchesBuilt == 1) finalComposite = d.Composite;
+                    if (d.CatchLines != null && d.CatchLines.Count > 0) finalCatchLines.AddRange(d.CatchLines);
+
+                    // Extract the longest closed level line at crestZ to construct the horizontal berm
+                    TargetHeightLine crestLoop = d.TargetHeightLines?
+                        .Where(l => l.Closed && l.Points.Count >= 3)
+                        .OrderByDescending(l => PolylineLength(l.Points))
+                        .FirstOrDefault();
+                    if (crestLoop == null) break;
+
+                    var crest2 = CleanPolygon(crestLoop.Points.Select(pt => new Vector2((float)pt.x, (float)pt.y)).ToList());
+                    EnsureCcw(crest2);
+                    if (crest2.Count < 3) break;
+                    rep.BenchContourPolylines.Add(ToPolyline2(crestLoop.Points, true));
+
+                    var bermToe3 = crest2.Select(p => new Vector3d(p.X, p.Y, crestZ)).ToList();
+                    var bermDesign = new TerrainSlopeDesign {
+                        Toes = new List<SlopeToe> { SlopeToe.Constant(bermToe3, closed: true, SlopeToe.Sides.Outside, SlopeSpec.Ratio(1.0)) },
+                        Terrain = null,
+                        BuildComposite = false,
+                        LocalFrame = true,
+                        Direction = TerrainSlopeDesign.Directions.Cut,
+                        HeightLimit = crestZ + req.BermWidthM + 0.5,
+                        TargetHeights = new List<double> { crestZ + req.BermWidthM },
+                        Tolerance = 0.35,
+                        MaxFanDirections = 192
+                    };
+                    if (!bermDesign.Compute() || bermDesign.SlopeSurface == null) break;
+                    TranslateOutputsToWorld(bermDesign);
+
+                    TargetHeightLine nextLoop = bermDesign.TargetHeightLines?
+                        .Where(l => l.Closed && l.Points.Count >= 3)
+                        .OrderByDescending(l => PolylineLength(l.Points))
+                        .FirstOrDefault();
+                    if (nextLoop == null) break;
+
+                    var next2 = CleanPolygon(nextLoop.Points.Select(pt => new Vector2((float)pt.x, (float)pt.y)).ToList());
+                    EnsureCcw(next2);
+                    if (next2.Count < 3) break;
+
+                    // Measure conservative minimum berm width & append flat gold berm surface at z = crestZ
+                    double mb = MinVertexToPolygonDistance(crest2, next2);
+                    if (mb < minBermMeasured) minBermMeasured = mb;
+                    AppendBermTriangles(bermDesign.SlopeSurface, crestZ, crestZ + req.BermWidthM + bermDesign.UsedToeLowering + 0.08, bermCol, shellPos, shellCol, shellIdx, shellMesh);
+
+                    curToe2 = next2;
+                    curZ = crestZ;
+                }
+
+                rep.BenchCount = Math.Max(1, benchesBuilt);
+                double totalRise = Math.Max(1.0, maxCrestReached - toeZ);
+                double avgRun = totalRise / Math.Max(0.2, tanFace) + Math.Max(0, rep.BenchCount - 1) * req.BermWidthM;
+                rep.InterRampAngleDeg = Math.Atan2(totalRise, avgRun) * 180.0 / Math.PI;
+                if (!double.IsPositiveInfinity(minBermMeasured)) rep.MinBermWidthM = minBermMeasured;
+
+                if (benchesBuilt >= 2)
+                    finalComposite = BuildMultiBenchComposite(grid, shellMesh, rawToe, toeZ);
+            }
+
+            // Compute exact per-cell & 3D-stratum cut/fill volumes with gs.TerrainCellVolumes
+            double zRefCenter = store.LocalHorizonZRef(cx, cy);
+            var boundaries = BuildStratumBoundaries(zRefCenter, out var bandClass);
+            int volN = 12;
+            double vW = Math.Max(10.0, grid.X1 - grid.X0), vH = Math.Max(10.0, grid.Y1 - grid.Y0);
+            var cellVols = new TerrainCellVolumes(baseTin, finalComposite, grid.X0, grid.Y0, vW / volN, vH / volN, volN, volN) {
+                BandBoundaries = boundaries,
+                RequireHeightField = true
+            };
+            bool volOk = cellVols.Compute();
+            if (!volOk) {
+                cellVols.RequireHeightField = false;
+                volOk = cellVols.Compute();
+            }
+            if (volOk) {
+                rep.CutVolumeM3 = cellVols.TotalCutVolume > 0.0 ? cellVols.TotalCutVolume : designCutVol;
+                rep.FillVolumeM3 = cellVols.TotalFillVolume > 0.0 ? cellVols.TotalFillVolume : designFillVol;
+                if (cellVols.BlockCutVolume != null && cellVols.BlockFillVolume != null) {
+                    int nCells = volN * volN;
+                    for (int b = 0; b < cellVols.BandCount; ++b) {
+                        int cls = bandClass[b];
+                        double cSum = 0.0, fSum = 0.0;
+                        int ofs = b * nCells;
+                        for (int c = 0; c < nCells; ++c) {
+                            cSum += cellVols.BlockCutVolume[ofs + c];
+                            fSum += cellVols.BlockFillVolume[ofs + c];
+                        }
+                        rep.StratumCutM3[cls] += cSum;
+                        rep.StratumFillM3[cls] += fSum;
+                    }
+                    double ob = rep.StratumCutM3[0] + rep.StratumCutM3[1] + rep.StratumCutM3[2] + rep.StratumCutM3[4];
+                    rep.OverburdenCutM3 = ob;
+                    rep.CoalCutTonnes = rep.StratumCutM3[3] * DgmTileStore.ClassDensity[3];
+                    rep.StrippingRatio = rep.StratumCutM3[3] > 1.0 ? ob / rep.StratumCutM3[3] : 0.0;
+                }
+            } else {
+                rep.CutVolumeM3 = designCutVol;
+                rep.FillVolumeM3 = designFillVol;
+                notes.Add($"TerrainCellVolumes failed (rhf={cellVols.RequireHeightField}, bOvl={cellVols.BeforeOverlaps}, aOvl={cellVols.AfterOverlaps}); using TerrainSlopeDesign totals.");
+            }
+
+            // Collect catch lines and compute certified crest safety setback via gs.TerrainSafetyLines
+            var safetyPolylines = new List<List<Vector3d>>();
+            var safetyVerts = new List<Vector3d>();
+            foreach (var cl in finalCatchLines) {
+                if (cl.Points == null || cl.Points.Count < 2) continue;
+                rep.CatchLinePolylines.Add(ToPolyline2(cl.Points, cl.Closed));
+                var poly3 = new List<Vector3d>(cl.Points);
+                if (cl.Closed) poly3.Add(cl.Points[0]);
+                safetyPolylines.Add(poly3);
+                safetyVerts.AddRange(cl.Points);
+            }
+            rep.CatchLineCount = rep.CatchLinePolylines.Count;
+
+            if (req.SafetyDistanceM > 0.5 && safetyPolylines.Count > 0) {
+                var safety = new TerrainSafetyLines(finalComposite, safetyPolylines, req.SafetyDistanceM) {
+                    Mode = TerrainSafetyLines.Modes.Horizontal,
+                    Tolerance = Math.Max(0.25, req.SafetyDistanceM * 0.02)
+                };
+                if (safety.Compute() && safety.Lines != null) {
+                    rep.SafetyLineCertified = safety.DistanceGuaranteed;
+                    double minDist = double.PositiveInfinity;
+                    foreach (var line in safety.Lines) {
+                        if (line.Count < 2) continue;
+                        rep.SafetyLinePolylines.Add(ToPolyline2(line, closed: false));
+                        foreach (var lp in line) {
+                            foreach (var sp in safetyVerts) {
+                                double d = Math.Sqrt((lp.x - sp.x) * (lp.x - sp.x) + (lp.y - sp.y) * (lp.y - sp.y));
+                                if (d < minDist) minDist = d;
+                            }
+                        }
+                    }
+                    rep.SafetyLineCount = rep.SafetyLinePolylines.Count;
+                    if (!double.IsPositiveInfinity(minDist)) rep.MinSafetyDistanceM = minDist;
+                }
+            }
+
+            rep.SlopeMesh = new SubsurfaceMesh {
+                Positions = shellPos.ToArray(),
+                Colors = shellCol.ToArray(),
+                Indices = shellIdx.ToArray()
+            };
+            rep.CompositeTin = finalComposite;
+            rep.ShellTin = shellMesh.TriangleCount > 0 ? shellMesh : null;
+            rep.SlopeTriangles = shellMesh.TriangleCount;
+            rep.Ok = rep.Certified && rep.SlopeTriangles > 0;
+            rep.Message = notes.Count > 0
+                ? string.Join(" | ", notes)
+                : $"{rep.Status}: {rep.BenchCount} bench(es), cut {rep.CutVolumeM3:N0} m³, fill {rep.FillVolumeM3:N0} m³";
+            return rep;
+        }
+
+        static TerrainSlopeDesign RunSingleDesign(
+            DMesh3 terrain, List<Vector3d> toe3, double faceDeg, bool isCut,
+            double heightLimit, List<double> targetHeights, double tol,
+            bool includeRamp, double rampGradePct, double rampWidthM,
+            out bool rampUsed, out string note)
+        {
+            rampUsed = false;
+            note = "";
+            if (targetHeights == null) {
+                var b = terrain.CachedBounds;
+                double loZ = Math.Min(toe3[0].z, b.Min.z), hiZ = Math.Max(toe3[0].z, b.Max.z);
+                targetHeights = new List<double>();
+                for (double z = Math.Ceiling(loZ / 25.0) * 25.0; z < hiZ; z += 25.0)
+                    if (z > loZ + 2.0 && z < hiZ - 2.0) targetHeights.Add(z);
+            }
+
+            SlopeRamp ramp = null;
+            if (includeRamp && isCut && toe3.Count >= 2) {
+                Vector2d p0 = toe3[0].xy, p1 = toe3[1].xy;
+                Vector2d seg = p1 - p0;
+                double segLen = seg.Length;
+                if (segLen >= 20.0) {
+                    Vector2d segDir = seg / segLen;
+                    // For a CCW closed toe with Sides.Outside, Right = (+y, -x) points outward onto the cut wall
+                    Vector2d outNorm = new Vector2d(segDir.y, -segDir.x);
+                    double sWall = Math.Tan(faceDeg * Math.PI / 180.0);
+                    double gPct = Math.Clamp(rampGradePct, 2.0, Math.Max(3.0, sWall * 75.0));
+                    double g = gPct / 100.0;
+                    double rampLen = Math.Min(segLen * 0.85, 160.0);
+                    double outDist = Math.Max(2.0, rampLen * (g / Math.Max(0.2, sWall)) * 1.35 + 1.5);
+                    Vector2d end = p0 + segDir * rampLen + outNorm * outDist;
+                    ramp = new SlopeRamp {
+                        Toe = 0,
+                        Path = new List<Vector2d> { p0, end },
+                        StartHeight = toe3[0].z,
+                        Grade = SlopeSpec.Percent(gPct),
+                        Width = Math.Clamp(rampWidthM, 8.0, 60.0),
+                        Side = SlopeToe.Sides.Right
+                    };
+                }
+            }
+
+            for (int pass = 0; pass < 2; ++pass) {
+                var d = new TerrainSlopeDesign {
+                    Toes = new List<SlopeToe> { SlopeToe.Constant(toe3, closed: true, SlopeToe.Sides.Outside, SlopeSpec.Degrees(faceDeg)) },
+                    Terrain = terrain,
+                    BuildComposite = true,
+                    CompositeKind = TerrainSlopeDesign.CompositeKinds.Full,
+                    LocalFrame = true,
+                    Direction = isCut ? TerrainSlopeDesign.Directions.Cut : TerrainSlopeDesign.Directions.Fill,
+                    HeightLimit = heightLimit,
+                    TargetHeights = targetHeights,
+                    Tolerance = tol,
+                    MaxFanDirections = 256
+                };
+                if (pass == 0 && ramp != null) d.Ramps.Add(ramp);
+                bool ok = d.Compute();
+                if (ok || d.Status == TerrainSlopeDesign.Statuses.NoDaylight) {
+                    TranslateOutputsToWorld(d);
+                    rampUsed = (pass == 0 && ramp != null);
+                    return d;
+                }
+                if (pass == 0 && ramp != null && (d.Status == TerrainSlopeDesign.Statuses.RampNotOnWall || d.Status == TerrainSlopeDesign.Statuses.ToeSteeperThanSlope || d.Status == TerrainSlopeDesign.Statuses.SlopeViolation)) {
+                    note = $"R1 ramp skipped ({d.Status}): built certified slope without ramp.";
+                    continue;
+                }
+                return d;
+            }
+            return null;
+        }
+
+        static void TranslateOutputsToWorld(TerrainSlopeDesign d)
+        {
+            if (d == null || d.UsedOrigin == Vector2d.Zero) return;
+            Vector2d o = d.UsedOrigin;
+            static void ShiftMesh(DMesh3 m, Vector2d off)
+            {
+                if (m == null) return;
+                foreach (int vid in m.VertexIndices()) {
+                    Vector3d v = m.GetVertex(vid);
+                    m.SetVertex(vid, new Vector3d(v.x + off.x, v.y + off.y, v.z));
+                }
+            }
+            ShiftMesh(d.SlopeSurface, o);
+            ShiftMesh(d.SlopeRegion, o);
+            ShiftMesh(d.Composite, o);
+            if (d.CatchLines != null)
+                foreach (var cl in d.CatchLines)
+                    if (cl?.Points != null)
+                        for (int i = 0; i < cl.Points.Count; ++i)
+                            cl.Points[i] = new Vector3d(cl.Points[i].x + o.x, cl.Points[i].y + o.y, cl.Points[i].z);
+            if (d.TargetHeightLines != null)
+                foreach (var th in d.TargetHeightLines)
+                    if (th?.Points != null)
+                        for (int i = 0; i < th.Points.Count; ++i)
+                            th.Points[i] = new Vector3d(th.Points[i].x + o.x, th.Points[i].y + o.y, th.Points[i].z);
+        }
+
+        static DMesh3 BuildMultiBenchComposite(HeightGrid grid, DMesh3 shell, List<Vector2> innerFloorPoly, double floorZ)
+        {
+            if (grid == null) return shell;
+            var compGrid = new HeightGrid((double[])grid.Z.Clone(), grid.NX, grid.NY, grid.X0, grid.Y0, grid.CellSize);
+            TriangleQuadtree2d qt = null;
+            if (shell != null && shell.TriangleCount > 0) {
+                var sTris = new Triangle3d[shell.TriangleCount];
+                int si = 0;
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                foreach (int tid in shell.TriangleIndices()) {
+                    shell.GetTriVertices(tid, ref a, ref b, ref c);
+                    sTris[si++] = new Triangle3d(a, b, c);
+                }
+                qt = TriangleQuadtree2d.Over(sTris, parallelBuild: false);
+            }
+            for (int j = 0; j < compGrid.NY; ++j) {
+                double y = compGrid.Y(j);
+                for (int i = 0; i < compGrid.NX; ++i) {
+                    double x = compGrid.X(i);
+                    double z = compGrid[i, j];
+                    if (qt != null && qt.TryGetHeight(new Vector2d(x, y), out double sh, tolerance: 0.0))
+                        z = Math.Min(z, sh);
+                    if (PointInPoly(new Vector2((float)x, (float)y), innerFloorPoly))
+                        z = Math.Min(z, floorZ);
+                    compGrid[i, j] = z;
+                }
+            }
+            return compGrid.BuildMesh();
+        }
+
+        static bool PointInPoly(Vector2 p, IReadOnlyList<Vector2> poly)
+        {
+            if (poly == null || poly.Count < 3) return false;
+            bool inside = false;
+            for (int i = 0, j = poly.Count - 1; i < poly.Count; j = i++) {
+                var a = poly[i];
+                var b = poly[j];
+                if (((a.Y > p.Y) != (b.Y > p.Y)) &&
+                    (p.X < (b.X - a.X) * (p.Y - a.Y) / ((b.Y - a.Y) + 1e-12f) + a.X))
+                    inside = !inside;
+            }
+            return inside;
+        }
+
+        static void AppendDesignMesh(
+            DMesh3 src, List<SlopePiece> pieces, Vector3 slopeCol, Vector3 roadCol,
+            List<Vector3> pos, List<Vector3> col, List<uint> idx, DMesh3 dstMesh)
+        {
+            if (src == null || src.TriangleCount == 0) return;
+            var vmap = new Dictionary<int, int>();
+            foreach (int tid in src.TriangleIndices()) {
+                int gid = src.GetTriangleGroup(tid);
+                Vector3 c = (pieces != null && gid >= 0 && gid < pieces.Count && pieces[gid].Kind == SlopePiece.Kinds.Road) ? roadCol : slopeCol;
+                Index3i tv = src.GetTriangle(tid);
+                uint i0 = AddVert(src.GetVertex(tv.a), c, pos, col);
+                uint i1 = AddVert(src.GetVertex(tv.b), c, pos, col);
+                uint i2 = AddVert(src.GetVertex(tv.c), c, pos, col);
+                idx.Add(i0); idx.Add(i1); idx.Add(i2);
+                int m0 = GetOrAddMeshVert(dstMesh, vmap, tv.a, src.GetVertex(tv.a));
+                int m1 = GetOrAddMeshVert(dstMesh, vmap, tv.b, src.GetVertex(tv.b));
+                int m2 = GetOrAddMeshVert(dstMesh, vmap, tv.c, src.GetVertex(tv.c));
+                dstMesh.AppendTriangle(m0, m1, m2);
+            }
+        }
+
+        static void AppendBermTriangles(
+            DMesh3 bermCone, double flatZ, double maxCutZ, Vector3 bermCol,
+            List<Vector3> pos, List<Vector3> col, List<uint> idx, DMesh3 dstMesh)
+        {
+            if (bermCone == null) return;
+            var vmap = new Dictionary<int, int>();
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int tid in bermCone.TriangleIndices()) {
+                bermCone.GetTriVertices(tid, ref a, ref b, ref c);
+                if (a.z > maxCutZ && b.z > maxCutZ && c.z > maxCutZ) continue;
+                Index3i tv = bermCone.GetTriangle(tid);
+                var fa = new Vector3d(a.x, a.y, flatZ);
+                var fb = new Vector3d(b.x, b.y, flatZ);
+                var fc = new Vector3d(c.x, c.y, flatZ);
+                uint i0 = AddVert(fa, bermCol, pos, col);
+                uint i1 = AddVert(fb, bermCol, pos, col);
+                uint i2 = AddVert(fc, bermCol, pos, col);
+                idx.Add(i0); idx.Add(i1); idx.Add(i2);
+                int m0 = GetOrAddMeshVert(dstMesh, vmap, tv.a, fa);
+                int m1 = GetOrAddMeshVert(dstMesh, vmap, tv.b, fb);
+                int m2 = GetOrAddMeshVert(dstMesh, vmap, tv.c, fc);
+                dstMesh.AppendTriangle(m0, m1, m2);
+            }
+        }
+
+        static uint AddVert(Vector3d p, Vector3 c, List<Vector3> pos, List<Vector3> col)
+        {
+            uint id = (uint)pos.Count;
+            pos.Add(new Vector3((float)p.x, (float)p.y, (float)(p.z + 0.35)));
+            col.Add(c);
+            return id;
+        }
+
+        static int GetOrAddMeshVert(DMesh3 mesh, Dictionary<int, int> map, int srcId, Vector3d p)
+        {
+            if (map.TryGetValue(srcId, out int dst)) return dst;
+            dst = mesh.AppendVertex(p);
+            map[srcId] = dst;
+            return dst;
+        }
+
+        static double[] BuildStratumBoundaries(double zRef, out int[] bandClass)
+        {
+            // Order LayerTable from deepest (d1=1e9 -> -inf) to shallowest (d0=0 -> zRef) plus (+inf above zRef)
+            var layers = DgmTileStore.LayerTable;
+            int m = layers.Count;
+            var bounds = new List<double> { double.NegativeInfinity };
+            var classes = new List<int> { layers[m - 1].cls };
+            for (int k = m - 1; k >= 1; --k) {
+                bounds.Add(zRef - layers[k].d0);
+                classes.Add(layers[k - 1].cls);
+            }
+            bounds.Add(zRef);
+            classes.Add(4); // fill / overburden above reference horizon
+            bounds.Add(double.PositiveInfinity);
+            bandClass = classes.ToArray();
+            return bounds.ToArray();
+        }
+
+        static List<Vector2> BuildDefaultPitOctagon(DgmTileStore store, double w, double h)
+        {
+            double bestX = w * 0.5, bestY = h * 0.5, bestZ = double.MaxValue;
+            for (int j = 2; j <= 14; ++j) {
+                double y = h * j / 16.0;
+                for (int i = 2; i <= 14; ++i) {
+                    double x = w * i / 16.0;
+                    double z = store.SampleHeight(x, y);
+                    if (z < bestZ) { bestZ = z; bestX = x; bestY = y; }
+                }
+            }
+            double r = Math.Clamp(Math.Min(w, h) * 0.08, 70.0, 180.0);
+            var pts = new List<Vector2>(8);
+            for (int k = 0; k < 8; ++k) {
+                double ang = 2.0 * Math.PI * k / 8.0;
+                pts.Add(new Vector2((float)Math.Clamp(bestX + r * Math.Cos(ang), 40.0, w - 40.0),
+                                    (float)Math.Clamp(bestY + r * Math.Sin(ang), 40.0, h - 40.0)));
+            }
+            return pts;
+        }
+
+        static List<Vector2> CleanPolygon(IReadOnlyList<Vector2> pts)
+        {
+            var res = new List<Vector2>();
+            if (pts == null) return res;
+            foreach (var p in pts) {
+                if (float.IsNaN(p.X) || float.IsInfinity(p.X) || float.IsNaN(p.Y) || float.IsInfinity(p.Y)) continue;
+                if (res.Count == 0 || Vector2.Distance(res[res.Count - 1], p) > 2.0f) res.Add(p);
+            }
+            if (res.Count >= 2 && Vector2.Distance(res[0], res[res.Count - 1]) <= 2.0f) res.RemoveAt(res.Count - 1);
+            return res;
+        }
+
+        static void EnsureCcw(List<Vector2> pts)
+        {
+            if (pts.Count < 3) return;
+            double area2 = 0.0;
+            for (int i = 0; i < pts.Count; ++i) {
+                var a = pts[i];
+                var b = pts[(i + 1) % pts.Count];
+                area2 += (double)a.X * b.Y - (double)b.X * a.Y;
+            }
+            if (area2 < 0.0) pts.Reverse();
+        }
+
+        static List<Vector2> ToPolyline2(IReadOnlyList<Vector3d> pts, bool closed)
+        {
+            var res = new List<Vector2>(pts.Count + 1);
+            foreach (var p in pts) res.Add(new Vector2((float)p.x, (float)p.y));
+            if (closed && res.Count >= 2) res.Add(res[0]);
+            return res;
+        }
+
+        static double PolylineLength(IReadOnlyList<Vector3d> pts)
+        {
+            double l = 0.0;
+            for (int i = 0; i + 1 < pts.Count; ++i) l += (pts[i + 1] - pts[i]).Length;
+            return l;
+        }
+
+        static double MinVertexToPolygonDistance(IReadOnlyList<Vector2> inner, IReadOnlyList<Vector2> outer)
+        {
+            double best = double.PositiveInfinity;
+            foreach (var p in inner) {
+                double minSeg = double.PositiveInfinity;
+                for (int i = 0; i < outer.Count; ++i) {
+                    var a = outer[i];
+                    var b = outer[(i + 1) % outer.Count];
+                    double d = DistPointToSeg(p, a, b);
+                    if (d < minSeg) minSeg = d;
+                }
+                if (minSeg < best) best = minSeg;
+            }
+            return best;
+        }
+
+        static double DistPointToSeg(Vector2 p, Vector2 a, Vector2 b)
+        {
+            double vx = b.X - a.X, vy = b.Y - a.Y;
+            double len2 = vx * vx + vy * vy;
+            double t = len2 > 1e-9 ? Math.Clamp(((p.X - a.X) * vx + (p.Y - a.Y) * vy) / len2, 0.0, 1.0) : 0.0;
+            double dx = p.X - (a.X + t * vx), dy = p.Y - (a.Y + t * vy);
+            return Math.Sqrt(dx * dx + dy * dy);
         }
     }
 }

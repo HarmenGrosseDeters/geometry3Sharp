@@ -65,6 +65,12 @@ namespace LigniteDesktop
             _excZone.Clear(); _excZone.AddRange(MinePlan.ToVectors(p.ExcavationZone));
             _dumpZone.Clear(); _dumpZone.AddRange(MinePlan.ToVectors(p.DumpZone));
             _water = p.Water; _waterContour = null;
+            _lastDarcyResult = null; _lastWaterMetrics = null;
+            Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
+            _selectedWellIndex = (_water?.Wells.Count ?? 0) > 0 ? 0 : -1;
+            _selectedPumpIndex = (_water?.Pumps.Count ?? 0) > 0 ? 0 : -1;
+            SyncWaterUi();
+            UpdateWaterMetricsDisplay(null);
             RebuildPlan();
             RefreshOverlay();
             if (_store == null || string.IsNullOrEmpty(p.Terrain.Id)) return "";
@@ -95,6 +101,83 @@ namespace LigniteDesktop
 
         void ReloadPlans_Click(object sender, RoutedEventArgs e) => RefreshPlanList();
 
+        async void ComparePlans_Click(object sender, RoutedEventArgs e)
+        {
+            if (_store == null) { Say("Load terrain before comparing plans."); return; }
+            if (ComparePlansBtn != null) ComparePlansBtn.IsEnabled = false;
+            try {
+                var current = CapturePlan(string.IsNullOrWhiteSpace(PlanNameBox.Text) ? "current" : PlanNameBox.Text.Trim());
+                current.Water = EnsureWater();
+                MinePlan baseline;
+                string selected = PlanListCombo.SelectedItem as string;
+                if (!string.IsNullOrWhiteSpace(selected) && _plans.List().Contains(selected)) {
+                    baseline = _plans.Load(selected);
+                } else {
+                    baseline = MinePlan.FromJson(current.ToJson());
+                    baseline.Name = "baseline_unpumped";
+                    baseline.Water = new PlanWater();
+                }
+                if (PlanComparisonText != null) PlanComparisonText.Text = $"Comparing '{baseline.Name}' vs '{current.Name}'...";
+                var storeCopy = _store.Clone();
+                var rep = await Task.Run(() => PlanComparator.Compare(storeCopy, baseline, current));
+                UpdateComparisonUi(rep);
+                Say($"{rep.Disclaimer}: {rep.Summary}");
+            } catch (Exception ex) {
+                if (PlanComparisonText != null) PlanComparisonText.Text = "Comparison error: " + ex.Message;
+                Say("Comparison error: " + ex.Message);
+            } finally {
+                if (ComparePlansBtn != null) ComparePlansBtn.IsEnabled = true;
+            }
+        }
+
+        void UpdateComparisonUi(PlanComparisonReport rep)
+        {
+            if (PlanComparisonText == null) return;
+            if (rep == null || !rep.Ok) {
+                PlanComparisonText.Text = rep?.Summary ?? "Plan comparison failed.";
+                return;
+            }
+            PlanComparisonText.Text =
+                $"{rep.Disclaimer}\n" +
+                $"A ({rep.PlanA.Name}): Coal {rep.PlanA.CoalDeliveredBankM3:N0} m³ | Water {rep.PlanA.WaterEnergyKWh:N0} kWh | Pit {rep.PlanA.PitWaterLevelZ:F1}m | Fs {rep.PlanA.PumpedBishopFs:F2}\n" +
+                $"B ({rep.PlanB.Name}): Coal {rep.PlanB.CoalDeliveredBankM3:N0} m³ | Water {rep.PlanB.WaterEnergyKWh:N0} kWh | Pit {rep.PlanB.PitWaterLevelZ:F1}m | Fs {rep.PlanB.PumpedBishopFs:F2}\n" +
+                $"Delta (B - A)   : Coal {rep.Delta.CoalDeliveredBankM3:+0;-0;0} m³ | OB {rep.Delta.OverburdenDeliveredBankM3:+0;-0;0} m³ | Energy {rep.Delta.WaterEnergyKWh:+0;-0;0} kWh | Fs {rep.Delta.PumpedBishopFs:+0.000;-0.000;0.000}";
+            PlanComparisonText.BringIntoView();
+        }
+
+        async Task<McpToolResult> ExecuteComparePlansMcpToolAsync(JsonObject args)
+        {
+            if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            try {
+                MinePlan current = CapturePlan("current");
+                current.Water = EnsureWater();
+                MinePlan planB = args["planB"] is JsonObject pob ? MinePlan.FromJson(pob.ToJsonString())
+                    : (!string.IsNullOrWhiteSpace(args["planBName"]?.GetValue<string>()) ? _plans.Load(args["planBName"].GetValue<string>()) : current);
+                MinePlan planA;
+                if (args["planA"] is JsonObject poa) {
+                    planA = MinePlan.FromJson(poa.ToJsonString());
+                } else if (!string.IsNullOrWhiteSpace(args["planAName"]?.GetValue<string>())) {
+                    planA = _plans.Load(args["planAName"].GetValue<string>());
+                } else {
+                    planA = MinePlan.FromJson(planB.ToJson());
+                    planA.Name = "baseline_unpumped";
+                    planA.Water = new PlanWater();
+                }
+                var copy = _store.Clone();
+                var rep = await Task.Run(() => PlanComparator.Compare(copy, planA, planB));
+                UpdateComparisonUi(rep);
+                return new McpToolResult { Text = JsonSerializer.Serialize(new {
+                    certified = rep.Certified,
+                    nonCertified = rep.NonCertified,
+                    synthetic = rep.Synthetic,
+                    disclaimer = rep.Disclaimer,
+                    report = rep
+                }, MetricsJson), IsError = !rep.Ok };
+            } catch (Exception ex) when (ex is System.IO.InvalidDataException || ex is System.IO.FileNotFoundException || ex is InvalidOperationException || ex is ArgumentException || ex is FormatException) {
+                return new McpToolResult { Text = ex.Message, IsError = true };
+            }
+        }
+
         static JsonSerializerOptions MetricsJson { get; } = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
         async Task<McpToolResult> ExecutePlanToolAsync(string name, JsonObject args)
@@ -120,7 +203,9 @@ namespace LigniteDesktop
                     }
 
                     case "clear_water_overlay":
-                        _waterContour = null; RefreshOverlay();
+                        _waterContour = null; _lastDarcyResult = null;
+                        Viewport.ShowWaterTable = false; Viewport.ShowDrawdownMap = false;
+                        RefreshOverlay(); UpdateWaterMetricsDisplay(null);
                         return new McpToolResult { Text = "cleared" };
 
                     case "evaluate_plan": {
@@ -129,7 +214,13 @@ namespace LigniteDesktop
                         if (args["steps"] != null) p.Simulation.Steps = Math.Clamp(args["steps"].GetValue<int>(), 1, 43200);
                         var copy = _store.Clone();   // on the UI thread: the live terrain is not changed by the run
                         var m = await Task.Run(() => PlanEvaluator.EvaluateInPlace(copy, p));
-                        if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) { _water = p.Water; _waterContour = m.WaterContour; RefreshOverlay(); }
+                        if (p.Water != null && (args["showOverlay"]?.GetValue<bool>() ?? true)) {
+                            _water = p.Water;
+                            _waterContour = m.WaterContour;
+                            SyncWaterUi();
+                            UpdateWaterMetricsDisplay(m.Water);
+                            RefreshOverlay();
+                        }
                         return new McpToolResult { Text = JsonSerializer.Serialize(m, MetricsJson) };
                     }
                 }
