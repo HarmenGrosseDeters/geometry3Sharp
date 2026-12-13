@@ -62,9 +62,11 @@ namespace gs
         /// loop would exceed it the avoidance stops at that point of the DP (<see cref="AvoidanceStopped"/>) and the rest of the DP runs
         /// without it, as with AvoidMeshIntersections off; the check of the finished fill (CheckFill) still decides, so a true fill never intersects
         /// </summary>
-        public long MaxAvoidanceWork = 50000000;
+        public long MaxAvoidanceWork = 150000000;
         /// <summary> true if the last Apply() stopped the avoidance at MaxAvoidanceWork </summary>
         public bool AvoidanceStopped;
+        /// <summary> the counted work of the avoidance in the last Apply() (box tests, exact tests count 20; 0 with AvoidMeshIntersections off): deterministic, for tests of the cost </summary>
+        internal long AvoidanceWork;
 
         internal const double AngleTolerance = 1e-9;
         internal const double RelativeTolerance = 1e-9;
@@ -163,8 +165,10 @@ namespace gs
             for (int k = 0; k < N; ++k) choice[k] = -1;
 
             OldTriangleGrid old = AvoidMeshIntersections ? OldTriangleGrid.TryBuild(Mesh, V) : null;
+            OldTriangleGrid gridUsed = old;
             bool skippedCandidate = false;
             AvoidanceStopped = false;
+            AvoidanceWork = 0;
 
             for (int d = 2; d < n; ++d) {
                 for (int i = 0; i + d < n; ++i) {
@@ -231,6 +235,7 @@ namespace gs
                 }
             }
 
+            if (gridUsed != null) AvoidanceWork = gridUsed.Work;
             int top = 0 * n + (n - 1);
             if (choice[top] < 0)
                 return fail(skippedCandidate ? "the fill intersects the mesh or folds over the loop" : "no valid triangulation of the loop");

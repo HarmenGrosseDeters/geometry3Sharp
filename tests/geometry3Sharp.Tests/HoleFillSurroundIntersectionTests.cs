@@ -354,7 +354,47 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a fine torus with a hole of the given radius (a loop of the size n): the avoidance work is counted (box tests, exact tests as 20), not timed
+        static DMesh3 FineTorusHole(double radius)
+        {
+            DMesh3 m = Torus(240, 200, 0.5);
+            var c = new Vector3d(4, 0, 0);
+            foreach (int t in m.TriangleIndices().ToList())
+                if (m.GetTriCentroid(t).Distance(c) < radius) m.RemoveTriangle(t, true, false);
+            return m;
+        }
+
         [Fact]
+        public void AvoidanceWork_SizeSeries_IsDeterministic_GrowsWithTheLoop_AndTheCapBinds()
+        {
+            long[] work = new long[2]; int[] n = new int[2]; double[] radii = { 0.5, 0.7 };
+            for (int k = 0; k < 2; ++k) {
+                DMesh3 p = FineTorusHole(radii[k]);
+                n[k] = Loop(p).VertexCount;
+                var a = new DMesh3(p); var fa = new LiepaHoleFill(a, Loop(a));
+                Assert.True(fa.Apply(), fa.FailureReason);
+                Assert.False(fa.AvoidanceStopped);
+                var b = new DMesh3(p); var fb = new LiepaHoleFill(b, Loop(b));
+                Assert.True(fb.Apply());
+                Assert.Equal(fa.AvoidanceWork, fb.AvoidanceWork);          // (counted, so the same on every machine and run)
+                Assert.Equal(Key(a), Key(b));
+                work[k] = fa.AvoidanceWork;
+            }
+            Assert.True(n[1] > n[0] && work[1] > work[0] && work[0] > 0);
+            // the measured growth is about n^4.8 (the DP tests the candidates that become a cell's best against the surround that a candidate's box covers); a bound of n^6 catches a blow-up
+            Assert.True((double)work[1] / work[0] <= Math.Pow((double)n[1] / n[0], 6), $"work {work[0]} at n={n[0]}, {work[1]} at n={n[1]}");
+            // the cap binds: a cap below the work of the larger loop stops the avoidance, and the count ends within one query of the cap
+            DMesh3 big = FineTorusHole(radii[1]);
+            long cap = work[1] / 4;
+            var c = new DMesh3(big); var fc = new LiepaHoleFill(c, Loop(c)) { MaxAvoidanceWork = cap };
+            bool ok = fc.Apply();
+            Assert.True(fc.AvoidanceStopped);
+            Assert.InRange(fc.AvoidanceWork, cap, cap + 200000);
+            if (ok) Assert.False(SmoothedHoleFill.FillIntersectsMesh(c, Enumerable.Range(0, c.MaxTriangleID)));
+        }
+
+        // Slow: runs Auto, Minimal and Liepa on every scene case (about 5 s).
+        [Fact, Trait("Category", "Slow")]
         public void Auto_UsedFill_NamesTheFiller()
         {
             int minimal = 0, liepa = 0, smoothed = 0;
@@ -364,9 +404,12 @@ namespace geometry3Sharp.Tests
                 bool ok = f.Apply();
                 var mm = new DMesh3(c.Punched);
                 bool minimalOk = new MinimalHoleFill(mm, Loop(mm)).Apply();
-                var ll = new DMesh3(c.Punched);
-                bool liepaOk = new LiepaHoleFill(ll, Loop(ll)).Apply();
                 if (!ok) { Assert.Equal("", f.UsedFill); continue; }
+                bool liepaOk = false;
+                if (!minimalOk) {
+                    var ll = new DMesh3(c.Punched);
+                    liepaOk = new LiepaHoleFill(ll, Loop(ll)).Apply();
+                }
                 if (minimalOk) { Assert.Equal("minimal", f.UsedFill); ++minimal; }
                 else if (liepaOk) { Assert.Equal("liepa", f.UsedFill); ++liepa; }
                 else { Assert.Equal("smoothed", f.UsedFill); ++smoothed; }

@@ -526,24 +526,42 @@ namespace gs
             }
             List<int> near = new List<int>(fillList);
             Vector3d bmin = box.Min, bmax = box.Max;
-            foreach (int tid in mesh.TriangleIndices()) {
-                if (fill.Contains(tid))
-                    continue;
-                Index3i t = mesh.GetTriangle(tid);
-                Vector3d p = mesh.GetVertex(t.a), q = mesh.GetVertex(t.b), r = mesh.GetVertex(t.c);
-                // the cheap rejections first, on the coordinates of the three corners (no box objects): a triangle whose three corners all lie beyond
-                // one face of the fill's box cannot touch it (a NaN corner compares false and goes on to the exact test, which rejects it)
-                if (p.x < bmin.x && q.x < bmin.x && r.x < bmin.x) continue;
-                if (p.x > bmax.x && q.x > bmax.x && r.x > bmax.x) continue;
-                if (p.y < bmin.y && q.y < bmin.y && r.y < bmin.y) continue;
-                if (p.y > bmax.y && q.y > bmax.y && r.y > bmax.y) continue;
-                if (p.z < bmin.z && q.z < bmin.z && r.z < bmin.z) continue;
-                if (p.z > bmax.z && q.z > bmax.z && r.z > bmax.z) continue;
-                // (an input triangle with a non-finite vertex cannot be judged; the exact test rejects it)
-                if (!is_finite(p.x + p.y + p.z + q.x + q.y + q.z + r.x + r.y + r.z))
-                    continue;
-                near.Add(tid);
-            }
+            // the scan of all triangles, in chunks of ids (in parallel for a large mesh; the chunks are joined in id order, so the result does not depend on the threads)
+            int maxTid = mesh.MaxTriangleID;
+            const int Chunk = 16384;
+            int chunks = (maxTid + Chunk - 1) / Chunk;
+            var found = new List<int>[chunks];
+            Action<int> scan = (c) => {
+                List<int> local = null;
+                int end = Math.Min(maxTid, (c + 1) * Chunk);
+                for (int tid = c * Chunk; tid < end; ++tid) {
+                    if (!mesh.IsTriangle(tid))
+                        continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d p = mesh.GetVertex(t.a), q = mesh.GetVertex(t.b), r = mesh.GetVertex(t.c);
+                    // the cheap rejections first, on the coordinates of the three corners (no box objects): a triangle whose three corners all lie beyond
+                    // one face of the fill's box cannot touch it (a NaN corner compares false and goes on to the exact test, which rejects it)
+                    if (p.x < bmin.x && q.x < bmin.x && r.x < bmin.x) continue;
+                    if (p.x > bmax.x && q.x > bmax.x && r.x > bmax.x) continue;
+                    if (p.y < bmin.y && q.y < bmin.y && r.y < bmin.y) continue;
+                    if (p.y > bmax.y && q.y > bmax.y && r.y > bmax.y) continue;
+                    if (p.z < bmin.z && q.z < bmin.z && r.z < bmin.z) continue;
+                    if (p.z > bmax.z && q.z > bmax.z && r.z > bmax.z) continue;
+                    // (an input triangle with a non-finite vertex cannot be judged; the exact test rejects it)
+                    if (!is_finite(p.x + p.y + p.z + q.x + q.y + q.z + r.x + r.y + r.z))
+                        continue;
+                    if (fill.Contains(tid))      // (the fill triangles are in near already; the hash lookup only for the few that pass the box)
+                        continue;
+                    (local ?? (local = new List<int>())).Add(tid);
+                }
+                found[c] = local;
+            };
+            if (chunks > 4)
+                gParallel.ForRange(chunks, scan);
+            else
+                for (int c = 0; c < chunks; ++c) scan(c);
+            for (int c = 0; c < chunks; ++c)
+                if (found[c] != null) near.AddRange(found[c]);
             DSubmesh3 sub = new DSubmesh3(mesh) { ComputeTriMaps = true };
             sub.Compute(near);
             return MeshRepairMetrics.HasIntersectionWith(sub.SubMesh, st => fill.Contains(sub.MapTriangleToBaseMesh(st)));
