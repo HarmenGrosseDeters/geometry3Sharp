@@ -84,6 +84,9 @@ namespace gs
         public bool Apply()
         {
             FailureReason = "";
+            // the triangles around the loop before the fill: the back propagation can split an edge of the mesh (a fill diagonal that is
+            // an edge outside already), which changes two of them; the check then judges those as part of the fill
+            HashSet<(int, int, int)> aroundBefore = CheckFill ? triples_around_loop() : null;
             // do a simple fill
             SimpleHoleFiller simplefill = new SimpleHoleFiller(Mesh, FillLoop);
             int fill_gid = Mesh.AllocateTriangleGroup();
@@ -388,7 +391,7 @@ namespace gs
             FillTriangles = regionop.CurrentBaseTriangles;
             FillVertices = regionop.CurrentBaseInteriorVertices().ToArray();
 
-            if (CheckFill && SmoothedHoleFill.FillIntersectsMesh(Mesh, FillTriangles)) {
+            if (CheckFill && SmoothedHoleFill.FillIntersectsMesh(Mesh, changed_triangles(aroundBefore))) {
                 foreach (int tid in FillTriangles)
                     if (Mesh.IsTriangle(tid))
                         Mesh.RemoveTriangle(tid, true, false);
@@ -404,6 +407,36 @@ namespace gs
 
 
 
+
+        static (int, int, int) triple(Index3i t)
+        {
+            int a = t.a, b = t.b, c = t.c, x;
+            if (a > b) { x = a; a = b; b = x; }
+            if (b > c) { x = b; b = c; c = x; }
+            if (a > b) { x = a; a = b; b = x; }
+            return (a, b, c);
+        }
+
+        HashSet<(int, int, int)> triples_around_loop()
+        {
+            var set = new HashSet<(int, int, int)>();
+            foreach (int v in FillLoop.Vertices)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    set.Add(triple(Mesh.GetTriangle(t)));
+            return set;
+        }
+
+        // the fill triangles and the triangles around the loop that were not there before (a split edge of the mesh changes its two triangles)
+        List<int> changed_triangles(HashSet<(int, int, int)> before)
+        {
+            var res = new List<int>(FillTriangles);
+            var seen = new HashSet<int>(res);
+            foreach (int v in FillLoop.Vertices)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (!before.Contains(triple(Mesh.GetTriangle(t))) && seen.Add(t))
+                        res.Add(t);
+            return res;
+        }
 
         /// <summary>
         /// An interior edge of the fill between two loop vertices that are already joined by an edge of the mesh outside

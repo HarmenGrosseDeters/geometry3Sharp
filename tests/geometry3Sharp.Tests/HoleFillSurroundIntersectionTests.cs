@@ -153,6 +153,41 @@ namespace geometry3Sharp.Tests
             Assert.True(ok > minimalOk, $"Auto fills {ok}, a checked Minimal alone {minimalOk}");
         }
 
+        // a tetrahedron without two faces, whose hole a-b-c-d has the diagonal ac as an existing edge; with d here the diagonal bd would fold, so the
+        // fill takes ac, which the back propagation splits at its midpoint: two triangles of the mesh change and touch the fill (the fill list lacks them)
+        static DMesh3 TetraWithSplitDiagonal()
+        {
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(3, 0, 0), new Vector3d(1, 2, 0), new Vector3d(1.9293273221372287, -0.30362465619278334, 0.4613856330799804) })
+                m.AppendVertex(v);
+            m.AppendTriangle(0, 2, 1);
+            m.AppendTriangle(0, 3, 2);
+            return m;
+        }
+
+        [Fact]
+        public void Minimal_AFillThatSplitsAnOutsideEdge_IsJudgedWithTheChangedTriangles()
+        {
+            DMesh3 u = TetraWithSplitDiagonal();
+            var uf = new MinimalHoleFill(u, new MeshBoundaryLoops(u).Loops[0]) { CheckFill = false };
+            Assert.True(uf.Apply());
+            Assert.Equal(5, u.VertexCount);   // (the fixture: an edge outside was split)
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(u, true));
+
+            DMesh3 m = TetraWithSplitDiagonal();
+            var f = new MinimalHoleFill(m, new MeshBoundaryLoops(m).Loops[0]);
+            Assert.False(f.Apply());
+            Assert.NotEqual("", f.FailureReason);
+            Assert.False(m.IsClosed());
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+
+            DMesh3 a = TetraWithSplitDiagonal();
+            if (new AutoHoleFill(a, new MeshBoundaryLoops(a).Loops[0]) { TargetEdgeLength = 0.5 }.Apply())
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(a, true));
+            else
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(a));
+        }
+
         [Fact]
         public void Auto_ReuseOnAFreshCopyGivesTheSameFill()
         {
