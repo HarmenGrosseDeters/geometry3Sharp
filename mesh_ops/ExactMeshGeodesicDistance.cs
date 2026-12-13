@@ -48,6 +48,8 @@ namespace g3
         internal bool ForceCompaction;
         internal bool DisableCannotDominateForTests;
         internal bool DisableBvhForTests;
+        /// <summary> Test hook: after each window's query and leaf refresh, recompute every BVH node from its items and throw if a stored node differs (a stale bound would prune a needed candidate). </summary>
+        internal bool ValidateBvhForTests;
         internal int Compactions;
         internal int BvhRebuilds;
 
@@ -396,6 +398,20 @@ namespace g3
                     InBoxMinX = inBx0, InBoxMaxX = inBx1, InBoxMinY = inBy0, InBoxMaxY = inBy1,
                     InCx = inCx, InCy = inCy, InRad = inRad
                 };
+            }
+
+            /// <summary> Test hook: true when every stored node equals the node recomputed from its items (leaves from the windows, inner nodes from their children). </summary>
+            public bool IsConsistentForTests(List<Window> windows, double scale)
+            {
+                if (NodeCount == 0) return true;
+                var fresh = new SideIndex { BvhItems = BvhItems, Nodes = (Node[])Nodes.Clone(), Parent = Parent, NodeCount = NodeCount };
+                for (int n = NodeCount - 1; n >= 0; --n) {
+                    if (fresh.Nodes[n].IsLeaf) fresh.ComputeLeaf(n, fresh.Nodes[n].Lo, fresh.Nodes[n].Hi, windows, scale);
+                    else fresh.MergeNode(n);
+                    foreach (var f in typeof(Node).GetFields())
+                        if (!Equals(f.GetValue(fresh.Nodes[n]), f.GetValue(Nodes[n]))) return false;
+                }
+                return true;
             }
 
             void MergeNode(int n)
@@ -869,8 +885,11 @@ namespace g3
                 for (int i = 0; i < pend.Count; ++i) {
                     int oi = pend[i];
                     Window old = windows[oi];
-                    // Unmerged pending emissions from the previous generation are superseded over the whole fan by this lower SigLo
-                    // with the exact same origin vertex box DiskOfBox(V).
+                    // pend holds every window of origin v that Add created since the last emission: the emitted windows and also the
+                    // windows propagated from them (not only the 1-ring). One that has not been processed (not Done) and not merged is
+                    // retired: this emission re-propagates from the same vertex box DiskOfBox(V) with a lower SigLo, so the new
+                    // generation reproduces its wedge with a smaller distance bound. This is the argument, not a proof in docs/design;
+                    // the evidence is the bit-identity with master on the pinned meshes (MatchesMasterPinnedHash_*).
                     if (ShouldRetirePendingEmission(old.Done, old.Merged, old.O0, old.O1)) {
                         old.O0 = old.O1;
                         old.I0 = 1;
@@ -1136,23 +1155,13 @@ namespace g3
             if (idx.LiveCount > 0) {
                 double segL = double.MaxValue, segR = double.MinValue;
                 foreach (var t in segs) { segL = Math.Min(segL, t.l); segR = Math.Max(segR, t.r); }
-                double wx0 = ExactInterval.Down(w.Cx - w.R), wx1 = ExactInterval.Up(w.Cx + w.R);
-                double wy0 = ExactInterval.Down(w.Cy - w.R), wy1 = ExactInterval.Up(w.Cy + w.R);
-                queryHits.Clear();
-                if (idx.NodeCount > 0)
-                    QueryBvh(idx, windows, 0, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, queryHits);
-                for (int i = 0; i < idx.Tail.Count; ++i) {
-                    int oi = idx.Tail[i];
-                    Window b = windows[oi];
-                    if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
-                    int act = 6 | (b.Origin == w.Origin ? 9 : 0);
-                    queryHits.Add(((long)oi << 4) | (uint)act);
-                }
-                if (queryHits.Count > 1) queryHits.Sort();
+                CollectHits(idx, windows, w, s, segL, segR, tol, queryHits);
                 dirtyLeaves.Clear();
                 bool aborted = ProcessHits(idx, queryHits, w, s, L, ev, segL, segR, tol, ref segs);
                 for (int i = 0; i < dirtyLeaves.Count; ++i)
                     idx.RefreshAndPull(dirtyLeaves[i], windows, scale);
+                if (ValidateBvhForTests && !idx.IsConsistentForTests(windows, scale))
+                    throw new InvalidOperationException("stale BVH node after a window changed");
                 if (aborted) return;
                 SupersedeSameOrigin(idx, queryHits, w, segs, tol);
             }
@@ -1237,6 +1246,50 @@ namespace g3
             QueryBvh(idx, windows, nd.Right, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, hits);
         }
 
+        /// <summary>
+        /// The candidates of new window w on one side: the BVH query plus the unindexed tail, in window-index order, the order
+        /// of the linear scan this replaces (the order decides merges and the segment splits of ProcessHits).
+        /// </summary>
+        static void CollectHits(SideIndex idx, List<Window> windows, Window w, P2 s, double segL, double segR, double tol, List<long> hits)
+        {
+            double wx0 = ExactInterval.Down(w.Cx - w.R), wx1 = ExactInterval.Up(w.Cx + w.R);
+            double wy0 = ExactInterval.Down(w.Cy - w.R), wy1 = ExactInterval.Up(w.Cy + w.R);
+            hits.Clear();
+            if (idx.NodeCount > 0)
+                QueryBvh(idx, windows, 0, w, s, segL, segR, tol, wx0, wx1, wy0, wy1, hits);
+            for (int i = 0; i < idx.Tail.Count; ++i) {
+                int oi = idx.Tail[i];
+                Window b = windows[oi];
+                if (!(b.O1 > b.O0) || b.O1 < segL - tol || b.O0 > segR + tol) continue;
+                int act = 6 | (b.Origin == w.Origin ? 9 : 0);
+                hits.Add(((long)oi << 4) | (uint)act);
+            }
+            if (hits.Count > 1) hits.Sort();
+        }
+
+        /// <summary>
+        /// Test hook: windows given as rows {origin, sigLo, sigHi, cx, cy, r, o0, o1, i0, i1, done}, indexed in order
+        /// (a BVH forms once more than 64 are live); returns the packed (index &lt;&lt; 4 | act) hits of query q.
+        /// </summary>
+        internal static long[] HitsForTests(double[][] rows, double[] q, double segL, double segR, bool allowBvh, out int bvhNodes)
+        {
+            Window Make(double[] r) => new Window {
+                Origin = (int)r[0], SigLo = r[1], SigHi = r[2], Cx = r[3], Cy = r[4], R = r[5],
+                O0 = r[6], O1 = r[7], I0 = r[8], I1 = r[9], Done = r.Length > 10 && r[10] != 0
+            };
+            var wins = new List<Window>();
+            var idx = new SideIndex();
+            foreach (var r in rows) {
+                wins.Add(Make(r));
+                idx.Append(wins.Count - 1, wins, 1.0, allowBvh);
+            }
+            bvhNodes = idx.NodeCount;
+            Window w = Make(q);
+            var hits = new List<long>();
+            CollectHits(idx, wins, w, Box(w), segL, segR, 1e-12, hits);
+            return hits.ToArray();
+        }
+
         internal static bool BvhRetainsInfiniteSigHiNearCandidateForTests(double scale)
         {
             var wins = new List<Window>(72);
@@ -1268,6 +1321,10 @@ namespace g3
             double wSigLo, double wSigHi, double wCx, double wCy, double wR,
             bool wHasInner, bool bHasInner, out bool fullInnerOk, out bool innerSubOk)
         {
+            // A relaxation of the linear-scan version, which required wSigHi <= bSigHi for every subsumption: here a w without an
+            // inner interval skips that test, so more windows are removed than on master (ValidateControlB: 864 vs 874 windows).
+            // Not proven in docs/design. Evidence: the bounds hash equals master's on every pinned mesh and on the 72-run probe of
+            // the PR review; a change here must keep those tests green.
             fullInnerOk = !wHasInner || wSigHi <= bSigHi;
             innerSubOk = bHasInner && bSigHi <= wSigHi && bR <= wR;
             return bSigLo <= wSigLo && DiskContains(bCx, bCy, bR, wCx, wCy, wR);

@@ -1794,7 +1794,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ValidateControlC_CanarySlottedBridges_MatchMasterAndPow2_KillsM1()
+        public void ValidateControlC_CanarySlottedBridges_MatchLinearAndPow2()
         {
             foreach (var (mesh, src, minSub) in new[] {
                 (MakeSlottedBridge(17, 13, 5, 12, 4, 9, (x, y) => 4.0 * Math.Exp(-0.18 * ((x - 8.5) * (x - 8.5) + (y - 10.5) * (y - 10.5)))), 6 * 17 + 2, 1L),
@@ -1956,6 +1956,148 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
             Assert.True(gBvh.BvhRebuilds > 0);
             AssertBitEqualBounds(m, gFresh, gBvh);
+        }
+    
+
+        // Pinned master results (base 280a90455, the linear-scan implementation). Meshes without libm calls only, so the
+        // hashes hold on every platform. The pinned Windows counts are master's too: master and this code agree on them here
+        // (they may differ where C3 deduplicates windows, see ValidateControlB).
+        public static IEnumerable<object[]> MasterPins()
+        {
+            yield return new object[] { "A1a", 224, "987B7D696A1342CD2405B8F321F4FD58622801586188C07BCBFD5E4FF048D14E", 0 };
+            yield return new object[] { "A1c", 6996, "3BD21C7A72DB8AAC9B45A3B9F23D6C805A1ECF32D3E5C741171521014F6BA99D", 0 };
+            yield return new object[] { "A1d", 1520, "E37DBD8699A07472138426607FFF03E0AE46CE902C9E76222E64D2FB82220C5E", 0 };
+            yield return new object[] { "C3", 1555, "9C64EFF347D13E64E58EC0371E2C1F182537B480F33FE2A6C3DC4594309769EC", 0 };
+            yield return new object[] { "L1", 57870, "228F3DA03CFC80A290F6CB58E89E612FCBD6CB6672D0C54EDF77FF8044A0965A", 0 };
+            yield return new object[] { "L2", 80563, "186A8397C408E5F1542B8801400FE6629B54CAEE5C10189F68353CB12383FC2A", 1 };
+            yield return new object[] { "L3", 11563, "D49AAF02CE5046C92062BA232D8E4A1CC0F4A8B82FF6B5C44756B74588C223E5", 0 };
+            yield return new object[] { "L4", 30062, "6D38427E6D2BE873C93B0E3A0481C16939955CC87DD19CD1F2F323DA230208BD", 0 };
+        }
+
+        static (DMesh3 mesh, int src) PinMesh(string name)
+        {
+            switch (name) {
+                case "A1a": return (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.0, false), 40);
+                case "A1c": return (Grid(-10, -10, 10, 10, 21, 21, (x, y) => 0.05 * (x * x - y * y), false), 220);
+                case "A1d": return (ThinStripSaddleMesh(), 3 * 21 + 10);
+                case "C3": return (MakeSlottedBridge(17, 13, 5, 12, 4, 9, (x, y) => 0.125 * ((x - 8) * (x - 8) - (y - 6) * (y - 6)) + (y >= 9 ? 2.0 : 0.0)), 6 * 17 + 2);
+                case "L1": return (Grid(-10, -10, 10, 10, 41, 41, (x, y) => 0.05 * (x * x - y * y), false), 41 * 20 + 20);
+                case "L2": return (Grid(-10, -10, 10, 10, 41, 41, (x, y) => 0.05 * (x * x - y * y), true), 41 * 5 + 7);
+                case "L3": return (MakeSlottedBridge(33, 25, 8, 25, 7, 18, (x, y) => 0.0625 * ((x - 16) * (x - 16) - (y - 12) * (y - 12)) + (y >= 18 ? 3.0 : 0.0)), 12 * 33 + 3);
+                case "L4": return (Grid(-1, -0.2, 1, 0.2, 81, 9, (x, y) => 0.3 * (x * x - 25.0 * y * y), true), 4 * 81 + 40);
+            }
+            throw new ArgumentException(name);
+        }
+
+        /// <summary>
+        /// End-to-end identity with master: bounds hash and window count pinned from master (not only BVH vs linear, which
+        /// shares C3). L2 builds a large side BVH (BvhRebuilds > 0): the query, the cut and the leaf refresh run on it.
+        /// Kills the BVH pruning mutants (M1, canCutB, MaxR tie, missing leaf refresh) that the small meshes cannot reach.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(MasterPins))]
+        public void MatchesMasterPinnedHash_AndLargeBvhIsExercised(string name, int windows, string hash, int minRebuilds)
+        {
+            var (mesh, src) = PinMesh(name);
+            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
+            Assert.Equal(hash, HashBoundsHex(g.Lower, g.Upper));
+            Assert.Equal(windows, g.Windows);
+            Assert.True(g.BvhRebuilds >= minRebuilds, $"BvhRebuilds {g.BvhRebuilds}");
+            AssertPolyhedralEnclosed(mesh, g, src);
+            // pow2 scaling gives the same bits (scaled back)
+            var gk = new ExactMeshGeodesicDistance(ScalePow2(mesh, 10)) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gk.Compute(new[] { src }));
+            AssertBitEqualBounds(mesh, g, gk, 1024.0);
+        }
+
+        [Fact]
+        public void LargeBvh_BvhVsLinear_BitIdentical()
+        {
+            var (mesh, src) = PinMesh("L2");
+            var gBvh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            var gLin = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, DisableBvhForTests = true };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gBvh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, gLin.Compute(new[] { src }));
+            Assert.True(gBvh.BvhRebuilds > 0 && gLin.BvhRebuilds == 0);
+            AssertBitEqualBounds(mesh, gBvh, gLin);
+        }
+
+        static double[][] BvhRows(int n, Func<int, double[]> f) { var r = new double[n][]; for (int i = 0; i < n; ++i) r[i] = f(i); return r; }
+
+        static int[] BvhHitsActs(long[] hits, int index) => hits.Where(h => (int)(h >> 4) == index).Select(h => (int)(h & 15)).ToArray();
+
+        /// <summary>
+        /// The BVH must hand ProcessHits every window the linear scan would act on. 70 windows of one origin side, a query of
+        /// another origin: where the query is much nearer (inner intervals overlapping an end), each indexed window is a cut
+        /// candidate (act 4); where it is much farther, each is a domination candidate (act 2). Kills canCutB = false and the
+        /// bound mutants of the node-level pruning that no mesh-level output shows.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_ReturnsCutAndDominationCandidates_OfLargeSide()
+        {
+            double[][] Rows(double sig) => BvhRows(70, i => new double[] { 2, sig, sig, 0.5 + 0.001 * i, -1.0, 0.0, 0.0, 1.0, 0.2, 0.8, 0 });
+            double[] Q(double sig) => new double[] { 3, sig, sig, 0.5, -1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0 };
+
+            var near = ExactMeshGeodesicDistance.HitsForTests(Rows(50.0), Q(1.0), 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            Assert.Equal(70, near.Length);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(near, i).Any(a => (a & 4) != 0), $"window {i}: no cut candidate");
+
+            var far = ExactMeshGeodesicDistance.HitsForTests(Rows(1.0), Q(50.0), 0.0, 1.0, true, out nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(far, i).Any(a => (a & 2) != 0), $"window {i}: no domination candidate");
+
+            // equal distances: neither side dominates, nothing to cut
+            var tie = ExactMeshGeodesicDistance.HitsForTests(Rows(5.0), Q(5.0), 0.0, 1.0, true, out nodes);
+            for (int i = 0; i < 65; ++i) Assert.DoesNotContain(BvhHitsActs(tie, i), a => (a & 6) == 4 || (a & 6) == 2);
+        }
+
+        /// <summary>
+        /// Same-origin candidates (Rule 3a) with a query disk of exactly the radius of the largest indexed disk must reach the
+        /// leaves: the prune is "w.R > MaxR", not "&gt;=". Kills the equal-radius duplicate prune.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_EqualRadiusSameOriginDuplicate_IsACandidate()
+        {
+            var rows = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 });
+            var q = new double[] { 1, 1.0, 2.0, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 1) != 0), $"window {i}: not a Rule 3a candidate");
+        }
+
+        /// <summary>
+        /// The candidates come in window-index order, the order of the linear scan (merge and split results depend on it),
+        /// although the BVH stores them permuted. Kills removing the sort.
+        /// </summary>
+        [Fact]
+        public void BvhQuery_HitsAreInWindowIndexOrder_LikeTheLinearScan()
+        {
+            var rows = BvhRows(90, i => new double[] { 2, 1.0, 1.0, 0.5 + ((i * 37) % 90) * 0.001, -1.0 + ((i * 11) % 7) * 0.01, 0.0, 0.0, 1.0, 0.2, 0.8, 0 });
+            var q = new double[] { 3, 1.0, 1.0, 0.5, -1.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0 };
+            var bvh = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            var lin = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, false, out int linNodes);
+            Assert.True(nodes > 0 && linNodes == 0);
+            Assert.Equal(lin.Select(h => (int)(h >> 4)).ToArray(), bvh.Select(h => (int)(h >> 4)).ToArray());
+            var order = bvh.Select(h => (int)(h >> 4)).ToArray();
+            Assert.Equal(order.OrderBy(x => x).ToArray(), order);
+        }
+
+        /// <summary>
+        /// After every window the stored BVH nodes equal the nodes recomputed from the windows (merges and cuts refresh their
+        /// leaf): a stale bound would drop a needed candidate. Runs where merges happen on a large side BVH. Kills dropping the leaf refresh.
+        /// </summary>
+        [Theory]
+        [InlineData("L2")]
+        [InlineData("L4")]
+        [InlineData("L3")]
+        public void BvhNodes_StayConsistent_WhileWindowsMergeAndAreCut(string name)
+        {
+            var (mesh, src) = PinMesh(name);
+            var g = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, ValidateBvhForTests = true };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { src }));
+            Assert.True(g.BvhRebuilds > 0 || name != "L2");
         }
     }
 }
