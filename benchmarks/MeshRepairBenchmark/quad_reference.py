@@ -22,6 +22,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUN = os.path.join(HERE, "run.sh")
 
 
+def ours_env():
+    """Extra BENCH_QUAD_* variables for the run of our remesher, from cases/quad_ours_env.txt next to this script (KEY=VALUE lines, # comments);
+    the file is absent on master, so a default run is unchanged. The workflow cannot pass them (a workflow input would be an owner decision)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases", "quad_ours_env.txt")
+    env = {}
+    if os.path.exists(path):
+        for line in open(path):
+            line = line.split("#", 1)[0].strip()
+            if "=" in line:
+                k, v = line.split("=", 1)
+                if k.strip().startswith("BENCH_QUAD_"):
+                    env[k.strip()] = v.strip()
+    return env
+
+
 def bench(mesh, env_extra, timeout):
     env = dict(os.environ, TIMEOUT=str(timeout), DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"), **env_extra)   # managed heap hard limit: OutOfMemoryException instead of a killed runner
     out = subprocess.run([RUN, mesh], env=env, capture_output=True, text=True).stdout
@@ -60,7 +75,7 @@ def cmd_run(args):
             continue
         rows = {}
         if "ours" in tools:
-            rows["ours"] = bench(mesh, {"BENCH_REPAIR": "quad", "BENCH_QUAD_EDGE": str(edge)}, timeout)
+            rows["ours"] = bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
         ext = [t for t in tools if t != "ours"]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")

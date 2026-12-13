@@ -226,6 +226,17 @@ namespace gs
         public double AdaptedEdgeFloor = 0.01;
         /// <summary> of the last Compute(): the target edge of the run that is the result, if it is the run of RetryAdaptedEdge (in the units of the mesh); 0 if the target as asked was used </summary>
         public double AdaptedEdgeLength { get; private set; }
+        /// <summary>
+        /// Opt-in, off by default (#2535, track 5): a closed input that is still refused after everything above is run once more on a copy whose thin rim strips are collapsed:
+        /// every edge shorter than half of TargetEdgeLength whose two ends both lie on a crease (dihedral above 45 degrees) is collapsed to its midpoint (link condition kept), which
+        /// leaves one crease where the two rims of a thin plate were closer than a quad cell. The vertices of the result are projected back onto the input.
+        /// A result that closes without this tier is unchanged bit for bit. <see cref="RimCollapsedEdges"/> and <see cref="RimDeviation"/> report it.
+        /// </summary>
+        public bool RetryRimCollapse = false;
+        /// <summary> of the last Compute(): how many edges the run of RetryRimCollapse collapsed (0: that run was not the result) </summary>
+        public int RimCollapsedEdges { get; private set; }
+        /// <summary> of the last Compute(): the largest distance of a vertex of the result of RetryRimCollapse from the input before projection (0: not the result) </summary>
+        public double RimDeviation { get; private set; }
 
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
@@ -372,7 +383,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; RimCollapsedEdges = 0; RimDeviation = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -480,6 +491,11 @@ namespace gs
             }
             // (the opt-in last resort after that: the target edge adapted to the wall thickness)
             if (RetryAdaptedEdge && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAdaptedRun(caller, openOf)) {
+                open = null;
+                if (Result != null) openOf(Result);
+            }
+            // (the opt-in last resort of all: the copy without its thin rim strips)
+            if (RetryRimCollapse && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryRimCollapseRun(caller, openOf)) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
@@ -698,6 +714,7 @@ namespace gs
             second.Mesh = copy;
             second.RemeshRetry = false;
             second.RetryAdaptedEdge = false;     // (the adapted edge is judged on the input, not on its remeshed copy)
+            second.RetryRimCollapse = false;     // (the rim collapse is the last tier of the top level only)
             second.ComputeCore();       // (the whole run on the copy: its own refined copy and hole fallback, but no third level)
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
             Adopt(second, caller, remeshSeconds);
@@ -712,7 +729,7 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge;
+            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, rimOpt = RetryRimCollapse;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -720,6 +737,7 @@ namespace gs
             RemeshRetry = retry;
             RetryFinerScales = finer;
             RetryAdaptedEdge = adapted;
+            RetryRimCollapse = rimOpt;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -736,12 +754,93 @@ namespace gs
             var second = (QuadRemesher)MemberwiseClone();
             second.TargetEdgeLength = edge;
             second.RetryAdaptedEdge = false;     // (no further level)
+            second.RetryRimCollapse = false;     // (the rim collapse is the last tier of the top level only)
             second.ComputeCore();
             AdaptedRunProbe?.Invoke(second);
             if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) return false;
             Adopt(second, caller, 0);
             AdaptedEdgeLength = edge;
             return true;
+        }
+
+        /// <summary> The run of RetryRimCollapse (see there); false (nothing of this instance changes) if no edge was collapsed or the run does not close as RemeshedRefusal judges it </summary>
+        bool TryRimCollapseRun(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        {
+            DMesh3 copy = RimCollapsedCopy(caller, 0.5 * TargetEdgeLength, out int collapsed);
+            if (copy == null || collapsed == 0) return false;
+            var second = (QuadRemesher)MemberwiseClone();
+            second.Mesh = copy;
+            second.RemeshRetry = false;
+            second.RetryRimCollapse = false;     // (no further level)
+            second.ComputeCore();
+            if (second.Status != QuadRemeshStatus.Success || second.Result == null) return false;
+            // (the vertices back onto the input; the deviation is measured before)
+            var tree = new DMeshAABBTree3(caller, true);
+            double dev = 0;
+            for (int v = 0; v < second.Result.VertexCount; ++v) {
+                Vector3d p = second.Result.GetVertex(v);
+                int tid = tree.FindNearestTriangle(p);
+                if (tid == DMesh3.InvalidID) return false;
+                DistPoint3Triangle3 dq = MeshQueries.TriangleDistance(caller, tid, p);
+                Vector3d q = dq.TriangleClosest;
+                dev = Math.Max(dev, p.Distance(q));
+                second.Result.SetVertex(v, q);
+            }
+            if (RemeshedRefusal(second.Result, caller, openOf(second.Result)) != null) return false;
+            Adopt(second, caller, 0);
+            RimCollapsedEdges = collapsed; RimDeviation = dev;
+            return true;
+        }
+
+        // (both triangles of the edge have all three vertices on creases and no other short edge: the edge crosses a strip, not a flat face that only touches a crease at a corner)
+        static bool AllOnCreases(DMesh3 m, int e, bool[] crease, double w2)
+        {
+            Index2i et = m.GetEdgeT(e);
+            for (int k = 0; k < 2; ++k) {
+                Index3i tv = m.GetTriangle(k == 0 ? et.a : et.b);
+                if (!(crease[tv.a] && crease[tv.b] && crease[tv.c])) return false;
+                // (and the other two edges of each triangle are not short: a strip triangle is long and thin, not a small corner of a face)
+                Index3i te = m.GetTriEdges(k == 0 ? et.a : et.b);
+                for (int j = 0; j < 3; ++j) { int o = te[j]; if (o != e && EdgeLengthSquared(m, o) < w2) return false; }
+            }
+            return true;
+        }
+
+        /// <summary> A copy of the closed mesh with every edge shorter than maxWidth whose ends both lie on a crease collapsed to its midpoint (link condition kept); null if the mesh is not closed </summary>
+        internal static DMesh3 RimCollapsedCopy(DMesh3 mesh, double maxWidth, out int collapsed)
+        {
+            collapsed = 0;
+            if (!(maxWidth > 0) || !mesh.IsClosed()) return null;
+            var work = new DMesh3(mesh);
+            const double cos45 = 0.70710678118654757;
+            var crease = new bool[work.MaxVertexID];
+            foreach (int e in work.EdgeIndices()) {
+                Index2i et = work.GetEdgeT(e);
+                if (et.b == DMesh3.InvalidID) continue;
+                if (work.GetTriNormal(et.a).Dot(work.GetTriNormal(et.b)) < cos45) {
+                    Index2i ev = work.GetEdgeV(e);
+                    crease[ev.a] = crease[ev.b] = true;
+                }
+            }
+            double w2 = maxWidth * maxWidth;
+            var candidates = new List<int>();
+            foreach (int e in work.EdgeIndices()) {
+                Index2i ev = work.GetEdgeV(e);
+                if (crease[ev.a] && crease[ev.b] && AllOnCreases(work, e, crease, w2) && work.GetVertex(ev.a).DistanceSquared(work.GetVertex(ev.b)) < w2) candidates.Add(e);
+            }
+            candidates.Sort((x, y) => EdgeLengthSquared(work, x).CompareTo(EdgeLengthSquared(work, y)));
+            foreach (int e in candidates) {
+                if (!work.IsEdge(e)) continue;
+                Index2i ev = work.GetEdgeV(e);
+                if (!(work.GetVertex(ev.a).DistanceSquared(work.GetVertex(ev.b)) < w2)) continue;
+                Vector3d mid = 0.5 * (work.GetVertex(ev.a) + work.GetVertex(ev.b));
+                if (work.CollapseEdge(ev.a, ev.b, out DMesh3.EdgeCollapseInfo info) == MeshResult.Ok) {
+                    work.SetVertex(ev.a, mid);
+                    ++collapsed;
+                }
+            }
+            var result = new DMesh3(work, true);
+            return result.TriangleCount > 0 && result.IsClosed() ? result : null;
         }
 
         /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
@@ -784,6 +883,7 @@ namespace gs
                 second.TargetEdgeLength = TargetEdgeLength * scale;
                 second.RetryFinerScales = false;     // (no further level)
                 second.RetryAdaptedEdge = false;     // (the last resort of the adapted edge comes after this one)
+                second.RetryRimCollapse = false;     // (and that of the rim collapse)
                 second.ComputeCore();
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
