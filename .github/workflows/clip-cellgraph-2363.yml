@@ -1,0 +1,342 @@
+name: Clip + CellGraph Culled 2363
+
+on:
+  push:
+    branches:
+      - 'tmp/clip-cellgraph-2363'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  run-case:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        case_name: ['BuriedConcaveRibs', '1517909', '92836', '374398', '118302']
+    steps:
+      - name: Checkout experiment branch
+        uses: actions/checkout@v4
+        with:
+          path: exp
+
+      - name: Checkout origin/master control
+        uses: actions/checkout@v4
+        with:
+          ref: e2b8ed1ced9a7e43d4f08bd8c544b5ac6f43d97c
+          path: master
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Fetch mesh (if Thingi10K)
+        if: matrix.case_name != 'BuriedConcaveRibs'
+        run: |
+          mkdir -p /tmp/clip2363/data
+          python3 exp/benchmarks/MeshMiteredOffsetThingi/thingi_offset.py plan /tmp/clip2363/cases.json --ids "${{ matrix.case_name }}" --fractions 0.05 --modes Outward
+          python3 exp/benchmarks/MeshMiteredOffsetThingi/thingi_offset.py fetch /tmp/clip2363/data /tmp/clip2363/cases.json
+
+      - name: Build runner harnesses (master control + experiment)
+        run: |
+          mkdir -p /tmp/clip2363/harness_master /tmp/clip2363/harness_exp
+          for mode in master exp; do
+            cat > /tmp/clip2363/harness_${mode}/Harness.csproj <<XML
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net10.0</TargetFramework>
+              <ImplicitUsings>disable</ImplicitUsings>
+              <Nullable>disable</Nullable>
+            </PropertyGroup>
+            <ItemGroup>
+              <ProjectReference Include="${{ github.workspace }}/${mode}/geometry3Sharp_netstandard.csproj" />
+              <ProjectReference Include="${{ github.workspace }}/${mode}/tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj" />
+            </ItemGroup>
+          </Project>
+          XML
+            cat > /tmp/clip2363/harness_${mode}/Program.cs <<'CS'
+          using System;
+          using System.Collections.Generic;
+          using System.Diagnostics;
+          using System.Globalization;
+          using System.IO;
+          using System.Reflection;
+          using System.Security.Cryptography;
+          using System.Text.Json;
+          using System.Threading;
+          using g3;
+          using gs;
+          using geometry3Sharp.Tests;
+
+          static class Program
+          {
+              static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+              static object _lastSnap;
+              static void OnSnap(object snap) => _lastSnap = snap;
+
+              static DMesh3 Load(string file)
+              {
+                  var builder = new DMesh3Builder();
+                  var rr = StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder);
+                  if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
+                  DMesh3 a = builder.Meshes[0];
+                  for (int i = 1; i < builder.Meshes.Count; ++i)
+                      MeshEditor.Append(a, builder.Meshes[i]);
+                  return a;
+              }
+
+              static DMesh3 BuildBuriedConcaveRibs(int nRibs)
+              {
+                  var poly = new List<Vector2d> {
+                      new Vector2d(0.0, 0.0),
+                      new Vector2d(1.0, 0.0),
+                      new Vector2d(1.0, 0.25)
+                  };
+                  double period = 1.0 / nRibs;
+                  double ribW = 0.44 * period;
+                  double zBase = 0.25, zTop = 0.52;
+                  for (int i = nRibs - 1; i >= 0; --i) {
+                      double x0 = i * period;
+                      double xRibR = x0 + ribW, xRibL = x0;
+                      if (i < nRibs - 1) poly.Add(new Vector2d(x0 + period, zBase));
+                      poly.Add(new Vector2d(xRibR, zBase));
+                      poly.Add(new Vector2d(xRibR - 0.06 * period, zTop));
+                      poly.Add(new Vector2d(xRibL + 0.06 * period, zTop));
+                      poly.Add(new Vector2d(xRibL, zBase));
+                  }
+                  var clean = new List<Vector2d>(poly.Count);
+                  for (int i = 0; i < poly.Count; ++i) {
+                      Vector2d p = poly[i];
+                      Vector2d prev = clean.Count > 0 ? clean[clean.Count - 1] : poly[poly.Count - 1];
+                      if ((p - prev).LengthSquared > 1e-18) clean.Add(p);
+                  }
+                  int m = clean.Count, ny = 12;
+                  double yLen = 1.0;
+                  var mesh = new DMesh3();
+                  var ringIds = new int[ny + 1][];
+                  for (int iy = 0; iy <= ny; ++iy) {
+                      double y = (yLen * iy) / ny;
+                      ringIds[iy] = new int[m];
+                      for (int k = 0; k < m; ++k) {
+                          double zOff = (clean[k].y > 0.30 && iy > 0 && iy < ny) ? 0.008 * Math.Sin(Math.PI * 2.0 * iy / ny) : 0.0;
+                          ringIds[iy][k] = mesh.AppendVertex(new Vector3d(clean[k].x, y, clean[k].y + zOff));
+                      }
+                  }
+                  for (int iy = 0; iy < ny; ++iy) {
+                      for (int k = 0; k < m; ++k) {
+                          int kn = (k + 1) % m;
+                          int a0 = ringIds[iy][k], b0 = ringIds[iy][kn];
+                          int a1 = ringIds[iy + 1][k], b1 = ringIds[iy + 1][kn];
+                          mesh.AppendTriangle(a0, a1, b1);
+                          mesh.AppendTriangle(a0, b1, b0);
+                      }
+                  }
+                  var ears = EarClipPolygon2d(clean);
+                  foreach (var tri in ears) {
+                      mesh.AppendTriangle(ringIds[0][tri.a], ringIds[0][tri.b], ringIds[0][tri.c]);
+                      mesh.AppendTriangle(ringIds[ny][tri.a], ringIds[ny][tri.c], ringIds[ny][tri.b]);
+                  }
+                  return mesh;
+              }
+
+              static List<Index3i> EarClipPolygon2d(List<Vector2d> pts)
+              {
+                  var idx = new List<int>(pts.Count);
+                  for (int i = 0; i < pts.Count; ++i) idx.Add(i);
+                  var tris = new List<Index3i>(pts.Count - 2);
+                  double Cross(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                  bool InTri(Vector2d p, Vector2d a, Vector2d b, Vector2d c) =>
+                      Cross(a, b, p) >= -1e-12 && Cross(b, c, p) >= -1e-12 && Cross(c, a, p) >= -1e-12;
+                  while (idx.Count > 3) {
+                      bool clipped = false;
+                      int n = idx.Count;
+                      for (int i = 0; i < n; ++i) {
+                          int ia = idx[(i + n - 1) % n], ib = idx[i], ic = idx[(i + 1) % n];
+                          if (Cross(pts[ia], pts[ib], pts[ic]) <= 1e-14) continue;
+                          bool anyIn = false;
+                          for (int j = 0; j < n; ++j) {
+                              int ip = idx[j];
+                              if (ip == ia || ip == ib || ip == ic) continue;
+                              if (InTri(pts[ip], pts[ia], pts[ib], pts[ic])) { anyIn = true; break; }
+                          }
+                          if (anyIn) continue;
+                          tris.Add(new Index3i(ia, ib, ic));
+                          idx.RemoveAt(i);
+                          clipped = true;
+                          break;
+                      }
+                      if (!clipped) break;
+                  }
+                  if (idx.Count == 3) tris.Add(new Index3i(idx[0], idx[1], idx[2]));
+                  return tris;
+              }
+
+              static string HashMesh(DMesh3 m)
+              {
+                  using var sha = SHA256.Create();
+                  var buf = new byte[24];
+                  void FeedInt(int v) { BitConverter.TryWriteBytes(buf.AsSpan(0, 4), v); sha.TransformBlock(buf, 0, 4, null, 0); }
+                  FeedInt(m.MaxVertexID); FeedInt(m.VertexCount);
+                  foreach (int vid in m.VertexIndices()) {
+                      FeedInt(vid);
+                      Vector3d v = m.GetVertex(vid);
+                      BitConverter.TryWriteBytes(buf.AsSpan(0, 8), BitConverter.DoubleToInt64Bits(v.x));
+                      BitConverter.TryWriteBytes(buf.AsSpan(8, 8), BitConverter.DoubleToInt64Bits(v.y));
+                      BitConverter.TryWriteBytes(buf.AsSpan(16, 8), BitConverter.DoubleToInt64Bits(v.z));
+                      sha.TransformBlock(buf, 0, 24, null, 0);
+                  }
+                  FeedInt(m.MaxTriangleID); FeedInt(m.TriangleCount);
+                  foreach (int tid in m.TriangleIndices()) {
+                      FeedInt(tid);
+                      Index3i t = m.GetTriangle(tid);
+                      FeedInt(t.a); FeedInt(t.b); FeedInt(t.c);
+                  }
+                  sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                  return Convert.ToHexString(sha.Hash);
+              }
+
+              static int Main(string[] args)
+              {
+                  CultureInfo.DefaultThreadCurrentCulture = ci;
+                  CultureInfo.CurrentCulture = ci;
+                  string meshArg = args[0];
+                  string id = meshArg == "BuriedConcaveRibs" ? "BuriedConcaveRibs" : Path.GetFileNameWithoutExtension(meshArg);
+                  int timeoutS = int.Parse(args[1], ci);
+                  bool clip = args[2] == "1";
+                  string outPath = args[3];
+
+                  DMesh3 mesh = meshArg == "BuriedConcaveRibs" ? BuildBuriedConcaveRibs(24) : Load(meshArg);
+                  double d = 0.05 * mesh.CachedBounds.DiagonalLength;
+
+                  using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutS));
+                  var op = new MeshMiteredOffset {
+                      Mesh = new DMesh3(mesh),
+                      Mode = MeshMiteredOffset.OffsetModes.Outward,
+                      Distance = d,
+                      MiterLimit = 4.0,
+                      SafeRounding = true,
+                      SimplifyFlatRegions = true,
+                      Cancellation = cts.Token
+                  };
+                  if (clip) {
+                      var f = typeof(MeshMiteredOffset).GetField("OutwardIdea5Clip", BindingFlags.Instance | BindingFlags.NonPublic);
+                      if (f != null) f.SetValue(op, true);
+                  }
+                  var provField = typeof(MeshMiteredOffset).GetField("ArrangementProvenanceHook", BindingFlags.Instance | BindingFlags.NonPublic);
+                  if (provField != null) {
+                      var hm = typeof(Program).GetMethod(nameof(OnSnap), BindingFlags.Static | BindingFlags.NonPublic);
+                      _lastSnap = null;
+                      provField.SetValue(op, Delegate.CreateDelegate(provField.FieldType, hm));
+                  }
+
+                  var sw = Stopwatch.StartNew();
+                  bool ok = false;
+                  string exc = null;
+                  try { ok = op.Compute(); }
+                  catch (Exception e) { exc = e.GetType().Name + ": " + e.Message; }
+                  sw.Stop();
+
+                  var row = new Dictionary<string, object> {
+                      ["id"] = id,
+                      ["clip"] = clip,
+                      ["tris"] = mesh.TriangleCount,
+                      ["ms"] = sw.ElapsedMilliseconds,
+                      ["status"] = op.Status.ToString(),
+                      ["cores"] = Environment.ProcessorCount
+                  };
+                  var octField = typeof(MeshMiteredOffset).GetField("Idea5OctreeMs", BindingFlags.Instance | BindingFlags.NonPublic);
+                  if (octField != null) row["idea5_octree_ms"] = Convert.ToInt64(octField.GetValue(op));
+
+                  ExactMeshBoolean boolOp = null;
+                  if (_lastSnap != null) {
+                      var bp = _lastSnap.GetType().GetField("Boolean", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                      if (bp != null) boolOp = bp.GetValue(_lastSnap) as ExactMeshBoolean;
+                  }
+
+                  if (exc != null) {
+                      row["verdict"] = "error"; row["error"] = exc;
+                  } else if (op.Status == MeshMiteredOffset.OffsetStatus.Cancelled) {
+                      row["verdict"] = "timeout";
+                  } else if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
+                      row["verdict"] = "refused"; row["error"] = op.Error ?? "";
+                  } else {
+                      DMesh3 res = op.Result;
+                      row["res_tris"] = res.TriangleCount;
+                      row["res_hash"] = HashMesh(res);
+                      string notClean = !res.IsClosed() ? "not closed"
+                          : !Invariance.AllFinite(res) ? "non-finite"
+                          : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+                      if (!string.IsNullOrEmpty(notClean)) {
+                          row["verdict"] = "not-clean"; row["not_clean"] = notClean;
+                      } else {
+                          var rep = MiteredOffsetOracle.CheckSampledContainment(mesh, res, MeshMiteredOffset.OffsetModes.Outward, d, 4.0);
+                          row["verdict"] = rep.Passed ? "ok" : "oracle-fail";
+                          if (!rep.Passed) row["oracle"] = rep.FailureSummary;
+                      }
+                  }
+
+                  if (boolOp != null) {
+                      var cg = new Dictionary<string, object>();
+                      foreach (string fn in new[] {
+                          "UsedCellGraph", "Patches", "PatchWindingEvaluated",
+                          "CellGraphPatches", "CellGraphCells", "CellGraphAnchorRays",
+                          "CellGraphChainReused", "CellGraphFastCase1", "CellGraphFastCase2", "CellGraphRadialFallbacks"
+                      }) {
+                          var fi = typeof(ExactMeshBoolean).GetField(fn, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                          if (fi != null) cg[fn] = fi.GetValue(boolOp);
+                          else {
+                              var pi = typeof(ExactMeshBoolean).GetProperty(fn, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                              if (pi != null) cg[fn] = pi.GetValue(boolOp);
+                          }
+                      }
+                      row["cell_graph"] = cg;
+                      row["counts"] = new Dictionary<string, long>(boolOp.Counts);
+                      row["phases"] = new Dictionary<string, long>(boolOp.PhaseMilliseconds);
+                      var arrProp = typeof(ExactMeshBoolean).GetProperty("Arrangement", BindingFlags.Instance | BindingFlags.NonPublic);
+                      var arr = arrProp?.GetValue(boolOp);
+                      if (arr != null) {
+                          var sc = arr.GetType().GetField("SegmentCrossings", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                          if (sc != null) row["arr_segment_crossings"] = Convert.ToInt64(sc.GetValue(arr));
+                          var cp = arr.GetType().GetField("CandidatePairs", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                          if (cp != null) row["arr_candidate_pairs"] = Convert.ToInt64(cp.GetValue(arr));
+                          var pp = arr.GetType().GetField("PredictedPieces", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                          if (pp != null) row["arr_predicted_pieces"] = Convert.ToInt64(pp.GetValue(arr));
+                      }
+                  }
+
+                  string json = JsonSerializer.Serialize(row);
+                  File.WriteAllText(outPath, json + Environment.NewLine);
+                  Console.WriteLine(json);
+                  return 0;
+              }
+          }
+          CS
+            dotnet build -c Release /tmp/clip2363/harness_${mode}/Harness.csproj -v q
+          done
+
+      - name: Run master control and experiment
+        run: |
+          if [ "${{ matrix.case_name }}" = "BuriedConcaveRibs" ]; then
+            MESH="BuriedConcaveRibs"
+          else
+            MESH=$(ls /tmp/clip2363/data/meshes/${{ matrix.case_name }}.* | head -n 1)
+          fi
+          echo "=== MASTER CONTROL (${{ matrix.case_name }}) ==="
+          dotnet /tmp/clip2363/harness_master/bin/Release/net10.0/Harness.dll "$MESH" 180 0 /tmp/clip2363/${{ matrix.case_name }}_master.json
+          echo "=== EXPERIMENT CLIP+CELLGRAPH (${{ matrix.case_name }}) ==="
+          dotnet /tmp/clip2363/harness_exp/bin/Release/net10.0/Harness.dll "$MESH" 180 1 /tmp/clip2363/${{ matrix.case_name }}_exp.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clip-cg-${{ matrix.case_name }}
+          path: |
+            /tmp/clip2363/${{ matrix.case_name }}_master.json
+            /tmp/clip2363/${{ matrix.case_name }}_exp.json

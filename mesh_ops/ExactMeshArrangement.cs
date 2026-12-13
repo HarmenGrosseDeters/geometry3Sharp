@@ -1006,6 +1006,40 @@ namespace g3
                 ExactPoint3.ToDouble(p.Y + Center[1] * p.W, p.W, ScaleExp), ExactPoint3.ToDouble(p.Z + Center[2] * p.W, p.W, ScaleExp));
         }
 
+        internal Idea5CoveredClipper Idea5Clipper;
+        internal bool[] ClippedPoints;
+        internal long Idea5SegsDropped, Idea5SegsStraddled, Idea5SegsKept, Idea5PtsDropped;
+        List<int>[] idea5ClippedByTri;
+
+        [MethodImpl(JitHints.Optimize)]
+        internal bool TryPointInputBox(int id, out Vector3d lo, out Vector3d hi)
+        {
+            if (keys[id].Kind == PointKind.Input) {
+                lo = hi = inputCoords[id];
+                return true;
+            }
+            Vector3d a = approx[id];
+            double e = approxErr[id];
+            if (double.IsNaN(e) || double.IsInfinity(e) || finite(a) == false) {
+                lo = hi = Vector3d.Zero;
+                return false;
+            }
+            lo = Vector3d.Zero;
+            hi = Vector3d.Zero;
+            for (int k = 0; k < 3; ++k) {
+                double padG = 4.0 * U * (Math.Abs(a[k]) + Math.Abs(centerD[k]) + e);
+                double l = ExactPoint3.ScaleB(a[k] + centerD[k] - e - padG, ScaleExp);
+                double h = ExactPoint3.ScaleB(a[k] + centerD[k] + e + padG, ScaleExp);
+                if (double.IsNaN(l) || double.IsInfinity(l) || double.IsNaN(h) || double.IsInfinity(h)) {
+                    lo = hi = Vector3d.Zero;
+                    return false;
+                }
+                lo[k] = l;
+                hi[k] = h;
+            }
+            return true;
+        }
+
 
 
         // order of the points: by a generic linear function a . p (few points with different coordinates have equal
@@ -1566,6 +1600,9 @@ namespace g3
             crossMeshMask = null;
             PostCulled = null;
             PostCulledCount = 0;
+            ClippedPoints = null;
+            idea5ClippedByTri = null;
+            Idea5SegsDropped = 0; Idea5SegsStraddled = 0; Idea5SegsKept = 0; Idea5PtsDropped = 0;
         }
 
         /// <summary>
@@ -1627,6 +1664,8 @@ namespace g3
                     return;
                 }
             }
+            if (Idea5Clipper != null)
+                idea5ClippedByTri = new List<int>[Triangles.Count];
             int before = PointCount;
             gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
                 if (Cancellation.IsCancellationRequested == false)
@@ -1637,6 +1676,17 @@ namespace g3
                 return;
             if (PointCount > before)
                 merge_points();
+            if (idea5ClippedByTri != null) {
+                var clipped = new bool[PointCount];
+                for (int ti = 0; ti < idea5ClippedByTri.Length; ++ti) {
+                    List<int> list = idea5ClippedByTri[ti];
+                    if (list == null) continue;
+                    for (int k = 0; k < list.Count; ++k)
+                        clipped[Canonical(list[k])] = true;
+                }
+                ClippedPoints = clipped;
+                idea5ClippedByTri = null;
+            }
             clock.Lap("merge.points2");
             if (cancelled())
                 return;
@@ -2999,79 +3049,93 @@ namespace g3
             Culled = new bool[Triangles.Count];
             CulledCount = 0;
             CullTests = 0;
-            if (CullOutsideOf is null || CullTest is null)
-                return;
-            CullPrepare?.Invoke();
-            var free = new bool[Triangles.Count];
-            var parent = new int[Triangles.Count];
-            var outside = new bool[Triangles.Count];
-            var atPoint = new int[PointCount];
             int culled = 0, tests = 0;
-            foreach (int m0 in CullOutsideOf) {
-                if (m0 < 0 || m0 >= Meshes.Count)
-                    continue;
-                TriangleBoxTree tree = trees[m0];
-                AxisAlignedBox3d meshBox = AxisAlignedBox3d.Empty;
-                foreach (AxisAlignedBox3d bx in boxes[m0])
-                    meshBox.Contain(bx);
-                Array.Clear(free, 0, free.Length);
-                for (int m = 0; m < Meshes.Count; ++m) {
-                    if (m == m0)
+            if (!(CullOutsideOf is null) && !(CullTest is null)) {
+                CullPrepare?.Invoke();
+                var free = new bool[Triangles.Count];
+                var parent = new int[Triangles.Count];
+                var outside = new bool[Triangles.Count];
+                var atPoint = new int[PointCount];
+                foreach (int m0 in CullOutsideOf) {
+                    if (m0 < 0 || m0 >= Meshes.Count)
                         continue;
+                    TriangleBoxTree tree = trees[m0];
+                    AxisAlignedBox3d meshBox = AxisAlignedBox3d.Empty;
+                    foreach (AxisAlignedBox3d bx in boxes[m0])
+                        meshBox.Contain(bx);
+                    Array.Clear(free, 0, free.Length);
+                    for (int m = 0; m < Meshes.Count; ++m) {
+                        if (m == m0)
+                            continue;
+                        List<int> tris = MeshTriangles[m];
+                        gParallel.ForRange(tris.Count, (k) => {
+                            int ti = tris[k];
+                            if (Triangles[ti].Degenerate || Culled[ti])
+                                return;
+                            AxisAlignedBox3d bx = boxes[m][k];
+                            // (closed boxes: touching counts as meeting)
+                            bool missesMeshBox = meshBox.Max.x < bx.Min.x || bx.Max.x < meshBox.Min.x || meshBox.Max.y < bx.Min.y
+                                || bx.Max.y < meshBox.Min.y || meshBox.Max.z < bx.Min.z || bx.Max.z < meshBox.Min.z;
+                            // (no shared counter: the culled triangles are counted once, at the end)
+                            if (missesMeshBox)
+                                Culled[ti] = true;
+                            else
+                                free[ti] = tree.Any(bx) == false;
+                        });
+                    }
+                    // connected sets by common corners (union-find, the smaller triangle index as the root)
+                    for (int ti = 0; ti < parent.Length; ++ti)
+                        parent[ti] = ti;
+                    Func<int, int> find = (x) => {
+                        while (parent[x] != x) {
+                            parent[x] = parent[parent[x]];
+                            x = parent[x];
+                        }
+                        return x;
+                    };
+                    for (int p = 0; p < atPoint.Length; ++p)
+                        atPoint[p] = -1;
+                    for (int ti = 0; ti < Triangles.Count; ++ti) {
+                        if (free[ti] == false)
+                            continue;
+                        Index3i c = Triangles[ti].Corners;
+                        for (int k = 0; k < 3; ++k) {
+                            int other = atPoint[c[k]];
+                            if (other >= 0) {
+                                int ra = find(ti), rb = find(other);
+                                if (ra != rb) {
+                                    if (ra < rb) parent[rb] = ra; else parent[ra] = rb;
+                                }
+                            } else
+                                atPoint[c[k]] = ti;
+                        }
+                    }
+                    var roots = new List<int>();
+                    for (int ti = 0; ti < Triangles.Count; ++ti)
+                        if (free[ti] && find(ti) == ti)
+                            roots.Add(ti);
+                    Array.Clear(outside, 0, outside.Length);
+                    int mesh = m0;
+                    gParallel.ForRange(roots.Count, (k) => outside[roots[k]] = CullTest(mesh, roots[k]));
+                    for (int ti = 0; ti < Triangles.Count; ++ti)
+                        if (free[ti] && outside[find(ti)])
+                            Culled[ti] = true;
+                    tests += roots.Count;
+                }
+            }
+            if (Idea5Clipper != null) {
+                Idea5CoveredClipper clipper = Idea5Clipper;
+                for (int m = 0; m < Meshes.Count; ++m) {
                     List<int> tris = MeshTriangles[m];
+                    List<AxisAlignedBox3d> mBoxes = boxes[m];
                     gParallel.ForRange(tris.Count, (k) => {
                         int ti = tris[k];
                         if (Triangles[ti].Degenerate || Culled[ti])
                             return;
-                        AxisAlignedBox3d bx = boxes[m][k];
-                        // (closed boxes: touching counts as meeting)
-                        bool missesMeshBox = meshBox.Max.x < bx.Min.x || bx.Max.x < meshBox.Min.x || meshBox.Max.y < bx.Min.y
-                            || bx.Max.y < meshBox.Min.y || meshBox.Max.z < bx.Min.z || bx.Max.z < meshBox.Min.z;
-                        // (no shared counter: the culled triangles are counted once, at the end)
-                        if (missesMeshBox)
+                        if (clipper.IsTriCovered(mBoxes[k]))
                             Culled[ti] = true;
-                        else
-                            free[ti] = tree.Any(bx) == false;
                     });
                 }
-                // connected sets by common corners (union-find, the smaller triangle index as the root)
-                for (int ti = 0; ti < parent.Length; ++ti)
-                    parent[ti] = ti;
-                Func<int, int> find = (x) => {
-                    while (parent[x] != x) {
-                        parent[x] = parent[parent[x]];
-                        x = parent[x];
-                    }
-                    return x;
-                };
-                for (int p = 0; p < atPoint.Length; ++p)
-                    atPoint[p] = -1;
-                for (int ti = 0; ti < Triangles.Count; ++ti) {
-                    if (free[ti] == false)
-                        continue;
-                    Index3i c = Triangles[ti].Corners;
-                    for (int k = 0; k < 3; ++k) {
-                        int other = atPoint[c[k]];
-                        if (other >= 0) {
-                            int ra = find(ti), rb = find(other);
-                            if (ra != rb) {
-                                if (ra < rb) parent[rb] = ra; else parent[ra] = rb;
-                            }
-                        } else
-                            atPoint[c[k]] = ti;
-                    }
-                }
-                var roots = new List<int>();
-                for (int ti = 0; ti < Triangles.Count; ++ti)
-                    if (free[ti] && find(ti) == ti)
-                        roots.Add(ti);
-                Array.Clear(outside, 0, outside.Length);
-                int mesh = m0;
-                gParallel.ForRange(roots.Count, (k) => outside[roots[k]] = CullTest(mesh, roots[k]));
-                for (int ti = 0; ti < Triangles.Count; ++ti)
-                    if (free[ti] && outside[find(ti)])
-                        Culled[ti] = true;
-                tests += roots.Count;
             }
             for (int ti = 0; ti < Triangles.Count; ++ti)
                 if (Culled[ti])
@@ -4422,8 +4486,22 @@ namespace g3
             scratch.ResetForNext();
             // coincident points of different constructions are merged
             var points = new HashSet<int>();
-            foreach (int p in t.Points)
-                points.Add(Canonical(p));
+            Idea5CoveredClipper clipper = Idea5Clipper;
+            if (clipper != null) {
+                long ptsDropped = 0;
+                foreach (int p in t.Points) {
+                    int cp = Canonical(p);
+                    if (clipper.IsPointCovered(this, cp))
+                        ptsDropped++;
+                    else
+                        points.Add(cp);
+                }
+                if (ptsDropped > 0)
+                    System.Threading.Interlocked.Add(ref Idea5PtsDropped, ptsDropped);
+            } else {
+                foreach (int p in t.Points)
+                    points.Add(Canonical(p));
+            }
             t.Points = points;
             // (#1630, RegionClipping: the clips of flat edges of embedded regions become ghosts: no constraint, but their crossings with the constraints stay vertices,
             // and so do their ends on a constraint or on a side that is not flat; a function of the constraint segments and the sides, the same in every triangle that has them)
@@ -4442,9 +4520,25 @@ namespace g3
                 if (ghosts != null)
                     t.Segments = reals;
             }
-            for (int k = 0; k < t.Segments.Count; ++k) {
-                Segment s = t.Segments[k];
-                t.Segments[k] = new Segment(Canonical(s.P), Canonical(s.Q), s.Line);
+            if (clipper != null && t.Segments.Count > 0) {
+                var clippedSegs = new List<Segment>(t.Segments.Count);
+                var clippedPts = new List<int>();
+                long segDrop = 0, segStraddle = 0, segKept = 0;
+                for (int k = 0; k < t.Segments.Count; ++k) {
+                    Segment s = t.Segments[k];
+                    clipper.ClipSegment(this, Canonical(s.P), Canonical(s.Q), s.Line, clippedSegs, clippedPts, ref segDrop, ref segStraddle, ref segKept);
+                }
+                t.Segments = clippedSegs;
+                if (clippedPts.Count > 0)
+                    idea5ClippedByTri[ti] = clippedPts;
+                if (segDrop > 0) System.Threading.Interlocked.Add(ref Idea5SegsDropped, segDrop);
+                if (segStraddle > 0) System.Threading.Interlocked.Add(ref Idea5SegsStraddled, segStraddle);
+                if (segKept > 0) System.Threading.Interlocked.Add(ref Idea5SegsKept, segKept);
+            } else {
+                for (int k = 0; k < t.Segments.Count; ++k) {
+                    Segment s = t.Segments[k];
+                    t.Segments[k] = new Segment(Canonical(s.P), Canonical(s.Q), s.Line);
+                }
             }
             // unique segments
             // deterministic order (the pairs were intersected in parallel)
@@ -5024,6 +5118,359 @@ namespace g3
                                 arr.test_ghost_against_real(t, ti, g, real[k]);
                         }
                     }
+                }
+            }
+        }
+
+        internal sealed class Idea5CoveredClipper
+        {
+            readonly double[] minX, minY, minZ, maxX, maxY, maxZ;
+            readonly byte[] state; // 0 = Internal, 1 = Covered, 2 = Uncovered
+            readonly int[] firstKid;
+
+            public Idea5CoveredClipper(double[] minX, double[] minY, double[] minZ,
+                double[] maxX, double[] maxY, double[] maxZ, byte[] state, int[] firstKid)
+            {
+                this.minX = minX; this.minY = minY; this.minZ = minZ;
+                this.maxX = maxX; this.maxY = maxY; this.maxZ = maxZ;
+                this.state = state; this.firstKid = firstKid;
+            }
+
+            // 0 = all uncovered, 1 = all covered, 2 = mixed, -1 = disjoint
+            [MethodImpl(JitHints.Optimize)]
+            int classify_box_node(int ni, Vector3d bMin, Vector3d bMax)
+            {
+                if (bMax.x < minX[ni] || bMin.x > maxX[ni]
+                    || bMax.y < minY[ni] || bMin.y > maxY[ni]
+                    || bMax.z < minZ[ni] || bMin.z > maxZ[ni])
+                    return -1;
+                byte st = state[ni];
+                if (st == 1) return 1;
+                if (st == 2) return 0;
+                int fk = firstKid[ni];
+                bool sawCov = false, sawUnc = false;
+                for (int k = 0; k < 8; ++k) {
+                    int r = classify_box_node(fk + k, bMin, bMax);
+                    if (r < 0) continue;
+                    if (r == 2) return 2;
+                    if (r == 1) sawCov = true;
+                    else sawUnc = true;
+                    if (sawCov && sawUnc) return 2;
+                }
+                if (sawCov) return 1;
+                if (sawUnc) return 0;
+                return -1;
+            }
+
+            int classify_box(Vector3d bMin, Vector3d bMax)
+            {
+                if (state == null || state.Length == 0)
+                    return 0;
+                bool extendsOut = bMin.x < minX[0] || bMax.x > maxX[0]
+                    || bMin.y < minY[0] || bMax.y > maxY[0]
+                    || bMin.z < minZ[0] || bMax.z > maxZ[0];
+                int inside = classify_box_node(0, bMin, bMax);
+                if (inside < 0)
+                    return 0;
+                if (extendsOut)
+                    return inside == 0 ? 0 : 2;
+                return inside;
+            }
+
+            public bool IsTriCovered(AxisAlignedBox3d box)
+            {
+                return classify_box(box.Min, box.Max) == 1;
+            }
+
+            static void axis_plane_eq(double v, int axis, ExactMeshArrangement arr, out BigInteger coeff, out BigInteger rhs)
+            {
+                BigInteger m; int e;
+                ExactPoint3.Decompose(v, out m, out e);
+                int se = arr.ScaleExp;
+                if (se >= e) {
+                    int sh = se - e;
+                    coeff = BigInteger.One << sh;
+                    rhs = m - (arr.Center[axis] << sh);
+                } else {
+                    int sh = e - se;
+                    coeff = BigInteger.One;
+                    rhs = (m.IsZero ? BigInteger.Zero : (m << sh)) - arr.Center[axis];
+                }
+            }
+
+            static Plane make_axis_plane(int axis, double coord, ExactMeshArrangement arr)
+            {
+                BigInteger coeff, rhs;
+                axis_plane_eq(coord, axis, arr, out coeff, out rhs);
+                if (axis == 0) return new Plane(coeff, BigInteger.Zero, BigInteger.Zero, rhs);
+                if (axis == 1) return new Plane(BigInteger.Zero, coeff, BigInteger.Zero, rhs);
+                return new Plane(BigInteger.Zero, BigInteger.Zero, coeff, rhs);
+            }
+
+            static int cmp_exact_coord(ExactPoint3 p, int axis, double v, ExactMeshArrangement arr)
+            {
+                BigInteger coeff, rhs;
+                axis_plane_eq(v, axis, arr, out coeff, out rhs);
+                return (p[axis] * coeff).CompareTo(rhs * p.W);
+            }
+
+            bool is_exact_point_covered_node(int ni, ExactPoint3 p, ExactMeshArrangement arr)
+            {
+                byte st = state[ni];
+                if (st == 1) return true;
+                if (st == 2) return false;
+                double mx = 0.5 * (minX[ni] + maxX[ni]);
+                double my = 0.5 * (minY[ni] + maxY[ni]);
+                double mz = 0.5 * (minZ[ni] + maxZ[ni]);
+                int sx = cmp_exact_coord(p, 0, mx, arr);
+                int sy = cmp_exact_coord(p, 1, my, arr);
+                int sz = cmp_exact_coord(p, 2, mz, arr);
+                int x0 = sx <= 0 ? 0 : 1, x1 = sx >= 0 ? 1 : 0;
+                int y0 = sy <= 0 ? 0 : 1, y1 = sy >= 0 ? 1 : 0;
+                int z0 = sz <= 0 ? 0 : 1, z1 = sz >= 0 ? 1 : 0;
+                int fk = firstKid[ni];
+                for (int ix = x0; ix <= x1; ++ix)
+                    for (int iy = y0; iy <= y1; ++iy)
+                        for (int iz = z0; iz <= z1; ++iz)
+                            if (!is_exact_point_covered_node(fk + (ix | (iy << 1) | (iz << 2)), p, arr))
+                                return false;
+                return true;
+            }
+
+            bool is_exact_point_covered(ExactPoint3 p, ExactMeshArrangement arr)
+            {
+                if (state == null || state.Length == 0)
+                    return false;
+                if (cmp_exact_coord(p, 0, minX[0], arr) <= 0 || cmp_exact_coord(p, 0, maxX[0], arr) >= 0) return false;
+                if (cmp_exact_coord(p, 1, minY[0], arr) <= 0 || cmp_exact_coord(p, 1, maxY[0], arr) >= 0) return false;
+                if (cmp_exact_coord(p, 2, minZ[0], arr) <= 0 || cmp_exact_coord(p, 2, maxZ[0], arr) >= 0) return false;
+                return is_exact_point_covered_node(0, p, arr);
+            }
+
+            public bool IsPointCovered(ExactMeshArrangement arr, int pointId)
+            {
+                Vector3d lo, hi;
+                if (arr.TryPointInputBox(pointId, out lo, out hi)) {
+                    int cls = classify_box(lo, hi);
+                    if (cls == 1) return true;
+                    if (cls == 0) return false;
+                }
+                return is_exact_point_covered(arr.Exact(pointId), arr);
+            }
+
+            public bool IsPieceCovered(ExactMeshArrangement arr, OutputTriangle ot)
+            {
+                Vector3d loA, hiA, loB, hiB, loC, hiC;
+                if (arr.TryPointInputBox(ot.A, out loA, out hiA)
+                    && arr.TryPointInputBox(ot.B, out loB, out hiB)
+                    && arr.TryPointInputBox(ot.C, out loC, out hiC)) {
+                    Vector3d cLo = (loA + loB + loC) * (1.0 / 3.0);
+                    Vector3d cHi = (hiA + hiB + hiC) * (1.0 / 3.0);
+                    double pad = 1e-12 * (Math.Abs(cLo.x) + Math.Abs(cLo.y) + Math.Abs(cLo.z)
+                        + Math.Abs(cHi.x) + Math.Abs(cHi.y) + Math.Abs(cHi.z)) + 1e-300;
+                    int cls = classify_box(cLo - pad * Vector3d.One, cHi + pad * Vector3d.One);
+                    if (cls == 1) return true;
+                    if (cls == 0) return false;
+                }
+                ExactPoint3 a = arr.Exact(ot.A), b = arr.Exact(ot.B), c = arr.Exact(ot.C);
+                BigInteger bc = b.W * c.W, ac = a.W * c.W, ab = a.W * b.W;
+                BigInteger x = a.X * bc + b.X * ac + c.X * ab;
+                BigInteger y = a.Y * bc + b.Y * ac + c.Y * ab;
+                BigInteger z = a.Z * bc + b.Z * ac + c.Z * ab;
+                BigInteger w = 3 * a.W * bc;
+                return is_exact_point_covered(ExactPoint3.Create(x, y, z, w), arr);
+            }
+
+            struct ParamPt
+            {
+                public BigInteger Num, Den;
+                public int Axis;
+                public double Coord;
+                public bool IsZero { get { return Num.IsZero; } }
+                public bool IsOne { get { return Num == Den; } }
+                public static ParamPt Zero { get { return new ParamPt { Num = BigInteger.Zero, Den = BigInteger.One, Axis = -1, Coord = 0 }; } }
+                public static ParamPt One { get { return new ParamPt { Num = BigInteger.One, Den = BigInteger.One, Axis = -1, Coord = 0 }; } }
+                public static int Compare(ParamPt a, ParamPt b) { return (a.Num * b.Den).CompareTo(b.Num * a.Den); }
+            }
+
+            struct ParamInterval
+            {
+                public ParamPt A, B;
+            }
+
+            struct SegParam
+            {
+                public BigInteger Px, Py, Pz, Dx, Dy, Dz, W;
+                public ExactMeshArrangement Arr;
+                public BigInteger PAxis(int a) { return a == 0 ? Px : (a == 1 ? Py : Pz); }
+                public BigInteger DAxis(int a) { return a == 0 ? Dx : (a == 1 ? Dy : Dz); }
+
+                public int SignAt(int axis, double v, BigInteger tNum, BigInteger tDen)
+                {
+                    BigInteger coeff, rhs;
+                    axis_plane_eq(v, axis, Arr, out coeff, out rhs);
+                    BigInteger lhs = (PAxis(axis) * tDen + DAxis(axis) * tNum) * coeff;
+                    BigInteger r = rhs * W * tDen;
+                    return lhs.CompareTo(r);
+                }
+
+                public bool TryCross(int axis, double v, ParamPt lo, ParamPt hi, out ParamPt t)
+                {
+                    BigInteger d = DAxis(axis);
+                    if (d.IsZero) { t = default(ParamPt); return false; }
+                    BigInteger coeff, rhs;
+                    axis_plane_eq(v, axis, Arr, out coeff, out rhs);
+                    BigInteger num = rhs * W - PAxis(axis) * coeff;
+                    BigInteger den = d * coeff;
+                    if (den.Sign < 0) { num = -num; den = -den; }
+                    if ((num * lo.Den).CompareTo(lo.Num * den) <= 0) { t = default(ParamPt); return false; }
+                    if ((num * hi.Den).CompareTo(hi.Num * den) >= 0) { t = default(ParamPt); return false; }
+                    t = new ParamPt { Num = num, Den = den, Axis = axis, Coord = v };
+                    return true;
+                }
+            }
+
+            static void add_uncovered_interval(List<ParamInterval> list, ParamPt a, ParamPt b)
+            {
+                if (ParamPt.Compare(a, b) >= 0) return;
+                list.Add(new ParamInterval { A = a, B = b });
+            }
+
+            void clip_node(int ni, ref SegParam sp, ParamPt tLo, ParamPt tHi, List<ParamInterval> outList)
+            {
+                byte st = state[ni];
+                if (st == 1) return;
+                if (st == 2) { add_uncovered_interval(outList, tLo, tHi); return; }
+                double mx = 0.5 * (minX[ni] + maxX[ni]);
+                double my = 0.5 * (minY[ni] + maxY[ni]);
+                double mz = 0.5 * (minZ[ni] + maxZ[ni]);
+                ParamPt c1 = default(ParamPt), c2 = default(ParamPt), c3 = default(ParamPt);
+                int count = 1;
+                ParamPt tx, ty, tz;
+                if (sp.TryCross(0, mx, tLo, tHi, out tx)) { if (count == 1) c1 = tx; else if (count == 2) c2 = tx; else c3 = tx; count++; }
+                if (sp.TryCross(1, my, tLo, tHi, out ty)) { if (count == 1) c1 = ty; else if (count == 2) c2 = ty; else c3 = ty; count++; }
+                if (sp.TryCross(2, mz, tLo, tHi, out tz)) { if (count == 1) c1 = tz; else if (count == 2) c2 = tz; else c3 = tz; count++; }
+                var pts = new ParamPt[count + 1];
+                pts[0] = tLo;
+                if (count > 1) pts[1] = c1;
+                if (count > 2) pts[2] = c2;
+                if (count > 3) pts[3] = c3;
+                pts[count] = tHi;
+                for (int i = 2; i < count; ++i) {
+                    ParamPt key = pts[i];
+                    int j = i - 1;
+                    while (j >= 1 && ParamPt.Compare(pts[j], key) > 0) { pts[j + 1] = pts[j]; j--; }
+                    pts[j + 1] = key;
+                }
+                int fk = firstKid[ni];
+                for (int s = 0; s < count; ++s) {
+                    ParamPt a = pts[s], b = pts[s + 1];
+                    if (ParamPt.Compare(a, b) >= 0) continue;
+                    BigInteger midNum = a.Num * b.Den + b.Num * a.Den;
+                    BigInteger midDen = (a.Den * b.Den) << 1;
+                    int sx = sp.SignAt(0, mx, midNum, midDen);
+                    int sy = sp.SignAt(1, my, midNum, midDen);
+                    int sz = sp.SignAt(2, mz, midNum, midDen);
+                    int x0 = sx <= 0 ? 0 : 1, x1 = sx >= 0 ? 1 : 0;
+                    int y0 = sy <= 0 ? 0 : 1, y1 = sy >= 0 ? 1 : 0;
+                    int z0 = sz <= 0 ? 0 : 1, z1 = sz >= 0 ? 1 : 0;
+                    for (int ix = x0; ix <= x1; ++ix)
+                        for (int iy = y0; iy <= y1; ++iy)
+                            for (int iz = z0; iz <= z1; ++iz)
+                                clip_node(fk + (ix | (iy << 1) | (iz << 2)), ref sp, a, b, outList);
+                }
+            }
+
+            public void ClipSegment(ExactMeshArrangement arr, int p, int q, int line,
+                List<Segment> outSegs, List<int> outClippedPts,
+                ref long dropped, ref long straddled, ref long keptIn)
+            {
+                if (p == q) { outSegs.Add(new Segment(p, q, line)); keptIn++; return; }
+                if (arr.ComparePoints(p, q) > 0) { int tmp = p; p = q; q = tmp; }
+                Vector3d loP, hiP, loQ, hiQ;
+                if (arr.TryPointInputBox(p, out loP, out hiP) && arr.TryPointInputBox(q, out loQ, out hiQ)) {
+                    Vector3d bMin = new Vector3d(loP.x < loQ.x ? loP.x : loQ.x, loP.y < loQ.y ? loP.y : loQ.y, loP.z < loQ.z ? loP.z : loQ.z);
+                    Vector3d bMax = new Vector3d(hiP.x > hiQ.x ? hiP.x : hiQ.x, hiP.y > hiQ.y ? hiP.y : hiQ.y, hiP.z > hiQ.z ? hiP.z : hiQ.z);
+                    int cls = classify_box(bMin, bMax);
+                    if (cls == 0) { outSegs.Add(new Segment(p, q, line)); keptIn++; return; }
+                    if (cls == 1) { dropped++; return; }
+                }
+                ExactPoint3 ep = arr.Exact(p), eq = arr.Exact(q);
+                BigInteger px = ep.X * eq.W, py = ep.Y * eq.W, pz = ep.Z * eq.W;
+                BigInteger qx = eq.X * ep.W, qy = eq.Y * ep.W, qz = eq.Z * ep.W;
+                BigInteger dx = qx - px, dy = qy - py, dz = qz - pz;
+                BigInteger W = ep.W * eq.W;
+                if (dx.IsZero && dy.IsZero && dz.IsZero) {
+                    if (is_exact_point_covered(ep, arr)) { dropped++; return; }
+                    outSegs.Add(new Segment(p, q, line)); keptIn++; return;
+                }
+                var sp = new SegParam { Px = px, Py = py, Pz = pz, Dx = dx, Dy = dy, Dz = dz, W = W, Arr = arr };
+                ParamPt t0 = ParamPt.Zero, t1 = ParamPt.One;
+                ParamPt inLo = t0, inHi = t1;
+                bool entersRoot = true;
+                for (int axis = 0; axis < 3 && entersRoot; ++axis) {
+                    double rLo = axis == 0 ? minX[0] : (axis == 1 ? minY[0] : minZ[0]);
+                    double rHi = axis == 0 ? maxX[0] : (axis == 1 ? maxY[0] : maxZ[0]);
+                    BigInteger d = sp.DAxis(axis);
+                    if (d.IsZero) {
+                        int sLo = sp.SignAt(axis, rLo, BigInteger.Zero, BigInteger.One);
+                        int sHi = sp.SignAt(axis, rHi, BigInteger.Zero, BigInteger.One);
+                        if (sLo < 0 || sHi > 0) entersRoot = false;
+                        continue;
+                    }
+                    ParamPt cr;
+                    if (sp.TryCross(axis, rLo, inLo, inHi, out cr)) {
+                        if (d.Sign > 0) inLo = cr; else inHi = cr;
+                    } else {
+                        BigInteger midN = inLo.Num * inHi.Den + inHi.Num * inLo.Den;
+                        BigInteger midD = (inLo.Den * inHi.Den) << 1;
+                        if (sp.SignAt(axis, rLo, midN, midD) < 0) entersRoot = false;
+                    }
+                    if (!entersRoot) break;
+                    if (sp.TryCross(axis, rHi, inLo, inHi, out cr)) {
+                        if (d.Sign > 0) inHi = cr; else inLo = cr;
+                    } else {
+                        BigInteger midN = inLo.Num * inHi.Den + inHi.Num * inLo.Den;
+                        BigInteger midD = (inLo.Den * inHi.Den) << 1;
+                        if (sp.SignAt(axis, rHi, midN, midD) > 0) entersRoot = false;
+                    }
+                }
+                if (!entersRoot || ParamPt.Compare(inLo, inHi) >= 0) {
+                    outSegs.Add(new Segment(p, q, line)); keptIn++; return;
+                }
+                var raw = new List<ParamInterval>();
+                if (ParamPt.Compare(t0, inLo) < 0) add_uncovered_interval(raw, t0, inLo);
+                clip_node(0, ref sp, inLo, inHi, raw);
+                if (ParamPt.Compare(inHi, t1) < 0) add_uncovered_interval(raw, inHi, t1);
+                if (raw.Count == 0) { dropped++; return; }
+                for (int i = 1; i < raw.Count; ++i) {
+                    ParamInterval key = raw[i];
+                    int j = i - 1;
+                    while (j >= 0 && ParamPt.Compare(raw[j].A, key.A) > 0) { raw[j + 1] = raw[j]; j--; }
+                    raw[j + 1] = key;
+                }
+                var merged = new List<ParamInterval>(raw.Count);
+                ParamInterval cur = raw[0];
+                for (int i = 1; i < raw.Count; ++i) {
+                    if (ParamPt.Compare(raw[i].A, cur.B) <= 0) {
+                        if (ParamPt.Compare(raw[i].B, cur.B) > 0) cur.B = raw[i].B;
+                    } else {
+                        merged.Add(cur);
+                        cur = raw[i];
+                    }
+                }
+                merged.Add(cur);
+                if (merged.Count == 1 && merged[0].A.IsZero && merged[0].B.IsOne) {
+                    outSegs.Add(new Segment(p, q, line)); keptIn++; return;
+                }
+                straddled++;
+                for (int i = 0; i < merged.Count; ++i) {
+                    ParamInterval iv = merged[i];
+                    int pa = iv.A.IsZero ? p : arr.EdgePlanePoint(p, q, make_axis_plane(iv.A.Axis, iv.A.Coord, arr));
+                    int pb = iv.B.IsOne ? q : arr.EdgePlanePoint(p, q, make_axis_plane(iv.B.Axis, iv.B.Coord, arr));
+                    if (pa != p) outClippedPts.Add(pa);
+                    if (pb != q) outClippedPts.Add(pb);
+                    if (pa != pb) outSegs.Add(new Segment(pa, pb, line));
                 }
             }
         }

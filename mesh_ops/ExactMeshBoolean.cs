@@ -841,6 +841,8 @@ namespace g3
         internal bool[] CellGraphBlockedPoints;
         internal bool[] CellGraphCoveredPieces;
         internal int[] CellGraphCoveredWinding;
+        internal ExactMeshArrangement.Idea5CoveredClipper Idea5Clipper;
+        static readonly int[] idea5CoveredWinding = new[] { 0, 2 };
         // for tests: the arrangement of the last Compute
         internal ExactMeshArrangement Arrangement { get { return arr; } }
         // for tests (the certifying checker, tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs): keep what the
@@ -1268,7 +1270,10 @@ namespace g3
                     arr.CullTest = cull_outside;
                 }
             }
+            arr.Idea5Clipper = Idea5Clipper;
             arr.Compute();
+            if (arr.ClippedPoints != null)
+                CellGraphBlockedPoints = arr.ClippedPoints;
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
             ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
@@ -1279,6 +1284,13 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            Counts["segment_crossings"] = arr.SegmentCrossings;
+            if (Idea5Clipper != null) {
+                Counts["idea5_segs_dropped"] = arr.Idea5SegsDropped;
+                Counts["idea5_segs_straddled"] = arr.Idea5SegsStraddled;
+                Counts["idea5_segs_kept"] = arr.Idea5SegsKept;
+                Counts["idea5_pts_dropped"] = arr.Idea5PtsDropped;
+            }
             // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
             Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
             Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;
@@ -2464,30 +2476,43 @@ namespace g3
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
                     int fallbackCount = 0;
+                    int covSkipCount = 0;
                     if (Cancellation.IsCancellationRequested == false && cgFallbackFirsts != null && cgFallbackFirsts.Count > 0) {
                         List<int> fbFirsts = cgFallbackFirsts;
                         List<int> fbW0 = cgFallbackW0;
                         bool reuseW0 = cgFallbackReuseW0;
                         bool[] covPieces = CellGraphCoveredPieces;
                         int[] covWinding = CellGraphCoveredWinding;
+                        ExactMeshArrangement.Idea5CoveredClipper clipper = Idea5Clipper;
                         fallbackCount = fbFirsts.Count;
+                        var covSkipped = new bool[fallbackCount];
                         gParallel.ForRange(fallbackCount, () => new List<int>(), (k, candidates) => {
                             if (Cancellation.IsCancellationRequested)
                                 return;
                             int r = fbFirsts[k];
                             if (covPieces != null && covWinding != null && r < covPieces.Length && covPieces[r]) {
                                 patchWinding[find_const(parent, r)] = covWinding;
+                                covSkipped[k] = true;
+                                return;
+                            }
+                            if (clipper != null && clipper.IsPieceCovered(arr, output[r])) {
+                                patchWinding[find_const(parent, r)] = idea5CoveredWinding;
+                                covSkipped[k] = true;
                                 return;
                             }
                             patchWinding[find_const(parent, r)] = reuseW0
                                 ? patch_winding_with_w0(r, fbW0[k], stack[r], closedTree, candidates)
                                 : patch_winding(r, stack[r], closedTree, noOpen, candidates);
                         });
+                        for (int k = 0; k < fallbackCount; ++k)
+                            if (covSkipped[k]) covSkipCount++;
                     }
+                    if (Idea5Clipper != null)
+                        Counts["idea5_cov_skip"] = covSkipCount;
                     cgFallbackFirsts = null;
                     cgFallbackW0 = null;
                     cgFallbackReuseW0 = false;
-                    PatchWindingEvaluated = CellGraphAnchorRays + fallbackCount;
+                    PatchWindingEvaluated = CellGraphAnchorRays + fallbackCount - covSkipCount;
                 } else {
                     gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
                         if (Cancellation.IsCancellationRequested)
