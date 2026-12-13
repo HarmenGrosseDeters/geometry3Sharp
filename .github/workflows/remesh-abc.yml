@@ -110,4 +110,4 @@ jobs:
             lib_sha.txt
             selected.txt
             clean_raw.csv
-            weld_tol.txt
+            data/weld_tol.txt
