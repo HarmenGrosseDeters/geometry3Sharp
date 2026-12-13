@@ -168,7 +168,7 @@ capped share is reported and counted in every rate.
 
 ## 9. Staged plan with stop rules (pre-registered on #2736)
 
-**Step 0, no library change (census, runner)** on the Thingi10K models: counts; the exact PLC-valid test and `NotCleanReason`; for the PLC-valid
+**Step 0, no library change (census, runner; `benchmarks/TetCdtCensus`, workflow `.github/workflows/tet-cdt-census.yml`, owner approval 2026-12-13)** on the Thingi10K models (the 500-mesh tet sample, the 40-mesh subset and the canary 112544): counts; the exact PLC-valid test and `NotCleanReason`; for the PLC-valid
 set and for the exact-resolve-repaired set (route and drift recorded): smallest input dihedral, smallest triangle angle, **number of cap faces**
 (an angle >= 170 degrees), a **thin-feature ratio** (largest incident edge over the distance to the opposite surface, by ray), and with `Delaunay3`
 on the input vertices the number of segments and facets missing from the DT. Canaries below.

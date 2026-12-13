@@ -1,0 +1,24 @@
+# TetCdtCensus
+
+Step 0 of the P4(c) design study ([docs/design/TET_CDT_DESIGN.md](../../docs/design/TET_CDT_DESIGN.md) section 9, pre-registration
+[#2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736)): per input mesh, what an exact constrained Delaunay tetrahedralization
+would have to deal with. Measurement only, no library change.
+
+```
+dotnet run -c Release --project benchmarks/TetCdtCensus -- selftest        # the canaries, exit code 0 only if all hold
+dotnet run -c Release --project benchmarks/TetCdtCensus -- header
+dotnet run -c Release --project benchmarks/TetCdtCensus -- row <mesh> [id] # one CSV row
+```
+
+Columns: counts; exact PLC validity (no self-intersection, no exactly degenerate triangle, no duplicate vertex or triangle: the criterion of Diazzi
+et al. 2023, not `NotCleanReason`); the library's `FindDefects`; smallest interior dihedral and number of edges below 5 and 10 degrees (closed,
+consistently oriented meshes); smallest triangle angle, cap faces (an angle >= 170 degrees), needle faces (< 5 degrees); thin-feature ratio
+(longest edge over the distance along the inward normal to the next triangle, one ray per triangle); input edges and triangles that the
+Delaunay tetrahedralization of the distinct vertices lacks (the Steiner work of segment and face recovery).
+
+`selftest` canaries (each expected value is independent of the code): cube, regular tetrahedron, cap triangle, slab in closed form; the cube's 64
+diagonal patterns against a brute-force enumeration of its tetrahedralizations (the count must be the known 74); a twisted (Schönhardt) prism whose
+nonconvex diagonal choice must leave at least one edge or facet missing.
+
+The runner workflow is `.github/workflows/tet-cdt-census.yml` (Thingi10K meshes fetched at run time, never committed). `compare/summarize_census.py`
+writes the summary; it declares the run invalid if the canary model 112544 is not measured or not PLC-valid.
