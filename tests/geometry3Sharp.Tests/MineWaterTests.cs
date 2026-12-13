@@ -521,6 +521,146 @@ namespace geometry3Sharp.Tests
             Assert.NotEmpty(r1.WaterTableSurface.Indices);
             Assert.NotEmpty(r1.DrawdownMapSurface.Indices);
             Assert.All(r1.WaterTableSurface.Positions, p => Assert.True(double.IsFinite(p.Z)));
+            Assert.False(r1.Certified);
+            Assert.True(r1.Synthetic);
+            Assert.Contains("NON-CERTIFIED", r1.Disclaimer);
+        }
+
+        [Fact]
+        public void Darcy_SeepageNodeReleasedWhenSinkPullsHeadBelow_AndActivatedWhenInjectionPushesHeadAbove()
+        {
+            // Mutant B killer (seepage released when nodalFlux > 0, i.e. air would feed water in):
+            // 1D column x in [0, 100], Dirichlet x=0 at h=50 (maxDirHead=50), seepage node at x=100 with z_seep=20 (< 50, so starts ACTIVE).
+            // A strong sink at x=50 pulls the head below z_seep=20 so pinned node x=100 would inject water into domain -> must RELEASE!
+            double L = 100.0, W = 10.0, H = 10.0, K = 1e-4;
+            var meshB = BuildColumnTetMesh(4, 1, 1, L, W, H);
+            var tetKB = Enumerable.Repeat(K, meshB.Tets.Count).ToArray();
+            var dirNodesB = new List<int>();
+            var dirHeadB = new List<double>();
+            var seepNodesB = new List<int>();
+            var seepZB = new List<double>();
+            var srcB = new double[meshB.Vertices.Count];
+            for (int i = 0; i < meshB.Vertices.Count; ++i) {
+                double x = meshB.Vertices[i].x;
+                if (x < 1e-9) { dirNodesB.Add(i); dirHeadB.Add(50.0); }
+                else if (x > L - 1e-9) { seepNodesB.Add(i); seepZB.Add(20.0); }
+                else if (Math.Abs(x - 50.0) < 1e-9) { srcB[i] = -0.05; }
+            }
+
+            double[] hB = DarcyGroundwater.SolveSteadyDarcy(
+                meshB, tetKB, dirNodesB, dirHeadB, srcB, seepNodesB, seepZB,
+                maxSeepageIter: 8, seepageTolM: 0.05, out _, out bool[] activeB, out int iterB, out bool convB);
+
+            Assert.True(convB);
+            Assert.True(iterB >= 2);
+            foreach (int vid in seepNodesB) {
+                Assert.False(activeB[vid]);
+                Assert.True(hB[vid] < 20.0, $"Expected released seepage head < 20, got {hB[vid]}");
+            }
+
+            // Mutant D killer (seepage activated when h > z_seep + tol):
+            // Same mesh, x=0 Dirichlet h=10 (maxDirHead=10), x=100 seepage node z_seep=20 (>= 10, so starts INACTIVE).
+            // Internal injection source at x=50 pushes head above z_seep=20 -> must ACTIVATE and clamp h=20 with outflow q < 0!
+            var dirNodesD = new List<int>();
+            var dirHeadD = new List<double>();
+            var seepNodesD = new List<int>();
+            var seepZD = new List<double>();
+            var srcD = new double[meshB.Vertices.Count];
+            for (int i = 0; i < meshB.Vertices.Count; ++i) {
+                double x = meshB.Vertices[i].x;
+                if (x < 1e-9) { dirNodesD.Add(i); dirHeadD.Add(10.0); }
+                else if (x > L - 1e-9) { seepNodesD.Add(i); seepZD.Add(20.0); }
+                else if (Math.Abs(x - 50.0) < 1e-9) { srcD[i] = 0.05; }
+            }
+
+            double[] hD = DarcyGroundwater.SolveSteadyDarcy(
+                meshB, tetKB, dirNodesD, dirHeadD, srcD, seepNodesD, seepZD,
+                maxSeepageIter: 8, seepageTolM: 0.05, out double[] fluxD, out bool[] activeD, out int iterD, out bool convD);
+
+            Assert.True(convD);
+            Assert.True(iterD >= 2);
+            foreach (int vid in seepNodesD) {
+                Assert.True(activeD[vid]);
+                Assert.Equal(20.0, hD[vid], 9);
+                Assert.True(fluxD[vid] < 0.0, $"Expected outflow q < 0, got {fluxD[vid]}");
+            }
+        }
+
+        [Fact]
+        public void Darcy_SilentFailurePaths_ReturnNullOnFailedCholesky_AndCountDegenerateTets()
+        {
+            // Failed Cholesky: 0 Dirichlet nodes -> singular stiffness matrix -> Factorize() fails -> null heads + converged=false
+            var mesh = BuildColumnTetMesh(2, 1, 1, 10.0, 10.0, 10.0);
+            var tetK = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diagFail = new List<string>();
+            double[] failH = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetK, new List<int>(), new List<double>(), new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out bool convFail, out int degenFail, diagFail);
+
+            Assert.Null(failH);
+            Assert.False(convFail);
+            Assert.Equal(0, degenFail);
+            Assert.NotEmpty(diagFail);
+
+            // Degenerate zero-volume tet appended -> counted explicitly instead of silently skipped
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(50.0); }
+                else if (mesh.Vertices[i].x > 10.0 - 1e-9) { dirNodes.Add(i); dirHead.Add(40.0); }
+            }
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0)); // degenerate zero-volume tet
+            var tetKWithDegen = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diagDegen = new List<string>();
+            double[] okH = DarcyGroundwater.SolveSteadyDarcy(
+                mesh, tetKWithDegen, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                null, null, 1, 0.05, out _, out _, out _, out bool convDegen, out int degenCount, diagDegen);
+
+            Assert.NotNull(okH);
+            Assert.True(convDegen);
+            Assert.Equal(1, degenCount);
+            Assert.Contains(diagDegen, d => d.Contains("1 degenerate"));
+        }
+
+        [Fact]
+        public void Darcy_SimilarityAll_ReuseAndDeterminism()
+        {
+            double L = 10.0, K = 1e-4, h0 = 100.0, hL = 60.0;
+            TetMesh3 RunFrame(Similarity s, out double[] headOut, out int degenOut)
+            {
+                var baseMesh = BuildColumnTetMesh(4, 1, 1, L, 4.0, 4.0);
+                var mesh = new TetMesh3();
+                var dirNodes = new List<int>();
+                var dirHead = new List<double>();
+                for (int i = 0; i < baseMesh.Vertices.Count; ++i) {
+                    Vector3d p = baseMesh.Vertices[i];
+                    mesh.Vertices.Add(s.Apply(p));
+                    if (p.x < 1e-9) { dirNodes.Add(i); dirHead.Add(h0); }
+                    else if (p.x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(hL); }
+                }
+                foreach (var t in baseMesh.Tets) mesh.Tets.Add(t);
+                var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+                headOut = DarcyGroundwater.SolveSteadyDarcy(
+                    mesh, tetK, dirNodes, dirHead, new double[mesh.Vertices.Count],
+                    null, null, 1, 0.05, out _, out _, out _, out bool conv, out degenOut);
+                Assert.True(conv);
+                return mesh;
+            }
+
+            RunFrame(Similarity.Identity, out double[] refH1, out int refDegen);
+            RunFrame(Similarity.Identity, out double[] refH2, out _);
+            Assert.Equal(0, refDegen);
+            // Exact bit-for-bit determinism / reuse
+            for (int i = 0; i < refH1.Length; ++i)
+                Assert.Equal(BitConverter.DoubleToInt64Bits(refH1[i]), BitConverter.DoubleToInt64Bits(refH2[i]));
+
+            foreach (Similarity s in Similarity.All()) {
+                RunFrame(s, out double[] simH, out int degen);
+                Assert.Equal(0, degen);
+                double tol = s.IsExact ? 1e-12 : 1e-6;
+                for (int i = 0; i < refH1.Length; ++i)
+                    Assert.True(Math.Abs(refH1[i] - simH[i]) <= tol, $"{s.Name} node {i}: ref={refH1[i]}, got={simH[i]}");
+            }
         }
 
         [Fact]
@@ -575,11 +715,141 @@ namespace geometry3Sharp.Tests
             var tRes = DarcyGroundwater.SolveTransientForTerrain(terrain, water, new DarcyTransientOptions {
                 TotalDays = 200, TimeSteps = 4, TargetTets = 800, DomainGridN = 10
             });
+            Assert.True(tRes.Ok);
+            Assert.False(tRes.Certified);
+            Assert.True(tRes.Synthetic);
+            Assert.Contains("NON-CERTIFIED", tRes.Disclaimer);
             Assert.True(tRes.Converged);
             Assert.Equal(4, tRes.Steps.Count);
             Assert.True(tRes.Steps[^1].TotalWellSinkM3PerDay > tRes.Steps[0].TotalWellSinkM3PerDay);
             Assert.True(tRes.Steps[^1].MaxDrawdownM >= tRes.Steps[0].MaxDrawdownM);
             Assert.NotEmpty(tRes.WaterTableSurface.Indices);
+        }
+
+        [Fact]
+        public void DarcyTransient_1DDiffusionDecay_MatchesAnalyticTimeScale()
+        {
+            const int nx = 20;
+            double L = 100.0, W = 10.0, H = 10.0, K = 1e-3, Ss = 1e-4;
+            var mesh = BuildColumnTetMesh(nx, 1, 1, L, W, H);
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            var midNodes = new List<int>();
+            var hInit = new double[mesh.Vertices.Count];
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                double x = mesh.Vertices[i].x;
+                hInit[i] = Math.Sin(Math.PI * x / L);
+                if (x < 1e-9 || x > L - 1e-9) {
+                    dirNodes.Add(i);
+                    dirHead.Add(0.0);
+                    hInit[i] = 0.0;
+                } else if (Math.Abs(x - 0.5 * L) < 1e-6) {
+                    midNodes.Add(i);
+                }
+            }
+
+            double tau = (L * L) / (Math.PI * Math.PI * (K / Ss));
+            double dt = 25.0;
+            int steps = 4;
+            double[][] hist1 = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, Ss, hInit, dirNodes, dirHead,
+                null, null, null, dt, steps, 1, 0.05, out _, out _, out bool conv1, out int degen1);
+            Assert.NotNull(hist1);
+            Assert.True(conv1);
+            Assert.Equal(0, degen1);
+
+            double mid1 = midNodes.Average(v => hist1[steps - 1][v]);
+            double rDiscrete = 1.0 / (1.0 + dt / tau);
+            double expectedMid1 = Math.Pow(rDiscrete, steps);
+            Assert.InRange(Math.Abs(mid1 - expectedMid1), 0.0, 0.03);
+
+            double[][] hist2 = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 2.0 * Ss, hInit, dirNodes, dirHead,
+                null, null, null, dt, steps, 1, 0.05, out _, out _, out bool conv2, out _);
+            Assert.NotNull(hist2);
+            Assert.True(conv2);
+            double mid2 = midNodes.Average(v => hist2[steps - 1][v]);
+            double expectedMid2 = Math.Pow(1.0 / (1.0 + dt / (2.0 * tau)), steps);
+            Assert.InRange(Math.Abs(mid2 - expectedMid2), 0.0, 0.03);
+            Assert.True(mid2 > mid1 + 0.10, $"Expected slower decay with 2*Ss: mid2={mid2}, mid1={mid1}");
+        }
+
+        [Fact]
+        public void DarcyTransient_SilentFailurePaths_ReturnNullOnFailedCholesky_AndCountDegenerateTets()
+        {
+            double L = 40.0, W = 20.0, H = 20.0;
+            var mesh = BuildColumnTetMesh(2, 1, 1, L, W, H);
+            var hInit = Enumerable.Repeat(10.0, mesh.Vertices.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                if (mesh.Vertices[i].x < 1e-9) { dirNodes.Add(i); dirHead.Add(10.0); }
+                else if (mesh.Vertices[i].x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(0.0); }
+            }
+
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0));
+            var tetK = Enumerable.Repeat(1e-4, mesh.Tets.Count).ToArray();
+            var diag1 = new List<string>();
+            double[][] okHist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, hInit, dirNodes, dirHead,
+                null, null, null, 86400.0, 2, 1, 0.05, out _, out _, out bool okConv, out int degenCount, diag1);
+            Assert.NotNull(okHist);
+            Assert.True(okConv);
+            Assert.Equal(1, degenCount);
+            Assert.Contains(diag1, d => d.Contains("degenerate", StringComparison.OrdinalIgnoreCase));
+
+            mesh.Vertices.Add(new Vector3d(999.0, 0.0, 0.0));
+            var hInitSing = Enumerable.Repeat(10.0, mesh.Vertices.Count).ToArray();
+            var diag2 = new List<string>();
+            double[][] badHist = DarcyGroundwater.SolveTransientDarcy(mesh, tetK, 1e-4, hInitSing, dirNodes, dirHead,
+                null, null, null, 86400.0, 2, 1, 0.05, out _, out _, out bool badConv, out _, diag2);
+            Assert.Null(badHist);
+            Assert.False(badConv);
+            Assert.Contains(diag2, d => d.Contains("Factorize failed", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void DarcyTransient_SimilarityAll_ReuseAndDeterminism()
+        {
+            var terrain = PitTerrain();
+            var water = Water(1, pumpCapacityM3PerH: 4000.0);
+            var opts = new DarcyTransientOptions { TotalDays = 60, TimeSteps = 3, TargetTets = 700, DomainGridN = 10 };
+            var r1 = DarcyGroundwater.SolveTransientForTerrain(terrain, water, opts);
+            var r2 = DarcyGroundwater.SolveTransientForTerrain(terrain, water, opts);
+            Assert.True(r1.Ok);
+            Assert.False(r1.Certified);
+            Assert.True(r1.Synthetic);
+            Assert.Contains("NON-CERTIFIED", r1.Disclaimer);
+            Assert.Equal(r1.Steps.Count, r2.Steps.Count);
+            Assert.Equal(r1.FinalPitWaterLevelZ, r2.FinalPitWaterLevelZ);
+            Assert.Equal(r1.FinalHeadM, r2.FinalHeadM);
+
+            double L = 60.0, W = 20.0, H = 20.0, K = 1e-3, Ss = 1e-4;
+            var baseMesh = BuildColumnTetMesh(6, 2, 2, L, W, H);
+            var tetK = Enumerable.Repeat(K, baseMesh.Tets.Count).ToArray();
+            var dirNodes = new List<int>();
+            var dirHead = new List<double>();
+            var hInit = new double[baseMesh.Vertices.Count];
+            for (int i = 0; i < baseMesh.Vertices.Count; ++i) {
+                double x = baseMesh.Vertices[i].x;
+                hInit[i] = Math.Sin(Math.PI * x / L);
+                if (x < 1e-9 || x > L - 1e-9) { dirNodes.Add(i); dirHead.Add(0.0); hInit[i] = 0.0; }
+            }
+            double[][] refHist = DarcyGroundwater.SolveTransientDarcy(baseMesh, tetK, Ss, hInit, dirNodes, dirHead,
+                null, null, null, 20.0, 3, 1, 0.05, out _, out _, out bool refConv, out _);
+            Assert.True(refConv);
+
+            foreach (var s in Similarity.All()) {
+                var tm = new TetMesh3();
+                foreach (Vector3d v in baseMesh.Vertices) tm.Vertices.Add(s.Apply(v));
+                foreach (Index4i t in baseMesh.Tets) tm.Tets.Add(t);
+                double ssScaled = Ss / (s.Scale * s.Scale);
+                double[][] simHist = DarcyGroundwater.SolveTransientDarcy(tm, tetK, ssScaled, hInit, dirNodes, dirHead,
+                    null, null, null, 20.0, 3, 1, 0.05, out _, out _, out bool simConv, out _);
+                Assert.True(simConv, s.Name);
+                double tol = s.IsExact ? 1e-12 : 1e-6;
+                for (int step = 0; step < refHist.Length; ++step)
+                    for (int i = 0; i < refHist[step].Length; ++i)
+                        Assert.True(Math.Abs(refHist[step][i] - simHist[step][i]) <= tol, $"{s.Name} step {step} node {i}");
+            }
         }
 
         [Fact]
@@ -599,6 +869,9 @@ namespace geometry3Sharp.Tests
                 DesignSituation.Permanent_BS_P);
 
             Assert.True(r.ActiveColumns > 0);
+            Assert.True(r.BishopConverged && r.JanbuConverged);
+            Assert.False(r.FsClamped);
+            Assert.False(r.ZeroDrivingForce);
             Assert.Equal(expectedFs, r.HovlandFs, 5);
             Assert.Equal(expectedFs, r.BishopFs, 5);
             Assert.Equal(expectedFs, r.JanbuFs, 5);
@@ -619,12 +892,14 @@ namespace geometry3Sharp.Tests
             var slope = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, withWells, darcy, DesignSituation.Transient_BS_T);
 
             Assert.False(slope.Certified);
+            Assert.True(slope.Synthetic);
             Assert.Contains("NON-CERTIFIED", slope.Disclaimer, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("NON-CERTIFIED", slope.PumpedFemSsr.Disclaimer, StringComparison.OrdinalIgnoreCase);
             Assert.True(slope.PumpedLem.ActiveColumns > 0);
             Assert.True(slope.PumpedLem.BishopFs > slope.UnpumpedLem.BishopFs);
             Assert.True(slope.DeltaFsFromPumping > 0.0);
             Assert.True(slope.PumpedLem.MeanPorePressureKPa < slope.UnpumpedLem.MeanPorePressureKPa);
+            Assert.True(slope.PumpedFemSsr.Ok && slope.UnpumpedFemSsr.Ok);
             Assert.NotEmpty(slope.SlipSurfaceMesh.Indices);
         }
 
@@ -639,6 +914,7 @@ namespace geometry3Sharp.Tests
             var ssrDry = SlopeStability3D.EvaluateFemSsr(mesh, props, dryU);
             var ssrWet = SlopeStability3D.EvaluateFemSsr(mesh, props, wetU);
 
+            Assert.True(ssrDry.Ok && ssrWet.Ok);
             Assert.True(ssrDry.Converged && ssrWet.Converged);
             Assert.True(ssrDry.StrengthReductionFactor > ssrWet.StrengthReductionFactor);
             Assert.True(ssrWet.MaxDisplacementM >= 0.0 && double.IsFinite(ssrWet.StrengthReductionFactor));
@@ -657,13 +933,188 @@ namespace geometry3Sharp.Tests
             var slope = SlopeStability3D.EvaluateSlopeAtPoint(terrain, water, darcy, 360.0, 500.0, DesignSituation.Transient_BS_T);
 
             Assert.False(slope.Certified);
+            Assert.True(slope.Synthetic);
             Assert.Contains("NON-CERTIFIED", slope.Disclaimer, StringComparison.OrdinalIgnoreCase);
             Assert.True(slope.PumpedLem.ActiveColumns > 0);
             Assert.True(double.IsFinite(slope.PumpedLem.BishopFs) && slope.PumpedLem.BishopFs > 0.0);
             Assert.True(double.IsFinite(slope.UnpumpedLem.BishopFs) && slope.UnpumpedLem.BishopFs > 0.0);
-            Assert.True(slope.PumpedFemSsr.Converged);
+            Assert.True(slope.PumpedFemSsr.Ok && slope.PumpedFemSsr.Converged);
             Assert.NotEmpty(slope.SlipSurfaceMesh.Indices);
             Assert.Contains(slope.Diagnostics, d => d.Contains("Point inspection", StringComparison.OrdinalIgnoreCase));
+        }
+
+        [Fact]
+        public void Slope_BishopWithCohesion_MatchesAnalyticFixedPoint()
+        {
+            double gamma = 20.0, H = 20.0, c = 35.0, phiDeg = 25.0, betaDeg = 25.0;
+            double beta = betaDeg * Math.PI / 180.0;
+            double sinB = Math.Sin(beta), cosB = Math.Cos(beta), tanB = Math.Tan(beta);
+            double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0);
+
+            var rCohesive = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 10, 6,
+                (x, y) => 80.0 - x * tanB,
+                (x, y) => 80.0 - H - x * tanB,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (gamma, c, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            var rZeroCohesion = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 100.0, 60.0, 10, 6,
+                (x, y) => 80.0 - x * tanB,
+                (x, y) => 80.0 - H - x * tanB,
+                slideAzimuthRad: 0.0,
+                (_, _, _) => (gamma, 0.0, phiDeg),
+                (_, _, _) => 0.0,
+                DesignSituation.Permanent_BS_P);
+
+            // Analytic solution of F_b = (c + gamma*H*tanPhi) / (gamma*H*sinB * (cosB + sinB*tanPhi/F_b))
+            double R = (c + gamma * H * tanPhi) / (gamma * H * sinB);
+            double expectedBishop = (R - sinB * tanPhi) / cosB;
+            Assert.True(rCohesive.BishopConverged);
+            Assert.True(rCohesive.JanbuConverged);
+            Assert.Equal(expectedBishop, rCohesive.BishopFs, 4);
+            Assert.True(rCohesive.BishopFs > rZeroCohesion.BishopFs + 0.15,
+                $"Cohesion must increase Fs: coh={rCohesive.BishopFs}, zeroC={rZeroCohesion.BishopFs}");
+        }
+
+        [Fact]
+        public void Slope_PartialFactors_BS_P_BS_T_BS_A_AndStrictSituationParse()
+        {
+            Assert.Equal(1.25, SlopeStability3D.PartialSafetyFactor(DesignSituation.Permanent_BS_P), 12);
+            Assert.Equal(1.15, SlopeStability3D.PartialSafetyFactor(DesignSituation.Transient_BS_T), 12);
+            Assert.Equal(1.10, SlopeStability3D.PartialSafetyFactor(DesignSituation.Accidental_BS_A), 12);
+
+            double tanB = Math.Tan(20.0 * Math.PI / 180.0);
+            SlopeColumnMethodResult Eval(DesignSituation sit) => SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 80.0, 40.0, 8, 4,
+                (x, y) => 70.0 - x * tanB,
+                (x, y) => 55.0 - x * tanB,
+                0.0, (_, _, _) => (20.0, 10.0, 28.0), (_, _, _) => 0.0, sit);
+
+            var rP = Eval(DesignSituation.Permanent_BS_P);
+            var rT = Eval(DesignSituation.Transient_BS_T);
+            var rA = Eval(DesignSituation.Accidental_BS_A);
+            Assert.Equal(rP.BishopFs, rT.BishopFs, 9);
+            Assert.Equal(1.25 / rP.BishopFs, rP.Geo3Utilization, 9);
+            Assert.Equal(1.15 / rT.BishopFs, rT.Geo3Utilization, 9);
+            Assert.Equal(1.10 / rA.BishopFs, rA.Geo3Utilization, 9);
+            Assert.True(rP.Geo3Utilization > rT.Geo3Utilization && rT.Geo3Utilization > rA.Geo3Utilization);
+
+            Assert.True(SlopeStability3D.TryParseDesignSituation("BS-P", out var sP) && sP == DesignSituation.Permanent_BS_P);
+            Assert.True(SlopeStability3D.TryParseDesignSituation("Transient_BS_T", out var sT) && sT == DesignSituation.Transient_BS_T);
+            Assert.True(SlopeStability3D.TryParseDesignSituation("bs_a", out var sA) && sA == DesignSituation.Accidental_BS_A);
+            Assert.False(SlopeStability3D.TryParseDesignSituation("P-invalid", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("A-foo", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("0", out _));
+            Assert.False(SlopeStability3D.TryParseDesignSituation("", out _));
+        }
+
+        [Fact]
+        public void Slope_SilentPaths_ExposeConvergenceClampZeroDrivingAndDegenerateTets()
+        {
+            // Horizontal slip base -> zero driving force -> flagged ZeroDrivingForce & FsClamped
+            var flat = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 50.0, 30.0, 5, 3,
+                (_, _) => 80.0, (_, _) => 60.0, 0.0,
+                (_, _, _) => (20.0, 15.0, 30.0), (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+            Assert.True(flat.ZeroDrivingForce);
+            Assert.True(flat.FsClamped);
+            Assert.Equal(99.0, flat.BishopFs, 9);
+            Assert.False(flat.BishopConverged);
+
+            // Ultra-weak steep slope -> lower clamp [0.05] flagged FsClamped
+            double tan45 = 1.0;
+            var weak = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 50.0, 30.0, 5, 3,
+                (x, _) => 90.0 - x * tan45, (x, _) => 75.0 - x * tan45, 0.0,
+                (_, _, _) => (22.0, 0.0, 0.5), (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+            Assert.True(weak.FsClamped);
+            Assert.Equal(0.05, weak.HovlandFs, 9);
+
+            // FEM SSR with 1 coplanar degenerate tet must count it explicitly instead of silently ignoring
+            var mesh = BuildColumnTetMesh(3, 2, 2, 60.0, 30.0, 30.0);
+            mesh.Tets.Add(new Index4i(0, 1, 2, 0));
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), mesh.Tets.Count).ToList();
+            var ssrDegen = SlopeStability3D.EvaluateFemSsr(mesh, props, new double[mesh.Vertices.Count]);
+            Assert.True(ssrDegen.Ok);
+            Assert.Equal(1, ssrDegen.DegenerateTetCount);
+
+            // FEM SSR with disconnected free vertex -> Cholesky failure sets FactorizationFailed & Ok=false (no silent fallback)
+            mesh.Vertices.Add(new Vector3d(30.0, 15.0, 29.0));
+            var ssrFail = SlopeStability3D.EvaluateFemSsr(mesh, props, new double[mesh.Vertices.Count]);
+            Assert.False(ssrFail.Ok);
+            Assert.True(ssrFail.FactorizationFailed);
+            Assert.False(ssrFail.Converged);
+            Assert.True(double.IsNaN(ssrFail.StrengthReductionFactor));
+            Assert.False(string.IsNullOrWhiteSpace(ssrFail.Error));
+        }
+
+        [Fact]
+        public void Slope_SimilarityAll_ReuseAndDeterminism()
+        {
+            // Determinism & reuse on EvaluateCriticalSlopeForTerrain
+            var terrain = PitTerrain();
+            var water = Water(2, pumpCapacityM3PerH: 6000.0);
+            var darcy = DarcyGroundwater.SolveDarcyForTerrain(terrain, water, new DarcyOptions { TargetTets = 700, DomainGridN = 10 });
+            var s1 = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, water, darcy, DesignSituation.Transient_BS_T);
+            var s2 = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, water, darcy, DesignSituation.Transient_BS_T);
+            Assert.Equal(s1.PumpedLem.BishopFs, s2.PumpedLem.BishopFs);
+            Assert.Equal(s1.PumpedLem.JanbuFs, s2.PumpedLem.JanbuFs);
+            Assert.Equal(s1.PumpedFemSsr.StrengthReductionFactor, s2.PumpedFemSsr.StrengthReductionFactor);
+
+            // LEM horizontal similarity + uniform scale invariance (c' = scale * c keeps dimensionless c/(gamma*H) fixed)
+            double tanB = Math.Tan(20.0 * Math.PI / 180.0);
+            var refLem = SlopeStability3D.EvaluateColumns3D(
+                0.0, 0.0, 80.0, 60.0, 8, 6,
+                (x, _) => 70.0 - x * tanB, (x, _) => 50.0 - x * tanB, 0.0,
+                (_, _, _) => (20.0, 25.0, 28.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+
+            foreach (double az in new[] { 0.0, 0.5 * Math.PI, Math.PI, 1.5 * Math.PI }) {
+                foreach (double scale in new[] { 0.5, 2.5 }) {
+                    double dxOff = 120.0, dyOff = -85.0, dzOff = 40.0;
+                    double cA = Math.Cos(az), sA = Math.Sin(az);
+                    double S0(double X, double Y) {
+                        double lx = ((X - dxOff) * cA + (Y - dyOff) * sA) / scale;
+                        return dzOff + scale * (70.0 - lx * tanB);
+                    }
+                    double B0(double X, double Y) {
+                        double lx = ((X - dxOff) * cA + (Y - dyOff) * sA) / scale;
+                        return dzOff + scale * (50.0 - lx * tanB);
+                    }
+                    // Bounding box containing the rotated [0,80]x[0,60] patch under scale
+                    double span = 120.0 * scale;
+                    var simLem = SlopeStability3D.EvaluateColumns3D(
+                        dxOff - span, dyOff - span, dxOff + span, dyOff + span, 24, 24,
+                        S0, B0, az,
+                        (_, _, _) => (20.0, 25.0 * scale, 28.0), (_, _, _) => 0.0, DesignSituation.Transient_BS_T);
+                    Assert.Equal(refLem.BishopFs, simLem.BishopFs, 4);
+                    Assert.Equal(refLem.JanbuFs, simLem.JanbuFs, 4);
+                    Assert.Equal(refLem.HovlandFs, simLem.HovlandFs, 4);
+                }
+            }
+
+            // FEM SSR Similarity.All() for vertical-preserving similarity transforms
+            var baseMesh = BuildColumnTetMesh(3, 2, 2, 60.0, 30.0, 30.0);
+            var refProps = Enumerable.Repeat(new GeotechLayerProps(20.0, 18.0, 28.0, 50_000.0, 0.30), baseMesh.Tets.Count).ToList();
+            var refSsr = SlopeStability3D.EvaluateFemSsr(baseMesh, refProps, new double[baseMesh.Vertices.Count]);
+            Assert.True(refSsr.Ok);
+
+            foreach (var sim in Similarity.All()) {
+                Vector3d zDir = (sim.Apply(Vector3d.AxisZ) - sim.Apply(Vector3d.Zero)) / sim.Scale;
+                if (Math.Abs(zDir.z - 1.0) > 1e-6) continue; // FEM gravity is fixed along -Z
+                var tm = new TetMesh3();
+                foreach (Vector3d v in baseMesh.Vertices) tm.Vertices.Add(sim.Apply(v));
+                foreach (Index4i t in baseMesh.Tets) tm.Tets.Add(t);
+                var scaledProps = Enumerable.Repeat(
+                    new GeotechLayerProps(20.0, 18.0 * sim.Scale, 28.0, 50_000.0 * sim.Scale, 0.30), tm.Tets.Count).ToList();
+                var simSsr = SlopeStability3D.EvaluateFemSsr(tm, scaledProps, new double[tm.Vertices.Count]);
+                Assert.True(simSsr.Ok, sim.Name);
+                Assert.Equal(refSsr.StrengthReductionFactor, simSsr.StrengthReductionFactor, sim.IsExact ? 12 : 6);
+            }
         }
     }
 }

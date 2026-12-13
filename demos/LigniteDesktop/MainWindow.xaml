@@ -123,7 +123,7 @@
                         <TextBlock x:Name="ShaderLabelText" Text="Shading Mode" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
                             <ComboBoxItem x:Name="ViewModeItem0" Content="Geological Strata (Reality)" />
-                            <ComboBoxItem x:Name="ViewModeItem1" Content="Deposit: Seam Depth &amp; Erftsprung" />
+                            <ComboBoxItem x:Name="ViewModeItem1" Content="Deposit: Seam Depth &amp; Synthetic Erftsprung" />
                             <ComboBoxItem x:Name="ViewModeItem2" Content="Elevation Contours (20 m) + Strata" />
                         </ComboBox>
                         <CheckBox x:Name="SubsurfaceCheck" Content="Seam surfaces below the terrain (x-ray view)" Click="Subsurface_Changed" />
@@ -269,7 +269,7 @@
                         <WrapPanel>
                             <CheckBox x:Name="ShowWaterTableCheck" Content="Water table surface (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
                             <CheckBox x:Name="ShowDrawdownMapCheck" Content="Drawdown map (Darcy)" Checked="DarcyOverlay_Changed" Unchecked="DarcyOverlay_Changed" />
-                            <CheckBox x:Name="TransientFaultCheck" Content="Erftsprung fault barrier" IsChecked="True" />
+                            <CheckBox x:Name="TransientFaultCheck" Content="Synthetic Erftsprung fault barrier" IsChecked="True" />
                             <CheckBox x:Name="TransientPumpCurveCheck" Content="Pump H-Q curve" IsChecked="True" />
                         </WrapPanel>
                         <TextBlock x:Name="WaterMetricsText" Text="No water calculation yet." FontFamily="Consolas" FontSize="10.5" Foreground="#38BDF8" />
@@ -537,7 +537,7 @@
                         <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#16A34A" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendHighText" Text="HighGrade Coal" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#EAB308" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendStdText" Text="Standard Coal" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#DC2626" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendLowText" Text="LowGrade / Waste" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#22D3EE" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendWaterTableText" Text="Darcy Water Table / Phreatic" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#22D3EE" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendWaterTableText" Text="Darcy Water Table / Phreatic (NON-CERTIFIED / synthetic)" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#F97316" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendDrawdownText" Text="Drawdown / Slip Surface" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,0,12,2"><Border Width="11" Height="11" Background="#2563EB" CornerRadius="2" Margin="0,0,5,0" /><TextBlock x:Name="LegendPitLakeText" Text="Post-Mining Pit Lake" FontSize="10.5" Foreground="#E2E8F0" /></StackPanel>
                     </WrapPanel>
