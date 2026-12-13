@@ -70,6 +70,7 @@ static class Program
             }
             DMesh3 res = op.Result;
             row["res_tris"] = res.TriangleCount;
+            row["res_hash"] = HashMesh(res);
             // the same checks as the oracle tests (AssertCleanSolid)
             string notClean = !res.IsClosed() ? "not closed"
                 : !Invariance.AllFinite(res) ? "non-finite"
@@ -191,5 +192,30 @@ static class Program
         DMesh3 a = builder.Meshes[0];
         for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
         return a;
+    }
+
+    static string HashMesh(DMesh3 m)
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        using var ms = new MemoryStream(m.VertexCount * 28 + m.TriangleCount * 16 + 16);
+        using var bw = new BinaryWriter(ms);
+        bw.Write(m.VertexCount);
+        bw.Write(m.TriangleCount);
+        foreach (int vid in m.VertexIndices()) {
+            Vector3d v = m.GetVertex(vid);
+            bw.Write(vid);
+            bw.Write(BitConverter.DoubleToInt64Bits(v.x));
+            bw.Write(BitConverter.DoubleToInt64Bits(v.y));
+            bw.Write(BitConverter.DoubleToInt64Bits(v.z));
+        }
+        foreach (int tid in m.TriangleIndices()) {
+            Index3i t = m.GetTriangle(tid);
+            bw.Write(tid);
+            bw.Write(t.a);
+            bw.Write(t.b);
+            bw.Write(t.c);
+        }
+        bw.Flush();
+        return Convert.ToHexString(sha.ComputeHash(ms.GetBuffer(), 0, (int)ms.Length));
     }
 }
