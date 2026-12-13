@@ -1660,7 +1660,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(36, si.SafeTriangles);
             Assert.Equal("", si.SafeNotCleanReason);
 
-            var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(44, 1e-6);
+            var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
+                44, 1e-6, warmupRuns: 1, timedRuns: 1);
             Assert.Equal(22188, part.InputTriangles);
             Assert.Equal(940, part.SerialTriangles);
             Assert.Equal(970, part.PartitionedSerialTriangles);
@@ -1668,11 +1669,7 @@ namespace geometry3Sharp.Tests
             Assert.True(part.UsedPartition);
             Assert.Equal(0, part.ParallelVsSerialBitMismatches);
             Assert.Equal("", part.PartitionedNotCleanReason);
-
-            var warmed = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
-                44, 1e-6, warmupRuns: 1, timedRuns: 1);
-            Assert.Equal(0, warmed.ParallelVsSerialBitMismatches);
-            Assert.True(warmed.PartitionedParallelMs > 0);
+            Assert.True(part.PartitionedParallelMs > 0);
         }
     }
 }

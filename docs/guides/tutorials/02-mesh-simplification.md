@@ -4,24 +4,26 @@
 - **Compiled example:** [Tutorial02MeshSimplificationExample.cs](../../examples/Tutorial02MeshSimplificationExample.cs) (tested by `DocExamplesTests.Tutorial02MeshSimplificationExample_RunsOldAndNewRoutesAndVerifiesDifferences`)
 - **Related guides:** [Remeshing & Deformation](../remeshing-and-deformation.md), [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), [BOUNDED_SIMPLIFICATION.md](../../design/BOUNDED_SIMPLIFICATION.md)
 
-The 2017 Gradientspace tutorial introduced `Reducer`, Garland–Heckbert Quadric Error Metric (QEM) edge-collapse simplification in place, along with `MeshConstraints` for pinning boundaries and `DMesh3.CheckValidity()` for sanity checking. That core API still compiles unchanged in this fork.
+The 2017 Gradientspace tutorial covers `Reducer`, Garland–Heckbert Quadric Error Metric (QEM) edge-collapse simplification in place, `MeshConstraints` for pinning boundaries, and `DMesh3.CheckValidity()` for sanity checking. That core API still compiles unchanged in this fork.
 
-Comparing the classic 1.0.324 call pattern against the current fork routes on identical procedural inputs shows how regularized, bounds-centered quadrics, boundary/fold-over guards, certified one-sided and two-sided Hausdorff bounds, exact self-intersection filtering, and `PartitionedReducer` change the guarantees.
+Throughout this tutorial, the **"classic pattern"** rows run those `1.0.324` call patterns **on the current library** (not against `1.0.324` binaries), side by side with the newer routes added in this fork. Comparing both on identical procedural inputs shows how regularized, bounds-centered quadrics, boundary/fold-over guards, certified one-sided and two-sided Hausdorff bounds, exact self-intersection filtering, and `PartitionedReducer` change the guarantees.
 
 ---
 
 ## 1. UTM Coordinates and Boundary Preservation
 
-In `1.0.324`, `Reducer` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds scale-relative `QuadricRegularization` (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
+As recorded in [UPSTREAM_CHANGES.md](../../UPSTREAM_CHANGES.md), `1.0.324` accumulated plane quadrics in world coordinates without regularization and collapsed boundary midpoints freely unless `MeshConstraints` pinned them. In this fork, `Reducer` centers quadrics at `quadricOrigin` (the bounds center), adds scale-relative `QuadricRegularization` (`1e-6`), pins boundary vertices by default (`PreserveBoundaryShape = true`), and guards against absorbed normal flips (`PreventFoldOver = true`).
 
 ```csharp
 var utm = Tutorial02MeshSimplificationExample.InspectClassicVsUtmAndBoundary();
 ```
 
-| Check | Input | Classic / Unguarded Route | Fork Default Route |
+In the comparison below, the UTM row shows that running `Reducer` at `(500000, 5000000, 30)` on the current library matches the origin result (`500` triangles, symmetric Hausdorff `< 0.02`), while the boundary row approximates `1.0.324` behavior on the current library by setting `PreserveBoundaryShape = false` and `PreventFoldOver = false`:
+
+| Check | Input | Classic Pattern (on current library) | Fork Default Route |
 |---|---|---|---|
-| Radius-`1 m` sphere at `(500000, 5000000, 30)` | `2,700` tris | `500` tris at origin | `500` tris at UTM; symmetric Hausdorff to origin `< 0.02` (`CheckValidity = true`, `NotCleanReason = ""`) |
-| Open `[0, 1]^2` bumped plate (`8 x 8` grid) | `128` tris | `PreserveBoundaryShape = false, PreventFoldOver = false`: `32` tris, boundary drift `> 0.25 m` | `32` tris, max boundary drift `< 1e-12 m` (border preserved) |
+| Radius-`1` sphere at `(500000, 5000000, 30)` | `2,700` tris | `500` tris at origin | `500` tris at UTM; matches origin within Hausdorff `< 0.02` (`CheckValidity = true`, `NotCleanReason = ""`) |
+| Open `[0, 1]^2` bumped plate (`8 x 8` grid) | `128` tris | Approximated via `PreserveBoundaryShape = false, PreventFoldOver = false`: `32` tris, boundary drift about `0.25` (`> 0.25`) | `32` tris, max boundary drift `< 1e-12` (border preserved) |
 
 ---
 
@@ -59,16 +61,16 @@ On `CreateThinGapUChannel()` (`92` tris, `0.02` gap with interlocking inner lips
 
 ## 4. Scaling Up with `PartitionedReducer`
 
-For meshes above `MinTriangles` (`20,000` by default) with `PreventSelfIntersections = true`, `gs.PartitionedReducer` splits the mesh into `8` fixed slabs, reduces each slab in parallel, and finishes with a final pass. Unlike a thread-scheduled queue, `PartitionedReducer` produces the exact same output for `MaxThreads = 1` and `MaxThreads = 0` (multi-core), though its slab cuts mean its output differs slightly from serial `Reducer`.
+For meshes with at least `MinTriangles` triangles (`20,000` by default, provided the slabs can be kept apart; otherwise it falls back to serial `Reducer`), `gs.PartitionedReducer` splits the mesh into `8` fixed slabs, reduces each slab in parallel, and finishes with a final pass. In practice this pays off when expensive guards such as `PreventSelfIntersections = true` are enabled. Because the slab count (`Slabs = 8`) is a constant independent of core count, `PartitionedReducer` produces the exact same output bit for bit for `MaxThreads = 1` and `MaxThreads = 0`, though its slab cuts mean its output differs slightly from serial `Reducer`.
 
 ```csharp
 var part = Tutorial02MeshSimplificationExample.CompareSerialVsPartitionedReducer(
     edgeVertices: 44, maxQuadricError: 1e-6, warmupRuns: 1, timedRuns: 3);
 ```
 
-Measured on `CreateSphere(44)` (`22,188` tris) with `PreventSelfIntersections = true` and `maxQuadricError = 1e-6` (`UsedPartition = true`, `NotCleanReason = ""`). Wall times below were measured on a 2-vCPU Linux VM (`.NET 10.0.15`, `Release`) and are machine- and thread-count-dependent, while triangle counts and `0` bit mismatches between `MaxThreads = 1` and `MaxThreads = 0` are deterministic:
+Measured on `CreateSphere(44)` (`22,188` tris) with `PreventSelfIntersections = true` and `maxQuadricError = 1e-6` (`UsedPartition = true`, `NotCleanReason = ""`). Wall times below are `1` warmup run plus the median of `3` timed runs on a 2-vCPU Linux VM (`.NET 10.0.15`, `Release`); wall times and parallel gain vary by machine and core count, while triangle counts and `0` bit mismatches between `MaxThreads = 1` and `MaxThreads = 0` are deterministic:
 
-| Route | Reduced Tris | `MaxThreads = 1` vs `0` Bit Mismatches | Wall Time (2-vCPU Linux, machine-dependent) |
+| Route | Reduced Tris | `MaxThreads = 1` vs `0` Bit Mismatches | Median Wall Time (1 warmup + 3 timed, 2-vCPU Linux, machine-dependent) |
 |---|---|---|---|
 | Serial `Reducer.ReduceToMaxQuadricError(1e-6)` | `940` | — | `~358 ms` |
 | `PartitionedReducer` (`MaxThreads = 1`) | `970` | `0` (reference) | `~420 ms` |
