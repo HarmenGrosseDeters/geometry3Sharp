@@ -9275,10 +9275,22 @@ namespace g3
                         break;
                     }
 
+                // (#2709: candidates within the rounding drift of the nearest one all contain the triangle's centroid: a
+                // coplanar same-orientation overlap. The exact path gives that overlap to the lowest input, so the lowest
+                // input among them wins here too; the distance only decides inside that input.)
+                int lowestMesh = int.MaxValue;
+                for (int i = 0; i < cands.Count; ++i) {
+                    if ((hasAlignedNear && aligned[i] == false) || double.IsNaN(dists[i]) || dists[i] > alignCeiling)
+                        continue;
+                    if (cands[i].MeshIndex < lowestMesh)
+                        lowestMesh = cands[i].MeshIndex;
+                }
                 TriangleProvenance best = TriangleProvenance.None;
                 double bestD = double.PositiveInfinity;
                 for (int i = 0; i < cands.Count; ++i) {
                     if (hasAlignedNear && aligned[i] == false)
+                        continue;
+                    if (lowestMesh != int.MaxValue && cands[i].MeshIndex != lowestMesh)
                         continue;
                     double d = dists[i];
                     if (double.IsNaN(d))
@@ -9350,14 +9362,38 @@ namespace g3
                 Vector3d cRel = new Vector3d(((p1.x - p0.x) + (p2.x - p0.x)) / 3.0, ((p1.y - p0.y) + (p2.y - p0.y)) / 3.0, ((p1.z - p0.z) + (p2.z - p0.z)) / 3.0);
                 int bestIdx = -1;
                 double bestD = double.PositiveInfinity;
+                // (#2709: candidates within the rounding drift of the nearest one contain the centroid, a coplanar overlap;
+                // the lowest group among them wins, as the lowest input does on the exact path when the group ids rise
+                // with the input index. The distance decides inside that group.)
+                double[] cd = new double[cands.Count];
+                double minD = double.PositiveInfinity;
                 for (int i = 0; i < cands.Count; ++i) {
                     Index3i bt = beforeTris[cands[i]];
                     Vector3d va = beforeVerts[bt.a], vb = beforeVerts[bt.b], vc = beforeVerts[bt.c];
                     Vector3d sa = new Vector3d(va.x - p0.x, va.y - p0.y, va.z - p0.z);
                     Vector3d sb = new Vector3d(vb.x - p0.x, vb.y - p0.y, vb.z - p0.z);
                     Vector3d sc = new Vector3d(vc.x - p0.x, vc.y - p0.y, vc.z - p0.z);
-                    double d = cand_point_triangle_dist(cRel, sa, sb, sc);
+                    cd[i] = cand_point_triangle_dist(cRel, sa, sb, sc);
+                    if (cd[i] < minD)
+                        minD = cd[i];
+                }
+                double triScale = max_abs_vec(new Vector3d(p1.x - p0.x, p1.y - p0.y, p1.z - p0.z));
+                double triScale2 = max_abs_vec(new Vector3d(p2.x - p0.x, p2.y - p0.y, p2.z - p0.z));
+                if (triScale2 > triScale)
+                    triScale = triScale2;
+                double driftTol = Rounding != null ? Rounding.MaxLength : 0.0;
+                if (triScale > 0 && double.IsInfinity(triScale) == false && ldexp_exact(triScale, -40) > driftTol)
+                    driftTol = ldexp_exact(triScale, -40);
+                double ceiling = double.IsInfinity(minD) ? double.PositiveInfinity : minD + driftTol;
+                int lowestGroup = int.MaxValue;
+                for (int i = 0; i < cands.Count; ++i)
+                    if (double.IsNaN(cd[i]) == false && cd[i] <= ceiling && beforeGroup[cands[i]] < lowestGroup)
+                        lowestGroup = beforeGroup[cands[i]];
+                for (int i = 0; i < cands.Count; ++i) {
+                    double d = cd[i];
                     if (double.IsNaN(d))
+                        continue;
+                    if (lowestGroup != int.MaxValue && beforeGroup[cands[i]] != lowestGroup)
                         continue;
                     if (bestIdx < 0 || d < bestD || (d == bestD && (beforeGroup[cands[i]] < beforeGroup[bestIdx] || (beforeGroup[cands[i]] == beforeGroup[bestIdx] && cands[i] < bestIdx)))) {
                         bestD = d;
