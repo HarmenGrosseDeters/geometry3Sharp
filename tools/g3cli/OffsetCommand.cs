@@ -163,6 +163,7 @@ namespace g3cli
                     $"method mesh_offset needs a cell of at most half of |distance| (cell {cell:G4}, distance {distance:G4}): use a smaller cell_size or relative_cell_size");
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
             var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel") };
+            o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
             try {
                 o.Compute();
             } catch (OutOfMemoryException) {
