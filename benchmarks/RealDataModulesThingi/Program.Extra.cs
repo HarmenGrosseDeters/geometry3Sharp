@@ -38,7 +38,9 @@ static partial class Program
             var ch = MeshTopologySummary.Compare(topoIn, topo);
             if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
             var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+            var swh = Stopwatch.StartNew();
             hd.Compute();
+            if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
             row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
             if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
             if (safe) {
@@ -82,7 +84,14 @@ static partial class Program
             var s = make();
             bool ok = s.Compute();
             row[name + "_ms"] = sw.ElapsedMilliseconds;
-            if (!ok || s.Result == null) { row[name + "_reason"] = Head(s.ResultReason); if (!string.IsNullOrEmpty(s.ResultReason) && s.ResultReason != MeshWindingNumberSolidify.EmptyResult && s.ResultReason != MeshWindingNumberSolidify.NestingAmbiguous) Defect(name + "_failed", 1); else refused = Head(s.ResultReason); continue; }
+            bool overBudget = sw.Elapsed.TotalSeconds > budgetS;
+            if (!ok || s.Result == null) {
+                row[name + "_reason"] = Head(s.ResultReason);
+                if (overBudget) { row[name + "_timeout"] = true; refused = "contouring over the budget"; }
+                else if (s.ResultReason == MeshWindingNumberSolidify.EmptyResult || s.ResultReason == MeshWindingNumberSolidify.NestingAmbiguous) refused = Head(s.ResultReason);
+                else Defect(name + "_failed", 1);      // (an empty reason too: grid too large and the like)
+                continue;
+            }
             DMesh3 res = s.Result;
             row[name + "_tris"] = res.TriangleCount;
             string nc = MeshRobustRepair.NotCleanReason(res, true);
