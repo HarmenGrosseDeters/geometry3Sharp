@@ -3,7 +3,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 
 #if USINGZ
@@ -20,6 +19,15 @@ namespace g3.Clipper2.Vendored
   /// </summary>
   internal static class ClipperPlanarRepair
   {
+    [ThreadStatic] internal static bool DisableForTesting;
+    [ThreadStatic] internal static int RepairTriggerCount;
+    [ThreadStatic] internal static int LastRepairRounds;
+    [ThreadStatic] internal static long LastOutsideFaceSweepOps;
+    [ThreadStatic] internal static long LastHasDefectSweepOps;
+    // Optional per-thread repair area log (null by default -> zero overhead).
+    // When non-null, appends 4 doubles per successful repair: preGridSq, postGridSq, absDeltaGridSq, signedDeltaGridSq.
+    [ThreadStatic] internal static List<double>? RepairEventLog;
+
     private readonly struct PtKey : IEquatable<PtKey>, IComparable<PtKey>
     {
       public readonly long X;
@@ -100,24 +108,22 @@ namespace g3.Clipper2.Vendored
       public Point64 Origin;
       public Point64 Target;
       public int Half;
-      public int DeltaW;   // +1 for outgoing edge (solid left), -1 for incoming edge
       public int CornerId; // unique ring-vertex incidence id around shared vertex
     }
 
-    private struct RationalX
+    private struct SweepEdge
     {
-      public BigInteger Num;
-      public BigInteger Den; // strictly > 0
+      public Point64 Lo;
+      public Point64 Hi;
+      public int Payload;     // RingId (ring sweep) or DownHalfEdge (DCEL sweep)
+      public bool IsDownward; // true if directed edge goes Hi -> Lo (A.Y > B.Y)
+    }
 
-      public RationalX(BigInteger num, BigInteger den)
-      {
-        if (den.Sign < 0) { num = -num; den = -den; }
-        Num = num;
-        Den = den;
-      }
-
-      [MethodImpl(MethodImplOptions.AggressiveInlining)]
-      public int CompareTo(in RationalX other) => (Num * other.Den).CompareTo(other.Num * Den);
+    private struct AvlNode
+    {
+      public int Left;
+      public int Right;
+      public int Height;
     }
 
     private struct RingInfo
@@ -130,9 +136,6 @@ namespace g3.Clipper2.Vendored
       public long MaxY;
       public int Depth;
       public int ParentIdx;
-      public RationalX WitnessX;
-      public long WitnessY0; // y* = 2*WitnessY0 + 1 in doubled coords
-      public bool HasWitness;
     }
 
     private struct HalfEdge
@@ -145,6 +148,38 @@ namespace g3.Clipper2.Vendored
       public int VertSortedPos;
     }
 
+    private static Int192 SumExactTwiceArea(List<Path64> paths)
+    {
+      Int192 total = Int192.Zero;
+      for (int i = 0; i < paths.Count; ++i)
+        total += InternalClipper.ExactTwiceArea(paths[i]);
+      return total;
+    }
+
+    private static double Int192ToDoubleHalf(Int192 v)
+    {
+      if (v.IsZero) return 0.0;
+      bool neg = v.W2 < 0;
+      Int192 mag = neg ? -v : v;
+      const double Two63 = 9223372036854775808.0; // 2^63
+      const double Two127 = 170141183460469231731687303715884105728.0; // 2^127
+      double res = (double) mag.W2 * Two127 + (double) mag.W1 * Two63 + (double) mag.W0 * 0.5;
+      return neg ? -res : res;
+    }
+
+    private static void RecordRepairAreaEvent(Int192 preTwice, Int192 postTwice)
+    {
+      List<double>? log = RepairEventLog;
+      if (log == null) return;
+      double preGridSq = Int192ToDoubleHalf(preTwice);
+      double postGridSq = Int192ToDoubleHalf(postTwice);
+      double signedDeltaGridSq = Int192ToDoubleHalf(postTwice - preTwice);
+      log.Add(preGridSq);
+      log.Add(postGridSq);
+      log.Add(Math.Abs(signedDeltaGridSq));
+      log.Add(signedDeltaGridSq);
+    }
+
     // -------------------------------------------------------------------------
     // Public Entry Points: Exact Integer-Lattice Validator
     // -------------------------------------------------------------------------
@@ -153,13 +188,21 @@ namespace g3.Clipper2.Vendored
     {
       var rings = new List<RingInfo>();
       CollectTreeRings(tree, 0, -1, rings);
-      if (rings.Count == 0) return false;
+      if (rings.Count == 0)
+      {
+        LastHasDefectSweepOps = 0;
+        return false;
+      }
       return HasDefectInternal(rings, checkHierarchy: true);
     }
 
     public static bool HasDefect(Paths64 paths)
     {
-      if (paths.Count == 0) return false;
+      if (paths.Count == 0)
+      {
+        LastHasDefectSweepOps = 0;
+        return false;
+      }
       var rings = new List<RingInfo>(paths.Count);
       for (int i = 0; i < paths.Count; ++i)
       {
@@ -226,6 +269,7 @@ namespace g3.Clipper2.Vendored
 
     private static bool HasDefectInternal(List<RingInfo> rings, bool checkHierarchy)
     {
+      LastHasDefectSweepOps = 0;
       int totalSegs = 0;
       for (int r = 0; r < rings.Count; ++r)
       {
@@ -320,7 +364,6 @@ namespace g3.Clipper2.Vendored
             Origin = s.A,
             Target = s.B,
             Half = GetHalfPlane(s.B.X, s.A.X, s.B.Y, s.A.Y),
-            DeltaW = 1,
             CornerId = s.CornerA
           });
         }
@@ -338,7 +381,6 @@ namespace g3.Clipper2.Vendored
             Origin = s.B,
             Target = s.A,
             Half = GetHalfPlane(s.A.X, s.B.X, s.A.Y, s.B.Y),
-            DeltaW = -1,
             CornerId = s.CornerB
           });
         }
@@ -360,20 +402,6 @@ namespace g3.Clipper2.Vendored
             return true; // coincident ray / 180-deg foldback / tangent overlap
         }
 
-        // Check local winding invariant: walking CCW around vertex, W changes by DeltaW (+1 on out, -1 on in).
-        // For non-overlapping solid/void corners, max(W) - min(W) must be 1.
-        int curW = 0;
-        int minW = 0;
-        int maxW = 0;
-        for (int i = 0; i < rays.Count; ++i)
-        {
-          curW += rays[i].DeltaW;
-          if (curW < minW) minW = curW;
-          if (curW > maxW) maxW = curW;
-        }
-        if (maxW - minW > 1)
-          return true;
-
         // Exact O(deg) cyclic chord-interleaving stack check: two corner chords intersect iff their endpoints interleave
         cornerStack.Clear();
         onStack.Clear();
@@ -387,14 +415,12 @@ namespace g3.Clipper2.Vendored
           else
           {
             int topIdx = cornerStack.Count - 1;
-            if (topIdx < 0 || cornerStack[topIdx] != cid)
+            if (cornerStack[topIdx] != cid)
               return true;
             cornerStack.RemoveAt(topIdx);
             onStack.Remove(cid);
           }
         }
-        if (cornerStack.Count != 0)
-          return true;
       }
 
       return false;
@@ -451,26 +477,7 @@ namespace g3.Clipper2.Vendored
       bool b1d = e1.B.X == e2.B.X && e1.B.Y == e2.B.Y;
 
       if (a1c || a1d || b1c || b1d)
-      {
-        // Duplicate or opposite full edge
-        if ((a1c && b1d) || (a1d && b1c))
-          return true;
-
-        // Shared single vertex: check collinear same-direction ray overlap
-        Point64 v, p1, p2;
-        if (a1c) { v = e1.A; p1 = e1.B; p2 = e2.B; }
-        else if (a1d) { v = e1.A; p1 = e1.B; p2 = e2.A; }
-        else if (b1c) { v = e1.B; p1 = e1.A; p2 = e2.B; }
-        else { v = e1.B; p1 = e1.A; p2 = e2.A; }
-
-        if (Int192.CrossDiff(v, p1, v, p2).IsZero)
-        {
-          Int192 dot = DotDiff(v, p1, v, p2);
-          if (dot.Sign > 0)
-            return true;
-        }
-        return false;
-      }
+        return false; // Duplicate/opposite edges and same-direction rays at shared vertices are caught by HasVertexPinchDefect
 
       int s1 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.A).Sign;
       int s2 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.B).Sign;
@@ -482,11 +489,7 @@ namespace g3.Clipper2.Vendored
           ((s3 > 0 && s4 < 0) || (s3 < 0 && s4 > 0)))
         return true;
 
-      // Collinear overlap (bounds already overlap)
-      if (s1 == 0 && s2 == 0)
-        return true;
-
-      // Vertex on interior of opposite segment
+      // Collinear overlap or vertex on interior of opposite segment (bounds already overlap)
       if ((s1 == 0 && PointInClosedBox(e2.A, in e1)) ||
           (s2 == 0 && PointInClosedBox(e2.B, in e1)) ||
           (s3 == 0 && PointInClosedBox(e1.A, in e2)) ||
@@ -498,298 +501,480 @@ namespace g3.Clipper2.Vendored
 
     internal const int DefaultMaxRounds = 20;
 
+    // -------------------------------------------------------------------------
+    // Exact O((E + M) log E) Flat-Array AVL Y-Sweep (Hierarchy & Exterior Winding)
+    // -------------------------------------------------------------------------
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ComputeRationalFloorCeil(in RationalX qx, out long qxLo, out long qxHi)
+    private static int CompareActiveEdges(in SweepEdge e1, int id1, in SweepEdge e2, int id2)
     {
-      BigInteger q = BigInteger.DivRem(qx.Num, qx.Den, out BigInteger rem);
-      long ql = (long) q;
-      qxLo = rem.Sign < 0 ? unchecked(ql - 1L) : ql;
-      qxHi = rem.Sign > 0 ? unchecked(ql + 1L) : ql;
+      if (id1 == id2) return 0;
+      if (e1.Lo.Y == e2.Lo.Y)
+      {
+        if (e1.Lo.X != e2.Lo.X)
+          return e1.Lo.X < e2.Lo.X ? -1 : 1;
+        int s = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        if (s != 0) return s;
+        return id1.CompareTo(id2);
+      }
+      if (e1.Lo.Y > e2.Lo.Y)
+      {
+        int s = Int192.CrossDiff(e2.Lo, e2.Hi, e2.Lo, e1.Lo).Sign;
+        if (s != 0) return -s;
+        int sc = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        return sc != 0 ? sc : id1.CompareTo(id2);
+      }
+      else
+      {
+        int s = Int192.CrossDiff(e1.Lo, e1.Hi, e1.Lo, e2.Lo).Sign;
+        if (s != 0) return s;
+        int sc = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        return sc != 0 ? sc : id1.CompareTo(id2);
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsEdgeLeftOfPoint(in SweepEdge e, Point64 q)
+    {
+      if (e.Lo.Y == q.Y)
+        return e.Lo.X < q.X;
+      return Int192.CrossDiff(e.Lo, e.Hi, e.Lo, q).Sign < 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlHeight(AvlNode[] nodes, int id) => id < 0 ? 0 : nodes[id].Height;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AvlUpdateHeight(AvlNode[] nodes, int id)
+    {
+      int hl = AvlHeight(nodes, nodes[id].Left);
+      int hr = AvlHeight(nodes, nodes[id].Right);
+      nodes[id].Height = 1 + (hl >= hr ? hl : hr);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlRotateLeft(AvlNode[] nodes, int x)
+    {
+      int y = nodes[x].Right;
+      nodes[x].Right = nodes[y].Left;
+      nodes[y].Left = x;
+      AvlUpdateHeight(nodes, x);
+      AvlUpdateHeight(nodes, y);
+      return y;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlRotateRight(AvlNode[] nodes, int y)
+    {
+      int x = nodes[y].Left;
+      nodes[y].Left = nodes[x].Right;
+      nodes[x].Right = y;
+      AvlUpdateHeight(nodes, y);
+      AvlUpdateHeight(nodes, x);
+      return x;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlRebalance(AvlNode[] nodes, int n)
+    {
+      AvlUpdateHeight(nodes, n);
+      int bf = AvlHeight(nodes, nodes[n].Left) - AvlHeight(nodes, nodes[n].Right);
+      if (bf > 1)
+      {
+        int l = nodes[n].Left;
+        if (AvlHeight(nodes, nodes[l].Left) < AvlHeight(nodes, nodes[l].Right))
+          nodes[n].Left = AvlRotateLeft(nodes, l);
+        return AvlRotateRight(nodes, n);
+      }
+      if (bf < -1)
+      {
+        int r = nodes[n].Right;
+        if (AvlHeight(nodes, nodes[r].Right) < AvlHeight(nodes, nodes[r].Left))
+          nodes[n].Right = AvlRotateRight(nodes, r);
+        return AvlRotateLeft(nodes, n);
+      }
+      return n;
+    }
+
+    private static int AvlInsert(
+      SweepEdge[] edges, AvlNode[] nodes, int root, int id,
+      ref int[] stack, ref bool[] leftStack, ref long ops)
+    {
+      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1 };
+      if (root < 0)
+      {
+        ops++;
+        return id;
+      }
+
+      int sp = 0;
+      int cur = root;
+      while (cur >= 0)
+      {
+        ops++;
+        if (sp == stack.Length)
+        {
+          Array.Resize(ref stack, stack.Length * 2);
+          Array.Resize(ref leftStack, leftStack.Length * 2);
+        }
+        stack[sp] = cur;
+        bool goLeft = CompareActiveEdges(in edges[id], id, in edges[cur], cur) < 0;
+        leftStack[sp] = goLeft;
+        sp++;
+        cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+
+      int child = id;
+      for (int i = sp - 1; i >= 0; --i)
+      {
+        int p = stack[i];
+        if (leftStack[i]) nodes[p].Left = child;
+        else nodes[p].Right = child;
+        child = AvlRebalance(nodes, p);
+      }
+      return child;
+    }
+
+    private static int AvlPopMin(AvlNode[] nodes, int root, ref int[] popStack, out int minNode, ref long ops)
+    {
+      int sp = 0;
+      int cur = root;
+      while (nodes[cur].Left >= 0)
+      {
+        ops++;
+        if (sp == popStack.Length)
+          Array.Resize(ref popStack, popStack.Length * 2);
+        popStack[sp++] = cur;
+        cur = nodes[cur].Left;
+      }
+      ops++;
+      minNode = cur;
+      int child = nodes[cur].Right;
+      for (int i = sp - 1; i >= 0; --i)
+      {
+        int p = popStack[i];
+        nodes[p].Left = child;
+        child = AvlRebalance(nodes, p);
+      }
+      return child;
+    }
+
+    private static int AvlDelete(
+      SweepEdge[] edges, AvlNode[] nodes, int root, int id,
+      ref int[] stack, ref bool[] leftStack, ref int[] popStack, ref long ops)
+    {
+      int sp = 0;
+      int cur = root;
+      while (cur >= 0 && cur != id)
+      {
+        ops++;
+        if (sp == stack.Length)
+        {
+          Array.Resize(ref stack, stack.Length * 2);
+          Array.Resize(ref leftStack, leftStack.Length * 2);
+        }
+        stack[sp] = cur;
+        bool goLeft = CompareActiveEdges(in edges[id], id, in edges[cur], cur) < 0;
+        leftStack[sp] = goLeft;
+        sp++;
+        cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+      if (cur < 0) return root;
+      ops++;
+
+      int rep;
+      int curLeft = nodes[cur].Left;
+      int curRight = nodes[cur].Right;
+      if (curLeft < 0)
+      {
+        rep = curRight;
+      }
+      else if (curRight < 0)
+      {
+        rep = curLeft;
+      }
+      else
+      {
+        int newRight = AvlPopMin(nodes, curRight, ref popStack, out int succ, ref ops);
+        nodes[succ].Left = curLeft;
+        nodes[succ].Right = newRight;
+        rep = AvlRebalance(nodes, succ);
+      }
+
+      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0 };
+      int child = rep;
+      for (int i = sp - 1; i >= 0; --i)
+      {
+        int p = stack[i];
+        if (leftStack[i]) nodes[p].Left = child;
+        else nodes[p].Right = child;
+        child = AvlRebalance(nodes, p);
+      }
+      return child;
+    }
+
+    private static int AvlFindPredecessor(
+      SweepEdge[] edges, AvlNode[] nodes, int root, int queryEdgeId, ref long ops)
+    {
+      int best = -1;
+      int cur = root;
+      while (cur >= 0)
+      {
+        ops++;
+        if (CompareActiveEdges(in edges[cur], cur, in edges[queryEdgeId], queryEdgeId) < 0)
+        {
+          best = cur;
+          cur = nodes[cur].Right;
+        }
+        else
+        {
+          cur = nodes[cur].Left;
+        }
+      }
+      return best;
+    }
+
+    private static int AvlFindRightmostLeftOfPoint(
+      SweepEdge[] edges, AvlNode[] nodes, int root, Point64 q, ref long ops)
+    {
+      int best = -1;
+      int cur = root;
+      while (cur >= 0)
+      {
+        ops++;
+        if (IsEdgeLeftOfPoint(in edges[cur], q))
+        {
+          best = cur;
+          cur = nodes[cur].Right;
+        }
+        else
+        {
+          cur = nodes[cur].Left;
+        }
+      }
+      return best;
+    }
+
+    private sealed class SweepLoYComparer : IComparer<int>
+    {
+      private readonly SweepEdge[] _edges;
+      public SweepLoYComparer(SweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        int c = _edges[a].Lo.Y.CompareTo(_edges[b].Lo.Y);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class SweepHiYComparer : IComparer<int>
+    {
+      private readonly SweepEdge[] _edges;
+      public SweepHiYComparer(SweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        int c = _edges[a].Hi.Y.CompareTo(_edges[b].Hi.Y);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class RingMinYEdgeComparer : IComparer<int>
+    {
+      private readonly List<RingInfo> _rings;
+      private readonly int[] _leftmostEdge;
+      private readonly SweepEdge[] _edges;
+      public RingMinYEdgeComparer(List<RingInfo> rings, int[] leftmostEdge, SweepEdge[] edges)
+      {
+        _rings = rings;
+        _leftmostEdge = leftmostEdge;
+        _edges = edges;
+      }
+      public int Compare(int r1, int r2)
+      {
+        int c = _rings[r1].MinY.CompareTo(_rings[r2].MinY);
+        if (c != 0) return c;
+        c = CompareActiveEdges(in _edges[_leftmostEdge[r1]], _leftmostEdge[r1], in _edges[_leftmostEdge[r2]], _leftmostEdge[r2]);
+        return c != 0 ? c : r1.CompareTo(r2);
+      }
+    }
+
+    private static void ComputeRingNestingBySweep(
+      List<RingInfo> rings,
+      out int[] wOut,
+      out int[] container,
+      out bool valid,
+      out long sweepOps)
+    {
+      int m = rings.Count;
+      wOut = new int[m];
+      container = new int[m];
+      for (int i = 0; i < m; ++i) container[i] = -1;
+      sweepOps = 0;
+      valid = true;
+
+      int nonHorzCount = 0;
+      for (int r = 0; r < m; ++r)
+      {
+        Path64 p = rings[r].Path;
+        int n = p.Count;
+        for (int i = 0; i < n; ++i)
+        {
+          if (p[i].Y != p[i + 1 < n ? i + 1 : 0].Y)
+            nonHorzCount++;
+        }
+      }
+      if (nonHorzCount == 0)
+      {
+        valid = false;
+        return;
+      }
+
+      var sweepEdges = new SweepEdge[nonHorzCount];
+      var leftmostEdge = new int[m];
+      int ei = 0;
+      for (int r = 0; r < m; ++r)
+      {
+        long rMinY = rings[r].MinY;
+        Path64 p = rings[r].Path;
+        int n = p.Count;
+        int best = -1;
+        for (int i = 0; i < n; ++i)
+        {
+          Point64 a = p[i];
+          Point64 b = p[i + 1 < n ? i + 1 : 0];
+          if (a.Y == b.Y) continue;
+          bool isDownward = a.Y > b.Y;
+          Point64 lo = isDownward ? b : a;
+          Point64 hi = isDownward ? a : b;
+          sweepEdges[ei] = new SweepEdge
+          {
+            Lo = lo,
+            Hi = hi,
+            Payload = r,
+            IsDownward = isDownward
+          };
+          if (lo.Y == rMinY && (best < 0 || CompareActiveEdges(in sweepEdges[ei], ei, in sweepEdges[best], best) < 0))
+            best = ei;
+          ei++;
+        }
+        if (best < 0)
+        {
+          valid = false;
+          return;
+        }
+        leftmostEdge[r] = best;
+      }
+
+      for (int r = 0; r < m; ++r)
+      {
+        bool ringCCW = rings[r].TwiceArea.Sign > 0;
+        if (sweepEdges[leftmostEdge[r]].IsDownward != ringCCW)
+        {
+          valid = false;
+          return;
+        }
+      }
+
+      int[] insOrder = new int[nonHorzCount];
+      int[] delOrder = new int[nonHorzCount];
+      for (int i = 0; i < nonHorzCount; ++i)
+      {
+        insOrder[i] = i;
+        delOrder[i] = i;
+      }
+      Array.Sort(insOrder, new SweepLoYComparer(sweepEdges));
+      Array.Sort(delOrder, new SweepHiYComparer(sweepEdges));
+
+      int[] ringByY = new int[m];
+      for (int r = 0; r < m; ++r) ringByY[r] = r;
+      Array.Sort(ringByY, new RingMinYEdgeComparer(rings, leftmostEdge, sweepEdges));
+
+      var avlNodes = new AvlNode[nonHorzCount];
+      var stack = new int[64];
+      var leftStack = new bool[64];
+      var popStack = new int[64];
+      int root = -1;
+      var processed = new bool[m];
+      int iIdx = 0;
+      int dIdx = 0;
+      int qIdx = 0;
+
+      while (qIdx < m)
+      {
+        long nextY = rings[ringByY[qIdx]].MinY;
+        if (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y < nextY)
+          nextY = sweepEdges[delOrder[dIdx]].Hi.Y;
+        if (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y < nextY)
+          nextY = sweepEdges[insOrder[iIdx]].Lo.Y;
+
+        while (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y == nextY)
+        {
+          root = AvlDelete(sweepEdges, avlNodes, root, delOrder[dIdx], ref stack, ref leftStack, ref popStack, ref sweepOps);
+          dIdx++;
+        }
+
+        while (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y == nextY)
+        {
+          root = AvlInsert(sweepEdges, avlNodes, root, insOrder[iIdx], ref stack, ref leftStack, ref sweepOps);
+          iIdx++;
+        }
+
+        while (qIdx < m && rings[ringByY[qIdx]].MinY == nextY)
+        {
+          int r = ringByY[qIdx];
+          int predEdge = AvlFindPredecessor(sweepEdges, avlNodes, root, leftmostEdge[r], ref sweepOps);
+          if (predEdge < 0)
+          {
+            wOut[r] = 0;
+            container[r] = -1;
+          }
+          else
+          {
+            int rp = sweepEdges[predEdge].Payload;
+            if (!processed[rp])
+            {
+              valid = false;
+              return;
+            }
+            bool rpIsCCW = rings[rp].TwiceArea.Sign > 0;
+            bool insideRp = (sweepEdges[predEdge].IsDownward == rpIsCCW);
+            if (insideRp)
+            {
+              wOut[r] = wOut[rp] + (rpIsCCW ? 1 : -1);
+              container[r] = rp;
+            }
+            else
+            {
+              wOut[r] = wOut[rp];
+              container[r] = container[rp];
+            }
+          }
+          processed[r] = true;
+          qIdx++;
+        }
+      }
     }
 
     private static bool HasHierarchyOrOverlapDefect(List<RingInfo> rings, bool checkHierarchy)
     {
       int m = rings.Count;
-      int[]? ringOrder = null;
-      List<BvhNode>? ringBvh = null;
-      if (m > 8)
-      {
-        ringOrder = new int[m];
-        for (int i = 0; i < m; ++i) ringOrder[i] = i;
-        ringBvh = new List<BvhNode>(m * 2);
-        BuildRingBvh(rings, ringOrder, 0, m, ringBvh);
-      }
+      if (m == 1)
+        return rings[0].TwiceArea.Sign < 0 || (checkHierarchy && rings[0].ParentIdx != -1);
 
-      int[]? stack = ringBvh != null ? new int[128] : null;
-      var witnesses = new (RationalX X, long QxLo, long QxHi, long Y0)[m];
-      for (int i = 0; i < m; ++i)
+      ComputeRingNestingBySweep(rings, out int[] wOut, out int[] container, out bool valid, out long sweepOps);
+      LastHasDefectSweepOps = sweepOps;
+      if (!valid)
+        return true;
+
+      for (int r = 0; r < m; ++r)
       {
-        if (!TryComputeRingInteriorWitness(i, rings, ringOrder, ringBvh, ref stack, out RationalX qx, out long y0))
+        int expectedWOut = rings[r].TwiceArea.Sign > 0 ? 0 : 1;
+        if (wOut[r] != expectedWOut)
           return true;
-        ComputeRationalFloorCeil(in qx, out long qxLo, out long qxHi);
-        witnesses[i] = (qx, qxLo, qxHi, y0);
-      }
-
-      for (int i = 0; i < m; ++i)
-      {
-        RingInfo ri = rings[i];
-        (RationalX qx, long qxLo, long qxHi, long y0) = witnesses[i];
-        int otherWinding = 0;
-        if (ringBvh == null)
-        {
-          for (int j = 0; j < m; ++j)
-          {
-            if (j == i) continue;
-            RingInfo rj = rings[j];
-            if (rj.MaxY <= y0 || rj.MinY > y0 || rj.MaxX < qxLo || rj.MinX > qxHi) continue;
-            otherWinding += WindingLeftOfPointAtHalfY(rj.Path, in qx, qxLo, qxHi, y0);
-          }
-        }
-        else
-        {
-          int sp = 0;
-          stack![sp++] = 0;
-          while (sp > 0)
-          {
-            BvhNode node = ringBvh[stack![--sp]];
-            if (node.MaxY <= y0 || node.MinY > y0 || node.MaxX < qxLo || node.MinX > qxHi)
-              continue;
-            if (node.RightOrCount < 0)
-            {
-              int start = node.LeftOrStart;
-              int end = start + (~node.RightOrCount);
-              for (int k = start; k < end; ++k)
-              {
-                int j = ringOrder![k];
-                if (j == i) continue;
-                RingInfo rj = rings[j];
-                if (rj.MaxY <= y0 || rj.MinY > y0 || rj.MaxX < qxLo || rj.MinX > qxHi) continue;
-                otherWinding += WindingLeftOfPointAtHalfY(rj.Path, in qx, qxLo, qxHi, y0);
-              }
-            }
-            else
-            {
-              if (sp + 2 >= stack!.Length)
-                Array.Resize(ref stack, stack!.Length * 2);
-              stack![sp++] = node.LeftOrStart;
-              stack![sp++] = node.RightOrCount;
-            }
-          }
-        }
-
-        int expectedOtherWinding = ri.TwiceArea.Sign > 0 ? 0 : 1;
-        if (otherWinding != expectedOtherWinding)
+        if (checkHierarchy && container[r] != rings[r].ParentIdx)
           return true;
-
-        if (checkHierarchy && ri.ParentIdx >= 0)
-        {
-          RingInfo rp = rings[ri.ParentIdx];
-          if (rp.MaxY <= y0 || rp.MinY > y0 || rp.MaxX < qxLo || rp.MinX > qxHi) return true;
-          int parW = WindingLeftOfPointAtHalfY(rp.Path, in qx, qxLo, qxHi, y0);
-          if (parW != rp.TwiceArea.Sign)
-            return true;
-        }
       }
 
       return false;
-    }
-
-    private static bool TryComputeRingInteriorWitness(
-      int ringIdx, List<RingInfo> rings, int[]? ringOrder, List<BvhNode>? ringBvh, ref int[]? stack,
-      out RationalX witnessX, out long y0)
-    {
-      RingInfo target = rings[ringIdx];
-      y0 = target.MinY;
-      if (target.MaxY <= y0)
-      {
-        witnessX = default;
-        return false;
-      }
-
-      // Compute two leftmost crossings of target ring at y* = 2*y0 + 1
-      bool hasFirst = false, hasSecond = false;
-      RationalX x0 = default, xNext = default;
-      Path64 p = target.Path;
-      int n = p.Count;
-      for (int i = 0; i < n; ++i)
-      {
-        Point64 a = p[i];
-        Point64 b = p[i + 1 < n ? i + 1 : 0];
-        if (!EdgeCrossesHalfY(a, b, y0, out RationalX xCross)) continue;
-        if (!hasFirst)
-        {
-          x0 = xCross;
-          hasFirst = true;
-        }
-        else
-        {
-          int cmp = xCross.CompareTo(x0);
-          if (cmp < 0)
-          {
-            xNext = x0;
-            x0 = xCross;
-            hasSecond = true;
-          }
-          else if (cmp > 0 && (!hasSecond || xCross.CompareTo(xNext) < 0))
-          {
-            xNext = xCross;
-            hasSecond = true;
-          }
-        }
-      }
-
-      if (!hasFirst || !hasSecond)
-      {
-        witnessX = default;
-        return false;
-      }
-
-      ComputeRationalFloorCeil(in x0, out long x0Lo, out _);
-      ComputeRationalFloorCeil(in xNext, out _, out long xNextHi);
-
-      // Clamp xNext against any other ring's crossings that fall strictly inside (x0, xNext)
-      if (ringBvh == null)
-      {
-        for (int j = 0; j < rings.Count; ++j)
-        {
-          if (j == ringIdx) continue;
-          RingInfo rj = rings[j];
-          if (rj.MaxY <= y0 || rj.MinY > y0 || rj.MaxX < x0Lo || rj.MinX > xNextHi) continue;
-          Path64 pj = rj.Path;
-          int nj = pj.Count;
-          for (int k = 0; k < nj; ++k)
-          {
-            Point64 a = pj[k];
-            Point64 b = pj[k + 1 < nj ? k + 1 : 0];
-            if (!EdgeCrossesHalfY(a, b, y0, out RationalX xCross)) continue;
-            if (xCross.CompareTo(x0) > 0 && xCross.CompareTo(xNext) < 0)
-            {
-              xNext = xCross;
-              ComputeRationalFloorCeil(in xNext, out _, out xNextHi);
-            }
-          }
-        }
-      }
-      else
-      {
-        int sp = 0;
-        stack![sp++] = 0;
-        while (sp > 0)
-        {
-          BvhNode node = ringBvh[stack![--sp]];
-          if (node.MaxY <= y0 || node.MinY > y0 || node.MaxX < x0Lo || node.MinX > xNextHi)
-            continue;
-          if (node.RightOrCount < 0)
-          {
-            int start = node.LeftOrStart;
-            int end = start + (~node.RightOrCount);
-            for (int m = start; m < end; ++m)
-            {
-              int j = ringOrder![m];
-              if (j == ringIdx) continue;
-              RingInfo rj = rings[j];
-              if (rj.MaxY <= y0 || rj.MinY > y0 || rj.MaxX < x0Lo || rj.MinX > xNextHi) continue;
-              Path64 pj = rj.Path;
-              int nj = pj.Count;
-              for (int k = 0; k < nj; ++k)
-              {
-                Point64 a = pj[k];
-                Point64 b = pj[k + 1 < nj ? k + 1 : 0];
-                if (!EdgeCrossesHalfY(a, b, y0, out RationalX xCross)) continue;
-                if (xCross.CompareTo(x0) > 0 && xCross.CompareTo(xNext) < 0)
-                {
-                  xNext = xCross;
-                  ComputeRationalFloorCeil(in xNext, out _, out xNextHi);
-                }
-              }
-            }
-          }
-          else
-          {
-            if (sp + 2 >= stack!.Length)
-              Array.Resize(ref stack, stack!.Length * 2);
-            stack![sp++] = node.LeftOrStart;
-            stack![sp++] = node.RightOrCount;
-          }
-        }
-      }
-
-      BigInteger num = x0.Num * xNext.Den + xNext.Num * x0.Den;
-      BigInteger den = (x0.Den * xNext.Den) << 1;
-      BigInteger g = BigInteger.GreatestCommonDivisor(BigInteger.Abs(num), den);
-      if (g > BigInteger.One) { num /= g; den /= g; }
-      witnessX = new RationalX(num, den);
-      return true;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool EdgeCrossesHalfY(Point64 a, Point64 b, long y0, out RationalX xCross)
-    {
-      long loX, loY, hiX, hiY;
-      if (a.Y < b.Y)
-      {
-        if (a.Y > y0 || b.Y <= y0) { xCross = default; return false; }
-        loX = a.X; loY = a.Y; hiX = b.X; hiY = b.Y;
-      }
-      else if (b.Y < a.Y)
-      {
-        if (b.Y > y0 || a.Y <= y0) { xCross = default; return false; }
-        loX = b.X; loY = b.Y; hiX = a.X; hiY = a.Y;
-      }
-      else
-      {
-        xCross = default;
-        return false;
-      }
-
-      BigInteger dy = (BigInteger) hiY - (BigInteger) loY;
-      BigInteger dx = (BigInteger) hiX - (BigInteger) loX;
-      BigInteger tNum = (((BigInteger) y0 - (BigInteger) loY) << 1) + BigInteger.One;
-      BigInteger den = dy << 1;
-      BigInteger num = (BigInteger) loX * den + dx * tNum;
-      xCross = new RationalX(num, den);
-      return true;
-    }
-
-    private static int WindingLeftOfPointAtHalfY(Path64 path, in RationalX qx, long qxLo, long qxHi, long y0)
-    {
-      int w = 0;
-      int n = path.Count;
-      for (int i = 0; i < n; ++i)
-      {
-        Point64 a = path[i];
-        Point64 b = path[i + 1 < n ? i + 1 : 0];
-        if (a.Y < b.Y)
-        {
-          if (a.Y > y0 || b.Y <= y0) continue;
-        }
-        else if (b.Y < a.Y)
-        {
-          if (b.Y > y0 || a.Y <= y0) continue;
-        }
-        else
-        {
-          continue;
-        }
-
-        long eMinX = a.X < b.X ? a.X : b.X;
-        long eMaxX = a.X > b.X ? a.X : b.X;
-        if (eMaxX < qxLo)
-        {
-          if (b.Y > a.Y) --w;
-          else ++w;
-          continue;
-        }
-        if (eMinX > qxHi)
-          continue;
-
-        if (EdgeCrossesHalfY(a, b, y0, out RationalX xCross) && xCross.CompareTo(qx) < 0)
-        {
-          if (b.Y > a.Y) --w;
-          else ++w;
-        }
-      }
-      return w;
     }
 
     // -------------------------------------------------------------------------
@@ -803,9 +988,16 @@ namespace g3.Clipper2.Vendored
       tree.Clear();
       if (inputPaths.Count == 0) return true;
 
+      bool trackArea = RepairEventLog != null;
+      Int192 preTwice = trackArea ? SumExactTwiceArea(inputPaths) : Int192.Zero;
+
       List<RingInfo>? repaired = BuildRepairedRings(inputPaths, preserveCollinear, maxRounds);
       if (repaired == null) return false;
-      if (repaired.Count == 0) return true;
+      if (repaired.Count == 0)
+      {
+        if (trackArea) RecordRepairAreaEvent(preTwice, Int192.Zero);
+        return true;
+      }
 
       // Sort by absolute area descending with deterministic bbox/sign/vertex tie-breakers
       repaired.Sort((a, b) =>
@@ -833,22 +1025,43 @@ namespace g3.Clipper2.Vendored
         }
         return 0;
       });
-      AssignParentRings(repaired);
+      if (!AssignParentRings(repaired))
+      {
+        tree.Clear();
+        return false;
+      }
 
       var treeNodes = new PolyPath64[repaired.Count];
       for (int i = 0; i < repaired.Count; ++i)
       {
         int p = repaired[i].ParentIdx;
         if (p < 0)
+        {
           treeNodes[i] = (PolyPath64) tree.AddChild(repaired[i].Path);
+        }
         else
+        {
+          if (p >= i)
+          {
+            tree.Clear();
+            return false;
+          }
           treeNodes[i] = (PolyPath64) treeNodes[p].AddChild(repaired[i].Path);
+        }
       }
 
       if (tree.Count > 0 && HasDefect(tree))
       {
         tree.Clear();
         return false;
+      }
+
+      if (trackArea)
+      {
+        Int192 postTwice = Int192.Zero;
+        for (int i = 0; i < repaired.Count; ++i)
+          postTwice += repaired[i].TwiceArea;
+        RecordRepairAreaEvent(preTwice, postTwice);
       }
       return true;
     }
@@ -859,6 +1072,9 @@ namespace g3.Clipper2.Vendored
       var inputPaths = new List<Path64>(paths);
       paths.Clear();
 
+      bool trackArea = RepairEventLog != null;
+      Int192 preTwice = trackArea ? SumExactTwiceArea(inputPaths) : Int192.Zero;
+
       List<RingInfo>? repaired = BuildRepairedRings(inputPaths, preserveCollinear, maxRounds);
       if (repaired == null) return false;
       for (int i = 0; i < repaired.Count; ++i)
@@ -868,6 +1084,14 @@ namespace g3.Clipper2.Vendored
       {
         paths.Clear();
         return false;
+      }
+
+      if (trackArea)
+      {
+        Int192 postTwice = Int192.Zero;
+        for (int i = 0; i < repaired.Count; ++i)
+          postTwice += repaired[i].TwiceArea;
+        RecordRepairAreaEvent(preTwice, postTwice);
       }
       return true;
     }
@@ -907,9 +1131,11 @@ namespace g3.Clipper2.Vendored
       if (segs.Count == 0) return new List<RingInfo>();
 
       // Phase 2: Iterated integer-grid snap-rounding (<= maxRounds rounds)
+      LastRepairRounds = 0;
       bool converged = false;
       for (int round = 0; round < maxRounds; ++round)
       {
+        LastRepairRounds = round + 1;
         if (segs.Count == 0)
         {
           converged = true;
@@ -1198,7 +1424,7 @@ namespace g3.Clipper2.Vendored
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsInsideOpenUnitPixel(Point64 a, Point64 b, Point64 v)
+    internal static bool IsInsideOpenUnitPixel(Point64 a, Point64 b, Point64 v)
     {
       Int192 twiceAbsCross = Int192.CrossDiff(v, a, v, b).Abs().ShiftLeft1();
       ulong dx = b.X < a.X ? unchecked((ulong) a.X - (ulong) b.X) : unchecked((ulong) b.X - (ulong) a.X);
@@ -1217,6 +1443,7 @@ namespace g3.Clipper2.Vendored
     private static List<Path64> ExtractBoundaryCyclesDcel(List<Seg> segs, out bool complete)
     {
       complete = true;
+      LastOutsideFaceSweepOps = 0;
       var ptToId = new Dictionary<PtKey, int>(segs.Count * 2);
       var coords = new List<Point64>(segs.Count * 2);
       int GetVertId(Point64 pt)
@@ -1394,10 +1621,105 @@ namespace g3.Clipper2.Vendored
       bool[] faceVisited = new bool[numFaces];
       var faceQueue = new Queue<int>();
 
-      // Build component undirected edge list only if multiple components exist (for exact W_ext ray cast)
+      // Determine each component's exterior face winding via O((E + C) log E) AVL Y-sweep when numComps > 1
       int numComps = compMinVert.Count;
-      for (int cid = 0; cid < numComps; ++cid)
+      int[]? compParentFace = null;
+      int[]? compProcessOrder = null;
+      if (numComps > 1)
       {
+        int nonHorzCount = 0;
+        for (int h = 0; h < numHalf; h += 2)
+        {
+          if (coords[he[h].FromV].Y != coords[he[h].ToV].Y)
+            nonHorzCount++;
+        }
+        if (nonHorzCount == 0)
+        {
+          complete = false;
+          return new List<Path64>();
+        }
+
+        var sweepEdges = new SweepEdge[nonHorzCount];
+        int sei = 0;
+        for (int h = 0; h < numHalf; h += 2)
+        {
+          Point64 pA = coords[he[h].FromV];
+          Point64 pB = coords[he[h].ToV];
+          if (pA.Y == pB.Y) continue;
+          bool down = pA.Y > pB.Y;
+          sweepEdges[sei++] = new SweepEdge
+          {
+            Lo = down ? pB : pA,
+            Hi = down ? pA : pB,
+            Payload = down ? h : (h ^ 1), // downward half-edge has +X (east) on its LeftFace
+            IsDownward = down
+          };
+        }
+
+        int[] insOrder = new int[nonHorzCount];
+        int[] delOrder = new int[nonHorzCount];
+        for (int i = 0; i < nonHorzCount; ++i)
+        {
+          insOrder[i] = i;
+          delOrder[i] = i;
+        }
+        Array.Sort(insOrder, new SweepLoYComparer(sweepEdges));
+        Array.Sort(delOrder, new SweepHiYComparer(sweepEdges));
+
+        int[] compByY = new int[numComps];
+        for (int c = 0; c < numComps; ++c) compByY[c] = c;
+        Array.Sort(compByY, new VertByYThenXComparer(coords, compMinVert));
+
+        compParentFace = new int[numComps];
+        var avlNodes = new AvlNode[nonHorzCount];
+        var stack = new int[64];
+        var leftStack = new bool[64];
+        var popStack = new int[64];
+        int root = -1;
+        int iIdx = 0;
+        int dIdx = 0;
+        int qIdx = 0;
+        long sweepOps = 0;
+
+        while (qIdx < numComps)
+        {
+          long nextY = coords[compMinVert[compByY[qIdx]]].Y;
+          if (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y < nextY)
+            nextY = sweepEdges[delOrder[dIdx]].Hi.Y;
+          if (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y < nextY)
+            nextY = sweepEdges[insOrder[iIdx]].Lo.Y;
+
+          while (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y == nextY)
+          {
+            root = AvlDelete(sweepEdges, avlNodes, root, delOrder[dIdx], ref stack, ref leftStack, ref popStack, ref sweepOps);
+            dIdx++;
+          }
+
+          while (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y == nextY)
+          {
+            root = AvlInsert(sweepEdges, avlNodes, root, insOrder[iIdx], ref stack, ref leftStack, ref sweepOps);
+            iIdx++;
+          }
+
+          while (qIdx < numComps && coords[compMinVert[compByY[qIdx]]].Y == nextY)
+          {
+            int cid = compByY[qIdx];
+            Point64 q = coords[compMinVert[cid]];
+            int bestEdge = AvlFindRightmostLeftOfPoint(sweepEdges, avlNodes, root, q, ref sweepOps);
+            compParentFace[cid] = bestEdge >= 0 ? he[sweepEdges[bestEdge].Payload].LeftFace : -1;
+            qIdx++;
+          }
+        }
+        LastOutsideFaceSweepOps = sweepOps;
+
+        compProcessOrder = new int[numComps];
+        for (int c = 0; c < numComps; ++c) compProcessOrder[c] = c;
+        Array.Sort(compProcessOrder, new VertByXThenYComparer(coords, compMinVert));
+      }
+
+      for (int ci = 0; ci < numComps; ++ci)
+      {
+        int cid = compProcessOrder != null ? compProcessOrder[ci] : ci;
         int vmin = compMinVert[cid];
         List<int> vo = vertOut[vmin];
         // Pick outgoing half-edge whose left face is unbounded exterior of component cid:
@@ -1417,16 +1739,17 @@ namespace g3.Clipper2.Vendored
 
         int extFace = he[extHe].LeftFace;
         int wExt = 0;
-        if (numComps > 1)
+        if (compParentFace != null)
         {
-          Point64 q = coords[vmin];
-          for (int h = 0; h < numHalf; h += 2)
+          int pf = compParentFace[cid];
+          if (pf >= 0)
           {
-            int cu = compOfVert[he[h].FromV];
-            if (cu == cid) continue;
-            Point64 pA = coords[he[h].FromV];
-            Point64 pB = coords[he[h].ToV];
-            wExt += ComponentEdgeWindingContributionLeft(pA, pB, he[h].Weight, q);
+            if (!faceVisited[pf])
+            {
+              complete = false;
+              return new List<Path64>();
+            }
+            wExt = faceWinding[pf];
           }
         }
 
@@ -1599,26 +1922,44 @@ namespace g3.Clipper2.Vendored
       return cycles;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int ComponentEdgeWindingContributionLeft(Point64 a, Point64 b, int w, Point64 q)
+    private sealed class VertByYThenXComparer : IComparer<int>
     {
-      // Infinitesimal shifted ray left from (q.X, q.Y + eps'):
-      // Half-open interval lo.Y <= q.Y < hi.Y; at lo.Y == q.Y, crossing lies left iff lo.X < q.X.
-      if (a.Y <= q.Y && b.Y > q.Y)
+      private readonly List<Point64> _coords;
+      private readonly List<int> _minVerts;
+      public VertByYThenXComparer(List<Point64> coords, List<int> minVerts)
       {
-        bool left = a.Y == q.Y
-          ? a.X < q.X
-          : Int192.CrossDiff(a, b, a, q).Sign < 0;
-        return left ? -w : 0;
+        _coords = coords;
+        _minVerts = minVerts;
       }
-      if (b.Y <= q.Y && a.Y > q.Y)
+      public int Compare(int c1, int c2)
       {
-        bool left = b.Y == q.Y
-          ? b.X < q.X
-          : Int192.CrossDiff(a, b, a, q).Sign > 0;
-        return left ? w : 0;
+        Point64 p1 = _coords[_minVerts[c1]];
+        Point64 p2 = _coords[_minVerts[c2]];
+        int cmp = p1.Y.CompareTo(p2.Y);
+        if (cmp != 0) return cmp;
+        cmp = p1.X.CompareTo(p2.X);
+        return cmp != 0 ? cmp : c1.CompareTo(c2);
       }
-      return 0;
+    }
+
+    private sealed class VertByXThenYComparer : IComparer<int>
+    {
+      private readonly List<Point64> _coords;
+      private readonly List<int> _minVerts;
+      public VertByXThenYComparer(List<Point64> coords, List<int> minVerts)
+      {
+        _coords = coords;
+        _minVerts = minVerts;
+      }
+      public int Compare(int c1, int c2)
+      {
+        Point64 p1 = _coords[_minVerts[c1]];
+        Point64 p2 = _coords[_minVerts[c2]];
+        int cmp = p1.X.CompareTo(p2.X);
+        if (cmp != 0) return cmp;
+        cmp = p1.Y.CompareTo(p2.Y);
+        return cmp != 0 ? cmp : c1.CompareTo(c2);
+      }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1691,204 +2032,32 @@ namespace g3.Clipper2.Vendored
       }
     }
 
-    private static void AssignParentRings(List<RingInfo> rings)
+    private static bool AssignParentRings(List<RingInfo> rings)
     {
       int m = rings.Count;
-      int[]? ringOrder = null;
-      List<BvhNode>? ringBvh = null;
-      if (m > 8)
+      if (m == 0) return true;
+      if (m == 1)
       {
-        ringOrder = new int[m];
-        for (int i = 0; i < m; ++i) ringOrder[i] = i;
-        ringBvh = new List<BvhNode>(m * 2);
-        BuildRingBvh(rings, ringOrder, 0, m, ringBvh);
+        RingInfo r0 = rings[0];
+        r0.ParentIdx = -1;
+        rings[0] = r0;
+        return true;
       }
 
-      int[]? stack = ringBvh != null ? new int[128] : null;
-      List<int>? candidates = ringBvh != null ? new List<int>(16) : null;
+      ComputeRingNestingBySweep(rings, out _, out int[] container, out bool valid, out _);
+      if (!valid) return false;
       for (int i = 0; i < m; ++i)
       {
         RingInfo ri = rings[i];
-        if (!TryComputeRingInteriorWitness(i, rings, ringOrder, ringBvh, ref stack, out RationalX qx, out long y0))
-        {
-          ri.HasWitness = false;
-          ri.ParentIdx = -1;
-          rings[i] = ri;
-          continue;
-        }
-        ComputeRationalFloorCeil(in qx, out long qxLo, out long qxHi);
-        ri.WitnessX = qx;
-        ri.WitnessY0 = y0;
-        ri.HasWitness = true;
-
-        // rings are sorted by |TwiceArea| descending, so smallest holder is the highest index j < i containing i
-        int parent = -1;
-        if (ringBvh == null)
-        {
-          for (int j = i - 1; j >= 0; --j)
-          {
-            RingInfo rj = rings[j];
-            if (rj.TwiceArea.Sign == ri.TwiceArea.Sign) continue; // tree alternates outer(+) / hole(-) / island(+)
-            if (ri.MinX < rj.MinX || ri.MaxX > rj.MaxX || ri.MinY < rj.MinY || ri.MaxY > rj.MaxY)
-              continue;
-            if (rj.MaxY <= y0 || rj.MinY > y0) continue;
-            if (WindingLeftOfPointAtHalfY(rj.Path, in qx, qxLo, qxHi, y0) != 0)
-            {
-              parent = j;
-              break;
-            }
-          }
-        }
-        else
-        {
-          candidates!.Clear();
-          int sp = 0;
-          stack![sp++] = 0;
-          while (sp > 0)
-          {
-            BvhNode node = ringBvh[stack![--sp]];
-            if (node.MaxX < ri.MaxX || node.MinX > ri.MinX ||
-                node.MaxY < ri.MaxY || node.MinY > ri.MinY ||
-                node.MaxY <= y0 || node.MinY > y0)
-              continue;
-            if (node.RightOrCount < 0)
-            {
-              int start = node.LeftOrStart;
-              int end = start + (~node.RightOrCount);
-              for (int k = start; k < end; ++k)
-              {
-                int j = ringOrder![k];
-                if (j >= i) continue;
-                RingInfo rj = rings[j];
-                if (rj.TwiceArea.Sign == ri.TwiceArea.Sign) continue;
-                if (ri.MinX < rj.MinX || ri.MaxX > rj.MaxX || ri.MinY < rj.MinY || ri.MaxY > rj.MaxY)
-                  continue;
-                if (rj.MaxY <= y0 || rj.MinY > y0) continue;
-                candidates!.Add(j);
-              }
-            }
-            else
-            {
-              if (sp + 2 >= stack!.Length)
-                Array.Resize(ref stack, stack!.Length * 2);
-              stack![sp++] = node.LeftOrStart;
-              stack![sp++] = node.RightOrCount;
-            }
-          }
-
-          if (candidates!.Count > 1)
-            candidates!.Sort((a, b) => b.CompareTo(a));
-          for (int k = 0; k < candidates!.Count; ++k)
-          {
-            int j = candidates![k];
-            if (WindingLeftOfPointAtHalfY(rings[j].Path, in qx, qxLo, qxHi, y0) != 0)
-            {
-              parent = j;
-              break;
-            }
-          }
-        }
-        ri.ParentIdx = parent;
+        ri.ParentIdx = container[i];
         rings[i] = ri;
       }
+      return true;
     }
 
     // -------------------------------------------------------------------------
     // Shared Exact Predicates & Flat Rect64 BVH
     // -------------------------------------------------------------------------
-
-    private static void BuildRingBvh(List<RingInfo> rings, int[] order, int start, int count, List<BvhNode> nodes)
-    {
-      int nodeIdx = nodes.Count;
-      nodes.Add(default);
-
-      RingInfo s0 = rings[order[start]];
-      long minX = s0.MinX, maxX = s0.MaxX;
-      long minY = s0.MinY, maxY = s0.MaxY;
-      for (int k = start + 1; k < start + count; ++k)
-      {
-        RingInfo s = rings[order[k]];
-        if (s.MinX < minX) minX = s.MinX;
-        if (s.MaxX > maxX) maxX = s.MaxX;
-        if (s.MinY < minY) minY = s.MinY;
-        if (s.MaxY > maxY) maxY = s.MaxY;
-      }
-
-      if (count <= 8)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      ulong spanX = unchecked((ulong) maxX - (ulong) minX);
-      ulong spanY = unchecked((ulong) maxY - (ulong) minY);
-      bool splitX = spanX >= spanY;
-
-      long sumMin = long.MaxValue, sumMax = long.MinValue;
-      for (int k = start; k < start + count; ++k)
-      {
-        RingInfo s = rings[order[k]];
-        long c2 = splitX ? unchecked((s.MinX >> 1) + (s.MaxX >> 1)) : unchecked((s.MinY >> 1) + (s.MaxY >> 1));
-        if (c2 < sumMin) sumMin = c2;
-        if (c2 > sumMax) sumMax = c2;
-      }
-
-      if (sumMin == sumMax)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      long mid = unchecked(sumMin + (long) ((unchecked((ulong) sumMax - (ulong) sumMin)) >> 1));
-      int i = start;
-      int j = start + count - 1;
-      while (i <= j)
-      {
-        RingInfo si = rings[order[i]];
-        long c2 = splitX ? unchecked((si.MinX >> 1) + (si.MaxX >> 1)) : unchecked((si.MinY >> 1) + (si.MaxY >> 1));
-        if (c2 <= mid)
-        {
-          i++;
-        }
-        else
-        {
-          int tmp = order[i];
-          order[i] = order[j];
-          order[j] = tmp;
-          j--;
-        }
-      }
-
-      int leftCount = i - start;
-      if (leftCount <= 0 || leftCount >= count)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      int leftIdx = nodes.Count;
-      BuildRingBvh(rings, order, start, leftCount, nodes);
-      int rightIdx = nodes.Count;
-      BuildRingBvh(rings, order, start + leftCount, count - leftCount, nodes);
-
-      nodes[nodeIdx] = new BvhNode
-      {
-        MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-        LeftOrStart = leftIdx, RightOrCount = rightIdx
-      };
-    }
 
     private static void BuildBvh(Seg[] segs, int[] order, int start, int count, List<BvhNode> nodes)
     {

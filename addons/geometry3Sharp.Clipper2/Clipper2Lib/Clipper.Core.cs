@@ -850,6 +850,7 @@ namespace g3.Clipper2.Vendored
     {
       if (a1 == a2 || b1 == b2) return origin;
       bool neg = (a1 < a2) ^ (b1 < b2) ^ (d1 < d2);
+      if (d1 == d2) return ((a1 < a2) ^ (b1 < b2)) ? long.MinValue : long.MaxValue;
       ulong ua = a1 < a2 ? unchecked((ulong) a2 - (ulong) a1) : unchecked((ulong) a1 - (ulong) a2);
       ulong ub = b1 < b2 ? unchecked((ulong) b2 - (ulong) b1) : unchecked((ulong) b1 - (ulong) b2);
       ulong uDen = d1 < d2 ? unchecked((ulong) d2 - (ulong) d1) : unchecked((ulong) d1 - (ulong) d2);
@@ -926,6 +927,7 @@ namespace g3.Clipper2.Vendored
     {
       if ((currentY == topY) || (topX == botX)) return topX;
       if (currentY == botY) return botX;
+      if (topY == botY) return ((topX > botX) ^ (currentY < botY)) ? long.MinValue : long.MaxValue;
       const long Bias = 1L << 51;
       const ulong Mask = ~((1UL << 52) - 1UL);
       if (((unchecked((ulong) (botX + Bias)) |

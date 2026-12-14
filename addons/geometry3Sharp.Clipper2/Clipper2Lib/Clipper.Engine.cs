@@ -3282,6 +3282,42 @@ private void DoHorizontal(Active horz)
       return bounds.IsEmpty() ? new Rect64(0, 0, 0, 0) : bounds;
     }
 
+    internal Paths64 RunFixSelfIntersectsForTesting(Path64 ring)
+    {
+      var closed = new Paths64();
+      var open = new Paths64();
+      if (ring.Count < 3) return closed;
+      ClearSolutionOnly();
+      try
+      {
+        OutRec outrec = NewOutRec();
+        OutPt? first = null;
+        OutPt? prev = null;
+        for (int i = 0; i < ring.Count; ++i)
+        {
+          OutPt op = _outPtPool.Add(ring[i], outrec);
+          if (first == null) first = op;
+          if (prev != null)
+          {
+            prev.next = op;
+            op.prev = prev;
+          }
+          prev = op;
+        }
+        first!.prev = prev!;
+        prev!.next = first;
+        outrec.pts = first;
+        outrec.outPtCount = ring.Count;
+        FixSelfIntersects(outrec);
+        BuildPaths(closed, open);
+      }
+      finally
+      {
+        ClearSolutionOnly();
+      }
+      return closed;
+    }
+
   } // ClipperBase class
 
 
@@ -3332,13 +3368,17 @@ private void DoHorizontal(Active horz)
       {
         ExecuteInternal(clipType, fillRule);
         BuildPaths(solutionClosed, solutionOpen);
-        if (_succeeded && !ReverseSolution && solutionClosed.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(solutionClosed) &&
-            !ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear))
+        if (_succeeded && !ReverseSolution && !ClipperPlanarRepair.DisableForTesting &&
+            solutionClosed.Count > 0 &&
+            ClipperPlanarRepair.HasDefect(solutionClosed))
         {
-          solutionClosed.Clear();
-          solutionOpen.Clear();
-          _succeeded = false;
+          ClipperPlanarRepair.RepairTriggerCount++;
+          if (!ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear))
+          {
+            solutionClosed.Clear();
+            solutionOpen.Clear();
+            _succeeded = false;
+          }
         }
       }
       catch
@@ -3365,13 +3405,17 @@ private void DoHorizontal(Active horz)
       {
         ExecuteInternal(clipType, fillRule);
         BuildTree(polytree, openPaths);
-        if (_succeeded && !ReverseSolution && polytree.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(polytree) &&
-            !ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear))
+        if (_succeeded && !ReverseSolution && !ClipperPlanarRepair.DisableForTesting &&
+            polytree.Count > 0 &&
+            ClipperPlanarRepair.HasDefect(polytree))
         {
-          polytree.Clear();
-          openPaths.Clear();
-          _succeeded = false;
+          ClipperPlanarRepair.RepairTriggerCount++;
+          if (!ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear))
+          {
+            polytree.Clear();
+            openPaths.Clear();
+            _succeeded = false;
+          }
         }
       }
       catch

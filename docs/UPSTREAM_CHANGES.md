@@ -248,6 +248,17 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
+## Clipper2 Add-on (`geometry3Sharp.Clipper2`)
+
+| Class / member | Earlier behavior | Now |
+|---|---|---|
+| Always-on `ClipperPlanarRepair` on non-reverse `Clipper64.Execute` (#2771) | Returned scanbeam-rounded outputs without validation or repair (106/10,440 Thingi10K calls left pinches, crossings, T-junctions, or bad winding) | Checks every non-reverse closed output with `HasDefect` and repairs defects (`ReverseSolution = true` still skips both); valid outputs stay bit-identical; eliminates all 106 Thingi10K defects; raises small clean median `5.6 -> 13.1 ms` (`max \|ΔArea\| = 7.15e-8` world²) |
+| `Clipper64.Execute` fail-closed contract (#2771) | Only returned `false` on thrown sweep exceptions; never cleared invalid outputs | Returns `false` and clears both closed and open outputs if repair fails to converge (`DefaultMaxRounds = 20`), fails DCEL completion, or leaves a residual defect |
+| `InternalClipper.TopX`, `GetLineIntersectPt`, `SegsIntersect` (#2771) | Binary64 products lost bits near ties; `TopX` threw `DivideByZero` when `topY == botY` | Exact 192-bit / `UInt128` arithmetic behind proved error-bounded double filters; `TopX` ties round the final coordinate to even via `RoundAddMulDivToEven`, and `topY == botY` saturates to `long.MinValue`/`long.MaxValue` |
+| `Clipper2Polygons` Morton spatial-tree union (#2771) | Single-shot `Clipper64.Execute` processed all paths at once (`>20 s` tails on dense silhouettes) | Associative `NonZero`/`Positive` unions with `>= 2048` paths and `<= 256` non-convex slivers (`!PreserveCollinear`, no open paths) merge Morton-ordered leaves hierarchically (different output vertex order; exact area/validity preserved) |
+
+---
+
 ## Signatures & Deprecations (Recompile / Warnings)
 
 | Member | 1.0.324 | Now |

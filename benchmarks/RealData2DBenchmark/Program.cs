@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using g3;
@@ -29,6 +30,18 @@ namespace RealData2DBenchmark
         public int pow2_failed { get; set; }
         public int option_c_cases { get; set; }
         public int max_input_verts { get; set; }
+        public int repair_calls { get; set; }
+        public int repair_events { get; set; }
+        public double repair_sum_abs_delta_grid_sq { get; set; }
+        public double repair_sum_signed_delta_grid_sq { get; set; }
+        public double repair_max_abs_delta_grid_sq { get; set; }
+        public double repair_sum_abs_delta_world { get; set; }
+        public double repair_max_abs_delta_world { get; set; }
+        public double repair_max_rel_delta { get; set; }
+        public List<double> repair_event_abs_grid_sq { get; set; } = new List<double>();
+        public List<double> repair_event_signed_grid_sq { get; set; } = new List<double>();
+        public List<double> repair_event_abs_world { get; set; } = new List<double>();
+        public List<double> repair_event_rel { get; set; } = new List<double>();
         public Dictionary<string, int> refused_kinds { get; set; } = new Dictionary<string, int>();
         public Dictionary<string, int> defect_kinds { get; set; } = new Dictionary<string, int>();
         public Dictionary<string, int> exception_types { get; set; } = new Dictionary<string, int>();
@@ -65,6 +78,11 @@ namespace RealData2DBenchmark
 
     public static class Program
     {
+        private static readonly FieldInfo RepairEventLogField =
+            typeof(Clipper2Polygons).Assembly
+                .GetType("g3.Clipper2.Vendored.ClipperPlanarRepair")?
+                .GetField("RepairEventLog", BindingFlags.NonPublic | BindingFlags.Static);
+
         public static int Main(string[] args)
         {
             if (args.Length == 0)
@@ -449,6 +467,15 @@ namespace RealData2DBenchmark
                     return null;
                 }
 
+                List<double> repairLog = null;
+                object prevRepairLog = null;
+                if (RepairEventLogField != null)
+                {
+                    prevRepairLog = RepairEventLogField.GetValue(null);
+                    repairLog = new List<double>();
+                    RepairEventLogField.SetValue(null, repairLog);
+                }
+
                 var callSw = Stopwatch.StartNew();
                 Clipper2Result res;
                 try
@@ -464,6 +491,11 @@ namespace RealData2DBenchmark
                     NoteFailure($"{name}:exc:{ex.GetType().Name}");
                     return null;
                 }
+                finally
+                {
+                    if (RepairEventLogField != null)
+                        RepairEventLogField.SetValue(null, prevRepairLog);
+                }
                 callSw.Stop();
                 double ms = callSw.Elapsed.TotalMilliseconds;
                 st.total_ms += ms;
@@ -477,6 +509,39 @@ namespace RealData2DBenchmark
                     IncDict(st.refused_kinds, res.Status.ToString());
                     NoteFailure($"{name}:refused:{res.Status}");
                     return res;
+                }
+
+                if (repairLog != null && repairLog.Count >= 4)
+                {
+                    double scale = res != null && double.IsFinite(res.Frame.Scale) && res.Frame.Scale > 0.0 ? res.Frame.Scale : 0.0;
+                    double invScaleSq = scale > 0.0 ? 1.0 / (scale * scale) : 0.0;
+                    int evCount = 0;
+                    for (int ri = 0; ri + 3 < repairLog.Count; ri += 4)
+                    {
+                        double preGridSq = repairLog[ri];
+                        double postGridSq = repairLog[ri + 1];
+                        double absDeltaGridSq = repairLog[ri + 2];
+                        double signedDeltaGridSq = repairLog[ri + 3];
+                        if (!double.IsFinite(absDeltaGridSq) || !double.IsFinite(signedDeltaGridSq)) continue;
+                        double absDeltaWorld = absDeltaGridSq * invScaleSq;
+                        if (!double.IsFinite(absDeltaWorld)) absDeltaWorld = 0.0;
+                        double denom = Math.Max(Math.Abs(postGridSq), Math.Abs(preGridSq));
+                        double rel = denom > 0.0 ? absDeltaGridSq / denom : 0.0;
+                        if (!double.IsFinite(rel)) rel = 0.0;
+                        evCount++;
+                        st.repair_events++;
+                        st.repair_sum_abs_delta_grid_sq += absDeltaGridSq;
+                        st.repair_sum_signed_delta_grid_sq += signedDeltaGridSq;
+                        if (absDeltaGridSq > st.repair_max_abs_delta_grid_sq) st.repair_max_abs_delta_grid_sq = absDeltaGridSq;
+                        st.repair_sum_abs_delta_world += absDeltaWorld;
+                        if (absDeltaWorld > st.repair_max_abs_delta_world) st.repair_max_abs_delta_world = absDeltaWorld;
+                        if (rel > st.repair_max_rel_delta) st.repair_max_rel_delta = rel;
+                        st.repair_event_abs_grid_sq.Add(absDeltaGridSq);
+                        st.repair_event_signed_grid_sq.Add(signedDeltaGridSq);
+                        st.repair_event_abs_world.Add(absDeltaWorld);
+                        st.repair_event_rel.Add(rel);
+                    }
+                    if (evCount > 0) st.repair_calls++;
                 }
 
                 var rep = ExactOracles.VerifyClipper2(res.Polygons);

@@ -149,6 +149,16 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.False(V.ClipperPlanarRepair.HasDefect(crossingOut));
             Assert.Equal((BigInteger)350, crossingOut.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
 
+            // 1b. Orthogonal +-cross where neither ring contains the other's min vertex (uniquely kills M14 EdgesHaveDefect proper crossing)
+            var plusCross = new V.Paths64 {
+                VPath(0, 4, 10, 4, 10, 6, 0, 6),
+                VPath(4, 0, 6, 0, 6, 10, 4, 10)
+            };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(plusCross));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(plusCross, preserveCollinear: false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(plusCross));
+            Assert.Equal((BigInteger)72, plusCross.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
+
             // 2. Shared-vertex bowtie pinch (opposite orientation lobes intersecting at vertex)
             var bowtie = new V.Paths64 { VPath(0, 0, 10, 10, 10, 0, 0, 10) };
             Assert.True(V.ClipperPlanarRepair.HasDefect(bowtie));
@@ -865,6 +875,22 @@ namespace geometry3Sharp.Clipper2.Tests
                 actualStarTwiceArea += BigTwiceArea(star[i]);
             Assert.Equal(expectedStarTwiceArea, actualStarTwiceArea);
 
+            // >64-edge touching outer+hole vertex bijection witness (68 half-edges at (0,0); kills M17 usedArr fallback):
+            // Wedges 30 and 31 occupy foundPos 64 and 66, colliding modulo 64 with outer/hole if usedMask is reused.
+            var starWithHole = new V.Paths64(34);
+            starWithHole.Add(VPath(0, 0, 100, 10, 100, 100, -100, 100, -100, 10));
+            starWithHole.Add(VPath(0, 0, -20, 60, 20, 60));
+            for (int k = 0; k < 32; ++k)
+                starWithHole.Add(VPath(0, 0, -160 + 10 * k, -100, -154 + 10 * k, -100));
+            BigInteger expectedStarWithHoleTwice = 0;
+            for (int i = 0; i < starWithHole.Count; ++i) expectedStarWithHoleTwice += BigTwiceArea(starWithHole[i]);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(starWithHole, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(starWithHole));
+            Assert.Equal(34, starWithHole.Count);
+            BigInteger actualStarWithHoleTwice = 0;
+            for (int i = 0; i < starWithHole.Count; ++i) actualStarWithHoleTwice += BigTwiceArea(starWithHole[i]);
+            Assert.Equal(expectedStarWithHoleTwice, actualStarWithHoleTwice);
+
             // 4,000-collinear-vertex square simplifies cleanly to 4 vertices in < 1 s
             const int perSide = 1000;
             var colSq = new V.Path64(perSide * 4);
@@ -882,6 +908,500 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(4, sqPaths[0].Count);
             Assert.False(V.ClipperPlanarRepair.HasDefect(sqPaths));
             Assert.Equal((BigInteger)2000000, BigTwiceArea(sqPaths[0]));
+        }
+
+        private static bool BigIsInsideOpenUnitPixel(V.Point64 a, V.Point64 b, V.Point64 v)
+        {
+            BigInteger dx = BigInteger.Abs((BigInteger)b.X - a.X);
+            BigInteger dy = BigInteger.Abs((BigInteger)b.Y - a.Y);
+            BigInteger cross = ((BigInteger)a.X - v.X) * ((BigInteger)b.Y - v.Y) - ((BigInteger)a.Y - v.Y) * ((BigInteger)b.X - v.X);
+            return (BigInteger.Abs(cross) << 1) < (dx + dy);
+        }
+
+        private static bool BigTryGetClampedIntersectPt(V.Point64 seg1a, V.Point64 seg1b, V.Point64 seg2a, V.Point64 seg2b, out V.Point64 ip)
+        {
+            bool rev1 = seg1b.Y > seg1a.Y || (seg1b.Y == seg1a.Y && seg1b.X < seg1a.X);
+            bool rev2 = seg2b.Y > seg2a.Y || (seg2b.Y == seg2a.Y && seg2b.X < seg2a.X);
+            V.Point64 ln1a = rev1 ? seg1b : seg1a, ln1b = rev1 ? seg1a : seg1b;
+            V.Point64 ln2a = rev2 ? seg2b : seg2a, ln2b = rev2 ? seg2a : seg2b;
+            BigInteger dx1 = (BigInteger)ln1b.X - ln1a.X, dy1 = (BigInteger)ln1b.Y - ln1a.Y;
+            BigInteger dx2 = (BigInteger)ln2b.X - ln2a.X, dy2 = (BigInteger)ln2b.Y - ln2a.Y;
+            BigInteger det = dy1 * dx2 - dy2 * dx1;
+            if (det.IsZero) { ip = default(V.Point64); return false; }
+            BigInteger numT = ((BigInteger)ln1a.X - ln2a.X) * dy2 - ((BigInteger)ln1a.Y - ln2a.Y) * dx2;
+            if (det.Sign < 0) { det = -det; numT = -numT; }
+            if (numT <= BigInteger.Zero) ip = ln1a;
+            else if (numT >= det) ip = ln1b;
+            else ip = new V.Point64(
+                (long)((BigInteger)ln1a.X + BigRoundEvenUnclamped(numT * dx1, det)),
+                (long)((BigInteger)ln1a.Y + BigRoundEvenUnclamped(numT * dy1, det)));
+            return true;
+        }
+
+        [Fact]
+        public void PlanarRepair_OutsideFaceSweep_SubQuadraticScaling_AndNestedComponents()
+        {
+            int[] sizes = new[] { 2000, 4000, 8000, 16000 };
+            long[] ops = new long[sizes.Length];
+            double[] ms = new double[sizes.Length];
+
+            for (int si = 0; si < sizes.Length; ++si)
+            {
+                int c = sizes[si];
+                var paths = new V.Paths64(c + 1);
+                // Bowtie left of the island row triggers Phase 3 DCEL extraction across all c+1 components
+                paths.Add(VPath(-20, 0, -10, 10, -10, 0, -20, 10));
+                for (int i = 0; i < c; ++i)
+                {
+                    long x0 = i * 10L;
+                    paths.Add(VPath(x0, 0, x0 + 4, 0, x0 + 4, 4, x0, 4));
+                }
+                BigInteger expectedSquaresTwice = (BigInteger)c * 32;
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool ok = V.ClipperPlanarRepair.RepairPaths(paths, false);
+                sw.Stop();
+
+                Assert.True(ok);
+                Assert.False(V.ClipperPlanarRepair.HasDefect(paths));
+                Assert.True(paths.Count >= c + 1);
+                BigInteger totalTwice = BigInteger.Zero;
+                for (int i = 0; i < paths.Count; ++i) totalTwice += BigTwiceArea(paths[i]);
+                Assert.True(totalTwice > expectedSquaresTwice);
+
+                ops[si] = V.ClipperPlanarRepair.LastOutsideFaceSweepOps;
+                ms[si] = sw.Elapsed.TotalMilliseconds;
+                Assert.True(ops[si] > 0);
+            }
+
+            // Sub-quadratic sweep work pin: O((E + C) log E) => doubling N increases sweep ops by <= 2.6x
+            for (int i = 1; i < sizes.Length; ++i)
+            {
+                Assert.True(ops[i] <= (long)(ops[i - 1] * 2.6),
+                    $"Expected sub-quadratic outside-face sweep ops: size {sizes[i - 1]}={ops[i - 1]} -> {sizes[i]}={ops[i]}");
+            }
+            // Timing pin: 16k islands + bowtie took ~3.8s in quadratic O(C*E); must be < 2.0s in Release
+            Assert.True(ms[sizes.Length - 1] < 2000.0,
+                $"16k islands + bowtie took {ms[sizes.Length - 1]:F1} ms (expected < 2000 ms)");
+
+            // Concentric alternating outer(CCW) / hole(CW) layers + inner bowtie (kills M20/M21 nesting winding)
+            var nested = new V.Paths64(101);
+            BigInteger expectedNestedTwice = 0;
+            for (int k = 0; k < 100; ++k)
+            {
+                long r = 1000L - k * 8L;
+                V.Path64 ring = (k & 1) == 0
+                    ? VPath(-r, -r, r, -r, r, r, -r, r)
+                    : VPath(-r, -r, -r, r, r, r, r, -r);
+                expectedNestedTwice += BigTwiceArea(ring);
+                nested.Add(ring);
+            }
+            // Disjoint symmetric bowtie strictly inside innermost hole (radius 10): positive net area when resolved
+            nested.Add(VPath(0, 0, 6, 6, 6, 0, 0, 4));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(nested, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(nested));
+            BigInteger actualNestedTwice = 0;
+            for (int i = 0; i < nested.Count; ++i) actualNestedTwice += BigTwiceArea(nested[i]);
+            Assert.True(actualNestedTwice > expectedNestedTwice);
+        }
+
+        [Fact]
+        public void HasDefect_ManyHolesInLargeOuter_SubQuadraticScaling()
+        {
+            // Simultaneous doubling of (outerVerts n, holeCount m): (5k, 1k), (10k, 2k), (20k, 4k)
+            int[] outerSizes = new[] { 5000, 10000, 20000 };
+            int[] holeCounts = new[] { 1000, 2000, 4000 };
+            long[] sweepOps = new long[holeCounts.Length];
+            double[] ms = new double[holeCounts.Length];
+
+            for (int hi = 0; hi < holeCounts.Length; ++hi)
+            {
+                int outerVerts = outerSizes[hi];
+                const double R = 10000000.0;
+                var outer = new V.Path64(outerVerts);
+                for (int i = 0; i < outerVerts; ++i)
+                {
+                    double ang = (2.0 * Math.PI * i) / outerVerts;
+                    outer.Add(new V.Point64((long)Math.Round(R * Math.Cos(ang)), (long)Math.Round(R * Math.Sin(ang))));
+                }
+
+                int m = holeCounts[hi];
+                var tree = new V.PolyTree64();
+                var outerNode = tree.AddChild(outer);
+                int cols = 100;
+                for (int k = 0; k < m; ++k)
+                {
+                    int gx = k % cols;
+                    int gy = k / cols;
+                    long hx = -4000000L + gx * 80000L;
+                    long hy = -4000000L + gy * 80000L;
+                    // CW hole
+                    outerNode.AddChild(VPath(hx, hy, hx, hy + 1000L, hx + 1000L, hy + 1000L, hx + 1000L, hy));
+                }
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                bool defect = V.ClipperPlanarRepair.HasDefect(tree);
+                sw.Stop();
+
+                Assert.False(defect);
+                sweepOps[hi] = V.ClipperPlanarRepair.LastHasDefectSweepOps;
+                ms[hi] = sw.Elapsed.TotalMilliseconds;
+                Assert.True(sweepOps[hi] > 0);
+            }
+
+            // O((n + m) log(n + m)) grows ~2.3x per doubling of (n, m), vs 4.0x for O(n * m)
+            for (int i = 1; i < holeCounts.Length; ++i)
+            {
+                Assert.True(sweepOps[i] <= (long)(sweepOps[i - 1] * 2.5),
+                    $"Expected sub-quadratic HasDefect sweep ops: ({outerSizes[i - 1]}, {holeCounts[i - 1]})={sweepOps[i - 1]} -> ({outerSizes[i]}, {holeCounts[i]})={sweepOps[i]}");
+            }
+            Assert.True(ms[2] < 500.0, $"HasDefect(n=20k, m=4k) took {ms[2]:F1} ms (expected < 500 ms)");
+
+            // RepairTree / AssignParentRings with 1000 holes + 1 bowtie
+            var repairTree = new V.PolyTree64();
+            var rOuter = repairTree.AddChild(VPath(-5000000L, -5000000L, 5000000L, -5000000L, 5000000L, 5000000L, -5000000L, 5000000L));
+            for (int k = 0; k < 1000; ++k)
+            {
+                long hx = -4000000L + (k % 50) * 100000L;
+                long hy = -4000000L + (k / 50) * 100000L;
+                rOuter.AddChild(VPath(hx, hy, hx, hy + 1000L, hx + 1000L, hy + 1000L, hx + 1000L, hy));
+            }
+            repairTree.AddChild(VPath(6000000L, 0L, 6000020L, 20L, 6000020L, 0L, 6000000L, 20L));
+            Assert.True(V.ClipperPlanarRepair.RepairTree(repairTree, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(repairTree));
+            Assert.Equal(2, repairTree.Count);
+            Assert.Equal(1000, repairTree[0].Count);
+        }
+
+        [Fact]
+        public void ExactFilters_KillZeroErrorBounds_GetLineIntersectPt_And_SegsIntersect()
+        {
+            // Witnesses with |coord| < 2^51 where double error bounds == 0 produce wrong results (kills M06 and M28)
+            var intersectWitnesses = new[] {
+                // errDet = 0: parallel segments (det == 0) misclassified as non-parallel and extrapolated to endpoint
+                (new V.Point64(0L, 1125899906853492L), new V.Point64(1125899906920941L, 0L),
+                 new V.Point64(-42L, 1125899906853491L), new V.Point64(1125899906920934L, 7L)),
+                // errNum = 0: rx*dy2 - ry*dx2 cancellation flips sign / clamps to wrong endpoint
+                (new V.Point64(562949953285271L, 562949953535582L), new V.Point64(562949953285271L, 562949953535581L),
+                 new V.Point64(0L, 1125899906896159L), new V.Point64(1125899906745546L, 0L)),
+                // errT = 0: near-parallel interior intersection t loses digits
+                (new V.Point64(0L, 1125899906842249L), new V.Point64(1125899906841976L, 0L),
+                 new V.Point64(-117L, 1125899906842362L), new V.Point64(1125899906842019L, -33L)),
+                // errX / errY = 0: final offset ox/oy rounds differently if errT/errX/errY dropped
+                (new V.Point64(0L, 1125899906842407L), new V.Point64(1125899906841828L, 0L),
+                 new V.Point64(-77L, 1125899906842465L), new V.Point64(1125899906841929L, -95L))
+            };
+
+            foreach (var (a, b, c, d) in intersectWitnesses)
+            {
+                bool expOk = BigTryGetClampedIntersectPt(a, b, c, d, out V.Point64 expPt);
+                bool actOk = V.InternalClipper.GetLineIntersectPt(a, b, c, d, out V.Point64 actPt);
+                Assert.Equal(expOk, actOk);
+                if (expOk) Assert.Equal(expPt, actPt);
+            }
+
+            var segsWitnesses = new[] {
+                // errCp = 0: parallel disjoint pair falsely flagged intersecting
+                (new V.Point64(0L, 0L), new V.Point64(1125899906852064L, 1125899906852527L),
+                 new V.Point64(-3L, -5L), new V.Point64(1125899906852062L, 1125899906852525L)),
+                // errT = 0: near-collinear touch miss/hit flipped
+                (new V.Point64(562949953429476L, 562949953426099L), new V.Point64(562949953429476L, 562949953426100L),
+                 new V.Point64(0L, 0L), new V.Point64(1125899906908219L, 1125899906901467L)),
+                // errU = 0: u parameter cancellation flips result
+                (new V.Point64(0L, 0L), new V.Point64(1125899906852242L, 1125899906889918L),
+                 new V.Point64(562949953513565L, 562949953532402L), new V.Point64(562949953513565L, 562949953532403L))
+            };
+
+            foreach (var (a, b, c, d) in segsWitnesses)
+            {
+                Assert.Equal(BigSegsIntersect(a, b, c, d, false), V.InternalClipper.SegsIntersect(a, b, c, d, false));
+                Assert.Equal(BigSegsIntersect(a, b, c, d, true), V.InternalClipper.SegsIntersect(a, b, c, d, true));
+                // Also verify swapped segment / endpoint order matches BigInteger
+                Assert.Equal(BigSegsIntersect(c, d, b, a, false), V.InternalClipper.SegsIntersect(c, d, b, a, false));
+                Assert.Equal(BigSegsIntersect(c, d, b, a, true), V.InternalClipper.SegsIntersect(c, d, b, a, true));
+            }
+
+            // Horizontal TopX matches master sign (dx = topX > botX ? -Inf : +Inf) and RoundAddMulDivToEven saturates without throwing
+            Assert.Equal(long.MinValue, V.InternalClipper.TopX(0, 10, 50, 10, double.NegativeInfinity, 20));
+            Assert.Equal(long.MaxValue, V.InternalClipper.TopX(0, 10, 50, 10, double.NegativeInfinity, 5));
+            Assert.Equal(long.MaxValue, V.InternalClipper.TopX(50, 10, 0, 10, double.PositiveInfinity, 20));
+            Assert.Equal(long.MaxValue, V.InternalClipper.RoundAddMulDivToEven(0, 10, 0, 5, 0, 7, 7));
+        }
+
+        [Fact]
+        public void SegsIntersect_AllEndpointTJunctionBoundaries_MatchBigInteger()
+        {
+            void CheckAll(V.Point64 a, V.Point64 b, V.Point64 c, V.Point64 d)
+            {
+                foreach (var (p1, p2) in new[] { (a, b), (b, a) })
+                    foreach (var (q1, q2) in new[] { (c, d), (d, c) })
+                        foreach (bool inc in new[] { false, true })
+                        {
+                            Assert.Equal(
+                                BigSegsIntersect(p1, p2, q1, q2, inc),
+                                V.InternalClipper.SegsIntersect(p1, p2, q1, q2, inc));
+                        }
+            }
+
+            // Opus explicit T-junction witness (kills M11: u <= cp instead of u < cp)
+            Assert.False(V.InternalClipper.SegsIntersect(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(5, 5), new V.Point64(5, 0), false));
+            Assert.True(V.InternalClipper.SegsIntersect(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(5, 5), new V.Point64(5, 0), true));
+
+            // Test all t/u == 0/cp combinations across flipped orientations and both small & 2^50 scales
+            CheckAll(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(5, 5), new V.Point64(5, 0));
+            CheckAll(new V.Point64(5, 5), new V.Point64(5, 0), new V.Point64(0, 0), new V.Point64(10, 0));
+            CheckAll(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(0, 5), new V.Point64(0, -5));
+            CheckAll(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(0, 0), new V.Point64(5, 5));
+
+            long s = 1L << 50;
+            CheckAll(new V.Point64(0, 0), new V.Point64(s, 0), new V.Point64(s / 2, s / 2), new V.Point64(s / 2, 0));
+            CheckAll(new V.Point64(s / 2, s / 2), new V.Point64(s / 2, 0), new V.Point64(0, 0), new V.Point64(s, 0));
+        }
+
+        private static BigInteger BigRoundEvenUnclamped(BigInteger num, BigInteger den)
+        {
+            int sign = num.Sign * den.Sign;
+            BigInteger absNum = BigInteger.Abs(num);
+            BigInteger absDen = BigInteger.Abs(den);
+            BigInteger quot = BigInteger.DivRem(absNum, absDen, out BigInteger rem);
+            int cmp = (rem << 1).CompareTo(absDen);
+            if (cmp > 0 || (cmp == 0 && !quot.IsEven))
+                quot += 1;
+            return sign < 0 ? -quot : quot;
+        }
+
+        [Fact]
+        public void ExactHelpers_FullInt64Range_MatchBigInteger()
+        {
+            // 1. Int192 arithmetic & ShiftLeft1 MSB carry (kills M10 ShiftLeft1)
+            var shiftInputs = new[] {
+                new V.Int192(0UL, 1UL << 63, 0L),
+                new V.Int192(ulong.MaxValue, ulong.MaxValue, 0L),
+                new V.Int192(123456789UL, (1UL << 63) + 7UL, -1L),
+                new V.Int192(0UL, 0UL, 1L),
+                new V.Int192(0UL, 1UL << 63, 42L)
+            };
+            foreach (var v in shiftInputs)
+                Assert.Equal(v.ToBigInteger() << 1, v.ShiftLeft1().ToBigInteger());
+
+            // Explicit multi-word carry (c0=1, s1=ulong.MaxValue => w1<s1) & borrow propagation (kills M01/M02)
+            Assert.Equal(new V.Int192(0UL, 0UL, 1L), new V.Int192(ulong.MaxValue, ulong.MaxValue, 0L) + new V.Int192(1UL, 0UL, 0L));
+            Assert.Equal(new V.Int192(ulong.MaxValue, ulong.MaxValue, 0L), new V.Int192(0UL, 0UL, 1L) - new V.Int192(1UL, 0UL, 0L));
+
+            long[] extremes = new[] {
+                long.MinValue, long.MinValue + 1, -(1L << 61), -1L, 0L, 1L, (1L << 61), long.MaxValue - 1, long.MaxValue
+            };
+            for (int i = 0; i < extremes.Length; ++i)
+            {
+                for (int j = 0; j < extremes.Length; ++j)
+                {
+                    long a = extremes[i], b = extremes[j];
+                    Assert.Equal((BigInteger)a * b, V.Int192.MulSigned(a, b).ToBigInteger());
+                    V.Int192 md = V.Int192.MulDiffSigned(a, extremes[(i + 3) % extremes.Length], b, extremes[(j + 5) % extremes.Length]);
+                    BigInteger expMd = ((BigInteger)a - extremes[(i + 3) % extremes.Length]) * ((BigInteger)b - extremes[(j + 5) % extremes.Length]);
+                    Assert.Equal(expMd, md.ToBigInteger());
+                }
+            }
+
+            // 2. RoundAddMulDiv192ToEven second subtract (rem >= denPos) when denPos.W1 != 0 and numPos = denPos - 1 (kills M07)
+            var den192 = new V.Int192(0UL, 2UL, 0L);
+            var num192 = new V.Int192(ulong.MaxValue, 1UL, 0L); // denPos - 1 (both W1 != 0)
+            foreach (long origin in new[] { -100L, 0L, 100L })
+            {
+                foreach (long endV in new[] { 0L, 1L, 3L, -3L, long.MaxValue / 2, -(long.MaxValue / 2) })
+                {
+                    long act = V.InternalClipper.RoundAddMulDiv192ToEven(origin, num192, endV, 0L, den192);
+                    long exp = (long)((BigInteger)origin + BigRoundEvenUnclamped(num192.ToBigInteger() * endV, den192.ToBigInteger()));
+                    Assert.Equal(exp, act);
+                }
+            }
+
+            // 3. IsInsideOpenUnitPixel high-word carry when dx + dy >= 2^64 (kills M10 carry)
+            var bigA = new V.Point64(-(1L << 62), -(1L << 62));
+            var bigB = new V.Point64(1L << 62, (1L << 62) + 100);
+            var bigVInside = new V.Point64(-(1L << 62), -(1L << 62) + 1);
+            var bigVOutside = new V.Point64(-(1L << 62), -(1L << 62) + 2);
+            Assert.True(BigIsInsideOpenUnitPixel(bigA, bigB, bigVInside));
+            Assert.True(V.ClipperPlanarRepair.IsInsideOpenUnitPixel(bigA, bigB, bigVInside));
+            Assert.False(BigIsInsideOpenUnitPixel(bigA, bigB, bigVOutside));
+            Assert.False(V.ClipperPlanarRepair.IsInsideOpenUnitPixel(bigA, bigB, bigVOutside));
+
+            // 4. Full int64-range randomized differential checks for GetLineIntersectPt, SegsIntersect, RoundAddMulDivToEven
+            var rng = new Random(19264);
+            long NextInt64()
+            {
+                byte[] b = new byte[8];
+                rng.NextBytes(b);
+                return BitConverter.ToInt64(b, 0);
+            }
+
+            for (int trial = 0; trial < 200; ++trial)
+            {
+                var p1 = new V.Point64(NextInt64(), NextInt64());
+                var p2 = new V.Point64(NextInt64(), NextInt64());
+                var p3 = new V.Point64(NextInt64(), NextInt64());
+                var p4 = new V.Point64(NextInt64(), NextInt64());
+                Assert.Equal(BigSegsIntersect(p1, p2, p3, p4, false), V.InternalClipper.SegsIntersect(p1, p2, p3, p4, false));
+                Assert.Equal(BigSegsIntersect(p1, p2, p3, p4, true), V.InternalClipper.SegsIntersect(p1, p2, p3, p4, true));
+                Assert.Equal(BigIsInsideOpenUnitPixel(p1, p2, p3), V.ClipperPlanarRepair.IsInsideOpenUnitPixel(p1, p2, p3));
+
+                bool expOk = BigTryGetClampedIntersectPt(p1, p2, p3, p4, out V.Point64 expIp);
+                bool actOk = V.InternalClipper.GetLineIntersectPt(p1, p2, p3, p4, out V.Point64 actIp);
+                Assert.Equal(expOk, actOk);
+                if (expOk) Assert.Equal(expIp, actIp);
+
+                long origin = NextInt64() >> 2;
+                long a1 = NextInt64() >> 1, a2 = NextInt64() >> 1;
+                long b1 = NextInt64() >> 1, b2 = NextInt64() >> 1;
+                long d1 = NextInt64() >> 1, d2 = NextInt64() >> 1;
+                if (d1 == d2) d1 ^= 1L;
+                BigInteger exactRes = (BigInteger)origin + BigRoundEvenUnclamped(((BigInteger)a1 - a2) * ((BigInteger)b1 - b2), (BigInteger)d1 - d2);
+                long expectedSat = exactRes > long.MaxValue ? long.MaxValue : (exactRes < long.MinValue ? long.MinValue : (long)exactRes);
+                Assert.Equal(expectedSat, V.InternalClipper.RoundAddMulDivToEven(origin, a1, a2, b1, b2, d1, d2));
+            }
+        }
+
+        [Fact]
+        public void DoSplitOp_AreaThresholds_AndShiftLeft1_AreExact()
+        {
+            bool prevDisable = V.ClipperPlanarRepair.DisableForTesting;
+            V.ClipperPlanarRepair.DisableForTesting = true;
+            try
+            {
+                var clipper = new V.Clipper64();
+
+                // 1. absTwiceArea1 == 3 (< 4) dropped completely; absTwiceArea1 == 4 kept (kills M12 absTwiceArea1 < 4L)
+                V.Path64 a3 = VPath(0, 0, -1, 23, -12, -3, -24, 17);
+                Assert.Equal((BigInteger)3, BigTwiceArea(a3));
+                Assert.Empty(clipper.RunFixSelfIntersectsForTesting(a3));
+
+                V.Path64 a4 = VPath(0, 0, 17, 6, 11, 6, 20, 8);
+                Assert.Equal((BigInteger)4, BigTwiceArea(a4));
+                Assert.Equal(2, clipper.RunFixSelfIntersectsForTesting(a4).Count);
+
+                // 2. absTwiceArea2 == 1 dropped (1 ring left); absTwiceArea2 == 2 same-sign kept (2 rings, kills M12 absTwiceArea2 > 1L)
+                V.Path64 t2_1 = VPath(0, 0, 11, -6, -7, 3, 16, -13);
+                Assert.Single(clipper.RunFixSelfIntersectsForTesting(t2_1));
+
+                V.Path64 t2_2 = VPath(0, 0, -17, 9, 16, -8, -19, 11);
+                Assert.Equal(2, clipper.RunFixSelfIntersectsForTesting(t2_2).Count);
+
+                // 3. twiceArea1 = +228, exterior opposite-sign twiceArea2 = -172:
+                // 2*|-172| = 344 > 228 -> kept (2 rings); without .ShiftLeft1() 172 <= 228 -> dropped (1 ring) (kills M13)
+                V.Path64 shiftKeep = VPath(0, 0, 24, -4, -24, -13, 12, -20);
+                Assert.Equal((BigInteger)228, BigTwiceArea(shiftKeep));
+                Assert.Equal(2, clipper.RunFixSelfIntersectsForTesting(shiftKeep).Count);
+
+                V.Path64 shiftDrop = VPath(0, 0, 8, -13, -6, 6, 4, -11);
+                Assert.Equal((BigInteger)12, BigTwiceArea(shiftDrop));
+                Assert.Single(clipper.RunFixSelfIntersectsForTesting(shiftDrop));
+            }
+            finally
+            {
+                V.ClipperPlanarRepair.DisableForTesting = prevDisable;
+            }
+        }
+
+        [Fact]
+        public void PlanarRepair_UniqueClauseWitnesses_PinchOverlapHierarchyHalfPlaneHotPixel()
+        {
+            // M18: Tip (10,0) has vertCount == 1; (0,0) has balanced cornerStack [0,2,2,0]; all pairs at (0,0) share (0,0) so
+            // EdgesHaveDefect returns false; m==1 with positive twice-area 50; CompareRayAngle == 0 uniquely catches it
+            var m18Spike = new V.Paths64 { VPath(0, 0, 10, 0, 0, 0, 5, 5, 0, 10) };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(m18Spike));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m18Spike, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m18Spike));
+            Assert.Equal((BigInteger)50, BigTwiceArea(m18Spike[0]));
+
+            // M25: Single-ring (m == 1) 3-lobe alternating pinwheel around (0,0) with maxW - minW == 1 and zero edge-pair defects:
+            // local winding oscillates 0,+1,0,+1,0,+1,0 so only cornerStack interleaving catches it
+            var m25Pinwheel = new V.Paths64 { VPath(0, 0, 10, 0, 5, 9, 0, 0, -5, -9, 5, -9, 0, 0, -5, 9, -10, 0) };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(m25Pinwheel));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m25Pinwheel, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m25Pinwheel));
+
+            // M19: Two nested CCW rings (CCW-in-CCW overlap without edge crossings) must be flagged as defect
+            var m19NestedCcw = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(2, 2, 8, 2, 8, 8, 2, 8)
+            };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(m19NestedCcw));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m19NestedCcw, false));
+            Assert.Single(m19NestedCcw);
+            Assert.Equal((BigInteger)200, BigTwiceArea(m19NestedCcw[0]));
+
+            // M26: PolyTree64 with two outers where CW hole is attached under the wrong outer
+            var m26BadTree = new V.PolyTree64();
+            var outer0 = m26BadTree.AddChild(VPath(0, 0, 10, 0, 10, 10, 0, 10));
+            m26BadTree.AddChild(VPath(20, 0, 30, 0, 30, 10, 20, 10));
+            outer0.AddChild(VPath(22, 2, 22, 8, 28, 8, 28, 2)); // geometrically inside outer 1, attached to outer 0!
+            Assert.True(V.ClipperPlanarRepair.HasDefect(m26BadTree));
+
+            var goodTree = new V.PolyTree64();
+            goodTree.AddChild(VPath(0, 0, 10, 0, 10, 10, 0, 10));
+            var outer1 = goodTree.AddChild(VPath(20, 0, 30, 0, 30, 10, 20, 10));
+            outer1.AddChild(VPath(22, 2, 22, 8, 28, 8, 28, 2));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(goodTree));
+
+            // M24: GetHalfPlane 180-degree check: two valid squares touching at diagonal corner (10,10) with 0 and 180 deg rays
+            var m24Touch = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(10, 10, 20, 10, 20, 20, 10, 20)
+            };
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m24Touch));
+            var m24Repair = new V.Paths64(m24Touch) { VPath(100, 0, 110, 10, 110, 0, 100, 10) };
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m24Repair, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m24Repair));
+            BigInteger m24Area = 0;
+            for (int i = 0; i < m24Repair.Count; ++i) m24Area += BigTwiceArea(m24Repair[i]);
+            Assert.Equal((BigInteger)450, m24Area);
+
+            // M27: Phase 2b open-unit-pixel hot-pixel split pass + pinned round count:
+            // Disjoint triangle B has vertex (3,1) strictly inside hypotenuse (10,3)->(0,0) of A (2*|cross|=2 < 13)
+            var m27Paths = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 3),
+                VPath(3, 1, 4, 3, 2, 3)
+            };
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m27Paths));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m27Paths, false));
+            Assert.Equal(2, V.ClipperPlanarRepair.LastRepairRounds);
+            Assert.Equal(2, m27Paths.Count);
+            BigInteger m27Twice = BigTwiceArea(m27Paths[0]) + BigTwiceArea(m27Paths[1]);
+            Assert.Equal((BigInteger)35, m27Twice);
+            bool splitPointPresent = m27Paths[0].Any(p => p.X == 3 && p.Y == 1) && m27Paths[1].Any(p => p.X == 3 && p.Y == 1);
+            Assert.True(splitPointPresent);
+
+            // Foldback spike with all vertex counts == 1 still detected by HasDefect
+            var foldback = new V.Paths64 { VPath(0, 0, 20, 0, 10, 0, 0, 10) };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(foldback));
+
+            // Default Execute has DisableForTesting == false, increments RepairTriggerCount on raw defects, and DisableForTesting == true skips it
+            Assert.False(V.ClipperPlanarRepair.DisableForTesting);
+            var cOn = new V.Clipper64();
+            cOn.AddSubject(VPath(6, 6, -3, 3, -3, 6, 6, -6));
+            cOn.AddClip(VPath(-6, 0, 3, 6, 0, -3, -3, 3, 6, 6, 6, -6, 6, 6, 0, -3));
+            var outOn = new V.Paths64();
+            int trigBefore = V.ClipperPlanarRepair.RepairTriggerCount;
+            Assert.True(cOn.Execute(V.ClipType.Xor, V.FillRule.NonZero, outOn));
+            Assert.Equal(trigBefore + 1, V.ClipperPlanarRepair.RepairTriggerCount);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(outOn));
+
+            var cOff = new V.Clipper64();
+            cOff.AddSubject(VPath(6, 6, -3, 3, -3, 6, 6, -6));
+            cOff.AddClip(VPath(-6, 0, 3, 6, 0, -3, -3, 3, 6, 6, 6, -6, 6, 6, 0, -3));
+            var outOff = new V.Paths64();
+            bool prevOff = V.ClipperPlanarRepair.DisableForTesting;
+            V.ClipperPlanarRepair.DisableForTesting = true;
+            try
+            {
+                int trigOffBefore = V.ClipperPlanarRepair.RepairTriggerCount;
+                Assert.True(cOff.Execute(V.ClipType.Xor, V.FillRule.NonZero, outOff));
+                Assert.Equal(trigOffBefore, V.ClipperPlanarRepair.RepairTriggerCount);
+            }
+            finally
+            {
+                V.ClipperPlanarRepair.DisableForTesting = prevOff;
+            }
         }
     }
 }
