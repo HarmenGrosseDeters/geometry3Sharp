@@ -212,6 +212,10 @@ namespace g3
         /// <summary> the last Compute(): candidate planes, the planes selected, their triangles; fell back to every plane </summary>
         internal int PathChoiceCandidatePlanes, PathChoiceSelectedPlanes, PathChoiceSelectedTriangles;
         internal bool PathChoiceFallback;
+        /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share (#2230) </summary>
+        internal bool PathChoiceFallbackHub;
+        /// <summary> for tests: a fallback caused by hub triangles puts up every plane (the behaviour before #2230) instead of taking the legacy pair path </summary>
+        [ThreadStatic] internal static bool NoHubFallbackToLegacyOnThisThread;
 
         // the triangles of the planes that pass the choice (null: no plane passes; all true is not returned: the fallback is signalled by
         // PathChoiceFallback and a null mask). skip[m]: meshes that Step 2 skips (small isolated meshes)
@@ -260,6 +264,7 @@ namespace g3
                 Index3i c = triCorners[ti];
                 if ((long)degree[c.a] + degree[c.b] + degree[c.c] >= K && has_flat_neighbour(ti) && add_rep(ti) == false) {
                     fallback = true;
+                    PathChoiceFallbackHub = true;
                     return null;
                 }
             }
@@ -1077,7 +1082,7 @@ namespace g3
             stage5MeshesSkippedIsolated = 0;
             stage5SingleMeshPlanesSkipped = 0;
             stage5LocalizedPlanesSkipped = 0;
-            PathChoiceEarlyExit = PathChoiceFallback = false;
+            PathChoiceEarlyExit = PathChoiceFallback = PathChoiceFallbackHub = false;
             PathChoiceCandidatePlanes = PathChoiceSelectedPlanes = PathChoiceSelectedTriangles = 0;
             ActivePlaneCutLists = null;
         }
@@ -1763,6 +1768,13 @@ namespace g3
                 selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
                 if (fallback) {
                     PathChoiceFallback = true;
+                    // (#2230) a fallback from the hub triangles: more than LinearProxyMaxCandidatePlanes planes among them are small groups
+                    // of a fan (eg a fan cap whose corners were snapped to a grid), and putting them all up makes every proxy query the whole
+                    // star of its hub, quadratic in the degree. The legacy path pairs the star by MeshStarIntersections (self_pairs_hubs).
+                    // A fallback from planes two meshes share keeps every plane up: there the proxies are the point. The arrangement is the
+                    // same either way; only the diagnostics differ (intersecting_pairs counts differently on the two paths, used_linear_coplanar_pairs).
+                    if (PathChoiceFallbackHub && NoHubFallbackToLegacyOnThisThread == false)
+                        return false;
                     gated = false;
                 } else if (selected == null) {
                     PathChoiceEarlyExit = true;
