@@ -147,11 +147,11 @@ jobs:
           [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           mkdir -p out
           # header from the tool's own constant, then every row; failure rows have fewer columns (id,status)
-          hdr=$(grep -h -m1 '^id,status' art/shard-*/census-*.csv 2>/dev/null | head -1)
+          hdr=$(grep -h -m1 '^id,status' art/shard-*/census-*.csv 2>/dev/null | head -1 || true)   # the shard files have no header: grep exits 1 and pipefail must not stop the step
           [ -n "$hdr" ] || hdr="id,status,tris,verts,closed,defects,not_clean_reason,dup_verts,dup_tris,degenerate_exact,plc_valid,volume_sign,nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,max_dihedral,edges_dihedral_lt5,edges_dihedral_lt10,edges_fold,thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,unreferenced_verts,dt_vertices,dt_not_inserted,dt_tris_skipped,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells,ms_checks,ms_dt,ms_total"
-          { echo "$hdr"; cat art/shard-*/census-*.csv | grep -v '^id,status' | sort; } > out/census.csv
+          { echo "$hdr"; cat art/shard-*/census-*.csv | { grep -v '^id,status' || true; } | sort; } > out/census.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); ids: thingi-sample-ids.txt + thingi-subset-ids.txt + 112544; timeout $TIMEOUT_S s, max_tris $G3_CENSUS_MAX_TRIS" > out/ref.txt
-          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544 art/shard-0/ids.txt art/selftest/selftest.txt; } | tee out/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544 art/shard-0/ids.txt art/selftest/selftest.txt; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: census
