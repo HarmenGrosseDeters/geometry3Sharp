@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -68,6 +68,7 @@ namespace LigniteDesktop
         List<Vector2> _route;
         int _routeI;
         int _consecutiveBlocked;
+        bool _routeIsTravel;
         List<int> _pendingTouched = new List<int>();
 
         readonly List<double> _terraceFloors = new List<double>();
@@ -302,7 +303,7 @@ namespace LigniteDesktop
                 BoomSlew = Wrap(BoomSlew - finalYawDiff);
                 Yaw = st.TravelHeading;
                 _route = null;
-                _consecutiveBlocked = 0;
+                if (_routeIsTravel) _consecutiveBlocked = 0;
                 _digBudgetBankM3 = 0.0;
                 SetupStationTerraces(store, st, snapPose: false);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
@@ -526,17 +527,21 @@ namespace LigniteDesktop
             if (route != null) {
                 _route = route;
                 _routeI = 0;
+                _routeIsTravel = TerrainPlanner.PathLength(route) > 3f;
                 return true;
             }
             // no route within the limit: skip this station, never drive across the terrain
             ++BlockedStations;
             ++_consecutiveBlocked;
             BlockedReason = $"No route within {limit:F0}° to station {StationIndex + 1}/{Stations.Count}";
-            if (_consecutiveBlocked >= Stations.Count) {
+            if (_consecutiveBlocked >= Math.Max(1, Stations.Count - 1)) {
                 Phase = ExcavatorPhase.Blocked;
                 return false;
             }
-            StationIndex = (StationIndex + _stationDir + Stations.Count) % Stations.Count;
+            // the next station in the walking direction (reversing at the ends); no slice advance, nothing was cut here
+            int nxt = StationIndex + _stationDir;
+            if (nxt < 0 || nxt >= Stations.Count) { _stationDir = -_stationDir; nxt = Math.Clamp(StationIndex + _stationDir, 0, Stations.Count - 1); }
+            StationIndex = nxt;
             _route = null;
             return false;
         }

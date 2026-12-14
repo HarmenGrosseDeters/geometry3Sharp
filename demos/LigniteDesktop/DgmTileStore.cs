@@ -608,6 +608,7 @@ namespace LigniteDesktop
                     if (d > reach) continue;
                     int tx = x / TileSize;
                     int tileIdx = ty * TilesX + tx;
+                    if (Tiles[tileIdx] == null) continue;
                     int cell = row * TileSize + (x - tx * TileSize);
                     double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
                     double target;

@@ -1376,7 +1376,7 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < trails.Count; ++i) {
                 var e = coord.Excavators[i];
                 stationsReached += e.StationIndex;
-                Assert.True(trails[i].Count > 1 || e.Phase == ExcavatorPhase.Blocked, "the unit never moved and never reported itself blocked");
+                Assert.True(e.Phase == ExcavatorPhase.Blocked || e.ExcavatedBankM3 > 0.0, "the unit neither dug nor reported itself blocked");
                 double g = TrailGradeDeg(trails[i]);
                 Assert.True(g <= limit, $"{e.Id}: drove {g:F1} deg, limit {limit:F1} deg");
                 Assert.True(e.MaxCrawlerGradeDeg <= limit, $"{e.Id}: own bookkeeping says {e.MaxCrawlerGradeDeg:F1} deg");
@@ -1410,7 +1410,7 @@ namespace geometry3Sharp.Tests
                 unit.Step(6f, 0.05f, store, net, touched);
                 if (trail.Count == 0 || Vector2.Distance(trail[trail.Count - 1].p, unit.Pos) > 0.25f) trail.Add((unit.Pos, store.SampleHeight(unit.Pos.X, unit.Pos.Y)));
             }
-            Assert.True(unit.StationIndex >= 2 || unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m)");
+            Assert.True(unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m)");
             Assert.True(unit.AccessRoadsBuilt > 0, "on this hillside the planner finds no route on the ground as it is; roads must be built");
             Assert.Equal(0, unit.BlockedStations);
             Assert.True(TrailGradeDeg(trail) <= limit, $"drove {TrailGradeDeg(trail):F1} deg");
@@ -1501,13 +1501,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void AccessRoad_RefusesWhatTheGradeCannotReach_AndCarvesNothing()
+        public void AccessRoad_RefusesWhatItCannotBuild_AndCarvesNothing()
         {
-            // 40 m higher over 100 m is 22 degrees: no road may be built at 5 degrees... the road is clamped, the stand then sits where the grade allows, never on the target ground
-            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 700 ? 140.0 : 100.0);
-            var road = TerrainPlanner.DesignAccessRoad(store, new Vector2(600f, 900f), new Vector2(720f, 900f), 5.0, 26.0);
-            // the contract holds either way: a returned road keeps the limit
-            if (road != null) Assert.True(road.MaxGradeDeg <= 5.0 + TerrainPlanner.GradeToleranceDeg);
+            // a target 80 m above a road start cannot be graded at 5 degrees (the batters would not meet the ground), and a target at the edge of the terrain has no room
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 700 ? 180.0 : 100.0);
+            double before = MineTestTerrain.VolumeSum(store);
+            Assert.Null(TerrainPlanner.DesignAccessRoad(store, new Vector2(600f, 900f), new Vector2(720f, 900f), 5.0, 26.0));
+            Assert.Null(TerrainPlanner.DesignAccessRoad(store, new Vector2(600f, 900f), new Vector2(20f, 900f), 5.0, 26.0));
+            Assert.Equal(before, MineTestTerrain.VolumeSum(store), 6);
+            Assert.Equal(0.0, store.EarthworkCutM3 + store.EarthworkFillM3);
         }
 
         // ---- terrain volume bookkeeping (part of T3) ----
@@ -1544,6 +1546,7 @@ namespace geometry3Sharp.Tests
             var touched = new HashSet<int>();
             for (int i = 0; i < 4000; ++i) unit.Step(6f, 0.05f, store, net, touched);
             Assert.True(unit.BlockedStations >= 1, "the unreachable station must be counted");
+            Assert.Equal(ExcavatorPhase.Blocked, unit.Phase);
             Assert.Contains("No route", unit.BlockedReason);
             Assert.True(Vector2.Distance(unit.Pos, new Vector2(200f, 900f)) < 2f, $"the machine left its stand: {unit.Pos}");
             Assert.True(unit.MaxCrawlerGradeDeg <= opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);

@@ -156,6 +156,8 @@ namespace LigniteDesktop
             double roadLen = Math.Max(1.0, len - standRadiusM);
             double maxDz = tanLimit * roadLen;
             double z1 = z0 + Math.Clamp(zWish - z0, -maxDz, maxDz);
+            // the batters (1:2) must meet the ground within the batter limit of the grading (90 m): otherwise a cliff would be left at the edge
+            if (Math.Abs(zWish - z1) > 40.0) return null;
             Vector2 dir = len > 1e-6 ? (to - from) / (float)len : Vector2.UnitX;
             Vector2 edge1 = len > standRadiusM + 1.0 ? to - dir * (float)standRadiusM : from;
             var centre = new List<Vector2> { from, edge1, to };
