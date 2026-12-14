@@ -647,38 +647,157 @@ namespace g3
             return true;
         }
 
-        // Re-assembles L with double-double off-diagonal summation and exact negative row-sum diagonals.
-        static bool AssembleExactRowSumLaplacian(DMesh3 mesh, Dictionary<int, int> lookup, bool[] active,
-            Vector3d[] rest, out Dictionary<int, DD>[] rowsDD, out Dictionary<int, double>[] rowsExact)
+        static int CompareCoord(Vector3d a, Vector3d b)
         {
-            int n = rest.Length;
+            int c = a.x.CompareTo(b.x);
+            if (c != 0) return c;
+            c = a.y.CompareTo(b.y);
+            return c != 0 ? c : a.z.CompareTo(b.z);
+        }
+
+        static int[] BuildCanonicalRank(Vector3d[] original, bool[] fixedV, bool[] active)
+        {
+            int n = original.Length;
+            int activeCount = 0;
+            for (int i = 0; i < n; ++i) if (active[i]) ++activeCount;
+            var order = new int[activeCount];
+            int p = 0;
+            for (int i = 0; i < n; ++i) if (active[i]) order[p++] = i;
+            Array.Sort(order, (a, b) => {
+                int c = CompareCoord(original[a], original[b]);
+                if (c != 0) return c;
+                int f = (fixedV[a] ? 1 : 0).CompareTo(fixedV[b] ? 1 : 0);
+                return f != 0 ? f : a.CompareTo(b);
+            });
+            var rank = new int[n];
+            for (int i = 0; i < n; ++i) rank[i] = -1;
+            for (int i = 0; i < activeCount; ++i) rank[order[i]] = i;
+            return rank;
+        }
+
+        static int[] BuildCanonicalSpanExps(Vector3d[] original, List<ComponentList> activeComponents)
+        {
+            var spanExps = new int[original.Length];
+            for (int c = 0; c < activeComponents.Count; ++c) {
+                List<int> verts = activeComponents[c].Verts;
+                Vector3d p0 = original[verts[0]];
+                double minX = p0.x, maxX = p0.x, minY = p0.y, maxY = p0.y, minZ = p0.z, maxZ = p0.z;
+                for (int i = 1; i < verts.Count; ++i) {
+                    Vector3d p = original[verts[i]];
+                    if (p.x < minX) minX = p.x; else if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y; else if (p.y > maxY) maxY = p.y;
+                    if (p.z < minZ) minZ = p.z; else if (p.z > maxZ) maxZ = p.z;
+                }
+                double halfSpan = Math.Max(0.5 * maxX - 0.5 * minX,
+                    Math.Max(0.5 * maxY - 0.5 * minY, 0.5 * maxZ - 0.5 * minZ));
+                int spanExp = (halfSpan > 0 && MathUtil.IsFinite(halfSpan)) ? MathUtil.FloorLog2(halfSpan) + 1 : 0;
+                for (int i = 0; i < verts.Count; ++i) spanExps[verts[i]] = spanExp;
+            }
+            return spanExps;
+        }
+
+        static Vector3d SafeScaledDiff(Vector3d p, Vector3d q, int spanExp)
+        {
+            Vector3d d = p - q;
+            if (d.IsFinite)
+                return new Vector3d(
+                    ExactPoint3.ScaleB(d.x, -spanExp),
+                    ExactPoint3.ScaleB(d.y, -spanExp),
+                    ExactPoint3.ScaleB(d.z, -spanExp));
+            return new Vector3d(
+                ExactPoint3.ScaleB(0.5 * p.x - 0.5 * q.x, 1 - spanExp),
+                ExactPoint3.ScaleB(0.5 * p.y - 0.5 * q.y, 1 - spanExp),
+                ExactPoint3.ScaleB(0.5 * p.z - 0.5 * q.z, 1 - spanExp));
+        }
+
+        struct CanonicalTri
+        {
+            public int V0, V1, V2, R0, R1, R2;
+        }
+
+        sealed class CanonicalTriComparer : IComparer<CanonicalTri>
+        {
+            public static readonly CanonicalTriComparer Instance = new CanonicalTriComparer();
+            public int Compare(CanonicalTri t1, CanonicalTri t2)
+            {
+                int c0 = t1.R0.CompareTo(t2.R0);
+                if (c0 != 0) return c0;
+                int c1 = t1.R1.CompareTo(t2.R1);
+                return c1 != 0 ? c1 : t1.R2.CompareTo(t2.R2);
+            }
+        }
+
+        // Re-assembles L with double-double off-diagonal summation and exact negative row-sum diagonals in canonical coordinate order.
+        static bool AssembleExactRowSumLaplacian(DMesh3 mesh, Dictionary<int, int> lookup, bool[] active,
+            Vector3d[] original, int[] vertSpanExp, int[] canonRank, out Dictionary<int, DD>[] rowsDD,
+            out Dictionary<int, double>[] rowsExact, out double[] massEsc)
+        {
+            int n = original.Length;
             rowsDD = new Dictionary<int, DD>[n];
             for (int i = 0; i < n; ++i) rowsDD[i] = new Dictionary<int, DD>();
+            massEsc = new double[n];
+            var activeTris = new CanonicalTri[mesh.TriangleCount];
+            int triCount = 0;
             foreach (int tid in mesh.TriangleIndices()) {
-                Index3i tri = mesh.GetTriangle(tid); int a = lookup[tri.a], b = lookup[tri.b], c = lookup[tri.c];
+                Index3i tri = mesh.GetTriangle(tid);
+                int a = lookup[tri.a], b = lookup[tri.b], c = lookup[tri.c];
                 if (!active[a]) continue;
-                Vector3d ab = rest[b] - rest[a], ac = rest[c] - rest[a];
+                int ra = canonRank[a], rb = canonRank[b], rc = canonRank[c];
+                if (ra > rb) { int tv = a; a = b; b = tv; int tr = ra; ra = rb; rb = tr; }
+                if (rb > rc) { int tv = b; b = c; c = tv; int tr = rb; rb = rc; rc = tr; }
+                if (ra > rb) { int tv = a; a = b; b = tv; int tr = ra; ra = rb; rb = tr; }
+                activeTris[triCount++] = new CanonicalTri { V0 = a, V1 = b, V2 = c, R0 = ra, R1 = rb, R2 = rc };
+            }
+            Array.Sort(activeTris, 0, triCount, CanonicalTriComparer.Instance);
+            for (int ti = 0; ti < triCount; ++ti) {
+                CanonicalTri ct = activeTris[ti];
+                int a = ct.V0, b = ct.V1, c = ct.V2;
+                int se = vertSpanExp[a];
+                Vector3d ab = SafeScaledDiff(original[b], original[a], se);
+                Vector3d ac = SafeScaledDiff(original[c], original[a], se);
                 double twiceArea = Length(ab.Cross(ac));
-                double wa = 0.5 * ab.Dot(ac) / twiceArea;
-                double wb = 0.5 * (-ab).Dot(ac - ab) / twiceArea;
-                double wc = 0.5 * (-ac).Dot(ab - ac) / twiceArea;
+                double da, db, dc;
+                if (!(twiceArea > 0) || !MathUtil.IsFinite(twiceArea) ||
+                    !Dot(ab, ac, out da) || !Dot(-ab, ac - ab, out db) || !Dot(-ac, ab - ac, out dc)) {
+                    rowsExact = null; massEsc = null; return false;
+                }
+                double wa = 0.5 * da / twiceArea;
+                double wb = 0.5 * db / twiceArea;
+                double wc = 0.5 * dc / twiceArea;
+                double areaShare = twiceArea / 6.0;
+                if (!MathUtil.IsFinite(wa) || !MathUtil.IsFinite(wb) || !MathUtil.IsFinite(wc) || !(areaShare > 0)) {
+                    rowsExact = null; massEsc = null; return false;
+                }
                 if (!AddDD(rowsDD[b], c, -wa) || !AddDD(rowsDD[c], b, -wa) ||
                     !AddDD(rowsDD[a], c, -wb) || !AddDD(rowsDD[c], a, -wb) ||
                     !AddDD(rowsDD[a], b, -wc) || !AddDD(rowsDD[b], a, -wc)) {
-                    rowsExact = null; return false;
+                    rowsExact = null; massEsc = null; return false;
                 }
+                massEsc[a] += areaShare; massEsc[b] += areaShare; massEsc[c] += areaShare;
             }
+            var diagKeys = new int[32];
             rowsExact = new Dictionary<int, double>[n];
             for (int i = 0; i < n; ++i) {
-                rowsExact[i] = new Dictionary<int, double>(rowsDD[i].Count + 1);
-                if (rowsDD[i].Count == 0) continue;
+                int dCount = rowsDD[i].Count;
+                rowsExact[i] = new Dictionary<int, double>(dCount + 1);
+                if (dCount == 0) continue;
+                if (dCount > diagKeys.Length) diagKeys = new int[Math.Max(dCount, diagKeys.Length * 2)];
+                int kLen = 0;
+                foreach (var kv in rowsDD[i]) diagKeys[kLen++] = kv.Key;
+                for (int p = 1; p < kLen; ++p) {
+                    int kvId = diagKeys[p], kr = canonRank[kvId], q = p - 1;
+                    while (q >= 0 && canonRank[diagKeys[q]] > kr) { diagKeys[q + 1] = diagKeys[q]; --q; }
+                    diagKeys[q + 1] = kvId;
+                }
                 DD sum = new DD(0);
-                foreach (var kv in rowsDD[i]) {
-                    sum = sum + kv.Value;
-                    rowsExact[i][kv.Key] = kv.Value.Hi;
+                for (int p = 0; p < kLen; ++p) {
+                    int key = diagKeys[p];
+                    DD val = rowsDD[i][key];
+                    sum = sum + val;
+                    rowsExact[i][key] = val.Hi;
                 }
                 DD diag = new DD(-sum.Hi, -sum.Lo);
-                if (!MathUtil.IsFinite(diag.Hi)) return false;
+                if (!MathUtil.IsFinite(diag.Hi)) { rowsExact = null; massEsc = null; return false; }
                 rowsDD[i][i] = diag;
                 rowsExact[i][i] = diag.Hi;
             }
@@ -1155,11 +1274,15 @@ namespace g3
         // (George & Heath 1980) with Bjorck (1967) CSNE refinement. Handles large nc and indefinite L_ff.
         internal static QrOutcome TrySolveComponentSparseQR(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
             Dictionary<int, double>[] rowsExact, double[] mass, Vector3d[] displacement, double relTol,
-            long maxContributions, ref long qrWork, long maxQrWork)
+            long maxContributions, ref long qrWork, long maxQrWork, int[] canonicalRank = null)
         {
             int n = rowsExact.Length;
+            int m = compVerts.Count;
+            var verts = compVerts.ToArray();
+            if (canonicalRank != null) Array.Sort(verts, (a, b) => canonicalRank[a].CompareTo(canonicalRank[b]));
+
             var freeList = new List<int>();
-            for (int t = 0; t < compVerts.Count; ++t) if (!fixedV[compVerts[t]]) freeList.Add(compVerts[t]);
+            for (int t = 0; t < m; ++t) if (!fixedV[verts[t]]) freeList.Add(verts[t]);
             int nf = freeList.Count;
             if (nf == 0) return QrOutcome.Success;
 
@@ -1170,8 +1293,8 @@ namespace g3
             // Obtain fill-reducing column permutation of A^T A from symbolic Cholesky analysis (no numeric factorization).
             var rowLower = new List<int>[nf];
             var fl = new List<int>(16);
-            for (int t = 0; t < compVerts.Count; ++t) {
-                int k = compVerts[t];
+            for (int t = 0; t < m; ++t) {
+                int k = verts[t];
                 fl.Clear();
                 foreach (var kv in rowsExact[k]) {
                     int fi = localFree[kv.Key];
@@ -1216,11 +1339,11 @@ namespace g3
             var analysis = new CholeskyAnalysis(nf, 1, aColPtr, aRow, false, CholeskyDefaultOrdering.For(nf));
             int[] iperm = analysis.IPerm;
 
-            var invSqrtM = new double[compVerts.Count];
+            var invSqrtM = new double[m];
             var colMaxExp = new int[nf];
             for (int i = 0; i < nf; ++i) colMaxExp[i] = int.MinValue;
-            for (int t = 0; t < compVerts.Count; ++t) {
-                int k = compVerts[t];
+            for (int t = 0; t < m; ++t) {
+                int k = verts[t];
                 double im = 1.0 / Math.Sqrt(mass[k]);
                 if (!MathUtil.IsFinite(im)) return QrOutcome.NumericalFailure;
                 invSqrtM[t] = im;
@@ -1237,7 +1360,6 @@ namespace g3
             for (int i = 0; i < nf; ++i) colScaleExp[i] = Pow2ScaleExp(colMaxExp[i]);
 
             // Build sparse rows of [M^{-1/2} L_f D | bx, by, bz, bOnes] and bucket-sort by first column (deterministic, O(m+nf)).
-            int m = compVerts.Count;
             var rowCols = new int[m][];
             var rowVals = new double[m][];
             var rowBx = new double[m]; var rowBy = new double[m]; var rowBz = new double[m]; var rowB1 = new double[m];
@@ -1245,7 +1367,7 @@ namespace g3
             for (int j = 0; j < nf; ++j) head[j] = -1;
             var colsTmp = new List<int>(16); var valsTmp = new List<double>(16);
             for (int t = m - 1; t >= 0; --t) {
-                int k = compVerts[t];
+                int k = verts[t];
                 double im = invSqrtM[t];
                 colsTmp.Clear(); valsTmp.Clear();
                 DD cx = new DD(0), cy = new DD(0), cz = new DD(0), c1 = new DD(0);
@@ -1281,33 +1403,43 @@ namespace g3
             }
 
             var rCols = new int[nf][]; var rVals = new double[nf][];
+            var rLen = new int[nf];
             var rBx = new double[nf]; var rBy = new double[nf]; var rBz = new double[nf]; var rB1 = new double[nf];
-            var wCols = new List<int>(64); var wVals = new List<double>(64);
-            var nWCols = new List<int>(64); var nWVals = new List<double>(64);
-            var nRCols = new List<int>(64); var nRVals = new List<double>(64);
+            var wCols = new int[64]; var wVals = new double[64];
+            var nWCols = new int[64]; var nWVals = new double[64];
+            var nRCols = new int[64]; var nRVals = new double[64];
             long maxRNnz = maxContributions <= long.MaxValue / 2 ? maxContributions * 2 : long.MaxValue;
             long curRNnz = 0;
 
             for (int bucket = 0; bucket < nf; ++bucket) {
                 for (int rIdx = head[bucket]; rIdx >= 0; rIdx = next[rIdx]) {
-                    wCols.Clear(); wVals.Clear();
                     int[] rc0 = rowCols[rIdx]; double[] rv0 = rowVals[rIdx];
-                    for (int t = 0; t < rc0.Length; ++t) { wCols.Add(rc0[t]); wVals.Add(rv0[t]); }
+                    int wLen = rc0.Length;
+                    if (wLen > wCols.Length) {
+                        int cap = Math.Max(wLen, wCols.Length * 2);
+                        wCols = new int[cap]; wVals = new double[cap];
+                    }
+                    Array.Copy(rc0, 0, wCols, 0, wLen);
+                    Array.Copy(rv0, 0, wVals, 0, wLen);
                     double wx = rowBx[rIdx], wy = rowBy[rIdx], wz = rowBz[rIdx], w1 = rowB1[rIdx];
 
-                    while (wCols.Count > 0) {
+                    while (wLen > 0) {
                         int j = wCols[0]; double wj = wVals[0];
                         if (rCols[j] == null) {
-                            qrWork += wCols.Count;
+                            qrWork += wLen;
                             if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
-                            curRNnz += wCols.Count;
+                            curRNnz += wLen;
                             if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
-                            rCols[j] = wCols.ToArray(); rVals[j] = wVals.ToArray();
+                            var dstC = new int[wLen]; var dstV = new double[wLen];
+                            Array.Copy(wCols, 0, dstC, 0, wLen);
+                            Array.Copy(wVals, 0, dstV, 0, wLen);
+                            rCols[j] = dstC; rVals[j] = dstV; rLen[j] = wLen;
                             rBx[j] = wx; rBy[j] = wy; rBz[j] = wz; rB1[j] = w1;
                             break;
                         }
                         int[] rjC = rCols[j]; double[] rjV = rVals[j];
-                        qrWork += rjC.Length + wCols.Count;
+                        int rjLen = rLen[j];
+                        qrWork += rjLen + wLen;
                         if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
                         double rjj = rjV[0];
                         double cRot, sRot, rho;
@@ -1320,45 +1452,65 @@ namespace g3
                         }
                         if (rho < 0) { rho = -rho; cRot = -cRot; sRot = -sRot; }
 
-                        nRCols.Clear(); nRVals.Clear(); nWCols.Clear(); nWVals.Clear();
-                        nRCols.Add(j); nRVals.Add(rho);
+                        int need = rjLen + wLen;
+                        if (need > nRCols.Length) {
+                            int cap = Math.Max(need, nRCols.Length * 2);
+                            nRCols = new int[cap]; nRVals = new double[cap];
+                        }
+                        if (need > nWCols.Length) {
+                            int cap = Math.Max(need, nWCols.Length * 2);
+                            nWCols = new int[cap]; nWVals = new double[cap];
+                        }
+                        nRCols[0] = j; nRVals[0] = rho;
+                        int nrLen = 1, nwLen = 0;
                         int ir = 1, iw = 1;
-                        while (ir < rjC.Length && iw < wCols.Count) {
+                        while (ir < rjLen && iw < wLen) {
                             int cr = rjC[ir], cw = wCols[iw];
                             if (cr < cw) {
                                 double rv = rjV[ir++];
                                 double nr = cRot * rv, nw = -sRot * rv;
-                                if (nr != 0) { nRCols.Add(cr); nRVals.Add(nr); }
-                                if (nw != 0) { nWCols.Add(cr); nWVals.Add(nw); }
+                                if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
+                                if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
                             } else if (cw < cr) {
                                 double wv = wVals[iw++];
                                 double nr = sRot * wv, nw = cRot * wv;
-                                if (nr != 0) { nRCols.Add(cw); nRVals.Add(nr); }
-                                if (nw != 0) { nWCols.Add(cw); nWVals.Add(nw); }
+                                if (nr != 0) { nRCols[nrLen] = cw; nRVals[nrLen++] = nr; }
+                                if (nw != 0) { nWCols[nwLen] = cw; nWVals[nwLen++] = nw; }
                             } else {
                                 double rv = rjV[ir++], wv = wVals[iw++];
                                 double nr = cRot * rv + sRot * wv, nw = -sRot * rv + cRot * wv;
-                                if (nr != 0) { nRCols.Add(cr); nRVals.Add(nr); }
-                                if (nw != 0) { nWCols.Add(cr); nWVals.Add(nw); }
+                                if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
+                                if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
                             }
                         }
-                        while (ir < rjC.Length) {
+                        while (ir < rjLen) {
                             int cr = rjC[ir]; double rv = rjV[ir++];
                             double nr = cRot * rv, nw = -sRot * rv;
-                            if (nr != 0) { nRCols.Add(cr); nRVals.Add(nr); }
-                            if (nw != 0) { nWCols.Add(cr); nWVals.Add(nw); }
+                            if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
+                            if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
                         }
-                        while (iw < wCols.Count) {
+                        while (iw < wLen) {
                             int cw = wCols[iw]; double wv = wVals[iw++];
                             double nr = sRot * wv, nw = cRot * wv;
-                            if (nr != 0) { nRCols.Add(cw); nRVals.Add(nr); }
-                            if (nw != 0) { nWCols.Add(cw); nWVals.Add(nw); }
+                            if (nr != 0) { nRCols[nrLen] = cw; nRVals[nrLen++] = nr; }
+                            if (nw != 0) { nWCols[nwLen] = cw; nWVals[nwLen++] = nw; }
                         }
-                        curRNnz += nRCols.Count - rjC.Length;
+                        curRNnz += nrLen - rjLen;
                         if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
-                        rCols[j] = nRCols.ToArray(); rVals[j] = nRVals.ToArray();
+                        if (nrLen <= rjC.Length) {
+                            Array.Copy(nRCols, 0, rjC, 0, nrLen);
+                            Array.Copy(nRVals, 0, rjV, 0, nrLen);
+                        } else {
+                            int cap = Math.Max(nrLen, rjC.Length + (rjC.Length >> 1) + 8);
+                            var nc = new int[cap]; var nv = new double[cap];
+                            Array.Copy(nRCols, 0, nc, 0, nrLen);
+                            Array.Copy(nRVals, 0, nv, 0, nrLen);
+                            rCols[j] = nc; rVals[j] = nv;
+                        }
+                        rLen[j] = nrLen;
                         var tc = wCols; wCols = nWCols; nWCols = tc;
                         var tv = wVals; wVals = nWVals; nWVals = tv;
+                        wLen = nwLen;
 
                         double nbx = cRot * rBx[j] + sRot * wx; wx = -sRot * rBx[j] + cRot * wx; rBx[j] = nbx;
                         double nby = cRot * rBy[j] + sRot * wy; wy = -sRot * rBy[j] + cRot * wy; rBy[j] = nby;
@@ -1374,8 +1526,8 @@ namespace g3
             var yx = new double[nf]; var yy = new double[nf]; var yz = new double[nf]; var y1 = new double[nf];
             for (int j = nf - 1; j >= 0; --j) {
                 double sx = rBx[j], sy = rBy[j], sz = rBz[j], s1 = rB1[j];
-                int[] rc = rCols[j]; double[] rv = rVals[j];
-                for (int t = 1; t < rc.Length; ++t) {
+                int[] rc = rCols[j]; double[] rv = rVals[j]; int rcLen = rLen[j];
+                for (int t = 1; t < rcLen; ++t) {
                     int col = rc[t]; double v = rv[t];
                     sx -= v * yx[col]; sy -= v * yy[col]; sz -= v * yz[col]; s1 -= v * y1[col];
                 }
@@ -1409,7 +1561,7 @@ namespace g3
                 for (int i = 0; i < nf; ++i) maxU = Math.Max(maxU, MaxAbs(displacement[freeList[i]]));
 
                 for (int t = 0; t < m; ++t) {
-                    int rowV = compVerts[t]; double im = invSqrtM[t];
+                    int rowV = verts[t]; double im = invSqrtM[t];
                     DD lx = new DD(0), ly = new DD(0), lz = new DD(0), l1 = new DD(0);
                     foreach (var kv in rowsDD[rowV]) {
                         int fi = localFree[kv.Key];
@@ -1436,10 +1588,10 @@ namespace g3
                 }
                 // Forward substitution: R^T z = g
                 for (int j = 0; j < nf; ++j) {
-                    int[] rc = rCols[j]; double[] rv = rVals[j]; double invD = 1.0 / rv[0];
+                    int[] rc = rCols[j]; double[] rv = rVals[j]; int rcLen = rLen[j]; double invD = 1.0 / rv[0];
                     double px = zx[j] * invD, py = zy[j] * invD, pz = zz[j] * invD, p1 = z1[j] * invD;
                     zx[j] = px; zy[j] = py; zz[j] = pz; z1[j] = p1;
-                    for (int t = 1; t < rc.Length; ++t) {
+                    for (int t = 1; t < rcLen; ++t) {
                         int col = rc[t]; double v = rv[t];
                         zx[col] -= v * px; zy[col] -= v * py; zz[col] -= v * pz; z1[col] -= v * p1;
                     }
@@ -1447,8 +1599,8 @@ namespace g3
                 // Back substitution: R dy = z
                 for (int j = nf - 1; j >= 0; --j) {
                     double sx = zx[j], sy = zy[j], sz = zz[j], s1 = z1[j];
-                    int[] rc = rCols[j]; double[] rv = rVals[j];
-                    for (int t = 1; t < rc.Length; ++t) {
+                    int[] rc = rCols[j]; double[] rv = rVals[j]; int rcLen = rLen[j];
+                    for (int t = 1; t < rcLen; ++t) {
                         int col = rc[t]; double v = rv[t];
                         sx -= v * dyx[col]; sy -= v * dyy[col]; sz -= v * dyz[col]; s1 -= v * dy1[col];
                     }
@@ -1676,8 +1828,10 @@ namespace g3
                     if (count > 0) LastSolvePath = SolvePath.FastCholesky;
                 } else {
                     result.Residual = double.NaN;
-                    Dictionary<int, DD>[] rowsDD; Dictionary<int, double>[] rowsExact;
-                    if (!AssembleExactRowSumLaplacian(Mesh, lookup, active, rest, out rowsDD, out rowsExact)) {
+                    int[] canonRank = BuildCanonicalRank(original, fixedV, active);
+                    int[] vertSpanExp = BuildCanonicalSpanExps(original, activeComponents);
+                    Dictionary<int, DD>[] rowsDD; Dictionary<int, double>[] rowsExact; double[] massEsc;
+                    if (!AssembleExactRowSumLaplacian(Mesh, lookup, active, original, vertSpanExp, canonRank, out rowsDD, out rowsExact, out massEsc)) {
                         result.Status = Status.NumericalRange; return result;
                     }
                     double refinedRes;
@@ -1694,14 +1848,27 @@ namespace g3
                         long qrWork = 0;
                         bool usedSchur = false;
                         bool usedSparseQR = false;
-                        for (int c = 0; c < activeComponents.Count; ++c) {
-                            var comp = activeComponents[c];
+                        int compCount = activeComponents.Count;
+                        var compOrder = new int[compCount];
+                        var compMinRank = new int[compCount];
+                        for (int c = 0; c < compCount; ++c) {
+                            compOrder[c] = c;
+                            List<int> cv = activeComponents[c].Verts;
+                            int minR = canonRank[cv[0]];
+                            for (int i = 1; i < cv.Count; ++i) minR = Math.Min(minR, canonRank[cv[i]]);
+                            compMinRank[c] = minR;
+                        }
+                        Array.Sort(compOrder, (a, b) => compMinRank[a].CompareTo(compMinRank[b]));
+                        for (int ci = 0; ci < compCount; ++ci) {
+                            var comp = activeComponents[compOrder[ci]];
                             if (motionScale[comp.Root] == 0) continue;
-                            if (TrySolveComponentSchur(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement, Options.RelativeTolerance)) {
+                            var compVertsSorted = new List<int>(comp.Verts);
+                            compVertsSorted.Sort((a, b) => canonRank[a].CompareTo(canonRank[b]));
+                            if (TrySolveComponentSchur(compVertsSorted, fixedV, rowsDD, rowsExact, massEsc, displacement, Options.RelativeTolerance)) {
                                 usedSchur = true;
                             } else {
-                                QrOutcome qrOutcome = TrySolveComponentSparseQR(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement,
-                                    Options.RelativeTolerance, Options.MaxMatrixContributions, ref qrWork, maxQrWork);
+                                QrOutcome qrOutcome = TrySolveComponentSparseQR(compVertsSorted, fixedV, rowsDD, rowsExact, massEsc, displacement,
+                                    Options.RelativeTolerance, Options.MaxMatrixContributions, ref qrWork, maxQrWork, canonRank);
                                 if (qrOutcome == QrOutcome.Success) {
                                     usedSparseQR = true;
                                 } else {
@@ -1717,7 +1884,7 @@ namespace g3
                         for (int i = 0; i < n; ++i) if (free[i] >= 0 && !displacement[i].IsFinite) {
                             result.Status = Status.NonFiniteResult; return result;
                         }
-                        result.Residual = Stationarity(rowsExact, mass, free, displacement);
+                        result.Residual = Stationarity(rowsExact, massEsc, free, displacement);
                     }
                 }
 

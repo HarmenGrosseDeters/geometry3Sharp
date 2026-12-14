@@ -28,10 +28,7 @@ For each connected component, with displacement `u` per vertex and `u = target -
      and estimate forward displacement sensitivity to `rc` uncertainty via `sum_c (|S^-1| ec)_c * |L_ff^-1 (M_f W_c)|` (avoiding
      both `S^-1` and obtuse `L_ff^-1` sign cancellation as well as tiny-mass underflow). All forward and sensitivity checks are
      one-step error **estimates**, not proved position-error bounds.
-  3. `EscalatedSparseQR`: otherwise (or if `L_ff` is indefinite/inaccurate), order columns symbolically with `CholeskyAnalysis`
-     (no numeric dummy Cholesky factorization) and solve the column-scaled least-squares problem `M^-1/2 L_f D` via
-     George & Heath (1980) row-by-row Givens sparse QR with Björck (1967) CSNE double-double residual refinement, a
-     deterministic Givens merge-work budget (`40 * MaxMatrixContributions`), and one-step constant/step estimates.
+  3. `EscalatedSparseQR`: otherwise (or if `L_ff` is indefinite/inaccurate), sorts component vertices and `AssembleExactRowSumLaplacian` triangles in canonical `(x,y,z)` coordinate order (power-of-two span-exponent edge scaling), orders columns symbolically with `CholeskyAnalysis`, and solves `M^-1/2 L_f D` via George & Heath (1980) row-by-row Givens sparse QR (raw-array R/work buffers) with Björck (1967) CSNE refinement and deterministic `40 * MaxMatrixContributions` work budget (`LastQrWork` invariant to vertex/triangle permutations).
 
 Sources are in [SOURCES.md](../SOURCES.md): Jacobson et al. 2011 sections 3.1 and 3.4, Pinkall and Polthier, Meyer et al.,
 Botsch and Sorkine, George and Heath 1980, Björck 1967/1996, Higham 2002, Knuth 1969, and Dekker 1971. No external code
@@ -45,6 +42,9 @@ was read.
 - Each component is normalized (rest radius, and the largest handle displacement) before assembly, so the result does
   not depend on the unit or on tiny motions of a huge mesh. Scaling by a power of two gives the same result bit for bit
   (`Similarity.All()` test); escalation scaling uses exact powers of two (`MathUtil.FloorLog2`, `ExactPoint3.ScaleB`).
+  Clean grids within `RelativeTolerance` (e.g. `10k–40k`) keep `master`'s fast-path bits; clean `~100k` grids whose
+  one-step fast forward-error estimate exceeds `RelativeTolerance` escalate to `FastCholeskyRefined` (`~1.2e-9`–`2.2e-9`
+  max diff on `[0,1]^2` sine bend, up to `~3e-7` on larger-span `~100k` grids, tightening residual ~8–9x).
 - If every vertex of the mesh is a handle, the solve is skipped (`Iterations = 0`, `Residual = NaN`) after an exact
   check that no triangle is degenerate. In a mixed mesh, a component whose vertices are all handles is not assembled, but
   the other components are solved (`Iterations = 1`).
@@ -70,12 +70,11 @@ was read.
   a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
 - Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR` fill
   (`2 * MaxMatrixContributions` nonzeros), and the escalated `SparseQR` Givens merge-work budget (`40 * MaxMatrixContributions`,
-  i.e. `4e8` ops by default; Class B time cap returning `Status.ResourceLimit` in ~7.5 s on 101k severe slivers, tracked in
-  #2787). The solver is deterministic (no libm/FMA): `SparseCholesky` (used by `FastCholesky`, `FastCholeskyRefined`, and
-  `EscalatedSchur`'s `L_ff`) uses deterministic `gParallel.ForRange` and `Array.Sort`, `CholeskyAnalysis` (used for symbolic
-  ordering in `SparseQR` via `CholeskyDefaultOrdering.For`) uses deterministic `Array.Sort` plus deterministic `gParallel.ForRange`
-  via `CholeskyNestedDissection` for `nf >= 5000`, and Schur's small dense solve and `SparseQR`'s Givens/CSNE loop
-  run serially. Each instance runs one `Compute` at a time without reusing factors across calls.
+  i.e. `4e8` ops by default; Class B time cap returning `Status.ResourceLimit` in ~5.2 s standalone / ~8.5 s under test harness
+  on 101k severe slivers, tracked in #2787). The solver is deterministic (no libm/FMA) and permutation-invariant on escalated
+  paths across random vertex/triangle renumberings: `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`,
+  `CholeskyAnalysis` uses deterministic `Array.Sort` plus `gParallel.ForRange` via `CholeskyNestedDissection` for `nf >= 5000`,
+  and Schur / `SparseQR` run serially on canonically coordinate-sorted components and rows.
 
 ## Tests
 
@@ -89,26 +88,22 @@ was read.
   `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()` bit-identity on escalated paths,
   `StationarityScaled` overflow fallback, non-constant sliver cancellation (`RefinementStepError`), and mild interior-sliver refinement.
 - [`BiharmonicSolvePathTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicSolvePathTests.cs): internal `SolvePath` dispatch,
-  `FastCholeskyRefined` & 101k `Slow` path/work-budget pins (`ResourceLimit` Class 14/16 exact work pin, size series, global
-  two-component cap, `Similarity.All()`), `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign sensitivity
-  tests, and individual gate tests (partition-of-unity `poErr`, Schur `axis == 3` / `schurTransErr`, fast residual escalation,
-  stalled Schur refinement `sStepErr`, and Björck CSNE non-convergence `qrStepErr`).
-  Unbundled single-gate hand mutations (`M1`–`M24` in PR verification): `23/24` killed individually (`M1` `transErr`,
-  `M2` `stepErr`, `M3` fast residual escalation, `M4` exact DD row-sum diagonal, `M5` `FastCholeskyRefined`, `M6`
-  `FastCholeskyRefined` step gate, `M7` `Schur`, `M8` `solveLff` refinement, `M9` Schur `poErr`, `M11` `sStepErr`,
-  `M12` `|S^-1|_inf` guard, `M13` Schur `axis == 3` probe loop, `M14` `schurTransErr`, `M15` `duErrNorm`, `M16` signed
-  `S^-1 (+ec)`, `M17` obtuse `L_ff^-1 (bd)`, `M18` `Pow2SqrtInvExp`, `M19` `Pow2ScaleExp`, `M20` `SparseQR`, `M21` `qrWork`
-  budget, `M22` `qrWork` off-by-one, `M23` `qrTransErr`, `M24` `qrStepErr`); `M10` (`worstDx > relTol`) survived because
-  `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it before 16-step `solveLff` can exceed `relTol`.
+  `FastCholeskyRefined` & 101k `Slow` path/work-budget pins, permutation invariance across reversed/random vertex and triangle
+  orders (`MinimumDegree` & `CholeskyNestedDissection`), `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign
+  sensitivity tests, and dedicated gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual escalation,
+  stalled `sStepErr`, `SparseQR` fill cap `2 * MaxMatrixContributions`, failed-escalation `NaN` residual reset, and `qrStepErr`).
+  Unbundled single-gate hand mutations (`30` mutants in PR verification): `29/30` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined
+  `relTol`, `N9a`/`N9b`/`N9c` fill cap & merge check, `N13` `NaN` residual reset, `N14` canonical ordering); `M10` (`worstDx > relTol`)
+  survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
 
 ## Benchmark
 
 [`benchmarks/BiharmonicDeformationBenchmark`](../../benchmarks/BiharmonicDeformationBenchmark/README.md): `[0,1]^2` grid with
-the left column fixed and the right column moved; clean default-path warm medians at `10k–40k` are ~0.26 s (`10k`, +6.6%),
-~0.45 s (`23k`, +8.9%), and ~0.82 s (`40k`, +4.9%) with bit-identical output to `master`; at `100k` (`316 x 316`), `FastCholeskyRefined`
-runs in ~3.05 s warm while cutting `Residual` from `1.1e-15` to `1.3e-16`. Escalated interior slivers reach 20k in ~4.9 s
-(`EscalatedSparseQR`) and 101k mild slivers in ~3.5 s (`FastCholeskyRefined`); 101k severe slivers (`eps = 1e-8`) hit the
-deterministic work budget (`Status.ResourceLimit`) in ~7.5 s (#2787).
+the left column fixed and the right column moved; clean `10k–40k` warm medians keep fast-path bits (`0.20 s` at `10k`,
+`0.48 s` at `23k` `+5.9%`, `0.87 s` at `40k` `+8.0%`); at `~100k` (`316x316`, `317x316`), `FastCholeskyRefined` runs in
+`3.39–3.51 s` warm (`+48–51%`) while cutting `Residual` ~8–9x (`~1.2–2.2e-9` max diff vs `master`). Escalated 20k `1e-8`
+slivers finish in `3.43 s` (5.25 s on `1e-6` sine bends where `master` gives error `8.61`), 101k mild slivers in `3.88 s`,
+and 101k severe slivers (`eps = 1e-8`) hit deterministic `Status.ResourceLimit` in `5.25 s` (#2787).
 
 ## Parked: certified accuracy
 
