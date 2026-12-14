@@ -129,17 +129,27 @@ namespace MedialAxisPruningSpike
             res.InputTriangles = mesh.TriangleCount;
             res.InputVertices = mesh.VertexCount;
 
-            AxisAlignedBox3d bounds = mesh.CachedBounds;
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i tv = mesh.GetTriangle(tid);
+                bounds.Contain(mesh.GetVertex(tv.a));
+                bounds.Contain(mesh.GetVertex(tv.b));
+                bounds.Contain(mesh.GetVertex(tv.c));
+            }
             double maxExt = Math.Max(Math.Max(bounds.Width, bounds.Height), bounds.Depth);
             if (!(maxExt > 0) || double.IsNaN(maxExt) || double.IsInfinity(maxExt))
                 return res;
 
             res.Diag = bounds.DiagonalLength;
+            if (!double.IsFinite(res.Diag) || !(res.Diag > 0))
+                return res;
             int exp = Math.ILogB(maxExt);
             res.ScaleExp = exp;
 
             // Power-of-2 prescaling with dyadic translation when far from the origin, keeping 2^k geometry bits intact.
             Vector3d centerNorm = ScaleVec(bounds.Center, -exp);
+            if (!IsFinite(centerNorm))
+                return res;
             double shiftThreshold = 3.5;
             Vector3d dyadicShift = (Math.Abs(centerNorm.x) > shiftThreshold || Math.Abs(centerNorm.y) > shiftThreshold || Math.Abs(centerNorm.z) > shiftThreshold)
                 ? new Vector3d(Math.Round(centerNorm.x), Math.Round(centerNorm.y), Math.Round(centerNorm.z))
@@ -347,8 +357,9 @@ namespace MedialAxisPruningSpike
             var isInterior = new bool[maxCell];
             var cellRecords = new List<(int CellId, MedialNode Node, Vector3d Bary, Index4i DtVerts, Vector3d[] Pts)>();
 
+            int cellVisitCount = 0;
             foreach (int c in dt.CellIndices()) {
-                if ((cellRecords.Count & 127) == 0 && sw.Elapsed.TotalSeconds > TimeoutSeconds) {
+                if ((++cellVisitCount & 127) == 0 && sw.Elapsed.TotalSeconds > TimeoutSeconds) {
                     res.TimedOut = true;
                     res.ExtractMs = sw.Elapsed.TotalMilliseconds;
                     return res;
@@ -659,8 +670,8 @@ namespace MedialAxisPruningSpike
             bool needsAdjacency = method == PruningMethod.LengthPrune1x
                 || method == PruningMethod.LengthPrune2x
                 || method == PruningMethod.LengthPrune3x
-                || ((method == PruningMethod.CarriedFlowTet || method == PruningMethod.CarriedFlowExcl)
-                    && Mutant != MutantMode.DisableCycleGuard);
+                || method == PruningMethod.CarriedFlowTet
+                || method == PruningMethod.CarriedFlowExcl;
 
             HashSet<int>[] vEdges = null, vFaces = null, eFaces = null;
             if (needsAdjacency) {
@@ -740,17 +751,9 @@ namespace MedialAxisPruningSpike
                 case PruningMethod.CarriedFlowExcl: {
                     bool useBallClip = (method == PruningMethod.CarriedFlowExcl) && (Mutant != MutantMode.DisableBallClip);
                     double tauDepth = (Mutant == MutantMode.DeskNoteThresholdDelta) ? deltaNorm : 0.5 * deltaNorm;
-                    if (Mutant == MutantMode.DisableCycleGuard) {
-                        for (int i = 0; i < nV; ++i) {
-                            double a = ext.Nodes[i].FootprintArea;
-                            double d = a > 0 ? ext.Nodes[i].TetVolume / a : 0.0;
-                            if (d <= tauDepth) vAlive[i] = false;
-                        }
-                        DeactivateDeadFromVertices();
-                    } else {
-                        Prune2ComplexByCarriedFlow(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces,
-                            tauDepth, useBallClip, accumulate: Mutant != MutantMode.DisableKirchhoffAccumulation);
-                    }
+                    Prune2ComplexByCarriedFlow(ext.Nodes, ext.Edges, ext.Faces, vAlive, eAlive, fAlive, vEdges, vFaces, eFaces,
+                        tauDepth, useBallClip, accumulate: Mutant != MutantMode.DisableKirchhoffAccumulation,
+                        disableCycleGuard: Mutant == MutantMode.DisableCycleGuard);
                     break;
                 }
             }
@@ -835,7 +838,7 @@ namespace MedialAxisPruningSpike
             m.Betti1 = topo.Betti1;
             m.Betti2 = topo.Betti2;
             m.CoveredSurfaceFraction = coveredFrac;
-            m.MaxSurfaceGapOverDiag = ext.Diag > 0 ? Math.ScaleB(maxGapNorm, ext.ScaleExp) / ext.Diag : 0.0;
+            m.MaxSurfaceGapOverDiag = survNodes.Count == 0 ? 1.0 : (ext.Diag > 0 ? Math.ScaleB(maxGapNorm, ext.ScaleExp) / ext.Diag : 0.0);
             m.NormalizedChecksum = ComputeNormalizedChecksum(survNormNodes, survNormEdges, survFaces);
             m.ElapsedMs = sw.Elapsed.TotalMilliseconds;
             return m;
@@ -993,7 +996,7 @@ namespace MedialAxisPruningSpike
             List<MedialNode> nodes, List<MedialEdge> edges, List<MedialFace> faces,
             bool[] vAlive, bool[] eAlive, bool[] fAlive,
             HashSet<int>[] vEdges, HashSet<int>[] vFaces, HashSet<int>[] eFaces,
-            double tauDepth, bool useBallClip, bool accumulate)
+            double tauDepth, bool useBallClip, bool accumulate, bool disableCycleGuard = false)
         {
             int nV = nodes.Count;
             int nE = edges.Count;
@@ -1157,6 +1160,47 @@ namespace MedialAxisPruningSpike
                             int remF = FirstElement(vFaces[x]);
                             foreach (int e2 in faces[remF].EdgeIds)
                                 TryEnqueueEdge(e2);
+                        }
+                    }
+                }
+            }
+
+            if (disableCycleGuard) {
+                bool changed = true;
+                while (changed) {
+                    changed = false;
+                    for (int u = 0; u < nV; ++u) {
+                        if (!vAlive[u]) continue;
+                        double minD = double.PositiveInfinity;
+                        if (vEdges[u].Count == 0) {
+                            if (aAcc[u] > 0)
+                                minD = qTet[u] / aAcc[u];
+                        } else {
+                            foreach (int eid in vEdges[u]) {
+                                if (!eAlive[eid]) continue;
+                                MedialEdge e = edges[eid];
+                                int nb = e.A == u ? e.B : e.A;
+                                double d = VertexDepthAgainst(u, nb, allowBallClip: true, blockCosphericalTwin: false, allowZeroAreaLeaf: true, out _);
+                                if (d < minD) minD = d;
+                            }
+                        }
+                        if (minD <= tauDepth) {
+                            vAlive[u] = false;
+                            changed = true;
+                            foreach (int eid in vEdges[u].ToArray()) {
+                                if (!eAlive[eid]) continue;
+                                eAlive[eid] = false;
+                                MedialEdge e = edges[eid];
+                                vEdges[e.A].Remove(eid);
+                                vEdges[e.B].Remove(eid);
+                            }
+                            foreach (int fid in vFaces[u].ToArray()) {
+                                if (!fAlive[fid]) continue;
+                                fAlive[fid] = false;
+                                MedialFace f = faces[fid];
+                                foreach (int e2 in f.EdgeIds) eFaces[e2].Remove(fid);
+                                foreach (int x in f.VertexIds) vFaces[x].Remove(fid);
+                            }
                         }
                     }
                 }
@@ -1560,6 +1604,7 @@ namespace MedialAxisPruningSpike
         {
             Vector3d[] pts = { p0, p1, p2, p3 };
             double bestR = double.PositiveInfinity;
+            double maxPairDist = 0.0;
             const double eps = 1e-11;
 
             bool EnclosesAll(Vector3d c, double r)
@@ -1574,7 +1619,9 @@ namespace MedialAxisPruningSpike
             for (int i = 0; i < 4; ++i) {
                 for (int j = i + 1; j < 4; ++j) {
                     Vector3d c = 0.5 * (pts[i] + pts[j]);
-                    double r = 0.5 * pts[i].Distance(pts[j]);
+                    double pairDist = pts[i].Distance(pts[j]);
+                    if (pairDist > maxPairDist) maxPairDist = pairDist;
+                    double r = 0.5 * pairDist;
                     if (r < bestR && EnclosesAll(c, r))
                         bestR = r;
                 }
@@ -1606,7 +1653,7 @@ namespace MedialAxisPruningSpike
                 return bestR;
 
             Vector3d c4 = Delaunay3.Circumcenter(p0, p1, p2, p3);
-            return IsFinite(c4) ? c4.Distance(p0) : 0.0;
+            return IsFinite(c4) ? c4.Distance(p0) : 0.5 * maxPairDist;
         }
 
         static double MaxSeparationAngleDeg(Vector3d c, Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3)

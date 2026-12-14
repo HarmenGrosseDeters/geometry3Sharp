@@ -228,6 +228,12 @@ def obligations():
         'sat',
     ))
     out.append((
+        'f3c_2d_corner_fillet_large_premises_sat',
+        [],
+        z3.And(*cor_prem, s_cor >= 5 * delta),
+        'sat',
+    ))
+    out.append((
         'unsat_2d_corner_fillet_small_pruned',
         cor_prem + [s_cor <= delta],
         V_cor >= (delta / 2) * A_cor,

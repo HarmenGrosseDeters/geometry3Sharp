@@ -48,7 +48,7 @@ class MedialPruningFlowTests(unittest.TestCase):
             'f2_desk_note': (0, 3),
             'f3a_tri2': (1, 2),
             'f3b_rib2': (1, 2),
-            'f3c_corner2': (2, 2),
+            'f3c_corner2': (2, 3),
             'f4a_ridge3': (1, 2),
             'f4b_tube3': (1, 2),
             'f4c_desk3': (1, 2),
@@ -69,7 +69,7 @@ class MedialPruningFlowTests(unittest.TestCase):
 
     def test_witnesses_extract_concrete_assignments(self):
         witnesses = medial_pruning_flow.extract_witnesses()
-        self.assertGreaterEqual(len(witnesses), 10)
+        self.assertEqual(len(witnesses), 20)
         for name, vals in witnesses.items():
             self.assertGreater(len(vals), 0, name)
 

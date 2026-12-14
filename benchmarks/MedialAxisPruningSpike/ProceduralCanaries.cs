@@ -99,7 +99,7 @@ namespace MedialAxisPruningSpike
                 nrm[tv.b] += area * fn;
                 nrm[tv.c] += area * fn;
             }
-            // Deterministic hash per quantized coordinate so noise depends smoothly on vertex ID stability per run.
+            // Deterministic splitmix64 displacement per vertex ID.
             foreach (int vid in copy.VertexIndices()) {
                 Vector3d v = copy.GetVertex(vid);
                 Vector3d nv = nrm[vid];
@@ -125,7 +125,7 @@ namespace MedialAxisPruningSpike
 
         static ProceduralCanary BuildZ3LengthCanary()
         {
-            // Slab [-8, 8] x [-4, 0] x [-4, 4] joined with spike (w=1, h=15/16) and stub (t=6, L=5/8).
+            // Slab [-8, 8] x [-4, 0] x [-4, 4] joined with spike (w=1, h=15/16) and stub (t=6, L=0.85, 3D analog of 2D L=5/8 witness).
             DMesh3 slab = MakeDenseBox(new Vector3d(8.0, 2.0, 4.0), 10);
             MeshTransforms.Translate(slab, new Vector3d(0, -2.0, 0));
 
@@ -142,7 +142,7 @@ namespace MedialAxisPruningSpike
                 Delta = 1.0,
                 ExpectedBetti0 = 1,
                 ExpectedBetti1 = 0,
-                Description = "Z3 length counterexample: spike (w=1,h=15/16) vs stub (t=6,L=5/8) at delta=1"
+                Description = "Z3 length counterexample: spike (w=1,h=15/16) vs stub (t=6,L=0.85; 3D analog of 2D L=5/8) at delta=1"
             };
         }
 

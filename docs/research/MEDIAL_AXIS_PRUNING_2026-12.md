@@ -100,11 +100,11 @@ Running Z3 exact real-arithmetic models (`tools/Z3Pilot/medial_pruning_flow.py`)
 
 ### 5.2 Z3 Formal Obligations & Solver-Verified Rational Witnesses
 
-Running `tools/Z3Pilot/test_medial_pruning_flow.py` checks 41 quantifier-free `QF_NRA`/`QF_LRA` obligations (11 `UNSAT` theorems paired with 10 `SAT` non-vacuity and 10 controlled `__control_*` mutants, plus 9 `SAT` counterexamples and 1 symmetric exact-tie witness) in $< 0.8\text{ s}$. Extracted exact rational witnesses (`--witnesses`, $\delta = 1$):
+Running `tools/Z3Pilot/test_medial_pruning_flow.py` checks 42 quantifier-free `QF_NRA`/`QF_LRA` obligations (11 `UNSAT` theorems paired with 11 `SAT` non-vacuity and 10 controlled `__control_*` mutants, plus 9 `SAT` counterexamples and 1 symmetric exact-tie witness) in `0.51 s` (`unittest 1.03 s`). Extracted exact rational witnesses (`--witnesses`, $\delta = 1$):
 
 | Obligation ID | Z3 Result | Solver Witness ($\delta = 1$) / Mutant Scope | Procedural C# Fixture Spec |
 |---|---|---|---|
-| `cex_length_keeps_noise_spike_drops_thick_stub` | `SAT` | Spike `(w=1, h=15/16)`, stub `(t=6, L=5/8)`, `tau_len=29/32` | Extrude wall with `(1, 15/16)` triangle vs `6 x 5/8` rectangular stub; length keeps spike, flow keeps stub (`30/29 > 1/2`) |
+| `cex_length_keeps_noise_spike_drops_thick_stub` | `SAT` | Spike `(w=1, h=15/16)`, stub `(t=6, L=5/8)`, `tau_len=29/32` | Extrude wall with `(1, 15/16)` triangle vs `6 x 5/8` stub (3D fixture uses `L=0.85`): length keeps spike, flow keeps stub (`15/29 > 1/2`) |
 | `cex_lambda_ma_drops_long_thin_rib` | `SAT` | Rib `(t=7/2, L=11)`, slab bump `(R=4, w=1, h=1/2)`, `lam=2` | Half-thickness `R=4` slab with `(1, 1/2)` bump + `(7/2, 11)` rib; `lambda=2` erases rib (`7/4 < 2`) |
 | `cex_theta_sma_keeps_needle_noise_spike` | `SAT` | Needle `(w=1/4, h=1/2)`, fillet leg `s=6`, `c0=1/4` | Sharp `~151.9 deg` needle vs `90 deg` `s=6` fillet; `theta`-SMA keeps needle and drops fillet |
 | `cex_sat_swallows_thin_fin_near_thick_body` | `SAT` | 3D fin `(t=4, L=3)` on ball `R=13`, SAT `s=47/32` (`~1.469`) | Sphere radius `13` joined with `4 x 4 x 3` fin; SAT `s=47/32` absorbs fin tip ball completely |
@@ -122,27 +122,27 @@ Proven `UNSAT` theorems across all reals (+ paired `__control_*` mutants verifie
 - **`unsat_2d_corner_fillet_small_pruned` / `_large_kept`:** Within $3.14 < \pi < 3.15$, $90^\circ$ corner wedges with leg $s \le \delta$ prune strictly below $\delta/2$, whereas $s \ge 5\delta$ fillets survive strictly above $\delta/2$; crossing occurs in $(\delta, 5\delta)$ (`SAT` at `s = 19/4`).
 - **`unsat_2k_scaling_invariance_carried_depth`:** Scaling $(V, A, \delta) \mapsto (s^3 V, s^2 A, s\delta)$ preserves $V \le \alpha\delta A$ identically; omitting threshold scaling is `SAT`.
 - **`unsat_kirchhoff_monotone_accumulation` & `unsat_carried_depth_subdivision_invariance`:** Non-negative bottom-up flow guarantees $Q(\text{parent}) \ge Q(\text{child})$, conservation $Q(\text{root}) = \sum v_i$, and invariance under footprint subdivision (disproved for unweighted segment averaging via `SAT` mutant).
-- **`unsat_cycle_guard_preserves_handle`:** Permitting pruning only at simple degree-1 leaves preserves $\beta_1 = 1$ on any handle cycle regardless of branch depth scores; disabling the leaf guard breaks $\beta_1$ to `0` (`SAT`).
+- **`unsat_cycle_guard_preserves_handle`:** On the 4-vertex cycle-plus-leaf model (`e01,e12,e20` triangle plus leaf `e23`), restricting pruning to simple degree-1 leaves preserves $\beta_1 = 1$ regardless of edge depth scores; disabling the leaf guard breaks $\beta_1$ to `0` (`SAT`).
 
 ## 6. Step 3 Spike Implementation, Invariances, Mutants & Procedural Canaries
 
 The Step 3 prototype ([`benchmarks/MedialAxisPruningSpike/`](../../benchmarks/MedialAxisPruningSpike/README.md)) builds on untouched built `geometry3Sharp` primitives (`Delaunay3`, `DMeshAABBTree3` / `FastWindingNumber`, `MeshWallThickness.InscribedSphere`, `Remesher`, and `ExactMeshBoolean`). No `mesh_ops/` or core library code was modified.
 
-- **Exact 2-complex & flow peeling:** Classifies interior Voronoi vertices (`WindingNumber > 0.99` on cell barycenter and corner midpoints), retains zero-volume coplanar interior tets, partitions surface footprint area by solid angle (`100.0%` conservation across all 9 clean canaries), and evaluates `RawVoronoi`, `LengthPrune1x/2x/3x`, `LambdaMA1x/2x`, `ThetaSMA30/60`, `CarriedFlowTet`, and `CarriedFlowExcl` via Kirchhoff simple-leaf/simple-edge Whitehead collapse.
-- **Reproducibility & invariances (`--self-test`):** Passes `2^k` uniform scaling bit-identity across `k in {-10, 0, +10}` and triangle/vertex permutation determinism with exact checksums (`canary_y_junction_tube` `DD65D076DA68DC4A`, `canary_torus_handle` `9E3B665D0050B905`, `z3_cex_length_spike_vs_stub` `5004DB246D9D3299`), runner reuse parity across all 9 canaries, and rigid similarity (`canary_y_junction_tube` `rot90+trans` Betti `(1,0,0)` Chamfer `0.07%`; `rot37_irr+trans` Betti `(1,0,0)` Chamfer `0.94%`).
-- **Hand-applied mutants (`--mutants`, 5/5 KILLED):** (1) `DeskNoteThresholdDelta` ($\tau = \delta$ vs $\delta/2$) drops `z3_cex_desk_note_3d_tube` from `2164N/922F` (`gap=0.0000`) to `1301N/486F` (`gap=0.0635`); (2) `DisableCycleGuard` breaks `canary_torus_handle` Betti `(1,1,0)` `286N` into `(49,1,0)` `504N`; (3) `DisableKirchhoffAccum` alters `2164N/922F` to `2588N/1129F`; (4) `DisableBallClip` alters `2164N/922F` to `2207N/951F`; (5) `DisableCanonicalSort` flips checksum `C8DBE9EEBBC17011 != D7A468A0BE9CC9F7` under permutation.
+- **Exact 2-complex & flow peeling:** Classifies interior Voronoi vertices (`WindingNumber > 0.99` on barycenter and corner midpoints), retains coplanar interior tets, partitions surface footprint area by solid angle (`100.0%` conservation across 9 clean canaries), and peels `CarriedFlowTet`/`CarriedFlowExcl` via Whitehead collapse: Type-1 simple-edge face peeling (pushforward without redistributing discarded faces' carried flow to co-incident sheets) and Type-2 simple-leaf vertex/edge Kirchhoff accumulation.
+- **Reproducibility & invariances (`--self-test`):** Passes `2^k` scaling bit-identity across `k in {-20, -10, 0, +10, +20}`, permutation determinism (`canary_y_junction_tube` `DD65D076DA68DC4A`, `canary_torus_handle` `9E3B665D0050B905`, `z3_cex_length_spike_vs_stub` `5004DB246D9D3299`), noise repeatability (`302622388EC1AEF7`), runner reuse parity, and rigid similarity (`rot90+trans` Chamfer `0.07%`; `utm+rot90` `0.05%`; `rot37_irr+trans` `0.94%`, all Betti `(1,0,0)`).
+- **Hand-applied mutants (`--mutants`, 5/5 KILLED):** (1) `DeskNoteThresholdDelta` ($\tau = \delta$ vs $\delta/2$) drops `z3_cex_desk_note_3d_tube` from `2164N/922F` (`gap=0.0000`) to `1301N/486F` (`gap=0.0635`); (2) `DisableCycleGuard` breaks `canary_torus_handle` Betti `(1,1,0)` `286N` into `(51,0,0)` `102N` ($\beta_1: 1 \to 0$); (3) `DisableKirchhoffAccum` alters `2164N/922F` to `2588N/1129F`; (4) `DisableBallClip` alters `2164N/922F` to `2207N/951F`; (5) `DisableCanonicalSort` flips checksum `C8DBE9EEBBC17011 != D7A468A0BE9CC9F7`.
 
 | Procedural Canary ($\delta$, tris) | `RawVoronoi` Clean `N/F/B (b)` | `LengthPrune2x` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` `cov%` (C/N) |
 |---|---|---|---|---|
-| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `2240/1485/1 (1,0,0)` | `82 -> 99` (`17`) | `89 -> 54` (`0`) | `100.0 / 99.8%` |
-| `z3_cex_lambda_rib_vs_slab_bump` (`1`, `1052`) | `1510/982/1 (1,0,0)` | `46 -> 94` (`48`) | `33 -> 27` (`0`) | `100.0 / 99.8%` |
-| `z3_cex_sat_fin_on_ball` (`1`, `2516`) | `2919/1662/1 (1,0,0)` | `28 -> 244` (`216`) | `15 -> 78` (`63`) | `100.0 / 100.0%` |
-| `z3_cex_desk_note_3d_tube` (`1`, `654`) | `3155/2109/1 (1,0,0)` | `103 -> 161` (`58`) | `185 -> 241` (`56`) | `100.0 / 97.4%` |
-| `z3_exact_tie_4x1_stub` (`1`, `1052`) | `4265/2826/1 (1,0,0)` | `107 -> 166` (`59`) | `76 -> 73` (`0`) | `100.0 / 99.9%` |
-| `canary_cylinder_clean` (`0.15`, `2028`) | `2964/1951/1 (1,0,0)` | `66 -> 165` (`99`) | `7 -> 49` (`42`) | `100.0 / 99.9%` |
-| `canary_torus_handle` (`0.12`, `576`) | `2092/1492/1 (1,1,0)` | `49 -> 74` (`25`) | `13 -> 7` (`0`, `(1,1,0)`) | `100.0 / 100.0%` |
-| `canary_y_junction_tube` (`0.04`, `1242`) | `24251/18417/7 (1,0,0)` | `816 -> 1126` (`310`) | `729 -> 727` (`0`) | `100.0 / 100.0%` |
-| `canary_unit_box_dense` (`0.1`, `1452`) | `2110/1385/1 (1,0,0)` | `1 -> 70` (`69`) | `3 -> 5` (`2`) | `100.0 / 100.0%` |
+| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `2240/1485/1 (1,0,0)` | `82 -> 103` (`21`) | `89 -> 49` (`0`) | `100.0 / 99.7%` |
+| `z3_cex_lambda_rib_vs_slab_bump` (`1`, `1052`) | `1510/982/1 (1,0,0)` | `46 -> 80` (`34`) | `33 -> 23` (`0`) | `100.0 / 99.5%` |
+| `z3_cex_sat_fin_on_ball` (`1`, `2516`) | `2919/1662/1 (1,0,0)` | `28 -> 251` (`223`) | `15 -> 92` (`77`) | `100.0 / 100.0%` |
+| `z3_cex_desk_note_3d_tube` (`1`, `654`) | `3155/2109/1 (1,0,0)` | `103 -> 184` (`81`) | `185 -> 220` (`35`) | `100.0 / 99.2%` |
+| `z3_exact_tie_4x1_stub` (`1`, `1052`) | `4265/2826/1 (1,0,0)` | `107 -> 169` (`62`) | `76 -> 70` (`0`) | `100.0 / 99.9%` |
+| `canary_cylinder_clean` (`0.15`, `2028`) | `2964/1951/1 (1,0,0)` | `66 -> 141` (`75`) | `7 -> 77` (`70`) | `100.0 / 99.9%` |
+| `canary_torus_handle` (`0.12`, `576`) | `2092/1492/1 (1,1,0)` | `49 -> 67` (`18`) | `13 -> 11` (`0`, `(1,1,0)`) | `100.0 / 100.0%` |
+| `canary_y_junction_tube` (`0.04`, `1242`) | `24251/18417/7 (1,0,0)` | `816 -> 1092` (`276`) | `729 -> 808` (`79`) | `100.0 / 100.0%` |
+| `canary_unit_box_dense` (`0.1`, `1452`) | `2110/1385/1 (1,0,0)` | `1 -> 67` (`66`) | `3 -> 12` (`9`) | `100.0 / 100.0%` |
 
 ## 7. Thingi10K 50-Model A/B Evaluation & Pre-Registered Kill-Rule Verdict
 
@@ -171,11 +171,11 @@ All 50 closed manifold Thingi10K meshes (`1,044`–`14,802` tris, fetched determ
 ### 7.2 Weakest Point & Recommendation for GX Cross-Review
 
 - **Weakest point:** Combinatorial `Branches` (`SheetCount + CurveBranches`) on a raw 3D interior Delaunay dual 2-complex is unstable under isotropic remeshing (`67.1%` drift despite `0.53%` Chamfer stability) because small coplanar/rim triangulation perturbations fragment 2D medial sheets and flip sheet-adjacent curvelets.
-- **Recommendation:** Stop C# `mesh_ops/` implementation under pre-registered Kill Criterion 2 (**cause understood, known-gain cases confirmed on noise pruning and homology**). Before any future GX library API, replace raw dual-Voronoi incidence branch extraction with a tessellation-stable medial representation (filtered Voronoi poles, voxel cores, or contracted curve skeletons) driven by the proven `d_excl <= delta/2` exclusive carried-flow criterion.
+- **Recommendation:** Stop C# `mesh_ops/` implementation under pre-registered Kill Criterion 2 (**cause understood, known-gain cases confirmed on noise pruning and homology**). Before GX library hardening, replace raw dual-Voronoi incidence branch extraction with a tessellation-stable medial representation (filtered Voronoi poles, voxel cores, or contracted curve skeletons) driven by `d_excl <= delta/2`, rewrite `SphereLuneVolume` using `-3*(R - r)^2` against `R ~ r` cancellation, redistribute Type-1 peeled flow to co-incident active faces, and align `1e-8` site dedup with `1e-11` geometric tolerances.
 
 ## 8. Side Investigation: Z3 Search for Frame-Dependent Ties in Exact Decisions
 
-As a companion Z3 search ([`tools/Z3Pilot/frame_tie_search.py`](../../tools/Z3Pilot/frame_tie_search.py), tested via `test_frame_tie_search.py`), 16 `QF_LRA`/`QF_NIA` obligations across 4 families ran in `0.194 s` (`4 UNSAT`, `12 SAT` rational witnesses) to characterize rigid-frame rounding cliffs:
+As a companion Z3 search ([`tools/Z3Pilot/frame_tie_search.py`](../../tools/Z3Pilot/frame_tie_search.py), tested via `test_frame_tie_search.py`), 16 `QF_NRA`/`QF_LRA`/`QF_LIA` obligations across 4 families ran in `0.312 s` (`unittest 0.366 s`, `4 UNSAT`, `12 SAT` rational witnesses) to characterize rigid-frame rounding cliffs:
 
 - **Family 1 (`MeshPostRepairCleanup.mostly_inside` `0.5` vs `0.5 + 1e-6`):** Proves unguarded `1/2` flips under `1e-12` jitter (`A_tot=1, A_in=1/2`), while the `1e-6` margin blocks all exact `1/2` ties up to `1e-9` jitter (`UNSAT`) and leaves `0.5 + 1e-6` flippable (`SAT` control).
 - **Family 2 (`OpenBodies.Encloses` `0.5` vs `0.75` fallback):** Proves planar/hemisphere boundary winding `|w| = 1/2` flips across `1e-12` jitter (`5.00000000001e-1` vs `4.99999999999e-1`), whereas `0.75` separates `|w| = 1/2` strictly (`UNSAT`).

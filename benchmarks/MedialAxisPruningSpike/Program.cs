@@ -108,17 +108,17 @@ namespace MedialAxisPruningSpike
                 }
                 if (!anyPosRadius) Fail($"{c.Name}: no positive-radius surviving node");
 
-                // Reuse partition area sanity: partitioned <= total <= 1.0001 * total
-                if (extReused.PartitionedFootprintArea <= 0 || extReused.PartitionedFootprintArea > extReused.TotalSurfaceArea * 1.001)
+                // Reuse partition area sanity: [0.99, 1.001] * total
+                if (extReused.PartitionedFootprintArea < extReused.TotalSurfaceArea * 0.99 || extReused.PartitionedFootprintArea > extReused.TotalSurfaceArea * 1.001)
                     Fail($"{c.Name}: bad footprint partition {extReused.PartitionedFootprintArea:G6} vs {extReused.TotalSurfaceArea:G6}");
             }
 
-            // 2. 2^k scaling bit-identity across k in {-10, 0, +10} on canary_y_junction_tube and canary_torus_handle.
+            // 2. 2^k scaling bit-identity across k in {-20, -10, 0, +10, +20} on canary_y_junction_tube, canary_torus_handle, z3_cex_length_spike_vs_stub.
             foreach (string targetName in new[] { "canary_y_junction_tube", "canary_torus_handle", "z3_cex_length_spike_vs_stub" }) {
                 ProceduralCanary baseC = canaries.First(x => x.Name == targetName);
                 long? baseCheck = null;
                 bool ok2k = true;
-                foreach (int k in new[] { -10, 0, 10 }) {
+                foreach (int k in new[] { -20, -10, 0, 10, 20 }) {
                     DMesh3 scaled = ScaleMeshExact2k(baseC.Mesh, k);
                     double scaledDelta = Math.ScaleB(baseC.Delta, k);
                     var r = new MedialPruningRunner();
@@ -147,13 +147,27 @@ namespace MedialAxisPruningSpike
                 Console.WriteLine($"  [perm determinism] {targetName,-32} checksum={res1.NormalizedChecksum:X16} {(okPerm ? "PASS" : "FAIL")}");
             }
 
-            // 4. Similarity frame invariance (translation + 90-deg + irrational 37-deg rotation).
+            // 3b. Deterministic noise checksum parity across independent FnvHash runs.
+            {
+                ProceduralCanary yc = canaries.First(x => x.Name == "canary_y_junction_tube");
+                DMesh3 nA = ProceduralCanaries.AddDeterministicSurfaceNoise(yc.Mesh, 0.5 * yc.Delta, FnvHash(yc.Name));
+                DMesh3 nB = ProceduralCanaries.AddDeterministicSurfaceNoise(yc.Mesh, 0.5 * yc.Delta, FnvHash(yc.Name));
+                var rA = new MedialPruningRunner().EvaluateRule(new MedialPruningRunner().Extract(nA), PruningMethod.CarriedFlowExcl, yc.Delta);
+                var rB = new MedialPruningRunner().EvaluateRule(new MedialPruningRunner().Extract(nB), PruningMethod.CarriedFlowExcl, yc.Delta);
+                bool okNoise = rA.NormalizedChecksum == rB.NormalizedChecksum && rA.Branches == rB.Branches;
+                if (!okNoise)
+                    Fail($"canary_y_junction_tube noisy determinism failed ({rA.NormalizedChecksum:X} != {rB.NormalizedChecksum:X})");
+                Console.WriteLine($"  [noise determinism] canary_y_junction_tube         checksum={rA.NormalizedChecksum:X16} {(okNoise ? "PASS" : "FAIL")}");
+            }
+
+            // 4. Similarity frame invariance (translation + UTM + 90-deg + irrational 37-deg rotation).
             {
                 ProceduralCanary yc = canaries.First(x => x.Name == "canary_y_junction_tube");
                 var cleanRes = new MedialPruningRunner().EvaluateRule(new MedialPruningRunner().Extract(yc.Mesh), PruningMethod.CarriedFlowExcl, yc.Delta);
                 double diag = yc.Mesh.CachedBounds.DiagonalLength;
                 foreach (var (label, rotDeg, axis, trans) in new[] {
                     ("rot90+trans", 90.0, new Vector3d(0, 0, 1), new Vector3d(100, -50, 25)),
+                    ("utm+rot90", 90.0, new Vector3d(0, 0, 1), new Vector3d(632000, 5712000, 1200)),
                     ("rot37_irr+trans", 37.0, new Vector3d(1, 2, 3).Normalized, new Vector3d(-40, 80, 12))
                 }) {
                     DMesh3 tm = new DMesh3(yc.Mesh);
@@ -203,7 +217,7 @@ namespace MedialAxisPruningSpike
                 var baseRes = new MedialPruningRunner().EvaluateRule(new MedialPruningRunner().Extract(c.Mesh), PruningMethod.CarriedFlowExcl, 2.5);
                 var mutRunner = new MedialPruningRunner { Mutant = MutantMode.DisableCycleGuard };
                 var mutRes = mutRunner.EvaluateRule(mutRunner.Extract(c.Mesh), PruningMethod.CarriedFlowExcl, 2.5);
-                bool killed = mutRes.Betti1 < baseRes.Betti1 || mutRes.Betti0 != baseRes.Betti0 || mutRes.Nodes < baseRes.Nodes;
+                bool killed = mutRes.Betti1 < baseRes.Betti1;
                 Console.WriteLine($"  Mutant 2 DisableCycleGuard       : baseBetti=({baseRes.Betti0},{baseRes.Betti1},{baseRes.Betti2}) nodes={baseRes.Nodes}, mutBetti=({mutRes.Betti0},{mutRes.Betti1},{mutRes.Betti2}) nodes={mutRes.Nodes} => {(killed ? "KILLED" : "SURVIVED")}");
                 if (!killed) survived++;
             }
@@ -255,7 +269,7 @@ namespace MedialAxisPruningSpike
 
             foreach (var c in canaries) {
                 var cleanExt = runner.Extract(c.Mesh);
-                DMesh3 noisyMesh = ProceduralCanaries.AddDeterministicSurfaceNoise(c.Mesh, 0.5 * c.Delta, seed: (ulong)c.Name.GetHashCode());
+                DMesh3 noisyMesh = ProceduralCanaries.AddDeterministicSurfaceNoise(c.Mesh, 0.5 * c.Delta, seed: FnvHash(c.Name));
                 var noisyExt = runner.Extract(noisyMesh);
 
                 Console.WriteLine($"\n--- Canary: {c.Name} (delta={c.Delta:G4}, tris={c.Mesh.TriangleCount}, sites={cleanExt.SampleSites}, rawTets={cleanExt.RawInteriorTets}, faces={cleanExt.Faces.Count}) ---");
