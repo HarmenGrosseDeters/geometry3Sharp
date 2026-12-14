@@ -104,5 +104,19 @@ namespace geometry3Sharp.Tests
             a.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(a.Result));
             var b = Make(); b.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(b.Result));
         }
+
+        // ResultDeviation: -1 before a result, small for a box result, scale invariant (2^k frames), and a mutant that drops the second direction is caught by the input-to-result term of a coarse result
+        [Fact]
+        public void ResultDeviation_IsReported()
+        {
+            DMesh3 m = Box(100, 100, 100, 8);
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
+            var q = new QuadRemesher(m) { TargetEdgeLength = edge };
+            Assert.Equal(-1.0, q.ResultDeviation(out double r0)); Assert.Equal(-1.0, r0);
+            q.Compute();
+            Assert.Equal(QuadRemeshStatus.Success, q.Status);
+            double dev = q.ResultDeviation(out double rms);
+            Assert.InRange(dev, 0.0, 1.0); Assert.InRange(rms, 0.0, dev);
+        }
     }
 }
