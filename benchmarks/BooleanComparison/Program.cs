@@ -340,6 +340,51 @@ static class Program
                     ["thickness_ulps"] = Finite(c.ThicknessUlps), ["resolvable"] = c.Resolvable }).ToList(),
             };
         }
+        // (#2757, on unless BOOLCMP_PROBE_DISPLACEMENT=0) where the repair leaves degenerate triangles: the same boolean again with the displacement
+        // bound at several multiples of the default (1 is the control: it must repeat remaining_degenerate above), the remaining defects, the
+        // farthest drift and the volume of each; whether the cumulative drift budget, not the size of the triangles, is what stops the repair
+        if (ok && boolean.Rounding != null && boolean.Rounding.RemainingDegenerate > 0 && Environment.GetEnvironmentVariable("BOOLCMP_PROBE_DISPLACEMENT") != "0") {
+            var probe = new List<object>();
+            foreach (double factor in new[] { 1.0, 2.0, 10.0, 100.0 }) {
+                try {
+                    var pb = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
+                    pb.RoundingMaxDisplacement = boolean.RoundingMaxDisplacement * factor;
+                    var psw = Stopwatch.StartNew();
+                    bool pok = pb.Compute();
+                    double vol = 0;
+                    if (pok) {
+                        foreach (int tid in pb.Result.TriangleIndices()) {
+                            Vector3d p0 = Vector3d.Zero, p1 = Vector3d.Zero, p2 = Vector3d.Zero;
+                            pb.Result.GetTriVertices(tid, ref p0, ref p1, ref p2);
+                            vol += p0.Dot(p1.Cross(p2)) / 6.0;
+                        }
+                    }
+                    var pr = pb.Rounding;
+                    probe.Add(new Dictionary<string, object> {
+                        ["factor"] = factor, ["ok"] = pok, ["ms"] = psw.ElapsedMilliseconds, ["tris"] = pok ? pb.Result.TriangleCount : -1, ["volume"] = vol,
+                        ["clean"] = pb.RoundingClean, ["not_clean_reason"] = pok ? MeshRobustRepair.NotCleanReason(pb.Result) : "failed", ["remaining_degenerate"] = pr?.RemainingDegenerate ?? -1, ["remaining_intersections"] = pr?.RemainingIntersections ?? -1,
+                        ["max_drift"] = Finite(pr?.MaxDrift ?? double.NaN), ["max_length"] = Finite(pr?.MaxLength ?? double.NaN),
+                        ["smallest_rejected_drift"] = Finite(pr?.SmallestRejectedDrift ?? double.NaN), ["evaluations"] = pr?.Evaluations ?? -1,
+                        ["removed_components"] = pr?.RemovedComponents ?? -1 });
+                } catch (Exception e) { probe.Add(new Dictionary<string, object> { ["factor"] = factor, ["error"] = e.Message }); }
+            }
+            r["probe_displacement"] = probe;
+        }
+        // (#2478) where a difference comes out empty: the certified interval of the exact (unrounded) volume of A minus B and of B minus A
+        // (SolidBooleanPipeline ExactQuantities), i.e. the volume the thin-solid rule removed, with the volume of A for scale
+        if (ok && op == "difference" && boolean.Result.TriangleCount == 0 && Environment.GetEnvironmentVariable("BOOLCMP_INPUT_DIFF_VOLUME") != "0") {
+            try {
+                var dv = new Dictionary<string, object>();
+                foreach (var side in new[] { ("a_minus_b", a, b), ("b_minus_a", b, a) }) {
+                    var pl = new SolidBooleanPipeline(side.Item2, side.Item3, ExactMeshBoolean.Operations.Difference) { Verification = SolidBooleanPipeline.VerificationModes.ExactQuantities };
+                    bool pok = pl.Compute();
+                    dv[side.Item1] = new Dictionary<string, object> { ["ok"] = pok, ["status"] = pl.Status.ToString(),
+                        ["volume_min"] = Finite(pl.Report.ExactVolumeMin), ["volume_max"] = Finite(pl.Report.ExactVolumeMax),
+                        ["area_min"] = Finite(pl.Report.ExactAreaMin), ["area_max"] = Finite(pl.Report.ExactAreaMax) };
+                }
+                r["input_diff_volume"] = dv;
+            } catch (Exception e) { r["input_diff_volume_error"] = e.Message; }
+        }
         Console.WriteLine(JsonSerializer.Serialize(r));
         return 0;
     }
@@ -551,6 +596,31 @@ static class Program
                     // itself is unchanged and calls the split mesh self-intersecting there)
                     if (reason == "" && (split.PinchVertices > 0 || split.PinchEdges > 0)) reason = "pinches";
                     r[op + "_clean_reason"] = reason;
+                    // (#2757) the triangles below NotCleanReason's area limit, as numbers only (no coordinates): area over the limit,
+                    // the shortest and longest edge and the shortest height over the diagonal, the number of triangles at each corner
+                    if (reason == "degenerate triangles") {
+                        try {
+                            double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength, areaEps = 1e-12 * diag * diag;
+                            var list = new List<object>();
+                            foreach (int tid in mesh.TriangleIndices()) {
+                                double area = mesh.GetTriArea(tid);
+                                if (area >= areaEps) continue;
+                                if (list.Count >= 16) { list.Add("more"); break; }
+                                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                                double l0 = (b - a).Length, l1 = (c - b).Length, l2 = (a - c).Length;
+                                double longest = Math.Max(l0, Math.Max(l1, l2)), shortest = Math.Min(l0, Math.Min(l1, l2));
+                                Index3i tri = mesh.GetTriangle(tid);
+                                Index3i nb = mesh.GetTriNeighbourTris(tid);
+                                list.Add(new Dictionary<string, object> {
+                                    ["area_over_limit"] = area / areaEps, ["shortest_edge_over_diag"] = shortest / diag, ["longest_edge_over_diag"] = longest / diag,
+                                    ["shortest_height_over_diag"] = longest > 0 ? 2 * area / longest / diag : 0.0,
+                                    ["corner_triangles"] = new[] { mesh.GetVtxTriangleCount(tri.a), mesh.GetVtxTriangleCount(tri.b), mesh.GetVtxTriangleCount(tri.c) },
+                                    ["edge_neighbours"] = (nb.a >= 0 ? 1 : 0) + (nb.b >= 0 ? 1 : 0) + (nb.c >= 0 ? 1 : 0) });
+                            }
+                            r[op + "_degenerate_tris"] = list;
+                        } catch (Exception e) { r[op + "_degenerate_tris_error"] = e.Message; }
+                    }
                     // inside-out components (#1067): what the component removal sees of them, on the evaluated (pinch-split) mesh
                     // and on the result as the method wrote it (unwelded: the library's own mesh; absent if it is not a mesh)
                     if (reason.Contains("inside-out")) {

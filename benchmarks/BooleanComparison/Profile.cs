@@ -56,6 +56,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        double maxDisplacement = -1;
         bool footprintCounts = false;
         string ab = null;
         int treeParallelFrom = -1;
@@ -72,6 +73,7 @@ static class Profile
             else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
+            else if (args[i] == "--rounding-max-displacement") maxDisplacement = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
             else if (File.Exists(args[i]) && Directory.Exists(args[i]) == false)
                 cases.AddRange(File.ReadAllLines(args[i]).Select(l => l.Trim()).Where(l => l.Length > 0 && l.StartsWith("#") == false));
@@ -158,6 +160,8 @@ static class Profile
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
                         boolean.RoundingMaxPairTests = maxPairTests;
+                    if (maxDisplacement >= 0)
+                        boolean.RoundingMaxDisplacement = maxDisplacement;
                     if (antipodalUnlimited) {
                         boolean.AntipodalMaxBoundarySegments = int.MaxValue;
                         boolean.AntipodalMaxTriangles = int.MaxValue;
@@ -209,6 +213,14 @@ static class Profile
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
+                    }
+                    // (#1047) one line per run on stdout (benchmark_ab echoes the lines that start with "quality "; its parser ignores them): case name,
+                    // operation, status, rounding_clean, the repair's remaining defects, why it stopped and NotCleanReason: numbers and category names, no geometry
+                    if (ok && boolean.Rounding != null && Environment.GetEnvironmentVariable("BOOLCMP_QUALITY_LINE") != "0") {
+                        var rr = boolean.Rounding;
+                        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "quality {0} | {1} | tris {2} | rounding_clean {3} | remaining_degenerate {4} | remaining_intersections {5} | remaining_false_contacts {6} | limit_reached {7} | stopped_by_pair_tests {8} | max_drift {9:G3} of {10:G3} | removed_components {11} | not_clean_reason '{12}'",
+                            System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, boolean.RoundingClean, rr.RemainingDegenerate, rr.RemainingIntersections, rr.RemainingFalseContacts,
+                            rr.EvaluationLimitReached, rr.StoppedByPairTests, rr.MaxDrift, rr.MaxLength, rr.RemovedComponents, MeshRobustRepair.NotCleanReason(boolean.Result)));
                     }
                     if (stats.Count > 0)
                         best["predicates"] = stats;
