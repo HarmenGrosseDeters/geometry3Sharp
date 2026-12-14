@@ -1,0 +1,116 @@
+name: net48 against net10.0 (#929)
+
+# Timing of ExactMeshBoolean on .NET Framework 4.8 against net10.0 on ONE Windows runner, from the same sources (benchmarks/net48-compare/README.md):
+# net10.0 runs the library's net10.0 build, net48 the netstandard2.0 build that ships for .NET Framework, so the `#if NET` kernels are missing on
+# net48 (#929). run.ps1 alternates the runtimes round by round (the order flips), checks that the result hashes are equal on both runtimes and
+# fails on a mismatch. Manual only (workflow_dispatch; owner decision 2026-12-14 on #929). The Thingi10K models are fetched at run time on the
+# GitHub-hosted runner and never committed, uploaded or pushed: only model ids, times and hashes appear in the job summary. No data branch is
+# written and no artifact is uploaded. A hosted Windows runner has few cores and shares its host: judge ratios between the runtimes of one run,
+# not absolute times, and read the range over the rounds.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library and the benchmarks to measure (a branch, a tag or a SHA)'
+        default: 'master'
+      stratum:
+        description: 'Stratum of benchmarks/net48-compare/strata.csv with Thingi10K cases: boolean-thingi-tail (42327, 107554) or boolean-thingi (the 32 models of perf/cases-thingi.txt)'
+        default: 'boolean-thingi-tail'
+      rounds:
+        description: 'Rounds per runtime (the median and the range are reported)'
+        default: '3'
+      runtimes:
+        description: 'Runtimes, comma separated (net10.0, net48, net10.0-pgo0)'
+        default: 'net10.0,net48'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: net48-compare-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: windows-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check the inputs
+        shell: pwsh
+        env:
+          STRATUM: ${{ inputs.stratum }}
+          ROUNDS: ${{ inputs.rounds }}
+          RUNTIMES: ${{ inputs.runtimes }}
+        run: |
+          if ($env:STRATUM -notin @('boolean-thingi-tail', 'boolean-thingi')) { throw 'stratum: boolean-thingi-tail or boolean-thingi' }
+          if ($env:ROUNDS -notmatch '^[0-9]+$' -or [int]$env:ROUNDS -lt 1 -or [int]$env:ROUNDS -gt 9) { throw 'rounds: 1 to 9' }
+          foreach ($r in ($env:RUNTIMES -split ',')) { if ($r -notmatch '^(net10\.0|net48|net10\.0-pgo0)$') { throw "runtime not allowed: $r" } }
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+      - name: Build both runtimes
+        shell: pwsh
+        run: dotnet build benchmarks\BooleanComparison\BooleanComparison.csproj -c Release -p:BenchNet48=true -v q -nologo
+      - name: Fetch and export the models
+        shell: pwsh
+        env:
+          STRATUM: ${{ inputs.stratum }}
+        run: |
+          $B = Join-Path $HOME 'bdata'
+          $ids = @('42327', '107554')
+          if ($env:STRATUM -eq 'boolean-thingi') {
+              $ids = (Get-Content benchmarks\BooleanComparison\perf\cases-thingi.txt | ForEach-Object { Split-Path -Leaf $_ }) + $ids
+          }
+          New-Item -ItemType Directory -Force "$B\thingi-src" | Out-Null
+          foreach ($id in ($ids | Select-Object -Unique)) {
+              if ($id -notmatch '^[0-9]+$') { throw 'not a numeric Thingi10K id' }
+              $stl = "$B\thingi-src\$id.stl"
+              if (-not (Test-Path $stl)) { Invoke-WebRequest "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" -OutFile $stl }
+              dotnet benchmarks\BooleanComparison\bin\Release\net10.0\BooleanComparison.dll export $stl "$B\cases\thingi\$id" | Out-Null
+              if ($LASTEXITCODE -ne 0) { throw "export of a model failed" }
+          }
+          "BDATA=$B" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Measure
+        shell: pwsh
+        env:
+          STRATUM: ${{ inputs.stratum }}
+          ROUNDS: ${{ inputs.rounds }}
+          RUNTIMES: ${{ inputs.runtimes }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'net48-results'
+          & benchmarks\net48-compare\run.ps1 -Stratum $env:STRATUM -Rounds ([int]$env:ROUNDS) -Runtimes ($env:RUNTIMES -split ',') -BData $env:BDATA -OutDir $out -NoBuild
+          $code = $LASTEXITCODE
+          "OUTDIR=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          exit $code
+      - name: Summary (medians and ranges per runtime, ratio net48 / net10.0)
+        if: always()
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:OUTDIR\runs.csv")) { 'no runs.csv' | Out-File $env:GITHUB_STEP_SUMMARY -Append; exit 0 }
+          $rows = Import-Csv "$env:OUTDIR\runs.csv"
+          $lines = @('### net48 against net10.0 (#929)', '', '| stratum | threads | runtime | rounds | median ms | min ms | max ms | hashes |', '|---|---|---|---:|---:|---:|---:|---|')
+          $med = @{}
+          foreach ($g in ($rows | Group-Object stratum, threads, runtime)) {
+              $t = $g.Group | ForEach-Object { [double]$_.time_ms } | Sort-Object
+              $m = $t[[int][math]::Floor(($t.Count - 1) / 2)]
+              $h = ($g.Group | ForEach-Object { $_.hash } | Select-Object -Unique).Count
+              $first = $g.Group[0]
+              $med["$($first.stratum)|$($first.threads)|$($first.runtime)"] = $m
+              $lines += ('| {0} | {1} | {2} | {3} | {4:N0} | {5:N0} | {6:N0} | {7} |' -f $first.stratum, $first.threads, $first.runtime, $t.Count, $m, $t[0], $t[-1], $(if ($h -eq 1) { 'equal' } else { "$h DIFFERENT" }))
+          }
+          $lines += ''
+          foreach ($k in $med.Keys) {
+              if ($k -like '*|net48') {
+                  $base = $k -replace '\|net48$', '|net10.0'
+                  if ($med.ContainsKey($base) -and $med[$base] -gt 0) { $lines += ('net48 / net10.0 for {0}: {1:N2}' -f ($k -replace '\|net48$', ''), ($med[$k] / $med[$base])) }
+              }
+          }
+          $lines += ''
+          $lines += '(Hosted runner: judge the ratio and the range, not the absolute times.)'
+          $lines | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Get-Content "$env:OUTDIR\settings.json" -ErrorAction SilentlyContinue | Out-String | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
