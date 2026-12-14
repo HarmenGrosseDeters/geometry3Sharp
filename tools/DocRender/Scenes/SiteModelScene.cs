@@ -129,7 +129,7 @@ namespace DocRender.Scenes
                 string plinthPng = Path.Combine(outDir, "site-model-plinth-and-tets.png");
                 var plinthPanels = new List<RenderPanel> {
                     new RenderPanel {
-                        Title = "1:200 Printable Shell + Gyroid Core",
+                        Title = "1:200 Watertight Shell + Gyroid Core",
                         Subtitle = $"{massing.PrintableTriangles} tris; 3MF/GLB verified",
                         YawDeg = 32.0,
                         PitchDeg = 22.0,
@@ -170,7 +170,7 @@ namespace DocRender.Scenes
                 };
                 MeshPngRenderer.RenderComposite(
                     560, 480, columns: 2, plinthPanels,
-                    "Site Model Showcase: Cellular Printable Plinth & Subsurface TetMesh", plinthPng);
+                    "Site Model Showcase: Watertight Cellular Plinth & TetMesh", plinthPng);
             } finally {
                 if (Directory.Exists(tempIo)) {
                     try { Directory.Delete(tempIo, true); } catch { }

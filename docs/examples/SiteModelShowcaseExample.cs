@@ -1,3 +1,4 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -7,8 +8,8 @@ using gs;
 namespace g3.Examples
 {
     /// <summary>
-    /// Showcase A ("Site Model"): end-to-end civil & architectural workflow from UTM Zone 32N
-    /// DEM points + breaklines (ConstrainedDelaunayMesh2), certified slope grading (TerrainSlopeDesign
+    /// Showcase A ("Site Model"): end-to-end civil &amp; architectural workflow from UTM Zone 32N
+    /// procedural height grid + breaklines (ConstrainedDelaunayMesh2), certified slope grading (TerrainSlopeDesign
     /// with LocalFrame), cut/fill volume cross-checking (TerrainVolumeDifference vs ExactMeshBoolean),
     /// extruded building massing (MeshExtrudeMesh), hollowed cellular plinth (MeshMiteredOffset +
     /// TpmsLattice), 3MF/GLB interchange (StandardMeshWriter/Reader), and subsurface tetrahedralization
@@ -387,7 +388,7 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Stage 3 &amp; 4: Extrudes buildings onto DesignSolid, builds a 1:200 printable shell + gyroid
+        /// Stage 3 &amp; 4: Extrudes buildings onto DesignSolid, builds a 1:200 watertight shell + gyroid
         /// plinth core via MeshMiteredOffset + TpmsLattice, and round-trips through 3MF &amp; GLB files.
         /// </summary>
         public static BuildingsAndPrintModelResult BuildSiteMassingAndPrintablePlinth(
@@ -448,7 +449,7 @@ namespace g3.Examples
             if (tpms.Status != TpmsStatus.Ok)
                 throw new InvalidOperationException("TPMS plinth core failed: " + tpms.Status + " - " + tpms.Message);
 
-            DMesh3 printableModel = ExactMesh.FromDMesh(scaledSite)
+            DMesh3 watertightModel = ExactMesh.FromDMesh(scaledSite)
                 .Union(ExactMesh.FromDMesh(hollowFrame))
                 .Union(ExactMesh.FromDMesh(tpms.Mesh))
                 .Round();
@@ -459,8 +460,8 @@ namespace g3.Examples
 
             string path3mf = Path.Combine(tempDirectory, "site-model.3mf");
             string pathGlb = Path.Combine(tempDirectory, "site-model.glb");
-            IOWriteResult wr3mf = StandardMeshWriter.WriteMesh(path3mf, printableModel, writeOpts);
-            IOWriteResult wrGlb = StandardMeshWriter.WriteMesh(pathGlb, printableModel, writeOpts);
+            IOWriteResult wr3mf = StandardMeshWriter.WriteMesh(path3mf, watertightModel, writeOpts);
+            IOWriteResult wrGlb = StandardMeshWriter.WriteMesh(pathGlb, watertightModel, writeOpts);
             if (wr3mf.code != IOCode.Ok || wrGlb.code != IOCode.Ok)
                 throw new IOException("Mesh export failed: " + wr3mf.message + " / " + wrGlb.message);
 
@@ -495,7 +496,7 @@ namespace g3.Examples
             double locLoss = MaxVertexError(utmCube, locStlBack);
 
             double printVol = MeshMeasurements.VolumeArea(
-                printableModel, printableModel.TriangleIndices(), printableModel.GetVertex).x;
+                watertightModel, watertightModel.TriangleIndices(), watertightModel.GetVertex).x;
             double vol3mf = MeshMeasurements.VolumeArea(
                 back3mf, back3mf.TriangleIndices(), back3mf.GetVertex).x;
             double volGlb = MeshMeasurements.VolumeArea(
@@ -505,13 +506,13 @@ namespace g3.Examples
                 SiteWithBuildingsSolid = siteWithBuildings,
                 PrintablePlinthFrame = hollowFrame,
                 PrintableGyroidCore = tpms.Mesh,
-                PrintableAssemblySolid = printableModel,
+                PrintableAssemblySolid = watertightModel,
                 Reloaded3mfMesh = back3mf,
                 ReloadedGlbMesh = backGlb,
                 SiteCleanReason = MeshRobustRepair.NotCleanReason(siteWithBuildings),
-                PrintableAssemblyCleanReason = MeshRobustRepair.NotCleanReason(printableModel),
+                PrintableAssemblyCleanReason = MeshRobustRepair.NotCleanReason(watertightModel),
                 PrintableVolume = printVol,
-                PrintableTriangles = printableModel.TriangleCount,
+                PrintableTriangles = watertightModel.TriangleCount,
                 Reloaded3mfTriangles = back3mf.TriangleCount,
                 ReloadedGlbTriangles = backGlb.TriangleCount,
                 Reloaded3mfVolDiffPct = 100.0 * Math.Abs(vol3mf - printVol) / Math.Max(printVol, 1e-12),

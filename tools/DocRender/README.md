@@ -15,10 +15,10 @@ dotnet run --project tools/DocRender -c Release -- --self-test
 dotnet run --project tools/DocRender -c Release -- --render all
 
 # Pull snippet markers from docs/examples/*.cs into Markdown <!-- snippet: ... --> blocks
-dotnet run --project tools/DocRender -c Release -- --sync-snippets docs/guides/showcases/site-model.md
+dotnet run --project tools/DocRender -c Release -- --sync-snippets docs/guides/tutorials/01-mesh-creation-and-queries.md
 
 # Verify every csharp fence matches its tested source verbatim
-dotnet run --project tools/DocRender -c Release -- --check-snippets docs/guides/showcases/site-model.md
+dotnet run --project tools/DocRender -c Release -- --check-snippets docs/guides/tutorials/01-mesh-creation-and-queries.md
 ```
 
 ## Architecture

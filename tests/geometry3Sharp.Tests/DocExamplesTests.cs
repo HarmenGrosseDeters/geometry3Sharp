@@ -10,25 +10,13 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    public sealed class SiteModelDocGradingFixture
-    {
-        public SiteModelShowcaseExample.TerrainAndGradingResult Grading { get; } =
-            SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
-    }
-
     /// <summary>
     /// Runs the examples in docs/examples (linked into this project) and checks the behaviour that
     /// docs/OPERATIONS.md and the examples' comments promise. Each example class needs a test here whose
     /// name starts with the class name, and a link from docs/OPERATIONS.md (see EveryExample_IsTestedAndLinked).
     /// </summary>
-    public class DocExamplesTests : IClassFixture<SiteModelDocGradingFixture>
+    public class DocExamplesTests
     {
-        readonly SiteModelDocGradingFixture _siteModelFixture;
-
-        public DocExamplesTests(SiteModelDocGradingFixture siteModelFixture)
-        {
-            _siteModelFixture = siteModelFixture;
-        }
 
         [Fact]
         public void EveryExample_IsTestedAndLinked()
@@ -1694,7 +1682,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SiteModelShowcaseExample_GradesUtmSiteAndTetrahedralizesSubsurface()
         {
-            var grading = _siteModelFixture.Grading;
+            var grading = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
             Assert.False(grading.LocalFrameFallback);
             Assert.True(grading.UsedLocalOrigin != Vector2d.Zero);
             Assert.Equal(3, grading.BreaklineSegments);
@@ -1715,27 +1703,6 @@ namespace geometry3Sharp.Tests
             Assert.True(tets.TetCount > 0);
             Assert.Equal(0, tets.InvertedTetCount);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
-        }
-
-        [Fact]
-        public void SiteModelShowcaseExample_BuildsPrintablePlinthAndRoundTrips3mfGlb()
-        {
-            string tempDir = Path.Combine(Path.GetTempPath(), "g3-sitemodel-docexample-" + Guid.NewGuid().ToString("N"));
-            try {
-                var massing = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(_siteModelFixture.Grading, tempDir);
-                Assert.Equal("", massing.SiteCleanReason);
-                Assert.Equal("", massing.PrintableAssemblyCleanReason);
-                Assert.True(massing.PrintableTriangles > massing.PrintableGyroidCore.TriangleCount);
-                Assert.Equal(massing.PrintableTriangles, massing.Reloaded3mfTriangles);
-                Assert.Equal(massing.PrintableTriangles, massing.ReloadedGlbTriangles);
-                Assert.True(massing.Reloaded3mfVolDiffPct < 1e-4);
-                Assert.True(massing.ReloadedGlbVolDiffPct < 1e-3);
-                Assert.True(massing.DirectUtmFloat32LossMeters > 0.1);
-                Assert.True(massing.LocalFrameFloat32LossMeters < 1e-5);
-            } finally {
-                if (Directory.Exists(tempDir))
-                    Directory.Delete(tempDir, true);
-            }
         }
     }
 }

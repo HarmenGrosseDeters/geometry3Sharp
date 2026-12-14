@@ -1,3 +1,4 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -149,50 +150,68 @@ namespace geometry3Sharp.Tests
             Assert.True(Invariance.AllFinite(g.UtmTerrainTin));
             Assert.True(Invariance.AllFinite(g.GradedDesignComposite));
             Assert.True(Invariance.AllFinite(g.PadTin));
+            Assert.Equal(224, g.TerrainTriangles);
             Assert.Equal(3, g.BreaklineSegments);
             AssertCleanClosedSolid(g.ExistingSolid);
             AssertCleanClosedSolid(g.DesignSolid);
             Assert.Equal(0, g.TerrainDiffBeforeOverlaps);
             Assert.Equal(0, g.TerrainDiffAfterOverlaps);
             Assert.Equal(0, g.PadDiffAfterOverlaps);
-            Assert.True(g.SlopeDesignCutVolume > 10.0);
-            Assert.True(g.SlopeDesignFillVolume > 10.0);
+            Assert.InRange(g.SlopeDesignCutVolume, 22.3375, 22.3385);
+            Assert.InRange(g.SlopeDesignFillVolume, 59.9615, 59.9625);
+            Assert.InRange(g.SlopeDiffCutVolume, 22.3375, 22.3385);
+            Assert.InRange(g.SlopeDiffFillVolume, 59.9615, 59.9625);
+            Assert.InRange(g.PadDiffCutVolume, 83.3445, 83.3455);
+            Assert.InRange(g.PadDiffFillVolume, 182.5945, 182.5955);
+            Assert.InRange(g.TerrainDiffCutVolume, 105.6835, 105.6845);
+            Assert.InRange(g.TerrainDiffFillVolume, 242.5565, 242.5575);
+            Assert.InRange(g.ExactBooleanCutVolume, 105.6805, 105.6815);
+            Assert.InRange(g.ExactBooleanFillVolume, 242.5465, 242.5475);
             Assert.True(Math.Abs(g.SlopeDiffCutVolume - g.SlopeDesignCutVolume) <= 1e-8 * g.SlopeDesignCutVolume,
                 $"SlopeDiffCut={g.SlopeDiffCutVolume} vs SlopeDesignCut={g.SlopeDesignCutVolume}");
             Assert.True(Math.Abs(g.SlopeDiffFillVolume - g.SlopeDesignFillVolume) <= 1e-8 * g.SlopeDesignFillVolume,
                 $"SlopeDiffFill={g.SlopeDiffFillVolume} vs SlopeDesignFill={g.SlopeDesignFillVolume}");
             Assert.True(g.CutVolumeRelativeDiff < 1e-4, $"CutRelDiff={g.CutVolumeRelativeDiff}");
             Assert.True(g.FillVolumeRelativeDiff < 1e-4, $"FillRelDiff={g.FillVolumeRelativeDiff}");
+            Assert.InRange(g.CutVolumeRelativeDiff, 2.55e-5, 2.63e-5);
+            Assert.InRange(g.FillVolumeRelativeDiff, 3.95e-5, 4.03e-5);
 
+            Assert.Equal("", m.SiteCleanReason);
+            Assert.Equal("", m.PrintableAssemblyCleanReason);
             AssertCleanClosedSolid(m.SiteWithBuildingsSolid);
             AssertCleanClosedSolid(m.PrintablePlinthFrame);
             AssertCleanClosedSolid(m.PrintableGyroidCore);
             AssertCleanClosedSolid(m.PrintableAssemblySolid);
+            Assert.Equal(1084, m.SiteWithBuildingsSolid.TriangleCount);
+            Assert.Equal(13226, m.PrintableTriangles);
+            Assert.Equal(12532, m.PrintableGyroidCore.TriangleCount);
 
             double gyroidVol = Invariance.Volume(m.PrintableGyroidCore);
             double siteScaledVol = Invariance.Volume(m.SiteWithBuildingsSolid) * Math.Pow(0.005, 3);
             double frameVol = Invariance.Volume(m.PrintablePlinthFrame);
-            Assert.True(gyroidVol > 0.0, "Gyroid lattice volume must be positive");
+            Assert.InRange(gyroidVol, 0.0017555, 0.0017565);
+            Assert.InRange(m.PrintableVolume, 0.0129855, 0.0129865);
             Assert.True(m.PrintableVolume > siteScaledVol + frameVol + 0.25 * gyroidVol - 1e-4,
                 $"PrintableVolume={m.PrintableVolume} did not include Gyroid lattice contribution (gyroidVol={gyroidVol})");
             Assert.True(m.PrintableTriangles > m.PrintableGyroidCore.TriangleCount,
                 $"PrintableTriangles={m.PrintableTriangles} should exceed Gyroid core alone ({m.PrintableGyroidCore.TriangleCount})");
 
-            Assert.Equal(m.PrintableTriangles, m.Reloaded3mfTriangles);
-            Assert.Equal(m.PrintableTriangles, m.ReloadedGlbTriangles);
+            Assert.Equal(13226, m.Reloaded3mfTriangles);
+            Assert.Equal(13226, m.ReloadedGlbTriangles);
             AssertCleanClosedSolid(m.Reloaded3mfMesh);
             Assert.True(Invariance.AllFinite(m.ReloadedGlbMesh));
             Assert.True(m.ReloadedGlbMesh.IsClosed());
             Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(m.ReloadedGlbMesh));
-            Assert.True(m.Reloaded3mfVolDiffPct < 1e-4, $"3mfVolDiff={m.Reloaded3mfVolDiffPct}");
-            Assert.True(m.ReloadedGlbVolDiffPct < 1e-3, $"GlbVolDiff={m.ReloadedGlbVolDiffPct}");
-            Assert.True(m.DirectUtmFloat32LossMeters > 0.1, $"UtmLoss={m.DirectUtmFloat32LossMeters}");
-            Assert.True(m.LocalFrameFloat32LossMeters < 1e-5, $"LocalLoss={m.LocalFrameFloat32LossMeters}");
+            Assert.True(m.Reloaded3mfVolDiffPct <= 1e-9, $"3mfVolDiff={m.Reloaded3mfVolDiffPct}");
+            Assert.InRange(m.ReloadedGlbVolDiffPct, 4.15e-6, 4.20e-6);
+            Assert.InRange(m.DirectUtmFloat32LossMeters, 0.13005, 0.13015);
+            Assert.True(m.LocalFrameFloat32LossMeters <= 1e-9, $"LocalLoss={m.LocalFrameFloat32LossMeters}");
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, t.Status);
-            Assert.True(t.TetCount > 100);
+            Assert.Equal(624, t.VertexCount);
+            Assert.Equal(2024, t.TetCount);
             Assert.Equal(0, t.InvertedTetCount);
-            Assert.True(t.MinDihedralDeg > 5.0);
+            Assert.InRange(t.MinDihedralDeg, 10.185, 10.195);
             Assert.Contains("$MeshFormat", t.Msh41Text);
             Assert.Contains("$Nodes", t.Msh41Text);
             Assert.Contains("$Elements", t.Msh41Text);
