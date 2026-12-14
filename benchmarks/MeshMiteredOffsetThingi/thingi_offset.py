@@ -99,6 +99,10 @@ def load_rows(paths):
                     pass        # (a line cut by a killed job)
     return rows
 
+# a case that needs more memory than the runner has must end as an OutOfMemory row, not take the runner down (2026-12-14: shards of the #2363 diagnostic were lost
+# with 'runner lost communication' / shutdown signal on the heavy 0.05 cases); the managed heap is capped at 5 GiB of the 7 GiB of a hosted runner
+CASE_ENV = dict(os.environ, DOTNET_GCHeapHardLimit="0x140000000")
+
 def run(cases, d, out, timeout, tool):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     for c in load_cases(cases):
@@ -107,7 +111,7 @@ def run(cases, d, out, timeout, tool):
         t0 = time.time()
         try:
             extra = ["4", "--variant", c["variant"], "--perm", str(c["perm"])] if "variant" in c else []
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])] + extra, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])] + extra, capture_output=True, text=True, timeout=timeout, env=CASE_ENV)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or "")[-300:])}]

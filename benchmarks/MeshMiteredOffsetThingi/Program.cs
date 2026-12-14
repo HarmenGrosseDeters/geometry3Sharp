@@ -208,6 +208,7 @@ static class Program
     static void Emit(Dictionary<string, object> row, string verdict)
     {
         row["verdict"] = verdict;
+        row["peak_mb"] = Process.GetCurrentProcess().PeakWorkingSet64 / (1024 * 1024);
         Console.WriteLine(JsonSerializer.Serialize(row));
         Console.Out.Flush();
     }
