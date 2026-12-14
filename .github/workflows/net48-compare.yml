@@ -63,7 +63,12 @@ jobs:
           Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
       - name: Build both runtimes
         shell: pwsh
-        run: dotnet build benchmarks\BooleanComparison\BooleanComparison.csproj -c Release -p:BenchNet48=true -v q -nologo
+        run: |
+          # the smoke canary also runs the small-wrap and repair tools, so all three are built
+          foreach ($n in 'BooleanComparison', 'SmallInputWrapBenchmark', 'MeshRepairBenchmark') {
+            dotnet build "benchmarks\$n\$n.csproj" -c Release -p:BenchNet48=true -v q -nologo
+            if ($LASTEXITCODE -ne 0) { throw "build of $n failed" }
+          }
       - name: Fetch and export the models
         shell: pwsh
         env:
