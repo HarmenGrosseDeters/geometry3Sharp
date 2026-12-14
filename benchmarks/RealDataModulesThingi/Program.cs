@@ -127,6 +127,21 @@ static partial class Program
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
                 row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                if (st == PolyhedralGeodesicStatus.Ok) {   // diagnostic of #2244 (throwaway branch): the carried overshoot bound of every emission against the oracle's Upper, tolerance 0
+                    var pe = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS), EmissionLog = new List<(int, double, double, double, double, double)>() };
+                    if (pe.Compute(new[] { s }) == PolyhedralGeodesicStatus.Ok) {
+                        int emitted = 0, under = 0, overUpper = 0; double worstUnder = 0, worstOver = 0, worstXi = 0;
+                        foreach (var em in pe.EmissionLog) {
+                            double up = ex.Upper[em.Vertex]; if (double.IsNaN(up) || double.IsInfinity(up)) continue;
+                            ++emitted; double over = em.Sigma - up;
+                            if (over > 0) { ++overUpper; worstOver = Math.Max(worstOver, over / diag); }
+                            if (over > em.Xi) { ++under; worstUnder = Math.Max(worstUnder, (over - em.Xi) / diag); }
+                            worstXi = Math.Max(worstXi, em.Xi / diag);
+                        }
+                        row["diag2244_emissions"] = emitted; row["diag2244_over_upper"] = overUpper; row["diag2244_under_carried"] = under;
+                        row["diag2244_worst_over_rel_diag"] = worstOver; row["diag2244_worst_undercarry_rel_diag"] = worstUnder; row["diag2244_max_xi_rel_diag"] = worstXi;
+                    }
+                }
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
