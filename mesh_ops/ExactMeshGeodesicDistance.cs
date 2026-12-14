@@ -146,9 +146,39 @@ namespace g3
             return new P2(x, y);
         }
 
+        // both enclosures hold the exact coordinate, so their meet does too: never wider than either, the law-of-cosines range at huge and
+        // tiny scales (PlaceVec squares the cross product, about L^4, which overflows earlier and underflows to y.Lo = -4.9e-324),
+        // and y >= 0 as before. A NaN bound (a failed operation) is ignored; an empty meet cannot happen for two rigorous enclosures, then the hull.
+        static ExactInterval Meet(ExactInterval a, ExactInterval b)
+        {
+            if (double.IsNaN(a.Lo) || double.IsNaN(a.Hi)) return b;
+            if (double.IsNaN(b.Lo) || double.IsNaN(b.Hi)) return a;
+            double lo = Math.Max(a.Lo, b.Lo), hi = Math.Min(a.Hi, b.Hi);
+            return lo <= hi ? new ExactInterval(lo, hi) : new ExactInterval(Math.Min(a.Lo, b.Lo), Math.Max(a.Hi, b.Hi));
+        }
+
         P2 Place(int a, int b, int c, ExactInterval L)
         {
-            if (UsePlaceVec) return PlaceVec(a, b, c, L);
+            if (UsePlaceVec) {
+                P2 v = PlaceVec(a, b, c, L), c0 = PlaceCosines(a, b, c, L);
+                return new P2(Meet(v.X, c0.X), Meet(v.Y, c0.Y));
+            }
+            return PlaceCosines(a, b, c, L);
+        }
+
+        /// <summary> Test hook: the placement of vertex 2 in the frame of the edge (0, 1) of the three given points; which = 0 the default (meet), 1 PlaceVec alone, 2 the law of cosines alone. </summary>
+        internal static (ExactInterval X, ExactInterval Y) PlaceForTests(Vector3d a, Vector3d b, Vector3d c, int which)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(a); m.AppendVertex(b); m.AppendVertex(c);
+            var g = new ExactMeshGeodesicDistance(m);
+            ExactInterval L = g.Len(0, 1);
+            P2 r = which == 1 ? g.PlaceVec(0, 1, 2, L) : which == 2 ? g.PlaceCosines(0, 1, 2, L) : g.Place(0, 1, 2, L);
+            return (r.X, r.Y);
+        }
+
+        P2 PlaceCosines(int a, int b, int c, ExactInterval L)
+        {
             ExactInterval la = Len(a, c), lb = Len(b, c);
             ExactInterval x = (Sq(la) - Sq(lb) + Sq(L)) / (I(2) * L);
             ExactInterval y = Sqrt(Sq(la) - Sq(x));

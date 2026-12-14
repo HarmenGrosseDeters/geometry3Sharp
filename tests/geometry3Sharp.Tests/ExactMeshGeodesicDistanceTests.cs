@@ -1698,5 +1698,85 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, legacy.Compute(new[] { 0 }));
             Assert.True(g.Upper[3] - g.Lower[3] <= legacy.Upper[3] - legacy.Lower[3] + 1e-15);
         }
+
+        // exact check that [lo, hi] holds q = d / sqrt(s) for the exact dyadic numbers d (numerator, signed) and s (> 0): no square roots
+        static bool HoldsRatioSqrt(ExactInterval iv, ExactDyadic d, ExactDyadic s, bool nonNegative)
+        {
+            ExactDyadic lo = ExactDyadic.Of(iv.Lo), hi = ExactDyadic.Of(iv.Hi);
+            ExactDyadic d2 = d * d;
+            // q = d / sqrt(s) >= lo and <= hi, by cases on the signs (squares compare |lo| sqrt(s) with |d|)
+            bool geLo = lo.Sign <= 0 ? (d.Sign >= 0 || ExactDyadic.Compare(lo * lo * s, d2) >= 0)
+                                     : (d.Sign > 0 && ExactDyadic.Compare(lo * lo * s, d2) <= 0);
+            bool leHi = hi.Sign >= 0 ? (d.Sign <= 0 || ExactDyadic.Compare(hi * hi * s, d2) >= 0)
+                                     : (d.Sign < 0 && ExactDyadic.Compare(hi * hi * s, d2) <= 0);
+            if (nonNegative && iv.Lo < 0) return false;
+            return geLo && leHi;
+        }
+
+        /// <summary>
+        /// The placement of the third vertex is a rigorous enclosure of the exact frame position (x = (B-A).(C-A)/L, y = |(B-A)x(C-A)|/L),
+        /// checked against exact dyadic arithmetic for random triangles, slivers, far-from-origin points and scales 2^-120..2^120, for
+        /// the default (meet), for PlaceVec alone and for the law of cosines alone; the default is never wider than the law of cosines
+        /// and has y.Lo >= 0. Kills sloppy rounding, a point-valued divisor and a collapsed interval.
+        /// </summary>
+        [Fact]
+        public void Placement_IsARigorousEnclosure_OfTheExactFramePosition_AndNeverWiderThanTheLawOfCosines()
+        {
+            var rnd = new Random(2773);
+            double U(double lo, double hi) => lo + (hi - lo) * rnd.NextDouble();
+            int checkedCases = 0;
+            for (int i = 0; i < 1500; ++i) {
+                double sc = Math.Pow(2, rnd.Next(-120, 121));
+                double off = rnd.Next(3) == 0 ? U(-1e3, 1e3) : 0.0;
+                var A = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
+                var Bv = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
+                Vector3d AB = Bv - A;
+                // C: on the line AB at parameter t plus a (possibly tiny) perpendicular offset: slivers
+                double t = U(-0.5, 1.5), eps = new[] { 1.0, 1e-3, 1e-6, 1e-9 }[rnd.Next(4)];
+                Vector3d perp = AB.Cross(new Vector3d(U(-1, 1), U(-1, 1), U(-1, 1))); if (perp.LengthSquared < 1e-30 * sc * sc) continue;
+                var C = A + AB * t + perp.Normalized * (eps * AB.Length);
+                ExactDyadic[] ab = { ExactDyadic.Of(Bv.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(Bv.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(Bv.z) - ExactDyadic.Of(A.z) };
+                ExactDyadic[] ac = { ExactDyadic.Of(C.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(C.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(C.z) - ExactDyadic.Of(A.z) };
+                ExactDyadic dot = ab[0] * ac[0] + ab[1] * ac[1] + ab[2] * ac[2];
+                ExactDyadic s = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+                ExactDyadic n0 = ab[1] * ac[2] - ab[2] * ac[1], n1 = ab[2] * ac[0] - ab[0] * ac[2], n2 = ab[0] * ac[1] - ab[1] * ac[0];
+                ExactDyadic n2sum = n0 * n0 + n1 * n1 + n2 * n2;
+                if (s.Sign <= 0 || n2sum.Sign <= 0) continue;
+                var cos = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, 2);
+                foreach (int which in new[] { 0, 1 }) {
+                    var r = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, which);
+                    Assert.True(HoldsRatioSqrt(r.X, dot, s, false), $"case {i} which {which}: x {r.X.Lo:R}..{r.X.Hi:R} does not hold the exact x");
+                    // y^2 = n2sum / s: y = sqrt(n2sum) / sqrt(s) - check y.Lo^2 s <= n2sum <= y.Hi^2 s
+                    ExactDyadic ylo = ExactDyadic.Of(r.Y.Lo), yhi = ExactDyadic.Of(r.Y.Hi);
+                    Assert.True(r.Y.Lo <= 0 || ExactDyadic.Compare(ylo * ylo * s, n2sum) <= 0, $"case {i} which {which}: y.Lo {r.Y.Lo:R} above the exact y");
+                    Assert.True(r.Y.Hi >= 0 && ExactDyadic.Compare(yhi * yhi * s, n2sum) >= 0, $"case {i} which {which}: y.Hi {r.Y.Hi:R} below the exact y");
+                    if (which == 0) {
+                        Assert.True(r.Y.Lo >= 0, $"case {i}: y.Lo {r.Y.Lo:R} < 0");
+                        Assert.True(r.X.Hi - r.X.Lo <= cos.X.Hi - cos.X.Lo && r.Y.Hi - r.Y.Lo <= cos.Y.Hi - cos.Y.Lo, $"case {i}: wider than the law of cosines");
+                    }
+                }
+                ++checkedCases;
+            }
+            Assert.True(checkedCases > 1000, $"only {checkedCases} cases");
+        }
+
+        /// <summary> At huge and tiny scales the default is accepted wherever the law of cosines is (PlaceVec alone squares the cross product, about L^4, and overflowed at 2^260). </summary>
+        [Theory]
+        [InlineData(255)] [InlineData(260)] [InlineData(300)] [InlineData(-260)] [InlineData(-300)]
+        public void PlaceVec_DoesNotRefuseWhereTheLawOfCosinesAccepts_AtExtremeScales(int k)
+        {
+            var (mesh, src) = (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.05 * (x * x - y * y), false), 40);
+            double f = Math.Pow(2, k);
+            var m2 = new DMesh3(mesh);
+            foreach (int v in m2.VertexIndices()) m2.SetVertex(v, mesh.GetVertex(v) * f);
+            var legacy = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000, UsePlaceVec = false };
+            var pv = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000 };
+            var rl = legacy.Compute(new[] { src });
+            var rp = pv.Compute(new[] { src });
+            Assert.Equal(rl, rp);
+            if (rl == ExactMeshGeodesicDistance.Result.Ok)
+                foreach (int v in m2.VertexIndices())
+                    Assert.True(pv.Upper[v] - pv.Lower[v] <= legacy.Upper[v] - legacy.Lower[v] + 1e-12 * pv.Upper[v], $"vertex {v}");
+        }
     }
 }
