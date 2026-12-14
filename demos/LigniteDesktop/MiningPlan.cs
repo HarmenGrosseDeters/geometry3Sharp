@@ -35,9 +35,9 @@ namespace LigniteDesktop
         public float CutDepth = 6f;           // Schnitttiefe: thickness of the crescent at the middle of the swing (m)
         public float HighWindow = 30f;        // cut height above the standing level (m)
         public float DeepWindow = 8f;         // cut depth below the standing level (m)
-        public float BatterDeg = 55f;         // Arbeitsboeschung
+        public float BatterDeg = 38f;         // Arbeitsboeschung (Rhenish overburden 35-42 deg; coal up to 48-55 deg)
         public int Terraces = 0;              // 0 = automatic from the wheel diameter
-        public bool TopDown = false;          // Fallschnitt (top to bottom) instead of Terrassenschnitt (bottom to top)
+        public bool TopDown = true;           // Scheibenabbau / Fallschnitt (top to bottom) — real-world BWE default
         public bool BothDirections = true;    // cut in both slewing directions
         public ExcavatorSpec Spec = ExcavatorSpec.Bagger288;
     }
@@ -63,6 +63,12 @@ namespace LigniteDesktop
         public static float StandOff(MiningOptions o) => (float)(o.Spec.Reach + o.Spec.Wheel * 0.5) - o.CutDepth;
         public static float OuterRadius(MiningOptions o) => (float)(o.Spec.Reach + o.Spec.Wheel * 0.5);
         public static float InnerRadius(MiningOptions o) => (float)(o.Spec.Reach - o.Spec.Wheel * 0.5);
+        /// <summary>
+        /// Inner carving clearance radius just outside the crawler undercarriage (~16-20 m).
+        /// Sweeping from ClearanceRadius to OuterRadius clears irregular DGM1 toe bumps and bench spurs
+        /// that would otherwise survive as islands inside the hollow InnerRadius ring.
+        /// </summary>
+        public static float ClearanceRadius(MiningOptions o) => MathF.Min(InnerRadius(o), MathF.Max(14f, (float)o.Spec.Width * 0.45f));
 
         static float Wrap(float a) { while (a > MathF.PI) a -= 2 * MathF.PI; while (a < -MathF.PI) a += 2 * MathF.PI; return a; }
 
@@ -120,9 +126,9 @@ namespace LigniteDesktop
 
             float stepAlong, loA, hiA;
             switch (o.Method) {
-                case MiningMethod.HalfBlockParallel: stepAlong = MathF.Max(5f, 0.85f * D * MathF.Tan(cover)); loA = hiA = 0; break;
+                case MiningMethod.HalfBlockParallel: stepAlong = Math.Clamp(0.45f * D * MathF.Tan(cover), 6f, 12f); loA = hiA = 0; break;
                 case MiningMethod.ContinuousParallel: stepAlong = 3f; loA = hiA = 2.5f * Deg; break;
-                default: stepAlong = MathF.Max(6f, 0.85f * 2f * D * MathF.Tan(cover)); loA = hiA = userHalf; break;
+                default: stepAlong = Math.Clamp(0.45f * 2f * D * MathF.Tan(cover), 8f, 18f); loA = hiA = userHalf; break;
             }
 
             for (int k = 0; k < Math.Max(1, o.Slices); ++k) {
@@ -179,10 +185,22 @@ namespace LigniteDesktop
             ["HeaderSubtitle"] = ("DirectX 11 Real-Time Sim · 3D Deposit · Conveyor Net", "DirectX 11 Echtzeit-Simulation · 3D-Lagerstätte · Bandnetz"),
             ["LangBtnEn"] = ("EN | de", "en | DE"),
             ["LangTooltip"] = ("Switch UI language between English and German", "UI-Sprache live zwischen Englisch und Deutsch umschalten"),
+            ["UiZoomInTip"] = ("Increase UI font & panel scale", "Schrift- und Panel-Größe erhöhen"),
+            ["UiZoomOutTip"] = ("Decrease UI font & panel scale", "Schrift- und Panel-Größe verringern"),
+            ["SidebarHideBtn"] = ("Hide panel", "Panel ausblenden"),
+            ["SidebarShowBtn"] = ("Show panel", "Panel einblenden"),
+
+            ["TabTerrain"] = ("Terrain", "Gelände"),
+            ["TabMining"] = ("Mining", "Abbau"),
+            ["TabGeotech"] = ("Geotech", "Geotechnik"),
+            ["TabDeposit"] = ("Deposit", "Lagerstätte"),
+            ["TabBalance"] = ("Balance", "Bilanz"),
+            ["SlopeExpander"] = ("3D Slope Stability (RfS / DIN 4084 — NON-CERTIFIED)", "3D-Böschungsstandsicherheit (RfS / DIN 4084 — NICHT ZERTIFIZIERT)"),
+            ["SlopeInspectBtn"] = ("Inspect clicked slope", "Angeklickte Böschung prüfen"),
 
             ["KpiExcavated"] = ("EXCAVATED (BANK)", "ABGETRAGEN (BANK)"),
             ["KpiCoal"] = ("COAL -> POWER PLANT", "KOHLE -> KRAFTWERK"),
-            ["KpiSpoil"] = ("SPOIL DUMP (LOOSE)", "KIPPE (LOSE)"),
+            ["KpiSpoil"] = ("SPOIL IN TERRAIN (LOOSE)", "KIPPE IM GELÄNDE (LOSE)"),
             ["KpiBelt"] = ("BELT THROUGHPUT", "BANDDURCHSATZ"),
 
             ["TerrainExpander"] = ("Terrain & Deposit View", "Gelände & Lagerstätten-Ansicht"),
@@ -190,10 +208,13 @@ namespace LigniteDesktop
             ["Region10"] = ("10 x 10 km (100 tiles)", "10 x 10 km (100 Kacheln)"),
             ["Region20"] = ("20 x 20 km (400 tiles)", "20 x 20 km (400 Kacheln)"),
             ["LoadTerrainBtn"] = ("Load Hambach Pit", "Tagebau Hambach laden"),
+            ["OpenGeoTiffBtn"] = ("Open GeoTIFF (DGM1 tiles) ...", "GeoTIFF öffnen (DGM1-Kacheln) ..."),
             ["ShaderLabel"] = ("Shading Mode", "Darstellung (Shader)"),
-            ["ShaderStrata"] = ("Geological Strata (Reality)", "Geologische Schichten (Realität)"),
+            ["ShaderStrata"] = ("Synthetic Geological Strata (modelled)", "Synthetische Schichten (modelliert)"),
             ["ShaderSeam"] = ("Deposit: Seam Depth & Synthetic Erftsprung", "Lagerstätte: Flöz-Tiefe & synthetischer Erftsprung"),
             ["ShaderContours"] = ("Elevation Contours (20 m) + Strata", "Höhenlinien (20 m) + Schichten"),
+            ["ShaderDelta"] = ("Cut / fill vs. original DGM (ΔZ)", "Abtrag / Auftrag gegenüber Original-DGM (ΔZ)"),
+            ["ShaderSlope"] = ("Slope angle classes (6 / 16 / 22 / 35°)", "Böschungswinkel-Klassen (6 / 16 / 22 / 35°)"),
             ["SubsurfaceCheck"] = ("Seam surfaces below the terrain (x-ray view)", "Flöz-Horizonte unter Gelände (Röntgenansicht)"),
             ["SectionCheck"] = ("Vertical section through the deposit", "Vertikalschnitt durch die Lagerstätte"),
             ["SectionYCheck"] = ("Section runs north-south (otherwise west-east)", "Schnitt Nord–Süd (sonst West–Ost)"),
@@ -210,6 +231,7 @@ namespace LigniteDesktop
             ["AutoExpander"] = ("Auto & Semi-Auto Operation (Multi-Bagger & Spreaders)", "Auto- & Halbautomatik-Betrieb (Mehrere Bagger & Absetzer)"),
             ["AutoExcCountFmt"] = ("Excavators: {0:F0}", "Anzahl Bagger: {0:F0}"),
             ["AutoSpreaderCountFmt"] = ("Spreaders: {0:F0}", "Anzahl Absetzer: {0:F0}"),
+            ["VolumeAlphaFmt"] = ("Planned zone opacity: {0:F0}%", "Markierungs-Deckkraft: {0:F0}%"),
             ["AutoStartBtn"] = ("Auto-Plan & Start", "Auto-Plan & Start"),
             ["SemiAutoStartBtn"] = ("Semi-Auto (Zones)", "Halbautomatisch (Umringe)"),
             ["OptimizeCoalBtn"] = ("Coal Optimization (Monte Carlo)", "Kohle-Optimierung (Monte Carlo)"),
@@ -227,8 +249,10 @@ namespace LigniteDesktop
             ["ModeDumpZone"] = ("Set Dump Zone — polygon corners for dumping area", "Kipp-Umring setzen — Eckpunkte für Kippgebiet"),
             ["ModeWell"] = ("Place / Drag Wells — click terrain to place, drag to move", "Brunnen setzen — Klick platziert, Ziehen verschiebt"),
             ["ModeSlopeInspect"] = ("Inspect Slope (3D) — click any slope for Bishop Fs (NON-CERTIFIED)", "Böschung prüfen (3D) — Klick zeigt Bishop Fs (NICHT ZERTIFIZIERT)"),
+            ["ModePlaceExcavator"] = ("Place Excavator — click any bench to relocate Bagger & Strossenband", "Bagger platzieren — Klick versetzt Bagger & Strossenband auf diese Sohle"),
+            ["ModePlaceSpreader"] = ("Place Spreader — click any dump bench to relocate Absetzer & Kippenband", "Absetzer platzieren — Klick versetzt Absetzer & Kippstrossenband auf diese Sohle"),
 
-            ["WaterExpander"] = ("Water Management (Wells & Pumps) & 3D Slope Stability", "Wasserhaltung (Brunnen & Pumpen) & 3D-Böschungsstandsicherheit"),
+            ["WaterExpander"] = ("Water Management & Darcy 3D (Wells & Pumps)", "Wasserhaltung & Darcy 3D (Brunnen & Pumpen)"),
             ["WellsHeader"] = ("Wells (click terrain in Well mode to place, drag to move):", "Brunnen (im Brunnen-Modus klicken/ziehen):"),
             ["WellDepthLabel"] = ("Depth (m)", "Tiefe (m)"),
             ["WellScreenTopLabel"] = ("Screen top (m)", "Filter OK (m)"),
@@ -287,20 +311,22 @@ namespace LigniteDesktop
             ["ShowSubsidenceCheck"] = ("Show subsidence contour drape", "Senkungs-Overlay anzeigen"),
             ["LifecycleEmptyText"] = ("No mine lifecycle evaluation yet.", "Noch keine Lebenszyklus-Auswertung."),
 
-            ["CertTerrainExpander"] = ("Certified Terrain Design (geometry3Sharp)", "Zertifizierte Böschungskonstruktion (geometry3Sharp)"),
+            ["CertTerrainExpander"] = ("Slope Geometry Design (geometry certified, not a stability proof)", "Böschungsgeometrie (Geometrie zertifiziert, kein Standsicherheitsnachweis)"),
             ["CertDirLabel"] = ("Operation", "Betriebsart"),
             ["CertDirCut"] = ("Cut pit (upward slope)", "Tagebau-Einschnitt (Böschung aufwärts)"),
             ["CertDirFill"] = ("Fill dump (downward cone)", "Kippe / Schüttung (Böschung abwärts)"),
+            ["CertDirAuto"] = ("Mixed platform (cut + fill)", "Plattform gemischt (Abtrag + Auftrag)"),
+            ["CertUndoBtn"] = ("Undo last bake", "Letztes Einbauen rückgängig"),
             ["CertSlopeDegLabel"] = ("Face slope (°)", "Böschung (°)"),
             ["CertBenchHLabel"] = ("Bench height (m)", "Strossenhöhe (m)"),
             ["CertBermWLabel"] = ("Berm width (m)", "Bermenbreite (m)"),
             ["CertRampCheck"] = ("Include R1 haul ramp", "R1-Transportrampe einbauen"),
             ["CertRampGradeLabel"] = ("Ramp grade (%)", "Rampenneigung (%)"),
             ["CertSafetyDistLabel"] = ("Crest setback (m)", "Sicherheitsabstand (m)"),
-            ["CertDesignBtn"] = ("Compute certified design", "Zertifiziert berechnen"),
+            ["CertDesignBtn"] = ("Compute slope geometry", "Böschungsgeometrie berechnen"),
             ["CertApplyBtn"] = ("Apply to terrain", "Auf Gelände anwenden"),
             ["CertClearBtn"] = ("Clear overlay", "Overlay löschen"),
-            ["CertEmptyText"] = ("Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) & TerrainSafetyLines.", "Nutzt Abbau-/Kipp-Umring (oder Gruben-Achteck) mit TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D-Schichten) & TerrainSafetyLines."),
+            ["CertEmptyText"] = ("Uses Cut/Dump Zone polygon (or pit floor octagon) with TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D strata) & TerrainSafetyLines. " + DemoLabels.CertifiedSlopeScopeEn, "Nutzt Abbau-/Kipp-Umring (oder Gruben-Achteck) mit TerrainGridTin, TerrainSlopeDesign, TerrainCellVolumes (3D-Schichten) & TerrainSafetyLines. " + DemoLabels.CertifiedSlopeScopeDe),
 
             ["BaggerExpander"] = ("Excavator Spec", "Bagger-Typ"),
             ["MethodExpander"] = ("Cutting Method", "Abbauverfahren"),
@@ -410,5 +436,26 @@ namespace LigniteDesktop
             }
             return missing;
         }
+    }
+
+    /// <summary> Wording of claims the demo may make. One place, so the UI, the MCP tools and the tests say the same thing. </summary>
+    public static class DemoLabels
+    {
+        /// <summary> Seam shift assumed by the sensitivity study of <see cref="SliceOptimizer"/> (uniform in +/- this many metres). </summary>
+        public const double SensitivityShiftM = 6.0;
+
+        public const string CertifiedSlopeScopeEn =
+            "Geometry certified only: every slope triangle is verified exactly to be no steeper than the specified face angle, and the composite surface lies within the stated tolerance of the ideal cut/fill surface. "
+            + "This is not a geotechnical stability proof: strength, groundwater and failure mechanisms are not assessed.";
+
+        public const string CertifiedSlopeScopeDe =
+            "Nur die Geometrie ist zertifiziert: jedes Böschungsdreieck ist exakt als nicht steiler als der vorgegebene Böschungswinkel geprüft, und die Gesamtfläche liegt innerhalb der angegebenen Toleranz um die ideale Abtrags-/Auftragsfläche. "
+            + "Das ist kein geotechnischer Standsicherheitsnachweis: Scherfestigkeit, Grundwasser und Versagensmechanismen werden nicht bewertet.";
+
+        public const string SensitivityStudyEn =
+            "Sensitivity study, not a calibrated uncertainty: 25 draws of a seam shift assumed uniform within +/-6 m; P10/P50/P90 are percentiles of those draws only.";
+
+        public const string SensitivityStudyDe =
+            "Sensitivitätsstudie, keine kalibrierte Unsicherheit: 25 Ziehungen einer angenommenen, gleichverteilten Flözverschiebung von +/-6 m; P10/P50/P90 sind nur Perzentile dieser Ziehungen.";
     }
 }

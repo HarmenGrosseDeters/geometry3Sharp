@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 namespace LigniteDesktop
@@ -11,9 +12,18 @@ namespace LigniteDesktop
         Schwenkbetrieb   // continuous slewing arc block dump along BSW rail
     }
 
+    public enum SpreaderState
+    {
+        Idle,
+        DumpingSlew,
+        AdvancingAlongBelt
+    }
+
     /// <summary>
-    /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer, e.g. RWE 755/756)
+    /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer)
     /// coupled to a 4-crawler belt tripper car (Bandschleifenwagen / BSW) on the dump bench conveyor.
+    /// Uses a continuous state machine (DumpingSlew / AdvancingAlongBelt with Pendelbetrieb reversal)
+    /// so the BSW and spreader never teleport along the conveyor.
     /// </summary>
     public sealed class SpreaderAgent
     {
@@ -21,6 +31,8 @@ namespace LigniteDesktop
         public const double BoomLengthM = 100.0;
         public const double BridgeLengthM = 45.0;
         public const double CrestSetbackM = 28.0;
+        /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
+        public const double MaxCrawlerSlopeDeg = 7.0;
         /// <summary> Dump capacity in bank m3 per hour: assumed equal to the 10,000 loose m3/h of the excavator class it is paired with (240,000 m3/day, en.wikipedia.org/wiki/Bagger_288); no published spreader figure was found </summary>
         public double CapacityBankM3PerHour { get; set; } = 10000.0 / SwellFactor;
         double _dumpBudgetM3;
@@ -38,6 +50,16 @@ namespace LigniteDesktop
         public float SlewHalfArcRad { get; set; } = 50f * MathF.PI / 180f;
         public float SlewRateRadPerSec { get; set; } = 0.045f;
         public bool DumpToRight { get; set; } = true;
+        /// <summary> Real crawler travel speed along the Kippstrossenband (~8.4 m/min, within 2-10 m/min class speed). </summary>
+        public double CrawlerSpeedMs { get; set; } = 0.14;
+        /// <summary> Forward/reverse step length along the BSW rail between overlapping radial dump fans. </summary>
+        public double AdvanceStepM { get; set; } = 7.5;
+
+        public SpreaderState State { get; private set; } = SpreaderState.Idle;
+        public int TravelDirection { get; private set; } = 1;
+        public double BenchPlanumZ { get; private set; }
+        bool _hasBenchPlanum;
+        double _targetBswDistM;
 
         public double BswDistanceM { get; private set; }
         public Vector2 BswPos { get; private set; }
@@ -54,6 +76,12 @@ namespace LigniteDesktop
         public double PendingBankM3 { get; private set; }
         public double DumpedBankM3 { get; private set; }
         public double DumpedLooseM3 { get; private set; }
+        /// <summary> bank m3 this spreader received from the belts (= dumped + pending) </summary>
+        public double ReceivedBankM3 { get; private set; }
+        /// <summary> loose m3 the terrain really received from this spreader (measured on the stored heights) </summary>
+        public double PlacedLooseM3 { get; private set; }
+        /// <summary> dumped (requested) minus placed loose volume: the part of the request that did not become geometry (positive) or overfill (negative) </summary>
+        public double DumpDeviationLooseM3 => DumpedLooseM3 - PlacedLooseM3;
         bool _passWrapped;
         double _passDumpedBankM3;
 
@@ -73,10 +101,139 @@ namespace LigniteDesktop
             PendingBankM3 = 0;
             DumpedBankM3 = 0;
             DumpedLooseM3 = 0;
-            BswDistanceM = 40.0;
+            ReceivedBankM3 = 0;
+            PlacedLooseM3 = 0;
+            _passWrapped = false;
+            _passDumpedBankM3 = 0;
+            double minD = dumpBench != null ? Math.Min(40.0, dumpBench.LengthM * 0.2) : 40.0;
+            BswDistanceM = minD;
+            _targetBswDistM = minD;
+            TravelDirection = 1;
+            State = SpreaderState.Idle;
             BoomSlew = 0f;
             SlewDirection = 1;
+            RefreshBenchPlanum(store, dumpBench);
             SyncPoseFromBsw(store, dumpBench);
+        }
+
+        /// <summary>
+        /// Locks the horizontal Kippstrosse design elevation (<see cref="BenchPlanumZ"/>) from the median height
+        /// along <paramref name="dumpBench"/> so target terrace elevation stays level rather than undulating with local BSW bumps.
+        /// </summary>
+        public void RefreshBenchPlanum(DgmTileStore store, ConveyorSegment dumpBench)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return;
+            const int n = 9;
+            var zs = new double[n];
+            for (int i = 0; i < n; ++i) {
+                Vector2 p = dumpBench.SamplePointAt(dumpBench.LengthM * i / (n - 1));
+                zs[i] = store.SampleHeight(
+                    Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0),
+                    Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0));
+            }
+            Array.Sort(zs);
+            BenchPlanumZ = zs[n / 2];
+            _hasBenchPlanum = true;
+        }
+
+        public double EffectiveTargetZ() => Mode == DumpMode.Hochschuettung
+            ? BenchPlanumZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 22.0)
+            : BenchPlanumZ + Math.Clamp(TargetLiftM, -18.0, 0.0);
+
+        /// <summary>
+        /// Checks whether the newly filled terrace strip ahead of <paramref name="dumpBench"/> has risen close enough
+        /// to <see cref="BenchPlanumZ"/> to safely advance the Kippstrossenband onto it (Tiefschuettung Bandruecken).
+        /// </summary>
+        public bool IsForwardStripReadyForShift(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 normal = new Vector2(-dir.Y, dir.X) * lateralShiftM;
+            double reqZ = EffectiveTargetZ() - 3.5;
+            int ready = 0;
+            const int probes = 7;
+            for (int i = 0; i < probes; ++i) {
+                Vector2 p = dumpBench.SamplePointAt(dumpBench.LengthM * (0.12 + 0.76 * i / (probes - 1))) + normal;
+                double z = store.SampleHeight(
+                    Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0),
+                    Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0));
+                if (z >= reqZ) ready++;
+            }
+            return ready >= 5;
+        }
+
+        /// <summary>
+        /// Checks whether shifting <paramref name="dumpBench"/> laterally by <paramref name="lateralShiftM"/> keeps both
+        /// the Kippstrossenband and the spreader crawler track on level traversable ground (no climbing/descending bench slopes).
+        /// </summary>
+        public bool IsShiftTrackLevel(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 shift = leftNormal * lateralShiftM;
+            float sideSign = DumpToRight ? -1f : 1f;
+            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
+            double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
+            const int probes = 9;
+            for (int i = 0; i < probes; ++i) {
+                Vector2 pBelt = dumpBench.SamplePointAt(dumpBench.LengthM * i / (probes - 1)) + shift;
+                if (pBelt.X < 60f || pBelt.Y < 60f || pBelt.X > store.WidthMetres - 60.0 || pBelt.Y > store.HeightMetres - 60.0)
+                    return false;
+                double zBelt = store.SampleHeight(pBelt.X, pBelt.Y);
+                if (Math.Abs(zBelt - BenchPlanumZ) > 4.5) return false;
+                if (store.Gradient(pBelt.X, pBelt.Y, 10.0) > maxTan) return false;
+
+                Vector2 pSp = pBelt + crawlerOffset;
+                if (pSp.X >= 30f && pSp.Y >= 30f && pSp.X <= store.WidthMetres - 30.0 && pSp.Y <= store.HeightMetres - 30.0) {
+                    double zSp = store.SampleHeight(pSp.X, pSp.Y);
+                    if (Math.Abs(zSp - BenchPlanumZ) > 6.0) return false;
+                    if (store.Gradient(pSp.X, pSp.Y, 10.0) > maxTan * 1.25) return false;
+                }
+            }
+            return true;
+        }
+
+        bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
+            double delta = candidateDistM - BswDistanceM;
+            if (Math.Abs(delta) < 1e-4) return true;
+            // Probe over a real crawler-track lookahead (8 m) so tiny 1 m DGM bumps never stall the spreader,
+            // while true steep walls/drop-offs along the Kippstrossenband are strictly blocked.
+            double lookSign = Math.Sign(delta);
+            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(8.0, Math.Abs(delta)), 0.0, dumpBench.LengthM);
+            double lookDist = Math.Max(1.0, Math.Abs(lookD - BswDistanceM));
+
+            Vector2 candBsw = dumpBench.SamplePointAt(lookD);
+            double bx = Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0);
+            double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
+            double candBswZ = store.SampleHeight(bx, by);
+            double maxBswTan = Math.Tan((MaxCrawlerSlopeDeg + 1.5) * Math.PI / 180.0);
+
+            bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.15;
+            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan && movingAwayFromPlanum)
+                return false;
+            if (Math.Abs(candBswZ - BenchPlanumZ) > 6.0 && movingAwayFromPlanum)
+                return false;
+
+            // Check relative grade along the spreader's own crawler path (allows Tiefschuettung edge offset without stalling!)
+            float sideSign = DumpToRight ? -1f : 1f;
+            float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
+            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
+            double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
+            double candSpZ = store.SampleHeight(sx, sy);
+            double maxSpTan = Math.Tan(11.5 * Math.PI / 180.0);
+            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
+                return false;
+            return true;
         }
 
         public void SyncPoseFromBsw(DgmTileStore store, ConveyorSegment dumpBench)
@@ -104,9 +261,11 @@ namespace LigniteDesktop
                     Math.Clamp(Pos.Y, (float)CrestSetbackM, (float)store.HeightMetres - (float)CrestSetbackM));
                 BswZ = store.SampleHeight(BswPos.X, BswPos.Y);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
+                if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
             }
 
-            BoomPitch = Mode == DumpMode.Hochschuettung ? 0.22f : -0.10f;
+            // Negative Y-rotation lifts the boom UP (Hochschuettung); gentle positive dip lowers it for Tiefschuettung
+            BoomPitch = Mode == DumpMode.Hochschuettung ? -0.22f : 0.08f;
         }
 
         public void ReceiveOverburden(int materialClass, double bankVolumeM3)
@@ -114,6 +273,7 @@ namespace LigniteDesktop
             if (materialClass == 3 || bankVolumeM3 <= 0) return;
             LastMaterialClass = materialClass;
             PendingBankM3 += bankVolumeM3;
+            ReceivedBankM3 += bankVolumeM3;
         }
 
         public void Step(double simDt, DgmTileStore store, ConveyorSegment dumpBench, out List<int> touchedTiles, bool flushAll = false)
@@ -122,19 +282,48 @@ namespace LigniteDesktop
             if (store == null || dumpBench == null) return;
             SyncPoseFromBsw(store, dumpBench);
 
+            double targetZ = EffectiveTargetZ();
             bool hasWork = PendingBankM3 > 0.01;
-            if (hasWork && simDt > 0) {
-                if (Mode == DumpMode.Schwenkbetrieb || Mode == DumpMode.Tiefschuettung || Mode == DumpMode.Hochschuettung) {
-                    float rate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.55f;
+            if (!hasWork) {
+                State = SpreaderState.Idle;
+            } else if (simDt > 0) {
+                if (State == SpreaderState.Idle) State = SpreaderState.DumpingSlew;
+
+                if (State == SpreaderState.AdvancingAlongBelt) {
+                    // Smooth crawler travel along the Kippstrossenband (zero teleporting, never climbs/descends steep slopes)
+                    double rem = _targetBswDistM - BswDistanceM;
+                    double maxStep = Math.Max(0.01, CrawlerSpeedMs) * simDt;
+                    double candDist = Math.Abs(rem) <= maxStep ? _targetBswDistM : BswDistanceM + Math.Sign(rem) * maxStep;
+                    if (!IsBeltPointTraversable(store, dumpBench, candDist)) {
+                        // Safe stop before steep bench slope -> reverse cleanly along the level bench
+                        TravelDirection = -TravelDirection;
+                        _targetBswDistM = BswDistanceM;
+                        State = SpreaderState.DumpingSlew;
+                    } else if (Math.Abs(rem) <= maxStep) {
+                        BswDistanceM = _targetBswDistM;
+                        State = SpreaderState.DumpingSlew;
+                    } else {
+                        BswDistanceM = candDist;
+                    }
+                    SyncPoseFromBsw(store, dumpBench);
+                } else {
+                    Vector2 curTip = DischargeTip;
+                    double curTipZ = store.SampleHeight(
+                        Math.Clamp(curTip.X, 10.0, store.WidthMetres - 10.0),
+                        Math.Clamp(curTip.Y, 10.0, store.HeightMetres - 10.0));
+                    bool hasRoomHere = curTipZ < targetZ - 0.35;
+
+                    float baseRate = Mode == DumpMode.Schwenkbetrieb ? SlewRateRadPerSec : SlewRateRadPerSec * 0.65f;
+                    float rate = hasRoomHere ? baseRate : baseRate * 2.2f;
                     BoomSlew += SlewDirection * rate * (float)simDt;
                     if (BoomSlew >= SlewHalfArcRad) {
                         BoomSlew = SlewHalfArcRad;
                         SlewDirection = -1;
-                        AdvanceBsw(dumpBench, 18.0);
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
                     } else if (BoomSlew <= -SlewHalfArcRad) {
                         BoomSlew = -SlewHalfArcRad;
                         SlewDirection = 1;
-                        AdvanceBsw(dumpBench, 18.0);
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM);
                     }
                 }
             }
@@ -151,38 +340,183 @@ namespace LigniteDesktop
                 double tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
                 double tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
 
-                double targetZ = Mode == DumpMode.Hochschuettung
-                    ? BswZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 12.0)
-                    : BswZ + Math.Clamp(TargetLiftM, -18.0, -1.0);
-
-                double tipZ = store.SampleHeight(tipX, tipY);
-                if (tipZ >= targetZ - 0.5) {
-                    AdvanceBsw(dumpBench, 14.0);
-                    SyncPoseFromBsw(store, dumpBench);
-                    tip = DischargeTip;
-                    tipX = Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0);
-                    tipY = Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0);
-                }
-
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
-                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose);
+                touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
+                PlacedLooseM3 += placedLoose;
                 DumpedBankM3 += dumpBank;
                 DumpedLooseM3 += looseVol;
                 _passDumpedBankM3 += dumpBank;
             }
         }
 
-        void AdvanceBsw(ConveyorSegment dumpBench, double stepM)
+        void ScheduleSmoothAdvance(ConveyorSegment dumpBench, double stepM)
         {
             if (dumpBench == null || dumpBench.LengthM <= 40.0) return;
-            BswDistanceM += stepM;
-            if (BswDistanceM > dumpBench.LengthM - 20.0) {
-                BswDistanceM = 20.0;
+            double margin = Math.Min(20.0, dumpBench.LengthM * 0.1);
+            double minD = margin;
+            double maxD = Math.Max(minD, dumpBench.LengthM - margin);
+            double nextD = BswDistanceM + TravelDirection * stepM;
+
+            if (nextD >= maxD) {
+                _targetBswDistM = maxD;
+                TravelDirection = -1;
                 if (_passDumpedBankM3 >= 25_000.0) {
                     _passWrapped = true;
                     _passDumpedBankM3 = 0.0;
                 }
+            } else if (nextD <= minD) {
+                _targetBswDistM = minD;
+                TravelDirection = 1;
+                if (_passDumpedBankM3 >= 25_000.0) {
+                    _passWrapped = true;
+                    _passDumpedBankM3 = 0.0;
+                }
+            } else {
+                _targetBswDistM = nextD;
             }
+            State = SpreaderState.AdvancingAlongBelt;
         }
+    }
+
+    /// <summary>
+    /// Closed material balance of the demo, independent of WPF and DirectX. Three quantities are kept apart and never mixed:
+    /// bank volume (m3 in the ground), loose volume (m3 after the swell factor) and tonnes (coal only, bunker books).
+    /// Every line is either a measured quantity or a residual. A residual is not hidden: it is the deviation the UI and the tests show.
+    /// <list type="bullet">
+    /// <item>Mined = enqueued on the belts + removed without belt (manual carves, slope design cuts) + unbooked (class split rounding; a deviation).</item>
+    /// <item>Enqueued = coal delivered + overburden delivered + on belts / in belt queues + dropped at topology rebuild + belt residual (should be 0).</item>
+    /// <item>Overburden delivered = received by spreaders + routing loss (a packet whose spreader does not exist; should be 0).</item>
+    /// <item>Received by spreaders = dumped + pending (still open buffer); dumped loose = placed in the terrain + deviation.</item>
+    /// <item>Coal delivered (tonnes) = bunker stock + drawn by the plant + rejected by the full bunker.</item>
+    /// </list>
+    /// </summary>
+    public sealed class MassBalanceBaseline
+    {
+        public double MinedBankM3 { get; private set; }
+        public double RemovedWithoutBeltBankM3 { get; private set; }
+        public double SpoilLooseM3 { get; private set; }
+        public double SpoilRequestedLooseM3 { get; private set; }
+        public static MassBalanceBaseline Capture(DgmTileStore s) => s == null ? new MassBalanceBaseline() : new MassBalanceBaseline {
+            MinedBankM3 = s.ExcavatedM3, RemovedWithoutBeltBankM3 = s.RemovedWithoutBeltM3, SpoilLooseM3 = s.SpoilLooseM3, SpoilRequestedLooseM3 = s.SpoilRequestedLooseM3 };
+    }
+
+    public sealed class MassBalanceReport
+    {
+        // bank m3
+        public double MinedBankM3 { get; set; }
+        public double EnqueuedBankM3 { get; set; }
+        /// <summary> removed by manual carves without the conveyor and by slope-design cuts: booked, not a deviation </summary>
+        public double RemovedWithoutBeltBankM3 { get; set; }
+        /// <summary> mined - enqueued - removed without belt: class-split rounding and anything unbooked; 0 when the books close </summary>
+        public double MinedUnbookedBankM3 { get; set; }
+        public double CoalDeliveredBankM3 { get; set; }
+        public double OverburdenDeliveredBankM3 { get; set; }
+        public double OnBeltsBankM3 { get; set; }
+        public double DiscardedOnRebuildBankM3 { get; set; }
+        public double BeltResidualBankM3 { get; set; }
+        public double SpreaderReceivedBankM3 { get; set; }
+        public double SpreaderRoutingLossBankM3 { get; set; }
+        public double SpreaderPendingBankM3 { get; set; }
+        public double SpreaderDumpedBankM3 { get; set; }
+        public double SpreaderResidualBankM3 { get; set; }
+
+        // loose m3
+        public double SwellFactor { get; set; } = SpreaderAgent.SwellFactor;
+        public double DumpRequestedLooseM3 { get; set; }
+        public double DumpPlacedLooseM3 { get; set; }
+        public double DumpDeviationLooseM3 { get; set; }
+        public double DumpPendingLooseM3 { get; set; }
+        /// <summary> received (bank) * swell - placed - pending - deviation; 0 when the books close </summary>
+        public double DumpResidualLooseM3 { get; set; }
+        /// <summary> loose volume the whole terrain received, from any source (spreaders, heaps, slope fills) </summary>
+        public double TerrainSpoilLooseM3 { get; set; }
+        /// <summary> loose volume that dump calls requested on the terrain, from any source </summary>
+        public double TerrainSpoilRequestedLooseM3 { get; set; }
+
+        // tonnes (coal)
+        public double CoalDeliveredTonnes { get; set; }
+        public double BunkerStoredTonnes { get; set; }
+        public double PlantDrawnTonnes { get; set; }
+        public double BunkerRejectedTonnes { get; set; }
+        public double CoalResidualTonnes { get; set; }
+
+        public static MassBalanceReport Build(DgmTileStore store, ConveyorNetwork net, IEnumerable<SpreaderAgent> spreaders, MassBalanceBaseline since = null)
+        {
+            since ??= new MassBalanceBaseline();
+            var r = new MassBalanceReport();
+            var sp = spreaders?.Where(s => s != null).ToList() ?? new List<SpreaderAgent>();
+            if (store != null) {
+                r.MinedBankM3 = store.ExcavatedM3 - since.MinedBankM3;
+                r.TerrainSpoilLooseM3 = store.SpoilLooseM3 - since.SpoilLooseM3;
+                r.TerrainSpoilRequestedLooseM3 = store.SpoilRequestedLooseM3 - since.SpoilRequestedLooseM3;
+            }
+            if (net != null) {
+                r.EnqueuedBankM3 = net.TotalEnqueuedBankM3;
+                r.CoalDeliveredBankM3 = net.CoalDeliveredBankM3;
+                r.OverburdenDeliveredBankM3 = net.OverburdenDeliveredBankM3;
+                r.OnBeltsBankM3 = net.OverburdenInTransitBankM3 + net.CoalInTransitBankM3;
+                r.DiscardedOnRebuildBankM3 = net.DiscardedOnRebuildBankM3;
+                r.BeltResidualBankM3 = r.EnqueuedBankM3 - r.CoalDeliveredBankM3 - r.OverburdenDeliveredBankM3 - r.OnBeltsBankM3 - r.DiscardedOnRebuildBankM3;
+                r.CoalDeliveredTonnes = net.Bunker.TotalDeliveredTonnes;
+                r.BunkerStoredTonnes = net.Bunker.StoredTonnes;
+                r.PlantDrawnTonnes = net.Bunker.TotalPowerPlantDrawTonnes;
+                r.BunkerRejectedTonnes = net.Bunker.RejectedTonnes;
+                r.CoalResidualTonnes = r.CoalDeliveredTonnes - r.BunkerStoredTonnes - r.PlantDrawnTonnes - r.BunkerRejectedTonnes;
+            }
+            r.RemovedWithoutBeltBankM3 = (store?.RemovedWithoutBeltM3 ?? 0.0) - since.RemovedWithoutBeltBankM3;
+            r.MinedUnbookedBankM3 = r.MinedBankM3 - r.EnqueuedBankM3 - r.RemovedWithoutBeltBankM3;
+
+            foreach (var s in sp) {
+                r.SpreaderReceivedBankM3 += s.ReceivedBankM3;
+                r.SpreaderPendingBankM3 += s.PendingBankM3;
+                r.SpreaderDumpedBankM3 += s.DumpedBankM3;
+                r.DumpRequestedLooseM3 += s.DumpedLooseM3;
+                r.DumpPlacedLooseM3 += s.PlacedLooseM3;
+            }
+            r.SpreaderRoutingLossBankM3 = r.OverburdenDeliveredBankM3 - r.SpreaderReceivedBankM3;
+            r.SpreaderResidualBankM3 = r.SpreaderReceivedBankM3 - r.SpreaderPendingBankM3 - r.SpreaderDumpedBankM3;
+            r.DumpDeviationLooseM3 = r.DumpRequestedLooseM3 - r.DumpPlacedLooseM3;
+            r.DumpPendingLooseM3 = r.SpreaderPendingBankM3 * r.SwellFactor;
+            r.DumpResidualLooseM3 = r.SpreaderReceivedBankM3 * r.SwellFactor - r.DumpPlacedLooseM3 - r.DumpPendingLooseM3 - r.DumpDeviationLooseM3;
+            return r;
+        }
+
+        /// <summary> The identities that must hold exactly (up to rounding): belt, spreader and bunker books. Deviations (no belt, dump placement) are not residuals. </summary>
+        public bool Closes(double tolerance = 1e-6)
+            => Math.Abs(BeltResidualBankM3) <= tolerance * Math.Max(1.0, EnqueuedBankM3)
+            && Math.Abs(SpreaderResidualBankM3) <= tolerance * Math.Max(1.0, SpreaderReceivedBankM3)
+            && Math.Abs(DumpResidualLooseM3) <= tolerance * Math.Max(1.0, SpreaderReceivedBankM3 * SwellFactor)
+            && Math.Abs(CoalResidualTonnes) <= tolerance * Math.Max(1.0, CoalDeliveredTonnes);
+
+        /// <summary> Fixed-width lines for the material panel: measured parts first, then every deviation with its sign. </summary>
+        public IReadOnlyList<string> Lines(bool de)
+        {
+            string m3 = "m³";
+            var l = new List<string> {
+                de ? "Massenbilanz (Bank-m³ · lose m³ · t getrennt)" : "Mass balance (bank m³ · loose m³ · t kept apart)",
+                de ? $"Abgebaut {MinedBankM3:N0} = Band {EnqueuedBankM3:N0} + ohne Band {RemovedWithoutBeltBankM3:N0} + ungebucht {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (Bank)"
+                   : $"Mined {MinedBankM3:N0} = belts {EnqueuedBankM3:N0} + removed without belt {RemovedWithoutBeltBankM3:N0} + unbooked {MinedUnbookedBankM3:+#,0;-#,0;0} {m3} (bank)",
+                de ? $"Band {EnqueuedBankM3:N0} = Kohle {CoalDeliveredBankM3:N0} + Abraum {OverburdenDeliveredBankM3:N0} + unterwegs {OnBeltsBankM3:N0} + beim Umbau verworfen {DiscardedOnRebuildBankM3:N0} + Rest {BeltResidualBankM3:N0} {m3}"
+                   : $"Belts {EnqueuedBankM3:N0} = coal {CoalDeliveredBankM3:N0} + OB {OverburdenDeliveredBankM3:N0} + on belts {OnBeltsBankM3:N0} + dropped at rebuild {DiscardedOnRebuildBankM3:N0} + residual {BeltResidualBankM3:N0} {m3}",
+                de ? $"Kippe: empfangen {SpreaderReceivedBankM3:N0} {m3} (Bank) · offen {SpreaderPendingBankM3:N0} · Fehlleitung {SpreaderRoutingLossBankM3:N0}"
+                   : $"Dump: received {SpreaderReceivedBankM3:N0} {m3} (bank) · open {SpreaderPendingBankM3:N0} · misrouted {SpreaderRoutingLossBankM3:N0}",
+                de ? $"Kippe lose: angefordert {DumpRequestedLooseM3:N0} · im Gelände {DumpPlacedLooseM3:N0} · Abweichung {DumpDeviationLooseM3:+#,0;-#,0;0} {m3}"
+                   : $"Dump loose: requested {DumpRequestedLooseM3:N0} · placed in terrain {DumpPlacedLooseM3:N0} · deviation {DumpDeviationLooseM3:+#,0;-#,0;0} {m3}",
+                de ? $"Kohle t: geliefert {CoalDeliveredTonnes:N0} = Bunker {BunkerStoredTonnes:N0} + Kraftwerk {PlantDrawnTonnes:N0} + abgewiesen {BunkerRejectedTonnes:N0}"
+                   : $"Coal t: delivered {CoalDeliveredTonnes:N0} = bunker {BunkerStoredTonnes:N0} + plant {PlantDrawnTonnes:N0} + rejected {BunkerRejectedTonnes:N0}",
+            };
+            return l;
+        }
+
+        /// <summary> Anonymous object for the MCP telemetry. </summary>
+        public object ToTelemetry() => new {
+            bankM3 = new { mined = MinedBankM3, enqueued = EnqueuedBankM3, removedWithoutBelt = RemovedWithoutBeltBankM3, minedUnbooked = MinedUnbookedBankM3, coalDelivered = CoalDeliveredBankM3,
+                overburdenDelivered = OverburdenDeliveredBankM3, onBelts = OnBeltsBankM3, discardedOnRebuild = DiscardedOnRebuildBankM3, beltResidual = BeltResidualBankM3, spreaderReceived = SpreaderReceivedBankM3,
+                spreaderPending = SpreaderPendingBankM3, spreaderDumped = SpreaderDumpedBankM3, routingLoss = SpreaderRoutingLossBankM3, spreaderResidual = SpreaderResidualBankM3 },
+            looseM3 = new { swellFactor = SwellFactor, requested = DumpRequestedLooseM3, placed = DumpPlacedLooseM3, deviation = DumpDeviationLooseM3,
+                pending = DumpPendingLooseM3, residual = DumpResidualLooseM3, terrainReceived = TerrainSpoilLooseM3, terrainRequested = TerrainSpoilRequestedLooseM3 },
+            tonnesCoal = new { delivered = CoalDeliveredTonnes, bunkerStored = BunkerStoredTonnes, plantDrawn = PlantDrawnTonnes, bunkerRejected = BunkerRejectedTonnes, residual = CoalResidualTonnes },
+            closes = Closes()
+        };
     }
 }

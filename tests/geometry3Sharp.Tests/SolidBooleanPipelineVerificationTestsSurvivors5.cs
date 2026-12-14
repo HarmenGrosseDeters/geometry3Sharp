@@ -153,7 +153,11 @@ namespace geometry3Sharp.Tests
             Consumed c = Consume(p, openOp, new List<int> { 0, 1 }, -1, false);
             Assert.False(c.Ok);
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
-            Assert.Contains(openOp.Error, p.Error);
+            // (the boolean's text names AllowOpenMeshes, an option the pipeline does not expose: the pipeline's own text stands, #2651)
+            Assert.Contains("AllowOpenMeshes", openOp.Error);
+            Assert.DoesNotContain("AllowOpenMeshes", p.Error);
+            Assert.Contains("is not closed", p.Error);
+            Assert.Contains("InputRoles", p.Error);
             Assert.Same(c.Get<List<MeshRoundingRepair.RemovedComponentInfo>>("AllRemoved"), p.Report.RoundingRemoved);
 
             ExactMeshBoolean budget = Run(new List<DMesh3> { Cube(0, 0, 0), Cube(0.5, 0.25, 0.125) }, o => o.MaxPieces = 1);

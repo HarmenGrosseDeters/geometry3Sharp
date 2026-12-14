@@ -2,7 +2,7 @@
 // One process = one case (clean closed Thingi10K model x module); one JSON row on stdout (ids, sizes, verdict, ratios, defect classes; never a
 // coordinate or a mesh). The driver is thingi_modules.py (README.md).
 //
-//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]
+//   RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair> [budget_s]
 //
 // Every module has oracles that need no external tool. A violated oracle is a defect class: it is put into the row's "defects" (class -> worst value) and
 // the summary counts it per module; a clean row has none. The verdict is "ok" (no defect), "defects", "refused" (the library says no and says so: a status, not a
@@ -30,7 +30,7 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
@@ -53,6 +53,7 @@ static partial class Program
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
+                case "repair": RepairModule(mesh, diag, seed); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }
             Emit(defects.Count > 0 ? "defects" : skipped ? "skipped" : refused != null ? "refused" : "ok");
@@ -753,6 +754,8 @@ static partial class Program
         if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) return null;
         DMesh3 a = builder.Meshes[0];
         for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(a, builder.Meshes[i]);
+        // G3_WELD=1 (the scanned-sets workflow, OBJ files of scans: the reader keeps a vertex per texture seam, so the surface is open along the seams): join the coincident edges first
+        if (Environment.GetEnvironmentVariable("G3_WELD") == "1") new MergeCoincidentEdges(a).Apply();
         return a;
     }
 }

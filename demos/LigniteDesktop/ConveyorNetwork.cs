@@ -30,6 +30,8 @@ namespace LigniteDesktop
         public double StoredTonnes { get; private set; }
         public double TotalDeliveredTonnes { get; private set; }
         public double TotalPowerPlantDrawTonnes { get; private set; }
+        /// <summary> tonnes that arrived but did not fit into the bunker (capacity); part of <see cref="TotalDeliveredTonnes"/>, never stored </summary>
+        public double RejectedTonnes { get; private set; }
         public double PowerPlantDrawTPerH { get; set; } = 4500.0;
         public double MeanCalorificMJPerKg { get; private set; } = 10.8;
         public double MeanAshPercent { get; private set; } = 5.2;
@@ -44,6 +46,7 @@ namespace LigniteDesktop
             StoredTonnes = 0.0;
             TotalDeliveredTonnes = 0.0;
             TotalPowerPlantDrawTonnes = 0.0;
+            RejectedTonnes = 0.0;
             MeanCalorificMJPerKg = 10.8;
             MeanAshPercent = 5.2;
             MeanSulphurPercent = 0.35;
@@ -62,6 +65,8 @@ namespace LigniteDesktop
                 MeanSulphurPercent = (MeanSulphurPercent * prev + sulphurPct * tonnes) / next;
             }
             StoredTonnes = Math.Min(CapacityTonnes, next);
+            RejectedTonnes += next - StoredTonnes;
+            
             TotalDeliveredTonnes += tonnes;
         }
 
@@ -268,12 +273,24 @@ namespace LigniteDesktop
         public List<Vector2> TransferStations { get; } = new List<Vector2>();
 
         public double TotalEnqueuedBankM3 { get; private set; }
+        /// <summary> bank m3 that was still on the belts or in their queues when the topology was rebuilt and so left the network </summary>
+        public double DiscardedOnRebuildBankM3 { get; private set; }
         public double CoalDeliveredBankM3 { get; private set; }
         public double OverburdenDeliveredBankM3 { get; private set; }
         public FlopGateState LastFlopGateState { get; private set; } = FlopGateState.Idle;
         public int FlopGateSwitchCount { get; private set; }
         public double CoalDilutionPercent { get; private set; }
         public CoalBunkerState Bunker { get; } = new CoalBunkerState();
+        /// <summary>
+        /// Starts a new run on the network just built: the run counters (enqueued, delivered, dropped at rebuild, dilution) go back to zero. The bunker is a stock that
+        /// carries over and keeps its own cumulative books, so it is not reset here.
+        /// </summary>
+        public void ResetRunCounters()
+        {
+            TotalEnqueuedBankM3 = 0; CoalDeliveredBankM3 = 0; OverburdenDeliveredBankM3 = 0; DiscardedOnRebuildBankM3 = 0;
+            _totalCutCoalForDilution = 0; _totalMixedObInCoalCuts = 0; CoalDilutionPercent = 0;
+        }
+
         double _totalCutCoalForDilution;
         double _totalMixedObInCoalCuts;
 
@@ -349,6 +366,8 @@ namespace LigniteDesktop
             Vector2? coalBunkerPos = null,
             Vector2? bandverteilerPos = null)
         {
+            // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
+            DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
             Nodes.Clear();
             Segments.Clear();
             FaceSegmentsById.Clear();

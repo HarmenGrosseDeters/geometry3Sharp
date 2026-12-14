@@ -1,0 +1,4 @@
+# Pinned SHA256 of Thingi10K STL files used by .github/workflows/net48-compare.yml: "<id> <sha256>" per line.
+# An id that is listed must match; an id that is not listed is logged as unpinned (pin it after the first run). The meshes themselves are never committed.
+42327 da561caa872a6c318469e39a5c0513b2862a638a986f9ad8cd4f3d75579fff0c
+107554 b6c10089647030eddb88adfc0fea9ea69de09d46b6ada09db00c6416f5970b79

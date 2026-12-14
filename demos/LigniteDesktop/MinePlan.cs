@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,7 +15,7 @@ namespace LigniteDesktop
 {
     public sealed class PlanTerrainRef
     {
-        /// <summary> short id of the terrain the plan was made on: a hash of its size, origin and height range (not of the heights, which change while mining); the data itself is never stored </summary>
+        /// <summary> short id of the terrain the plan was made on: a SHA-256 over its size, origin, height range and every stored height cell (including the cut/dump flag), so two different terrain states never share an id. A plan saved after mining therefore names the mined state; the data itself is never stored </summary>
         public string Id { get; set; } = "";
         public string Summary { get; set; } = "";
         public int TilesX { get; set; }
@@ -22,7 +24,7 @@ namespace LigniteDesktop
 
     public sealed class PlanOptions
     {
-        public string ExcavatorPreset { get; set; } = "Bagger 288 (RWE)";
+        public string ExcavatorPreset { get; set; } = "Bagger 288";
         public MiningMethod Method { get; set; } = MiningMethod.FullBlockParallel;
         public CutKind Kind { get; set; } = CutKind.High;
         public bool FaceRight { get; set; } = true;
@@ -45,7 +47,7 @@ namespace LigniteDesktop
 
         public MiningOptions ToMiningOptions()
         {
-            var spec = ExcavatorSpec.Presets.FirstOrDefault(p => p.Name == ExcavatorPreset) ?? ExcavatorSpec.Bagger288;
+            var spec = ExcavatorSpec.FindPreset(ExcavatorPreset) ?? ExcavatorSpec.Bagger288;
             return new MiningOptions {
                 Method = Method, Kind = Kind, FaceRight = FaceRight, Slices = Math.Clamp(Slices, 1, 20), Pendel = Pendel,
                 SweepTotalDeg = Math.Clamp(SweepTotalDeg, 5f, 180f), CutDepth = Math.Clamp(CutDepth, 1f, 40f),
@@ -124,13 +126,24 @@ namespace LigniteDesktop
         public static List<Vector2> ToVectors(List<float[]> pts) => pts.Select(p => new Vector2(p[0], p[1])).ToList();
         public static List<float[]> FromVectors(IEnumerable<Vector2> pts) => pts.Select(p => new[] { p.X, p.Y }).ToList();
 
+        /// <summary> Hex SHA-256 over the grid layout (tile counts, origin, height range, per tile its length) and every height cell of every tile. </summary>
+        public static string TerrainContentId(DgmTileStore s)
+        {
+            using var h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            h.AppendData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"g3-terrain-v2|{s.TilesX}x{s.TilesY}|{s.OriginEasting:R}|{s.OriginNorthing:R}|{s.ZMin:R}|{s.ZMax:R}|{s.Tiles?.Length ?? 0}")));
+            if (s.Tiles != null) {
+                foreach (var t in s.Tiles) {
+                    h.AppendData(BitConverter.GetBytes(t?.Length ?? -1));
+                    if (t != null) h.AppendData(MemoryMarshal.AsBytes(t.AsSpan()));
+                }
+            }
+            return Convert.ToHexString(h.GetHashAndReset()).ToLowerInvariant();
+        }
+
         public static PlanTerrainRef TerrainRefOf(DgmTileStore s)
         {
             if (s == null) return new PlanTerrainRef();
-            string key = $"{s.TilesX}x{s.TilesY}|{s.OriginEasting:F1}|{s.OriginNorthing:F1}|{s.ZMin:F3}|{s.ZMax:F3}";
-            using var sha = SHA256.Create();
-            string id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(key))).Replace("-", "").Substring(0, 16).ToLowerInvariant();
-            return new PlanTerrainRef { Id = id, Summary = s.Summary ?? "", TilesX = s.TilesX, TilesY = s.TilesY };
+            return new PlanTerrainRef { Id = TerrainContentId(s), Summary = s.Summary ?? "", TilesX = s.TilesX, TilesY = s.TilesY };
         }
     }
 

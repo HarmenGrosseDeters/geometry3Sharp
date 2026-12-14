@@ -44,9 +44,10 @@ namespace LigniteDesktop
     {
         public readonly Vector2 Pos; public readonly double Z;
         public readonly float Yaw, BoomSlew, BoomPitch, WheelSpin;
-        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin)
+        public readonly bool IsCutting;
+        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin, bool isCutting = true)
         {
-            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin;
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin; IsCutting = isCutting;
         }
     }
 
@@ -149,6 +150,7 @@ cbuffer TerrainCB : register(b0)
 
 Texture2DArray<float> HeightTiles : register(t0);
 Texture2D<float> ShadowMap : register(t1);
+Texture2DArray<float> DeltaTiles : register(t2);   // height change since the original DGM, R16_SNORM: value * (zMax - zMin) metres
 
 struct VSIn { float2 GridPos : POSITION; };
 struct PSIn {
@@ -168,6 +170,19 @@ uint LoadRaw(int2 g)
     int lx = g.x - tx * ts;
     int row = ts - 1 - (g.y - ty * ts);
     return (uint)round(HeightTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * 65535.0);
+}
+
+float LoadDelta(int2 g)
+{
+    int ts = (int)TileMeta.z;
+    int maxX = (int)TileMeta.x * ts - 1;
+    int maxY = (int)TileMeta.y * ts - 1;
+    g = clamp(g, int2(0, 0), int2(maxX, maxY));
+    int tx = g.x / ts;
+    int ty = g.y / ts;
+    int lx = g.x - tx * ts;
+    int row = ts - 1 - (g.y - ty * ts);
+    return DeltaTiles.Load(int4(lx, row, ty * (int)TileMeta.x + tx, 0)) * (RingOrigin.w - CamPos.w);
 }
 
 float LoadH(int2 g)
@@ -206,7 +221,7 @@ PSIn VSMain(VSIn input)
     return o;
 }
 
-float3 PitColor(float3 wp, float3 n, bool fresh)
+float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
 {
     // 3D tilted geological horizon (NW regional dip + Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
     float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
@@ -239,6 +254,7 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+    float spoilBlend = saturate((dz - 0.15) / 0.45);
     if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
         // Lagerstaette / Coal-seam overburden thickness mode
         float ob = 380.0 - depth;
@@ -259,13 +275,23 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
             c *= 0.65 + 0.35 * lineMask;
         }
         if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
-    } else if (ViewMeta.x >= 1.5) {
+    }
+    // Dumped spoil (Kippenmaterial, dz > +0.15 m): homogenized sandy-loamy overburden, never painted with virgin geological strata or coal bands
+    if (spoilBlend > 0.001) {
+        float3 spoilFlat = float3(0.76, 0.65, 0.46);
+        float3 spoilSlope = float3(0.65, 0.53, 0.36);
+        float3 spoilCol = lerp(spoilSlope, spoilFlat, smoothstep(0.86, 0.97, n.z));
+        c = lerp(c * lines, spoilCol, spoilBlend);
+        lines = 1.0;
+    } else if (fresh) {
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.30) * 1.08);   // freshly cut virgin strata
+    }
+    if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
         // Crisp 20 m elevation / bedding contours
         float cz = abs(frac(wp.z / 20.0) - 0.5);
         float cMask = smoothstep(0.025, 0.06, cz);
         c *= 0.55 + 0.45 * cMask;
     }
-    if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
     return c * lines * (0.94 + 0.12 * grain);
 }
 
@@ -296,8 +322,27 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
-    bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
-    float3 albedo = PitColor(input.WorldPos, n, fresh);
+    int2 cell = int2(floor(input.WorldPos.xy));
+    bool fresh = (LoadRaw(cell) & 1u) != 0u;
+    float dz = LoadDelta(cell);
+    float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
+    if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
+        // cut / fill difference to the original DGM: cut (lowered) warm, fill (raised) blue, untouched ground grey
+        float t = saturate(sqrt(abs(dz) / 30.0));
+        float3 grey = float3(dot(albedo, float3(0.3, 0.59, 0.11)).xxx) * 0.8 + 0.1;
+        float3 hot = dz < 0.0 ? float3(0.95, 0.35, 0.10) : float3(0.15, 0.45, 0.95);
+        albedo = abs(dz) < 0.05 ? grey : lerp(float3(0.95, 0.92, 0.55), hot, t);
+        float iso = abs(frac(dz / 5.0) - 0.5);
+        if (abs(dz) >= 0.05) albedo *= 0.75 + 0.25 * smoothstep(0.03, 0.08, iso);   // 5 m difference lines
+    } else if (ViewMeta.x >= 3.5) {
+        // slope angle classes: crawler <= 6, conveyor <= 16, dump <= 22, <= 35 steep, above oversteep
+        float deg = degrees(acos(saturate(n.z)));
+        albedo = deg <= 6.0 ? float3(0.20, 0.70, 0.30)
+               : deg <= 16.0 ? float3(0.62, 0.80, 0.22)
+               : deg <= 22.0 ? float3(0.95, 0.82, 0.15)
+               : deg <= 35.0 ? float3(0.95, 0.52, 0.12)
+               : float3(0.85, 0.15, 0.15);
+    }
     float ndl = saturate(dot(n, normalize(SunDir.xyz)));
     float sh = SampleShadow(input.WorldPos, LightViewProj, ViewMeta.y);
     float3 lit = albedo * (0.36 + 0.74 * ndl * sh);
@@ -381,12 +426,14 @@ float4 PSMain(PSIn i) : SV_TARGET
 }
 ";
 
-        // ---- real machine data (Wikipedia / RWE): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
+        // ---- real machine data (Wikipedia): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
         public const float DriveSpeed = 0.12f;          // m/s (about 7 m/min)
         public const float InPlaceTurnRate = 0.02f;     // rad/s turning the undercarriage on the spot
         public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
+        /// <summary> Opacity of planned excavation/dumping volume overlays (0..0.4; default 0.10 keeps terrain clearly visible). </summary>
+        public float VolumeOverlayAlpha = 0.10f;
         public double SimSeconds;
         public int ViewMode;
         public event Action<float> OnFrameTick;
@@ -433,6 +480,9 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         ID3D11Texture2D _heightArray;
         ID3D11ShaderResourceView _heightSRV;
+        ID3D11Texture2D _deltaArray;
+        ID3D11ShaderResourceView _deltaSRV;
+        readonly short[] _deltaBuf = new short[DgmTileStore.TileSize * DgmTileStore.TileSize];
 
         ID3D11Buffer _underVB, _underIB, _superVB, _superIB, _boomVB, _boomIB, _wheelVB, _wheelIB, _ovVB, _ovIB, _volVB, _volIB;
         int _underIdx, _superIdx, _boomIdx, _wheelIdx, _ovIdx, _volIdx;
@@ -657,8 +707,23 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             if (_store == null || _heightArray == null || tileIndices == null) return;
             foreach (int idx in tileIndices)
+            {
                 _ctx.UpdateSubresource(_store.Tiles[idx].AsSpan(), _heightArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                UpdateDeltaSlice(idx);
+            }
         }
+
+        /// <summary> the height change of a tile against the original DGM for the difference view (CPU side in DgmTileStore.ComputeDeltaTile) </summary>
+        void UpdateDeltaSlice(int idx)
+        {
+            if (_store == null || _deltaArray == null || _store.Original == null) return;
+            bool any = _store.ComputeDeltaTile(idx, _deltaBuf);
+            if (any || _deltaTouched.Contains(idx)) {
+                _ctx.UpdateSubresource(_deltaBuf.AsSpan(), _deltaArray, (uint)idx, (uint)(DgmTileStore.TileSize * 2), 0);
+                if (any) _deltaTouched.Add(idx); else _deltaTouched.Remove(idx);
+            }
+        }
+        readonly HashSet<int> _deltaTouched = new HashSet<int>();
 
         public void SetExcavatorSpec(ExcavatorSpec spec)
         {
@@ -998,7 +1063,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             });
             _shadowDsv = _device.CreateDepthStencilView(_shadowTex, new DepthStencilViewDescription(_shadowTex, DepthStencilViewDimension.Texture2D, Format.D32_Float, 0));
             _shadowSrv = _device.CreateShaderResourceView(_shadowTex, new ShaderResourceViewDescription(_shadowTex, ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
-            _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
+            _blendAlpha = _device.CreateBlendState(BlendDescription.NonPremultiplied);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
             _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
 
@@ -1039,6 +1104,9 @@ float4 PSMain(PSIn i) : SV_TARGET
         {
             _heightSRV?.Dispose();
             _heightArray?.Dispose();
+            _deltaSRV?.Dispose();
+            _deltaArray?.Dispose();
+            _deltaTouched.Clear();
             if (_store == null) return;
             var desc = new Texture2DDescription {
                 Width = DgmTileStore.TileSize, Height = DgmTileStore.TileSize,
@@ -1050,6 +1118,10 @@ float4 PSMain(PSIn i) : SV_TARGET
             for (int i = 0; i < _store.Tiles.Length; ++i)
                 _ctx.UpdateSubresource(_store.Tiles[i].AsSpan(), _heightArray, (uint)i, (uint)(DgmTileStore.TileSize * 2), 0);
             _heightSRV = _device.CreateShaderResourceView(_heightArray);
+            desc.Format = Format.R16_SNorm;
+            _deltaArray = _device.CreateTexture2D(desc);   // zero-initialised: no change
+            _deltaSRV = _device.CreateShaderResourceView(_deltaArray);
+            for (int i = 0; i < _store.Tiles.Length; ++i) UpdateDeltaSlice(i);
         }
 
         static void AddBox(List<VertexPNColor> v, List<uint> idx, Vector3 c, Vector3 s, Vector3 col)
@@ -1784,6 +1856,7 @@ float4 PSMain(PSIn i) : SV_TARGET
                 _ctx.PSSetConstantBuffer(0, _terrainCB);
                 _ctx.VSSetShaderResource(0, _heightSRV);
                 _ctx.PSSetShaderResource(0, _heightSRV);
+                if (_deltaSRV != null) _ctx.PSSetShaderResource(2, _deltaSRV);
 
                 float maxExtent = (float)Math.Max(_store.WidthMetres, _store.HeightMetres);
                 var steps = new List<float> { 1f };
@@ -1849,7 +1922,14 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
-            if (_volVB != null && _volIdx > 0) DrawTranslucentSurface(_volVB, _volIB, _volIdx, 0.28f, false);
+            if (_volVB != null && _volIdx > 0 && VolumeOverlayAlpha > 0.005f) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsMesh); // front-face cull avoids double-layering closed volume shells
+                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, VolumeOverlayAlpha);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+            }
 
             _ctx.PSSetShaderResource(1, null);
             _swapChain.Present(1, PresentFlags.None);
@@ -1863,10 +1943,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
                 float a = yaw + slew;
-                float r = (float)_builtSpec.Reach;
-                float wx = (float)ex + MathF.Cos(a) * r;
-                float wy = (float)ey + MathF.Sin(a) * r;
-                float wz = (float)ez + 14f - MathF.Sin(pitch) * r;
+                float dx = (float)_builtSpec.Reach - 4f;
+                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
+                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
+                float wx = (float)ex + MathF.Cos(a) * horiz;
+                float wy = (float)ey + MathF.Sin(a) * horiz;
+                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
                 for (int k = 0; k < 8; ++k) {
                     float ph = (_beltAnimTime * 2.2f + k * 0.37f) % 1f;
                     float ang = k * 0.9f + _beltAnimTime;
@@ -1879,7 +1961,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowHeroExcavator && _swingTcs != null && _cur.Cutting)
                 EmitWheelDust(ExcX, ExcY, ExcZ, ExcYaw, ExcSlew, ExcBoomPitch);
             foreach (var ep in _autoExcPoses)
-                EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
+                if (ep.IsCutting)
+                    EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
 
             if (_hasActiveFlow || _autoExcPoses.Count > 0) {
                 foreach (var sp in _spreaderPoses) {
@@ -1986,7 +2069,7 @@ float4 PSMain(PSIn i) : SV_TARGET
 
         void DisposeD3D11()
         {
-            _heightSRV?.Dispose(); _heightArray?.Dispose();
+            _heightSRV?.Dispose(); _heightArray?.Dispose(); _deltaSRV?.Dispose(); _deltaArray?.Dispose();
             _underVB?.Dispose(); _underIB?.Dispose(); _superVB?.Dispose(); _superIB?.Dispose();
             _boomVB?.Dispose(); _boomIB?.Dispose(); _wheelVB?.Dispose(); _wheelIB?.Dispose();
             _spUnderVB?.Dispose(); _spUnderIB?.Dispose(); _spSuperVB?.Dispose(); _spSuperIB?.Dispose();
