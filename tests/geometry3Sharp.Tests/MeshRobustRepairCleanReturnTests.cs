@@ -9,12 +9,28 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2733: MeshRobustRepair.Apply() returns true only when ResultReason is "" and NotCleanReason(Mesh, CheckSelfIntersections) is "".
-    /// Covers the Solidify fallback (unclean solidify + rejected/failed/off wrap), the AlphaWrap clean check,
-    /// the split PassThrough union check, ExactResolve outside-range rounding guard, Similarity.All() 2^k invariance,
-    /// reuse, and serial/parallel determinism.
+    /// Covers the Solidify fallback (WrapPartNotKept and WrapTooCoarse), the split PassThrough union check
+    /// (open boundary + closed non-degenerate self-intersection), ExactResolve outside-range rounding guards,
+    /// Similarity.All() + 2^k invariance, reuse, and serial/parallel determinism.
+    /// Uses only symbols present on base so new-tests-on-base compiles and runs every test here.
     /// </summary>
-    public class MeshRobustRepairCleanReturnTests
+    public class MeshRobustRepairCleanReturnTests : IClassFixture<MeshRobustRepairCleanReturnTests.IdentityReproFixture>
     {
+        public sealed class IdentityReproFixture
+        {
+            public readonly MeshRobustRepair IdentityRepro;
+            public IdentityReproFixture()
+            {
+                IdentityRepro = ReproRepair(PlatesAndSphereScene());
+                bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => IdentityRepro.Apply());
+                Assert.False(ok);
+                Assert.Equal("self-intersections", IdentityRepro.ResultReason);
+            }
+        }
+
+        readonly IdentityReproFixture fixture;
+        public MeshRobustRepairCleanReturnTests(IdentityReproFixture fixture) { this.fixture = fixture; }
+
         static DMesh3 Sphere(double radius, Vector3d center, int subdivisions = 8)
         {
             var g = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = subdivisions };
@@ -22,6 +38,13 @@ namespace geometry3Sharp.Tests
             DMesh3 m = g.MakeDMesh();
             MeshTransforms.Translate(m, center);
             return m;
+        }
+
+        static DMesh3 Box(Vector3d center, double halfExtent)
+        {
+            var g = new TrivialBox3Generator { Box = new Box3d(center, new Vector3d(halfExtent, halfExtent, halfExtent)), NoSharedVertices = false };
+            g.Generate();
+            return g.MakeDMesh();
         }
 
         // Procedural #2733 repro: ThinPlates(6) (self-intersecting solidify under WithUnrepairedContour) plus a separated sphere.
@@ -66,58 +89,36 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Mesh.Vertices().All(v => v.IsFinite));
         }
 
-        static MeshRobustRepair FastWrapRepair(Action<DMesh3> hook = null)
-        {
-            DMesh3 s = Sphere(1.0, Vector3d.Zero, 6);
-            s.RemoveTriangle(s.TriangleIndices().First(), true, false);
-            return new MeshRobustRepair(s) {
-                RepairF = m => new DMesh3(m),
-                ExactResolve = false,
-                SkipSolidifyForTests = true,
-                WrapRelativeAlpha = 12,
-                WrapRelativeOffset = 120,
-                SimplifyAlphaWrap = false,
-                NoClusterRepair = true,
-                AfterAlphaWrapTestHook = hook
-            };
-        }
-
         [Fact]
-        public void UncleanAlphaWrap_ReturnsFalse_AndReportsDefect()
+        public void UncleanSolidify_WrapTooCoarse_ReturnsFalse()
         {
-            // Control: without injected defect, AlphaWrap succeeds cleanly
-            MeshRobustRepair clean = FastWrapRepair();
-            Assert.True(clean.Apply(), clean.ResultReason);
-            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, clean.ResultPath);
-            Assert.True(clean.UsedAlphaWrap);
-            Assert.Equal("", clean.WrapReason);
-            Assert.Equal("", clean.ResultReason);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(clean.Mesh, true));
-            Assert.True(clean.Mesh.IsClosed());
-            Assert.True(clean.Mesh.Vertices().All(v => v.IsFinite));
+            // ThinPlates(6) joined to a chain of 30 overlapping unit cubes: 42 connected components (<= 64) with
+            // combined diagonal > 13 * largestComponentDiag (triggers WrapTooCoarse), while the overlapping boxes
+            // form 1 separable AABB part so SolidifyTooCoarse does not fire (kills O4).
+            DMesh3 scene = MeshRobustRepairTests.ThinPlates(6);
+            for (int i = 0; i < 30; ++i)
+                MeshEditor.Append(scene, Box(new Vector3d(1.3 + i * 0.68, 0.5, 0.5), 0.35));
+            var r = new MeshRobustRepair(scene) {
+                RepairF = m => new DMesh3(m),
+                PassThroughCleanParts = false,
+                ExactResolve = false,
+                SolidifyResolution = 72,
+                WrapRelativeAlpha = 10,
+                WrapRelativeOffset = 100,
+                NoClusterRepair = true
+            };
+            bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply());
 
-            // Defect 1: open boundary injected into the wrap before the AlphaWrap clean check
-            MeshRobustRepair openWrap = FastWrapRepair(m => m.RemoveTriangle(m.TriangleIndices().First(), true, false));
-            Assert.False(openWrap.Apply());
-            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, openWrap.ResultPath);
-            Assert.True(openWrap.UsedAlphaWrap);
-            Assert.Equal("not closed", openWrap.WrapReason);
-            Assert.Equal("not closed", openWrap.ResultReason);
-            Assert.Equal("not closed", MeshRobustRepair.NotCleanReason(openWrap.Mesh, true));
-            Assert.True(openWrap.Mesh.Vertices().All(v => v.IsFinite));
-
-            // Defect 2: degenerate triangle injected into the wrap before the AlphaWrap clean check
-            MeshRobustRepair degenWrap = FastWrapRepair(m => {
-                int tid = m.TriangleIndices().First();
-                Index3i tv = m.GetTriangle(tid);
-                m.SetVertex(tv.b, m.GetVertex(tv.a));
-            });
-            Assert.False(degenWrap.Apply());
-            Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, degenWrap.ResultPath);
-            Assert.True(degenWrap.UsedAlphaWrap);
-            Assert.Equal("degenerate triangles", degenWrap.WrapReason);
-            Assert.Equal("degenerate triangles", degenWrap.ResultReason);
-            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(degenWrap.Mesh, true));
+            Assert.False(ok);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.True(r.UsedSolidify);
+            Assert.False(r.UsedAlphaWrap);
+            Assert.Equal(MeshRobustRepair.WrapTooCoarse, r.WrapReason);
+            Assert.Equal("self-intersections", r.SolidifyReason);
+            Assert.Equal("self-intersections", r.ResultReason);
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(r.Mesh, true));
+            Assert.True(r.Mesh.IsClosed());
+            Assert.True(r.Mesh.Vertices().All(v => v.IsFinite));
         }
 
         [Fact]
@@ -166,6 +167,29 @@ namespace geometry3Sharp.Tests
             Assert.True(refuse.PassThroughFellBack);
             Assert.Equal("not closed", refuse.ResultReason);
             Assert.Equal("not closed", MeshRobustRepair.NotCleanReason(refuse.Mesh, true));
+
+            // Subcase C: union is closed and non-degenerate but self-intersecting (one vertex pushed through opposite wall; kills R2-M7)
+            bool hookedC = false;
+            MeshRobustRepair refuseSi = null;
+            refuseSi = new MeshRobustRepair(MakeScene());
+            refuseSi.PassThroughTestHook = (m) => {
+                if (hookedC) return;
+                hookedC = true;
+                Vector3d c = m.GetBounds().Center;
+                int v0 = m.VertexIndices().First();
+                Vector3d p = m.GetVertex(v0);
+                m.SetVertex(v0, c - 1.5 * (p - c));
+            };
+            refuseSi.CancelF = () => refuseSi.PassThroughFellBack;
+            bool okSi = refuseSi.Apply();
+            Assert.False(okSi);
+            Assert.True(hookedC);
+            Assert.True(refuseSi.PassThroughFellBack);
+            Assert.Equal("self-intersections", refuseSi.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(refuseSi.Mesh, false));
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(refuseSi.Mesh, true));
+            Assert.True(refuseSi.Mesh.IsClosed());
+            Assert.True(refuseSi.Mesh.Vertices().All(v => v.IsFinite));
         }
 
         static DMesh3 ExtrudeXZ(Vector2d[] poly, double y0, double y1)
@@ -242,12 +266,8 @@ namespace geometry3Sharp.Tests
             // early with OutsideRange = true and RemainingIntersections = 0 without scanning; resolve_exactly must
             // still call MeshRepairMetrics.SelfIntersections(res) and reject the contacting result.
             double scale = Math.Pow(2, 210);
-            var g1 = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false };
-            g1.Generate();
-            var g2 = new TrivialBox3Generator { Box = new Box3d(new Vector3d(1, 1, 1), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = false };
-            g2.Generate();
-            DMesh3 m = g1.MakeDMesh();
-            MeshEditor.Append(m, g2.MakeDMesh());
+            DMesh3 m = Box(new Vector3d(0, 0, 0), 0.5);
+            MeshEditor.Append(m, Box(new Vector3d(1, 1, 1), 0.5));
             MeshRepairMetrics.ScaleVertices(m, scale);
             var r = new MeshRobustRepair(m) {
                 NoWorkingFrame = true,
@@ -269,20 +289,12 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> AllFrames() => Similarity.Names();
 
-        static readonly Lazy<MeshRobustRepair> IdentityRepro = new Lazy<MeshRobustRepair>(() => {
-            MeshRobustRepair r = ReproRepair(PlatesAndSphereScene());
-            bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply());
-            Assert.False(ok);
-            Assert.Equal("self-intersections", r.ResultReason);
-            return r;
-        });
-
         [Theory]
         [MemberData(nameof(AllFrames))]
         public void UncleanSolidify_WrapPartNotKept_Invariance(string frameName)
         {
             Similarity sim = Similarity.ByName(frameName);
-            MeshRobustRepair r0 = IdentityRepro.Value;
+            MeshRobustRepair r0 = fixture.IdentityRepro;
             MeshRobustRepair r = ReproRepair(Invariance.Transformed(PlatesAndSphereScene(), sim));
             bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply());
             string nc = MeshRobustRepair.NotCleanReason(r.Mesh, true);

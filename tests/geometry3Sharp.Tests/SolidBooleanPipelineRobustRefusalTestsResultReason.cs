@@ -14,10 +14,27 @@ namespace geometry3Sharp.Tests
     /// RepairedInputs empty), while clean repairs keep ResultReason == "".
     /// The unclean case is reachable only through test hooks (no alpha wrap or invalid wrap alpha, the contour's repair skipped).
     /// </summary>
-    public class SolidBooleanPipelineRobustRefusalTestsResultReason
+    public class SolidBooleanPipelineRobustRefusalTestsResultReason : IClassFixture<SolidBooleanPipelineRobustRefusalTestsResultReason.IdentityRefusalFixture>
     {
+        public sealed class IdentityRefusalFixture
+        {
+            public readonly SolidBooleanPipeline UncleanIdentity;
+            public readonly SolidBooleanPipeline CleanIdentity;
+            public IdentityRefusalFixture()
+            {
+                UncleanIdentity = MeshRobustRepairTests.WithUnrepairedContour(() => {
+                    var q = InFrame(Similarity.Identity, UncleanSetup);
+                    Assert.False(q.Compute());
+                    return q;
+                });
+                CleanIdentity = InFrame(Similarity.Identity, PlatesSetup);
+                Assert.True(CleanIdentity.Compute(), CleanIdentity.Error);
+            }
+        }
+
         readonly ITestOutputHelper o;
-        public SolidBooleanPipelineRobustRefusalTestsResultReason(ITestOutputHelper output) { o = output; }
+        readonly IdentityRefusalFixture fixture;
+        public SolidBooleanPipelineRobustRefusalTestsResultReason(ITestOutputHelper output, IdentityRefusalFixture fixture) { o = output; this.fixture = fixture; }
 
         const ExactMeshBoolean.Operations U = ExactMeshBoolean.Operations.Union;
 
@@ -35,6 +52,8 @@ namespace geometry3Sharp.Tests
             return plates;
         }
 
+        // NoClusterRepair = true: test the whole-scene unclean solidify refusal directly (now that unclean solidify returns false,
+        // apply_checked_whole would otherwise enter per-cluster repair on multi-cluster inputs)
         static void PlatesSetup(MeshRobustRepair x) { x.RepairF = m => new DMesh3(m); x.ExactResolve = false; x.SolidifyResolution = 16; x.NoClusterRepair = true; }
         static void UncleanSetup(MeshRobustRepair x) { PlatesSetup(x); x.AlphaWrapFallback = false; }
         static void WrapFailsSetup(MeshRobustRepair x) { PlatesSetup(x); x.WrapRelativeAlpha = 0; }
@@ -153,7 +172,7 @@ namespace geometry3Sharp.Tests
             Assert.Empty(Entries(p));
             Assert.Contains("self-intersections", p.Error);
             if (s.IsExact) {
-                SolidBooleanPipeline r = MeshRobustRepairTests.WithUnrepairedContour(() => { var q = InFrame(Similarity.Identity, UncleanSetup); Assert.False(q.Compute()); return q; });
+                SolidBooleanPipeline r = fixture.UncleanIdentity;
                 Assert.Equal(r.Status, p.Status);
                 Assert.Equal(r.Error, p.Error);
             }
@@ -172,8 +191,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Entries(p)[0].ResultReason);
             Assert.True(p.Report.Clean, p.Report.NotCleanReason);
             if (s.IsExact) {
-                SolidBooleanPipeline r = InFrame(Similarity.Identity, PlatesSetup);
-                Assert.True(r.Compute(), r.Error);
+                SolidBooleanPipeline r = fixture.CleanIdentity;
                 Assert.Equal(Key(r), Key(p));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(ResultChecks.Volume(r.Result)),
                     BitConverter.DoubleToInt64Bits(ResultChecks.Volume(p.Result) / (s.Scale * s.Scale * s.Scale)));
