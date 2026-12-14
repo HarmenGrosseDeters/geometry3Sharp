@@ -2,7 +2,7 @@
 
 The "Then and Now" series revisits the topics introduced in the original [Gradientspace geometry3Sharp tutorials](../upstream-history-and-tutorials.md) (written for `geometry3Sharp 1.0.324`) and runs the exact same procedural inputs through both the classic 1.0.324 API route and the modern routes added in this fork.
 
-Every tutorial here uses original prose, links back to the original blog post, and backs its claims with a compiled, test-verified C# example under [docs/examples/](../../examples/) checked by `DocExamplesTests`.
+Every tutorial here uses original prose, links back to the original blog post, pulls its C# snippets directly from tested sources under [docs/examples/](../../examples/) (`DocExamplesTests`), and ships deterministic renders generated from compiled code (`tools/DocRender`).
 
 ---
 
@@ -18,5 +18,5 @@ Every tutorial here uses original prose, links back to the original blog post, a
 ## Related Indexes
 
 - [Operations Guide & Master Index](../../OPERATIONS.md) — full task-to-class table and compiled examples.
-- [Upstream History, Tutorials, and Unity Interop](../upstream-history-and-tutorials.md) — links to all eight original 2017–2018 Gradientspace posts.
+- [Upstream History and Engine Interop](../upstream-history-and-tutorials.md) — links to all eight original 2017–2018 Gradientspace posts.
 - [Changes for Users of geometry3Sharp 1.0.324](../../UPSTREAM_CHANGES.md) — detailed list of behavior, precision, and determinism changes.
