@@ -20,7 +20,7 @@ namespace LigniteDesktop
     }
 
     /// <summary>
-    /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer, e.g. RWE 755/756)
+    /// Simulates a 240,000 m3/d class 3-belt spreader (Absetzer)
     /// coupled to a 4-crawler belt tripper car (Bandschleifenwagen / BSW) on the dump bench conveyor.
     /// Uses a continuous state machine (DumpingSlew / AdvancingAlongBelt with Pendelbetrieb reversal)
     /// so the BSW and spreader never teleport along the conveyor.
