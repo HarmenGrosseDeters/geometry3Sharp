@@ -292,7 +292,7 @@ namespace g3cli
                     };
                     if (repair.Apply() == false)
                         throw new CommandException(ResultCodes.OperationFailed,
-                            "MeshRobustRepair failed" + (repair.ResultReason == MeshRobustRepair.ScaleDisparity || repair.ResultReason == MeshRobustRepair.ScaleNotFinite ? ": " + repair.ResultReason
+                            "MeshRobustRepair failed" + (repair.ResultReason != "" && repair.ResultReason != "not repaired" ? ": " + repair.ResultReason
                                 : repair.FallbackReason != "" ? " (repair result: " + repair.FallbackReason + ", solidify gave no surface)" : ""),
                             new JsonObject() {
                                 ["result_reason"] = repair.ResultReason == "" ? null : repair.ResultReason, ["result_code"] = ReasonCode(repair.ResultReason),

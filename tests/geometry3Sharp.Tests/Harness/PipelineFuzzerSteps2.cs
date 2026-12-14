@@ -74,8 +74,8 @@ namespace geometry3Sharp.Tests
     }
 
     /// <summary>
-    /// MeshRobustRepair of a copy: Apply() true is a clean solid (closed) unless ResultReason names a defect (an unclean solidify result,
-    /// documented: then nothing is claimed); false with a ResultReason is a documented refusal (a no-op), false without one is a finding
+    /// MeshRobustRepair of a copy: Apply() true is always a clean solid (closed) with empty ResultReason (#2733);
+    /// false with a ResultReason is a documented refusal (a no-op), false without one is a finding
     /// </summary>
     public sealed class RobustRepairStep : PipelineStep
     {
@@ -85,8 +85,9 @@ namespace geometry3Sharp.Tests
             var r = new MeshRobustRepair(new DMesh3(m));
             bool ok = r.Apply();
             if (!ok) return string.IsNullOrEmpty(r.ResultReason) ? FuzzStepResult.Fail("Apply() false without a ResultReason") : FuzzStepResult.Skip();
+            if (!string.IsNullOrEmpty(r.ResultReason)) return FuzzStepResult.Fail("Apply() true with ResultReason: " + r.ResultReason);
             if (r.Mesh == null || r.Mesh.TriangleCount == 0) return FuzzStepResult.Fail("Apply() true with an empty result");
-            return new FuzzStepResult { Mesh = new DMesh3(r.Mesh, true), Keeps = r.ResultReason == "", Solid = r.ResultReason == "" };
+            return new FuzzStepResult { Mesh = new DMesh3(r.Mesh, true), Keeps = true, Solid = true };
         }
     }
 
