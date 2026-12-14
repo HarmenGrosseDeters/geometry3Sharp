@@ -116,7 +116,7 @@ class Decide(unittest.TestCase):
 
     def test_main_prints_the_suites(self):
         import io, contextlib, unittest.mock as um
-        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"workflow_runs": []}, {"jobs": jobs("success")}]), \
+        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"jobs": jobs("success")}]), \
                 um.patch.object(mb, "git_diff", return_value=["tools/a.py"]):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -245,13 +245,12 @@ class Bisect(unittest.TestCase):
             bis.check_command(None, None)
 
 
-class TrainRunsCountAsTested(unittest.TestCase):
-    def test_a_run_of_a_staging_branch_tested_masters_head(self):
-        # master was fast-forwarded to the head that train/... tested: the scheduled run has nothing new to test
+class TrainRunsDoNotCountAsTested(unittest.TestCase):
+    def test_a_run_of_a_train_branch_is_not_a_master_run(self):
+        # (the train PR's run has no isolated/time-rule: master's own batched run tests the merge commit)
         runs = [run(5, HEAD, "train/20261214-120000"), run(2, OLD)]
-        full, reason, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
-        self.assertFalse(full)
-        self.assertIn("already tested", reason)
+        full, _, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
+        self.assertTrue(full)
 
     def test_other_branches_are_still_ignored(self):
         runs = [run(5, HEAD, "feature/x"), run(2, OLD)]
@@ -643,6 +642,20 @@ class RealGit(unittest.TestCase):
                 os.chdir(cwd)
 
 
+    def test_the_flag_filter_runs_before_any_git_process(self):
+        from unittest import mock
+        git = mt.Git()
+        bad = (("push", "--force", "origin", "x"), ("push", "-f", "origin", "x"), ("push", "origin", "+x:y"), ("push", "--delete", "origin", "x"),
+               ("push", "-d", "origin", "x"), ("push", "--force-with-lease", "origin", "x"))
+        with mock.patch.object(mt.subprocess, "run") as run:
+            for args in bad:
+                with self.assertRaises(RuntimeError, msg=str(args)):
+                    git.run(*args)
+            self.assertFalse(run.called)            # refused before git was started
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            git.run("push", "-q", "origin", "train/x:refs/heads/train/x")
+            self.assertTrue(run.called)             # and a plain push is not refused
+
     def test_guards_no_force_no_foreign_branch_clean_clone_right_origin(self):
         import os, tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -658,7 +671,7 @@ class RealGit(unittest.TestCase):
                 git = mt.Git("owner/name")
                 with self.assertRaises(RuntimeError):
                     git.start("train/x", base)                      # origin is not owner/name
-                git = mt.Git(os.path.basename(origin))
+                git = mt.Git("o")          # (check_clone strips ".git" from the origin url: "o.git" would never match)
                 with self.assertRaises(RuntimeError):
                     git.start("master", base)                       # not a train/ branch
                 with self.assertRaises(RuntimeError):
@@ -667,6 +680,10 @@ class RealGit(unittest.TestCase):
                             ("push", "--delete", "origin", "x"), ("push", "--force-with-lease", "origin", "x")):
                     with self.assertRaises(RuntimeError):
                         git.run(*bad)
+                git.check_clone()                                   # positive: clean tree, right origin
+                git.start("train/ok", base)                         # positive: a train/ branch starts
+                git.push("train/ok")                                # positive: and is pushed (a new branch)
+                self.assertEqual(self.sh(origin, "rev-parse", "train/ok"), base)
                 open(os.path.join(work, "dirty"), "w").close()
                 with self.assertRaises(RuntimeError):
                     git.check_clone()                               # untracked file: not a throwaway clone
