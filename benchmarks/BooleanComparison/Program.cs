@@ -362,7 +362,7 @@ static class Program
                     var pr = pb.Rounding;
                     probe.Add(new Dictionary<string, object> {
                         ["factor"] = factor, ["ok"] = pok, ["ms"] = psw.ElapsedMilliseconds, ["tris"] = pok ? pb.Result.TriangleCount : -1, ["volume"] = vol,
-                        ["clean"] = pb.RoundingClean, ["remaining_degenerate"] = pr?.RemainingDegenerate ?? -1, ["remaining_intersections"] = pr?.RemainingIntersections ?? -1,
+                        ["clean"] = pb.RoundingClean, ["not_clean_reason"] = pok ? MeshRobustRepair.NotCleanReason(pb.Result) : "failed", ["remaining_degenerate"] = pr?.RemainingDegenerate ?? -1, ["remaining_intersections"] = pr?.RemainingIntersections ?? -1,
                         ["max_drift"] = Finite(pr?.MaxDrift ?? double.NaN), ["max_length"] = Finite(pr?.MaxLength ?? double.NaN),
                         ["smallest_rejected_drift"] = Finite(pr?.SmallestRejectedDrift ?? double.NaN), ["evaluations"] = pr?.Evaluations ?? -1,
                         ["removed_components"] = pr?.RemovedComponents ?? -1 });
