@@ -13,6 +13,10 @@ namespace geometry3Sharp.Tests
         public System.Collections.Generic.Dictionary<string, int> New = new System.Collections.Generic.Dictionary<string, int>();
         public System.Collections.Generic.Dictionary<string, int> Fixed = new System.Collections.Generic.Dictionary<string, int>();
         public Diag(DMesh3 m) : base(m) { }
+        public DMeshAABBTree3 Tree2;
+        // independent classifier: a point just off the triangle on the side of its normal lies inside the input
+        public bool Inv2(int t) { Vector3d n = mesh.GetTriNormal(t); Vector3d p = mesh.GetTriCentroid(t) + 1e-3 * n; return Tree2.IsInside(p); }
+        public bool Inv(int t, bool second) => second ? Inv2(t) : Inv(t);
         bool Inv(int t) { int nt = Tree.FindNearestTriangle(mesh.GetTriCentroid(t)); return !(mesh.GetTriNormal(t).Dot(Input.GetTriNormal(nt)) > 0); }
         System.Collections.Generic.HashSet<int> InvSet()
         {
@@ -29,19 +33,31 @@ namespace geometry3Sharp.Tests
             foreach (int v in new[] { ev.a, ev.b }) foreach (int t in mesh.VtxTrianglesItr(v)) ring.Add(t);
             var before = new System.Collections.Generic.HashSet<int>();
             foreach (int t in ring) if (Inv(t)) before.Add(t);
+            Index2i et = mesh.GetEdgeT(edgeID);
+            var pre = new System.Collections.Generic.List<string>();
+            if (Trace != null) foreach (int pt in new[] { et.a, et.b }) if (pt != DMesh3.InvalidID) { Index3i q = mesh.GetTriangle(pt); pre.Add($"parent {pt} inv={Inv(pt)} inv2={Inv2(pt)} area={mesh.GetTriArea(pt):E2}"); }
             ProcessResult r = base.ProcessEdge(edgeID);
             if (r == ProcessResult.Ok_Collapsed || r == ProcessResult.Ok_Flipped || r == ProcessResult.Ok_Split) {
                 var ring2 = new System.Collections.Generic.HashSet<int>();
                 foreach (int v in new[] { ev.a, ev.b }) if (mesh.IsVertex(v)) foreach (int t in mesh.VtxTrianglesItr(v)) ring2.Add(t);
                 int after = 0; foreach (int t in ring2) if (Inv(t)) after++;
-                if (after > before.Count) Add(r.ToString(), after - before.Count);
+                if (after > before.Count) {
+                    Add(r.ToString(), after - before.Count);
+                    if (Trace != null && r == ProcessResult.Ok_Split) {
+                        Trace($"SPLIT birth edge {edgeID}: {string.Join(" | ", pre)}");
+                        foreach (int t in ring2) if (Inv(t) && !before.Contains(t)) {
+                            Vector3d c = mesh.GetTriCentroid(t); Target.Project(c, out Vector3d nt);
+                            Trace($"   new inverted {t} inv2={Inv2(t)} n.dot(target)={mesh.GetTriNormal(t).Dot(nt):F2} area={mesh.GetTriArea(t):E2} faces-against-target-by-api={mesh.GetTriNormal(t).Dot(nt) <= 0}");
+                        }
+                    }
+                }
                 if (after < before.Count) Fixed[r.ToString()] = (Fixed.TryGetValue(r.ToString(), out int f) ? f : 0) + before.Count - after;
             }
             return r;
         }
         System.Collections.Generic.HashSet<int> mark;
         System.Collections.Generic.Dictionary<int, (Vector3d n, double area, Vector3d a, Vector3d b, Vector3d c)> snap;
-        public System.Action<string> Log;
+        public System.Action<string> Log; public System.Action<string> Trace; public IOrientedProjectionTarget Target;
         protected override void begin_smooth() {
             mark = InvSet(); snap = new System.Collections.Generic.Dictionary<int, (Vector3d, double, Vector3d, Vector3d, Vector3d)>();
             foreach (int t in mesh.TriangleIndices()) { Index3i tr = mesh.GetTriangle(t); snap[t] = (mesh.GetTriNormal(t), mesh.GetTriArea(t), mesh.GetVertex(tr.a), mesh.GetVertex(tr.b), mesh.GetVertex(tr.c)); }
@@ -77,19 +93,24 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = RemesherIssueCasesTests.RoundedCylinder(0.1, 10, 16);
             DMesh3 m = new DMesh3(input);
-            Remesher r = RemesherIssueCasesTests.Remesher(m, input, edge, minQuality: q);
+            bool tnc = Environment.GetEnvironmentVariable("TNC") == "1";
+            Remesher r = RemesherIssueCasesTests.Remesher(m, input, edge, minQuality: q, targetNormal: tnc);
+            var treeI = new DMeshAABBTree3(input, true); treeI.WindingNumber(Vector3d.Zero);
+            var sb2 = new StringBuilder($"classifier2 edge {edge} q {q} tnc {tnc}: ");
             var sb = new StringBuilder($"edge {edge} q {q}: ");
             for (int k = 1; k <= 30; ++k) {
                 r.BasicRemeshPass();
                 sb.Append($"{k}:{RemesherIssueCasesTests.InvertedTriangles(m, input)}/{MeshRepairMetrics.SelfIntersections(m)} ");
+                int inv2 = 0; foreach (int t in m.TriangleIndices()) { int nt = treeI.FindNearestTriangle(m.GetTriCentroid(t)); if (m.GetTriNormal(t).Dot(input.GetTriNormal(nt)) < -0.5) inv2++; }
+                sb2.Append($"{k}:{inv2} ");
             }
-            o.WriteLine(sb.ToString());
+            o.WriteLine(sb.ToString()); o.WriteLine(sb2.ToString());
             if (q == 0.2 && edge == 0.1) {
                 var m3 = new DMesh3(input);
                 var dg = new Diag(m3) { SmoothSpeedT = 0.5, PreventTargetNormalFlips = Environment.GetEnvironmentVariable("TNC") == "1", MinTriangleQuality = q, Input = input, Tree = new DMeshAABBTree3(input, true) };
                 dg.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(input)));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(dg, 30);
-                dg.SetTargetEdgeLength(edge); dg.Log = o.WriteLine;
+                dg.SetTargetEdgeLength(edge); dg.Trace = o.WriteLine; dg.Tree2 = dg.Tree; dg.Target = (IOrientedProjectionTarget)MeshProjectionTarget.Auto(new DMesh3(input));
                 for (int k = 1; k <= 20; ++k) dg.BasicRemeshPass();
                 o.WriteLine("NEW inverted triangles by source over 20 passes: " + string.Join(", ", System.Linq.Enumerable.Select(dg.New, kv => kv.Key + "=" + kv.Value)) + " | removed by: " + string.Join(", ", System.Linq.Enumerable.Select(dg.Fixed, kv => kv.Key + "=" + kv.Value)));
                 DMesh3 m2 = new DMesh3(input);
