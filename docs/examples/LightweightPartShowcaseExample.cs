@@ -32,7 +32,7 @@ namespace g3.Examples
         public sealed class InfillResult
         {
             public DMesh3 InsetCore;
-            public DMesh3 TpmsSheet;
+            public DMesh3 TpmsNetwork;
             public DMesh3 LightweightBracket;
             public string InsetCleanReason;
             public string TpmsCleanReason;
@@ -62,8 +62,14 @@ namespace g3.Examples
             public int FaceCount;
             public int QuadCount;
             public double QuadFractionPct;
+            public int ObjRoundTripVertices;
             public int ObjRoundTripFaces;
+            public bool ObjTopologyExact;
+            public double ObjMaxVertexDrift;
+            public int PlyRoundTripVertices;
             public int PlyRoundTripFaces;
+            public bool PlyTopologyExact;
+            public double PlyMaxVertexDrift;
             public double HausdorffUpper;
         }
 
@@ -150,7 +156,7 @@ namespace g3.Examples
             var inset = new MeshMiteredOffset {
                 Mesh = solidBracket,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = 3.0 * scale,
+                Distance = 3.25 * scale,
                 MiterLimit = 4.0
             };
             if (!inset.Compute() || !inset.RoundingClean || inset.Result == null)
@@ -174,7 +180,7 @@ namespace g3.Examples
             if (tpms.Status != TpmsStatus.Ok)
                 throw new InvalidOperationException("Gyroid infill generation failed: " + tpms.Status + " - " + tpms.Message);
 
-            // Subtract internal void pockets (insetCore \ GyroidSheet) from the solid bracket in one symbolic DAG.
+            // Subtract internal void pockets (insetCore \ GyroidNetwork) from the solid bracket in one symbolic DAG.
             ExactMesh voidPockets = ExactMesh.FromDMesh(inset.Result).Difference(ExactMesh.FromDMesh(tpms.Mesh));
             DMesh3 lightweightBracket = ExactMesh.FromDMesh(solidBracket)
                 .Difference(voidPockets)
@@ -187,7 +193,7 @@ namespace g3.Examples
 
             return new InfillResult {
                 InsetCore = inset.Result,
-                TpmsSheet = tpms.Mesh,
+                TpmsNetwork = tpms.Mesh,
                 LightweightBracket = lightweightBracket,
                 InsetCleanReason = MeshRobustRepair.NotCleanReason(inset.Result),
                 TpmsCleanReason = MeshRobustRepair.NotCleanReason(tpms.Mesh),
@@ -204,8 +210,9 @@ namespace g3.Examples
 
             // <snippet:lightweight_part_tet_mesh>
             var tetGen = new MeshTetrahedralization(solidBracket) {
-                RelativeAlpha = 16,
-                RelativeOffset = 200
+                RelativeAlpha = 40,
+                RelativeOffset = 600,
+                CreaseAngleDegrees = 30
             };
             if (!tetGen.Compute() || tetGen.Status != MeshTetrahedralization.TetStatus.Success || tetGen.Result == null)
                 throw new InvalidOperationException("Bracket tetrahedralization failed: " + tetGen.Status + " - " + tetGen.Error);
@@ -281,6 +288,9 @@ namespace g3.Examples
             }
             // </snippet:lightweight_part_quad_remesh>
 
+            ComparePolyMeshRoundTrip(quadMesh, objBack, out bool objTopoExact, out double objDrift);
+            ComparePolyMeshRoundTrip(quadMesh, plyBack, out bool plyTopoExact, out double plyDrift);
+
             int quadFaces = 0;
             for (int f = 0; f < quadMesh.FaceCount; ++f) {
                 if (quadMesh.FaceVertexCount(f) == 4)
@@ -303,8 +313,14 @@ namespace g3.Examples
                 FaceCount = quadMesh.FaceCount,
                 QuadCount = quadFaces,
                 QuadFractionPct = 100.0 * quadFaces / Math.Max(1, quadMesh.FaceCount),
+                ObjRoundTripVertices = objBack.VertexCount,
                 ObjRoundTripFaces = objBack.FaceCount,
+                ObjTopologyExact = objTopoExact,
+                ObjMaxVertexDrift = objDrift,
+                PlyRoundTripVertices = plyBack.VertexCount,
                 PlyRoundTripFaces = plyBack.FaceCount,
+                PlyTopologyExact = plyTopoExact,
+                PlyMaxVertexDrift = plyDrift,
                 HausdorffUpper = h.UpperBound
             };
         }
@@ -363,6 +379,43 @@ namespace g3.Examples
                 EnvelopeEpsilon = envelopeEps,
                 MaxDeviationSetting = maxDevBound
             };
+        }
+
+        static void ComparePolyMeshRoundTrip(
+            DPolyMesh original,
+            DPolyMesh loaded,
+            out bool topologyExact,
+            out double maxVertexDrift)
+        {
+            topologyExact = original.VertexCount == loaded.VertexCount && original.FaceCount == loaded.FaceCount;
+            if (topologyExact) {
+                for (int f = 0; f < original.FaceCount; ++f) {
+                    int[] fa = original.GetFace(f);
+                    int[] fb = loaded.GetFace(f);
+                    if (fa.Length != fb.Length) {
+                        topologyExact = false;
+                        break;
+                    }
+                    for (int k = 0; k < fa.Length; ++k) {
+                        if (fa[k] != fb[k]) {
+                            topologyExact = false;
+                            break;
+                        }
+                    }
+                    if (!topologyExact)
+                        break;
+                }
+            }
+
+            int nVerts = Math.Min(original.VertexCount, loaded.VertexCount);
+            maxVertexDrift = 0.0;
+            for (int v = 0; v < nVerts; ++v) {
+                double d = (original.GetVertex(v) - loaded.GetVertex(v)).Length;
+                if (d > maxVertexDrift)
+                    maxVertexDrift = d;
+            }
+            if (original.VertexCount != loaded.VertexCount)
+                maxVertexDrift = double.PositiveInfinity;
         }
 
         static DMesh3 BuildGussetPrism(double xMin, double xMax, double yMin, double yMax)

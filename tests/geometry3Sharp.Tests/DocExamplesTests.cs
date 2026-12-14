@@ -1726,26 +1726,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", infill.InsetCleanReason);
             Assert.Equal("", infill.TpmsCleanReason);
             Assert.Equal("", infill.LightweightCleanReason);
-            Assert.InRange(infill.MassReductionPercent, 20.0, 35.0);
+            double insetVol = MeshMeasurements.VolumeArea(
+                infill.InsetCore, infill.InsetCore.TriangleIndices(), infill.InsetCore.GetVertex).x;
+            Assert.True(infill.HollowVolume > (solid.Volume - insetVol) + 1000.0,
+                $"Expected Gyroid infill inside cavity; hollowVol={infill.HollowVolume}, solid-inset={solid.Volume - insetVol}");
+            Assert.InRange(infill.MassReductionPercent, 21.0, 26.5);
             Assert.True(infill.Triangles > solid.Triangles);
         }
 
         [Fact]
-        public void LightweightPartShowcaseExample_BuildsTetMeshAndQuadInterchange()
+        public void LightweightPartShowcaseExample_BuildsTetMeshAndExportsMsh41()
         {
             var solid = _lightweightFixture.Solid;
             var tets = LightweightPartShowcaseExample.TetrahedralizeBracket(solid.SolidBracket);
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.True(tets.TetCount > 1000);
+            Assert.True(tets.TetCount > 4000);
             Assert.True(tets.MinDihedralDeg >= 10.0);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
+        }
 
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsQuadMeshAndRoundTripsInterchange()
+        {
+            var solid = _lightweightFixture.Solid;
             var quads = LightweightPartShowcaseExample.QuadRemeshAndInterchange(solid.SolidBracket);
             Assert.Equal(QuadRemeshStatus.Success, quads.Status);
             Assert.True(quads.QuadFractionPct >= 75.0);
+            Assert.True(quads.ObjTopologyExact);
+            Assert.True(quads.PlyTopologyExact);
+            Assert.Equal(quads.VertexCount, quads.ObjRoundTripVertices);
             Assert.Equal(quads.FaceCount, quads.ObjRoundTripFaces);
+            Assert.Equal(quads.VertexCount, quads.PlyRoundTripVertices);
             Assert.Equal(quads.FaceCount, quads.PlyRoundTripFaces);
+            Assert.Equal(0.0, quads.PlyMaxVertexDrift);
+            Assert.True(quads.ObjMaxVertexDrift <= 1e-9);
             Assert.True(quads.HausdorffUpper < 1.5);
         }
 

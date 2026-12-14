@@ -22,6 +22,7 @@ namespace geometry3Sharp.Tests
         public DMesh3 GussetFlatRef { get; }
         public DMesh3 GussetExtrudedRef { get; }
         public DMesh3 TpmsSmallRef { get; }
+        public LightweightPartShowcaseExample.CertifiedLodResult TpmsSmallLodRef { get; }
         public double TetTotalVolume { get; }
 
         public LightweightPartFixture()
@@ -60,6 +61,7 @@ namespace geometry3Sharp.Tests
             if (smallTpms.Status != TpmsStatus.Ok)
                 throw new InvalidOperationException("Reference small TPMS failed.");
             TpmsSmallRef = smallTpms.Mesh;
+            TpmsSmallLodRef = LightweightPartShowcaseExample.BuildCertifiedLod(TpmsSmallRef);
 
             TetTotalVolume = ComputeTetMeshVolume(Tets.TetMesh);
         }
@@ -115,17 +117,20 @@ namespace geometry3Sharp.Tests
             Assert.InRange(solid.Volume, 45400.0, 45500.0);
 
             AssertCleanClosedSolid(infill.InsetCore, "InsetCore");
-            AssertCleanClosedSolid(infill.TpmsSheet, "TpmsSheet");
+            AssertCleanClosedSolid(infill.TpmsNetwork, "TpmsNetwork");
             AssertCleanClosedSolid(infill.LightweightBracket, "LightweightBracket");
             Assert.Equal("", infill.InsetCleanReason);
             Assert.Equal("", infill.TpmsCleanReason);
             Assert.Equal("", infill.LightweightCleanReason);
-            Assert.InRange(infill.MassReductionPercent, 25.0, 32.0);
+            double insetVol = Invariance.Volume(infill.InsetCore);
+            Assert.True(infill.HollowVolume > (solid.Volume - insetVol) + 1000.0,
+                $"Expected Gyroid infill inside cavity; hollowVol={infill.HollowVolume}, emptyShell={solid.Volume - insetVol}");
+            Assert.InRange(infill.MassReductionPercent, 21.0, 26.5);
             Assert.True(infill.Triangles > solid.Triangles);
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.True(tets.TetCount > 1000);
+            Assert.True(tets.TetCount > 4000);
             Assert.True(tets.MinDihedralDeg >= 10.0);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
             Assert.Contains("4.1 0 8", tets.Msh41Text);
@@ -133,8 +138,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, quads.Status);
             Assert.True(quads.FaceCount > 500);
             Assert.True(quads.QuadFractionPct >= 75.0);
-            Assert.Equal(quads.FaceCount, quads.ObjRoundTripFaces);
-            Assert.Equal(quads.FaceCount, quads.PlyRoundTripFaces);
+            AssertPolyRoundTripExact(quads, 1.0);
             Assert.True(quads.HausdorffUpper < 1.5);
 
             AssertCleanClosedSolid(lod.LodMesh, "LodMesh");
@@ -146,13 +150,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);
 
             output.WriteLine(string.Format(CultureInfo.InvariantCulture,
-                "LightweightMetrics: SolidTris={0}; SolidVol={1:F2}; SolidClean='{2}'; InsetClean='{3}'; TpmsClean='{4}'; LightTris={5}; LightVol={6:F2}; MassReductionPct={7:F2}; LightClean='{8}'; TetVerts={9}; Tets={10}; InvertedTets={11}; MinDihDeg={12:F2}; QuadFaces={13}; Quads={14}; QuadPct={15:F1}; QuadHausdorff={16:F3}; ObjFaces={17}; PlyFaces={18}; LodTris={19}; LodPct={20:F1}; LodClean='{21}'; LodHausdorff={22:F4}; EnvStatus={23}; EnvOutside={24}",
+                "LightweightMetrics: SolidTris={0}; SolidVol={1:F2}; SolidClean='{2}'; InsetClean='{3}'; TpmsClean='{4}'; LightTris={5}; LightVol={6:F2}; MassReductionPct={7:F2}; LightClean='{8}'; TetVerts={9}; Tets={10}; InvertedTets={11}; MinDihDeg={12:F2}; QuadFaces={13}; Quads={14}; QuadPct={15:F1}; QuadHausdorff={16:F3}; ObjVerts={17}; ObjFaces={18}; ObjTopo={19}; ObjDrift={20:E2}; PlyVerts={21}; PlyFaces={22}; PlyTopo={23}; PlyDrift={24:E2}; LodTris={25}; LodPct={26:F1}; LodClean='{27}'; LodHausdorff={28:F4}; EnvStatus={29}; EnvOutside={30}",
                 solid.Triangles, solid.Volume, solid.CleanReason,
                 infill.InsetCleanReason, infill.TpmsCleanReason, infill.Triangles, infill.HollowVolume,
                 infill.MassReductionPercent, infill.LightweightCleanReason,
                 tets.VertexCount, tets.TetCount, tets.InvertedTetCount, tets.MinDihedralDeg,
                 quads.FaceCount, quads.QuadCount, quads.QuadFractionPct, quads.HausdorffUpper,
-                quads.ObjRoundTripFaces, quads.PlyRoundTripFaces,
+                quads.ObjRoundTripVertices, quads.ObjRoundTripFaces, quads.ObjTopologyExact, quads.ObjMaxVertexDrift,
+                quads.PlyRoundTripVertices, quads.PlyRoundTripFaces, quads.PlyTopologyExact, quads.PlyMaxVertexDrift,
                 lod.LodTriangles, lod.ReductionRatioPct, lod.LodCleanReason,
                 lod.HausdorffUpper, lod.EnvelopeStatus, lod.EnvelopeOutsideTriangles));
         }
@@ -184,21 +189,34 @@ namespace geometry3Sharp.Tests
         {
             var i1 = LightweightPartShowcaseExample.BuildLightweightInfill(fixture.Solid.SolidBracket, fixture.Solid.Volume);
             Assert.Equal("", Invariance.Difference(fixture.Infill.InsetCore, i1.InsetCore));
-            Assert.Equal("", Invariance.Difference(fixture.Infill.TpmsSheet, i1.TpmsSheet));
+            Assert.Equal("", Invariance.Difference(fixture.Infill.TpmsNetwork, i1.TpmsNetwork));
             Assert.Equal("", Invariance.Difference(fixture.Infill.LightweightBracket, i1.LightweightBracket));
         }
 
         [Theory]
         [MemberData(nameof(Similarity3DNamesExceptExtreme))]
-        public void LightweightPart_CsgExtrudeTetAndLod_AreInvariantOver3DSimilarities(string similarityName)
+        public void LightweightPart_CsgExtrudeAndLod_AreInvariantOver3DSimilarities(string similarityName)
         {
-            VerifyCsgExtrudeTetAndLod(Similarity.ByName(similarityName));
+            VerifyCsgExtrudeAndLod(Similarity.ByName(similarityName));
         }
 
         [Fact]
-        public void LightweightPart_CsgExtrudeTetAndLod_AreInvariantInRotatedUtmMillimetre()
+        public void LightweightPart_CsgExtrudeAndLod_AreInvariantInRotatedUtmMillimetre()
         {
-            VerifyCsgExtrudeTetAndLod(Similarity.RotatedUtmMillimetre);
+            VerifyCsgExtrudeAndLod(Similarity.RotatedUtmMillimetre);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity3DNamesExceptExtreme))]
+        public void LightweightPart_TetMesh_IsInvariantOver3DSimilarities(string similarityName)
+        {
+            VerifyTetMesh(Similarity.ByName(similarityName));
+        }
+
+        [Fact]
+        public void LightweightPart_TetMesh_IsInvariantInRotatedUtmMillimetre()
+        {
+            VerifyTetMesh(Similarity.RotatedUtmMillimetre);
         }
 
         [Theory]
@@ -216,6 +234,19 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Similarity3DNamesExceptExtreme))]
+        public void LightweightPart_FullInfillBoolean_IsInvariantOver3DSimilarities(string similarityName)
+        {
+            VerifyFullInfillBoolean(Similarity.ByName(similarityName));
+        }
+
+        [Fact]
+        public void LightweightPart_FullInfillBoolean_IsInvariantInRotatedUtmMillimetre()
+        {
+            VerifyFullInfillBoolean(Similarity.RotatedUtmMillimetre);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity3DNamesExceptExtreme))]
         public void LightweightPart_QuadRemesher_AreInvariantOver3DSimilarities(string similarityName)
         {
             VerifyQuadRemesher(Similarity.ByName(similarityName));
@@ -227,7 +258,7 @@ namespace geometry3Sharp.Tests
             VerifyQuadRemesher(Similarity.RotatedUtmMillimetre);
         }
 
-        void VerifyCsgExtrudeTetAndLod(Similarity s)
+        void VerifyCsgExtrudeAndLod(Similarity s)
         {
             double volScale = s.Scale * s.Scale * s.Scale;
             var rotQ = new Quaterniond(s.Rotation);
@@ -245,21 +276,7 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedSolid(flatT, s.Name + ":extrude");
             DMesh3 backExtrude = Invariance.MappedBack(flatT, s);
 
-            // 3. MeshTetrahedralization of transformed bracket
-            var tetGen = new MeshTetrahedralization(solidRun.SolidBracket) { RelativeAlpha = 16, RelativeOffset = 200 };
-            Assert.True(tetGen.Compute());
-            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tetGen.Status);
-            TetMesh3 tm = tetGen.Result;
-            foreach (Index4i tv in tm.Tets)
-                Assert.True(ExactPredicates.Orient3d(tm.Vertices[tv.a], tm.Vertices[tv.b], tm.Vertices[tv.c], tm.Vertices[tv.d]) > 0);
-            double tetVol = LightweightPartFixture.ComputeTetMeshVolume(tm);
-            double tetTol = s.IsExact ? (s.Translation == Vector3d.Zero ? 1e-12 : 1e-6) : 0.10;
-            Assert.True(Math.Abs(tetVol / volScale - fixture.TetTotalVolume) <= tetTol * fixture.TetTotalVolume,
-                $"{s.Name}: tetVolScaled={tetVol / volScale} vs {fixture.TetTotalVolume}");
-            double minDih = TetMeshQuality.Measure(tm).MinDihedral.Worst;
-            Assert.True(minDih >= 5.0, $"{s.Name}: MinDihedral={minDih}");
-
-            // 4. Certified Reducer + MeshHausdorffDistance + MeshEnvelope on transformed curved Gyroid patch
+            // 3. Certified Reducer + MeshHausdorffDistance + MeshEnvelope on transformed curved Gyroid patch
             DMesh3 tpmsT = Invariance.Transformed(fixture.TpmsSmallRef, s);
             var lodRun = LightweightPartShowcaseExample.BuildCertifiedLod(tpmsT, s.Scale);
             AssertCleanClosedSolid(lodRun.LodMesh, s.Name + ":lod");
@@ -267,20 +284,42 @@ namespace geometry3Sharp.Tests
             Assert.True(lodRun.HausdorffUpper <= lodRun.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lodRun.EnvelopeStatus);
             Assert.Equal(0, lodRun.EnvelopeOutsideTriangles);
+            DMesh3 backLod = Invariance.MappedBack(lodRun.LodMesh, s);
 
             if (s.IsExact) {
                 Assert.Equal("", Invariance.GeometricDifference(fixture.Solid.SolidBracket, backSolid));
                 Assert.Equal("", Invariance.GeometricDifference(fixture.GussetExtrudedRef, backExtrude));
-                Assert.Equal(fixture.Tets.TetCount, tm.Tets.Count);
-                Assert.Equal(fixture.Tets.VertexCount, tm.Vertices.Count);
-                if (s.Translation == Vector3d.Zero) {
-                    for (int i = 0; i < tm.Vertices.Count; ++i)
-                        Assert.Equal(fixture.Tets.TetMesh.Vertices[i], s.Inverse(tm.Vertices[i]));
-                }
+                if (s.Translation == Vector3d.Zero)
+                    Assert.Equal("", Invariance.Difference(fixture.TpmsSmallLodRef.LodMesh, backLod));
             } else {
                 Assert.True(Invariance.VertexDistance(fixture.Solid.SolidBracket, backSolid) <= s.DistanceResolution(60.0));
                 Assert.True(Math.Abs(solidRun.Volume / volScale - fixture.Solid.Volume) <= 1e-5 * fixture.Solid.Volume);
                 Assert.True(Invariance.VertexDistance(fixture.GussetExtrudedRef, backExtrude) <= s.DistanceResolution(34.0));
+                Assert.True(Invariance.VertexDistance(fixture.TpmsSmallLodRef.LodMesh, backLod) <= 0.40);
+            }
+        }
+
+        void VerifyTetMesh(Similarity s)
+        {
+            double volScale = s.Scale * s.Scale * s.Scale;
+            DMesh3 solidT = Invariance.Transformed(fixture.Solid.SolidBracket, s);
+            var tetRun = LightweightPartShowcaseExample.TetrahedralizeBracket(solidT);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tetRun.Status);
+            Assert.Equal(0, tetRun.InvertedTetCount);
+            Assert.True(tetRun.TetCount > 4000, $"{s.Name}: TetCount={tetRun.TetCount}");
+            Assert.True(tetRun.MinDihedralDeg >= 5.0, $"{s.Name}: MinDihedral={tetRun.MinDihedralDeg}");
+
+            TetMesh3 tm = tetRun.TetMesh;
+            double tetVol = LightweightPartFixture.ComputeTetMeshVolume(tm);
+            double tetTol = s.IsExact ? (s.Translation == Vector3d.Zero ? 1e-12 : 1e-6) : 0.10;
+            Assert.True(Math.Abs(tetVol / volScale - fixture.TetTotalVolume) <= tetTol * fixture.TetTotalVolume,
+                $"{s.Name}: tetVolScaled={tetVol / volScale} vs {fixture.TetTotalVolume}");
+
+            if (s.IsExact && s.Translation == Vector3d.Zero) {
+                Assert.Equal(fixture.Tets.TetCount, tm.Tets.Count);
+                Assert.Equal(fixture.Tets.VertexCount, tm.Vertices.Count);
+                for (int i = 0; i < tm.Vertices.Count; ++i)
+                    Assert.Equal(fixture.Tets.TetMesh.Vertices[i], s.Inverse(tm.Vertices[i]));
             }
         }
 
@@ -293,7 +332,7 @@ namespace geometry3Sharp.Tests
             var inset = new MeshMiteredOffset {
                 Mesh = solidT,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = 3.0 * s.Scale,
+                Distance = 3.25 * s.Scale,
                 MiterLimit = 4.0
             };
             Assert.True(inset.Compute());
@@ -331,18 +370,48 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        void VerifyFullInfillBoolean(Similarity s)
+        {
+            double volScale = s.Scale * s.Scale * s.Scale;
+            var rotQ = new Quaterniond(s.Rotation);
+            DMesh3 solidT = Invariance.Transformed(fixture.Solid.SolidBracket, s);
+            var infillRun = LightweightPartShowcaseExample.BuildLightweightInfill(
+                solidT, fixture.Solid.Volume * volScale, s.Scale, rotQ, s.Translation);
+            AssertCleanClosedSolid(infillRun.LightweightBracket, s.Name + ":fullInfill");
+
+            DMesh3 backLight = Invariance.MappedBack(infillRun.LightweightBracket, s);
+            if (s.IsExact && s.Translation == Vector3d.Zero) {
+                Assert.Equal("", Invariance.GeometricDifference(fixture.Infill.LightweightBracket, backLight));
+            } else {
+                Assert.True(Invariance.VertexDistance(fixture.Infill.LightweightBracket, backLight) <= Math.Max(0.10, s.DistanceResolution(60.0)));
+                Assert.True(Math.Abs(infillRun.MassReductionPercent - fixture.Infill.MassReductionPercent) <= 0.25,
+                    $"{s.Name}: MassReduction={infillRun.MassReductionPercent} vs {fixture.Infill.MassReductionPercent}");
+            }
+        }
+
         void VerifyQuadRemesher(Similarity s)
         {
             DMesh3 solidT = Invariance.Transformed(fixture.Solid.SolidBracket, s);
             var quadRun = LightweightPartShowcaseExample.QuadRemeshAndInterchange(solidT, s.Scale);
             Assert.Equal(QuadRemeshStatus.Success, quadRun.Status);
             Assert.True(quadRun.QuadFractionPct >= 70.0, $"{s.Name}: QuadPct={quadRun.QuadFractionPct}");
-            Assert.Equal(quadRun.FaceCount, quadRun.ObjRoundTripFaces);
-            Assert.Equal(quadRun.FaceCount, quadRun.PlyRoundTripFaces);
+            AssertPolyRoundTripExact(quadRun, s.Scale);
             Assert.True(quadRun.HausdorffUpper < 2.5 * s.Scale, $"{s.Name}: QuadHausdorff={quadRun.HausdorffUpper}");
 
             if (s.IsExact && s.Translation == Vector3d.Zero)
                 Assert.Equal("", Invariance.Difference(fixture.Quads.TriangulatedQuads, Invariance.MappedBack(quadRun.TriangulatedQuads, s)));
+        }
+
+        static void AssertPolyRoundTripExact(LightweightPartShowcaseExample.QuadRemeshResult quads, double scale)
+        {
+            Assert.True(quads.ObjTopologyExact, "OBJ round-trip topology mismatch");
+            Assert.True(quads.PlyTopologyExact, "PLY round-trip topology mismatch");
+            Assert.Equal(quads.VertexCount, quads.ObjRoundTripVertices);
+            Assert.Equal(quads.FaceCount, quads.ObjRoundTripFaces);
+            Assert.Equal(quads.VertexCount, quads.PlyRoundTripVertices);
+            Assert.Equal(quads.FaceCount, quads.PlyRoundTripFaces);
+            Assert.Equal(0.0, quads.PlyMaxVertexDrift);
+            Assert.True(quads.ObjMaxVertexDrift <= 1e-9 * scale, $"ObjMaxVertexDrift={quads.ObjMaxVertexDrift}");
         }
 
         [Fact]
@@ -370,7 +439,7 @@ namespace geometry3Sharp.Tests
             var insetPerm = new MeshMiteredOffset {
                 Mesh = permSolid,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = 3.0,
+                Distance = 3.25,
                 MiterLimit = 4.0
             };
             Assert.True(insetPerm.Compute());
@@ -379,6 +448,7 @@ namespace geometry3Sharp.Tests
 
             var tetPerm = LightweightPartShowcaseExample.TetrahedralizeBracket(permSolid);
             Assert.Equal(0, tetPerm.InvertedTetCount);
+            Assert.True(tetPerm.TetCount > 4000);
             Assert.True(tetPerm.MinDihedralDeg >= 5.0);
             double tetVol = LightweightPartFixture.ComputeTetMeshVolume(tetPerm.TetMesh);
             double tetRel = Math.Abs(tetVol - fixture.TetTotalVolume) / fixture.TetTotalVolume;
@@ -387,8 +457,7 @@ namespace geometry3Sharp.Tests
             var quadPerm = LightweightPartShowcaseExample.QuadRemeshAndInterchange(permSolid);
             Assert.Equal(QuadRemeshStatus.Success, quadPerm.Status);
             Assert.True(quadPerm.QuadFractionPct >= 70.0, $"Permuted QuadPct={quadPerm.QuadFractionPct}");
-            Assert.Equal(quadPerm.FaceCount, quadPerm.ObjRoundTripFaces);
-            Assert.Equal(quadPerm.FaceCount, quadPerm.PlyRoundTripFaces);
+            AssertPolyRoundTripExact(quadPerm, 1.0);
             Assert.True(quadPerm.HausdorffUpper < 5.0, $"Permuted QuadHausdorff={quadPerm.HausdorffUpper}");
 
             DMesh3 permTpms = Invariance.Permuted(fixture.TpmsSmallRef, 73);

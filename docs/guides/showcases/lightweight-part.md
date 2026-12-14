@@ -1,6 +1,6 @@
 # Showcase B: Lightweight Bracket with Gyroid Infill & Certified LOD
 
-This showcase combines parametric exact CSG, feature-preserving mitered offsetting, Gyroid cellular infill, conformal tetrahedralization, crease-preserving quad-dominant remeshing, and certified LOD simplification in one procedural workflow.
+This showcase combines parametric exact CSG, feature-preserving mitered offsetting, Gyroid cellular infill, volumetric alpha-wrap tetrahedralization, crease-preserving quad-dominant remeshing, and certified LOD simplification in one procedural workflow.
 
 - **Audience:** Mechanical, additive-manufacturing, and simulation engineers building automated design-to-analysis and multi-LOD pipelines without manual mesh cleanup.
 - **Design note:** [SHOWCASE_LIGHTWEIGHT_PART.md](../../design/SHOWCASE_LIGHTWEIGHT_PART.md)
@@ -53,16 +53,16 @@ DMesh3 solidBracket = unboredExpr
 
 ## Stage 2: Inward Mitered Skin & Gyroid Lattice Core
 
-`MeshMiteredOffset` offsets `SolidBracket` inward by `3.0` mm (`MiterLimit = 4.0`, `RoundingClean == true`) to define a watertight `InsetCore`, while `TpmsLattice` generates a Gyroid skeletal network (`TpmsStyle.SkeletalLow`, `CellSize = 26.0` mm, `Divisions = 4`, `VolumeFraction = 0.36`, `VerifySelfIntersections = true`).
+`MeshMiteredOffset` offsets `SolidBracket` inward by `3.25` mm (`MiterLimit = 4.0`, `RoundingClean == true`) to form a watertight `InsetCore` that keeps solid collars around every bore, while `TpmsLattice` generates a Gyroid skeletal network (`TpmsStyle.SkeletalLow`, `CellSize = 26.0` mm, `Divisions = 4`, `VolumeFraction = 0.36`, `VerifySelfIntersections = true`).
 
-Subtracting `(InsetCore \ GyroidNetwork)` from `SolidBracket` in a single `ExactMesh` DAG avoids coplanar shell-to-core overlaps and cuts weight by `27.42%` (`32978.63` mm³, `1782` triangles, `NotCleanReason == ""`).
+Subtracting `(InsetCore \ GyroidNetwork)` from `SolidBracket` in a single `ExactMesh` DAG avoids coplanar shell-to-core overlaps and cuts weight by `24.01%` (`34523.71` mm³, `1532` triangles, `NotCleanReason == ""`).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_gyroid_infill -->
 ```csharp
 var inset = new MeshMiteredOffset {
     Mesh = solidBracket,
     Mode = MeshMiteredOffset.OffsetModes.Inward,
-    Distance = 3.0 * scale,
+    Distance = 3.25 * scale,
     MiterLimit = 4.0
 };
 if (!inset.Compute() || !inset.RoundingClean || inset.Result == null)
@@ -86,7 +86,7 @@ tpms.Compute();
 if (tpms.Status != TpmsStatus.Ok)
     throw new InvalidOperationException("Gyroid infill generation failed: " + tpms.Status + " - " + tpms.Message);
 
-// Subtract internal void pockets (insetCore \ GyroidSheet) from the solid bracket in one symbolic DAG.
+// Subtract internal void pockets (insetCore \ GyroidNetwork) from the solid bracket in one symbolic DAG.
 ExactMesh voidPockets = ExactMesh.FromDMesh(inset.Result).Difference(ExactMesh.FromDMesh(tpms.Mesh));
 DMesh3 lightweightBracket = ExactMesh.FromDMesh(solidBracket)
     .Difference(voidPockets)
@@ -96,15 +96,16 @@ DMesh3 lightweightBracket = ExactMesh.FromDMesh(solidBracket)
 
 ---
 
-## Stage 3: Conforming Tetrahedralization & `Msh41` Export
+## Stage 3: Volumetric Alpha-Wrap Tetrahedralization & `Msh41` Export
 
-`MeshTetrahedralization` (`RelativeAlpha = 16`, `RelativeOffset = 200`) discretizes `SolidBracket` into `518` vertices and `1755` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.48` deg), labels boundary faces via `TetMeshMarkers`, and writes ASCII Gmsh 4.1 output.
+`MeshTetrahedralization` (`RelativeAlpha = 40`, `RelativeOffset = 600`, `CreaseAngleDegrees = 30`) meshes the crease-recovered alpha wrap of `SolidBracket` (not an input-exact CDT) into `2819` vertices and `9827` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.06` deg), keeping all bores open and writing `TetMeshMarkers` to ASCII Gmsh 4.1.
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_tet_mesh -->
 ```csharp
 var tetGen = new MeshTetrahedralization(solidBracket) {
-    RelativeAlpha = 16,
-    RelativeOffset = 200
+    RelativeAlpha = 40,
+    RelativeOffset = 600,
+    CreaseAngleDegrees = 30
 };
 if (!tetGen.Compute() || tetGen.Status != MeshTetrahedralization.TetStatus.Success || tetGen.Result == null)
     throw new InvalidOperationException("Bracket tetrahedralization failed: " + tetGen.Status + " - " + tetGen.Error);
@@ -126,7 +127,7 @@ using (var sw = new StringWriter(CultureInfo.InvariantCulture)) {
 
 `QuadRemesher` (`TargetEdgeLength = 4.0` mm, `AlignCreases = true`, `PreserveCreases = true`, `CreaseAngleDegrees = 35`, `RetryFinerScales = true`) converts `SolidBracket` into `780` polygon faces (`668` quads, `85.6%` quad share, `MeshHausdorffDistance` upper bound `1.199` mm).
 
-Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` preserve all `780` faces exactly with `IOCode.Ok`.
+Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` preserve exact topology (`759` vertices, `780` faces, identical per-face vertex indices) and `0.00` maximum vertex drift (`IOCode.Ok`).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_quad_remesh -->
 ```csharp
@@ -172,9 +173,9 @@ using (var ms = new MemoryStream()) {
 
 ## Stage 5: Certified LOD (`Reducer`, `MeshHausdorffDistance`, `MeshEnvelope`)
 
-`Reducer` decimates `LightweightBracket` with `MaxDeviation = 0.18` mm, `MaxDeviationTwoSided = true`, and `PreventSelfIntersections = true`, cutting `1782` triangles to `966` (`45.8%` reduction) while keeping `NotCleanReason == ""`.
+`Reducer` decimates `LightweightBracket` with `MaxDeviation = 0.18` mm, `MaxDeviationTwoSided = true`, and `PreventSelfIntersections = true`, cutting `1532` triangles to `808` (`47.3%` reduction) while keeping `NotCleanReason == ""`.
 
-Symmetric `MeshHausdorffDistance` certifies `UpperBound = 0.1890 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral prism clearance).
+Symmetric `MeshHausdorffDistance` (default mode, converged at `Tolerance = 0.01` mm) reports `UpperBound = 0.1887 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the prism envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral clearance).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_certified_lod -->
 ```csharp
@@ -222,10 +223,10 @@ All values below come verbatim from `LightweightPartShowcaseTests.LightweightPar
 |---|---|---|
 | Parametric `SolidBracket` (`ExactMesh`) | `548` tris, `45434.78` mm³ | Closed manifold (`NotCleanReason == ""`) |
 | `InsetCore` & Gyroid `TpmsNetwork` | Clean inset & Gyroid network | Both `NotCleanReason == ""` |
-| `LightweightBracket` (`3` mm skin + infill) | `1782` tris, `32978.63` mm³ (`27.42%` mass drop) | Closed manifold (`NotCleanReason == ""`) |
-| Volumetric `MeshTetrahedralization` | `518` verts, `1755` tets, `10.48` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
-| `QuadRemesher` (`PreserveCreases`) | `780` faces, `668` quads (`85.6%`), `1.199` mm Hausdorff | `QuadRemeshStatus.Success`, exact `780`-face OBJ & PLY |
-| Certified LOD (`Reducer`) | `966` tris (`-45.8%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1890 <= 0.20` mm |
+| `LightweightBracket` (`3.25` mm skin + infill) | `1532` tris, `34523.71` mm³ (`24.01%` mass drop) | Closed manifold (`NotCleanReason == ""`) |
+| Volumetric `MeshTetrahedralization` | `2819` verts, `9827` tets, `10.06` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
+| `QuadRemesher` (`PreserveCreases`) | `780` faces, `668` quads (`85.6%`), `1.199` mm Hausdorff | Exact `759`-vert / `780`-face OBJ & PLY (`0.00` drift) |
+| Certified LOD (`Reducer`) | `808` tris (`-47.3%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1887 <= 0.20` mm |
 | Exact containment (`MeshEnvelope`) | `EnvelopeStatus.Ready`, `0` outside tris | `100%` LOD triangles inside `0.45` mm envelope |
 
-- **3D invariance & determinism:** `ExactMesh` CSG, `MeshExtrudeMesh`, `MeshMiteredOffset`, `TpmsLattice`, `MeshTetrahedralization`, `QuadRemesher`, `Reducer`, and `MeshEnvelope` are verified across all `8` frames of `Similarity.All()`, `Pow2` geometric/bit checks, random vertex/triangle permutation, and repeated runs.
+- **3D invariance & determinism:** All `8` frames of `Similarity.All()` are tested across `ExactMesh` CSG, `MeshExtrudeMesh`, `MeshMiteredOffset`, `TpmsLattice`, `FullInfillBoolean`, `MeshTetrahedralization`, `QuadRemesher`, and `Reducer`/`MeshEnvelope` LOD; exact `Pow2` geometric/bit checks run on CSG, `MeshExtrudeMesh`, `InsetCore`, `TpmsNetwork`, `FullInfillBoolean`, `TetMesh` vertices, `QuadRemesher`, and `TpmsSmallRef` LOD, alongside `Invariance.Permuted` and repeated runs.
