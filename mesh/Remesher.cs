@@ -950,6 +950,8 @@ namespace g3 {
                 // only with itself, so turns add up over operations, issue #1441)
                 if ((PreventNormalFlips || MinTriangleQuality > 0) && collapse_turns_from_ring(a, b, ref vNewPos, t0, t1))
                     goto abort_collapse;
+                if (TargetNormalCheck && (PreventNormalFlips || MinTriangleQuality > 0) && collapse_turns_against_target(a, b, ref vNewPos, t0, t1))
+                    goto abort_collapse;
 
                 if (MinTriangleQuality > 0 && collapse_creates_feature_fold(a, b, iKeep, vNewPos, t0, t1))
                     goto abort_collapse;
@@ -1028,6 +1030,8 @@ namespace g3 {
                 // self-intersecting pairs (benchmarks/RemeshQualityBenchmark)
                 if (bTryFlip && (PreventNormalFlips || MinTriangleQuality > 0) && flip_turns_from_ring(a, b, c, d, t0))
                     bTryFlip = false;
+                if (bTryFlip && TargetNormalCheck && (PreventNormalFlips || MinTriangleQuality > 0) && flip_turns_against_target(a, b, c, d, t0))
+                    bTryFlip = false;
                 // not for the valence if it creates a degenerate triangle (it would undo the flip below)
                 if (bTryFlip && flip_creates_degenerate(ref vA, ref vB, c, d))
                     bTryFlip = false;
@@ -1075,6 +1079,7 @@ namespace g3 {
 			if ( EnableSplits && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
                     && (PreventCoincidentSplits == false || split_midpoint_is_new(ref vA, ref vB, c, d))
                     && (!(MinTriangleQuality > 0) || has_flat_neighbour(ref vA, ref vB, c, d) == false)
+                    && (!TargetNormalCheck || !(PreventNormalFlips || MinTriangleQuality > 0) || !faces_against_target(t0) && (t1 == DMesh3.InvalidID || !faces_against_target(t1)))
                     && (PreventSelfIntersections == false || split_creates_intersection_counted(a, b, c, d, t0, t1) == false) ) {
                 // (MaxDeviation: the split itself needs no check: its halves lie in the old triangles, up to the rounding of
                 // the midpoint, so they are within the band wherever those are; the projection of the new vertex is checked)
@@ -2016,6 +2021,60 @@ namespace g3 {
         /// True if moving vertex vID to newPos flips one of its (not flat) triangles, or leaves one below
         /// MinTriangleQuality and below the worst quality around vID before the move.
         /// </summary>
+        public static bool TargetNormalCheck = Environment.GetEnvironmentVariable("TNC") == "1";
+        // the triangle (a,b,c) with normal n1 faces against the projection target's normal at its centroid, while the one it
+        // replaced (normal n0) did not
+        bool turns_against_target(Vector3d n0, Vector3d n1, ref Vector3d a, ref Vector3d b, ref Vector3d c)
+        {
+            IOrientedProjectionTarget ot = target as IOrientedProjectionTarget;
+            if (!TargetNormalCheck || ot == null) return false;
+            Vector3d cen = (a + b + c) / 3, nt;
+            ot.Project(cen, out nt);
+            return n1.Dot(nt) <= 0 && n0.Dot(nt) > 0;
+        }
+        bool faces_against_target(int tid)
+        {
+            IOrientedProjectionTarget ot = target as IOrientedProjectionTarget;
+            if (ot == null) return false;
+            Vector3d nt;
+            ot.Project(mesh.GetTriCentroid(tid), out nt);
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+            return (b - a).Cross(c - a).Dot(nt) <= 0;
+        }
+
+        bool collapse_turns_against_target(int a, int b, ref Vector3d newPos, int t0, int t1)
+        {
+            if (!(target is IOrientedProjectionTarget)) return false;
+            for (int k = 0; k < 2; ++k)
+                foreach (int tid in mesh.VtxTrianglesItr(k == 0 ? a : b)) {
+                    if (tid == t0 || tid == t1) continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d pa = mesh.GetVertex(t.a), pb = mesh.GetVertex(t.b), pc = mesh.GetVertex(t.c);
+                    Vector3d n0 = (pb - pa).Cross(pc - pa);
+                    if (t.a == a || t.a == b) pa = newPos;
+                    if (t.b == a || t.b == b) pb = newPos;
+                    if (t.c == a || t.c == b) pc = newPos;
+                    Vector3d n1 = (pb - pa).Cross(pc - pa);
+                    if (turns_against_target(n0, n1, ref pa, ref pb, ref pc)) return true;
+                }
+            return false;
+        }
+
+        bool flip_turns_against_target(int a, int b, int c, int d, int t0)
+        {
+            if (!(target is IOrientedProjectionTarget)) return false;
+            Index3i tri = mesh.GetTriangle(t0);
+            int oa = a, ob = b;
+            IndexUtil.orient_tri_edge(ref oa, ref ob, ref tri);
+            Vector3d vA = mesh.GetVertex(oa), vB = mesh.GetVertex(ob), vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
+            Vector3d o0 = (vB - vA).Cross(vC - vA), o1 = (vA - vB).Cross(vD - vB);
+            Vector3d f0 = (vD - vC).Cross(vB - vC), f1 = (vC - vD).Cross(vA - vD);
+            // (each new triangle against the old one that shares its side: the sum of both, as the ring test does)
+            Vector3d old = o0 + o1;
+            return turns_against_target(old, f0, ref vD, ref vB, ref vC) || turns_against_target(old, f1, ref vC, ref vA, ref vD);
+        }
+
         protected bool move_degrades(int vID, Vector3d newPos, bool flipsOnly = false, double floor = -1)
         {
             double qOld = double.MaxValue, qNew = double.MaxValue;
@@ -2031,6 +2090,8 @@ namespace g3 {
                 Vector3d n1 = (b - a).Cross(c - a);
                 if (q0 >= DegenerateFlipQuality) {
                     if (!(n0.Dot(n1) > 0))
+                        return true;
+                    if (turns_against_target(n0, n1, ref a, ref b, ref c))
                         return true;
                     ring += n0;
                 } else
@@ -2237,7 +2298,7 @@ namespace g3 {
                     }
                     // (only a flip is reverted here: a sliver that the moves together leave, each passed alone, is a known gap of issue #2303,
                     // rare: 7.4e-5 of the moves of a procedural case, 0 of 3000 random trials; reverting it as well made 1043471 worse, see the issue)
-                    if ((nb - na).Cross(nc - na).Dot(n0) > 0)
+                    if ((nb - na).Cross(nc - na).Dot(n0) > 0 && !turns_against_target(n0, (nb - na).Cross(nc - na), ref na, ref nb, ref nc))
                         continue;
                     foreach (int v in new[] { t.a, t.b, t.c })
                         if (vModifiedV[v]) {

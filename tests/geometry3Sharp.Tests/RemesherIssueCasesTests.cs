@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> a closed cylinder along z from 0 to h, rim points rounded (R), fan caps, outward </summary>
-        static DMesh3 RoundedCylinder(double r, double h, int slices)
+        internal static DMesh3 RoundedCylinder(double r, double h, int slices)
         {
             var m = new DMesh3();
             int cb = m.AppendVertex(Vector3d.Zero), ct = m.AppendVertex(new Vector3d(0, 0, h));
@@ -123,7 +123,7 @@ namespace geometry3Sharp.Tests
         // ---- remeshing and checks ----
 
         /// <summary> options as g3cli remesh: smoothing 0.5, projection onto a copy of the input, creases at 30 degrees </summary>
-        static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false)
+        internal static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false)
         {
             Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary> triangles whose normal points away from the input's nearest triangle (dot &lt;= 0): inverted </summary>
-        static int InvertedTriangles(DMesh3 result, DMesh3 input)
+        internal static int InvertedTriangles(DMesh3 result, DMesh3 input)
         {
             var tree = new DMeshAABBTree3(input, true);
             int n = 0;
