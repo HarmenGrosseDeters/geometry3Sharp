@@ -111,18 +111,23 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     return p.stdout, time.time() - t0
 
 
-def check_bounds(pairs, timeout):
+def check_bounds(pairs, timeout, cases=1):
+    """cases: the number of processes that each get the full 2 * pairs * timeout (the in-process switch mode runs one process per case,
+    each allowed timeout * 2 * pairs; the separate-process mode has one 2 * pairs * timeout in all). The worst case of all of them must fit
+    in the job (#2529 item 2)."""
     if pairs < 1:
         raise SystemExit("pairs must be at least 1")
     if timeout < 1:
         raise SystemExit("timeout_s must be at least 1")
-    if 2 * pairs * timeout > MAX_JOB_SECONDS:
-        raise SystemExit("2 * pairs * timeout_s exceeds the job limit of %d s" % MAX_JOB_SECONDS)
+    if cases < 1:
+        raise SystemExit("at least one case is needed")
+    if cases * 2 * pairs * timeout > MAX_JOB_SECONDS:
+        raise SystemExit("%d * 2 * pairs * timeout_s exceeds the job limit of %d s" % (cases, MAX_JOB_SECONDS))
 
 
 def cmd_run(a):
-    check_bounds(a.pairs, a.timeout)
     cases = [c for c in a.cases.split(",") if c]
+    check_bounds(a.pairs, a.timeout, len(cases) if a.switch else 1)
     runs_a, runs_b = [], []
     if a.switch:
         # in-process: one process per case, a.pairs repeats of both sides each, interleaved by the tool
