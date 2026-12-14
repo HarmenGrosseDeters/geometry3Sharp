@@ -8,11 +8,47 @@ using gs;
 namespace LigniteDesktop
 {
     /// <summary>
-    /// Terrain-aware route planning for the crawler undercarriage: A* over an 8 m grid on the 1 m DGM with a hard limit on the gradient (a Raupenfahrwerk of
-    /// 12 tracks climbs only about 1:10 to 1:20), then line-of-sight shortening and corner rounding (the machine turns on a radius of 50 m and more).
+    /// Terrain-aware route planning for the crawler undercarriage: A* over an 8 m grid on the 1 m DGM with a hard limit on the gradient (sourced: 1:18, see <see cref="G3Demos.Demos.ExcavatorSpec.MaxTravelGradeDeg"/>), then line-of-sight shortening and corner rounding (the machine turns on a radius of 50 m and more).
     /// </summary>
     public static class TerrainPlanner
     {
+        /// <summary>
+        /// Horizontal run per metre of height of the batters of roads, stand planums and belt trenches (named parameter). Public figures: the general inclination of the existing
+        /// operating edge slopes of the Hambach pit is 1:3, the planned filled slopes 1:5 (Hambach Vorhabenbeschreibung, Kap. 3.1; the 1:3 north slope is also given at
+        /// peter-zenker.de, "Standsicher bis in alle Ewigkeit"); wave-zone slopes 1:20 to 1:30. No public figure exists for the local batter of a road cut or a planum; 1:3 is the
+        /// steepest published general inclination of an operating slope and is used here for lack of a better one. Range of the sources: 1:3 to 1:5.
+        /// </summary>
+        public static double EarthworkBatterHperV { get; set; } = 3.0;
+        public static double EarthworkTanBatter => 1.0 / Math.Max(0.5, EarthworkBatterHperV);
+        /// <summary>
+        /// Batter of a belt trench or embankment (named parameter), ASSUMED 1:2: no public figure for it. It is kept steeper than <see cref="EarthworkBatterHperV"/> because the
+        /// belt corridors of one network overlap, and a flat batter of a later belt cuts into the graded line of an earlier one (measured: 1:3 gave 21 degrees on a belt graded to 16).
+        /// </summary>
+        public static double BeltBatterHperV { get; set; } = 2.0;
+
+        /// <summary> Steepest cross slope (degrees) of the ground across the machine's width (<paramref name="widthM"/>) along a path, sampled every 1.5 m. </summary>
+        public static double MaxCrossSlopeDeg(DgmTileStore store, IReadOnlyList<Vector2> path, double widthM)
+        {
+            double worst = 0.0;
+            for (int i = 1; i < path.Count; ++i) {
+                Vector2 a = path[i - 1], b = path[i]; float len = Vector2.Distance(a, b);
+                if (len < 1e-3f) continue;
+                Vector2 d = (b - a) / len, n = new Vector2(-d.Y, d.X);
+                for (float t = 0; t <= len; t += 1.5f) {
+                    Vector2 p = a + d * t;
+                    worst = Math.Max(worst, CrossSlopeDegAt(store, p, n, widthM));
+                }
+            }
+            return worst;
+        }
+
+        public static double CrossSlopeDegAt(DgmTileStore store, Vector2 p, Vector2 unitNormal, double widthM)
+        {
+            float h = (float)(widthM * 0.5);
+            double z1 = store.SampleHeight(p.X + unitNormal.X * h, p.Y + unitNormal.Y * h), z0 = store.SampleHeight(p.X - unitNormal.X * h, p.Y - unitNormal.Y * h);
+            return Math.Atan(Math.Abs(z1 - z0) / Math.Max(1e-6, widthM)) * 180.0 / Math.PI;
+        }
+
         /// <summary> Baseline (m) over which a route's gradient is measured: about the length of a crawler track, so 1 m DEM noise is not a gradient. </summary>
         public const double GradeBaselineM = 6.0;
 
@@ -164,7 +200,7 @@ namespace LigniteDesktop
             var zc = new List<double> { z0, z1, z1 };
             var touched = new HashSet<int>();
             double cut1 = 0, fill1 = 0;
-            double tanBatter = 0.5;
+            double tanBatter = EarthworkTanBatter;
             var tt1 = s.GradeCorridor(centre, zc, roadHalfWidthM, tanBatter, tanBatter, out double c1, out double f1);
             foreach (int t in tt1) touched.Add(t);
             cut1 += c1; fill1 += f1;
@@ -201,7 +237,7 @@ namespace LigniteDesktop
 
         /// <summary>
         /// Lays a belt line on a planum: a grade profile is fitted to the ground along <paramref name="line"/> (every 15 m, forward and backward clamped to 80 % of
-        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, 1:2 batters) is graded to it. The earthworks are booked in the store.
+        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, batters <see cref="BeltBatterHperV"/>) is graded to it. The earthworks are booked in the store.
         /// Returns the tile indices that changed (the caller reports them to the viewport).
         /// </summary>
         public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
@@ -218,7 +254,7 @@ namespace LigniteDesktop
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
                 for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
             }
-            return s.GradeCorridor(dense, z, 6.0, 0.5, 0.5, out _, out _, maxBatterM: 40.0);
+            return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
         }
 
         static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)

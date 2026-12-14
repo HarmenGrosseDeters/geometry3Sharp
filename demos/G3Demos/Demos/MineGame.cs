@@ -898,8 +898,15 @@ namespace G3Demos.Demos
         /// <summary> Theoretical digging capacity in loose m3 per hour. Bagger 288/293: 240,000 m3 per day (published, en.wikipedia.org/wiki/Bagger_288) = 10,000 m3/h. 1950s class: assumed, scaled with the wheel area. </summary>
         public double CapacityLooseM3PerHour = 10000;
         public string Source = "";
-        /// <summary> Steepest gradient (degrees) the crawlers drive: assumed (about 1:11; crawler bucket-wheel excavators work on near-level planums, the exact limit is not public). </summary>
-        public double MaxTravelGradeDeg = 5.0;
+        /// <summary>
+        /// Steepest longitudinal gradient (degrees) of the crawler travel, measured over <c>TerrainPlanner.GradeBaselineM</c>. Public sources disagree and none is for every machine:
+        /// the Bagger 288 page of en.wikipedia.org lists "maximum gradient 1:18" and calls it "5 degree incline" (1:18 is 3.18 degrees, 5 degrees would be 1:11.4); a trade paper on bucket-wheel
+        /// excavators (Bulk Solids Handling 4/1982, p. 14, machine of 1955) requires a machine "capable of standing or being moved even on inclinations of 1:6" (9.46 degrees).
+        /// Named parameter; the default is the stated ratio of the largest machine, 1:18. Range of the sources: 3.18 to 9.46 degrees.
+        /// </summary>
+        public double MaxTravelGradeDeg = Math.Atan(1.0 / 18.0) * 180.0 / Math.PI;
+        /// <summary> Steepest cross slope (degrees) across the undercarriage width. No public figure found (neither for excavators nor spreaders): ASSUMED equal to the longitudinal limit; named parameter. </summary>
+        public double MaxTravelCrossSlopeDeg = Math.Atan(1.0 / 18.0) * 180.0 / Math.PI;
         /// <summary> Radius (m) of the level stand planum under the machine: half its width plus a margin. </summary>
         public double StandRadiusM => Math.Max(25.0, Width * 0.5 + 3.0);
         public double MaxBench => 1.8 * Wheel;

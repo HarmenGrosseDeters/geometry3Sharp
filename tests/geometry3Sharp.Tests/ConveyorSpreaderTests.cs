@@ -1207,6 +1207,7 @@ namespace geometry3Sharp.Tests
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
             MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
+            unit.GradeStands = false;   // this test measures the cut profile on a prepared wall, not the dozer work under the machine
             unit.SyncGround(store);
             Assert.True(unit.TerraceCount >= 2);
 
@@ -1396,6 +1397,8 @@ namespace geometry3Sharp.Tests
                 double g = TrailGradeDeg(trails[i]);
                 Assert.True(g <= limit, $"{e.Id}: drove {g:F1} deg, limit {limit:F1} deg");
                 Assert.True(e.MaxCrawlerGradeDeg <= limit, $"{e.Id}: own bookkeeping says {e.MaxCrawlerGradeDeg:F1} deg");
+                Assert.Equal(0, e.GradeViolations);
+                Assert.True(e.MaxCrossSlopeDeg <= e.Spec.MaxTravelCrossSlopeDeg + TerrainPlanner.GradeToleranceDeg, $"{e.Id}: cross slope {e.MaxCrossSlopeDeg:F1} deg");
                 Assert.True(e.MaxStandRangeM <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"{e.Id}: stand footprint range {e.MaxStandRangeM:F2} m");
             }
         }
@@ -1427,10 +1430,12 @@ namespace geometry3Sharp.Tests
                 unit.Step(6f, 0.05f, store, net, touched);
                 if (trail.Count == 0 || Vector2.Distance(trail[trail.Count - 1].p, unit.Pos) > 0.25f) trail.Add((unit.Pos, store.SampleHeight(unit.Pos.X, unit.Pos.Y)));
             }
-            Assert.True(unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m)");
+            Assert.True(unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m, phase {unit.Phase}, {unit.BlockedReason}, blocked {unit.BlockedStations}, roads {unit.AccessRoadsBuilt})");
             Assert.True(unit.AccessRoadsBuilt > 0, "on this hillside the planner finds no route on the ground as it is; roads must be built");
             Assert.Equal(0, unit.BlockedStations);
             Assert.True(TrailGradeDeg(trail) <= limit, $"drove {TrailGradeDeg(trail):F1} deg");
+            Assert.Equal(0, unit.GradeViolations);
+            Assert.True(unit.MaxCrossSlopeDeg <= opts.Spec.MaxTravelCrossSlopeDeg + TerrainPlanner.GradeToleranceDeg, $"cross slope {unit.MaxCrossSlopeDeg:F1} deg");
             Assert.True(unit.MaxStandRangeM <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"stand footprint range {unit.MaxStandRangeM:F2} m");
             Assert.True(store.EarthworkCutM3 > 0 && store.EarthworkFillM3 > 0);
         }
@@ -1670,6 +1675,36 @@ namespace geometry3Sharp.Tests
             Assert.Contains("No route", unit.BlockedReason);
             Assert.True(Vector2.Distance(unit.Pos, new Vector2(200f, 900f)) < 2f, $"the machine left its stand: {unit.Pos}");
             Assert.True(unit.MaxCrawlerGradeDeg <= opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);
+        }
+        [Fact]
+        public void Canary_TheContinuousGradeCheck_StopsAMachineThatDrivesAboveItsLimit_AndNamesTheCause()
+        {
+            // the plan is made with a lax limit; the limit is then tightened while the machine drives: the per-step check must see it (it does not rely on the plan)
+            double tanHill = Math.Tan(8.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 400.0 - tanHill * x);
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = b.CapacityLooseM3PerHour, MaxTravelGradeDeg = 30.0, MaxTravelCrossSlopeDeg = 30.0 };
+            var opts = Opts(); opts.Spec = spec;
+            var line = new List<Vector2> { new Vector2(600f, 400f), new Vector2(600f, 1200f) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(600f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f },
+                new Station { Pivot = new Vector2(600f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f } };
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 20000 && unit.Phase != ExcavatorPhase.Advancing; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.Equal(ExcavatorPhase.Advancing, unit.Phase);
+            for (int i = 0; i < 5; ++i) unit.Step(6f, 0.05f, store, net, touched);   // the route is planned and its road built on the first steps
+            // another machine piles a spoil hump on it: the ground is no longer what the plan saw
+            double zRoad = store.SampleHeight(600f, 700f);
+            store.GradeCorridor(new List<Vector2> { new Vector2(600f, 700f) }, new List<double> { zRoad + 25.0 }, 6.0, 0.5, 0.5, out _, out _);
+            spec.MaxTravelGradeDeg = 5.0;
+            for (int i = 0; i < 400; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.True(unit.GradeViolations >= 1, $"the per-step check did not fire (hump {store.SampleHeight(600,700):F1} vs {zRoad:F1} phase {unit.Phase}, travelled {unit.TravelledM:F0} m, cross {unit.MaxCrossSlopeDeg:F1}, grade {unit.MaxCrawlerGradeDeg:F1}, pos {unit.Pos})");
+            Assert.Equal(ExcavatorPhase.Blocked, unit.Phase);
+            Assert.Contains("Grade invariant violated", unit.BlockedReason);
         }
     }
 

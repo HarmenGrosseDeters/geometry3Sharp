@@ -50,7 +50,15 @@ namespace LigniteDesktop
         public bool IsCoalTargeted { get; set; }
 
         /// <summary> Largest gradient (degrees, over <see cref="TerrainPlanner.GradeBaselineM"/> of travel) the crawlers have driven in this run. Contract: never above <see cref="ExcavatorSpec.MaxTravelGradeDeg"/> plus <see cref="TerrainPlanner.GradeToleranceDeg"/>. </summary>
+        /// <summary> false = the dozer work under the machine is skipped (tests of the cutting geometry on prepared ground only) </summary>
+        public bool GradeStands { get; set; } = true;
         public double MaxCrawlerGradeDeg { get; private set; }
+        /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
+        public double CurrentGradeDeg { get; private set; }
+        public double MaxCrossSlopeDeg { get; private set; }
+        /// <summary> Steps in which the continuous check found a crawler gradient or cross slope above the spec limit plus tolerance. The invariant is: this stays 0; a violation stops the machine (<see cref="ExcavatorPhase.Blocked"/>). </summary>
+        public int GradeViolations { get; private set; }
+        public string GradeViolation { get; private set; } = "";
         /// <summary> Height range (m) of the ground under the machine's footprint when the current station started to cut (contract: at most <see cref="StandRangeLimitM"/>). </summary>
         public double LastStandRangeM { get; private set; }
         public double MaxStandRangeM { get; private set; }
@@ -144,8 +152,9 @@ namespace LigniteDesktop
         /// <summary> Grades the level stand planum (a disc under the machine) at <paramref name="centre"/> and level <paramref name="z"/>; the dozer work is booked as earthworks of the store. </summary>
         void GradeStand(DgmTileStore store, Vector2 centre, double z)
         {
+            if (!GradeStands) return;
             double r = Spec?.StandRadiusM ?? 26.0;
-            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, 0.5, 0.5, out _, out _);
+            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _);
             _pendingTouched.AddRange(t);
         }
 
@@ -298,6 +307,7 @@ namespace LigniteDesktop
                     if (diff.LengthSquared() > 1e-8f) Pos += Vector2.Normalize(diff) * stepLen;
                     Z = store.SampleHeight(Pos.X, Pos.Y);
                     NoteTravel(stepLen);
+                    CheckTravelGrade(store, Vector2.Normalize(diff));
                     return;
                 }
 
@@ -511,11 +521,28 @@ namespace LigniteDesktop
             TravelledM += stepLen;
             _trail.Add((_arc, Z));
             while (_trail.Count > 2 && _arc - _trail[0].arc > TerrainPlanner.GradeBaselineM * 1.5) _trail.RemoveAt(0);
+            double cur = 0.0;
             for (int i = 0; i < _trail.Count; ++i) {
                 double ds = _arc - _trail[i].arc;
                 if (ds < TerrainPlanner.GradeBaselineM * 0.5 || ds > TerrainPlanner.GradeBaselineM + 1e-9) continue;
                 double g = Math.Atan(Math.Abs(Z - _trail[i].z) / ds) * 180.0 / Math.PI;
+                cur = Math.Max(cur, g);
                 if (g > MaxCrawlerGradeDeg) MaxCrawlerGradeDeg = g;
+            }
+            CurrentGradeDeg = cur;
+        }
+
+        /// <summary> Runs at every travel step on the ground as it is now (not as it was when the route was planned): longitudinal gradient and cross slope against the spec limits. </summary>
+        void CheckTravelGrade(DgmTileStore store, Vector2 dir)
+        {
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
+            double cross = TerrainPlanner.CrossSlopeDegAt(store, Pos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
+            if (cross > MaxCrossSlopeDeg) MaxCrossSlopeDeg = cross;
+            if (CurrentGradeDeg > lim + tol || cross > crossLim + tol) {
+                ++GradeViolations;
+                GradeViolation = $"gradient {CurrentGradeDeg:F2} deg (limit {lim:F2}), cross slope {cross:F2} deg (limit {crossLim:F2}) at ({Pos.X:F0}, {Pos.Y:F0})";
+                Phase = ExcavatorPhase.Blocked;
+                BlockedReason = "Grade invariant violated: " + GradeViolation;
             }
         }
 
@@ -526,7 +553,7 @@ namespace LigniteDesktop
         /// </summary>
         bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
         {
-            double limit = Spec?.MaxTravelGradeDeg ?? 5.0;
+            double limit = Spec?.MaxTravelGradeDeg ?? 3.18;
             double standR = Spec?.StandRadiusM ?? 26.0;
             double dist = Vector2.Distance(Pos, st.Pivot);
             List<Vector2> route = null;
@@ -538,9 +565,10 @@ namespace LigniteDesktop
                 if (route != null) {
                     GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
                     if (TerrainPlanner.MaxGradeDeg(store, route) > limit + TerrainPlanner.GradeToleranceDeg) route = null;
+                    else if (TerrainPlanner.MaxCrossSlopeDeg(store, route, Spec?.Width ?? 46.0) > (Spec?.MaxTravelCrossSlopeDeg ?? limit) + TerrainPlanner.GradeToleranceDeg) route = null;
                 }
                 if (route == null) {
-                    var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, fromZ: Z);
+                    var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
                     if (road != null) {
                         _pendingTouched.AddRange(road.TouchedTiles);
                         if (road.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = road.Route; ++AccessRoadsBuilt; }
