@@ -76,6 +76,19 @@ class Gh:
         return self.call("PATCH", path, fields)
 
 
+def paged(gh, path, key=None):
+    """all pages of a list endpoint (per_page=100): the items, or `key` of the answer for the endpoints that wrap the list"""
+    items, page = [], 1
+    while True:
+        sep = "&" if "?" in path else "?"
+        answer = gh.get(f"{path}{sep}per_page=100&page={page}")
+        part = answer[key] if key else answer
+        items += part
+        if len(part) < 100:
+            return items
+        page += 1
+
+
 def labels(pr):
     return {l["name"] for l in pr.get("labels", [])}
 
@@ -92,11 +105,11 @@ def why_not(gh, repo, pr):
     if "bugfix" in names:
         return "label bugfix: new-tests-on-base needs its own run on the PR"
     sha = pr["head"]["sha"]
-    runs = gh.get(f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
-    quick = [r for r in runs if r["name"] == "quick"]
+    runs = paged(gh, f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
+    quick = sorted((r for r in runs if r["name"] == "quick"), key=lambda r: r.get("id", 0))   # (the newest run of the check decides)
     if not quick or quick[-1].get("conclusion") != "success":
         return "check quick is not green on the head"
-    paths = [f["filename"] for f in gh.get(f"repos/{repo}/pulls/{pr['number']}/files?per_page=100")]
+    paths = [f["filename"] for f in paged(gh, f"repos/{repo}/pulls/{pr['number']}/files")]
     if ci_scope.scope(paths)["determinism"]:
         return "changes what the determinism comparison reads: needs its own run on the PR"
     return None
@@ -128,7 +141,7 @@ def build(gh, repo, batch, now=None):
     for pr in batch:
         try:
             gh.post(f"repos/{repo}/merges", {"base": branch, "head": pr["head"]["sha"],
-                                              "commit_message": f"Merge train: PR #{pr['number']} {pr['title']}"[:200]})
+                                              "commit_message": f"Merge train: PR #{pr['number']} {pr['title'].replace('@', '')}"[:200]})   # (no @name: it would notify)
             merged.append(pr["number"])
         except Gh.ApiError as e:
             skipped.append((pr["number"], "merge conflict" if e.status == 409 else str(e)))
@@ -165,6 +178,8 @@ def wait(gh, repo, sha, timeout_s=7200, poll_s=120, sleep=time.sleep, clock=time
 def land(gh, repo, state):
     """fast-forward master to the staging head. Returns (ok, message). Moves nothing unless master is unchanged and full-ci is green."""
     master = gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"]
+    if master == state["head"]:
+        return False, f"already landed: master is the batch head {master[:10]}"
     if master != state["base_sha"]:
         return False, f"master moved ({master[:10]}, the batch started at {state['base_sha'][:10]}): build a new batch"
     head = gh.get(f"repos/{repo}/git/ref/heads/{state['branch']}")["object"]["sha"]
@@ -173,6 +188,14 @@ def land(gh, repo, state):
     st, url = full_ci_state(gh, repo, head)
     if st != "success":
         return False, f"full-ci is {st} on {head[:10]}"
+    # the PRs may have changed since the build (closed, draft, relabelled): none may land that is no longer eligible
+    for n in state["prs"]:
+        pr = gh.get(f"repos/{repo}/pulls/{n}")
+        names = labels(pr)
+        bad = ("not open" if pr.get("state") != "open" else "draft" if pr.get("draft") else f"no label {LABEL}" if LABEL not in names
+               else "label bugfix" if "bugfix" in names else f"base is {pr['base']['ref']}" if pr["base"]["ref"] != BASE else None)
+        if bad:
+            return False, f"PR #{n} is no longer eligible ({bad}): build a new batch without it"
     try:
         gh.patch(f"repos/{repo}/git/refs/heads/{BASE}", {"sha": head, "force": False})   # force=false: only a fast-forward is accepted
     except Gh.ApiError as e:
