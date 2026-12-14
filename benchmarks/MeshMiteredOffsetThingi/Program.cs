@@ -6,7 +6,8 @@
 //
 // --variant switches the internal probe switches of #2363 (B: apex of a wedge with one shifted face moved onto both planes; abs: legacy corner clipped
 // in the absolute frame; default master = both off); --perm N (N > 0) lists the triangles of the input in a seeded random order (the same solid, N = 0: the file's
-// order), to measure how often the outcome depends on the order. The row names both.
+// order), to measure how often the outcome depends on the order. N >= 50: the work mesh is renumbered by coordinates first (CanonicalInputOrderEnabled, #2764) after the
+// permutation N - 50 (50: the file's order), so two such orders of one case must give the identical row. The row names both.
 //
 // verdict: ok (Success, clean, oracle passed), empty (an Inward inset that consumed the solid: Compute() true, no result),
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
@@ -48,7 +49,9 @@ static class Program
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
-        if (perm > 0) mesh = Permuted(mesh, perm);
+        bool canonical = perm >= 50;
+        int shuffleSeed = canonical ? perm - 50 : perm;
+        if (shuffleSeed > 0) mesh = Permuted(mesh, shuffleSeed);
         double diag = mesh.CachedBounds.DiagonalLength;
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
@@ -59,6 +62,7 @@ static class Program
                 Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter,
                 SafeRounding = true, SimplifyFlatRegions = true
             };
+            MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
             // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
