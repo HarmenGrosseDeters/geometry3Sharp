@@ -116,7 +116,7 @@ class Decide(unittest.TestCase):
 
     def test_main_prints_the_suites(self):
         import io, contextlib, unittest.mock as um
-        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"workflow_runs": []}, {"jobs": jobs("success")}]), \
+        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"jobs": jobs("success")}]), \
                 um.patch.object(mb, "git_diff", return_value=["tools/a.py"]):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -245,13 +245,12 @@ class Bisect(unittest.TestCase):
             bis.check_command(None, None)
 
 
-class TrainRunsCountAsTested(unittest.TestCase):
-    def test_a_run_of_a_staging_branch_tested_masters_head(self):
-        # master was fast-forwarded to the head that train/... tested: the scheduled run has nothing new to test
+class TrainRunsDoNotCountAsTested(unittest.TestCase):
+    def test_a_run_of_a_train_branch_is_not_a_master_run(self):
+        # (the train PR's run has no isolated/time-rule: master's own batched run tests the merge commit)
         runs = [run(5, HEAD, "train/20261214-120000"), run(2, OLD)]
-        full, reason, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
-        self.assertFalse(full)
-        self.assertIn("already tested", reason)
+        full, _, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
+        self.assertTrue(full)
 
     def test_other_branches_are_still_ignored(self):
         runs = [run(5, HEAD, "feature/x"), run(2, OLD)]
@@ -273,6 +272,12 @@ class FakeGh:
         self.refuse_ff = False
         self.state = {}       # pr number -> "closed"
         self.extra_runs = {}  # head sha -> more check runs
+        self.messages = []
+        self.master_reads = 0
+        self.master_moves_at_read = 0
+        self.pushed = []
+        self.train_pr = None
+        self.merged_train = False
 
     def pr(self, n, labels=("merge-train",), draft=False, base="master", quick="success", files=("math/Vector3d.cs",)):
         sha = f"{n:040x}"
@@ -285,10 +290,12 @@ class FakeGh:
     def get(self, path):
         if path.startswith("repos/R/pulls?"):
             return list(self.prs)
+        if path.endswith("/pulls/900"):
+            return {"merged": self.merged_train}
         if "/pulls/" in path and "/files" not in path:
             n = int(path.split("/pulls/")[1].split("?")[0])
             pr = [p for p in self.prs if p["number"] == n][0]
-            return dict(pr, state=self.state.get(n, "open"))
+            return dict(pr, state=self.state.get(n, "open"), merged=False)
         if "&page=" in path:     # (the lists are served in pages of 100, like the API)
             base, q = path.split("?")
             page = int([x for x in q.split("&") if x.startswith("page=")][0][5:])
@@ -304,7 +311,12 @@ class FakeGh:
             n = int(path.split("/pulls/")[1].split("/")[0])
             return [{"filename": f} for f in self.files[n]]
         if "/git/ref/heads/" in path:
-            return {"object": {"sha": self.refs[path.split("/git/ref/heads/")[1]]}}
+            name = path.split("/git/ref/heads/")[1]
+            if name == "master":
+                self.master_reads += 1
+                if self.master_moves_at_read and self.master_reads >= self.master_moves_at_read:
+                    return {"object": {"sha": "n" * 40}}
+            return {"object": {"sha": self.refs[name]}}
         if "/statuses" in path:
             sha = path.split("/commits/")[1].split("/")[0]
             return [{"context": "full-ci", "state": self.statuses[sha], "target_url": "u"}] if sha in self.statuses else []
@@ -312,25 +324,50 @@ class FakeGh:
 
     def post(self, path, fields=None):
         self.calls.append(("POST", path, fields))
-        if path.endswith("/git/refs"):
-            name = fields["ref"].split("refs/heads/")[1]
-            if name in self.refs:
-                raise mt.Gh.ApiError(422, "exists")
-            assert fields["sha"] == self.refs["master"], "the staging branch must start at master's head"
-            self.refs[name] = fields["sha"]
-        elif path.endswith("/merges"):
-            if fields["head"] in self.conflicts:
-                raise mt.Gh.ApiError(409, "conflict")
-            self.refs[fields["base"]] = ("c" + fields["head"])[:40]
+        if path.endswith("/pulls"):
+            self.train_pr = {"number": 900, "head": fields["head"], "base": fields["base"]}
+            return {"number": 900}
         return {}
 
-    def patch(self, path, fields=None):
-        self.calls.append(("PATCH", path, fields))
+    def put(self, path, fields=None):
+        self.calls.append(("PUT", path, fields))
         if self.refuse_ff:
-            raise mt.Gh.ApiError(403, "protected")
-        assert fields["force"] is False
-        self.refs[path.split("/git/refs/heads/")[1]] = fields["sha"]
-        return {}
+            raise mt.Gh.ApiError(405, "protected")
+        assert fields["merge_method"] == "merge"
+        branch = self.train_pr["head"]
+        assert fields["sha"] == self.refs[branch], "the merge must name the tested head"
+        self.refs["master"] = fields["sha"]
+        self.merged_train = True
+        return {"merged": True}
+
+
+class FakeGit:
+    """the git calls of the build against the FakeGh refs (heads are 'c'+sha, as the old fake merged)"""
+
+    def __init__(self, g):
+        self.g = g
+        self.cur = None
+
+    def exists(self, branch):
+        return branch in self.g.refs
+
+    def start(self, branch, base_sha):
+        assert base_sha == self.g.refs["master"], "the staging branch must start at master's head"
+        self.cur = branch
+        self.g.refs[branch] = base_sha
+
+    def merge(self, number, sha, message):
+        if sha in self.g.conflicts:
+            return False
+        self.g.refs[self.cur] = ("c" + sha)[:40]
+        self.g.messages.append(message)
+        return True
+
+    def head(self):
+        return self.g.refs[self.cur]
+
+    def push(self, branch):
+        self.g.pushed.append(branch)
 
 
 class MergeTrain(unittest.TestCase):
@@ -341,13 +378,12 @@ class MergeTrain(unittest.TestCase):
         g.pr(3, draft=True)
         g.pr(4, labels=("merge-train", "bugfix"))
         g.pr(5, quick="failure")
-        g.pr(6, files=("tools/DeterminismHarness/x.cs",))
         g.pr(7, base="release")
         batch, skipped = mt.candidates(g, "R", 4)
         self.assertEqual([p["number"] for p in batch], [1])
         reasons = dict(skipped)
         self.assertNotIn(2, reasons)             # (an unlabelled PR is not listed at all)
-        for n in (3, 4, 5, 6, 7):
+        for n in (3, 4, 5, 7):
             self.assertIn(n, reasons)
         self.assertEqual(ok, batch[0]["head"]["sha"])
 
@@ -363,7 +399,7 @@ class MergeTrain(unittest.TestCase):
         a, b, c = g.pr(1), g.pr(2), g.pr(3)
         g.conflicts.add(b)
         batch, _ = mt.candidates(g, "R", 4)
-        st = mt.build(g, "R", batch)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
         self.assertEqual(st["prs"], [1, 3])
         self.assertEqual([n for n, _ in st["skipped"]], [2])
         self.assertTrue(st["branch"].startswith("train/"))
@@ -376,14 +412,16 @@ class MergeTrain(unittest.TestCase):
         g.pr(1)
         batch, _ = mt.candidates(g, "R", 4)
         now = datetime.datetime(2026, 12, 14, 12, 0, 0, tzinfo=datetime.timezone.utc)
-        mt.build(g, "R", batch, now)
-        with self.assertRaises(mt.Gh.ApiError):
-            mt.build(g, "R", batch, now)
+        mt.build(g, "R", batch, now, FakeGit(g))
+        with self.assertRaises(RuntimeError):
+            mt.build(g, "R", batch, now, FakeGit(g))
 
     def state(self, g):
         g.pr(1), g.pr(2)
         batch, _ = mt.candidates(g, "R", 4)
-        return mt.build(g, "R", batch)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
+        st["pr"] = mt.open_train_pr(g, "R", st)
+        return st
 
     def test_land_is_a_fast_forward_after_a_green_run(self):
         g = FakeGh()
@@ -392,8 +430,11 @@ class MergeTrain(unittest.TestCase):
         ok, msg = mt.land(g, "R", st)
         self.assertTrue(ok, msg)
         self.assertEqual(g.refs["master"], st["head"])
-        patch = [c for c in g.calls if c[0] == "PATCH"][0]
-        self.assertIs(patch[2]["force"], False)
+        put = [c for c in g.calls if c[0] == "PUT"][0]
+        self.assertEqual(put[2]["sha"], st["head"])       # GitHub refuses the merge if the head changed
+        self.assertEqual(put[2]["merge_method"], "merge")
+        label = [c for c in g.calls if c[1].endswith("/labels")][0]
+        self.assertEqual(label[2], {"labels[]": "full-ci"})
         self.assertEqual(len([c for c in g.calls if c[1].endswith("/comments")]), 2)
 
     def test_land_refuses_a_red_pending_or_missing_status(self):
@@ -437,7 +478,7 @@ class MergeTrain(unittest.TestCase):
         self.assertEqual(g.refs["master"], "m" * 40)
 
     def test_land_refuses_a_pr_that_is_no_longer_eligible(self):
-        for what in ("closed", "draft", "bugfix", "unlabelled", "base"):
+        for what in ("closed", "draft", "bugfix", "unlabelled", "base", "pushed"):
             g = FakeGh()
             st = self.state(g)
             g.statuses[st["head"]] = "success"
@@ -450,12 +491,48 @@ class MergeTrain(unittest.TestCase):
                 pr["labels"].append({"name": "bugfix"})
             elif what == "unlabelled":
                 pr["labels"] = []
+            elif what == "pushed":
+                pr["head"]["sha"] = "f" * 40     # a new push after the batch was built and tested
             else:
                 pr["base"]["ref"] = "release"
             ok, msg = mt.land(g, "R", st)
             self.assertFalse(ok, what)
             self.assertIn("no longer eligible", msg, what)
             self.assertEqual(g.refs["master"], "m" * 40, what)
+
+    def test_a_pr_whose_quick_runs_are_all_skipped_may_join_but_a_missing_one_may_not(self):
+        g = FakeGh()
+        sha = g.pr(1, quick="skipped")
+        self.assertIsNone(mt.why_not(g, "R", g.prs[0]))
+        g.checks[sha] = None                       # no quick run at all (the checks have not started)
+        self.assertIn("quick", mt.why_not(g, "R", g.prs[0]))
+
+    def test_a_skipped_quick_run_does_not_hide_a_green_one(self):
+        g = FakeGh()
+        sha = g.pr(1)
+        g.extra_runs[sha] = [{"id": 10**9, "name": "quick", "status": "completed", "conclusion": "skipped"}]
+        self.assertIsNone(mt.why_not(g, "R", g.prs[0]))
+
+    def test_land_checks_master_again_right_before_the_merge_call(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        g.master_reads = 0
+        g.master_moves_at_read = 2          # unchanged at the first check, moved by the last one
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("master moved", msg)
+        self.assertFalse(g.merged_train)
+
+    def test_land_fails_closed_without_the_recorded_pr_heads(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        del st["pr_heads"]
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("no head recorded", msg)
+        self.assertFalse(g.merged_train)
 
     def test_land_twice_says_already_landed(self):
         g = FakeGh()
@@ -466,12 +543,11 @@ class MergeTrain(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("already landed", msg)
 
-    def test_a_determinism_path_beyond_the_first_100_files_is_found(self):
+    def test_a_pr_that_changes_determinism_paths_may_join(self):
         g = FakeGh()
-        g.pr(1, files=[f"docs/x{i}.cs" for i in range(150)] + ["tools/DeterminismHarness/x.cs"])
+        g.pr(1, files=["docs/examples/X.cs", "tools/DeterminismHarness/x.cs"])    # the train is a PR: its determinism job sees the union
         batch, skipped = mt.candidates(g, "R", 4)
-        self.assertEqual(batch, [])
-        self.assertIn("determinism", dict(skipped)[1])
+        self.assertEqual([p["number"] for p in batch], [1])
 
     def test_the_newest_quick_run_decides_and_more_than_100_runs_are_read(self):
         g = FakeGh()
@@ -493,9 +569,21 @@ class MergeTrain(unittest.TestCase):
         g.pr(1)
         g.prs[0]["title"] = "fix for @someone"
         batch, _ = mt.candidates(g, "R", 4)
-        mt.build(g, "R", batch)
-        msg = [c for c in g.calls if c[1].endswith("/merges")][0][2]["commit_message"]
-        self.assertNotIn("@", msg)
+        mt.build(g, "R", batch, git=FakeGit(g))
+        self.assertNotIn("@", g.messages[0])
+
+    def test_build_pushes_the_staging_branch_only_when_something_merged(self):
+        g = FakeGh()
+        a = g.pr(1)
+        g.conflicts.add(a)
+        batch, _ = mt.candidates(g, "R", 4)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
+        self.assertEqual((st["prs"], g.pushed), ([], []))
+        g2 = FakeGh()
+        g2.pr(1)
+        batch, _ = mt.candidates(g2, "R", 4)
+        st = mt.build(g2, "R", batch, git=FakeGit(g2))
+        self.assertEqual(g2.pushed, [st["branch"]])
 
     def test_wait_returns_green_red_and_timeout(self):
         g = FakeGh()
@@ -507,6 +595,100 @@ class MergeTrain(unittest.TestCase):
         self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 0)
         g.statuses["x" * 40] = "failure"
         self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 1)
+
+
+class RealGit(unittest.TestCase):
+    """the Git class against real repositories on disk (an origin with refs/pull/N/head)"""
+
+    def sh(self, cwd, *args):
+        import subprocess
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_merge_skip_conflict_and_push(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            origin, work = os.path.join(d, "o.git"), os.path.join(d, "w")
+            self.sh(d, "init", "-q", "--bare", "-b", "master", origin)
+            self.sh(d, "clone", "-q", origin, work)
+            for name, text in (("a", "1\n"),):
+                open(os.path.join(work, name), "w").write(text)
+            self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", "base"); self.sh(work, "push", "-q", "origin", "HEAD:master")
+            base = self.sh(work, "rev-parse", "HEAD")
+            heads = {}
+            for n, (fname, text) in {1: ("b", "x\n"), 2: ("a", "2\n"), 3: ("a", "3\n")}.items():   # 2 and 3 both change a: conflict
+                self.sh(work, "checkout", "-q", "-B", f"f{n}", base)
+                open(os.path.join(work, fname), "w").write(text)
+                self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", f"pr{n}")
+                heads[n] = self.sh(work, "rev-parse", "HEAD")
+                self.sh(work, "push", "-q", "origin", f"HEAD:refs/pull/{n}/head")
+            self.sh(work, "checkout", "-q", "master")
+            cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                git = mt.Git()
+                self.assertFalse(git.exists("train/x"))
+                git.start("train/x", base)
+                self.assertTrue(git.merge(1, heads[1], "m1"))
+                self.assertTrue(git.merge(2, heads[2], "m2"))
+                self.assertFalse(git.merge(3, heads[3], "m3"))          # conflict: aborted, the tree is clean again
+                self.assertEqual(self.sh(work, "status", "--porcelain"), "")
+                with self.assertRaises(RuntimeError):
+                    git.merge(1, "0" * 40, "stale")                      # the PR head is not the one that was approved
+                git.push("train/x")
+                self.assertTrue(git.exists("train/x"))
+                self.assertEqual(self.sh(origin, "rev-parse", "train/x"), git.head())
+                self.assertEqual(self.sh(origin, "rev-parse", "master"), base)   # master untouched
+            finally:
+                os.chdir(cwd)
+
+
+    def test_the_flag_filter_runs_before_any_git_process(self):
+        from unittest import mock
+        git = mt.Git()
+        bad = (("push", "--force", "origin", "x"), ("push", "-f", "origin", "x"), ("push", "origin", "+x:y"), ("push", "--delete", "origin", "x"),
+               ("push", "-d", "origin", "x"), ("push", "--force-with-lease", "origin", "x"))
+        with mock.patch.object(mt.subprocess, "run") as run:
+            for args in bad:
+                with self.assertRaises(RuntimeError, msg=str(args)):
+                    git.run(*args)
+            self.assertFalse(run.called)            # refused before git was started
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            git.run("push", "-q", "origin", "train/x:refs/heads/train/x")
+            self.assertTrue(run.called)             # and a plain push is not refused
+
+    def test_guards_no_force_no_foreign_branch_clean_clone_right_origin(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            origin, work = os.path.join(d, "o.git"), os.path.join(d, "w")
+            self.sh(d, "init", "-q", "--bare", "-b", "master", origin)
+            self.sh(d, "clone", "-q", origin, work)
+            open(os.path.join(work, "a"), "w").close()
+            self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", "base"); self.sh(work, "push", "-q", "origin", "HEAD:master")
+            base = self.sh(work, "rev-parse", "HEAD")
+            cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                git = mt.Git("owner/name")
+                with self.assertRaises(RuntimeError):
+                    git.start("train/x", base)                      # origin is not owner/name
+                git = mt.Git("o")          # (check_clone strips ".git" from the origin url: "o.git" would never match)
+                with self.assertRaises(RuntimeError):
+                    git.start("master", base)                       # not a train/ branch
+                with self.assertRaises(RuntimeError):
+                    git.push("master")
+                for bad in (("push", "--force", "origin", "x"), ("push", "-f", "origin", "x"), ("push", "origin", "+x:y"),
+                            ("push", "--delete", "origin", "x"), ("push", "--force-with-lease", "origin", "x")):
+                    with self.assertRaises(RuntimeError):
+                        git.run(*bad)
+                git.check_clone()                                   # positive: clean tree, right origin
+                git.start("train/ok", base)                         # positive: a train/ branch starts
+                git.push("train/ok")                                # positive: and is pushed (a new branch)
+                self.assertEqual(self.sh(origin, "rev-parse", "train/ok"), base)
+                open(os.path.join(work, "dirty"), "w").close()
+                with self.assertRaises(RuntimeError):
+                    git.check_clone()                               # untracked file: not a throwaway clone
+            finally:
+                os.chdir(cwd)
 
 
 if __name__ == "__main__":
