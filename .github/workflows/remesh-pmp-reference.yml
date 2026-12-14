@@ -109,7 +109,7 @@ jobs:
           git -C "$SRC" checkout -q FETCH_HEAD
           [ "$(git -C "$SRC" rev-parse HEAD)" = "$PMP_COMMIT" ]
           echo "$PMP_COMMIT" > pmp_sha.txt
-          cmake -S "$SRC" -B "$BLD" -DCMAKE_BUILD_TYPE=Release -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
+          cmake -S "$SRC" -B "$BLD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-Wno-error" -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
           cmake --build "$BLD" -j"$(nproc)"
           LIBS=$(find "$BLD" -name libpmp.a)
           [ "$(echo "$LIBS" | wc -l)" = 1 ] && [ -n "$LIBS" ] || { echo "expected exactly one libpmp.a, got: $LIBS"; exit 1; }
