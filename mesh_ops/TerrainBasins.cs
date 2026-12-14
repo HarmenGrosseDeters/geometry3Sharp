@@ -66,8 +66,8 @@ namespace gs
     /// depression filling, Barnes, Lehman and Mulla 2014, and the basin tree of Fill-Spill-Merge, Barnes, Callaghan and Wickert 2021). On a piecewise
     /// linear surface the critical points are at vertices, so every spill level and merge level is the height of an input vertex and which vertices
     /// are connected below a level follows from comparisons of input heights alone: the tree is exact, and bit-identical under translation and under
-    /// scaling by a power of two. Vertices of equal height are ordered by vertex id (a symbolic perturbation), so a flat area has one deterministic result;
-    /// a flat bowl floor shows as leaves of depth 0 that merge at their own height.
+    /// scaling by a power of two. A connected set of vertices of equal height (a flat) is one unit: it is a depression of its own only if no member has a lower
+    /// neighbour, and a shelf on the rim of a lake is part of that lake, not a spill. The result does not depend on the vertex ids.
     ///
     /// The boundary of the surface is open: the first boundary vertex that a lake reaches gives that lake an outlet (a pseudo leaf,
     /// <see cref="TerrainBasinNode.IsOutside"/>) at the height of that vertex, and the lake is open (<see cref="TerrainBasinNode.IsOpen"/>): it drains there and
@@ -100,7 +100,7 @@ namespace gs
         public IReadOnlyList<TerrainBasinNode> Nodes { get { return nodes; } }
         /// <summary> the nodes without a parent: one per connected piece of the terrain (a piece that touches the boundary has an open root) </summary>
         public IReadOnlyList<int> Roots { get { return roots; } }
-        /// <summary> the number of leaves that are local minima (outlets are not counted; a flat floor gives several leaves of depth 0, and a boundary minimum counts too) </summary>
+        /// <summary> the number of leaves that are local minima (outlets are not counted; a flat floor is one leaf, and a boundary minimum counts too) </summary>
         public int LeafCount { get; private set; }
 
         List<TerrainBasinNode> nodes = new List<TerrainBasinNode>();
@@ -184,23 +184,56 @@ namespace gs
                 isBoundary[ev.a] = true; isBoundary[ev.b] = true;
             }
 
+            // a flat (a connected set of vertices of equal height) is one unit: it has a lake of its own only if no member has a lower neighbour, and it joins
+            // the lakes of the lower neighbours of all its members at once. (Taken vertex by vertex, a rim shelf of equal height would show up as a depth-0 depression
+            // that the lake "spills into" at the shelf height, and which of several equal vertices is a minimum would depend on the vertex ids.)
+            var flatUf = new int[maxV];
+            for (int i = 0; i < maxV; ++i) flatUf[i] = i;
+            int FlatFind(int x) { while (flatUf[x] != x) { flatUf[x] = flatUf[flatUf[x]]; x = flatUf[x]; } return x; }
+            foreach (int tid in Terrain.TriangleIndices()) {
+                Index3i t = Terrain.GetTriangle(tid);
+                if (h[t.a] == h[t.b]) flatUf[FlatFind(t.a)] = FlatFind(t.b);
+                if (h[t.b] == h[t.c]) flatUf[FlatFind(t.b)] = FlatFind(t.c);
+                if (h[t.c] == h[t.a]) flatUf[FlatFind(t.c)] = FlatFind(t.a);
+            }
+            var flatStart = new int[maxV + 1];
+            foreach (int v in order) ++flatStart[FlatFind(v) + 1];
+            for (int i = 0; i < maxV; ++i) flatStart[i + 1] += flatStart[i];
+            var flatFill = new int[maxV];
+            var flatMem = new int[n];
+            foreach (int v in order) { int fr = FlatFind(v); flatMem[flatStart[fr] + flatFill[fr]++] = v; }   // members in the vertex order
+            var flatDone = new bool[maxV];
+            void AssignFlat(int fr, int node, int rootElem)
+            {
+                for (int q = flatStart[fr]; q < flatStart[fr + 1]; ++q) { int mv = flatMem[q]; owner[mv] = node; uf[mv] = rootElem; }
+            }
+
             var comps = new List<int>();
             Func<bool> cancel = CancelF;
             for (int oi = 0; oi < n; ++oi) {
                 if ((oi & 0xFFFF) == 0 && cancel != null && cancel()) return Fail(TerrainBasinsStatus.Cancelled, "cancelled");
-                int v = order[oi];
+                int v = order[oi];      // the first vertex of its flat in the order: the flat's representative
+                int fr = FlatFind(v);
+                if (flatDone[fr]) continue;
+                flatDone[fr] = true;
                 comps.Clear();
-                for (int k = lowStart[oi]; k < lowStart[oi + 1]; ++k) {
-                    int r = Find(lower[k]);
-                    if (comps.Contains(r) == false) comps.Add(r);
+                bool boundary = false;
+                for (int q = flatStart[fr]; q < flatStart[fr + 1]; ++q) {
+                    int mv = flatMem[q];
+                    if (isBoundary[mv]) boundary = true;
+                    int mp = pos[mv];
+                    for (int k = lowStart[mp]; k < lowStart[mp + 1]; ++k) {
+                        if (!(h[lower[k]] < h[mv])) continue;   // a neighbour of equal height is a member of the flat
+                        int r = Find(lower[k]);
+                        if (comps.Contains(r) == false) comps.Add(r);
+                    }
                 }
-                bool boundary = isBoundary[v];
                 if (comps.Count == 0) {
-                    // a local minimum: a new depression; on the boundary it drains at once (depth 0)
+                    // a local minimum (a whole flat without a lower neighbour): a new depression; on the boundary it drains at once (depth 0)
                     var leaf = new TerrainBasinNode { Id = nodes.Count, MinVertex = v, MinHeight = h[v], Level = h[v] };
                     nodes.Add(leaf);
                     LeafCount++;
-                    owner[v] = leaf.Id; uf[v] = v; compNode[v] = leaf.Id;
+                    AssignFlat(fr, leaf.Id, v); compNode[v] = leaf.Id;
                     if (boundary == false) continue;
                     comps.Add(v);   // the new leaf drains at once: it gets its outlet below
                 }
@@ -211,8 +244,7 @@ namespace gs
                     foreach (int r in comps) if (nodes[compNode[r]].IsOpen) { needOutlet = false; break; }
                 }
                 if (comps.Count == 1 && needOutlet == false) {
-                    owner[v] = compNode[comps[0]];
-                    uf[v] = comps[0];
+                    AssignFlat(fr, compNode[comps[0]], comps[0]);
                 } else {
                     var kids = new List<int>(comps.Count + 1);
                     bool open = needOutlet;
@@ -235,8 +267,8 @@ namespace gs
                     // union all lakes into the first discovered one; the vertex joins it
                     int root = comps[0];
                     for (int i = 1; i < comps.Count; ++i) uf[comps[i]] = root;
-                    uf[v] = root; compNode[root] = m.Id;
-                    owner[v] = m.Id;
+                    compNode[root] = m.Id;
+                    AssignFlat(fr, m.Id, root);
                 }
             }
             for (int i = 0; i < nodes.Count; ++i) if (nodes[i].Parent < 0) roots.Add(i);
