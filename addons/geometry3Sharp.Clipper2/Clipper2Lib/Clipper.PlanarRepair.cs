@@ -983,6 +983,7 @@ namespace g3.Clipper2.Vendored
 
     public static bool RepairTree(PolyTree64 tree, bool preserveCollinear, int maxRounds = DefaultMaxRounds)
     {
+      LastRepairRounds = 0;
       var inputPaths = new List<Path64>();
       CollectTreePaths(tree, inputPaths);
       tree.Clear();
@@ -1068,6 +1069,7 @@ namespace g3.Clipper2.Vendored
 
     public static bool RepairPaths(Paths64 paths, bool preserveCollinear, int maxRounds = DefaultMaxRounds)
     {
+      LastRepairRounds = 0;
       if (paths.Count == 0) return true;
       var inputPaths = new List<Path64>(paths);
       paths.Clear();
@@ -1110,6 +1112,7 @@ namespace g3.Clipper2.Vendored
 
     private static List<RingInfo>? BuildRepairedRings(List<Path64> inputPaths, bool preserveCollinear, int maxRounds)
     {
+      LastRepairRounds = 0;
       var segs = new List<Seg>();
       for (int r = 0; r < inputPaths.Count; ++r)
       {
@@ -1131,7 +1134,6 @@ namespace g3.Clipper2.Vendored
       if (segs.Count == 0) return new List<RingInfo>();
 
       // Phase 2: Iterated integer-grid snap-rounding (<= maxRounds rounds)
-      LastRepairRounds = 0;
       bool converged = false;
       for (int round = 0; round < maxRounds; ++round)
       {

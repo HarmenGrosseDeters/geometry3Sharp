@@ -42,7 +42,7 @@ Baseline `origin/master` exhibited 106 invalid `Clipper2` results across 10,440 
 | `Clipper2:clip_offset_round` | 1930 / 0 | 1930 / 0 | 12.6 / 105.3 / 8544.0 | 21.9 / 145.6 / 8451.5 | 105.56 → 136.25 | `—` |
 | `Clipper2:clip_boolean_union` | 349 / 1 | 350 / 0 | 3.9 / 19.9 / 132.5 | 7.0 / 37.8 / 231.9 | 2.83 → 4.48 | VertexOnSeg (1), CollinearOverlap (1) |
 | `Clipper2:clip_boolean_intersection` | 331 / 1 | 332 / 0 | 1.7 / 23.0 / 125.7 | 3.8 / 39.4 / 229.1 | 2.19 → 3.66 | ProperCrossing (1) |
-| `Clipper2:clip_boolean_difference` | 293 / 41 | 334 / 0 | 2.3 / 30.2 / 143.6 | 6.8 / 90.3 / 328.1 | 2.78 → 8.29 | Pinch (23), Crossing (17), SegInt (3), Col/Hole/Outer (3) |
+| `Clipper2:clip_boolean_difference` | 293 / 41 | 334 / 0 | 2.3 / 26.6 / 143.6 | 6.8 / 90.3 / 328.1 | 2.78 → 8.29 | Pinch (23), Crossing (17), SegInt (3), Col/Hole/Outer (3) |
 | `Clipper2:clip_boolean_xor` | 282 / 59 | 341 / 0 | 2.2 / 31.3 / 248.5 | 9.2 / 110.0 / 471.3 | 2.44 → 9.03 | Pinch (33), Crossing (25), SegInt (7), Outer (4), Col/Hole (2) |
 | `CDT` (6 subcases combined) | 6156 / 0 | 6156 / 0 | 13.5 / 68.9 / 1578.1 | 13.7 / 71.2 / 2226.4 | 126.4 → 130.3 | `—` |
 | `DelaunayMesh2` (2 subcases combined) | 700 / 0 | 700 / 0 | 41.7 / 219.6 / 421.9 | 43.3 / 220.3 / 491.4 | 38.1 → 39.2 | `—` |
@@ -69,12 +69,12 @@ Exact pre- vs post-repair area delta telemetry from `ClipperPlanarRepair.RepairE
 
 ### Algorithmic Scaling Pins
 
-Measured in Release (`net10.0`) via an external scaling harness calling `ClipperPlanarRepair`:
+Measured in Release (`net10.0`) via `dotnet run --project benchmarks/RealData2DBenchmark/RealData2DBenchmark.csproj -c Release -f net10.0 -- scaling` (also pinned up to `16k` / `(20k, 4k)` in `Clipper2RealDataRegressionTests`):
 
 | Routine | Workload | Scale Series | Elapsed (ms) | Exact Sweep Ops (`O((E+C) log E)`) | Pre-Sweep Baseline Note |
 |---|---|---|---:|---:|---|
-| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `163.3 / 328.2 / 226.2 / 359.8 / 688.5` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
-| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `17.6 / 25.8 / 51.0 / 122.8` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
+| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `188.6 / 259.6 / 310.2 / 357.7 / 697.7` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
+| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `10.1 / 20.1 / 48.8 / 108.6` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
 
 ## Root Causes & Procedural Fixtures
 

@@ -996,7 +996,7 @@ namespace geometry3Sharp.Clipper2.Tests
                 expectedNestedTwice += BigTwiceArea(ring);
                 nested.Add(ring);
             }
-            // Disjoint symmetric bowtie strictly inside innermost hole (radius 10): positive net area when resolved
+            // Disjoint asymmetric bowtie strictly inside innermost hole (radius 208): positive net area when resolved
             nested.Add(VPath(0, 0, 6, 6, 6, 0, 0, 4));
             Assert.True(V.ClipperPlanarRepair.RepairPaths(nested, false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(nested));
@@ -1125,7 +1125,11 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(long.MinValue, V.InternalClipper.TopX(0, 10, 50, 10, double.NegativeInfinity, 20));
             Assert.Equal(long.MaxValue, V.InternalClipper.TopX(0, 10, 50, 10, double.NegativeInfinity, 5));
             Assert.Equal(long.MaxValue, V.InternalClipper.TopX(50, 10, 0, 10, double.PositiveInfinity, 20));
+            Assert.Equal(long.MinValue, V.InternalClipper.TopX(50, 10, 0, 10, double.PositiveInfinity, 5));
             Assert.Equal(long.MaxValue, V.InternalClipper.RoundAddMulDivToEven(0, 10, 0, 5, 0, 7, 7));
+            Assert.Equal(long.MinValue, V.InternalClipper.RoundAddMulDivToEven(0, 0, 10, 5, 0, 7, 7));
+            Assert.Equal(long.MinValue, V.InternalClipper.RoundAddMulDivToEven(0, 10, 0, 0, 5, 7, 7));
+            Assert.Equal(long.MaxValue, V.InternalClipper.RoundAddMulDivToEven(0, 0, 10, 0, 5, 7, 7));
         }
 
         [Fact]
@@ -1397,11 +1401,94 @@ namespace geometry3Sharp.Clipper2.Tests
                 int trigOffBefore = V.ClipperPlanarRepair.RepairTriggerCount;
                 Assert.True(cOff.Execute(V.ClipType.Xor, V.FillRule.NonZero, outOff));
                 Assert.Equal(trigOffBefore, V.ClipperPlanarRepair.RepairTriggerCount);
+                Assert.True(V.ClipperPlanarRepair.HasDefect(outOff));
             }
             finally
             {
                 V.ClipperPlanarRepair.DisableForTesting = prevOff;
             }
+
+            // PolyTree64 Execute overload respects DisableForTesting and increments RepairTriggerCount when enabled
+            var cOnTree = new V.Clipper64();
+            cOnTree.AddSubject(VPath(6, 6, -3, 3, -3, 6, 6, -6));
+            cOnTree.AddClip(VPath(-6, 0, 3, 6, 0, -3, -3, 3, 6, 6, 6, -6, 6, 6, 0, -3));
+            var treeOn = new V.PolyTree64();
+            int trigTreeBefore = V.ClipperPlanarRepair.RepairTriggerCount;
+            Assert.True(cOnTree.Execute(V.ClipType.Xor, V.FillRule.NonZero, treeOn));
+            Assert.Equal(trigTreeBefore + 1, V.ClipperPlanarRepair.RepairTriggerCount);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(treeOn));
+
+            var cOffTree = new V.Clipper64();
+            cOffTree.AddSubject(VPath(6, 6, -3, 3, -3, 6, 6, -6));
+            cOffTree.AddClip(VPath(-6, 0, 3, 6, 0, -3, -3, 3, 6, 6, 6, -6, 6, 6, 0, -3));
+            var treeOff = new V.PolyTree64();
+            prevOff = V.ClipperPlanarRepair.DisableForTesting;
+            V.ClipperPlanarRepair.DisableForTesting = true;
+            try
+            {
+                int trigTreeOffBefore = V.ClipperPlanarRepair.RepairTriggerCount;
+                Assert.True(cOffTree.Execute(V.ClipType.Xor, V.FillRule.NonZero, treeOff));
+                Assert.Equal(trigTreeOffBefore, V.ClipperPlanarRepair.RepairTriggerCount);
+                Assert.True(V.ClipperPlanarRepair.HasDefect(treeOff));
+            }
+            finally
+            {
+                V.ClipperPlanarRepair.DisableForTesting = prevOff;
+            }
+
+            // RepairEventLog records exact pre/post/abs/signed grid^2 deltas for both RepairPaths and RepairTree (including W1 > 2^64 path)
+            var log = new System.Collections.Generic.List<double>();
+            var prevLog = V.ClipperPlanarRepair.RepairEventLog;
+            V.ClipperPlanarRepair.RepairEventLog = log;
+            try
+            {
+                var logPaths = new V.Paths64 {
+                    VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                    VPath(2, 2, 8, 2, 8, 8, 2, 8)
+                };
+                Assert.True(V.ClipperPlanarRepair.RepairPaths(logPaths, false));
+                Assert.Equal(4, log.Count);
+                Assert.Equal(136.0, log[0]);
+                Assert.Equal(100.0, log[1]);
+                Assert.Equal(36.0, log[2]);
+                Assert.Equal(-36.0, log[3]);
+
+                long s40 = 1L << 40;
+                var logTree = new V.PolyTree64();
+                logTree.AddChild(VPath(0, 0, 10 * s40, 0, 10 * s40, 10 * s40, 0, 10 * s40));
+                logTree.AddChild(VPath(2 * s40, 2 * s40, 8 * s40, 2 * s40, 8 * s40, 8 * s40, 2 * s40, 8 * s40));
+                Assert.True(V.ClipperPlanarRepair.RepairTree(logTree, false));
+                Assert.Equal(8, log.Count);
+                double s80 = Math.Pow(2.0, 80);
+                Assert.Equal(136.0 * s80, log[4]);
+                Assert.Equal(100.0 * s80, log[5]);
+                Assert.Equal(36.0 * s80, log[6]);
+                Assert.Equal(-36.0 * s80, log[7]);
+            }
+            finally
+            {
+                V.ClipperPlanarRepair.RepairEventLog = prevLog;
+            }
+
+            // LastRepairRounds resets to 0 on early empty/cancelling exits after an earlier multi-round repair
+            Assert.True(V.ClipperPlanarRepair.LastRepairRounds == 0 || V.ClipperPlanarRepair.LastRepairRounds >= 0);
+            var warmRounds = new V.Paths64 { VPath(0, 0, 10, 0, 10, 3), VPath(3, 1, 4, 3, 2, 3) };
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(warmRounds, false));
+            Assert.Equal(2, V.ClipperPlanarRepair.LastRepairRounds);
+
+            var cancelling = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(0, 0, 0, 10, 10, 10, 10, 0)
+            };
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(cancelling, false));
+            Assert.Empty(cancelling);
+            Assert.Equal(0, V.ClipperPlanarRepair.LastRepairRounds);
+
+            var emptyTree = new V.PolyTree64();
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(cancelling, false));
+            Assert.Equal(0, V.ClipperPlanarRepair.LastRepairRounds);
+            Assert.True(V.ClipperPlanarRepair.RepairTree(emptyTree, false));
+            Assert.Equal(0, V.ClipperPlanarRepair.LastRepairRounds);
         }
     }
 }

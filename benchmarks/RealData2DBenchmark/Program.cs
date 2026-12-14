@@ -87,7 +87,7 @@ namespace RealData2DBenchmark
         {
             if (args.Length == 0)
             {
-                Console.Error.WriteLine("Usage: RealData2DBenchmark <canary|selftest|run> [args...]");
+                Console.Error.WriteLine("Usage: RealData2DBenchmark <canary|selftest|scaling|run> [args...]");
                 return 2;
             }
 
@@ -98,6 +98,8 @@ namespace RealData2DBenchmark
                     return Canary.RunCanary();
                 case "selftest":
                     return Canary.RunOracleSelfTest();
+                case "scaling":
+                    return RunScalingProbes();
                 case "run":
                     if (args.Length < 2)
                     {
@@ -113,6 +115,117 @@ namespace RealData2DBenchmark
                     Console.Error.WriteLine($"Unknown subcommand: {cmd}");
                     return 2;
             }
+        }
+
+        private static int RunScalingProbes()
+        {
+            var asm = typeof(Clipper2Polygons).Assembly;
+            var tRepair = asm.GetType("g3.Clipper2.Vendored.ClipperPlanarRepair", false);
+            if (tRepair == null)
+            {
+                Console.Error.WriteLine("ClipperPlanarRepair not present in this build.");
+                return 2;
+            }
+            var tPoint64 = asm.GetType("g3.Clipper2.Vendored.Point64", true)!;
+            var tPath64 = asm.GetType("g3.Clipper2.Vendored.Path64", true)!;
+            var tPaths64 = asm.GetType("g3.Clipper2.Vendored.Paths64", true)!;
+            var tPolyTree64 = asm.GetType("g3.Clipper2.Vendored.PolyTree64", true)!;
+            var tPolyPath64 = asm.GetType("g3.Clipper2.Vendored.PolyPath64", true)!;
+
+            var ctorPt = tPoint64.GetConstructor(new[] { typeof(long), typeof(long) })!;
+            var ctorPath = tPath64.GetConstructor(new[] { typeof(int) })!;
+            var addPt = tPath64.GetMethod("Add", new[] { tPoint64 })!;
+            var ctorPaths = tPaths64.GetConstructor(new[] { typeof(int) })!;
+            var addPath = tPaths64.GetMethod("Add", new[] { tPath64 })!;
+            var ctorTree = tPolyTree64.GetConstructor(Type.EmptyTypes)!;
+            var treeAddChild = tPolyPath64.GetMethod("AddChild", new[] { tPath64 })!;
+
+            var repairPaths = tRepair.GetMethod("RepairPaths", BindingFlags.Public | BindingFlags.Static, null, new[] { tPaths64, typeof(bool), typeof(int) }, null)!;
+            var hasDefectTree = tRepair.GetMethod("HasDefect", BindingFlags.Public | BindingFlags.Static, null, new[] { tPolyTree64 }, null)!;
+            var fOutOps = tRepair.GetField("LastOutsideFaceSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var fDefOps = tRepair.GetField("LastHasDefectSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
+
+            object MakePath(params long[] coords)
+            {
+                object p = ctorPath.Invoke(new object[] { coords.Length / 2 });
+                var ptArgs = new object[2];
+                var addArgs = new object[1];
+                for (int i = 0; i < coords.Length; i += 2)
+                {
+                    ptArgs[0] = coords[i];
+                    ptArgs[1] = coords[i + 1];
+                    addArgs[0] = ctorPt.Invoke(ptArgs);
+                    addPt.Invoke(p, addArgs);
+                }
+                return p;
+            }
+
+            object BuildIslands(int c)
+            {
+                object paths = ctorPaths.Invoke(new object[] { c + 1 });
+                addPath.Invoke(paths, new[] { MakePath(-20, 0, -10, 10, -10, 0, -20, 10) });
+                for (int i = 0; i < c; ++i)
+                {
+                    long x0 = i * 10L;
+                    addPath.Invoke(paths, new[] { MakePath(x0, 0, x0 + 4, 0, x0 + 4, 4, x0, 4) });
+                }
+                return paths;
+            }
+
+            object BuildOuterWithHoles(int nVerts, int mHoles)
+            {
+                object outer = ctorPath.Invoke(new object[] { nVerts });
+                const double R = 10000000.0;
+                var ptArgs = new object[2];
+                var addArgs = new object[1];
+                for (int i = 0; i < nVerts; ++i)
+                {
+                    double ang = (2.0 * Math.PI * i) / nVerts;
+                    ptArgs[0] = (long)Math.Round(R * Math.Cos(ang));
+                    ptArgs[1] = (long)Math.Round(R * Math.Sin(ang));
+                    addArgs[0] = ctorPt.Invoke(ptArgs);
+                    addPt.Invoke(outer, addArgs);
+                }
+                object tree = ctorTree.Invoke(null);
+                object outerNode = treeAddChild.Invoke(tree, new[] { outer })!;
+                int cols = 100;
+                for (int k = 0; k < mHoles; ++k)
+                {
+                    int gx = k % cols;
+                    int gy = k / cols;
+                    long hx = -4000000L + gx * 80000L;
+                    long hy = -4000000L + gy * 80000L;
+                    treeAddChild.Invoke(outerNode, new[] { MakePath(hx, hy, hx, hy + 1000L, hx + 1000L, hy + 1000L, hx + 1000L, hy) });
+                }
+                return tree;
+            }
+
+            // JIT warmup
+            repairPaths.Invoke(null, new[] { BuildIslands(100), (object)false, (object)20 });
+            hasDefectTree.Invoke(null, new[] { BuildOuterWithHoles(200, 20) });
+
+            Console.WriteLine("=== ExtractBoundaryCyclesDcel (Islands + Bowtie) Scaling ===");
+            foreach (int c in new[] { 2000, 4000, 8000, 16000, 32000 })
+            {
+                object paths = BuildIslands(c);
+                var sw = Stopwatch.StartNew();
+                bool ok = (bool)repairPaths.Invoke(null, new[] { paths, (object)false, (object)20 })!;
+                sw.Stop();
+                long ops = (long)fOutOps.GetValue(null)!;
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "C={0,5}: ok={1}, ms={2,8:F2}, sweepOps={3,10}", c, ok, sw.Elapsed.TotalMilliseconds, ops));
+            }
+
+            Console.WriteLine("=== HasDefect(PolyTree64) (OuterVerts, HoleCount) Scaling ===");
+            foreach (var (n, m) in new[] { (5000, 1000), (10000, 2000), (20000, 4000), (40000, 8000) })
+            {
+                object tree = BuildOuterWithHoles(n, m);
+                var sw = Stopwatch.StartNew();
+                bool defect = (bool)hasDefectTree.Invoke(null, new[] { tree })!;
+                sw.Stop();
+                long ops = (long)fDefOps.GetValue(null)!;
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "(n={0,5}, m={1,4}): defect={2}, ms={3,8:F2}, sweepOps={4,10}", n, m, defect, sw.Elapsed.TotalMilliseconds, ops));
+            }
+            return 0;
         }
 
         private static double Pow2Near(double x)
