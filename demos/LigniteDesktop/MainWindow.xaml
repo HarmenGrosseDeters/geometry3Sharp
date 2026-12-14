@@ -199,6 +199,7 @@
                             <ComboBoxItem x:Name="RegionItem20" Content="20 x 20 km (400 tiles)" Tag="20" />
                         </ComboBox>
                         <Button x:Name="LoadNrwBtn" Content="Load Hambach Pit" Style="{StaticResource PrimaryBtn}" Click="LoadNrw_Click" />
+                        <Button x:Name="OpenGeoTiffBtn" Content="Open GeoTIFF (DGM1 tiles) ..." Style="{StaticResource PrimaryBtn}" Click="OpenGeoTiff_Click" />
                         <TextBlock x:Name="ShaderLabelText" Text="Shading Mode" FontWeight="SemiBold" Margin="0,4,0,2" />
                         <ComboBox x:Name="ViewModeCombo" SelectedIndex="0" SelectionChanged="ViewMode_Changed">
                             <ComboBoxItem x:Name="ViewModeItem0" Content="Synthetic Geological Strata (modelled)" />

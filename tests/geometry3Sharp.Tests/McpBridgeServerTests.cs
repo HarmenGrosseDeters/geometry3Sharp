@@ -23,6 +23,24 @@ namespace geometry3Sharp.Tests
             Assert.True(_server.TryStart(), "the bridge must start on a free port");
         }
 
+        /// <summary> every tool whose result is a groundwater, water, slope, lifecycle or quality estimate carries the NON-CERTIFIED label in its description (#2722) </summary>
+        [Fact]
+        public async Task ToolsThatReturnEstimates_AreLabelledNonCertified()
+        {
+            string json = await _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var desc = new System.Collections.Generic.Dictionary<string, string>();
+            foreach (var t in doc.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray())
+                desc[t.GetProperty("name").GetString()] = t.GetProperty("description").GetString();
+            string[] estimates = {
+                "evaluate_plan", "set_section_overlay", "evaluate_mine_lifecycle", "set_lifecycle_overlay", "solve_groundwater_darcy", "solve_groundwater_transient",
+                "build_tet_quality_model", "evaluate_slope_stability", "evaluate_slope_at_point", "evaluate_coupled_schedule", "compare_plans" };
+            foreach (string name in estimates) {
+                Assert.True(desc.ContainsKey(name), "tool missing: " + name);
+                Assert.Contains("NON-CERTIFIED", desc[name]);
+            }
+        }
+
         public void Dispose() { _http.Dispose(); _server.Dispose(); }
 
         async Task<HttpStatusCode> Post(string host = null, string origin = null, string contentType = "application/json", string body = null)

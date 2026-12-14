@@ -1556,8 +1556,14 @@ namespace LigniteDesktop
     public sealed class SlopeColumnMethodResult
     {
         public double HovlandFs { get; set; }
-        /// <summary>Simplified Janbu 3D factor of safety (without the empirical correction factor f0).</summary>
+        /// <summary>Simplified Janbu 3D factor of safety with the empirical correction factor f0 (<see cref="JanbuF0"/> times <see cref="JanbuFsUncorrected"/>).</summary>
         public double JanbuFs { get; set; }
+        /// <summary>Simplified Janbu 3D factor of safety before the f0 correction.</summary>
+        public double JanbuFsUncorrected { get; set; }
+        /// <summary>Janbu (1973) correction f0 = 1 + b1 (d/L - 1.4 (d/L)^2), 1 when no slide chord exists.</summary>
+        public double JanbuF0 { get; set; } = 1.0;
+        /// <summary>d/L of the slide: largest distance of the slip base from its end-to-end chord over the chord length (in the slide plane).</summary>
+        public double JanbuDepthToLength { get; set; }
         public double BishopFs { get; set; }
         public bool BishopConverged { get; set; }
         public bool JanbuConverged { get; set; }
@@ -1694,8 +1700,34 @@ namespace LigniteDesktop
             => LayerPropsForClass(SampleLayerClassAt(store, x, y, z));
 
         /// <summary>
-        /// Evaluates Hovland 3D, Simplified Janbu 3D (without empirical f0 correction factor), and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
+        /// Evaluates Hovland 3D, Simplified Janbu 3D (with the empirical f0 correction factor), and Simplified Bishop 3D limit equilibrium over an orthogonal 3D column grid.
         /// </summary>
+        /// <summary>
+        /// Janbu (1973) correction f0 = 1 + b1 (d/L - 1.4 (d/L)^2) of the simplified method (Abramson et al., Slope Stability and Stabilization Methods, 2nd ed.):
+        /// b1 = 0.69 for a purely cohesive soil, 0.31 for c-phi soil, 0.15 for a purely frictional soil. L is the chord between the lowest-s and the highest-s
+        /// base point in the slide plane (s along the slide azimuth, z up), d the largest distance of a base point from that chord. A slide without a chord
+        /// (one column, or all base points at one s) has f0 = 1.
+        /// </summary>
+        internal static double JanbuF0(IReadOnlyList<(double s, double zb)> baseSZ, double cohesiveResistance, double frictionalResistance, out double dOverL)
+        {
+            dOverL = 0.0;
+            if (baseSZ == null || baseSZ.Count < 2) return 1.0;
+            var a = baseSZ[0]; var b = baseSZ[0];
+            foreach (var p in baseSZ) { if (p.s < a.s) a = p; if (p.s > b.s) b = p; }
+            double ex = b.s - a.s, ez = b.zb - a.zb, len = Math.Sqrt(ex * ex + ez * ez);
+            if (!(len > 1e-9) || !(ex > 0.0)) return 1.0;
+            double d = 0.0;
+            foreach (var p in baseSZ)
+                d = Math.Max(d, Math.Abs((p.s - a.s) * ez - (p.zb - a.zb) * ex) / len);
+            dOverL = d / len;
+            double tot = cohesiveResistance + frictionalResistance;
+            double b1 = !(tot > 0.0) ? 0.31
+                : frictionalResistance <= 1e-9 * tot ? 0.69
+                : cohesiveResistance <= 1e-9 * tot ? 0.15
+                : 0.31;
+            return 1.0 + b1 * (dOverL - 1.4 * dOverL * dOverL);
+        }
+
         public static SlopeColumnMethodResult EvaluateColumns3D(
             double x0, double y0, double x1, double y1, int nx, int ny,
             Func<double, double, double> zTopFn,
@@ -1713,7 +1745,7 @@ namespace LigniteDesktop
             double minHeight = Math.Min(0.25, 1e-3 * Math.Max(dx, dy));
             double dirX = Math.Cos(slideAzimuthRad), dirY = Math.Sin(slideAzimuthRad);
 
-            var cols = new List<(double W, double uA, double uS, double dA, double dS, double c, double tanPhi, double sinA, double cosA, double tanA)>();
+            var cols = new List<(double W, double uA, double uS, double dA, double dS, double c, double tanPhi, double sinA, double cosA, double tanA, double s, double zb)>();
             double volTotal = 0.0, uSum = 0.0;
             double hEps = Math.Min(dx, dy) * 0.25;
 
@@ -1739,7 +1771,7 @@ namespace LigniteDesktop
                     double u = Math.Max(0.0, porePressureKPaFn(x, y, zb));
                     double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0);
 
-                    cols.Add((w, u * dA, u * dS, dA, dS, coh, tanPhi, sinA, cosA, tanA));
+                    cols.Add((w, u * dA, u * dS, dA, dS, coh, tanPhi, sinA, cosA, tanA, x * dirX + y * dirY, zb));
                     volTotal += dA * height;
                     uSum += u;
                 }
@@ -1793,7 +1825,7 @@ namespace LigniteDesktop
             res.BishopConverged = bishopConv;
             res.BishopIterations = bishopIter;
 
-            // Simplified Janbu 3D fixed-point iteration (without empirical f0 correction factor)
+            // Simplified Janbu 3D fixed-point iteration (f0 applied after the iteration)
             double fj = res.HovlandFs, rawJ = res.HovlandFs;
             bool janbuConv = false;
             int janbuIter = 0;
@@ -1813,6 +1845,12 @@ namespace LigniteDesktop
                 fj = next;
             }
             if (rawJ < 0.05 || rawJ > 99.0) res.FsClamped = true;
+            res.JanbuFsUncorrected = fj;
+            res.JanbuF0 = JanbuF0(cols.Select(c => (c.s, c.zb)).ToList(), cols.Sum(c => c.c * c.dA), cols.Sum(c => Math.Max(0.0, c.W - c.uA) * c.tanPhi), out double dOverL);
+            res.JanbuDepthToLength = dOverL;
+            double corrected = fj * res.JanbuF0;
+            if (corrected < 0.05 || corrected > 99.0) res.FsClamped = true;
+            fj = Math.Clamp(corrected, 0.05, 99.0);
             res.JanbuFs = fj;
             res.JanbuConverged = janbuConv;
             res.JanbuIterations = janbuIter;

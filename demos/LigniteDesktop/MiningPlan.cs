@@ -202,6 +202,7 @@ namespace LigniteDesktop
             ["Region10"] = ("10 x 10 km (100 tiles)", "10 x 10 km (100 Kacheln)"),
             ["Region20"] = ("20 x 20 km (400 tiles)", "20 x 20 km (400 Kacheln)"),
             ["LoadTerrainBtn"] = ("Load Hambach Pit", "Tagebau Hambach laden"),
+            ["OpenGeoTiffBtn"] = ("Open GeoTIFF (DGM1 tiles) ...", "GeoTIFF öffnen (DGM1-Kacheln) ..."),
             ["ShaderLabel"] = ("Shading Mode", "Darstellung (Shader)"),
             ["ShaderStrata"] = ("Synthetic Geological Strata (modelled)", "Synthetische Schichten (modelliert)"),
             ["ShaderSeam"] = ("Deposit: Seam Depth & Synthetic Erftsprung", "Lagerstätte: Flöz-Tiefe & synthetischer Erftsprung"),
