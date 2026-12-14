@@ -1615,5 +1615,88 @@ namespace geometry3Sharp.Tests
             var sb = new ExactMeshGeodesicDistance.P2(ExactInterval.Of(0), ExactInterval.Of(-1));
             Assert.False(ExactMeshGeodesicDistance.CannotDominate(0.0, sa, 0.8, sb, -2.0, 2.0));
         }
+
+        // ------------------------------------------------------------------ PlaceVec (vector projection) vs the law of cosines
+
+        public static IEnumerable<object[]> PlaceVecMeshes()
+        {
+            yield return new object[] { "plane", 0 };
+            yield return new object[] { "saddle", 1 };
+            yield return new object[] { "strip", 2 };
+            yield return new object[] { "bowl", 3 };
+        }
+
+        static (DMesh3 mesh, int src) PlaceVecMesh(int k)
+        {
+            switch (k) {
+                case 0: return (Grid(-4, -4, 4, 4, 9, 9, (x, y) => 0.0, false), 40);
+                case 1: return (Grid(-10, -10, 10, 10, 21, 21, (x, y) => 0.05 * (x * x - y * y), false), 220);
+                case 2: return (ThinStripSaddleMesh(), 3 * 21 + 10);
+                default: return (Grid(-6, -6, 6, 6, 19, 19, (x, y) => 0.1 * (x * x + y * y), true), 180);
+            }
+        }
+
+        /// <summary>
+        /// Both placements enclose the same exact distances: per vertex the intervals overlap, the polyhedral distance is inside,
+        /// PlaceVec is never wider than the law of cosines (it only removes the cancellation), a power-of-two scaling gives the
+        /// same bits, and a reused instance matches a fresh one.
+        /// </summary>
+        [Theory]
+        [MemberData(nameof(PlaceVecMeshes))]
+        public void PlaceVec_EnclosesTheSameDistances_NoWider_Pow2AndReuse(string name, int k)
+        {
+            var (mesh, src) = PlaceVecMesh(k);
+            var old = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000, UsePlaceVec = false };
+            var pv = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, old.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pv.Compute(new[] { src }));
+            double slack = 1e-9 * mesh.CachedBounds.DiagonalLength;
+            var poly = new PolyhedralGeodesicDistance(mesh);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, poly.Compute(new[] { src }));
+            foreach (int v in mesh.VertexIndices()) {
+                Assert.True(pv.Lower[v] <= old.Upper[v] && old.Lower[v] <= pv.Upper[v], $"{name} vertex {v}: disjoint intervals");
+                Assert.True(pv.Upper[v] - pv.Lower[v] <= old.Upper[v] - old.Lower[v] + slack, $"{name} vertex {v}: wider than the law of cosines");
+                Assert.True(pv.Lower[v] <= poly.Distance[v] + 1e-6 * mesh.CachedBounds.DiagonalLength && pv.Upper[v] >= poly.Distance[v] - 1e-6 * mesh.CachedBounds.DiagonalLength, $"{name} vertex {v}: polyhedral outside");
+            }
+            foreach (int e in new[] { -10, 10 }) {
+                double f = e > 0 ? (double)(1L << e) : 1.0 / (1L << -e);
+                var m2 = new DMesh3(mesh);
+                foreach (int v in m2.VertexIndices()) m2.SetVertex(v, mesh.GetVertex(v) * f);
+                var g2 = new ExactMeshGeodesicDistance(m2) { MaxWindows = 300_000 };
+                Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g2.Compute(new[] { src }));
+                Assert.Equal(pv.Windows, g2.Windows);
+                foreach (int v in mesh.VertexIndices()) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pv.Lower[v] * f), BitConverter.DoubleToInt64Bits(g2.Lower[v]));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(pv.Upper[v] * f), BitConverter.DoubleToInt64Bits(g2.Upper[v]));
+                }
+            }
+            var fresh = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 300_000 };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, fresh.Compute(new[] { src }));
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, pv.Compute(new[] { src }));
+            foreach (int v in mesh.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.Lower[v]), BitConverter.DoubleToInt64Bits(pv.Lower[v]));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(fresh.Upper[v]), BitConverter.DoubleToInt64Bits(pv.Upper[v]));
+            }
+        }
+
+        /// <summary> The placement of the third vertex is the exact frame position: x = (B-A).(C-A)/L, y = |(B-A)x(C-A)|/L (a sliver with the apex far along the edge). </summary>
+        [Fact]
+        public void PlaceVec_Placement_OfASliver_MatchesTheClosedForm()
+        {
+            // triangle (0,0,0), (1,0,0), (0.5, 1e-9, 0.0): placed in the frame of edge (0,1): x = 0.5, y = 1e-9
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0, 0, 0)); m.AppendVertex(new Vector3d(1, 0, 0)); m.AppendVertex(new Vector3d(0.5, 1e-9, 0));
+            m.AppendVertex(new Vector3d(0.5, -1.0, 0));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3);
+            var g = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000 };
+            Assert.True(g.UsePlaceVec, "vector projection is the default");
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { 0 }));
+            double d2 = Math.Sqrt(0.25 + 1e-18);
+            Assert.True(g.Lower[2] <= d2 && g.Upper[2] >= d2);
+            Assert.True(g.Upper[2] - g.Lower[2] < 1e-12, $"width {g.Upper[2] - g.Lower[2]:E2}");
+            var legacy = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000, UsePlaceVec = false };
+            Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, legacy.Compute(new[] { 0 }));
+            Assert.True(g.Upper[3] - g.Lower[3] <= legacy.Upper[3] - legacy.Lower[3] + 1e-15);
+        }
     }
 }
