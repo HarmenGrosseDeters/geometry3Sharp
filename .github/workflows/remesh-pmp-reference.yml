@@ -109,7 +109,10 @@ jobs:
           git -C "$SRC" checkout -q FETCH_HEAD
           [ "$(git -C "$SRC" rev-parse HEAD)" = "$PMP_COMMIT" ]
           echo "$PMP_COMMIT" > pmp_sha.txt
-          cmake -S "$SRC" -B "$BLD" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-Wno-error" -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
+          # pmp-library compiles with -Wall -Werror after any flag we pass, and the runner's gcc 15 warns in Eigen code (-Werror=array-bounds): strip -Werror from its CMake files
+          # (a build setting of the third-party black box, nothing of its code is changed)
+          grep -rl --include=CMakeLists.txt --include='*.cmake' -e '-Werror' "$SRC" | xargs -r sed -i 's/-Werror//g'
+          cmake -S "$SRC" -B "$BLD" -DCMAKE_BUILD_TYPE=Release -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
           cmake --build "$BLD" -j"$(nproc)"
           LIBS=$(find "$BLD" -name libpmp.a)
           [ "$(echo "$LIBS" | wc -l)" = 1 ] && [ -n "$LIBS" ] || { echo "expected exactly one libpmp.a, got: $LIBS"; exit 1; }
