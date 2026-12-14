@@ -1,0 +1,99 @@
+name: TerrainBasins check on NRW DGM1 tiles
+
+# The real-data verdict of the pre-registered check in docs/design/TERRAIN_BASINS.md section 6 (#2704): the hypotheses H1 to H4 and the kill rule of
+# benchmarks/TerrainBasinsBench on NRW DGM1 tiles around the Hambach pit, plain grid and TerrainGridTin at epsilon 0.1 and 0.5. The canary (a pyramid pit
+# with a known volume curve, a random terrain against the brute-force oracle) runs first; the run is invalid if it fails.
+# Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time from opengeodata.nrw.de, deleted with the runner, never committed or uploaded;
+# the artifact holds the log (numbers and tile names only). Manual only (workflow_dispatch).
+# The library and the benchmark come from `ref` (default master): set it for a branch or a commit; the log names the checked-out commit.
+# TerrainBasins (#2788) and, if the tiles are LZW-compressed, GeoTiffReader LZW (#2784) must be in `ref`.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library and the benchmark'
+        default: 'master'
+      tiles_km:
+        description: 'Block of tiles_km x tiles_km one-km tiles around the Hambach pit (1 to 5)'
+        default: '3'
+      epsilons:
+        description: 'TerrainGridTin epsilons in metres, space separated (up to 4 numbers)'
+        default: '0.1 0.5'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref || 'master' }}
+  TILES_KM: ${{ inputs.tiles_km || '3' }}
+  EPSILONS: ${{ inputs.epsilons || '0.1 0.5' }}
+
+# Dispatches of the same ref queue instead of cancelling each other.
+concurrency:
+  group: terrain-basins-nrw-${{ inputs.ref || 'master' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the checked-out commit
+        run: |
+          echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Validate the inputs
+        run: |
+          python3 -I - <<'PY'
+          import os, re
+          k = os.environ["TILES_KM"]
+          if not re.fullmatch(r"[1-5]", k):
+              raise SystemExit("tiles_km must be 1 to 5")
+          eps = os.environ["EPSILONS"].split()
+          if not 1 <= len(eps) <= 4 or not all(re.fullmatch(r"[0-9]+(\.[0-9]+)?", e) and 0 < float(e) <= 10 for e in eps):
+              raise SystemExit("epsilons: one to four positive numbers up to 10")
+          PY
+      - name: Build
+        run: dotnet build benchmarks/TerrainBasinsBench -c Release
+      - name: Fetch the tiles (not committed, not uploaded)
+        run: |
+          mkdir -p "$RUNNER_TEMP/tiles"
+          python3 -I - <<'PY'
+          import os, re, json, urllib.request
+          base = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/"
+          k = int(os.environ["TILES_KM"])
+          e0, n0 = 324 - k // 2, 5642 - k // 2       # the block the Lignite demo loads around the Hambach pit
+          index = urllib.request.urlopen(base + "index.json", timeout=120).read().decode()
+          names = {}
+          for m in re.finditer(r'"name":"(dgm1_32_(\d{3})_(\d{4})_1_nw_[^"]*\.tif)"', index):
+              names[(int(m.group(2)), int(m.group(3)))] = m.group(1)
+          out = os.path.join(os.environ["RUNNER_TEMP"], "tiles")
+          for e in range(e0, e0 + k):
+              for n in range(n0, n0 + k):
+                  name = names.get((e, n))
+                  if name is None:
+                      raise SystemExit("tile 32_%d_%d not in the index" % (e, n))
+                  data = urllib.request.urlopen(base + name, timeout=600).read()
+                  open(os.path.join(out, name), "wb").write(data)
+                  print("fetched", name, len(data), "bytes")
+          PY
+      - name: Check (canary first, then the tiles)
+        shell: bash
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS | tee basins-nrw.txt
+          { echo '```'; cat basins-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: basins-nrw-log
+          path: basins-nrw.txt
