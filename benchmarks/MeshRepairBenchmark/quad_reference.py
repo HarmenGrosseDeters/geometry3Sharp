@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference comparison of QuadRemesher with Instant Meshes (BSD-3) and QuadriFlow (MIT) on Thingi10K, run by quad-reference.yml.
 
-  quad_reference.py run IDS OUTDIR [--tools ours,instant,quadriflow] [--edge 0.04] [--timeout 600] [--deadline-min 0]
+  quad_reference.py run IDS OUTDIR [--tools ours,instant,quadriflow] [--edge 0.04] [--timeout 600] [--deadline-min 0] [--ext .stl]
       per model and tool one row in OUTDIR/raw/<tool>.jsonl: the external tools run as black boxes on the runner (paths in
       INSTANT_MESHES and QUADRIFLOW), get the input as OBJ (BENCH_REPAIR=quadprep) and a target of area / edge^2 quads with edge =
       EDGE x bounding box diagonal (the target the library's QuadRemesher gets); their output is judged by the same code as ours
@@ -63,6 +63,7 @@ def cmd_run(args):
     tools = opt.get("--tools", "ours,instant,quadriflow").split(",")
     edge, timeout = float(opt.get("--edge", "0.04")), int(opt.get("--timeout", "600"))
     deadline = float(opt.get("--deadline-min", "0")) * 60
+    ext_in = opt.get("--ext", ".stl")   # the input format of data/ids/meshes (.off for the welded ABC models of quad-abc.yml)
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     start = time.monotonic()
     meshes = os.path.join(HERE, "data", "ids", "meshes")
@@ -70,7 +71,7 @@ def cmd_run(args):
         if deadline and time.monotonic() - start > deadline:
             print("deadline reached before", mid, flush=True)
             break
-        mesh = os.path.join(meshes, mid + ".stl")
+        mesh = os.path.join(meshes, mid + ext_in)
         if not os.path.exists(mesh):
             continue
         rows = {}
@@ -83,7 +84,7 @@ def cmd_run(args):
             for tool in ext:
                 if os.path.exists(dst):
                     os.remove(dst)
-                row = dict(prep, file=mid + ".stl", tool=tool)
+                row = dict(prep, file=mid + ext_in, tool=tool)
                 if not prep.get("in_area"):
                     rows[tool] = dict(row, q_status="NoInput")
                     continue
@@ -102,7 +103,7 @@ def cmd_run(args):
                 rows[tool] = row
         for tool, row in rows.items():
             row.setdefault("tool", tool)
-            row["file"] = mid + ".stl"
+            row["file"] = mid + ext_in
             with open(os.path.join(out, "raw", tool + ".jsonl"), "a") as w:
                 w.write(json.dumps(row) + "\n")
         print(mid, {t: r.get("q_status") for t, r in rows.items()}, flush=True)
