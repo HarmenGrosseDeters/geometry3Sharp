@@ -368,6 +368,22 @@ the branch head, not the merge with the base.
 15,140 changed executable lines uncovered over the week and exited 1 (its policy: report uncovered lines of merged PRs, which nobody
 had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It is a finding, not a broken step, so it is a report now.
 
+## 2.20 Merge train (owner 2026-12-14)
+
+**Why.** Measured 2026-12-14 over 7 days (`/mnt/project-files/reports/ci-time-analysis-2026-12-14.md`): the jobs of the full matrix did not get slower (linux 12 min, linux-b 14-15, linux-c 13-16) but the median wall time of a full run went from 17 min (12-08 to 12-10) to 29 min (12-13) and 36 min (12-14), because jobs wait for a runner: the repository's 20 parallel jobs are shared by all workflows, and one full run per PR head costs about 0.9 runner-hours (about 57 a day).
+
+**What.** `tools/merge_train.py` lands several review-approved PRs with one full run, as a script because the GitHub merge queue is not available for a repository of a personal account (prior art: Rust bors rollups, Kubernetes Tide batch merge, Zuul speculative merge). `plan` lists the eligible PRs; `build` creates the staging branch `train/<UTC time>` at master's head and merges up to 4 PR heads into it with merge commits (a conflicting PR is skipped and named); `test` dispatches `ci.yml` on that branch (a manual run is the full tier and posts the status `full-ci` on the head); `wait` polls the status; `land` moves master to the staging head as a fast-forward only (the Git Refs API with `force=false`), so GitHub marks every PR merged. `run` does build, test and wait, and lands only with `--land`.
+
+**Eligible PRs.** Open, ready, base master, the label `merge-train` (set by the coordinator after the review), the check `quick` green on the head. Not eligible, because a dispatch run cannot give their gate: PRs with the label `bugfix` (new-tests-on-base needs the PR's base) and PRs that change what the determinism comparison reads (`DETERMINISM_PATHS` of `tools/ci_scope.py`). They keep their own full run and merge as before.
+
+**Merge rule (changed).** For a PR in a train the rule "the commit status `full-ci` is green on the final head" becomes "`full-ci` is green on the batch head that contains the PR's final head, and nothing was pushed to the PR after the batch was built" (a push to a PR after `build` is not in the batch: the PR lands with the head that was tested and stays open for the newer commits). A PR outside a train follows the old rule. No force push and no branch deletion: the staging branches stay and can be deleted by the owner.
+
+**Master batch.** A run of a staging branch counts as the tested run of its head for `tools/master_batch.py`, so the 2-hourly master run finds master's head already tested after a landing.
+
+**Red batch.** Re-run with half of the PRs (`build --prs 12,15`, then the other half); the culprit is in the red half. `tools/master_bisect.py` works on master's history as before.
+
+**Needs.** A token with contents (refs and merges), actions (dispatch), statuses and pull-request read. Whether it may move master depends on the branch protection of master (owner setting): `land` reports a refusal and changes nothing.
+
 ## 3.1 Micro benchmarks with regression detection
 
 BenchmarkDotNet (MIT) covers the kernels:
