@@ -109,8 +109,12 @@ namespace DocRender.Scenes
                 Vector3d cutOrigin = assemblyBounds.Center;
                 Vector3d cutNormal = -Vector3d.AxisY;
 
+                AxisAlignedBox3d siteScaledBounds = new DMesh3(massing.SiteWithBuildingsSolid).CachedBounds;
+                double plinthTopZ = siteScaledBounds.Min.z * 0.005 + 0.005;
+
                 DMesh3 cutSite = new DMesh3(massing.SiteWithBuildingsSolid);
                 MeshTransforms.Scale(cutSite, 0.005);
+                new MeshPlaneCut(cutSite, new Vector3d(cutOrigin.x, cutOrigin.y, plinthTopZ), -Vector3d.AxisZ).Cut();
                 new MeshPlaneCut(cutSite, cutOrigin, cutNormal).Cut();
 
                 DMesh3 cutFrame = new DMesh3(massing.PrintablePlinthFrame);

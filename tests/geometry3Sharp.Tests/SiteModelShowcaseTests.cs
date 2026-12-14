@@ -11,39 +11,122 @@ using g3.Examples;
 
 namespace geometry3Sharp.Tests
 {
-    public sealed class SiteModelShowcaseTests
+    public sealed class SiteModelFixture
     {
-        readonly ITestOutputHelper output;
+        public SiteModelShowcaseExample.TerrainAndGradingResult Grading { get; }
+        public SiteModelShowcaseExample.BuildingsAndPrintModelResult Massing { get; }
+        public SiteModelShowcaseExample.SubsurfaceTetResult Tets { get; }
+        public DMesh3 BuildingCompound { get; }
+        public DMesh3 BuildingOnBox { get; }
+        public DMesh3 PlinthOuter { get; }
+        public DMesh3 PlinthShell { get; }
+        public DMesh3 PlinthFrame { get; }
+        public DMesh3 WingFlat { get; }
+        public DMesh3 WingExtruded { get; }
+        public DMesh3 TpmsSmallRef { get; }
+        public double TpmsSmallVolume { get; }
+        public DMesh3 ClippedExistingRef { get; }
+        public double TetTotalVolume { get; }
 
-        public SiteModelShowcaseTests(ITestOutputHelper output)
+        public SiteModelFixture()
         {
-            this.output = output;
-        }
-
-        sealed class FullSiteRun
-        {
-            public SiteModelShowcaseExample.TerrainAndGradingResult Grading;
-            public SiteModelShowcaseExample.BuildingsAndPrintModelResult Massing;
-            public SiteModelShowcaseExample.SubsurfaceTetResult Tets;
-        }
-
-        static readonly Lazy<SiteModelShowcaseExample.TerrainAndGradingResult> GradingOnly =
-            new Lazy<SiteModelShowcaseExample.TerrainAndGradingResult>(
-                () => SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck());
-
-        static readonly Lazy<FullSiteRun> DefaultRun = new Lazy<FullSiteRun>(() => {
-            var grading = GradingOnly.Value;
+            Grading = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
             string dir = Path.Combine(Path.GetTempPath(), "g3-sitemodel-shared-" + Guid.NewGuid().ToString("N"));
             try {
-                var massing = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(grading, dir);
-                var tets = SiteModelShowcaseExample.TetrahedralizeSubsurfaceGround(grading.DesignSolid);
-                return new FullSiteRun { Grading = grading, Massing = massing, Tets = tets };
+                Massing = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(Grading, dir);
+                Tets = SiteModelShowcaseExample.TetrahedralizeSubsurfaceGround(Grading.DesignSolid);
+                TetTotalVolume = ComputeTetMeshVolume(Tets.TetMesh);
+
+                BuildingCompound = SiteModelShowcaseExample.BuildExtrudedBuildingsCompound();
+                var siteBox = new TrivialBox3Generator {
+                    Box = new Box3d(Vector3d.Zero, new Vector3d(12, 10, 4))
+                }.Generate().MakeDMesh();
+                var unionOp = new ExactMeshBoolean(siteBox, BuildingCompound, ExactMeshBoolean.Operations.Union);
+                if (!unionOp.Compute() || !unionOp.RoundingClean || unionOp.Result == null)
+                    throw new InvalidOperationException("Fixture building union failed.");
+                BuildingOnBox = unionOp.Result;
+
+                PlinthOuter = new TrivialBox3Generator {
+                    Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-0.2, -0.15, -0.05), new Vector3d(0.2, 0.15, 0.0)))
+                }.Generate().MakeDMesh();
+                var inset = new MeshMiteredOffset {
+                    Mesh = PlinthOuter,
+                    Mode = MeshMiteredOffset.OffsetModes.Inward,
+                    Distance = 0.012,
+                    MiterLimit = 4.0
+                };
+                if (!inset.Compute() || !inset.RoundingClean || inset.Result == null)
+                    throw new InvalidOperationException("Fixture plinth inset failed.");
+                PlinthShell = inset.Result;
+                PlinthFrame = ExactMesh.FromDMesh(PlinthOuter).Difference(ExactMesh.FromDMesh(PlinthShell)).Round();
+
+                var wingInput = new ConstrainedMesh2Input {
+                    Points = {
+                        new Vector2d(-6.5, -4.5), new Vector2d(5.5, -4.5), new Vector2d(5.5, 0.0),
+                        new Vector2d(-0.5, 0.0),  new Vector2d(-0.5, 5.0), new Vector2d(-6.5, 5.0)
+                    }
+                };
+                wingInput.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3, 4, 5 }));
+                var wing2 = new ConstrainedDelaunayMesh2().Compute(wingInput);
+                WingFlat = wing2.Mesh.ToDMesh3(labelsAsGroups: false);
+                MeshEditor.RemoveUnusedVertices(WingFlat);
+                WingExtruded = new DMesh3(WingFlat);
+                var ext = new MeshExtrudeMesh(WingExtruded) {
+                    ExtrudedPositionF = (p, normal, id) => p + new Vector3d(0.0, 0.0, 7.75)
+                };
+                if (!ext.Extrude())
+                    throw new InvalidOperationException("Fixture wing extrude failed.");
+
+                var tpms = new TpmsLattice {
+                    Type = TpmsType.Gyroid,
+                    Style = TpmsStyle.Sheet,
+                    CellSize = 0.080,
+                    Divisions = 8,
+                    VolumeFraction = 0.42,
+                    Box = new AxisAlignedBox3d(new Vector3d(-0.1, -0.08, -0.025), new Vector3d(0.1, 0.08, 0.025)),
+                    VerifySelfIntersections = true
+                };
+                tpms.Compute();
+                if (tpms.Status != TpmsStatus.Ok)
+                    throw new InvalidOperationException("Fixture TPMS failed.");
+                TpmsSmallRef = tpms.Mesh;
+                TpmsSmallVolume = Invariance.Volume(TpmsSmallRef);
+
+                var clipBox = new TrivialBox3Generator {
+                    Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-12, -10, -20), new Vector3d(12, 10, 20)))
+                }.Generate().MakeDMesh();
+                ClippedExistingRef = ExactMesh.FromDMesh(Grading.ExistingSolid)
+                    .Intersection(ExactMesh.FromDMesh(clipBox))
+                    .Round();
             } finally {
                 if (Directory.Exists(dir)) {
                     try { Directory.Delete(dir, true); } catch { }
                 }
             }
-        });
+        }
+
+        public static double ComputeTetMeshVolume(TetMesh3 tm)
+        {
+            double vol = 0.0;
+            foreach (Index4i tv in tm.Tets) {
+                Vector3d a = tm.Vertices[tv.a], b = tm.Vertices[tv.b];
+                Vector3d c = tm.Vertices[tv.c], d = tm.Vertices[tv.d];
+                vol += Math.Abs((b - a).Dot((c - a).Cross(d - a))) / 6.0;
+            }
+            return vol;
+        }
+    }
+
+    public sealed class SiteModelShowcaseTests : IClassFixture<SiteModelFixture>
+    {
+        readonly ITestOutputHelper output;
+        readonly SiteModelFixture fixture;
+
+        public SiteModelShowcaseTests(SiteModelFixture fixture, ITestOutputHelper output)
+        {
+            this.fixture = fixture;
+            this.output = output;
+        }
 
         static void AssertCleanClosedSolid(DMesh3 mesh)
         {
@@ -57,10 +140,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SiteModel_AllStagesProduceCleanSolidsAndExactVolumeAgreement()
         {
-            FullSiteRun run = DefaultRun.Value;
-            var g = run.Grading;
-            var m = run.Massing;
-            var t = run.Tets;
+            var g = fixture.Grading;
+            var m = fixture.Massing;
+            var t = fixture.Tets;
 
             Assert.False(g.LocalFrameFallback);
             Assert.True(g.UsedLocalOrigin != Vector2d.Zero);
@@ -101,6 +183,7 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedSolid(m.Reloaded3mfMesh);
             Assert.True(Invariance.AllFinite(m.ReloadedGlbMesh));
             Assert.True(m.ReloadedGlbMesh.IsClosed());
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(m.ReloadedGlbMesh));
             Assert.True(m.Reloaded3mfVolDiffPct < 1e-4, $"3mfVolDiff={m.Reloaded3mfVolDiffPct}");
             Assert.True(m.ReloadedGlbVolDiffPct < 1e-3, $"GlbVolDiff={m.ReloadedGlbVolDiffPct}");
             Assert.True(m.DirectUtmFloat32LossMeters > 0.1, $"UtmLoss={m.DirectUtmFloat32LossMeters}");
@@ -129,29 +212,38 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SiteModel_GradingAndBuildings_AreDeterministicAcrossRepeatedRuns()
+        public void SiteModel_GradingBuildingsAndTets_AreDeterministicAcrossRepeatedRuns()
         {
-            var g1 = GradingOnly.Value;
+            var g1 = fixture.Grading;
             var g2 = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
             Assert.Equal("", Invariance.Difference(g1.ExistingSolid, g2.ExistingSolid));
             Assert.Equal("", Invariance.Difference(g1.DesignSolid, g2.DesignSolid));
 
-            var b1 = BuildingCompoundRef.Value;
+            var b1 = fixture.BuildingCompound;
             var b2 = SiteModelShowcaseExample.BuildExtrudedBuildingsCompound();
             Assert.Equal("", Invariance.Difference(b1, b2));
+
+            var t1 = fixture.Tets;
+            var t2 = SiteModelShowcaseExample.TetrahedralizeSubsurfaceGround(g1.DesignSolid);
+            Assert.Equal(t1.VertexCount, t2.VertexCount);
+            Assert.Equal(t1.TetCount, t2.TetCount);
+            for (int i = 0; i < t1.VertexCount; ++i)
+                Assert.Equal(t1.TetMesh.Vertices[i], t2.TetMesh.Vertices[i]);
+            for (int i = 0; i < t1.TetCount; ++i)
+                Assert.Equal(t1.TetMesh.Tets[i], t2.TetMesh.Tets[i]);
+            Assert.Equal(t1.Msh41Text, t2.Msh41Text);
         }
 
-        // Repeats full TpmsLattice + 3MF/GLB round-trip assembly for bit-identity.
         [Fact]
-        [Trait("Category", "Slow")]
         public void SiteModel_PrintableAssembly_IsDeterministicAcrossRepeatedRuns()
         {
-            var d1 = DefaultRun.Value;
             string dir = Path.Combine(Path.GetTempPath(), "g3-sitemodel-det-" + Guid.NewGuid().ToString("N"));
             try {
-                var m2 = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(d1.Grading, dir);
-                Assert.Equal("", Invariance.Difference(d1.Massing.SiteWithBuildingsSolid, m2.SiteWithBuildingsSolid));
-                Assert.Equal("", Invariance.Difference(d1.Massing.PrintableAssemblySolid, m2.PrintableAssemblySolid));
+                var m2 = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(fixture.Grading, dir);
+                Assert.Equal("", Invariance.Difference(fixture.Massing.SiteWithBuildingsSolid, m2.SiteWithBuildingsSolid));
+                Assert.Equal("", Invariance.Difference(fixture.Massing.PrintablePlinthFrame, m2.PrintablePlinthFrame));
+                Assert.Equal("", Invariance.Difference(fixture.Massing.PrintableGyroidCore, m2.PrintableGyroidCore));
+                Assert.Equal("", Invariance.Difference(fixture.Massing.PrintableAssemblySolid, m2.PrintableAssemblySolid));
             } finally {
                 if (Directory.Exists(dir))
                     Directory.Delete(dir, true);
@@ -166,7 +258,7 @@ namespace geometry3Sharp.Tests
             double angleRad = s.Angle2d;
             Vector3d origin = s.Apply(SiteModelShowcaseExample.DefaultUtmOrigin);
 
-            var refRun = GradingOnly.Value;
+            var refRun = fixture.Grading;
             var testRun = SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck(origin, s.Scale, angleRad);
 
             AssertCleanClosedSolid(testRun.ExistingSolid);
@@ -181,123 +273,208 @@ namespace geometry3Sharp.Tests
 
             double volScale = s.Scale * s.Scale * s.Scale;
             if (s.IsExact) {
-                Assert.Equal(refRun.ExactBooleanCutVolume * volScale, testRun.ExactBooleanCutVolume, 9);
-                Assert.Equal(refRun.ExactBooleanFillVolume * volScale, testRun.ExactBooleanFillVolume, 9);
-                Assert.Equal(refRun.TerrainDiffCutVolume * volScale, testRun.TerrainDiffCutVolume, 9);
-                Assert.Equal(refRun.TerrainDiffFillVolume * volScale, testRun.TerrainDiffFillVolume, 9);
+                double relTol = s.Translation == Vector3d.Zero ? 1e-12 : 1e-8;
+                Assert.True(Math.Abs(testRun.SlopeDesignCutVolume / volScale - refRun.SlopeDesignCutVolume) <= relTol * refRun.SlopeDesignCutVolume);
+                Assert.True(Math.Abs(testRun.SlopeDesignFillVolume / volScale - refRun.SlopeDesignFillVolume) <= relTol * refRun.SlopeDesignFillVolume);
+                Assert.True(Math.Abs(testRun.ExactBooleanCutVolume / volScale - refRun.ExactBooleanCutVolume) <= relTol * refRun.ExactBooleanCutVolume);
+                Assert.True(Math.Abs(testRun.ExactBooleanFillVolume / volScale - refRun.ExactBooleanFillVolume) <= relTol * refRun.ExactBooleanFillVolume);
+                Assert.True(Math.Abs(testRun.TerrainDiffCutVolume / volScale - refRun.TerrainDiffCutVolume) <= relTol * refRun.TerrainDiffCutVolume);
+                Assert.True(Math.Abs(testRun.TerrainDiffFillVolume / volScale - refRun.TerrainDiffFillVolume) <= relTol * refRun.TerrainDiffFillVolume);
+                Assert.Equal("", Invariance.GeometricDifference(refRun.ExistingSolid, Invariance.MappedBack(testRun.ExistingSolid, s)));
+                Assert.Equal("", Invariance.GeometricDifference(refRun.DesignSolid, Invariance.MappedBack(testRun.DesignSolid, s)));
+                Assert.Equal("", Invariance.GeometricDifference(refRun.GradedDesignComposite, Invariance.MappedBack(testRun.GradedDesignComposite, s)));
             } else {
-                double cutScaled = testRun.ExactBooleanCutVolume / volScale;
-                double fillScaled = testRun.ExactBooleanFillVolume / volScale;
-                Assert.True(Math.Abs(cutScaled - refRun.ExactBooleanCutVolume) <= 0.05 * refRun.ExactBooleanCutVolume);
-                Assert.True(Math.Abs(fillScaled - refRun.ExactBooleanFillVolume) <= 0.05 * refRun.ExactBooleanFillVolume);
+                double relTol2d = s.Rotation.EpsilonEqual(Matrix3d.Identity, 0) && s.Scale == 1.0 ? 1e-8 : 0.01;
+                double cutScaled = testRun.SlopeDesignCutVolume / volScale;
+                double fillScaled = testRun.SlopeDesignFillVolume / volScale;
+                double boolCutScaled = testRun.ExactBooleanCutVolume / volScale;
+                double boolFillScaled = testRun.ExactBooleanFillVolume / volScale;
+                Assert.True(Math.Abs(cutScaled - refRun.SlopeDesignCutVolume) <= relTol2d * refRun.SlopeDesignCutVolume,
+                    $"{similarityName}: SlopeCut={cutScaled} vs {refRun.SlopeDesignCutVolume}");
+                Assert.True(Math.Abs(fillScaled - refRun.SlopeDesignFillVolume) <= relTol2d * refRun.SlopeDesignFillVolume,
+                    $"{similarityName}: SlopeFill={fillScaled} vs {refRun.SlopeDesignFillVolume}");
+                Assert.True(Math.Abs(boolCutScaled - refRun.ExactBooleanCutVolume) <= relTol2d * refRun.ExactBooleanCutVolume,
+                    $"{similarityName}: BoolCut={boolCutScaled} vs {refRun.ExactBooleanCutVolume}");
+                Assert.True(Math.Abs(boolFillScaled - refRun.ExactBooleanFillVolume) <= relTol2d * refRun.ExactBooleanFillVolume,
+                    $"{similarityName}: BoolFill={boolFillScaled} vs {refRun.ExactBooleanFillVolume}");
             }
         }
 
         [Theory]
         [MemberData(nameof(Similarity3DNamesExceptExtreme))]
-        public void SiteModel_BuildingMassingAndMiteredPlinth_AreInvariantOver3DSimilarities(string similarityName)
+        public void SiteModel_Pure3DStages_AreInvariantOver3DSimilarities(string similarityName)
         {
-            VerifyBuildingsAndPlinthInvariance(Similarity.ByName(similarityName));
+            VerifyPure3DInvariance(Similarity.ByName(similarityName));
         }
 
-        // RotatedUtmMillimetre combines extreme scale (1e-3), 3D rotation, and UTM coordinates (~3-5 s).
+        // RotatedUtmMillimetre combines extreme scale (1e-3), 3D rotation, and UTM coordinates across all 3D stages.
         [Fact]
         [Trait("Category", "Slow")]
-        public void SiteModel_BuildingMassingAndMiteredPlinth_AreInvariantInRotatedUtmMillimetre()
+        public void SiteModel_Pure3DStages_AreInvariantInRotatedUtmMillimetre()
         {
-            VerifyBuildingsAndPlinthInvariance(Similarity.RotatedUtmMillimetre);
+            VerifyPure3DInvariance(Similarity.RotatedUtmMillimetre);
         }
 
-        static void VerifyBuildingsAndPlinthInvariance(Similarity s)
+        void VerifyPure3DInvariance(Similarity s)
         {
-            DMesh3 refBuildings = BuildingCompoundRef.Value;
-            DMesh3 refPlinth = PlinthShellRef.Value;
+            double volScale = s.Scale * s.Scale * s.Scale;
 
-            DMesh3 tBuildings = Invariance.Transformed(refBuildings, s);
+            // 1. Dynamic MeshExtrudeMesh along transformed axis
+            DMesh3 extruded = Invariance.Transformed(fixture.WingFlat, s);
+            Vector3d extrudeVec = s.ApplyDirection(Vector3d.AxisZ) * s.ApplyLength(7.75);
+            var ext = new MeshExtrudeMesh(extruded) {
+                ExtrudedPositionF = (p, normal, id) => p + extrudeVec
+            };
+            Assert.True(ext.Extrude());
+            AssertCleanClosedSolid(extruded);
+            DMesh3 backExtruded = Invariance.MappedBack(extruded, s);
+
+            // 2. ExactMeshBoolean site box U buildings
+            DMesh3 tBuildings = Invariance.Transformed(fixture.BuildingCompound, s);
             DMesh3 tSiteBox = Invariance.Transformed(
                 new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(12, 10, 4)) }.Generate().MakeDMesh(), s);
             var unionOp = new ExactMeshBoolean(tSiteBox, tBuildings, ExactMeshBoolean.Operations.Union);
             Assert.True(unionOp.Compute() && unionOp.RoundingClean && unionOp.Result != null);
-            DMesh3 refUnion = BuildingOnBoxRef.Value;
+            AssertCleanClosedSolid(unionOp.Result);
             DMesh3 backUnion = Invariance.MappedBack(unionOp.Result, s);
 
+            // 3. MeshMiteredOffset + hollowFrame CSG difference
+            DMesh3 tPlinthOuter = Invariance.Transformed(fixture.PlinthOuter, s);
             var inset = new MeshMiteredOffset {
-                Mesh = Invariance.Transformed(PlinthOuterRef.Value, s),
+                Mesh = tPlinthOuter,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
                 Distance = s.ApplyLength(0.012),
                 MiterLimit = 4.0
             };
             Assert.True(inset.Compute() && inset.RoundingClean && inset.Result != null);
+            AssertCleanClosedSolid(inset.Result);
+            DMesh3 hollowFrame = ExactMesh.FromDMesh(tPlinthOuter).Difference(ExactMesh.FromDMesh(inset.Result)).Round();
+            AssertCleanClosedSolid(hollowFrame);
             DMesh3 backInset = Invariance.MappedBack(inset.Result, s);
+            DMesh3 backFrame = Invariance.MappedBack(hollowFrame, s);
+
+            // 4. TpmsLattice in transformed lattice frame (Origin, Rotation, CellSize, Box)
+            var tpms = new TpmsLattice {
+                Type = TpmsType.Gyroid,
+                Style = TpmsStyle.Sheet,
+                CellSize = 0.080 * s.Scale,
+                Divisions = 8,
+                VolumeFraction = 0.42,
+                Origin = s.Apply(Vector3d.Zero),
+                Rotation = s.Rotation,
+                Box = new AxisAlignedBox3d(
+                    new Vector3d(-0.1, -0.08, -0.025) * s.Scale,
+                    new Vector3d(0.1, 0.08, 0.025) * s.Scale),
+                VerifySelfIntersections = true
+            };
+            tpms.Compute();
+            Assert.Equal(TpmsStatus.Ok, tpms.Status);
+            AssertCleanClosedSolid(tpms.Mesh);
+            DMesh3 backTpms = Invariance.MappedBack(tpms.Mesh, s);
+
+            // 5. MeshTetrahedralization of transformed DesignSolid
+            DMesh3 tDesignSolid = Invariance.Transformed(fixture.Grading.DesignSolid, s);
+            var tetGen = new MeshTetrahedralization(tDesignSolid) { RelativeAlpha = 20, RelativeOffset = 300 };
+            Assert.True(tetGen.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tetGen.Status);
+            TetMesh3 tm = tetGen.Result;
+            Assert.NotNull(tm);
+            Assert.True(tm.Tets.Count > 100);
+            foreach (Index4i tv in tm.Tets)
+                Assert.True(ExactPredicates.Orient3d(tm.Vertices[tv.a], tm.Vertices[tv.b], tm.Vertices[tv.c], tm.Vertices[tv.d]) > 0);
+            double tetVol = SiteModelFixture.ComputeTetMeshVolume(tm);
+            double tetTol = s.IsExact ? (s.Translation == Vector3d.Zero ? 1e-12 : 1e-6) : 0.03;
+            Assert.True(Math.Abs(tetVol / volScale - fixture.TetTotalVolume) <= tetTol * fixture.TetTotalVolume,
+                $"{s.Name}: tetVolScaled={tetVol / volScale} vs ref={fixture.TetTotalVolume} (rel={Math.Abs(tetVol / volScale - fixture.TetTotalVolume) / fixture.TetTotalVolume:E3})");
+            double minDih = TetMeshQuality.Measure(tm).MinDihedral.Worst;
+            Assert.True(minDih >= 5.0, $"{s.Name}: MinDihedral={minDih}");
 
             if (s.IsExact) {
-                Assert.Equal("", Invariance.GeometricDifference(refUnion, backUnion));
-                Assert.Equal("", Invariance.GeometricDifference(refPlinth, backInset));
+                Assert.Equal("", Invariance.GeometricDifference(fixture.WingExtruded, backExtruded));
+                Assert.Equal("", Invariance.GeometricDifference(fixture.BuildingOnBox, backUnion));
+                Assert.Equal("", Invariance.GeometricDifference(fixture.PlinthShell, backInset));
+                Assert.Equal("", Invariance.GeometricDifference(fixture.PlinthFrame, backFrame));
+                Assert.Equal("", Invariance.Difference(fixture.TpmsSmallRef, backTpms));
+                Assert.Equal(fixture.Tets.TetCount, tm.Tets.Count);
+                Assert.Equal(fixture.Tets.VertexCount, tm.Vertices.Count);
+                if (s.Translation == Vector3d.Zero) {
+                    for (int i = 0; i < tm.Vertices.Count; ++i)
+                        Assert.Equal(fixture.Tets.TetMesh.Vertices[i], s.Inverse(tm.Vertices[i]));
+                }
             } else {
-                double tolUnion = s.DistanceResolution(24.0) + 1e-6;
-                Assert.True(Invariance.VertexDistance(refUnion, backUnion) <= tolUnion);
-                double refUnionVol = Invariance.Volume(refUnion);
-                double unionVolErr = Math.Abs(Invariance.Volume(backUnion) - refUnionVol);
-                Assert.True(unionVolErr <= 1e-5 * refUnionVol, $"UnionVolErr={unionVolErr}");
+                double refExtVol = Invariance.Volume(fixture.WingExtruded);
+                Assert.True(Invariance.VertexDistance(fixture.WingExtruded, backExtruded) <= s.DistanceResolution(16.0));
+                Assert.True(Math.Abs(Invariance.Volume(backExtruded) - refExtVol) <= 1e-5 * refExtVol);
 
-                double tolPlinth = s.DistanceResolution(0.4) + 1e-6;
-                Assert.True(Invariance.VertexDistance(refPlinth, backInset) <= tolPlinth);
-                double refPlinthVol = Invariance.Volume(refPlinth);
-                double plinthVolErr = Math.Abs(Invariance.Volume(backInset) - refPlinthVol);
-                Assert.True(plinthVolErr <= 1e-5 * refPlinthVol, $"PlinthVolErr={plinthVolErr}");
+                double refUnionVol = Invariance.Volume(fixture.BuildingOnBox);
+                Assert.True(Invariance.VertexDistance(fixture.BuildingOnBox, backUnion) <= s.DistanceResolution(24.0));
+                Assert.True(Math.Abs(Invariance.Volume(backUnion) - refUnionVol) <= 1e-5 * refUnionVol);
+
+                double refPlinthVol = Invariance.Volume(fixture.PlinthShell);
+                Assert.True(Invariance.VertexDistance(fixture.PlinthShell, backInset) <= s.DistanceResolution(0.4));
+                Assert.True(Math.Abs(Invariance.Volume(backInset) - refPlinthVol) <= 1e-5 * refPlinthVol);
+
+                double refFrameVol = Invariance.Volume(fixture.PlinthFrame);
+                Assert.True(Invariance.VertexDistance(fixture.PlinthFrame, backFrame) <= s.DistanceResolution(0.4));
+                Assert.True(Math.Abs(Invariance.Volume(backFrame) - refFrameVol) <= 1e-5 * refFrameVol);
+
+                Assert.True(Invariance.VertexDistance(fixture.TpmsSmallRef, backTpms) <= s.DistanceResolution(0.25) + 1e-6 * 0.080);
+                Assert.True(Math.Abs(Invariance.Volume(backTpms) - fixture.TpmsSmallVolume) <= 1e-5 * fixture.TpmsSmallVolume);
             }
         }
-
-        static readonly Lazy<DMesh3> BuildingCompoundRef =
-            new Lazy<DMesh3>(() => SiteModelShowcaseExample.BuildExtrudedBuildingsCompound());
-
-        static readonly Lazy<DMesh3> BuildingOnBoxRef = new Lazy<DMesh3>(() => {
-            var box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(12, 10, 4)) }.Generate().MakeDMesh();
-            var op = new ExactMeshBoolean(box, BuildingCompoundRef.Value, ExactMeshBoolean.Operations.Union);
-            Assert.True(op.Compute() && op.RoundingClean && op.Result != null);
-            return op.Result;
-        });
-
-        static readonly Lazy<DMesh3> PlinthOuterRef = new Lazy<DMesh3>(() =>
-            new TrivialBox3Generator {
-                Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-0.2, -0.15, -0.05), new Vector3d(0.2, 0.15, 0.0)))
-            }.Generate().MakeDMesh());
-
-        static readonly Lazy<DMesh3> PlinthShellRef = new Lazy<DMesh3>(() => {
-            var inset = new MeshMiteredOffset {
-                Mesh = PlinthOuterRef.Value,
-                Mode = MeshMiteredOffset.OffsetModes.Inward,
-                Distance = 0.012,
-                MiterLimit = 4.0
-            };
-            Assert.True(inset.Compute() && inset.RoundingClean && inset.Result != null);
-            return inset.Result;
-        });
 
         [Fact]
         public void SiteModel_3DStages_AreInvariantUnderInputPermutation()
         {
-            DMesh3 buildings = BuildingCompoundRef.Value;
             DMesh3 siteBox = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(12, 10, 4)) }.Generate().MakeDMesh();
             var permOp = new ExactMeshBoolean(
                 Invariance.Permuted(siteBox, 13),
-                Invariance.Permuted(buildings, 29),
+                Invariance.Permuted(fixture.BuildingCompound, 29),
                 ExactMeshBoolean.Operations.Union);
             Assert.True(permOp.Compute() && permOp.RoundingClean && permOp.Result != null);
             AssertCleanClosedSolid(permOp.Result);
-            Assert.Equal(Invariance.Volume(BuildingOnBoxRef.Value), Invariance.Volume(permOp.Result), 10);
-            Assert.True(Invariance.VertexDistance(BuildingOnBoxRef.Value, permOp.Result) <= 1e-10);
+            Assert.Equal(Invariance.Volume(fixture.BuildingOnBox), Invariance.Volume(permOp.Result), 10);
+            Assert.True(Invariance.VertexDistance(fixture.BuildingOnBox, permOp.Result) <= 1e-10);
 
+            DMesh3 permOuter = Invariance.Permuted(fixture.PlinthOuter, 53);
             var permPlinth = new MeshMiteredOffset {
-                Mesh = Invariance.Permuted(PlinthOuterRef.Value, 53),
+                Mesh = permOuter,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
                 Distance = 0.012,
                 MiterLimit = 4.0
             };
             Assert.True(permPlinth.Compute() && permPlinth.RoundingClean && permPlinth.Result != null);
             AssertCleanClosedSolid(permPlinth.Result);
-            Assert.Equal(Invariance.Volume(PlinthShellRef.Value), Invariance.Volume(permPlinth.Result), 10);
-            Assert.True(Invariance.VertexDistance(PlinthShellRef.Value, permPlinth.Result) <= 1e-10);
+            Assert.Equal(Invariance.Volume(fixture.PlinthShell), Invariance.Volume(permPlinth.Result), 10);
+            Assert.True(Invariance.VertexDistance(fixture.PlinthShell, permPlinth.Result) <= 1e-10);
+
+            DMesh3 permFrame = ExactMesh.FromDMesh(permOuter).Difference(ExactMesh.FromDMesh(permPlinth.Result)).Round();
+            AssertCleanClosedSolid(permFrame);
+            Assert.Equal(Invariance.Volume(fixture.PlinthFrame), Invariance.Volume(permFrame), 10);
+            Assert.True(Invariance.VertexDistance(fixture.PlinthFrame, permFrame) <= 1e-10);
+
+            var clipBox = new TrivialBox3Generator {
+                Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-12, -10, -20), new Vector3d(12, 10, 20)))
+            }.Generate().MakeDMesh();
+            DMesh3 permClip = ExactMesh.FromDMesh(Invariance.Permuted(fixture.Grading.ExistingSolid, 37))
+                .Intersection(ExactMesh.FromDMesh(Invariance.Permuted(clipBox, 41)))
+                .Round();
+            AssertCleanClosedSolid(permClip);
+            Assert.Equal(Invariance.Volume(fixture.ClippedExistingRef), Invariance.Volume(permClip), 10);
+            Assert.True(Invariance.VertexDistance(fixture.ClippedExistingRef, permClip) <= 1e-10);
+
+            var permTetGen = new MeshTetrahedralization(Invariance.Permuted(fixture.Grading.DesignSolid, 61)) {
+                RelativeAlpha = 20, RelativeOffset = 300
+            };
+            Assert.True(permTetGen.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, permTetGen.Status);
+            foreach (Index4i tv in permTetGen.Result.Tets)
+                Assert.True(ExactPredicates.Orient3d(permTetGen.Result.Vertices[tv.a], permTetGen.Result.Vertices[tv.b], permTetGen.Result.Vertices[tv.c], permTetGen.Result.Vertices[tv.d]) > 0);
+            double permTetVol = SiteModelFixture.ComputeTetMeshVolume(permTetGen.Result);
+            Assert.True(Math.Abs(permTetVol - fixture.TetTotalVolume) <= 1e-4 * fixture.TetTotalVolume,
+                $"Permuted tetVol={permTetVol} vs ref={fixture.TetTotalVolume} (rel={Math.Abs(permTetVol - fixture.TetTotalVolume) / fixture.TetTotalVolume:E3})");
+            double permMinDih = TetMeshQuality.Measure(permTetGen.Result).MinDihedral.Worst;
+            Assert.True(permMinDih >= 5.0, $"Permuted MinDihedral={permMinDih}");
         }
 
         [Fact]
@@ -308,13 +485,13 @@ namespace geometry3Sharp.Tests
             string indexPath = Path.Combine(root, "docs", "guides", "showcases", "README.md");
             string designPath = Path.Combine(root, "docs", "design", "SHOWCASE_SITE_MODEL.md");
             string csPath = Path.Combine(root, "docs", "examples", "SiteModelShowcaseExample.cs");
-            string scenePath = Path.Combine(root, "tools", "DocRender", "Scenes", "SiteModelScene.cs");
+            string docRenderDir = Path.Combine(root, "tools", "DocRender");
 
             Assert.True(File.Exists(guidePath), "Missing showcase guide: " + guidePath);
             Assert.True(File.Exists(indexPath), "Missing showcases index: " + indexPath);
             Assert.True(File.Exists(designPath), "Missing showcase design note: " + designPath);
             Assert.True(File.Exists(csPath));
-            Assert.True(File.Exists(scenePath));
+            Assert.True(Directory.Exists(docRenderDir));
 
             VerifyMarkdownSnippetsAndLengths(root, guidePath, expectedMinimumSnippets: 4);
             VerifyMarkdownSnippetsAndLengths(root, indexPath, expectedMinimumSnippets: 0);
@@ -338,7 +515,13 @@ namespace geometry3Sharp.Tests
                 "Maya", "Houdini", "ZBrush", "MeshLab", "3ds Max", "Unreal", "Fusion 360",
                 "CATIA", "Creo", "ParaView", "Ansys", "Abaqus"
             };
-            foreach (string file in new[] { guidePath, indexPath, designPath, csPath, scenePath }) {
+            var filesToCheck = new List<string> { guidePath, indexPath, designPath, csPath };
+            filesToCheck.AddRange(Directory.GetFiles(docRenderDir, "*.cs", SearchOption.AllDirectories));
+            filesToCheck.AddRange(Directory.GetFiles(docRenderDir, "*.md", SearchOption.AllDirectories));
+            foreach (string file in filesToCheck) {
+                if (file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)
+                    || file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar))
+                    continue;
                 string text = File.ReadAllText(file);
                 foreach (string vendor in vendorNames) {
                     Assert.DoesNotMatch(

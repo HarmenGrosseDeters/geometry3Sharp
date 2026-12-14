@@ -57,7 +57,8 @@ namespace DocRender
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
             Vector3d d = centroid - ClipOrigin.Value;
-            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            double nLen = ClipNormal.Value.Length;
+            double tol = 1e-12 * nLen * Math.Max(d.Length, ClipOrigin.Value.Length);
             return d.Dot(ClipNormal.Value) <= tol;
         }
 
@@ -117,7 +118,8 @@ namespace DocRender
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
             Vector3d d = centroid - ClipOrigin.Value;
-            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            double nLen = ClipNormal.Value.Length;
+            double tol = 1e-12 * nLen * Math.Max(d.Length, ClipOrigin.Value.Length);
             return d.Dot(ClipNormal.Value) <= tol;
         }
 

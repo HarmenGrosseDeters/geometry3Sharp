@@ -97,7 +97,7 @@ if (!ok || slopeDesign.Status != TerrainSlopeDesign.Statuses.Success)
 ```
 <!-- /snippet -->
 
-> **Coordinate rule:** Keep exact CSG, `MeshMiteredOffset`, `TpmsLattice`, and `float32` I/O inside this shifted local frame ([getting-started.md](../getting-started.md#4-large-coordinates-utm-gauss-krüger)). Writing a binary STL box directly at `(632117.37, 5712043.63, 100.19)` m lost `0.1301` m of vertex accuracy, whereas shifting by `UsedOrigin` cut quantization loss to `0.000E+000` m.
+> **Coordinate rule:** Keep exact CSG, `MeshMiteredOffset`, `TpmsLattice`, and `float32` I/O inside this shifted local frame ([getting-started.md](../getting-started.md#4-large-coordinates-utm-gauss-krüger)). Writing a binary STL box directly at `(632117.37, 5712043.63, 100.19)` m lost `0.1301` m of vertex accuracy, whereas shifting to the local origin (`-utmSampleOrigin`) cut quantization loss to `0.000E+000` m.
 
 ---
 
@@ -151,7 +151,7 @@ double exactFillVol = MeshMeasurements.VolumeArea(
 
 ## Stage 4: Massing, Hollow Gyroid Plinth & 3MF/GLB Round-Trip
 
-After uniting extruded buildings (`1084` closed manifold triangles) with `DesignSolid`, scaling `1:200` brings the tabletop assembly into `[~0.40 x 0.30]` m where `MeshMiteredOffset` (`0.012` m inward) and `TpmsLattice` Gyroid sheet cells build a self-intersection-free printable solid (`13226` triangles, volume `0.012986`, Gyroid core `12532` triangles / `0.001756`).
+Uniting the extruded buildings with `DesignSolid` produces `SiteWithBuildingsSolid` (`1084` closed manifold triangles); scaling `1:200` brings the tabletop assembly into `[~0.40 x 0.30]` m where `MeshMiteredOffset` (`0.012` m inward) and `TpmsLattice` Gyroid sheet cells build a self-intersection-free printable solid (`13226` triangles, volume `0.012986`, Gyroid core `12532` triangles / `0.001756`). Binary `.3mf` preserves full cleanliness (`NotCleanReason == ""`), whereas `float32` binary `.glb` round-trips closed within `4.174E-006%` volume delta (`NotCleanReason == "self-intersections"` on dense seams).
 
 ![Site Model: 1:200 Cellular Plinth and Subsurface TetMesh](assets/site-model-plinth-and-tets.png)
 
@@ -263,9 +263,9 @@ All values below come verbatim from `SiteModelShowcaseTests.SiteModel_AllStagesP
 | Shared `ExactMesh` cut / fill (`ExactBool`) | `105.681` / `242.547` m³ | Relative deltas `2.591E-005` (cut), `3.991E-005` (fill) |
 | Site + building union solid | `1084` tris | Closed manifold (`NotCleanReason == ""`) |
 | `1:200` printable shell + Gyroid assembly | `13226` tris (`12532` Gyroid), `0.012986` vol | Closed manifold (`NotCleanReason == ""`) |
-| Binary 3MF / GLB round-trip fidelity | `13226` / `13226` tris | `0.000E+000%` (3MF), `4.174E-006%` (GLB) volume delta |
+| Binary 3MF / GLB round-trip fidelity | `13226` / `13226` tris | `0.000E+000%` (`""` clean) / `4.174E-006%` (`float32` seams) |
 | Binary STL UTM vs. local quantization error | `0.1301` m vs. `0.000E+000` m | UTM direct write fails precision; local shift exact |
 | Subsurface `MeshTetrahedralization` | `624` verts, `2024` tets, `10.19` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
 
 - **2D invariance (`Similarity.All2D()`):** Passes across `identity` plus all `7` non-identity plane frames (`rotated z`, `utm`, `scale 2^-10`, `scale 2^10`, `scale 1e-3`, `scale 1e3`, `rotated z, scale 1e-3, utm`).
-- **3D invariance & determinism:** Building union and mitered plinth pass across `Similarity.All()`, `Pow2` bit-identity, random vertex/triangle permutations, and repeated deterministic runs.
+- **3D invariance & determinism:** Extrusion, building union, mitered plinth, Gyroid lattice, and `MeshTetrahedralization` pass across `Similarity.All()`, `Pow2` bit-identity, random vertex/triangle permutations, and repeated runs.
