@@ -125,6 +125,13 @@ t1 / tn and the **serial floor**: t1 times the Amdahl serial fraction s fitted t
 phase keeps with any number of cores. The phases are the exclusive top-level phases as in `analyze_scaling.py` (assembly without simplify);
 `--subphases` adds `intersections.pairs`, `merge.points` and the others. A last table gives net48 against each net10.0 runtime per thread count.
 
+## Workflow on GitHub (`.github/workflows/net48-compare.yml`)
+
+Manual only (owner decision 2026-12-14, #929): one `windows-latest` job builds both runtimes, fetches the Thingi10K models of the chosen stratum
+(`boolean-thingi-tail`: 42327 and 107554; `boolean-thingi`: the 32 models of `perf/cases-thingi.txt`) at run time, runs `run.ps1` with the
+rounds and runtimes of the inputs, logs the commit and the SHA256 of every downloaded model (checked against `thingi-sha256.txt` where pinned), runs the smoke cases first as a canary (equal hashes on both runtimes, else the run is invalid) and writes median, range, hash equality and the ratio net48 / net10.0 to the job summary. Nothing is uploaded
+or pushed. A hosted runner has few, shared cores: read the ratio and the range of one run, not the absolute times.
+
 ## CI
 
 The `netstandard` job (`windows-latest`) builds the three benchmarks for both targets and runs `run.ps1 -Smoke` in Windows PowerShell and

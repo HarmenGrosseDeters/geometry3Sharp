@@ -207,7 +207,7 @@ namespace LigniteDesktop
             res.P90CoalM3 = mcCoal[Math.Min(mcCoal.Count - 1, (int)(mcCoal.Count * 0.90))];
 
             double ratio = res.CoalBankM3 > 1.0 ? res.OverburdenBankM3 / res.CoalBankM3 : 0.0;
-            res.Summary = $"Slice search ({rollouts} rollouts): coal {res.CoalBankM3:N0} m³; sensitivity study, assumed ±{DemoLabels.SensitivityShiftM:F0} m seam shift, not a calibrated uncertainty (P10–P90: {res.P10CoalM3:N0}–{res.P90CoalM3:N0} m³); OB:coal = {(res.CoalBankM3 > 1 ? $"{ratio:F1}:1" : "-")}";
+            res.Summary = $"Slice search (NON-CERTIFIED demo estimate, {rollouts} rollouts): coal {res.CoalBankM3:N0} m³; sensitivity study, assumed ±{DemoLabels.SensitivityShiftM:F0} m seam shift, not a calibrated uncertainty (P10–P90: {res.P10CoalM3:N0}–{res.P90CoalM3:N0} m³); OB:coal = {(res.CoalBankM3 > 1 ? $"{ratio:F1}:1" : "-")}";
             return res;
         }
     }
