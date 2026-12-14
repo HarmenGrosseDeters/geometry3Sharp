@@ -227,6 +227,17 @@ class Program
                     r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
                     r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
                     r["manifold"] = pm.IsManifold;
+                    // BENCH_QUAD_DEV=1: vertex-sampled two-sided deviation between the result (fan-triangulated) and the input, over the target edge (dev_ab: result vertices to the input, dev_ba: input vertices to the result; max and RMS)
+                    if (Environment.GetEnvironmentVariable("BENCH_QUAD_DEV") == "1" && qr.Status == QuadRemeshStatus.Success) {
+                        try {
+                            DMesh3 rm = qr.Result.ToDMesh3(out int[] t2f);
+                            double te = rel * mesh.GetBounds().DiagonalLength;
+                            var d1 = new MeshDeviation(rm, qin) { Sign = MeshDeviation.Signs.Unsigned }; d1.Compute();
+                            var d2 = new MeshDeviation(qin, rm) { Sign = MeshDeviation.Signs.Unsigned }; d2.Compute();
+                            r["dev_ab_max"] = d1.VertexStatistics.MaxAbsolute / te; r["dev_ab_rms"] = d1.VertexStatistics.RMS / te;
+                            r["dev_ba_max"] = d2.VertexStatistics.MaxAbsolute / te; r["dev_ba_rms"] = d2.VertexStatistics.RMS / te;
+                        } catch (Exception ex) { r["dev_exception"] = ex.GetType().Name; }
+                    }
                     // holes of the result: boundary loops (a directed edge without its reverse), their lengths, and the Euler characteristic of the surface with every hole capped by a disk
                     {
                         var dir = new System.Collections.Generic.HashSet<long>(); long nvv = qr.Result.VertexCount + 1;
