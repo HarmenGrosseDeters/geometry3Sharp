@@ -94,6 +94,8 @@ static class Program
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
+            // (stderr marker: a case that times out in the measures below has no row, and this line tells Apply() from the measures)
+            Console.Error.WriteLine("apply_done ms=" + sw.ElapsedMilliseconds + " ok=" + ok + " path=" + repair.ResultPath);
             row["apply"] = ok;
             row["path"] = repair.ResultPath.ToString();
             row["reason"] = Head(repair.ResultReason);
