@@ -83,6 +83,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Deviation maps, wall thickness, primitive fit, CCD | `gs.MeshDeviation`, `gs.MeshWallThickness`, `PrimitiveFit3`, `ContinuousCollision` | [Analysis & Queries](guides/analysis-and-queries.md) | [AnalysisBuildingBlocksExample](examples/AnalysisBuildingBlocksExample.cs), [BatchQueriesAndCcdExample](examples/BatchQueriesAndCcdExample.cs) |
 | Certified terrain slope design | `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopeRamp` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainSlopeExample](examples/TerrainSlopeExample.cs) |
 | Height grids (DGM/DTM), certified TINs & cell volumes | `HeightGridReader`, `GeoTiffReader`, `gs.TerrainGridTin`, `gs.TerrainCellVolumes`, `gs.ClothSimulationFilter` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainToolsExample](examples/TerrainToolsExample.cs), [TerrainPipelineExample](examples/TerrainPipelineExample.cs) (TIN, volumes, crests, safety line) |
+| Terrain basins: depressions, spill levels, lake volumes | `gs.TerrainBasins` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainBasinsExample](examples/TerrainBasinsExample.cs) |
 | Point cloud normals & surface reconstruction | `gs.PointCloudNormals`, `gs.PointCloudSurface`, `gs.MeshAlphaWrap` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [PointCloudExample](examples/PointCloudExample.cs) |
 
 ---

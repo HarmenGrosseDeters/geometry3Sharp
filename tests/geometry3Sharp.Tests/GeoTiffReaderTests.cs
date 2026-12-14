@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
 {
     public class GeoTiffReaderTests
     {
-        static double[] NorthFirstGrid(int nx, int ny, Func<int, int, double> evalRowCol)
+        internal static double[] NorthFirstGrid(int nx, int ny, Func<int, int, double> evalRowCol)
         {
             double[] vals = new double[nx * ny];
             for (int r = 0; r < ny; ++r)
@@ -186,7 +186,7 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
-        internal static byte[] BuildSampleGeoTiff(bool compressed, bool tiled)
+        internal static byte[] BuildSampleGeoTiff(bool compressed, bool tiled, ushort compression = 8)
         {
             int nx = 12, ny = 9;
             double[] vals = NorthFirstGrid(nx, ny, (r, c) => 100.0 + 0.5 * c - 0.25 * r);
@@ -198,7 +198,7 @@ namespace geometry3Sharp.Tests
                 northFirstValues: vals,
                 bitsPerSample: 32,
                 sampleFormat: 3,
-                compression: compressed ? (ushort)8 : (ushort)1,
+                compression: compressed ? compression : (ushort)1,
                 rowsPerStrip: tiled ? 0 : 4,
                 tileW: tiled ? 5 : 0,
                 tileH: tiled ? 4 : 0,
@@ -206,8 +206,10 @@ namespace geometry3Sharp.Tests
                 tiepoint: new[] { 0.0, 0.0, 0.0, 325000.0, 5642000.0, 0.0 });
         }
 
-        static byte[] MaybeCompress(byte[] raw, ushort compression)
+        internal static byte[] MaybeCompress(byte[] raw, ushort compression)
         {
+            if (compression == 5)
+                return EncodeTiffLzw(raw);
             if (compression != 8 && compression != 32946)
                 return raw;
             var ms = new MemoryStream();
@@ -227,6 +229,59 @@ namespace geometry3Sharp.Tests
             ms.WriteByte((byte)(adler >> 8));
             ms.WriteByte((byte)adler);
             return ms.ToArray();
+        }
+
+        internal static byte[] EncodeTiffLzw(byte[] raw)
+        {
+            var outBytes = new List<byte>();
+            int bitBuf = 0, bitCount = 0;
+            void WriteCode(int code, int width)
+            {
+                bitBuf = (bitBuf << width) | code;
+                bitCount += width;
+                while (bitCount >= 8) {
+                    bitCount -= 8;
+                    outBytes.Add((byte)((bitBuf >> bitCount) & 0xFF));
+                }
+            }
+
+            int codeSize = 9;
+            int nextCode = 258;
+            var table = new Dictionary<(int, byte), int>();
+            WriteCode(256, codeSize);
+            if (raw != null && raw.Length > 0) {
+                int w = raw[0];
+                for (int i = 1; i < raw.Length; ++i) {
+                    byte k = raw[i];
+                    var key = (w, k);
+                    if (table.TryGetValue(key, out int existing)) {
+                        w = existing;
+                    } else {
+                        WriteCode(w, codeSize);
+                        table[key] = nextCode++;
+                        if (nextCode == 512) codeSize = 10;
+                        else if (nextCode == 1024) codeSize = 11;
+                        else if (nextCode == 2048) codeSize = 12;
+                        if (nextCode >= 4094) {
+                            WriteCode(256, codeSize);
+                            table.Clear();
+                            codeSize = 9;
+                            nextCode = 258;
+                        }
+                        w = k;
+                    }
+                }
+                WriteCode(w, codeSize);
+                // the last data code still defines a table entry on the decoder side, which can widen the code of EndOfInformation (TIFF 6.0 section 13: the width follows the decoder's table)
+                ++nextCode;
+                if (nextCode == 512) codeSize = 10;
+                else if (nextCode == 1024) codeSize = 11;
+                else if (nextCode == 2048) codeSize = 12;
+            }
+            WriteCode(257, codeSize);
+            if (bitCount > 0)
+                outBytes.Add((byte)((bitBuf << (8 - bitCount)) & 0xFF));
+            return outBytes.ToArray();
         }
 
         static byte[] EncodeU16(ushort v, bool le)
@@ -456,8 +511,8 @@ namespace geometry3Sharp.Tests
             byte[] multiBand = BuildGeoTiff(true, 2, 2, vals, samplesPerPixel: 3);
             Assert.Equal(HeightGridStatus.UnsupportedFormat, GeoTiffReader.Read(multiBand).Status);
 
-            byte[] lzw = BuildGeoTiff(true, 2, 2, vals, compression: 5);
-            Assert.Equal(HeightGridStatus.UnsupportedFormat, GeoTiffReader.Read(lzw).Status);
+            byte[] packBits = BuildGeoTiff(true, 2, 2, vals, compression: 32773);
+            Assert.Equal(HeightGridStatus.UnsupportedFormat, GeoTiffReader.Read(packBits).Status);
 
             byte[] pred2 = BuildGeoTiff(true, 2, 2, vals, predictor: 2);
             Assert.Equal(HeightGridStatus.UnsupportedFormat, GeoTiffReader.Read(pred2).Status);
@@ -737,6 +792,247 @@ namespace geometry3Sharp.Tests
             Assert.Equal(HeightGridStatus.BadHeader,
                 GeoTiffReader.Read(BuildGeoTiff(true, 2, 2, vals, pixelScale: null, tiepoint: null,
                     transformation: new double[] { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 })).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_ReadsLzwStrippedAndTiledFloat32AndFloat64()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 320000.0, 5650000.0, 0.0 };
+            // 32x16 float32 multi-strip (RowsPerStrip = 2 matches NRW DGM1 layout) including KwKwK repeated patterns
+            int nx = 32, ny = 16;
+            double[] vals = NorthFirstGrid(nx, ny, (r, c) => (r < 4 && c < 8) ? 100.0 : (100.0 + 0.5 * c - 0.25 * r));
+            vals[5 * nx + 7] = -9999.0;
+
+            byte[] lzwStripped = BuildGeoTiff(
+                littleEndian: true, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 2,
+                pixelScale: scale, tiepoint: tie, gdalNoData: "-9999");
+            HeightGridReadResult rStrip = GeoTiffReader.Read(lzwStripped);
+            HeightGridReadResult rStripRepeat = GeoTiffReader.Read(lzwStripped);
+            Assert.Equal(HeightGridStatus.Ok, rStrip.Status);
+            Assert.Equal(rStrip.Grid.Z, rStripRepeat.Grid.Z);
+            Assert.True(double.IsNaN(rStrip.Grid[7, ny - 1 - 5]));
+            Assert.Equal(100.0, rStrip.Grid[0, ny - 1], 4);
+            Assert.Equal(100.0 + 0.5 * 31 - 0.25 * 15, rStrip.Grid[31, 0], 4);
+
+            // Big-endian tiled float64 LZW crossing tile edge
+            byte[] lzwTiled = BuildGeoTiff(
+                littleEndian: false, nx: nx, ny: ny, northFirstValues: vals,
+                bitsPerSample: 64, sampleFormat: 3, compression: 5, rowsPerStrip: 0, tileW: 16, tileH: 16,
+                pixelScale: scale, tiepoint: tie, gdalNoData: "-9999");
+            HeightGridReadResult rTile = GeoTiffReader.Read(lzwTiled);
+            Assert.Equal(HeightGridStatus.Ok, rTile.Status);
+            Assert.True(double.IsNaN(rTile.Grid[7, ny - 1 - 5]));
+            Assert.Equal(100.0 + 0.5 * 31 - 0.25 * 15, rTile.Grid[31, 0], 10);
+        }
+
+        // MSB-first bit packer of 9-bit codes: independent of EncodeTiffLzw, for hand-derived code sequences
+        static byte[] Pack9(params int[] codes)
+        {
+            var o = new List<byte>(); int buf = 0, n = 0;
+            foreach (int c in codes) {
+                buf = (buf << 9) | c; n += 9;
+                while (n >= 8) { n -= 8; o.Add((byte)((buf >> n) & 0xFF)); }
+            }
+            if (n > 0) o.Add((byte)((buf << (8 - n)) & 0xFF));
+            return o.ToArray();
+        }
+
+        static HeightGridReadResult ReadLzwChunk(byte[] chunk, int nx = 2, int ny = 2)
+            => GeoTiffReader.Read(BuildGeoTiff(true, nx, ny, null, bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: ny,
+                pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 }, overrideChunks: new[] { chunk }));
+
+        [Fact]
+        public void GeoTiff_LzwHandDerivedCodeSequences_DecodeAsTheSpecSays()
+        {
+            // Sixteen zero bytes as the codes a TIFF 6.0 LZW encoder emits: Clear, 0, then 258..261 are each the entry being defined
+            // (the KwKwK case), 0, EndOfInformation. 1+2+3+4+5+1 = 16 bytes. Derived by hand from the TIFF 6.0 specification, section 13.
+            HeightGridReadResult r = ReadLzwChunk(Pack9(256, 0, 258, 259, 260, 261, 0, 257));
+            Assert.Equal(HeightGridStatus.Ok, r.Status);
+            for (int i = 0; i < 4; ++i) Assert.Equal(0.0, r.Grid.Z[i]);
+
+            // Four float32 1.0f (bytes 00 00 80 3F, little endian), 16 bytes. Codes derived by hand from the same specification section:
+            // 256 | 0, 0, 128, 63 (literals; entries 258="00", 259="00 80", 260="80 3F" are defined) | 258 "00 00" (defines 261) |
+            // 260 "80 3F" (defines 262="00 00 80") | 262 "00 00 80" (defines 263) | 63 (defines 264="00 00 80 3F") | 264 "00 00 80 3F" | 257.
+            // 4 + 2 + 2 + 3 + 1 + 4 = 16 bytes.
+            HeightGridReadResult r2 = ReadLzwChunk(Pack9(256, 0, 0, 128, 63, 258, 260, 262, 63, 264, 257));
+            Assert.Equal(HeightGridStatus.Ok, r2.Status);
+            for (int i = 0; i < 4; ++i) Assert.Equal(1.0, r2.Grid.Z[i]);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwCodeWidthSwitchesAndTableResets_RoundTripOnLargeNoisyStrips()
+        {
+            // 128 x 128 float32 = 64 KiB in one strip: more than 4094 table entries, so the 10/11/12-bit width switches and a Clear reset happen
+            int nx = 128, ny = 128;
+            uint lcg = 12345u;
+            double[] vals = NorthFirstGrid(nx, ny, (r, c) => {
+                lcg = lcg * 1664525u + 1013904223u;
+                return 100.0 + 0.01 * c - 0.02 * r + ((lcg >> 20) & 0xFF) * 0.125;   // noise with a few mantissa bits: poorly compressible
+            });
+            foreach (bool le in new[] { true, false }) {
+                byte[] lzw = BuildGeoTiff(le, nx, ny, vals, bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: ny,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 128.0, 0.0 });
+                byte[] plain = BuildGeoTiff(le, nx, ny, vals, bitsPerSample: 32, sampleFormat: 3, compression: 1, rowsPerStrip: ny,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 128.0, 0.0 });
+                HeightGridReadResult a = GeoTiffReader.Read(lzw), b = GeoTiffReader.Read(plain);
+                Assert.Equal(HeightGridStatus.Ok, a.Status);
+                Assert.Equal(b.Grid.Z, a.Grid.Z);
+            }
+        }
+
+        [Fact]
+        public void GeoTiff_LzwLengthBoundaries_OffByOneByteIsRefused_AndEndOfInformationStopsDecoding()
+        {
+            // 1 + 2 + 3 + 4 + 5 = 15 bytes: one short of 2 x 2 float32
+            Assert.Equal(HeightGridStatus.Truncated, ReadLzwChunk(Pack9(256, 0, 258, 259, 260, 261, 257)).Status);
+            // 16 bytes: exactly right
+            Assert.Equal(HeightGridStatus.Ok, ReadLzwChunk(Pack9(256, 0, 258, 259, 260, 261, 0, 257)).Status);
+            // 17 bytes: one too many
+            Assert.Equal(HeightGridStatus.BadValue, ReadLzwChunk(Pack9(256, 0, 258, 259, 260, 261, 0, 0, 257)).Status);
+            // EndOfInformation after 8 bytes, then codes that would fill the rest: the stream is 8 bytes long, not 16
+            Assert.Equal(HeightGridStatus.Truncated, ReadLzwChunk(Pack9(256, 0, 0, 0, 0, 0, 0, 0, 0, 257, 0, 0, 0, 0, 0, 0, 0, 0)).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwStreamWithoutEndOfInformation_AndCodeRightAfterClear()
+        {
+            // Clear plus seven data codes = 72 bits = 9 bytes, no EndOfInformation: the last code ends exactly on the byte boundary and still counts.
+            // Codes 0,0,0,0,0,1,258 decode to 0 0 0 0 0 1 0 0 (258 is the entry "00"): eight bytes = 1 x 2 float32
+            Assert.Equal(HeightGridStatus.Ok, ReadLzwChunk(Pack9(256, 0, 0, 0, 0, 0, 1, 258), 1, 2).Status);
+            // code 258 as the very first code after Clear refers to an entry that does not exist (and is not a KwKwK repeat)
+            Assert.Equal(HeightGridStatus.BadValue, ReadLzwChunk(Pack9(256, 258, 0, 0, 0, 0, 0, 257)).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwNoisyChunksOfManyLengths_DecodeAcrossTheCodeWidthBoundaries()
+        {
+            // chunk lengths sweep through the points where the code width changes (including the width of EndOfInformation after the last data code)
+            uint lcg = 99u;
+            for (int n = 60; n <= 1400; n += 3) {
+                var raw = new byte[n * 4];
+                for (int i = 0; i < raw.Length; ++i) { lcg = lcg * 1664525u + 1013904223u; raw[i] = (byte)(lcg >> 24); }
+                HeightGridReadResult r = ReadLzwChunk(EncodeTiffLzw(raw), n, 1);
+                // random bytes make random floats, some of them NaN: only the status is the point here (decoding succeeded for the exact length)
+                Assert.True(r.Status == HeightGridStatus.Ok, $"n={n}: {r.Status} {r.Message}");
+            }
+        }
+
+        // MSB-first packer whose code width follows the decoder's table, as the specification defines it: 9 bits, then 10, 11 and 12 once the
+        // table holds 511, 1023 and 2047 entries; every code after the first one following a Clear defines an entry
+        static byte[] PackWithTableWidths(IEnumerable<int> codes)
+        {
+            var o = new List<byte>(); long buf = 0; int n = 0, width = 9, next = 258; bool first = true;
+            foreach (int c in codes) {
+                buf = (buf << width) | (uint)c; n += width;
+                while (n >= 8) { n -= 8; o.Add((byte)((buf >> n) & 0xFF)); }
+                if (c == 256) { width = 9; next = 258; first = true; continue; }
+                if (c == 257) continue;
+                if (!first && next < 4096) {
+                    ++next;
+                    if (next == 511) width = 10; else if (next == 1023) width = 11; else if (next == 2047) width = 12;
+                }
+                first = false;
+            }
+            if (n > 0) o.Add((byte)((buf << (8 - n)) & 0xFF));
+            return o.ToArray();
+        }
+
+        [Fact]
+        public void GeoTiff_LzwFullTable_EveryEntryUpTo4095IsDefinedAndUsable()
+        {
+            // Clear, 0, then each code equal to the next free code (a run of zeros that grows by one byte per code) up to 4095, then 4095 once more, which is
+            // the only way to use entry 4095 after it was defined, then one literal 0 and EndOfInformation. Zero bytes: 1 + (2 + ... + 3839) + 3839 + 1.
+            var codes = new List<int> { 256, 0 };
+            for (int c = 258; c <= 4095; ++c) codes.Add(c);
+            codes.Add(4095); codes.Add(0); codes.Add(257);
+            long bytes = 1 + (3839L * 3840L / 2 - 1) + 3839 + 1;
+            Assert.Equal(0, bytes % 4);
+            HeightGridReadResult r = ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4), 1);
+            Assert.Equal(HeightGridStatus.Ok, r.Status);
+            Assert.Equal(0.0, r.Grid.Z[0]);
+            // one byte more or fewer is refused: the decoder produced exactly the expected run lengths
+            Assert.NotEqual(HeightGridStatus.Ok, ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4) + 1, 1).Status);
+            Assert.NotEqual(HeightGridStatus.Ok, ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4) - 1, 1).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwExpansionRatioBounds_AtTheChunkAndAtTheWholeImage()
+        {
+            // one strip of 64 bytes: the guard refuses more than 1500 * 64 + 1024 = 97024 decoded bytes, i.e. 24256 float32 values are let through and 24257 are not
+            byte[] junk = new byte[64];
+            Assert.NotEqual(HeightGridStatus.TooLarge, ReadLzwChunk(junk, 24256, 1).Status);
+            Assert.Equal(HeightGridStatus.TooLarge, ReadLzwChunk(junk, 24257, 1).Status);
+            // strips of 1 row x 24256 values, 64 bytes each: each strip is at its own bound; the whole image may exceed the sum of the bounds by 4096 bytes in all
+            // (1500 * total + 4096): four strips pass (4 * 1024 = 4096 of slack), five do not
+            HeightGridReadResult Strips(int count)
+                => GeoTiffReader.Read(BuildGeoTiff(true, 24256, count, null, bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 1,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 },
+                    overrideChunks: Enumerable.Range(0, count).Select(_ => new byte[64]).ToArray()));
+            Assert.NotEqual(HeightGridStatus.TooLarge, Strips(4).Status);
+            Assert.Equal(HeightGridStatus.TooLarge, Strips(5).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwExpansionRatioGuard_RefusesImplausibleChunks_AndAcceptsLongZeroRuns()
+        {
+            // 1024 x 1024 float32 (4 MiB) from a 20-byte chunk: far beyond what 12-bit LZW can expand, refused before any decoding
+            HeightGridReadResult bomb = ReadLzwChunk(EncodeTiffLzw(new byte[20]), 1024, 1024);
+            Assert.Equal(HeightGridStatus.TooLarge, bomb.Status);
+            // a genuine all-zero 256 x 256 float32 chunk (256 KiB) is a long zero run that LZW really compresses by a few hundred times
+            byte[] zeros = EncodeTiffLzw(new byte[256 * 256 * 4]);
+            Assert.True(zeros.Length * 1500L + 4096L >= 256 * 256 * 4);
+            Assert.Equal(HeightGridStatus.Ok, ReadLzwChunk(zeros, 256, 256).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_RejectsLzwBombsAndCorruptStreams()
+        {
+            double[] scale = new[] { 1.0, 1.0, 0.0 };
+            double[] tie = new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 };
+
+            // 64 MiB per-chunk decode cap refused without large allocation
+            int nxBomb = 4096, nyBomb = 2049; // 4096 * 2049 * 8 = 64 MiB + 32 KiB
+            byte[] bomb = BuildGeoTiff(
+                littleEndian: true, nx: nxBomb, ny: nyBomb, northFirstValues: null,
+                bitsPerSample: 64, sampleFormat: 3, compression: 5, rowsPerStrip: nyBomb,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { EncodeTiffLzw(new byte[64]) });
+#if NETCOREAPP
+            long allocBefore = GC.GetAllocatedBytesForCurrentThread();
+#endif
+            HeightGridReadResult bombRes = GeoTiffReader.Read(bomb);
+#if NETCOREAPP
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - allocBefore;
+            Assert.True(allocated < 1024L * 1024L, $"Allocated {allocated} bytes for LZW bomb");
+#endif
+            Assert.Equal(HeightGridStatus.TooLarge, bombRes.Status);
+
+            // Truncated LZW stream (12 bytes instead of expected 16) -> Truncated
+            byte[] shortLzw = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 2,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { EncodeTiffLzw(new byte[12]) });
+            Assert.Equal(HeightGridStatus.Truncated, GeoTiffReader.Read(shortLzw).Status);
+
+            // Extra bytes in LZW stream (20 bytes instead of expected 16) -> BadValue
+            byte[] longLzw = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 2,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { EncodeTiffLzw(new byte[20]) });
+            Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(longLzw).Status);
+
+            // Invalid first dictionary code (>= 258 before table entry) -> BadValue
+            byte[] invalidCode = new byte[] { 0x80, 0x41, 0x00, 0x00 }; // ClearCode (256), then code 260
+            byte[] badCodeTiff = BuildGeoTiff(
+                littleEndian: true, nx: 2, ny: 2, northFirstValues: null,
+                bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 2,
+                pixelScale: scale, tiepoint: tie,
+                overrideChunks: new[] { invalidCode });
+            Assert.Equal(HeightGridStatus.BadValue, GeoTiffReader.Read(badCodeTiff).Status);
         }
     }
 }
