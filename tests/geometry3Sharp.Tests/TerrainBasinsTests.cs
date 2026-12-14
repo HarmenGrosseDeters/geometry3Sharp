@@ -919,5 +919,36 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(x, node);
             }
         }
+
+        [Fact]
+        public void JumpPointers_FollowTheSkewBinaryRule_AndAClimbOverTenToTheFiveLevelsTakesLogSteps()
+        {
+            int D = 100000, nx = 2 * D;
+            var m = GridMesh(nx, 2, (i, j) => (j != 1 || i == 0 || i == nx) ? 1e9 : ((i & 1) == 1 ? 0.0 : i / 2.0));
+            var b = Run(m);
+            // the rule, recomputed from the parents alone: jump = jump(jump(p)) if the two gaps below p are equal, else p; a root jumps to itself
+            int n = b.Nodes.Count;
+            var depth = new int[n]; var jump = new int[n];
+            for (int i = n - 1; i >= 0; --i) {
+                int p = b.Nodes[i].Parent;
+                if (p < 0) { jump[i] = i; continue; }
+                depth[i] = depth[p] + 1;
+                int jp = jump[p];
+                jump[i] = (depth[p] - depth[jp] == depth[jp] - depth[jump[jp]]) ? jump[jp] : p;
+            }
+            int maxDepth = 0;
+            for (int i = 0; i < n; ++i) { Assert.Equal(jump[i], b.JumpOf(i)); maxDepth = Math.Max(maxDepth, depth[i]); }
+            Assert.True(maxDepth >= D - 1, "the staircase is a chain of depth ~D");
+            // a climb from the deepest leaf to the top is O(log depth) steps, not O(depth)
+            int worst = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 1; i < nx; i += 2) {
+                int v = (nx + 1) + i;
+                worst = Math.Max(worst, b.ClimbSteps(v, D + 0.5));
+                Assert.True(b.NodeAtLevel(v, D + 0.5) >= 0);
+            }
+            Assert.True(sw.Elapsed.TotalSeconds < 10.0, "NodeAtLevel for every vertex of a 10^5-deep chain: " + sw.Elapsed.TotalSeconds + " s");
+            Assert.True(worst <= 4 * 17 + 4, "climb steps " + worst + " for depth " + maxDepth);
+        }
     }
 }

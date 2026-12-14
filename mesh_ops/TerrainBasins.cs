@@ -363,15 +363,23 @@ namespace gs
         }
 
         // the highest ancestor of the node (itself included) that exists at the level
-        int Top(int node, double level)
+        int Top(int node, double level) { return Top(node, level, out _); }
+
+        int Top(int node, double level, out int steps)
         {
+            steps = 0;
             while (true) {
+                ++steps;
                 int j = jump[node];
                 if (j != node && nodes[j].Level < level) { node = j; continue; }
                 int p = nodes[node].Parent;
                 if (p >= 0 && nodes[p].Level < level) node = p; else return node;
             }
         }
+
+        // test hooks: the jump pointer of a node, and the number of climbing steps of a level query
+        internal int JumpOf(int node) { return jump[node]; }
+        internal int ClimbSteps(int vertex, double level) { int steps; Top(owner[vertex], level, out steps); return steps; }
 
         // the lakes (tops) at the level that contain a depression of the node's subtree, in increasing node id
         List<int> Collect(int node, double level)
