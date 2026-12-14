@@ -1,0 +1,128 @@
+name: QuadRemesher on ABC CAD models
+
+# QuadRemesher (tool "ours", options from cases/quad_ours_env.txt of the ref, as quad-reference.yml) on a seeded sample of ABC models (Koch et al., CVPR 2019,
+# CAD models from public Onshape documents: many creases; issue #2535, PR #2792 crease ladder). Manual only (workflow_dispatch, no schedule). Proposed
+# 2026-12-14 as an owner item (a new workflow). ABC data policy (owner 2026-11-16, as abc-chained.yml and remesh-abc.yml): run-time fetching only: the chunk is
+# downloaded on a GitHub-hosted runner, a seeded sample is extracted, welded and filtered (abc_chained.py prepare keeps the clean ones), and neither a model
+# nor a derived mesh is committed, uploaded or pushed: only result rows (with the ABC model id) leave the job. One job, no secrets; the token has contents:
+# write only for the rows on the data branch runs/quad-abc. Driver: benchmarks/MeshRepairBenchmark/quad_reference.py (--ext .off).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts (a full SHA)'
+        default: 'master'
+      chunk:
+        description: 'ABC chunk number (4 digits) of the obj format, 10000 models per chunk'
+        default: '0000'
+      candidates:
+        description: 'Obj files extracted from the chunk (seeded sample; unclean ones are dropped by the filter)'
+        default: '300'
+      edge:
+        description: 'Target edge relative to the bounding box diagonal'
+        default: '0.04'
+      timeout_s:
+        description: 'Timeout per model in seconds (30 to 900)'
+        default: '600'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: quad-abc-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch)
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    permissions:
+      contents: write   # the rows on the data branch runs/quad-abc
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false   # the push step gets the token itself
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install 7-Zip and build the benchmark
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q p7zip-full
+          dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
+          grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
+          { git rev-parse HEAD; nproc; dotnet --version; echo "chunk ${{ inputs.chunk }}"; } > lib_sha.txt
+      - name: Download the chunk, select and extract the sample
+        env:
+          CHUNK: ${{ inputs.chunk }}
+          CANDIDATES: ${{ inputs.candidates }}
+        run: |
+          [[ "$CHUNK" =~ ^[0-9]{4}$ ]] || { echo "chunk must be 4 digits"; exit 1; }
+          [[ "$CANDIDATES" =~ ^[0-9]{1,4}$ ]] || { echo "candidates must be a number"; exit 1; }
+          curl -fsSL https://deep-geometry.github.io/abc-dataset/data/obj_v00.txt -o obj_list.txt
+          URL=$(tr -d '\r' < obj_list.txt | awk -v f="abc_${CHUNK}_obj_v00.7z" '$2==f {print $1}')
+          [ -n "$URL" ] || { echo "chunk $CHUNK not in the list of the dataset page"; exit 1; }
+          sudo mkdir -p /mnt/abc && sudo chown "$USER" /mnt/abc
+          curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL"
+          7z l -slt /mnt/abc/chunk.7z > listing.txt
+          python3 -I benchmarks/BooleanComparison/data/abc_chained.py select listing.txt selected.txt --count "$CANDIDATES"
+          7z x -y /mnt/abc/chunk.7z -o/mnt/abc/x @selected.txt > extract.log || { tail -n 20 extract.log; exit 1; }
+          rm -f /mnt/abc/chunk.7z
+          # the obj files are tessellated per CAD face: weld them (the repo's abc_chained.py prepare, as abc-chained.yml) and keep the clean ones
+          mkdir -p data/meshes
+          while read -r p; do cp "/mnt/abc/x/$p" "data/meshes/$(basename "$p" .obj).obj"; done < selected.txt
+          dotnet build benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          BOOLCMP_TOOL="$GITHUB_WORKSPACE/benchmarks/BooleanComparison/bin/Release/net10.0/BooleanComparison.dll" python3 -I benchmarks/BooleanComparison/data/abc_chained.py prepare data clean_raw.csv
+          mkdir -p benchmarks/MeshRepairBenchmark/data/ids/meshes
+          cp data/meshes/*.off benchmarks/MeshRepairBenchmark/data/ids/meshes/
+          tail -n +2 clean_raw.csv.clean | cut -d, -f1 > ids.txt
+          wc -l ids.txt
+      - name: Run the cases in 4 parallel streams (every row is printed to the log)
+        env:
+          EDGE: ${{ inputs.edge }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          [[ "$TIMEOUT_S" =~ ^[0-9]{2,3}$ ]] || { echo "timeout_s must be a number"; exit 1; }
+          [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
+          for k in 0 1 2 3; do awk -v k=$k 'NR%4==k' ids.txt > ids-$k.txt; done
+          for k in 0 1 2 3; do
+            python3 -I benchmarks/MeshRepairBenchmark/quad_reference.py run ids-$k.txt "$GITHUB_WORKSPACE/out-$k" \
+              --tools ours --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min 300 --ext .off &
+          done
+          wait
+      - name: Merge and report
+        run: |
+          B=benchmarks/MeshRepairBenchmark
+          python3 $B/quad_reference.py merge merged out-0 out-1 out-2 out-3
+          cp lib_sha.txt selected.txt clean_raw.csv merged/ 2>/dev/null || true
+          python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
+          cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Rows and summary to runs/quad-abc
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          cp -r merged "$RUNNER_TEMP/merged"
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" runs/quad-abc > /dev/null; then
+            git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-abc:refs/remotes/data/quad-abc
+            git checkout -q -B runs/quad-abc refs/remotes/data/quad-abc
+          else
+            git checkout -q --orphan runs/quad-abc
+            git rm -rqf .
+          fi
+          mkdir -p "run-$GITHUB_RUN_ID"
+          cp -r "$RUNNER_TEMP"/merged/. "run-$GITHUB_RUN_ID"/
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "quad-abc: run $GITHUB_RUN_ID (raw rows and summary)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-abc
