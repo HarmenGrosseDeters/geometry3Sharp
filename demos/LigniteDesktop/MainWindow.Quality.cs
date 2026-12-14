@@ -45,6 +45,7 @@ namespace LigniteDesktop
                 }
                 Section_Changed(null, null);
                 UpdateQualityUi(model);
+                if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
                 QualityExpander?.BringIntoView();
                 if (model != null && model.Ok)
                     Say($"Tet block model ready (synthetic demo data): {model.RemainingTotalTonnes / 1e6:F1} Mt remaining in ground ({model.RemainingRecords.Count} tets).");
