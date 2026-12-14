@@ -340,6 +340,36 @@ static class Program
                     ["thickness_ulps"] = Finite(c.ThicknessUlps), ["resolvable"] = c.Resolvable }).ToList(),
             };
         }
+        // (#2757, on unless BOOLCMP_PROBE_DISPLACEMENT=0) where the repair leaves degenerate triangles: the same boolean again with the displacement
+        // bound at several multiples of the default (1 is the control: it must repeat remaining_degenerate above), the remaining defects, the
+        // farthest drift and the volume of each; whether the cumulative drift budget, not the size of the triangles, is what stops the repair
+        if (ok && boolean.Rounding != null && boolean.Rounding.RemainingDegenerate > 0 && Environment.GetEnvironmentVariable("BOOLCMP_PROBE_DISPLACEMENT") != "0") {
+            var probe = new List<object>();
+            foreach (double factor in new[] { 1.0, 2.0, 10.0, 100.0 }) {
+                try {
+                    var pb = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
+                    pb.RoundingMaxDisplacement = boolean.RoundingMaxDisplacement * factor;
+                    var psw = Stopwatch.StartNew();
+                    bool pok = pb.Compute();
+                    double vol = 0;
+                    if (pok) {
+                        foreach (int tid in pb.Result.TriangleIndices()) {
+                            Vector3d p0 = Vector3d.Zero, p1 = Vector3d.Zero, p2 = Vector3d.Zero;
+                            pb.Result.GetTriVertices(tid, ref p0, ref p1, ref p2);
+                            vol += p0.Dot(p1.Cross(p2)) / 6.0;
+                        }
+                    }
+                    var pr = pb.Rounding;
+                    probe.Add(new Dictionary<string, object> {
+                        ["factor"] = factor, ["ok"] = pok, ["ms"] = psw.ElapsedMilliseconds, ["tris"] = pok ? pb.Result.TriangleCount : -1, ["volume"] = vol,
+                        ["clean"] = pb.RoundingClean, ["remaining_degenerate"] = pr?.RemainingDegenerate ?? -1, ["remaining_intersections"] = pr?.RemainingIntersections ?? -1,
+                        ["max_drift"] = Finite(pr?.MaxDrift ?? double.NaN), ["max_length"] = Finite(pr?.MaxLength ?? double.NaN),
+                        ["smallest_rejected_drift"] = Finite(pr?.SmallestRejectedDrift ?? double.NaN), ["evaluations"] = pr?.Evaluations ?? -1,
+                        ["removed_components"] = pr?.RemovedComponents ?? -1 });
+                } catch (Exception e) { probe.Add(new Dictionary<string, object> { ["factor"] = factor, ["error"] = e.Message }); }
+            }
+            r["probe_displacement"] = probe;
+        }
         Console.WriteLine(JsonSerializer.Serialize(r));
         return 0;
     }
