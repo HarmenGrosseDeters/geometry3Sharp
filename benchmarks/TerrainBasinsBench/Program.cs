@@ -369,6 +369,10 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
                 if (Math.Abs(dv - ar) > 1e-4 * Math.Max(ar, 1e-9)) Fail($"{label} basin {leaf}: dV/dh {dv} against area {ar}");
                 int N = 2000; double hh = (hmid - a0) / N, sum = b.AreaBelow(leaf, a0) + b.AreaBelow(leaf, hmid);
                 for (int i = 1; i < N; ++i) sum += (i % 2 == 1 ? 4.0 : 2.0) * b.AreaBelow(leaf, a0 + i * hh);
+                // an independent area: every triangle of the flood component clipped by the plane z = level with Sutherland-Hodgman in decimal, the polygon area by the shoelace formula
+                double areaOracle = (double)o.ClippedPolygonArea(o.Component(nd.MinVertex, hmid), hmid);
+                Console.WriteLine($"      basin {leaf} area at {hmid:F2}: library {ar:F3} m2, oracle polygon clip {areaOracle:F3} m2");
+                if (Math.Abs(ar - areaOracle) > 1e-9 * Math.Max(areaOracle, 1e-9)) Fail($"{label} basin {leaf}: area {ar} against the polygon clip {areaOracle}");
                 double integral = sum * hh / 3.0, vv = b.VolumeBelow(leaf, hmid);
                 if (Math.Abs(integral - vv) > 1e-3 * Math.Max(vv, 1e-9)) Fail($"{label} basin {leaf}: integral of the area {integral} against volume {vv}");
             }
@@ -481,6 +485,28 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
                 }
             }
             return -1;
+        }
+
+        /// <summary> the plan area of the part below the level of every triangle that touches <paramref name="inside"/>, by clipping the triangle polygon with the plane (Sutherland-Hodgman, decimal) </summary>
+        public decimal ClippedPolygonArea(HashSet<int> inside, double level)
+        {
+            decimal h = (decimal)level, total = 0m;
+            foreach (var (a, b, c) in tris) {
+                if (!(inside.Contains(a) || inside.Contains(b) || inside.Contains(c))) continue;
+                var poly = new List<(decimal x, decimal y, decimal z)> { ((decimal)X[a], (decimal)Y[a], (decimal)Z[a]), ((decimal)X[b], (decimal)Y[b], (decimal)Z[b]), ((decimal)X[c], (decimal)Y[c], (decimal)Z[c]) };
+                var outp = new List<(decimal x, decimal y, decimal z)>();
+                for (int i = 0; i < poly.Count; ++i) {
+                    var p = poly[i]; var q = poly[(i + 1) % poly.Count];
+                    bool pin = p.z < h, qin = q.z < h;
+                    if (pin) outp.Add(p);
+                    if (pin != qin) { decimal t = (h - p.z) / (q.z - p.z); outp.Add((p.x + t * (q.x - p.x), p.y + t * (q.y - p.y), h)); }
+                }
+                if (outp.Count < 3) continue;
+                decimal ar = 0m;
+                for (int i = 0; i < outp.Count; ++i) { var p = outp[i]; var q = outp[(i + 1) % outp.Count]; ar += p.x * q.y - q.x * p.y; }
+                total += Math.Abs(ar) / 2m;
+            }
+            return total;
         }
 
         /// <summary> decimal closed form of the volume between the plane and the triangles whose three vertices lie in <paramref name="inside"/> or that touch it, below the level </summary>
