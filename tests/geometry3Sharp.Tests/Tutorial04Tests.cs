@@ -79,6 +79,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.RepairedNotCleanReason);
             Assert.Equal(1, r.RepairedCount);
             AssertCleanClosedSolid(r.RepairedMesh);
+            Assert.Equal(1.72, r.RepairedVolume, 6);
 
             output.WriteLine(
                 $"Section2: RefuseStatus={r.RefuseStatus}; Input0BoundaryEdges={r.DiagnosedInput0BoundaryEdges}; " +
@@ -359,6 +360,9 @@ namespace geometry3Sharp.Tests
                     fenceChar = trimmed.StartsWith("`") ? "`" : "~";
                     fenceLen = 0;
                     while (fenceLen < trimmed.Length && trimmed[fenceLen] == fenceChar[0]) fenceLen++;
+                    string lang = trimmed.Substring(fenceLen).Trim().ToLowerInvariant();
+                    Assert.False(lang == "csharp" || lang == "cs" || lang == "c#",
+                        $"Uncaptured C# fence outside <!-- snippet: ... --> block at line {i + 1}");
                     continue;
                 }
                 if (inFence) {
@@ -395,6 +399,7 @@ namespace geometry3Sharp.Tests
                     string actual = actualSb.ToString().Replace("\r\n", "\n").TrimEnd();
                     Assert.Equal(expected, actual);
                     snippetCount++;
+                    i = afterFence;
                     continue;
                 }
 
