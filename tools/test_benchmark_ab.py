@@ -45,20 +45,26 @@ class Summary(unittest.TestCase):
         self.assertEqual(ab.exit_code(rows), 1)
         self.assertIn("HASH DIFFERS", ab.report(rows))
 
-    def test_a_result_that_is_not_rounding_clean_fails_and_is_named(self):
-        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=True))])
-        self.assertIs(rows[0]["clean"], False)
+    def test_b_unclean_where_a_is_clean_fails_and_is_named(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=True))], [ab.parse_rows(row("c", "union", [10], clean=False))])
+        self.assertEqual((rows[0]["clean_a"], rows[0]["clean_b"]), (True, False))
         self.assertEqual(ab.exit_code(rows), 1)
-        self.assertIn("NOT CLEAN", ab.report(rows))
+        self.assertIn("REGRESSION (NOT CLEAN)", ab.report(rows))
 
-    def test_clean_rows_and_rows_without_the_field_do_not_fail(self):
-        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=True)), ab.parse_rows(row("d", "union", [10]))][:1],
-                            [ab.parse_rows(row("c", "union", [10], clean=True))])
-        self.assertIs(rows[0]["clean"], True)
+    def test_unclean_on_both_sides_is_shown_but_does_not_fail(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=False))])
+        self.assertEqual(ab.exit_code(rows), 0)
+        text = ab.report(rows)
+        self.assertIn("not clean on both sides (known)", text)
+        self.assertIn("NO / NO", text)
+
+    def test_b_clean_where_a_is_not_and_missing_fields_do_not_fail(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=True))])
         self.assertEqual(ab.exit_code(rows), 0)
         rows = ab.summarize([ab.parse_rows(row("d", "union", [10]))], [ab.parse_rows(row("d", "union", [10]))])
-        self.assertIsNone(rows[0]["clean"])
+        self.assertIsNone(rows[0]["clean_a"])
         self.assertEqual(ab.exit_code(rows), 0)
+        self.assertIn("- / -", ab.report(rows))
 
     def test_a_failed_run_fails(self):
         rows = ab.summarize([ab.parse_rows(row("c", "union", [10], ok=False))], [ab.parse_rows(row("c", "union", [10]))])
