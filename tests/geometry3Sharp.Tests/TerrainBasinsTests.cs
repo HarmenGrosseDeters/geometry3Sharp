@@ -625,6 +625,40 @@ namespace geometry3Sharp.Tests
         // ------------------------------------------------------------------ refusals
 
         [Fact]
+        public void UnusedVertex_IsNotPartOfAnyLake()
+        {
+            var m = new DMesh3();
+            int c = m.AppendVertex(new Vector3d(0, 0, 0));
+            int[] r = { m.AppendVertex(new Vector3d(1, 1, 1)), m.AppendVertex(new Vector3d(-1, 1, 1)), m.AppendVertex(new Vector3d(-1, -1, 1)), m.AppendVertex(new Vector3d(1, -1, 1)) };
+            for (int i = 0; i < 4; ++i) m.AppendTriangle(c, r[i], r[(i + 1) % 4]);
+            int iso = m.AppendVertex(new Vector3d(5, 5, 50));
+            int low = m.AppendVertex(new Vector3d(7, 7, -3));   // lower than everything, still unused
+            var b = Run(m);
+            foreach (double level in new[] { 1.0, 20.0, 100.0 }) {
+                Assert.Equal(-1, b.NodeAtLevel(iso, level));
+                Assert.Equal(-1, b.NodeAtLevel(low, level));
+            }
+            Assert.Equal(1, b.LeafCount);
+            Assert.True(b.NodeAtLevel(c, 0.5) >= 0);
+        }
+
+        [Fact]
+        public void ClippedVolume_FarWallDoesNotCancel_AndStaysMonotoneAndPositive()
+        {
+            // a triangle with two vertices on the floor and one far above: the part below h is a thin quadrilateral; exact value a h^2 / z3 (1 - h / (3 z3)) for z1 = z2 = 0
+            double z3 = 1e6, prev = 0.0;
+            foreach (double h in new[] { 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1.0, 1e3 }) {
+                double v = TerrainBasins.ClippedVolume(1.0, 0.0, 0.0, z3, h);
+                decimal exact = (decimal)h * (decimal)h / (decimal)z3 * (1m - (decimal)h / (3m * (decimal)z3));
+                Assert.True(v > prev, $"h={h}: {v} after {prev}");
+                Assert.True(Math.Abs((decimal)v - exact) <= exact * 1e-12m, $"h={h}: {v} against {exact}");
+                prev = v;
+            }
+            // with the floor edge tilted (z1 < z2 < h < z3) the quadrilateral formula equals the closed form of the old split (a h-mean + tip) where that does not cancel
+            Assert.Equal(0.2083333333333333, TerrainBasins.ClippedVolume(1.0, 0.0, 0.0, 1.0, 0.5), 14);
+        }
+
+        [Fact]
         public void InvalidInput_IsRefusedWithAStatus()
         {
             var b = new TerrainBasins();

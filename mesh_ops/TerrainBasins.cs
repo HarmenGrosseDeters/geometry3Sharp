@@ -65,6 +65,9 @@ namespace gs
     ///
     /// The boundary of the surface is open: a vertex on a boundary edge is connected to the pseudo node <see cref="OutsideNode"/> at its own height, so
     /// a lake that reaches the lowest boundary height drains out (<see cref="TerrainBasinNode.IsOpen"/>). A hole of the mesh is a boundary too.
+    /// All boundary vertices join one pseudo node, so above the height at which two valleys each drain to the boundary they are one open node: such a node is not a body
+    /// of water, its volume is the volume of the terrain below the level over those valleys. A boundary vertex that is a local minimum is a leaf of depth 0 and is counted by
+    /// <see cref="LeafCount"/>. A vertex that no triangle uses is not part of the terrain (<see cref="NodeAtLevel"/> gives -1 for it).
     ///
     /// Volumes and areas are sums over the triangles below a level in double arithmetic, in a fixed order (repeatable bit for bit); each triangle is
     /// integrated by a closed formula (the error is a small multiple of 2^-52 relative to the triangle's own terms, documented by tests against rational arithmetic),
@@ -83,7 +86,7 @@ namespace gs
         public string Message { get; private set; } = "";
         /// <summary> all nodes: leaves and saddles, the pseudo leaf <see cref="OutsideNode"/> at index 0 </summary>
         public IReadOnlyList<TerrainBasinNode> Nodes { get { return nodes; } }
-        /// <summary> the nodes without a parent (one per connected piece of the terrain; the piece that touches the boundary has the open root) </summary>
+        /// <summary> the nodes without a parent: one per connected piece of the terrain that does not touch the boundary, and one open root for everything that drains to the boundary </summary>
         public IReadOnlyList<int> Roots { get { return roots; } }
         /// <summary> the number of leaves that are depressions (without <see cref="OutsideNode"/>) </summary>
         public int LeafCount { get; private set; }
@@ -141,6 +144,7 @@ namespace gs
             // node 0: the outside
             nodes.Add(new TerrainBasinNode { Id = 0, IsOutside = true, IsOpen = true, Level = double.NegativeInfinity, MinHeight = double.NegativeInfinity });
             owner = new int[maxV];
+            for (int i = 0; i < maxV; ++i) owner[i] = -1;   // -1: the vertex is not used by any triangle
             var uf = new int[maxV + 1];          // element maxV is the outside
             var compNode = new int[maxV + 1];
             for (int i = 0; i <= maxV; ++i) uf[i] = -1;   // -1: not yet reached (a vertex) ; the outside is reached from the start
@@ -294,7 +298,7 @@ namespace gs
         public int NodeAtLevel(int vertex, double level)
         {
             RequireComputed();
-            if (vertex < 0 || vertex >= owner.Length || heightOf == null || !(heightOf[vertex] < level) || Terrain.IsVertex(vertex) == false) return -1;
+            if (vertex < 0 || vertex >= owner.Length || owner[vertex] < 0 || heightOf == null || !(heightOf[vertex] < level) || Terrain.IsVertex(vertex) == false) return -1;
             return Top(owner[vertex], level);
         }
 
@@ -409,10 +413,13 @@ namespace gs
                 return a * s * u * (h - z1) / 3.0;
             }
             if (h < z3) {
-                double p = (z3 - h) / (z3 - z1), q = (z3 - h) / (z3 - z2);
-                return a * (h - (z1 + z2 + z3) / 3.0) + a * p * q * (z3 - h) / 3.0;
+                // the part below h is a quadrilateral: the triangle (1, 2, P23) of area a * s and the triangle (1, P23, P13) of area a * q * u, P13 and P23 the
+                // crossings of the plane with the edges 1-3 and 2-3. Every term is non-negative, so nothing cancels when z3 is far above h.
+                double d1 = h - z1, d2 = h - z2;
+                double s = d2 / (z3 - z2), q = (z3 - h) / (z3 - z2), u = d1 / (z3 - z1);
+                return a * (s * (d1 + d2) + q * u * d1) / 3.0;
             }
-            return a * (h - (z1 + z2 + z3) / 3.0);
+            return a * ((h - z1) + (h - z2) + (h - z3)) / 3.0;
         }
 
         internal static double ClippedArea(double a, double z1, double z2, double z3, double h)
