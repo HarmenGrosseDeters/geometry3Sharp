@@ -23,6 +23,9 @@ on:
       max_tris:
         description: 'Meshes above this many triangles get status SKIP_BIG (1000 to 1000000)'
         default: '300000'
+      crosscheck:
+        description: 'true: run only the independent cross-check of the angle and dihedral columns (about 30 random meshes of the id list, plus procedural canaries), not the census'
+        default: 'false'
 
 permissions:
   contents: read
@@ -34,10 +37,11 @@ env:
   SHARDS: ${{ inputs.shards || '6' }}
   TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
   G3_CENSUS_MAX_TRIS: ${{ inputs.max_tris || '300000' }}
+  CROSSCHECK: ${{ inputs.crosscheck || 'false' }}
 
-# A third dispatch of the same ref replaces the pending second one (queued runs are limited to one per group).
+# One group per run (run_id): dispatches never replace each other, and a cross-check never queues behind a census of the same ref.
 concurrency:
-  group: tet-cdt-census-${{ inputs.ref || 'master' }}
+  group: tet-cdt-census-${{ inputs.ref || 'master' }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -76,6 +80,8 @@ jobs:
               if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
                   raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
               return int(v)
+          if os.environ["CROSSCHECK"] not in ("true", "false"):
+              raise SystemExit("input crosscheck must be exactly true or false")
           n = num("SHARDS", 1, 8); num("TIMEOUT_S", 30, 1200); num("G3_CENSUS_MAX_TRIS", 1000, 1000000)
           ids = set()
           for f in ("benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt", "benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt"):
@@ -92,6 +98,7 @@ jobs:
 
   shard:
     needs: selftest
+    if: ${{ inputs.crosscheck != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 355
     strategy:
@@ -129,7 +136,7 @@ jobs:
 
   summary:
     needs: [selftest, shard]
-    if: always()
+    if: ${{ always() && inputs.crosscheck != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -147,13 +154,81 @@ jobs:
           [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           mkdir -p out
           # header from the tool's own constant, then every row; failure rows have fewer columns (id,status)
-          hdr=$(grep -h -m1 '^id,status' art/shard-*/census-*.csv 2>/dev/null | head -1)
+          hdr=$(grep -h -m1 '^id,status' art/shard-*/census-*.csv 2>/dev/null | head -1 || true)   # the shard files have no header: grep exits 1 and pipefail must not stop the step
           [ -n "$hdr" ] || hdr="id,status,tris,verts,closed,defects,not_clean_reason,dup_verts,dup_tris,degenerate_exact,plc_valid,volume_sign,nonmanifold_edges,inconsistent_edges,min_tri_angle,cap_faces,needle_faces,min_dihedral,max_dihedral,edges_dihedral_lt5,edges_dihedral_lt10,edges_fold,thin_ratio_max,thin_ratio_gt10,thin_ratio_hits,unreferenced_verts,dt_vertices,dt_not_inserted,dt_tris_skipped,input_edges,missing_edges,input_tris_for_dt,missing_facets,dt_cells,ms_checks,ms_dt,ms_total"
-          { echo "$hdr"; cat art/shard-*/census-*.csv | grep -v '^id,status' | sort; } > out/census.csv
+          { echo "$hdr"; cat art/shard-*/census-*.csv | { grep -v '^id,status' || true; } | sort; } > out/census.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); ids: thingi-sample-ids.txt + thingi-subset-ids.txt + 112544; timeout $TIMEOUT_S s, max_tris $G3_CENSUS_MAX_TRIS" > out/ref.txt
-          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544 art/shard-0/ids.txt art/selftest/selftest.txt; } | tee out/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtCensus/compare/summarize_census.py out/census.csv 112544 art/shard-0/ids.txt art/selftest/selftest.txt; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: census
           path: out/
+          if-no-files-found: error
+
+  crosscheck:
+    # Independent check of the census columns (design note section 9, step 0 weak point): compares the census row of about 30 random meshes of the id list
+    # with an independent numpy implementation (own STL parser, own formulas), plus two procedural canaries with a known answer and a negative control.
+    needs: selftest
+    if: ${{ inputs.crosscheck == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build benchmarks/TetCdtCensus -c Release
+      - name: Cross-check
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 -m pip install --quiet numpy
+          echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          DLL=benchmarks/TetCdtCensus/bin/Release/net10.0/TetCdtCensus.dll
+          CC=benchmarks/TetCdtCensus/compare/crosscheck.py
+          W=$RUNNER_TEMP/cc; mkdir -p "$W"; : > "$W/report.txt"
+          row() { { dotnet $DLL header; dotnet $DLL row "$1" "$2"; } > "$3"; }
+          # procedural canaries with a known answer (both implementations must agree with it); a tampered census row must be reported as MISMATCH
+          canary() {   # kind, expected substring of the independent output
+            python3 benchmarks/TetCdtCensus/compare/make_shapes.py "$1" "$W/$1.stl"
+            row "$W/$1.stl" "$1" "$W/$1.csv"
+            python3 -I $CC "$W/$1.stl" "$W/$1.csv" | tee "$W/$1.out"
+            grep -qx MATCH "$W/$1.out" && grep -q "$2" "$W/$1.out" || echo "INVALID: canary $1 (expected $2)" | tee -a "$W/report.txt"
+          }
+          canary wedge 'min_dihedral=3\.0000'
+          canary tetra 'min_dihedral=70\.5287'
+          canary lprism 'min_dihedral=90\.0'
+          canary sliver 'min_dihedral=0\.19'
+          grep -q 'max_dihedral=270\.0' "$W/lprism.out" || echo "INVALID: canary lprism (the reflex branch: max_dihedral 270)" | tee -a "$W/report.txt"
+          sed '2s/^\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,\)[^,]*/\199/' "$W/wedge.csv" > "$W/tampered.csv"   # column 16 (cap_faces)
+          python3 -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
+          # random meshes, seeded, up to 30 with at most 60000 triangles (pure numpy loops over edges)
+          { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; echo 112544; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' | python3 -c "import random,sys; l=sys.stdin.read().split(); random.Random(20261214).shuffle(l); print('\n'.join(l))" > "$W/order.txt"
+          ok=0; tried=0
+          for id in $(cat "$W/order.txt"); do
+            [ $ok -ge 30 ] && break
+            tried=$((tried+1)); [ $tried -gt 80 ] && break
+            f=$W/$id.stl
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" 2>>"$W/curl.err" || { echo "$id FETCH_FAIL" >> "$W/report.txt"; continue; }
+            if [ "$(stat -c %s "$f")" -gt 6000000 ]; then rm -f "$f"; continue; fi
+            row "$f" "$id" "$W/$id.csv" || true
+            st=$(sed -n 2p "$W/$id.csv" | cut -d, -f2)
+            [ "$st" = "OK" ] || { echo "$id status $st (not compared)" >> "$W/report.txt"; rm -f "$f"; continue; }
+            tris=$(sed -n 2p "$W/$id.csv" | cut -d, -f3)
+            [ "$tris" -le 60000 ] || { rm -f "$f"; continue; }
+            res=$(timeout -k 20 600 python3 -I $CC "$f" "$W/$id.csv" | tr '\n' ' ')
+            echo "$id $res" | tee -a "$W/report.txt"
+            ok=$((ok+1)); rm -f "$f"
+          done
+          { echo "## Cross-check"; echo; echo "compared meshes: $ok (tried $tried)"; echo "matches: $(grep -c ' MATCH' "$W/report.txt" || true), mismatches: $(grep -c 'MISMATCH' "$W/report.txt" || true), invalid markers: $(grep -c '^INVALID' "$W/report.txt" || true)"; echo; echo '```'; cut -c1-400 "$W/report.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY" > "$W/summary.md"
+          [ "$ok" -ge 20 ] && ! grep -q '^INVALID' "$W/report.txt" && [ "$(grep -c MISMATCH "$W/report.txt")" -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crosscheck
+          path: ${{ runner.temp }}/cc/summary.md
           if-no-files-found: error
