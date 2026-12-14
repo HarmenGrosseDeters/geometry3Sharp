@@ -44,9 +44,10 @@ namespace LigniteDesktop
     {
         public readonly Vector2 Pos; public readonly double Z;
         public readonly float Yaw, BoomSlew, BoomPitch, WheelSpin;
-        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin)
+        public readonly bool IsCutting;
+        public ExcavatorPose(Vector2 pos, double z, float yaw, float boomSlew, float boomPitch, float wheelSpin, bool isCutting = true)
         {
-            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin;
+            Pos = pos; Z = z; Yaw = yaw; BoomSlew = boomSlew; BoomPitch = boomPitch; WheelSpin = wheelSpin; IsCutting = isCutting;
         }
     }
 
@@ -220,7 +221,7 @@ PSIn VSMain(VSIn input)
     return o;
 }
 
-float3 PitColor(float3 wp, float3 n, bool fresh)
+float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
 {
     // 3D tilted geological horizon (NW regional dip + Erftsprung-style fault throw) matching DgmTileStore.LocalHorizonZRef
     float faultT = saturate(((wp.x - GeoDip.z) * 0.7 - (wp.y - GeoDip.w) * 0.7 - 1200.0) / 300.0);
@@ -253,6 +254,7 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
+    float spoilBlend = saturate((dz - 0.15) / 0.45);
     if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
         // Lagerstaette / Coal-seam overburden thickness mode
         float ob = 380.0 - depth;
@@ -273,13 +275,23 @@ float3 PitColor(float3 wp, float3 n, bool fresh)
             c *= 0.65 + 0.35 * lineMask;
         }
         if (faultT > 0.05 && faultT < 0.95) c = lerp(c, float3(0.95, 0.25, 0.25), 0.75); // Erftsprung fault trace
-    } else if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
+    }
+    // Dumped spoil (Kippenmaterial, dz > +0.15 m): homogenized sandy-loamy overburden, never painted with virgin geological strata or coal bands
+    if (spoilBlend > 0.001) {
+        float3 spoilFlat = float3(0.76, 0.65, 0.46);
+        float3 spoilSlope = float3(0.65, 0.53, 0.36);
+        float3 spoilCol = lerp(spoilSlope, spoilFlat, smoothstep(0.86, 0.97, n.z));
+        c = lerp(c * lines, spoilCol, spoilBlend);
+        lines = 1.0;
+    } else if (fresh) {
+        c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.30) * 1.08);   // freshly cut virgin strata
+    }
+    if (ViewMeta.x >= 1.5 && ViewMeta.x < 2.5) {
         // Crisp 20 m elevation / bedding contours
         float cz = abs(frac(wp.z / 20.0) - 0.5);
         float cMask = smoothstep(0.025, 0.06, cz);
         c *= 0.55 + 0.45 * cMask;
     }
-    if (fresh) c = saturate(lerp(c, float3(0.84, 0.70, 0.48), 0.45) * 1.15);   // freshly cut or dumped material
     return c * lines * (0.94 + 0.12 * grain);
 }
 
@@ -310,11 +322,12 @@ float SampleShadow(float3 wp, float4x4 lightVP, float strength)
 float4 PSMain(PSIn input) : SV_TARGET
 {
     float3 n = normalize(input.Normal);
-    bool fresh = (LoadRaw(int2(floor(input.WorldPos.xy))) & 1u) != 0u;
-    float3 albedo = PitColor(input.WorldPos, n, fresh);
+    int2 cell = int2(floor(input.WorldPos.xy));
+    bool fresh = (LoadRaw(cell) & 1u) != 0u;
+    float dz = LoadDelta(cell);
+    float3 albedo = PitColor(input.WorldPos, n, fresh, dz);
     if (ViewMeta.x > 2.5 && ViewMeta.x < 3.5) {
         // cut / fill difference to the original DGM: cut (lowered) warm, fill (raised) blue, untouched ground grey
-        float dz = LoadDelta(int2(floor(input.WorldPos.xy)));
         float t = saturate(sqrt(abs(dz) / 30.0));
         float3 grey = float3(dot(albedo, float3(0.3, 0.59, 0.11)).xxx) * 0.8 + 0.1;
         float3 hot = dz < 0.0 ? float3(0.95, 0.35, 0.10) : float3(0.15, 0.45, 0.95);
@@ -419,6 +432,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
         public float MinTurnRadius = 60f;
         public float TimeScale = 40f;
+        /// <summary> Opacity of planned excavation/dumping volume overlays (0..0.4; default 0.10 keeps terrain clearly visible). </summary>
+        public float VolumeOverlayAlpha = 0.10f;
         public double SimSeconds;
         public int ViewMode;
         public event Action<float> OnFrameTick;
@@ -1048,7 +1063,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             });
             _shadowDsv = _device.CreateDepthStencilView(_shadowTex, new DepthStencilViewDescription(_shadowTex, DepthStencilViewDimension.Texture2D, Format.D32_Float, 0));
             _shadowSrv = _device.CreateShaderResourceView(_shadowTex, new ShaderResourceViewDescription(_shadowTex, ShaderResourceViewDimension.Texture2D, Format.R32_Float, 0, 1));
-            _blendAlpha = _device.CreateBlendState(BlendDescription.AlphaBlend);
+            _blendAlpha = _device.CreateBlendState(BlendDescription.NonPremultiplied);
             _dssNoWrite = _device.CreateDepthStencilState(new DepthStencilDescription(true, DepthWriteMask.Zero, ComparisonFunction.Less));
             _dssNoDepth = _device.CreateDepthStencilState(new DepthStencilDescription(false, DepthWriteMask.Zero, ComparisonFunction.Always));
 
@@ -1907,7 +1922,14 @@ float4 PSMain(PSIn i) : SV_TARGET
             UpdateAndDrawParticles(vp, lightVP, sunDir);
 
             if (_ovVB != null && _ovIdx > 0) DrawMesh(_ovVB, _ovIB, _ovIdx, Matrix4x4.Identity, vp, lightVP, sunDir, shadowStrength);
-            if (_volVB != null && _volIdx > 0) DrawTranslucentSurface(_volVB, _volIB, _volIdx, 0.28f, false);
+            if (_volVB != null && _volIdx > 0 && VolumeOverlayAlpha > 0.005f) {
+                _ctx.OMSetBlendState(_blendAlpha);
+                _ctx.OMSetDepthStencilState(_dssNoWrite);
+                _ctx.RSSetState(_rsMesh); // front-face cull avoids double-layering closed volume shells
+                DrawMesh(_volVB, _volIB, _volIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, VolumeOverlayAlpha);
+                _ctx.OMSetBlendState(null);
+                _ctx.OMSetDepthStencilState(null);
+            }
 
             _ctx.PSSetShaderResource(1, null);
             _swapChain.Present(1, PresentFlags.None);
@@ -1921,10 +1943,12 @@ float4 PSMain(PSIn i) : SV_TARGET
             void EmitWheelDust(double ex, double ey, double ez, float yaw, float slew, float pitch)
             {
                 float a = yaw + slew;
-                float r = (float)_builtSpec.Reach;
-                float wx = (float)ex + MathF.Cos(a) * r;
-                float wy = (float)ey + MathF.Sin(a) * r;
-                float wz = (float)ez + 14f - MathF.Sin(pitch) * r;
+                float dx = (float)_builtSpec.Reach - 4f;
+                float dz = (float)_builtSpec.Wheel * 0.5f + 1f - 30f;
+                float horiz = 4f + dx * MathF.Cos(pitch) + dz * MathF.Sin(pitch);
+                float wx = (float)ex + MathF.Cos(a) * horiz;
+                float wy = (float)ey + MathF.Sin(a) * horiz;
+                float wz = (float)ez + 30f - dx * MathF.Sin(pitch) + dz * MathF.Cos(pitch) - (float)_builtSpec.Wheel * 0.25f;
                 for (int k = 0; k < 8; ++k) {
                     float ph = (_beltAnimTime * 2.2f + k * 0.37f) % 1f;
                     float ang = k * 0.9f + _beltAnimTime;
@@ -1937,7 +1961,8 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowHeroExcavator && _swingTcs != null && _cur.Cutting)
                 EmitWheelDust(ExcX, ExcY, ExcZ, ExcYaw, ExcSlew, ExcBoomPitch);
             foreach (var ep in _autoExcPoses)
-                EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
+                if (ep.IsCutting)
+                    EmitWheelDust(ep.Pos.X, ep.Pos.Y, ep.Z, ep.Yaw, ep.BoomSlew, ep.BoomPitch);
 
             if (_hasActiveFlow || _autoExcPoses.Count > 0) {
                 foreach (var sp in _spreaderPoses) {
