@@ -57,7 +57,8 @@ namespace DocRender
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
             Vector3d d = centroid - ClipOrigin.Value;
-            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            double nLen = ClipNormal.Value.Length;
+            double tol = 1e-12 * nLen * Math.Max(d.Length, ClipOrigin.Value.Length);
             return d.Dot(ClipNormal.Value) <= tol;
         }
 
@@ -117,7 +118,8 @@ namespace DocRender
             if (!ClipOrigin.HasValue || !ClipNormal.HasValue)
                 return true;
             Vector3d d = centroid - ClipOrigin.Value;
-            double tol = 1e-12 * Math.Max(d.Length, ClipOrigin.Value.Length);
+            double nLen = ClipNormal.Value.Length;
+            double tol = 1e-12 * nLen * Math.Max(d.Length, ClipOrigin.Value.Length);
             return d.Dot(ClipNormal.Value) <= tol;
         }
 
@@ -197,6 +199,17 @@ namespace DocRender
             string mainTitle,
             string outputPath)
         {
+            RenderCompositeCountingNonBackgroundPixels(panelWidth, panelHeight, columns, panels, mainTitle, outputPath);
+        }
+
+        internal static int RenderCompositeCountingNonBackgroundPixels(
+            int panelWidth,
+            int panelHeight,
+            int columns,
+            IReadOnlyList<RenderPanel> panels,
+            string mainTitle,
+            string outputPath)
+        {
             if (panels == null || panels.Count == 0)
                 throw new ArgumentException("At least one panel is required.", nameof(panels));
             if (columns < 1) columns = 1;
@@ -204,8 +217,15 @@ namespace DocRender
             int rows = (panels.Count + columns - 1) / columns;
             int outerPad = 16;
             int gap = 14;
-            int bannerH = string.IsNullOrWhiteSpace(mainTitle) ? 0 : 38;
-            int headerH = 44;
+            int bannerH = string.IsNullOrWhiteSpace(mainTitle) ? 0 : 40;
+            bool anyLargeSubtitle = false;
+            foreach (RenderPanel panelItem in panels) {
+                if (!string.IsNullOrEmpty(panelItem.Subtitle) && (panelItem.Subtitle.Length * 12 + 20) <= panelWidth) {
+                    anyLargeSubtitle = true;
+                    break;
+                }
+            }
+            int headerH = anyLargeSubtitle ? 52 : 44;
 
             int totalW = outerPad * 2 + columns * panelWidth + (columns - 1) * gap;
             int totalH = outerPad * 2 + bannerH + rows * panelHeight + (rows - 1) * gap;
@@ -213,7 +233,7 @@ namespace DocRender
             var canvas = new ImageBuffer(totalW, totalH, RgbColor.Background);
 
             if (bannerH > 0) {
-                canvas.DrawString(outerPad, outerPad + 6, mainTitle, RgbColor.Ink, scale: 2);
+                canvas.DrawString(outerPad, outerPad + 7, mainTitle, RgbColor.Ink, scale: 2);
                 canvas.DrawHLine(outerPad, totalW - outerPad - 1, outerPad + bannerH - 8, RgbColor.Border);
             }
 
@@ -229,8 +249,11 @@ namespace DocRender
                 RenderPanel p = panels[i];
                 if (!string.IsNullOrEmpty(p.Title))
                     canvas.DrawString(px + 10, py + 7, p.Title, RgbColor.Ink, scale: 2);
-                if (!string.IsNullOrEmpty(p.Subtitle))
-                    canvas.DrawString(px + 10, py + 26, p.Subtitle, RgbColor.MutedInk, scale: 1);
+                if (!string.IsNullOrEmpty(p.Subtitle)) {
+                    int subScale = (p.Subtitle.Length * 12 + 20) <= panelWidth ? 2 : 1;
+                    int subY = subScale == 2 ? py + 28 : py + 26;
+                    canvas.DrawString(px + 10, subY, p.Subtitle, RgbColor.MutedInk, scale: subScale);
+                }
 
                 canvas.DrawHLine(px + 1, px + panelWidth - 2, py + headerH - 1, RgbColor.Border);
 
@@ -245,6 +268,17 @@ namespace DocRender
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
             WritePng(outputPath, canvas.Width, canvas.Height, canvas.Pixels);
+
+            int painted = 0;
+            byte[] pxBuf = canvas.Pixels;
+            byte bgR = RgbColor.Background.R, bgG = RgbColor.Background.G, bgB = RgbColor.Background.B;
+            byte pnR = RgbColor.PanelBg.R, pnG = RgbColor.PanelBg.G, pnB = RgbColor.PanelBg.B;
+            for (int k = 0; k < pxBuf.Length; k += 3) {
+                byte r = pxBuf[k], g = pxBuf[k + 1], b = pxBuf[k + 2];
+                bool isBg = (r == bgR && g == bgG && b == bgB) || (r == pnR && g == pnG && b == pnB);
+                if (!isBg) painted++;
+            }
+            return painted;
         }
 
         static void RenderViewport(ImageBuffer img, int vx, int vy, int vw, int vh, RenderPanel panel)
@@ -639,6 +673,8 @@ namespace DocRender
             ['\''] = new byte[] { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00 },
             ['*'] = new byte[] { 0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00 },
             ['~'] = new byte[] { 0x00, 0x00, 0x0D, 0x12, 0x00, 0x00, 0x00 },
+            ['^'] = new byte[] { 0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00 },
+            ['|'] = new byte[] { 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 },
             ['%'] = new byte[] { 0x19, 0x1A, 0x04, 0x04, 0x0B, 0x13, 0x00 },
             ['&'] = new byte[] { 0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D },
             ['('] = new byte[] { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02 },

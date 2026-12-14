@@ -1,3 +1,4 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -47,12 +48,19 @@ namespace geometry3Sharp.Tests
             var r = BoolRun.Value;
             AssertCleanClosedSolid(r.ExactBooleanMesh);
             Assert.True(r.ExactRoundingClean);
-            Assert.True(r.ExactVolumeErrorPct < 1e-10, $"ExactVolumeErrorPct={r.ExactVolumeErrorPct}");
+            Assert.Equal("", r.ExactCleanReason);
+            Assert.Equal(120, r.ExactTriangles);
+            Assert.InRange(r.ExactExpectedVolume, 1.505766, 1.505768);
+            Assert.InRange(r.ExactVolume, 1.505766, 1.505768);
+            Assert.InRange(r.ExactVolumeErrorPct, 0.0, 2e-14);
             Assert.True(r.VoxelBooleanMesh.IsClosed());
             Assert.True(Invariance.AllFinite(r.VoxelBooleanMesh));
-            Assert.True(r.VoxelTriangles > r.ExactTriangles * 10);
-            Assert.True(r.VoxelVolumeErrorPct > 0.5, $"VoxelVolumeErrorPct={r.VoxelVolumeErrorPct}");
-            Assert.True(r.VoxelHausdorffToExact > 0.02, $"Hausdorff={r.VoxelHausdorffToExact}");
+            Assert.Equal(3292, r.VoxelTriangles);
+            Assert.InRange(r.VoxelVolume, 1.477732, 1.477734);
+            Assert.InRange(r.VoxelVolumeErrorPct, 1.8615, 1.8625);
+            Assert.Equal("degenerate triangles", r.VoxelCleanReason);
+            Assert.InRange(r.VoxelHausdorffToExact, 0.092580, 0.092582);
+            Assert.InRange((double)r.VoxelTriangles / r.ExactTriangles, 27.35, 27.45);
 
             output.WriteLine(
                 $"Section1: ExpectedVol={r.ExactExpectedVolume:F6}; VoxelTris={r.VoxelTriangles}; " +
@@ -68,10 +76,10 @@ namespace geometry3Sharp.Tests
             var r = DiagRun.Value;
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, r.RefuseStatus);
             Assert.False(r.DiagnosedInput0Closed);
-            Assert.True(r.DiagnosedInput0BoundaryEdges > 0);
+            Assert.Equal(3, r.DiagnosedInput0BoundaryEdges);
             Assert.True(r.DiagnosedInput1InsideOut);
-            Assert.True(r.RemediationCount > 0);
-            Assert.False(string.IsNullOrWhiteSpace(r.FirstRemediationAction));
+            Assert.Equal(3, r.RemediationCount);
+            Assert.Equal("set_input_repair_auto", r.FirstRemediationAction);
 
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, r.RepairedStatus);
             Assert.Equal(SolidBooleanResultKind.Solid, r.RepairedKind);
@@ -79,6 +87,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", r.RepairedNotCleanReason);
             Assert.Equal(1, r.RepairedCount);
             AssertCleanClosedSolid(r.RepairedMesh);
+            Assert.Equal(60, r.RepairedTriangles);
             Assert.Equal(1.72, r.RepairedVolume, 6);
 
             output.WriteLine(
@@ -96,27 +105,42 @@ namespace geometry3Sharp.Tests
 
             AssertCleanClosedSolid(r.DualContourExactMesh);
             Assert.True(r.DualContourExactSelfIntFree);
-            Assert.True(r.AnalyticCornerErrorExact < 1e-6, $"ExactCornerErr={r.AnalyticCornerErrorExact}");
-            Assert.True(r.AnalyticCornerErrorFast > r.AnalyticCornerErrorExact + 1e-4,
-                $"FastCornerErr={r.AnalyticCornerErrorFast}, ExactCornerErr={r.AnalyticCornerErrorExact}");
-            Assert.True(r.DualContourExactHausdorff < r.DualContourFastHausdorff,
-                $"ExactH={r.DualContourExactHausdorff}, FastH={r.DualContourFastHausdorff}");
+            Assert.Equal(32, r.DualContourExactTriangles);
+            Assert.Equal(732, r.DualContourFastTriangles);
+            Assert.InRange((double)r.DualContourFastTriangles / r.DualContourExactTriangles, 22.85, 22.95);
+            Assert.True(r.AnalyticCornerErrorExact <= 2e-16, $"ExactCornerErr={r.AnalyticCornerErrorExact}");
+            Assert.InRange(r.AnalyticCornerErrorFast, 0.018866, 0.018868);
+            Assert.InRange(r.DualContourExactHausdorff, 0.002149, 0.002151);
+            Assert.InRange(r.DualContourFastHausdorff, 0.046733, 0.046735);
+            Assert.InRange(r.DualContourFastHausdorff / r.DualContourExactHausdorff, 21.7, 21.8);
+
+            Assert.Equal(2.88, r.InputVolume, 6);
+            Assert.Equal(5884, r.ClassicOffsetTriangles);
+            Assert.InRange(r.ClassicOffsetVolume, 4.817164, 4.817166);
+            Assert.Equal("degenerate triangles", r.ClassicOffsetCleanReason);
 
             Assert.Equal(gs.MeshOffset.Status.Success, r.CertifiedStatus);
             Assert.True(r.CertifiedBandValid);
             Assert.True(r.CertifiedSelfIntFree);
+            Assert.Equal(22184, r.CertifiedOffsetTriangles);
+            Assert.InRange(r.CertifiedOffsetVolume, 4.877975, 4.877977);
+            Assert.InRange(r.CertifiedUsedCellSize, 0.04195, 0.04205);
+            Assert.InRange(r.CertifiedBandDeviation, 0.020941, 0.020943);
             Assert.True(r.CertifiedBandDeviation <= 0.5 * r.CertifiedUsedCellSize + 1e-9);
             AssertCleanClosedSolid(r.CertifiedOffsetMesh);
 
             Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredOutwardStatus);
             Assert.True(r.MiteredOutwardRoundingClean);
             AssertCleanClosedSolid(r.MiteredOutwardMesh);
-            Assert.True(r.MiteredOutwardTriangles < 100, $"MiterOutTris={r.MiteredOutwardTriangles}");
-            Assert.True(r.MiteredOutwardTriangles * 20 < r.ClassicOffsetTriangles);
+            Assert.Equal(20, r.MiteredOutwardTriangles);
+            Assert.InRange(r.MiteredOutwardVolume, 4.952063, 4.952065);
+            Assert.InRange((double)r.ClassicOffsetTriangles / r.MiteredOutwardTriangles, 294.1, 294.3);
 
             Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredInwardStatus);
             Assert.True(r.MiteredInwardRoundingClean);
             AssertCleanClosedSolid(r.MiteredInwardMesh);
+            Assert.Equal(20, r.MiteredInwardTriangles);
+            Assert.InRange(r.MiteredInwardVolume, 1.430015, 1.430017);
             Assert.True(r.MiteredInwardVolume < r.InputVolume && r.InputVolume < r.CertifiedOffsetVolume
                 && r.CertifiedOffsetVolume < r.MiteredOutwardVolume);
 
