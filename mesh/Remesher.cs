@@ -220,6 +220,15 @@ namespace g3 {
         public int SelfIntersectionsRejected = 0;
 
         /// <summary>
+        /// status: the exact triangle pair tests the edge operations (collapse, flip, split) made for PreventSelfIntersections so far.
+        /// A deterministic measure of the work of the guard (the same on every run and thread count: the edge operations are
+        /// serial; the guarded smoothing and projection moves are not counted, they took about 40 % of the extra time of the guard on Thingi10K).
+        /// GuardedRemesh uses it as a budget.
+        /// </summary>
+        public long GuardWork { get; private set; }
+        bool countGuardWork;
+
+        /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
         /// collapse, flip or split creates, and every triangle a smoothing or projection move changes, must lie within
         /// MaxDeviation of the deviation reference (TriangleDeviationBounds.IsWithin, as Reducer.MaxDeviation; floating
@@ -1679,6 +1688,7 @@ namespace g3 {
                 Triangle3d C = new Triangle3d(mesh.GetVertex(ic.a), mesh.GetVertex(ic.b), mesh.GetVertex(ic.c));
                 if (ExactTriangleIntersection.IsDegenerate(ref C))
                     return;
+                if (countGuardWork) GuardWork++;
                 if (pair_intersects(ia, ref tri, ic, ref C)) {
                     found = true;
                     hit?.Invoke(tc);
@@ -1724,18 +1734,22 @@ namespace g3 {
         // the new triangles (gridNewIds, gridNewTris) intersect each other or a triangle outside gridChangedTris
         bool new_triangles_intersect()
         {
-            for (int i = 0; i < gridNewTris.Count; ++i) {
-                Triangle3d A = gridNewTris[i];
-                Index3i ia = gridNewIds[i];
-                for (int j = i + 1; j < gridNewTris.Count; ++j) {
-                    Triangle3d B = gridNewTris[j];
-                    if (pair_intersects(ia, ref A, gridNewIds[j], ref B))
+            countGuardWork = true;        // (the edge operations are serial: the count is deterministic)
+            try {
+                for (int i = 0; i < gridNewTris.Count; ++i) {
+                    Triangle3d A = gridNewTris[i];
+                    Index3i ia = gridNewIds[i];
+                    for (int j = i + 1; j < gridNewTris.Count; ++j) {
+                        Triangle3d B = gridNewTris[j];
+                        GuardWork++;
+                        if (pair_intersects(ia, ref A, gridNewIds[j], ref B))
+                            return true;
+                    }
+                    if (intersects_grid(ia, ref A, gridChangedTris))
                         return true;
                 }
-                if (intersects_grid(ia, ref A, gridChangedTris))
-                    return true;
-            }
-            return false;
+                return false;
+            } finally { countGuardWork = false; }
         }
 
         void add_new_triangle(Index3i ids, Vector3d p0, Vector3d p1, Vector3d p2)
