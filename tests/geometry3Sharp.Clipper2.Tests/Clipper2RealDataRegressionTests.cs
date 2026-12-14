@@ -1911,6 +1911,7 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.False(BigHasDefectPaths(fc01CleanWithOverflow));
             Assert.False(V.ClipperPlanarRepair.HasDefect(fc01CleanWithOverflow));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(-c62, 0, c62, -1, c62, 1) }));
 
             // 2) Inside 2^51: det == 0.0 in IEEE-754 double while exact Cross = +1 (must fall back to Int192)
             long m27 = 1L << 27;
@@ -2437,7 +2438,7 @@ namespace geometry3Sharp.Clipper2.Tests
             }
 
             // Brute-force O(E^2) Phase 2a+2b split extractor + DCEL output validator using RepairPaths DCEL Phase 3 via sub-segments
-            static HashSet<(long, long, long, long)> ExtractCanonicalArrangementSegments(V.Paths64 paths, out HashSet<(long, long)> hotPts)
+            static HashSet<(long, long, long, long)> ExtractCanonicalArrangementSegments(V.Paths64 paths)
             {
                 static BigInteger DotBig(V.Point64 a1, V.Point64 a2, V.Point64 b1, V.Point64 b2) =>
                     ((BigInteger)a2.X - a1.X) * ((BigInteger)b2.X - b1.X) + ((BigInteger)a2.Y - a1.Y) * ((BigInteger)b2.Y - b1.Y);
@@ -2479,7 +2480,7 @@ namespace geometry3Sharp.Clipper2.Tests
                     segs.Add(kv.Value > 0 ? (lo, hi, kv.Value) : (hi, lo, -kv.Value));
                 }
 
-                hotPts = new HashSet<(long, long)>();
+                var hotPts = new HashSet<(long, long)>();
                 for (int round = 0; round < 20; ++round)
                 {
                     if (segs.Count == 0) break;
@@ -2625,19 +2626,21 @@ namespace geometry3Sharp.Clipper2.Tests
                 return result;
             }
 
-            void VerifyRepairMatchesBruteForce(V.Paths64 orig, bool exactSegmentParity = false)
+            void VerifyRepairMatchesBruteForce(V.Paths64 orig, bool expectNonEmpty = false)
             {
                 V.Paths64 actual = ClonePaths(orig);
                 bool ok = V.ClipperPlanarRepair.RepairPaths(actual, true);
                 Assert.True(ok);
                 Assert.False(V.ClipperPlanarRepair.HasDefect(actual));
+                if (expectNonEmpty)
+                    Assert.NotEmpty(actual);
                 foreach (var ring in actual)
                 {
                     Assert.True(ring.Count >= 3);
                     Assert.NotEqual(BigInteger.Zero, BigTwiceArea(ring));
                 }
 
-                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(orig, out _);
+                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(orig);
                 var refEdgeUndir = new HashSet<(long, long, long, long)>();
                 foreach (var rs in refSegs)
                 {
@@ -2656,7 +2659,6 @@ namespace geometry3Sharp.Clipper2.Tests
                             $"Repaired edge ({a.X},{a.Y})->({b.X},{b.Y}) missing from brute-force arrangement");
                     }
                 }
-                _ = exactSegmentParity;
                 Assert.True(actual.Count == 0 || SumSignedTwiceArea(actual) > BigInteger.Zero);
             }
 
@@ -2665,33 +2667,33 @@ namespace geometry3Sharp.Clipper2.Tests
             for (int k = 0; k < 25; ++k)
                 diagCross25.Add(VPath(k * 10, 0, k * 10 + 4, 0, k * 10 + 4, 100, k * 10, 100));
             diagCross25.Add(VPath(-20, 10, 300, 90, 300, 96, -20, 16));
-            VerifyRepairMatchesBruteForce(diagCross25);
+            VerifyRepairMatchesBruteForce(diagCross25, expectNonEmpty: true);
 
             // Adversarial 2: Delayed crossing behind an intervening segment in RepairPaths
             VerifyRepairMatchesBruteForce(new V.Paths64 {
                 VPath(-10, 0, 0, 0, 10, 10),
                 VPath(4, 0, 6, 0, 6, 2, 4, 2),
                 VPath(10, 0, 20, 0, 0, 10)
-            });
+            }, expectNonEmpty: true);
 
             // Adversarial 3: 3+ segments crossing at a single point (both rational and integer Y)
             VerifyRepairMatchesBruteForce(new V.Paths64 {
                 VPath(0, 0, 10, 0, 10, 10, 0, 10),
                 VPath(0, 10, 10, 0, 5, -5),
                 VPath(0, 2, 10, 8, 5, 12)
-            });
+            }, expectNonEmpty: true);
             VerifyRepairMatchesBruteForce(new V.Paths64 {
                 VPath(0, 0, 11, 0, 11, 11, 0, 11),
                 VPath(1, 0, 10, 11, 0, 11),
                 VPath(10, 0, 1, 11, 0, 0)
-            });
+            }, expectNonEmpty: true);
 
             // Adversarial 4: Shared-vertex collinear rays + horizontal crossing spanning diagonals
             VerifyRepairMatchesBruteForce(new V.Paths64 {
                 VPath(0, 0, 20, 0, 20, 10, 0, 10),
                 VPath(0, 0, 10, 0, 10, 6, 0, 6),
                 VPath(-5, 5, 25, 5, 10, 15)
-            });
+            }, expectNonEmpty: true);
 
             // Adversarial 5: Steep (dy > dx) and shallow (dx > dy) open-unit-pixel hot pixels
             var steepHp = new V.Paths64 {
@@ -2700,6 +2702,7 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.True(V.ClipperPlanarRepair.RepairPaths(steepHp, false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(steepHp));
+            Assert.NotEmpty(steepHp);
             Assert.Contains(new V.Point64(1, 3), steepHp.SelectMany(r => r));
 
             var shallowHp = new V.Paths64 {
@@ -2708,15 +2711,29 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.True(V.ClipperPlanarRepair.RepairPaths(shallowHp, false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(shallowHp));
+            Assert.NotEmpty(shallowHp);
             Assert.Contains(new V.Point64(3, 1), shallowHp.SelectMany(r => r));
 
-            // Adversarial 6: Large 62-bit coordinates testing overflow-free ComputeCoordDivMod
-            long s58 = 1L << 58;
-            var bigCoords = new V.Paths64 {
-                VPath(-s58, 0, s58, 0, s58, s58, -s58, s58),
-                VPath(s58 / 2, -s58 / 2, -s58 / 2, s58 / 2, -s58 / 2, 3 * s58 / 2)
+            // Adversarial 6: Non-horizontal BigInteger crossing sweep (W1 != 0 / W2 != 0):
+            // 5 non-horizontal CCW triangles crossing at both rational (3/4, 1/4) (3-way bundle), (2, 1/2), (12/7, 4/7), (9/5, 3/5)
+            // on FloorY == 0 (ComputeCoordDivMod xNeg == true & false with rB > 0, Int192FromUnsignedBigInt, CompareScalarFrac BigInteger,
+            // EdgePassesThroughExactPoint BigInteger) plus exact integer (-1, 2) with xNeg == true & rB == 0, and a 2^60 slanted pair.
+            long h = (1L << 40) + 3L;
+            var bigFrac = new V.Paths64 {
+                VPath(-3 * h, -h, -3 * h + 1000L, -h, 3 * h, h),
+                VPath(h + 1L, -h, h + 1001L, -h, -h + 1L, h),
+                VPath(2 * h + 3L, -h, 2 * h + 1003L, -h, -2 * h + 3L, h),
+                VPath(4 * h + 4L, -h, 4 * h + 1004L, -h, -4 * h + 4L, h),
+                VPath(-7 * h - 1L, -h, -7 * h + 999L, -h, 7 * h - 1L, h)
             };
-            VerifyRepairMatchesBruteForce(bigCoords);
+            VerifyRepairMatchesBruteForce(bigFrac, expectNonEmpty: true);
+
+            long c60 = 1L << 60;
+            var big60 = new V.Paths64 {
+                VPath(-c60, -c60, -c60 + 1000L, -c60, c60, c60),
+                VPath(c60 + 1L, -c60, c60 + 1001L, -c60, -c60 + 1L, c60)
+            };
+            VerifyRepairMatchesBruteForce(big60, expectNonEmpty: true);
 
             // 320 randomized arrangements across tight [-6, 6] grid and medium [-200, 200] coordinates
             var rngSmall = new Random(277102);
@@ -2745,7 +2762,7 @@ namespace geometry3Sharp.Clipper2.Tests
                 Assert.False(V.ClipperPlanarRepair.HasDefect(preservePaths));
 
                 // Every repaired edge must match an exact oriented sub-segment predicted by the brute-force arrangement
-                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(paths, out _);
+                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(paths);
                 var refEdgeUndir = new HashSet<(long, long, long, long)>();
                 foreach (var rs in refSegs)
                 {

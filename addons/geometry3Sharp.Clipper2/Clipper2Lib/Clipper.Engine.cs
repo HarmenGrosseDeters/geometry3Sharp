@@ -3370,8 +3370,7 @@ private void DoHorizontal(Active horz)
         BuildPaths(solutionClosed, solutionOpen);
         if (_succeeded && !ReverseSolution && !ClipperPlanarRepair.DisableForTesting &&
             solutionClosed.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(solutionClosed) &&
-            !ClipperPlanarRepair.SkipRepairOnlyForTesting)
+            ClipperPlanarRepair.HasDefect(solutionClosed))
         {
           ClipperPlanarRepair.RepairTriggerCount++;
           if (!ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear))
@@ -3408,8 +3407,7 @@ private void DoHorizontal(Active horz)
         BuildTree(polytree, openPaths);
         if (_succeeded && !ReverseSolution && !ClipperPlanarRepair.DisableForTesting &&
             polytree.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(polytree) &&
-            !ClipperPlanarRepair.SkipRepairOnlyForTesting)
+            ClipperPlanarRepair.HasDefect(polytree))
         {
           ClipperPlanarRepair.RepairTriggerCount++;
           if (!ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear))

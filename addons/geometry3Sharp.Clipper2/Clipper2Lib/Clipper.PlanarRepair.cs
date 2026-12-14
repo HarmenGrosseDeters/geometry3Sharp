@@ -21,7 +21,6 @@ namespace g3.Clipper2.Vendored
   internal static class ClipperPlanarRepair
   {
     [ThreadStatic] internal static bool DisableForTesting;
-    [ThreadStatic] internal static bool SkipRepairOnlyForTesting;
     [ThreadStatic] internal static int RepairTriggerCount;
     [ThreadStatic] internal static int LastRepairRounds;
     [ThreadStatic] internal static long LastOutsideFaceSweepOps;
@@ -83,8 +82,6 @@ namespace g3.Clipper2.Vendored
       public long MaxX;
       public long MaxY;
       public int RingId;
-      public int EdgeId;
-      public int RingLen;
       public int CornerA;
       public int CornerB;
       public int Weight;
@@ -451,7 +448,8 @@ namespace g3.Clipper2.Vendored
           }
           finally
           {
-            Array.Clear(singleScratch.Rings, 0, 1);
+            if (singleScratch.Rings.Length > 0)
+              Array.Clear(singleScratch.Rings, 0, 1);
             ReleaseDefectScratch(singleScratch);
           }
         }
@@ -507,7 +505,8 @@ namespace g3.Clipper2.Vendored
         }
         finally
         {
-          Array.Clear(singleScratch.Rings, 0, 1);
+          if (singleScratch.Rings.Length > 0)
+            Array.Clear(singleScratch.Rings, 0, 1);
           ReleaseDefectScratch(singleScratch);
         }
       }
@@ -666,8 +665,6 @@ namespace g3.Clipper2.Vendored
             A = a,
             B = b,
             RingId = r,
-            EdgeId = i,
-            RingLen = n,
             CornerA = ringStart + i,
             CornerB = ringStart + (i + 1 < n ? i + 1 : 0),
             Weight = 1
@@ -2041,6 +2038,9 @@ namespace g3.Clipper2.Vendored
     public static bool RepairTree(PolyTree64 tree, bool preserveCollinear, int maxRounds = DefaultMaxRounds)
     {
       LastRepairRounds = 0;
+      LastRepairPhase2aOps = 0;
+      LastRepairPhase2bOps = 0;
+      LastOutsideFaceSweepOps = 0;
       var inputPaths = new List<Path64>();
       CollectTreePaths(tree, inputPaths);
       tree.Clear();
@@ -2129,6 +2129,9 @@ namespace g3.Clipper2.Vendored
     public static bool RepairPaths(Paths64 paths, bool preserveCollinear, int maxRounds = DefaultMaxRounds)
     {
       LastRepairRounds = 0;
+      LastRepairPhase2aOps = 0;
+      LastRepairPhase2bOps = 0;
+      LastOutsideFaceSweepOps = 0;
       if (paths.Count == 0) return true;
       var inputPaths = new List<Path64>(paths);
       paths.Clear();
