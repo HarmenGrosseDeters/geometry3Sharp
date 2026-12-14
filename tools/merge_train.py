@@ -127,6 +127,20 @@ class Git:
     def head(self):
         return self.run("rev-parse", "HEAD").stdout.strip()
 
+    def fetch_master(self):
+        self.run("fetch", "-q", "origin", BASE)
+        return self.run("rev-parse", f"origin/{BASE}").stdout.strip()
+
+    def changed(self, a, b):
+        return set(self.run("diff", "--name-only", "--no-renames", a, b).stdout.split())
+
+    def clean_merge(self, a, b):
+        """True if a and b merge without a conflict (nothing is written to the work tree or any ref)"""
+        return self.run("merge-tree", "--write-tree", "--no-messages", a, b, check=False).returncode == 0
+
+    def log(self, a, b):
+        return self.run("log", "--oneline", f"{a}..{b}").stdout.strip().splitlines()
+
     def push(self, branch):
         if not branch.startswith("train/"):
             raise RuntimeError(f"{branch} is not a train/ branch")
@@ -242,16 +256,49 @@ def wait(gh, repo, sha, timeout_s=7200, poll_s=120, sleep=time.sleep, clock=time
         sleep(poll_s)
 
 
-def land(gh, repo, state):
-    """merge the train PR (tree = the tested staging head). Returns (ok, message). Moves nothing unless master is unchanged and full-ci is green."""
+def check_moved(gh, repo, state, head, master, git):
+    """(ok, text): may a batch tested on state['base_sha'] land on the moved master? text: the reason, or the note for the PR comments"""
+    for _ in range(5):      # (GitHub computes `mergeable` lazily after master moved: null at first)
+        pr = gh.get(f"repos/{repo}/pulls/{state['pr']}")
+        if pr.get("mergeable") is not None:
+            break
+        time.sleep(3)
+    if pr.get("mergeable") is not True:
+        return False, f"GitHub does not report the train PR as mergeable ({pr.get('mergeable')})"
+    if git.fetch_master() != master:
+        return False, "master moved again while it was checked"
+    if not git.clean_merge(master, head):
+        return False, "a trial merge of the new master and the staging head conflicts"
+    theirs, ours = git.changed(state["base_sha"], master), git.changed(state["base_sha"], head)
+    overlap = sorted(theirs & ours)
+    if overlap:
+        return False, f"files changed on both sides: {', '.join(overlap[:5])}{' ...' if len(overlap) > 5 else ''}"
+    commits = git.log(state["base_sha"], master)
+    return True, (f"\n\nMaster had moved by {len(commits)} commit(s) since the batch started ({state['base_sha'][:10]}..{master[:10]}); "
+                  f"the trial merge is clean and none of the {len(theirs)} files they changed is one of the train's {len(ours)} files. Commits:\n"
+                  + "\n".join(f"- {c}" for c in commits[:20]))
+
+
+def land(gh, repo, state, allow_moved=False, git=None):
+    """merge the train PR (tree = the tested staging head). Returns (ok, message). Moves nothing unless master is unchanged and full-ci is green.
+    allow_moved (owner delegation 2026-12-14): master may have moved since the batch started if the train PR is still mergeable, a trial merge
+    of the new master and the staging head is clean and no file that master changed since the base is a file of the train (then the tested
+    result and the merged result differ only by independent changes; the batched master run is the safety net, as for every normal PR)"""
     master = gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"]
     if state.get("pr") and gh.get(f"repos/{repo}/pulls/{state['pr']}").get("merged"):
         return False, f"already landed: train PR #{state['pr']} is merged"
-    if master != state["base_sha"]:
+    moved = master != state["base_sha"]
+    if moved and not allow_moved:
         return False, f"master moved ({master[:10]}, the batch started at {state['base_sha'][:10]}): build a new batch"
     head = gh.get(f"repos/{repo}/git/ref/heads/{state['branch']}")["object"]["sha"]
     if head != state["head"]:
         return False, "the staging branch changed since it was tested"
+    moved_note = ""
+    if moved:
+        ok, why = check_moved(gh, repo, state, head, master, git or Git(repo))
+        if not ok:
+            return False, f"master moved ({master[:10]}) and the batch cannot be landed on it: {why}; build a new batch"
+        moved_note = why
     st, url = full_ci_state(gh, repo, head)
     if st != "success":
         return False, f"full-ci is {st} on {head[:10]}"
@@ -272,7 +319,7 @@ def land(gh, repo, state):
         return False, "no train pull request: run `test` first"
     # the last check, right before the merge call; what remains is the window of this call and the merge itself (seconds): a master that moves
     # inside it is caught by the batched master run, which tests master's head after every change
-    if gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"] != state["base_sha"]:
+    if gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"] != master:     # (the master the checks above were made against)
         return False, "master moved while the PRs were checked: build a new batch"
     try:
         gh.put(f"repos/{repo}/pulls/{state['pr']}/merge", {"sha": head, "merge_method": "merge",
@@ -282,7 +329,7 @@ def land(gh, repo, state):
     for n in state["prs"]:
         try:
             gh.post(f"repos/{repo}/issues/{n}/comments", {"body": f"Merged in the merge train `{state['branch']}` with {len(state['prs'])} PR(s); "
-                                                                   f"one full run covers the batch head {head[:10]}: {url}" + FOOTER})
+                                                                   f"one full run covers the batch head {head[:10]}: {url}" + moved_note + FOOTER})
         except Gh.ApiError:
             pass   # (best effort: the merge itself is done)
     return True, f"train PR #{state['pr']} merged ({len(state['prs'])} PRs)"
@@ -297,6 +344,8 @@ def main(argv=None):
     ap.add_argument("--state", default="train.json")
     ap.add_argument("--land", action="store_true", help="with `run`: land after a green run (otherwise it stops and says so)")
     ap.add_argument("--timeout", type=int, default=7200)
+    ap.add_argument("--allow-moved-master", action="store_true",
+                    help="land although master moved since the batch started, if the merge is clean and master's changes do not overlap the train's files")
     a = ap.parse_args(argv)
     gh = Gh()
     only = {int(x) for x in a.prs.split(",") if x} or None
@@ -336,7 +385,7 @@ def main(argv=None):
             print("green; not landed (give --land, or run `land`)")
             return 0
     if a.cmd in ("land", "run"):
-        ok, msg = land(gh, a.repo, load())
+        ok, msg = land(gh, a.repo, load(), a.allow_moved_master)
         print(msg)
         return 0 if ok else 1
     return 0
