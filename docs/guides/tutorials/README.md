@@ -12,6 +12,7 @@ Every tutorial here uses original prose, links back to the original blog post, a
 |---|---|---|---|---|
 | 1 | [Mesh Creation, File I/O, and Spatial Queries](01-mesh-creation-and-queries.md) | `DMesh3` checks vs. `NotCleanReason`; direct binary `.stl` vs. double PLY/GLB/3MF/ASCII STL at UTM; `DMeshAABBTree3` + `MeshBatchQueries` | [Tutorial01MeshCreationAndQueriesExample.cs](../../examples/Tutorial01MeshCreationAndQueriesExample.cs) | [Basic Mesh Creation (2017)](http://www.gradientspace.com/tutorials/2017/7/20/basic-mesh-creation-with-g3sharp) |
 | 2 | [Mesh Simplification](02-mesh-simplification.md) | UTM & boundary guards; one-sided vs. two-sided `MaxDeviation` & `MeshEnvelope`; `PreventSelfIntersections`; `PartitionedReducer` | [Tutorial02MeshSimplificationExample.cs](../../examples/Tutorial02MeshSimplificationExample.cs) | [Mesh Simplification with Reducer (2017)](http://www.gradientspace.com/tutorials/2017/8/30/mesh-simplification) |
+| 4 | [Booleans, Contouring, and Offsets](04-booleans-and-offsets.md) | Voxel SDF + MC vs. `ExactMesh`; `SolidBooleanPipeline`; `DualContouring`; `MeshOffset` vs. `MeshMiteredOffset` | [Tutorial04BooleansAndOffsetsExample.cs](../../examples/Tutorial04BooleansAndOffsetsExample.cs) | [SDF (2017)](http://www.gradientspace.com/tutorials/2017/11/21/signed-distance-fields-tutorial), [Implicit (2018)](http://www.gradientspace.com/tutorials/2018/2/20/implicit-surface-modeling) |
 
 ---
 

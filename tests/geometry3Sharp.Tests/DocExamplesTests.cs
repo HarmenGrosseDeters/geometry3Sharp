@@ -1671,5 +1671,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", part.PartitionedNotCleanReason);
             Assert.True(part.PartitionedParallelMs > 0);
         }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_VoxelVsExactBooleanMatchesExactVolumeAndCleanSurface()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.CompareVoxelVsExactBoolean();
+            Assert.True(r.ExactRoundingClean);
+            Assert.Equal("", r.ExactCleanReason);
+            Assert.True(r.ExactBooleanMesh.IsClosed());
+            Assert.True(r.ExactVolumeErrorPct < 1e-10, $"ExactVolumeErrorPct={r.ExactVolumeErrorPct}");
+            Assert.True(r.VoxelTriangles > r.ExactTriangles * 10);
+            Assert.True(r.VoxelVolumeErrorPct > r.ExactVolumeErrorPct);
+            Assert.True(r.VoxelHausdorffToExact > 0.01, $"Hausdorff={r.VoxelHausdorffToExact}");
+        }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_SolidBooleanPipelineDiagnosesAndRepairsBrokenInputs()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.RunPipelineDiagnoseAndRepair();
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, r.RefuseStatus);
+            Assert.False(r.DiagnosedInput0Closed);
+            Assert.True(r.DiagnosedInput0BoundaryEdges > 0);
+            Assert.True(r.DiagnosedInput1InsideOut);
+            Assert.True(r.RemediationCount > 0);
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.Success, r.RepairedStatus);
+            Assert.Equal(SolidBooleanResultKind.Solid, r.RepairedKind);
+            Assert.True(r.RepairedClean);
+            Assert.Equal("", r.RepairedNotCleanReason);
+            Assert.Equal(1, r.RepairedCount);
+            Assert.True(r.RepairedMesh.IsClosed());
+        }
+
+        [Fact]
+        public void Tutorial04BooleansAndOffsetsExample_ContouringAndOffsetsShowsDualContouringMeshOffsetAndMitered()
+        {
+            var r = Tutorial04BooleansAndOffsetsExample.CompareContouringAndOffsets();
+            Assert.True(r.DualContourExactSelfIntFree);
+            Assert.True(r.AnalyticCornerErrorExact <= r.AnalyticCornerErrorFast);
+            Assert.True(r.DualContourExactHausdorff < r.DualContourFastHausdorff);
+            Assert.Equal(gs.MeshOffset.Status.Success, r.CertifiedStatus);
+            Assert.True(r.CertifiedBandValid);
+            Assert.True(r.CertifiedSelfIntFree);
+            Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredOutwardStatus);
+            Assert.True(r.MiteredOutwardRoundingClean);
+            Assert.Equal("", r.MiteredOutwardCleanReason);
+            Assert.True(r.MiteredOutwardTriangles < r.ClassicOffsetTriangles);
+            Assert.Equal(gs.MeshMiteredOffset.OffsetStatus.Success, r.MiteredInwardStatus);
+            Assert.True(r.MiteredInwardRoundingClean);
+            Assert.Equal("", r.MiteredInwardCleanReason);
+            Assert.True(r.MiteredInwardVolume < r.InputVolume && r.InputVolume < r.MiteredOutwardVolume);
+        }
     }
 }
