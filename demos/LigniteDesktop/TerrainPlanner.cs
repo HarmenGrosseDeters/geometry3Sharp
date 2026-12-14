@@ -13,33 +13,94 @@ namespace LigniteDesktop
     /// </summary>
     public static class TerrainPlanner
     {
-        public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status)
+        /// <summary> Baseline (m) over which a route's gradient is measured: about the length of a crawler track, so 1 m DEM noise is not a gradient. </summary>
+        public const double GradeBaselineM = 6.0;
+
+        /// <summary>
+        /// Largest gradient (degrees) of <paramref name="path"/> measured over <see cref="GradeBaselineM"/> of arc length, sampling the terrain every 1.5 m.
+        /// This is the one number a route's contract ("max. grade") is judged by, in the planner, in the machines' travel and in the tests.
+        /// </summary>
+        public static double MaxGradeDeg(DgmTileStore s, IList<Vector2> path, double baselineM = GradeBaselineM)
+        {
+            if (s == null || path == null || path.Count < 2) return 0.0;
+            var pts = new List<(double d, double z)>();
+            double acc = 0.0, next = 0.0;
+            pts.Add((0.0, s.SampleHeight(path[0].X, path[0].Y)));
+            next = 1.5;
+            for (int i = 1; i < path.Count; ++i) {
+                Vector2 a = path[i - 1], b = path[i];
+                double len = Vector2.Distance(a, b);
+                while (len > 1e-6 && next <= acc + len + 1e-9) {
+                    double t = (next - acc) / len;
+                    var p = Vector2.Lerp(a, b, (float)t);
+                    pts.Add((next, s.SampleHeight(p.X, p.Y)));
+                    next += 1.5;
+                }
+                acc += len;
+            }
+            if (pts[pts.Count - 1].d < acc - 1e-6) pts.Add((acc, s.SampleHeight(path[path.Count - 1].X, path[path.Count - 1].Y)));
+            double worst = 0.0;
+            int j = 0;
+            for (int i = 0; i < pts.Count; ++i) {
+                while (j < i && pts[i].d - pts[j].d > baselineM + 1e-9) ++j;
+                for (int k = j; k < i; ++k) {
+                    double ds = pts[i].d - pts[k].d;
+                    if (ds < baselineM * 0.5) break;   // a window shorter than half the baseline is noise, not a gradient
+                    worst = Math.Max(worst, Math.Abs(pts[i].z - pts[k].z) / ds);
+                }
+            }
+            return Math.Atan(worst) * 180.0 / Math.PI;
+        }
+
+        /// <summary> Tolerance (degrees) above the stated limit that the grade check accepts: the 1.5 m sampling of a bilinear DEM. </summary>
+        public const double GradeToleranceDeg = 0.75;
+
+        /// <summary>
+        /// Plans a crawler route that keeps <paramref name="maxSlopeDeg"/>: A* on an 8 m grid, then shortening and corner rounding. The finished route is measured
+        /// (<see cref="MaxGradeDeg"/>): if the smoothed route exceeds the limit the less smoothed routes are tried, and if none keeps it the result is null. A route that
+        /// is returned always keeps the grade stated in its status; there is no fallback that ignores the terrain.
+        /// </summary>
+        public static List<Vector2> Plan(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg, out string status, bool wide = true)
         {
             status = "";
             if (Vector2.Distance(from, to) < 3f) return new List<Vector2> { from, to };
-            double tanMax = Math.Tan(maxSlopeDeg * Math.PI / 180.0);
+            double limit = maxSlopeDeg + GradeToleranceDeg;
             float margin = 1500f;
             for (int attempt = 0; attempt < 2; ++attempt) {
-                var nodes = Search(s, from, to, tanMax, margin);
-                if (nodes != null) {
-                    var path = new List<Vector2> { from };
-                    foreach (var n in nodes) path.Add(n);
-                    path.Add(to);
-                    path = Shorten(s, path, tanMax);
-                    path = Chaikin(path, 2);
-                    path = Resample(path, 6f);
-                    status = $"Route {PathLength(path):F0} m, max. Steigung {maxSlopeDeg:F0}°";
-                    return path;
+                // the search keeps a safety factor below the limit: the finer sampling of the contract can see steeper ground between the 8 m cells
+                foreach (double factor in new[] { 0.9, 0.8, 0.7 }) {
+                    double tanMax = Math.Tan(maxSlopeDeg * factor * Math.PI / 180.0);
+                    var nodes = Search(s, from, to, tanMax, margin);
+                    if (nodes == null) continue;
+                    var raw = new List<Vector2> { from };
+                    foreach (var n in nodes) raw.Add(n);
+                    raw.Add(to);
+                    var candidates = new List<List<Vector2>>();
+                    var shortened = Shorten(s, raw, tanMax);
+                    candidates.Add(Resample(Chaikin(shortened, 2), 6f));
+                    candidates.Add(Resample(Chaikin(shortened, 1), 6f));
+                    candidates.Add(Resample(shortened, 6f));
+                    candidates.Add(Resample(Chaikin(raw, 1), 6f));
+                    candidates.Add(Resample(raw, 6f));
+                    foreach (var path in candidates) {
+                        double g = MaxGradeDeg(s, path);
+                        if (g <= limit) {
+                            status = $"Route {PathLength(path):F0} m, max. grade {g:F1}° (limit {maxSlopeDeg:F0}°)";
+                            return path;
+                        }
+                    }
                 }
+                if (!wide) break;
                 margin = 100000f;
             }
-            status = $"Kein befahrbarer Weg (Steigung über {maxSlopeDeg:F0}°): Zielpunkt liegt hinter einer Böschung ohne Rampe.";
+            status = $"No route within {maxSlopeDeg:F0}° (target behind a slope without a ramp).";
             return null;
         }
 
         /// <summary>
-        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/>, automatically synthesizing
-        /// a grade-limited switchback inter-bench ramp when no existing ramp connects two benches within <paramref name="maxSlopeDeg"/>.
+        /// Plans a crawler route between <paramref name="from"/> and <paramref name="to"/> that keeps <paramref name="maxSlopeDeg"/>, or returns null with the reason.
+        /// <paramref name="usedRamp"/> is false and <paramref name="rampSegment"/> empty: the planner no longer invents a ramp over the terrain. A ramp is a designed,
+        /// carved object (<see cref="DesignAccessRoad"/>); a route is only ever returned if it satisfies its stated grade on the terrain as it is.
         /// </summary>
         public static List<Vector2> PlanWithRamp(
             DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg,
@@ -51,63 +112,65 @@ namespace LigniteDesktop
                 status = "No terrain loaded.";
                 return null;
             }
-            var direct = Plan(s, from, to, maxSlopeDeg, out status);
-            if (direct != null) return direct;
+            return Plan(s, from, to, maxSlopeDeg, out status);
+        }
 
-            float w = (float)s.WidthMetres, h = (float)s.HeightMetres;
-            Vector2 ClampPt(Vector2 p) => new Vector2(Math.Clamp(p.X, 25f, w - 25f), Math.Clamp(p.Y, 25f, h - 25f));
-            from = ClampPt(from);
-            to = ClampPt(to);
+        /// <summary> A graded access road: the route, its width and the earthworks that built it. </summary>
+        public sealed class AccessRoad
+        {
+            public List<Vector2> Route { get; set; }
+            public double TargetZ { get; set; }
+            public double MaxGradeDeg { get; set; }
+            public double CutM3 { get; set; }
+            public double FillM3 { get; set; }
+            public List<int> TouchedTiles { get; set; } = new List<int>();
+        }
 
-            float z0 = s.SampleHeight(from.X, from.Y);
-            float z1 = s.SampleHeight(to.X, to.Y);
-            float dz = MathF.Abs(z1 - z0);
-            float tanMax = MathF.Max(0.03f, MathF.Tan(Math.Clamp(maxSlopeDeg, 2f, 20f) * MathF.PI / 180f));
-            float minRampLen = MathF.Max(dz / tanMax * 1.15f, 120f);
-
-            Vector2 span = to - from;
-            float directDist = span.Length();
-            if (directDist < 5f) return new List<Vector2> { from, to };
-            Vector2 fwd = span / directDist;
-            Vector2 right = new Vector2(fwd.Y, -fwd.X);
-
-            // Place the switchback ramp across the central inter-bench transition zone
-            Vector2 rStart = Vector2.Lerp(from, to, 0.25f);
-            Vector2 rEnd = Vector2.Lerp(from, to, 0.75f);
-            float transDist = MathF.Max(30f, Vector2.Distance(rStart, rEnd));
-
-            // Allow switchbacks up to 42% of domain width/height along the perpendicular direction (clamped cleanly by ClampPt)
-            float maxSwing = MathF.Max(140f, MathF.Min(w, h) * 0.42f);
-
-            List<Vector2> smoothed = null;
-            List<Vector2> rampPts = null;
-            for (int legs = 3; legs <= 15; legs += 2) {
-                float reqLegLen = (minRampLen * 1.35f) / legs; // compensate for Chaikin corner smoothing
-                float alongPerLeg = transDist / legs;
-                float lateralSwing = MathF.Sqrt(MathF.Max(80f * 80f, reqLegLen * reqLegLen - alongPerLeg * alongPerLeg)) * 0.65f;
-                lateralSwing = MathF.Min(lateralSwing, maxSwing);
-
-                var raw = new List<Vector2> { from, rStart };
-                rampPts = new List<Vector2> { rStart };
-                for (int k = 1; k < legs; ++k) {
-                    float t = (float)k / legs;
-                    float sign = (k % 2 == 1) ? 1f : -1f;
-                    Vector2 wp = ClampPt(Vector2.Lerp(rStart, rEnd, t) + right * (sign * lateralSwing));
-                    raw.Add(wp);
-                    rampPts.Add(wp);
-                }
-                raw.Add(rEnd);
-                rampPts.Add(rEnd);
-                raw.Add(to);
-
-                smoothed = Resample(Chaikin(raw, 1), 6f);
-                if (PathLength(smoothed) >= minRampLen) break;
+        /// <summary>
+        /// Designs and builds (carves) a straight access road from <paramref name="from"/> (the ground it starts on keeps its height) to <paramref name="to"/>,
+        /// with a constant gradient below <paramref name="maxGradeDeg"/>, and grades a level stand planum of radius <paramref name="standRadiusM"/> at its end.
+        /// The end level is the median ground height around <paramref name="to"/>, moved no further than the grade allows. Returns null (nothing is carved)
+        /// when the road would leave the terrain or the batters would not meet the ground within the batter limit; the caller treats that as "no route".
+        /// The earthworks are booked in the store (<see cref="DgmTileStore.EarthworkCutM3"/>).
+        /// </summary>
+        public static AccessRoad DesignAccessRoad(DgmTileStore s, Vector2 from, Vector2 to, double maxGradeDeg, double standRadiusM, double roadHalfWidthM = 14.0, double? fromZ = null)
+        {
+            if (s == null || s.Tiles == null) return null;
+            double len = Vector2.Distance(from, to);
+            double w = s.WidthMetres, h = s.HeightMetres;
+            double edge = standRadiusM + 20.0;
+            if (to.X < edge || to.Y < edge || to.X > w - edge || to.Y > h - edge || from.X < roadHalfWidthM || from.Y < roadHalfWidthM || from.X > w - roadHalfWidthM || from.Y > h - roadHalfWidthM) return null;
+            double z0 = fromZ ?? s.SampleHeight(from.X, from.Y);
+            // median ground level of the stand footprint
+            var zs = new List<double>();
+            for (int i = 0; i < 16; ++i) {
+                double a = i * Math.PI / 8.0;
+                zs.Add(s.SampleHeight(to.X + Math.Cos(a) * standRadiusM * 0.5, to.Y + Math.Sin(a) * standRadiusM * 0.5));
+                zs.Add(s.SampleHeight(to.X + Math.Cos(a) * standRadiusM, to.Y + Math.Sin(a) * standRadiusM));
             }
-
-            rampSegment = Resample(Chaikin(rampPts, 1), 8f);
-            usedRamp = true;
-            status = $"Switchback bench ramp: {PathLength(smoothed):F0} m (ramp {PathLength(rampSegment):F0} m, max {maxSlopeDeg:F0}°, dZ {dz:F1} m)";
-            return smoothed;
+            zs.Add(s.SampleHeight(to.X, to.Y));
+            zs.Sort();
+            double zWish = zs[zs.Count / 2];
+            double tanLimit = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);   // the build keeps 20 % margin below the contract (batter intersections, quantisation)
+            // the road climbs (or falls) on its way to the edge of the stand planum and is level on the planum, so the profile has no step at the planum edge
+            double roadLen = Math.Max(1.0, len - standRadiusM);
+            double maxDz = tanLimit * roadLen;
+            double z1 = z0 + Math.Clamp(zWish - z0, -maxDz, maxDz);
+            Vector2 dir = len > 1e-6 ? (to - from) / (float)len : Vector2.UnitX;
+            Vector2 edge1 = len > standRadiusM + 1.0 ? to - dir * (float)standRadiusM : from;
+            var centre = new List<Vector2> { from, edge1, to };
+            var zc = new List<double> { z0, z1, z1 };
+            var touched = new HashSet<int>();
+            double cut1 = 0, fill1 = 0;
+            double tanBatter = 0.5;
+            var tt1 = s.GradeCorridor(centre, zc, roadHalfWidthM, tanBatter, tanBatter, out double c1, out double f1);
+            foreach (int t in tt1) touched.Add(t);
+            cut1 += c1; fill1 += f1;
+            var tt2 = s.GradeCorridor(new List<Vector2> { to }, new List<double> { z1 }, standRadiusM, tanBatter, tanBatter, out double c2, out double f2);
+            foreach (int t in tt2) touched.Add(t);
+            cut1 += c2; fill1 += f2;
+            var route = Resample(new List<Vector2> { from, to }, 6f);
+            return new AccessRoad { Route = route, TargetZ = z1, MaxGradeDeg = MaxGradeDeg(s, route), CutM3 = cut1, FillM3 = fill1, TouchedTiles = new List<int>(touched) };
         }
 
         /// <summary>
@@ -285,6 +348,7 @@ namespace LigniteDesktop
                     if (slopeMove > tanMax) continue;
                     double gr = Grad(ni, nj);
                     if (gr > tanMax * 1.5) continue;
+                    if (!FineMoveOk(s, minX + ci * cell, minY + cj * cell, minX + ni * cell, minY + nj * cell, tanMax)) continue;
                     double rel = slopeMove / tanMax, relG = gr / (tanMax * 1.5);
                     float cost = (float)(dist * (1.0 + 3.0 * rel * rel + 2.0 * relG * relG));
                     float ng = g[cur] + cost;
@@ -296,6 +360,22 @@ namespace LigniteDesktop
                 }
             }
             return null;
+        }
+
+        /// <summary> The finer check of one A* move: the 3 m gradient at 1.5 m sampling, so a small step between two cell centres is seen as the contract (<see cref="MaxGradeDeg"/>) sees it. </summary>
+        static bool FineMoveOk(DgmTileStore s, float ax, float ay, float bx, float by, double tanMax)
+        {
+            float len = MathF.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+            int n = Math.Max(2, (int)MathF.Ceiling(len / 1.5f));
+            float z2 = s.SampleHeight(ax, ay), z1 = z2, z0 = z2;
+            double lim = tanMax * 1.1;
+            for (int k = 1; k <= n; ++k) {
+                float t = (float)k / n;
+                float z = s.SampleHeight(ax + (bx - ax) * t, ay + (by - ay) * t);
+                if (k >= 2 && Math.Abs(z - z0) / (2.0 * len / n) > lim) return false;
+                z0 = z1; z1 = z;
+            }
+            return true;
         }
 
         static bool Passable(DgmTileStore s, Vector2 a, Vector2 b, double tanMax)

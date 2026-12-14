@@ -213,4 +213,5 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
+| [MINE_DIGITAL_TWIN.md](MINE_DIGITAL_TWIN.md) | Lignite demo contracts toward a digital twin: invariants T1 to T8, workable ground (planner contract, stand planum, access roads), material flow, time model, import interfaces; non-certified |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |

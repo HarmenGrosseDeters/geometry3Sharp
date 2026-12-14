@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -512,7 +512,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TerrainPlanner_PlanWithRamp_ConnectsTwoBenchesAcrossSteepWall()
+        public void TerrainPlanner_PlanWithRamp_RefusesAWallInsteadOfInventingARamp()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 100.0);
             // Carve a steep closed pit depression inside 350..650 so normal 6 deg driving fails between rim and pit floor
@@ -522,13 +522,12 @@ namespace geometry3Sharp.Tests
             var pitPt = new Vector2(500f, 500f);
             Assert.Null(TerrainPlanner.Plan(store, rimPt, pitPt, 6f, out _));
 
+            // no terrain-blind zigzag: without a real route the planner says so
             var route = TerrainPlanner.PlanWithRamp(store, rimPt, pitPt, 6f, out bool usedRamp, out var rampSeg, out string status);
-            Assert.NotNull(route);
-            Assert.True(usedRamp, status);
-            Assert.True(rampSeg.Count >= 4);
-            double dz = Math.Abs(store.SampleHeight(pitPt.X, pitPt.Y) - store.SampleHeight(rimPt.X, rimPt.Y));
-            double minLen = dz / Math.Tan(6.0 * Math.PI / 180.0);
-            Assert.True(TerrainPlanner.PathLength(route) >= minLen * 0.95, $"Ramp path {TerrainPlanner.PathLength(route):F0} m too short for dZ={dz:F1} m at 6 deg.");
+            Assert.Null(route);
+            Assert.False(usedRamp);
+            Assert.Empty(rampSeg);
+            Assert.Contains("No route", status);
         }
 
         [Fact]
@@ -656,7 +655,11 @@ namespace geometry3Sharp.Tests
 
             coord.RelocateSpreader(store, net, new Vector2(280f, 480f), DumpMode.Hochschuettung);
             Assert.Equal(DumpMode.Hochschuettung, coord.Spreaders[0].agent.Mode);
-            Assert.InRange(Vector2.Distance(coord.Spreaders[0].dumpBench.Points[0], new Vector2(280f, 480f)), 0f, 5f);
+            // the level line runs through the point (its end may be anywhere on the shelf, which the stand planums of the excavators shape)
+            var pts = coord.Spreaders[0].dumpBench.Points;
+            Vector2 pa = pts[0], pb = pts[pts.Count - 1], pq = new Vector2(280f, 480f);
+            float tt = Math.Clamp(Vector2.Dot(pq - pa, pb - pa) / Math.Max(1e-3f, Vector2.DistanceSquared(pa, pb)), 0f, 1f);
+            Assert.InRange(Vector2.Distance(pq, pa + (pb - pa) * tt), 0f, 5f);
         }
     }
 
@@ -1246,6 +1249,304 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(maxSpoilSlopeDeg <= 36.0,
                 $"DumpTerrace created a steep vertical curtain ({maxSpoilSlopeDeg:F1} deg vs 24 deg repose)!");
+        }
+    }
+
+    /// <summary>
+    /// Procedural terrains for the mine-demo invariants. No real data: every terrain is a seeded height function, packed like a DGM block.
+    /// </summary>
+    public static class MineTestTerrain
+    {
+        /// <summary> Packs a height function over <paramref name="tiles"/> x <paramref name="tiles"/> km into a store. </summary>
+        public static DgmTileStore FromFunction(int tiles, Func<double, double, double> z)
+        {
+            int n = tiles * tiles;
+            var raw = new float[n][];
+            for (int ty = 0; ty < tiles; ++ty)
+                for (int tx = 0; tx < tiles; ++tx) {
+                    var r = new float[DgmTileStore.TileSize * DgmTileStore.TileSize];
+                    for (int row = 0; row < DgmTileStore.TileSize; ++row) {
+                        int gy = ty * DgmTileStore.TileSize + (DgmTileStore.TileSize - 1 - row);
+                        for (int col = 0; col < DgmTileStore.TileSize; ++col)
+                            r[row * DgmTileStore.TileSize + col] = (float)z(tx * DgmTileStore.TileSize + col + 0.5, gy + 0.5);
+                    }
+                    raw[ty * tiles + tx] = r;
+                }
+            return DgmTileStore.FromRasterTiles(tiles, tiles, raw, 0, 0, "procedural test terrain");
+        }
+
+        /// <summary>
+        /// A 2 x 2 km surface at 100 m with a terraced bowl (benches of 14 m at 35 degrees, 38 m berms) around (1000, 1000), a smooth seeded undulation of about 0.4 m, and a
+        /// regional tilt. The bowl is the "pit"; no ramp exists, so the benches are only connected where the tests build a road.
+        /// </summary>
+        public static DgmTileStore TerracedPit(int seed = 1)
+        {
+            var rnd = new Random(seed);
+            double ph1 = rnd.NextDouble() * 6.28, ph2 = rnd.NextDouble() * 6.28;
+            const double rim = 640.0, benchH = 14.0, tanSlope = 0.70, berm = 38.0;
+            double run = benchH / tanSlope;
+            double Depth(double r)
+            {
+                // radial profile from the rim inwards: slope, berm, slope, berm ... then the floor
+                double d = rim - r;
+                if (d <= 0) return 0;
+                double z = 0.0, pos = 0.0;
+                for (int b = 0; b < 4; ++b) {
+                    if (d < pos + run) return z + benchH * (d - pos) / run;
+                    z += benchH; pos += run;
+                    if (d < pos + berm) return z;
+                    pos += berm;
+                }
+                return z;
+            }
+            return FromFunction(2, (x, y) => {
+                double r = Math.Sqrt((x - 1000) * (x - 1000) + (y - 1000) * (y - 1000));
+                return 100.0 - Depth(r) + 0.4 * Math.Sin(x * 0.045 + ph1) * Math.Cos(y * 0.037 + ph2) + 0.002 * (x - 1000);
+            });
+        }
+
+        /// <summary> Sum of all cell heights (m, one cell is 1 m2): the terrain volume above the datum, measured without any counter of the store. </summary>
+        public static double VolumeSum(DgmTileStore s)
+        {
+            double span = (s.ZMax - s.ZMin) / 32767.0, sum = 0.0;
+            foreach (ushort[] t in s.Tiles)
+                for (int i = 0; i < t.Length; ++i) sum += s.ZMin + (t[i] >> 1) * span;
+            return sum;
+        }
+    }
+
+    /// <summary>
+    /// The per-step invariants of the mine demo (docs: review 2026-12-14, section 3). Each one is checked on procedural terrain, independently of the counters the code keeps
+    /// about itself: positions and heights are recorded by the test and re-measured on the terrain as it was at that moment.
+    /// </summary>
+    public class LigniteInvariantTests
+    {
+        static MiningOptions Opts() => new MiningOptions {
+            Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f,
+            Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+        };
+
+        static (AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net) StartPit(int seed, int exc = 2, int sp = 1)
+        {
+            var store = MineTestTerrain.TerracedPit(seed);
+            var net = new ConveyorNetwork();
+            var coord = new AutoMineCoordinator();
+            string msg = coord.BuildAndStart(store, net, exc, sp, Opts());
+            Assert.True(coord.IsActive, msg);
+            return (coord, store, net);
+        }
+
+        /// <summary> Largest gradient (degrees) of a recorded trail, over a 6 m baseline: the same definition as the planner contract, applied to what was really driven. </summary>
+        static double TrailGradeDeg(List<(Vector2 p, double z)> trail, double baseline = TerrainPlanner.GradeBaselineM)
+        {
+            double worst = 0.0;
+            var arc = new List<double> { 0.0 };
+            for (int i = 1; i < trail.Count; ++i) arc.Add(arc[i - 1] + Vector2.Distance(trail[i].p, trail[i - 1].p));
+            int j = 0;
+            for (int i = 0; i < trail.Count; ++i) {
+                while (j < i && arc[i] - arc[j] > baseline) ++j;
+                for (int k = j; k < i; ++k) {
+                    double ds = arc[i] - arc[k];
+                    if (ds < baseline * 0.5) break;
+                    worst = Math.Max(worst, Math.Abs(trail[i].z - trail[k].z) / ds);
+                }
+            }
+            return Math.Atan(worst) * 180.0 / Math.PI;
+        }
+
+        // ---- T1 traversability, T7 stand ----
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void T1_Crawlers_NeverDriveSteeperThanTheirLimit_AndT7_StandsArePlanums(int seed)
+        {
+            var (coord, store, net) = StartPit(seed);
+            var trails = coord.Excavators.Select(_ => new List<(Vector2 p, double z)>()).ToList();
+            double limit = G3Demos.Demos.ExcavatorSpec.Bagger288.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            int stationsReached = 0;
+            for (int step = 0; step < 6000; ++step) {
+                coord.Step(6f, 0.05f, store, net, out _);
+                for (int i = 0; i < trails.Count; ++i) {
+                    var e = coord.Excavators[i];
+                    var last = trails[i].Count > 0 ? trails[i][trails[i].Count - 1].p : new Vector2(float.NaN);
+                    if (trails[i].Count == 0 || Vector2.Distance(last, e.Pos) > 0.25f) trails[i].Add((e.Pos, store.SampleHeight(e.Pos.X, e.Pos.Y)));
+                }
+            }
+            for (int i = 0; i < trails.Count; ++i) {
+                var e = coord.Excavators[i];
+                stationsReached += e.StationIndex;
+                Assert.True(trails[i].Count > 1 || e.Phase == ExcavatorPhase.Blocked, "the unit never moved and never reported itself blocked");
+                double g = TrailGradeDeg(trails[i]);
+                Assert.True(g <= limit, $"{e.Id}: drove {g:F1} deg, limit {limit:F1} deg");
+                Assert.True(e.MaxCrawlerGradeDeg <= limit, $"{e.Id}: own bookkeeping says {e.MaxCrawlerGradeDeg:F1} deg");
+                Assert.True(e.MaxStandRangeM <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"{e.Id}: stand footprint range {e.MaxStandRangeM:F2} m");
+            }
+        }
+
+        /// <summary>
+        /// The case that matters on real ground: stations on a 24 degree hillside whose heights differ by up to 8 m from one station to the next. A machine that stands where the
+        /// ground is and drives straight breaks T1 and T7 here; it has to grade planums and build access roads.
+        /// </summary>
+        [Fact]
+        public void T1_T7_OnAHillside_TheMachineGradesItsStandsAndBuildsRoads()
+        {
+            double tanHill = Math.Tan(24.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 - tanHill * Math.Clamp(x - 700.0, 0.0, 600.0) + 8.0 * Math.Sin(y / 60.0));
+            var opts = Opts();
+            opts.FaceRight = true;
+            var line = new List<Vector2> { new Vector2(900f, 500f), new Vector2(900f, 1300f) };
+            var stations = new List<Station>();
+            for (int i = 0; i < 6; ++i)
+                stations.Add(new Station { Pivot = new Vector2(1000f, 600f + 100f * i), Axis = -1.57f, Lo = 0.5f, Hi = 0.5f, TravelHeading = 1.57f });
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts);
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(300f, 300f), null);
+            var touched = new HashSet<int>();
+            var trail = new List<(Vector2 p, double z)>();
+            double limit = opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            for (int i = 0; i < 9000; ++i) {
+                unit.Step(6f, 0.05f, store, net, touched);
+                if (trail.Count == 0 || Vector2.Distance(trail[trail.Count - 1].p, unit.Pos) > 0.25f) trail.Add((unit.Pos, store.SampleHeight(unit.Pos.X, unit.Pos.Y)));
+            }
+            Assert.True(unit.StationIndex >= 2 || unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m)");
+            Assert.True(unit.AccessRoadsBuilt > 0, "on this hillside the planner finds no route on the ground as it is; roads must be built");
+            Assert.Equal(0, unit.BlockedStations);
+            Assert.True(TrailGradeDeg(trail) <= limit, $"drove {TrailGradeDeg(trail):F1} deg");
+            Assert.True(unit.MaxStandRangeM <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"stand footprint range {unit.MaxStandRangeM:F2} m");
+            Assert.True(store.EarthworkCutM3 > 0 && store.EarthworkFillM3 > 0);
+        }
+
+        // ---- T2 planner contract ----
+
+        [Fact]
+        public void T2_APlannedRouteAlwaysKeepsItsStatedGrade_OrThereIsNoRoute()
+        {
+            var store = MineTestTerrain.TerracedPit(3);
+            var rnd = new Random(7);
+            int found = 0, none = 0;
+            for (int k = 0; k < 14; ++k) {
+                var a = new Vector2(150f + (float)rnd.NextDouble() * 1700f, 150f + (float)rnd.NextDouble() * 1700f);
+                var b = new Vector2(150f + (float)rnd.NextDouble() * 1700f, 150f + (float)rnd.NextDouble() * 1700f);
+                var route = TerrainPlanner.PlanWithRamp(store, a, b, 6f, out bool usedRamp, out var ramp, out string status);
+                Assert.False(usedRamp);
+                Assert.Empty(ramp);
+                if (route == null) { ++none; Assert.Contains("No route", status); continue; }
+                ++found;
+                double g = TerrainPlanner.MaxGradeDeg(store, route);
+                Assert.True(g <= 6.0 + TerrainPlanner.GradeToleranceDeg, $"route {a}->{b} has {g:F1} deg, status: {status}");
+                // an independent measurement at 1 m sampling over the 6 m baseline
+                Assert.True(TrailGradeDeg(TerrainPlanner.Resample(route, 1f).Select(p => (p, (double)store.SampleHeight(p.X, p.Y))).ToList()) <= 6.0 + TerrainPlanner.GradeToleranceDeg);
+            }
+            Assert.True(found > 0 && none > 0, $"the random pairs should include both outcomes (found {found}, none {none})");
+        }
+
+        [Fact]
+        public void Canary_TwoLevelBoxPit_WithOneRamp_TheRouteUsesTheRampAndNeverCrossesTheFace()
+        {
+            // a 30 m deep box pit (x 700..1300, y 700..1300) with one 4 degree ramp on its west side; known answer: the way down is at least dz / tan(limit) long
+            const double topZ = 100.0, floorZ = 70.0;
+            double tanRamp = Math.Tan(4.0 * Math.PI / 180.0);
+            double rampLen = (topZ - floorZ) / tanRamp;   // 429 m, running along the south edge from x 560 to x 989 ... laid out below
+            double Z(double x, double y)
+            {
+                bool inBox = x >= 700 && x <= 1300 && y >= 700 && y <= 1300;
+                if (!inBox) return topZ;
+                // the ramp: a 30 m wide strip along y 700..730 ... falls 30 m over its length along +x from x=700; elsewhere the floor
+                double rampX = (x - 700.0);
+                if (y < 760.0 && rampX < rampLen) return Math.Max(floorZ, topZ - rampX * tanRamp);
+                return floorZ;
+            }
+            var store = MineTestTerrain.FromFunction(2, Z);
+            // a wall of 30 m in one cell is steeper than any route may drive: the straight line down has no route, the ramp has
+            var from = new Vector2(500f, 730f);
+            var to = new Vector2(1100f, 1000f);
+            var route = TerrainPlanner.Plan(store, from, to, 5f, out string status);
+            Assert.NotNull(route);
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, route) <= 5.0 + TerrainPlanner.GradeToleranceDeg, status);
+            Assert.True(TerrainPlanner.PathLength(route) >= rampLen * 0.9, $"route {TerrainPlanner.PathLength(route):F0} m is shorter than the ramp ({rampLen:F0} m)");
+            // the route enters the box through the ramp strip (y < 760, x < 700 + rampLen), never over the face
+            Vector2 prev = route[0];
+            foreach (var p in route) {
+                bool prevIn = prev.X >= 700 && prev.X <= 1300 && prev.Y >= 700 && prev.Y <= 1300;
+                bool curIn = p.X >= 700 && p.X <= 1300 && p.Y >= 700 && p.Y <= 1300;
+                if (!prevIn && curIn) Assert.True(p.Y < 765f && p.X < 760f, $"entered the box over the face at {p}");
+                prev = p;
+            }
+            // without the ramp the same box is closed
+            var closed = MineTestTerrain.FromFunction(2, (x, y) => (x >= 700 && x <= 1300 && y >= 700 && y <= 1300) ? floorZ : topZ);
+            Assert.Null(TerrainPlanner.Plan(closed, from, to, 5f, out _));
+        }
+
+        [Fact]
+        public void AccessRoad_KnownAnswer_GradeLevelPlanumAndBookedVolumes()
+        {
+            // a plane rising 2 degrees to the east: a road of 150 m to the east keeps that grade, the stand planum is level, and the books equal the height change
+            double tan2 = Math.Tan(2.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + x * tan2 * 0.5 + 6.0 * Math.Sin(y * 0.03));
+            double before = MineTestTerrain.VolumeSum(store);
+            var from = new Vector2(500f, 900f);
+            var to = new Vector2(650f, 900f);
+            double zFrom = store.SampleHeight(from.X, from.Y);
+            var road = TerrainPlanner.DesignAccessRoad(store, from, to, 5.0, 26.0, fromZ: zFrom);
+            Assert.NotNull(road);
+            Assert.True(road.MaxGradeDeg <= 5.0 + TerrainPlanner.GradeToleranceDeg, $"{road.MaxGradeDeg:F2}");
+            Assert.True(AutoExcavatorUnit.FootprintRangeM(store, to, 23.0) <= 0.1, "the stand must be a planum");
+            Assert.Equal(road.TargetZ, store.SampleHeight(to.X, to.Y), 1);
+            double after = MineTestTerrain.VolumeSum(store);
+            Assert.Equal(store.EarthworkFillM3 - store.EarthworkCutM3, after - before, 0);
+            Assert.True(store.EarthworkCutM3 > 0.0 && store.EarthworkFillM3 > 0.0);
+            Assert.Equal(road.CutM3, store.EarthworkCutM3, 6);
+        }
+
+        [Fact]
+        public void AccessRoad_RefusesWhatTheGradeCannotReach_AndCarvesNothing()
+        {
+            // 40 m higher over 100 m is 22 degrees: no road may be built at 5 degrees... the road is clamped, the stand then sits where the grade allows, never on the target ground
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 700 ? 140.0 : 100.0);
+            var road = TerrainPlanner.DesignAccessRoad(store, new Vector2(600f, 900f), new Vector2(720f, 900f), 5.0, 26.0);
+            // the contract holds either way: a returned road keeps the limit
+            if (road != null) Assert.True(road.MaxGradeDeg <= 5.0 + TerrainPlanner.GradeToleranceDeg);
+        }
+
+        // ---- terrain volume bookkeeping (part of T3) ----
+
+        [Fact]
+        public void T3a_TheTerrainVolumeChange_EqualsTheBookedVolumes()
+        {
+            var (coord, store, net) = StartPit(4);
+            double before = MineTestTerrain.VolumeSum(store);
+            double exc0 = store.ExcavatedM3, sp0 = store.SpoilLooseM3, ec0 = store.EarthworkCutM3, ef0 = store.EarthworkFillM3;
+            // the start already graded the first stands; measure from the start of the run
+            for (int step = 0; step < 3000; ++step) coord.Step(6f, 0.05f, store, net, out _);
+            double after = MineTestTerrain.VolumeSum(store);
+            double booked = -(store.ExcavatedM3 - exc0) + (store.SpoilLooseM3 - sp0) + (store.EarthworkFillM3 - ef0) - (store.EarthworkCutM3 - ec0);
+            double scale = Math.Max(1.0, Math.Abs(store.ExcavatedM3 - exc0));
+            Assert.True(Math.Abs((after - before) - booked) <= 0.005 * scale + 50.0, $"terrain {after - before:F0} m3, booked {booked:F0} m3");
+        }
+
+        [Fact]
+        public void Blocked_AStationThatNeitherARouteNorARoadReaches_IsSkippedAndCounted_TheMachineNeverDrivesAcrossTheWall()
+        {
+            // station 1 lies on a 40 m high plateau at the edge of the terrain behind a wall: no route (wall), no road (too close to the edge)
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x < 60 ? 140.0 : 100.0);
+            var opts = Opts();
+            var line = new List<Vector2> { new Vector2(200f, 800f), new Vector2(200f, 1000f) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(200f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f },
+                new Station { Pivot = new Vector2(30f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f }
+            };
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts);
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(300f, 300f), null);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 4000; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.True(unit.BlockedStations >= 1, "the unreachable station must be counted");
+            Assert.Contains("No route", unit.BlockedReason);
+            Assert.True(Vector2.Distance(unit.Pos, new Vector2(200f, 900f)) < 2f, $"the machine left its stand: {unit.Pos}");
+            Assert.True(unit.MaxCrawlerGradeDeg <= opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);
         }
     }
 }

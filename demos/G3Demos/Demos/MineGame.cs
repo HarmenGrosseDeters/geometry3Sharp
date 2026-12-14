@@ -898,6 +898,10 @@ namespace G3Demos.Demos
         /// <summary> Theoretical digging capacity in loose m3 per hour. Bagger 288/293: 240,000 m3 per day (published, en.wikipedia.org/wiki/Bagger_288) = 10,000 m3/h. 1950s class: assumed, scaled with the wheel area. </summary>
         public double CapacityLooseM3PerHour = 10000;
         public string Source = "";
+        /// <summary> Steepest gradient (degrees) the crawlers drive: assumed (about 1:11; crawler bucket-wheel excavators work on near-level planums, the exact limit is not public). </summary>
+        public double MaxTravelGradeDeg = 5.0;
+        /// <summary> Radius (m) of the level stand planum under the machine: half its width plus a margin. </summary>
+        public double StandRadiusM => Math.Max(25.0, Width * 0.5 + 3.0);
         public double MaxBench => 1.8 * Wheel;
         public double MinBerm => 1.1 * Width;
 

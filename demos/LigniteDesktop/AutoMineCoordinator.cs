@@ -12,7 +12,9 @@ namespace LigniteDesktop
         Cutting,
         SteppingTerrace,
         Advancing,
-        Bandruecken
+        Bandruecken,
+        /// <summary> No station of the bench can be reached within the travel grade limit: the machine stands (see <see cref="AutoExcavatorUnit.BlockedReason"/>). </summary>
+        Blocked
     }
 
     public sealed class AutoExcavatorUnit
@@ -46,6 +48,27 @@ namespace LigniteDesktop
         public double StationCrestZ { get; private set; }
         public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
         public bool IsCoalTargeted { get; set; }
+
+        /// <summary> Largest gradient (degrees, over <see cref="TerrainPlanner.GradeBaselineM"/> of travel) the crawlers have driven in this run. Contract: never above <see cref="ExcavatorSpec.MaxTravelGradeDeg"/> plus <see cref="TerrainPlanner.GradeToleranceDeg"/>. </summary>
+        public double MaxCrawlerGradeDeg { get; private set; }
+        /// <summary> Height range (m) of the ground under the machine's footprint when the current station started to cut (contract: at most <see cref="StandRangeLimitM"/>). </summary>
+        public double LastStandRangeM { get; private set; }
+        public double MaxStandRangeM { get; private set; }
+        public const double StandRangeLimitM = 1.5;
+        /// <summary> Stations skipped because no route within the grade limit could be found or built. </summary>
+        public int BlockedStations { get; private set; }
+        public string BlockedReason { get; private set; } = "";
+        /// <summary> Length (m) and number of access roads built, and the route of the current travel (null while standing). </summary>
+        public int AccessRoadsBuilt { get; private set; }
+        public IReadOnlyList<Vector2> CurrentRoute => _route;
+        /// <summary> Crawler metres driven. </summary>
+        public double TravelledM { get; private set; }
+        readonly List<(double arc, double z)> _trail = new List<(double, double)>();
+        double _arc;
+        List<Vector2> _route;
+        int _routeI;
+        int _consecutiveBlocked;
+        List<int> _pendingTouched = new List<int>();
 
         readonly List<double> _terraceFloors = new List<double>();
         float _slewDir = 1f;
@@ -107,6 +130,7 @@ namespace LigniteDesktop
         public void SyncGround(DgmTileStore store)
         {
             if (store == null) return;
+            if (!_hasEverPositioned && Stations.Count > 0) GradeStand(store, Pos, store.SampleHeight(Pos.X, Pos.Y));
             Z = store.SampleHeight(Pos.X, Pos.Y);
             if (Stations.Count > 0) {
                 Station st = Stations[Math.Clamp(StationIndex, 0, Stations.Count - 1)];
@@ -114,8 +138,39 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> Grades the level stand planum (a disc under the machine) at <paramref name="centre"/> and level <paramref name="z"/>; the dozer work is booked as earthworks of the store. </summary>
+        void GradeStand(DgmTileStore store, Vector2 centre, double z)
+        {
+            double r = Spec?.StandRadiusM ?? 26.0;
+            var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, 0.5, 0.5, out _, out _);
+            _pendingTouched.AddRange(t);
+        }
+
+        /// <summary> Height range (max - min, m) of the terrain under the machine footprint (a disc of half the machine width) around <paramref name="c"/>. </summary>
+        public static double FootprintRangeM(DgmTileStore store, Vector2 c, double radiusM)
+        {
+            double lo = double.MaxValue, hi = double.MinValue;
+            for (int ir = 0; ir <= 4; ++ir) {
+                double r = radiusM * ir / 4.0;
+                int n = ir == 0 ? 1 : 8 * ir;
+                for (int k = 0; k < n; ++k) {
+                    double a = 2.0 * Math.PI * k / n;
+                    double z = store.SampleHeight(c.X + Math.Cos(a) * r, c.Y + Math.Sin(a) * r);
+                    lo = Math.Min(lo, z); hi = Math.Max(hi, z);
+                }
+            }
+            return hi - lo;
+        }
+
+        void NoteStand(DgmTileStore store)
+        {
+            LastStandRangeM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            MaxStandRangeM = Math.Max(MaxStandRangeM, LastStandRangeM);
+        }
+
         void SetupStationTerraces(DgmTileStore store, Station st, bool snapPose)
         {
+            NoteStand(store);
             double standZ = store.SampleHeight(Pos.X, Pos.Y);
             double high = _opts.Kind == CutKind.Deep ? 0.0 : _opts.HighWindow;
             double deep = _opts.Kind == CutKind.High ? 0.0 : _opts.DeepWindow;
@@ -183,6 +238,9 @@ namespace LigniteDesktop
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             if (Stations.Count == 0 || store == null) return;
+            foreach (int t in _pendingTouched) touchedTiles.Add(t);
+            _pendingTouched.Clear();
+            if (Phase == ExcavatorPhase.Blocked) return;
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
 
@@ -207,8 +265,12 @@ namespace LigniteDesktop
                 float travelPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 3.0);
                 BoomPitch = MoveToward(BoomPitch, travelPitch, 0.045f * simDt);
 
-                Vector2 diff = st.Pivot - Pos;
-                float dist = diff.Length();
+                if (_route == null && !PlanAdvance(store, st, touchedTiles)) return;
+                Vector2 goal = st.Pivot;
+                while (_route != null && _routeI < _route.Count - 1 && Vector2.Distance(Pos, _route[_routeI]) < 1.5f) ++_routeI;
+                if (_route != null && _routeI < _route.Count) goal = _route[_routeI];
+                Vector2 diff = goal - Pos;
+                float dist = Vector2.Distance(st.Pivot, Pos);
                 if (dist > 1.0f) {
                     float desiredYaw = MathF.Atan2(diff.Y, diff.X);
                     float yawDelta = Wrap(desiredYaw - Yaw);
@@ -219,9 +281,10 @@ namespace LigniteDesktop
                     BoomSlew = Wrap(BoomSlew - appliedYaw);
 
                     float alignFactor = MathF.Max(0.25f, MathF.Cos(MathF.Min(MathF.Abs(yawDelta), MathF.PI * 0.5f)));
-                    float step = MathF.Min(dist, 0.12f * alignFactor * simDt);
-                    Pos += Vector2.Normalize(diff) * step;
+                    float stepLen = MathF.Min(diff.Length(), 0.12f * alignFactor * simDt);
+                    if (diff.LengthSquared() > 1e-8f) Pos += Vector2.Normalize(diff) * stepLen;
                     Z = store.SampleHeight(Pos.X, Pos.Y);
+                    NoteTravel(stepLen);
                     return;
                 }
 
@@ -238,6 +301,8 @@ namespace LigniteDesktop
                 }
                 BoomSlew = Wrap(BoomSlew - finalYawDiff);
                 Yaw = st.TravelHeading;
+                _route = null;
+                _consecutiveBlocked = 0;
                 _digBudgetBankM3 = 0.0;
                 SetupStationTerraces(store, st, snapPose: false);
                 Z = store.SampleHeight(Pos.X, Pos.Y);
@@ -411,6 +476,69 @@ namespace LigniteDesktop
                 }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        void NoteTravel(float stepLen)
+        {
+            if (stepLen <= 0f) return;
+            _arc += stepLen;
+            TravelledM += stepLen;
+            _trail.Add((_arc, Z));
+            while (_trail.Count > 2 && _arc - _trail[0].arc > TerrainPlanner.GradeBaselineM * 1.5) _trail.RemoveAt(0);
+            for (int i = 0; i < _trail.Count; ++i) {
+                double ds = _arc - _trail[i].arc;
+                if (ds < TerrainPlanner.GradeBaselineM * 0.5 || ds > TerrainPlanner.GradeBaselineM + 1e-9) continue;
+                double g = Math.Atan(Math.Abs(Z - _trail[i].z) / ds) * 180.0 / Math.PI;
+                if (g > MaxCrawlerGradeDeg) MaxCrawlerGradeDeg = g;
+            }
+        }
+
+        /// <summary>
+        /// Plans the crawler travel to the next station and prepares its stand. First the planner looks for a route on the ground as it is; if there is none, a straight access road
+        /// with a constant grade below the machine's limit is graded and the stand planum with it. A route is only used if its measured grade keeps the limit; if neither way
+        /// works the station is skipped (and counted), and when no station is reachable the machine is <see cref="ExcavatorPhase.Blocked"/>. Returns false when the state changed.
+        /// </summary>
+        bool PlanAdvance(DgmTileStore store, Station st, HashSet<int> touchedTiles)
+        {
+            double limit = Spec?.MaxTravelGradeDeg ?? 5.0;
+            double standR = Spec?.StandRadiusM ?? 26.0;
+            double dist = Vector2.Distance(Pos, st.Pivot);
+            List<Vector2> route = null;
+            if (dist <= 1.0) {
+                route = new List<Vector2> { Pos, st.Pivot };
+                GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+            } else {
+                route = TerrainPlanner.Plan(store, Pos, st.Pivot, (float)limit, out _, wide: false);
+                if (route != null) {
+                    GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
+                    if (TerrainPlanner.MaxGradeDeg(store, route) > limit + TerrainPlanner.GradeToleranceDeg) route = null;
+                }
+                if (route == null) {
+                    var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, fromZ: Z);
+                    if (road != null) {
+                        _pendingTouched.AddRange(road.TouchedTiles);
+                        if (road.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = road.Route; ++AccessRoadsBuilt; }
+                    }
+                }
+            }
+            foreach (int t in _pendingTouched) touchedTiles.Add(t);
+            _pendingTouched.Clear();
+            if (route != null) {
+                _route = route;
+                _routeI = 0;
+                return true;
+            }
+            // no route within the limit: skip this station, never drive across the terrain
+            ++BlockedStations;
+            ++_consecutiveBlocked;
+            BlockedReason = $"No route within {limit:F0}° to station {StationIndex + 1}/{Stations.Count}";
+            if (_consecutiveBlocked >= Stations.Count) {
+                Phase = ExcavatorPhase.Blocked;
+                return false;
+            }
+            StationIndex = (StationIndex + _stationDir + Stations.Count) % Stations.Count;
+            _route = null;
+            return false;
         }
 
         static float MoveToward(float current, float target, float maxDelta)

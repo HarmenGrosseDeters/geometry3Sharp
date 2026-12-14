@@ -67,7 +67,7 @@ namespace LigniteDesktop
             var c = new DgmTileStore {
                 TilesX = TilesX, TilesY = TilesY, ZMin = ZMin, ZMax = ZMax,
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
-                ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
+                ExcavatedM3 = ExcavatedM3, EarthworkCutM3 = EarthworkCutM3, EarthworkFillM3 = EarthworkFillM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
                 _zRef = ZRef
             };
@@ -557,6 +557,75 @@ namespace LigniteDesktop
             }
             placedLooseM3 = placed;
             SpoilLooseM3 += placed;
+            return new List<int>(touched);
+        }
+
+        /// <summary> bank m3 cut by access roads and stand planums (<see cref="GradeCorridor"/>); internal earthworks, not part of <see cref="ExcavatedM3"/> and not on the belts </summary>
+        public double EarthworkCutM3 { get; private set; }
+        /// <summary> m3 filled by access roads and stand planums; the fill is taken from the nearby cuts, so cut and fill are booked as a net volume change of the terrain </summary>
+        public double EarthworkFillM3 { get; private set; }
+
+        /// <summary>
+        /// Grades a corridor: every cell within <paramref name="halfWidthM"/> of the polyline <paramref name="centre"/> is set to the profile height
+        /// <paramref name="zAtVertex"/> (linear between the vertices), and outside it a batter climbs (cut, ground above the level) or descends (fill, ground below it)
+        /// with the slopes <paramref name="tanCut"/> / <paramref name="tanFill"/> until it meets the ground. A single vertex grades a disc (a stand planum).
+        /// The volumes are booked in <see cref="EarthworkCutM3"/> / <see cref="EarthworkFillM3"/>. Returns the touched tile indices.
+        /// </summary>
+        public List<int> GradeCorridor(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex, double halfWidthM, double tanCut, double tanFill,
+            out double cutM3, out double fillM3, double maxBatterM = 90.0)
+        {
+            cutM3 = 0.0; fillM3 = 0.0;
+            var touched = new HashSet<int>();
+            if (Tiles == null || centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
+            double reach = halfWidthM + maxBatterM;
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (var p in centre) { minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X); minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y); }
+            int x0 = Math.Max(0, (int)Math.Floor(minX - reach)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(maxX + reach));
+            int y0 = Math.Max(0, (int)Math.Floor(minY - reach)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(maxY + reach));
+            double span = Math.Max(1.0, ZMax - ZMin);
+            double tc = Math.Max(0.05, tanCut), tf = Math.Max(0.05, tanFill);
+            for (int y = y0; y <= y1; ++y) {
+                double py = y + 0.5;
+                int ty = y / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                for (int x = x0; x <= x1; ++x) {
+                    double px = x + 0.5;
+                    double bestD2 = double.MaxValue, zc = 0.0;
+                    if (centre.Count == 1) {
+                        double dx = px - centre[0].X, dy = py - centre[0].Y;
+                        bestD2 = dx * dx + dy * dy; zc = zAtVertex[0];
+                    } else {
+                        for (int i = 0; i + 1 < centre.Count; ++i) {
+                            double ax = centre[i].X, ay = centre[i].Y, bx = centre[i + 1].X - ax, by = centre[i + 1].Y - ay;
+                            double l2 = bx * bx + by * by;
+                            double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
+                            double qx = px - (ax + t * bx), qy = py - (ay + t * by);
+                            double d2 = qx * qx + qy * qy;
+                            if (d2 < bestD2) { bestD2 = d2; zc = zAtVertex[i] + t * (zAtVertex[i + 1] - zAtVertex[i]); }
+                        }
+                    }
+                    double d = Math.Sqrt(bestD2);
+                    if (d > reach) continue;
+                    int tx = x / TileSize;
+                    int tileIdx = ty * TilesX + tx;
+                    int cell = row * TileSize + (x - tx * TileSize);
+                    double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                    double target;
+                    if (d <= halfWidthM) target = zc;
+                    else if (cur > zc) target = Math.Min(cur, zc + (d - halfWidthM) * tc);
+                    else target = Math.Max(cur, zc - (d - halfWidthM) * tf);
+                    int q = Math.Clamp((int)Math.Round((target - ZMin) / span * 32767.0), 0, 32767);
+                    double stored = ZMin + q * (span / 32767.0);
+                    if (Math.Abs(stored - cur) <= 1e-9) continue;
+                    ushort[] tile = WritableTile(tileIdx);
+                    _recording?.Add(tileIdx, cell, tile[cell]);
+                    if (stored < cur) cutM3 += cur - stored; else fillM3 += stored - cur;
+                    tile[cell] = (ushort)((q << 1) | 1);
+                    touched.Add(tileIdx);
+                }
+            }
+            EarthworkCutM3 += cutM3;
+            EarthworkFillM3 += fillM3;
             return new List<int>(touched);
         }
 
