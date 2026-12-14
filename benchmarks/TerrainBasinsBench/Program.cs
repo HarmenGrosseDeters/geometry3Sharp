@@ -35,6 +35,7 @@ static class Program
             Seam(files);
         } else if (mode == "speed") { Speed(); }
         else if (mode == "adversarial") { Adversarial(); }
+        else if (mode == "rimflat") { RimFlat(); }
         else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...]"); return 2; }
         Console.WriteLine(failures == 0 ? "RESULT: all hypotheses held" : "RESULT: " + failures + " mismatches");
         return failures == 0 ? 0 : 1;
@@ -67,12 +68,13 @@ static class Program
 
     static string Commit()
     {
-        string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
-        if (!string.IsNullOrEmpty(sha)) return sha;
+        // the checked-out commit first (GITHUB_SHA is the commit of the dispatched workflow ref, which is not the `ref` input of a manual run)
         try {
             var p = Process.Start(new ProcessStartInfo("git", "rev-parse HEAD") { RedirectStandardOutput = true, UseShellExecute = false });
-            string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return o;
-        } catch { return "unknown"; }
+            string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); if (o.Length >= 40) return o;
+        } catch { }
+        string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
+        return string.IsNullOrEmpty(sha) ? "unknown" : sha + " (GITHUB_SHA, not verified against the checkout)";
     }
 
     // ------------------------------------------------------------------ canary
@@ -125,6 +127,17 @@ static class Program
             SeamGrids(ga, gb, "procedural");
             MaskedTile("procedural", ga);
         }
+    }
+
+    // a pit whose rim contains a flat {a, b} at height 5 where a (lower vertex id) has no lower neighbour and b touches the pit: the real spill is 10 (the walls), a merge with the rim flat is no spill
+    static void RimFlat()
+    {
+        double[] zs = { 10, 9, 5, 5, 0, 8, 10 };
+        var m = new DMesh3();
+        for (int j = 0; j <= 2; ++j) for (int i = 0; i <= 6; ++i) m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
+        for (int j = 0; j < 2; ++j) for (int i = 0; i < 6; ++i) { int a = j * 7 + i, bb = a + 1, c = bb + 7, d = a + 7; m.AppendTriangle(a, bb, c); m.AppendTriangle(a, c, d); }
+        var b = new TerrainBasins { Terrain = m }; b.Compute();
+        foreach (var n in b.Nodes.Where(n => n.IsLeaf && !n.IsOutside)) Console.WriteLine($"  leaf v{n.MinVertex} min {n.MinHeight} spill {n.SpillLevel} depth {n.Depth}");
     }
 
     // pits at x = 1, 3, 5, 7 (depths 0, -2, -1, -3) in a row of ridges 4 (between 1 and 3), 6 (3 and 5), 2 (5 and 7), rim 10: the spill order is known by hand
@@ -346,7 +359,13 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             if (sv != nd.SpillVertex || (sv >= 0 && o.Z[sv] != nd.SpillLevel)) Fail($"{label} basin {leaf}: spill vertex {nd.SpillVertex} level {nd.SpillLevel} against minimax {sv}");
             // the spill level must not depend on the tie rule: a second oracle that never orders vertices of equal height (a flat of equal height is one unit; the level is the minimax height to another minimum flat or the boundary)
             double flatLevel = o.SpillLevelFlatAware(nd.MinVertex);
-            if (flatLevel != nd.SpillLevel) Fail($"{label} basin {leaf}: spill level {nd.SpillLevel} against the tie-free oracle {flatLevel}");
+            if (flatLevel != nd.SpillLevel) {
+                Fail($"{label} basin {leaf}: spill level {nd.SpillLevel} against the tie-free oracle {flatLevel}");
+                Console.WriteLine("    DIAG min vertex   " + o.Describe(nd.MinVertex));
+                Console.WriteLine("    DIAG library spill vertex " + o.Describe(nd.SpillVertex) + $"; pos-order oracle spill vertex {o.Describe(sv)}");
+                var tf = o.SpillVertexFlatAware(nd.MinVertex);
+                Console.WriteLine("    DIAG tie-free oracle vertex " + o.Describe(tf));
+            }
             ++h2;
             // H1: the vertex set at levels between the minimum and the spill level
             for (int k = 1; k <= levelsPerBasin; ++k) {
@@ -488,6 +507,29 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
                 exits.Add(exit); ++id;
             }
             flatExit = exits.ToArray();
+        }
+
+        public string Describe(int v)
+        {
+            if (v < 0) return "(none)";
+            LabelFlats();
+            int fs = 0; for (int u = 0; u < Z.Length; ++u) if (flatId[u] == flatId[v]) ++fs;
+            int lower = 0, equal = 0, higher = 0; foreach (int u in adj[v]) { if (Z[u] < Z[v]) ++lower; else if (Z[u] == Z[v]) ++equal; else ++higher; }
+            return $"v{v} ({X[v]:F0},{Y[v]:F0}) z={Z[v]:R} boundary={boundary[v]} flatSize={fs} flatHasExit={flatExit[flatId[v]]} neighbours lower/equal/higher={lower}/{equal}/{higher}";
+        }
+
+        public int SpillVertexFlatAware(int m)
+        {
+            LabelFlats();
+            int f = flatId[m];
+            var best = new Dictionary<int, double>(); var pq = new PriorityQueue<int, double>(); var done = new HashSet<int>();
+            for (int v = 0; v < Z.Length; ++v) if (flatId[v] == f) { best[v] = Z[v]; pq.Enqueue(v, Z[v]); }
+            while (pq.TryDequeue(out int x, out double key)) {
+                if (!done.Add(x)) continue;
+                if (flatId[x] != f && (boundary[x] || !flatExit[flatId[x]])) return x;
+                foreach (int u in adj[x]) { double k = Math.Max(key, Z[u]); if (!best.TryGetValue(u, out double old) || k < old) { best[u] = k; pq.Enqueue(u, k); } }
+            }
+            return -1;
         }
 
         /// <summary> the spill level of the minimum flat of vertex m without any tie rule: minimax height from the flat to the boundary or to another flat without a lower neighbour </summary>
