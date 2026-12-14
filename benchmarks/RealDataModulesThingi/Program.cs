@@ -88,6 +88,25 @@ static partial class Program
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
         row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
         double[] dp = null;
+        {   // diagnostic of #2208 (throwaway branch): triangle shape statistics, and the status at 4x and 16x the default window budget
+            int tn = 0, small1 = 0, small01 = 0; var minAng = new List<double>();
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                double m = Math.Min(Vector3d.AngleD(b - a, c - a), Math.Min(Vector3d.AngleD(a - b, c - b), Vector3d.AngleD(a - c, b - c)));
+                ++tn; minAng.Add(m); if (m < 1) ++small1; if (m < 0.1) ++small01;
+            }
+            minAng.Sort(); row["diag_tri_minangle_p1"] = tn > 0 ? minAng[tn / 100] : 0; row["diag_tri_minangle_min"] = tn > 0 ? minAng[0] : 0;
+            row["diag_share_below_1deg"] = tn > 0 ? (double)small1 / tn : 0; row["diag_share_below_0p1deg"] = tn > 0 ? (double)small01 / tn : 0;
+            row["diag_default_budget"] = 64L * mesh.VertexCount;
+            if (st == PolyhedralGeodesicStatus.WindowLimit)
+                foreach (int mult in new[] { 4, 16 }) {
+                    var sw2 = Stopwatch.StartNew();
+                    var pb = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * mesh.VertexCount * mult };
+                    var sb = pb.Compute(new[] { s });
+                    row["diag_x" + mult + "_status"] = sb.ToString(); row["diag_x" + mult + "_windows"] = pb.Windows; row["diag_x" + mult + "_ms"] = sw2.ElapsedMilliseconds;
+                    if (sb == PolyhedralGeodesicStatus.Ok) break;
+                }
+        }
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
             Bounds("poly", mesh, s, dp, dij, ps, 1e-6, 0, diag);
