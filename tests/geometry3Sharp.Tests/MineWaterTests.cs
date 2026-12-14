@@ -989,7 +989,7 @@ namespace geometry3Sharp.Tests
         public void SlopeStability3D_Janbu_AppliesF0ToTheSimplifiedResult_AndExposesTheParts()
         {
             // concave (bowl) slip base along x: 100 m long over 12 m depth
-            Func<double, double> bowl = x => 40.0 - 4.0 * 12.0 * (x / 100.0) * (1.0 - x / 100.0);
+            Func<double, double> bowl = x => 40.0 - 0.12 * x - 4.0 * 12.0 * (x / 100.0) * (1.0 - x / 100.0);   // tilted so the driving force is not zero (a symmetric bowl has none now that passive-toe columns count)
             var r = SlopeStability3D.EvaluateColumns3D(
                 0.0, 0.0, 100.0, 40.0, 25, 4,
                 (x, y) => 60.0 + 0.0 * x, (x, y) => bowl(x), 0.0,
