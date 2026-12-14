@@ -75,5 +75,34 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, Worst(kept));
             Assert.True(Worst(plain) != 0.0, "the plain copy is expected to move rim vertices off the rim; if not, this test does not discriminate");
         }
+
+        // invariance: in every frame of Similarity.All() the ladder options leave a run that closes without them bit for bit as it is
+        [Fact]
+        public void LadderOptions_ChangeNothingInAnyFrame()
+        {
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 m = Box(100, 100, 100, 8);
+                foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
+                double edge = 0.1 * m.GetBounds().DiagonalLength;
+                var off = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
+                var on = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
+                off.Compute(); on.Compute();
+                Assert.True(off.Status == on.Status, sim.Name);
+                if (off.Status == QuadRemeshStatus.Success)
+                    Assert.True(QuadBooleanScenarioShapes.Hash(off.Result) == QuadBooleanScenarioShapes.Hash(on.Result), sim.Name);
+            }
+        }
+
+        // reuse (Compute twice on one instance) and determinism (a second instance): the same result
+        [Fact]
+        public void Compute_Twice_AndRepeated_GiveTheSameResult()
+        {
+            DMesh3 m = Box(100, 100, 100, 8);
+            double edge = 0.1 * m.GetBounds().DiagonalLength;
+            QuadRemesher Make() => new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
+            var a = Make(); a.Compute(); var h1 = QuadBooleanScenarioShapes.Hash(a.Result);
+            a.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(a.Result));
+            var b = Make(); b.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(b.Result));
+        }
     }
 }
