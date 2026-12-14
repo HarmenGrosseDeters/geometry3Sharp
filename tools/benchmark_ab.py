@@ -121,6 +121,11 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     if p.returncode != 0:
         sys.stderr.write("profile failed with exit code %d\n" % p.returncode)
         raise SystemExit(2)
+    # the quality lines of the tool (case, operation, rounding_clean, the repair's remaining defects, NotCleanReason: numbers and category
+    # names, no geometry) go to the log; the JSON rows below are parsed, every other line is dropped as before
+    for line in p.stdout.splitlines():
+        if line.startswith("quality "):
+            print(line[:400], flush=True)
     return p.stdout, time.time() - t0
 
 
