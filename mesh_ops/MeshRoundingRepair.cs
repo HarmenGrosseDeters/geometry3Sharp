@@ -147,7 +147,7 @@ namespace g3
     /// Outside, Apply() returns false with OutsideRange and the mesh is not touched.
     /// Implemented from the paper, no code taken over (docs/SOURCES.md).
     /// </summary>
-    public class MeshRoundingRepair
+    public partial class MeshRoundingRepair
     {
         /// <summary> the mesh, repaired in place </summary>
         public DMesh3 Mesh;
@@ -1092,6 +1092,11 @@ namespace g3
                 inputBoundary[ev.b] = Mesh.GetVertex(ev.b);
             }
             changed.Clear();
+            // (diagnostics, #1047: off unless asked for; read only)
+            diag = CollectDiagnostics || DiagnosticsOnThisThread ? new RepairDiagnostics() : null;
+            Diagnostics = diag;
+            diagRec = null;
+            largestDiagonal = double.NaN;
             SmallestRejectedDrift = double.PositiveInfinity;
             RemainingDefectAt = Vector3d.Zero;
             RemainingDefectLocated = false;
@@ -1372,6 +1377,8 @@ namespace g3
                         break;
                     }
             }
+            if (diag != null)
+                diag_finish(bad, pairs, contactsLeft);
             return IsClean;
         }
 
@@ -1409,8 +1416,11 @@ namespace g3
                     // (at the effort limit no edit is accepted any more, see stopped)
                     if (stopped)
                         break;
-                    if ((retry == null || retry.Contains(tv.a) || retry.Contains(tv.b) || retry.Contains(tv.c)))
+                    if ((retry == null || retry.Contains(tv.a) || retry.Contains(tv.b) || retry.Contains(tv.c))) {
+                        if (diag != null) diag_begin(t, -1);
                         fix_degenerate(t);
+                        if (diag != null) diag_end();
+                    }
                 }
                 // (no edit adds an intersecting pair: without pairs there are none to find)
                 if (pairs.Count > 0) {
@@ -1419,8 +1429,11 @@ namespace g3
                     foreach (Index2i p in pairs) {
                         if (stopped)
                             break;
-                        if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b))
+                        if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b)) {
+                            if (diag != null) diag_begin(p.a, p.b);
                             fix_intersection(p.a, p.b);
+                            if (diag != null) diag_end();
+                        }
                     }
                     pairs = intersecting_pairs();
                 }
@@ -1489,6 +1502,7 @@ namespace g3
             // NaN), no component is removed as tiny or thin (an infinite size would remove every closed component as tiny),
             // and the repair is not clean (ScaleNotFinite: by area nothing is degenerate)
             double size = gs.MeshRepairMetrics.LargestDiagonal(boxes);
+            largestDiagonal = size;
             ScaleNotFinite = double.IsNaN(size);
             // the degenerate area: relative to the diagonal of all triangles, as MeshRobustRepair.NotCleanReason, while
             // the components lie close together (that box at most FarApart times the largest component's diagonal):
@@ -3724,6 +3738,8 @@ namespace g3
         {
             if (tieExit && newI == oldI)
                 TieExits++;
+            // (diagnostics: at the tie exit the edit adds no intersection, past it one more than it removes)
+            rejectedBy = newI > oldI ? RejectNewDefect : RejectNoGain;
             long made = ExactPairTests - newSideStart;
             CountRejections++;
             CountRejectionTests += made;
@@ -4718,7 +4734,11 @@ namespace g3
             recordPending = false;
             recordPairs.Clear();
             lastEvalCached = false;
+            rejectedBy = RejectNoGain;
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            // (diagnostics, #1047: read only, after the decision)
+            if (diagRec != null)
+                diag_note(accepted);
             if (accepted && lastEvalCached)
                 CachedAccepts++;
             if (accepted && usePartners && Script == null) {
@@ -4739,8 +4759,10 @@ namespace g3
             // (the bound of the edit's component: edits stay within one; every edit removes a triangle, an edit without
             // one would get a NaN bound and be rejected)
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;
-            if (within_bound(proposed_drift(step), bound) == false)
+            if (within_bound(proposed_drift(step), bound) == false) {
+                rejectedBy = RejectDrift;
                 return false;
+            }
             // (read by try_collapse after an accept only: every path that returns true below sets it or has just cleared it, the Script one included)
             lastAcceptWasNeutral = false;
             if (Script != null)
@@ -4753,8 +4775,11 @@ namespace g3
                 if (EvaluationLimitReached == false)
                     StoppedByPairTests = pairTests > pairBudget;
                 EvaluationLimitReached = true;
+                rejectedBy = RejectLimit;
                 return false;
             }
+            // (every rejection below adds a defect, unless it is marked as one that removes none: rejectedBy)
+            rejectedBy = RejectNewDefect;
             int saveV = movedV, saveV2 = movedV2;
             Vector3d savePos = movedPos, savePos2 = movedPos2;
             // (SharedPositionsTouch: a vertex moved onto other vertices would touch them uncounted; the two vertices of a joint move
@@ -4864,8 +4889,10 @@ namespace g3
             // (the final stage: a contraction that keeps the counts, AcceptNeutralContractionsInStage; the checks above and below already
             // reject every edit with more degenerate triangles or more intersections than before)
             bool neutral = AcceptNeutralContractionsInStage && followRuleLocks && vanishing >= 0;
-            if (newB == oldB && oldI == 0 && removesContact == false && neutral == false)
+            if (newB == oldB && oldI == 0 && removesContact == false && neutral == false) {
+                rejectedBy = RejectNoGain;
                 return false;
+            }
             added_star_pairs(tris, degen);
             if (check && addedStar != null)
                 check_added_star_pairs(tris, degen);
@@ -4994,6 +5021,8 @@ namespace g3
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
+            // (here newI and newB are at most oldI and oldB: a rejection removes no defect and adds none)
+            rejectedBy = RejectNoGain;
             return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 
@@ -5939,6 +5968,7 @@ namespace g3
                     var order = new List<int>();
                     foreach (int v in movable) if (FixedVertexF == null || FixedVertexF(v) == false) order.Add(v);
                     foreach (int v in movable) if (FixedVertexF != null && FixedVertexF(v)) order.Add(v);
+                    if (diag != null) diag_begin_contact(Mesh.GetVertex(g[0]));
                     foreach (int v in order) {
                         if (failed.Contains(v) || Mesh.IsVertex(v) == false || Mesh.IsBoundaryVertex(v) || Mesh.GetVtxEdgeCount(v) == 0)
                             continue;
@@ -5949,6 +5979,7 @@ namespace g3
                         }
                         failed.Add(v);
                     }
+                    if (diag != null) diag_end();
                 }
             }
             return moved;
@@ -6409,14 +6440,20 @@ namespace g3
             foreach (int t in bad) {
                 if (stopped)
                     break;
-                if (Mesh.IsTriangle(t) && is_bad(t))
+                if (Mesh.IsTriangle(t) && is_bad(t)) {
+                    if (diag != null) diag_begin(t, -1);
                     search_corners(t);
+                    if (diag != null) diag_end();
+                }
             }
             foreach (Index2i p in pairs) {
                 if (stopped)
                     break;
-                if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b))
+                if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b) && intersects(p.a, p.b)) {
+                    if (diag != null) diag_begin(p.a, p.b);
                     search_corners(p.a);
+                    if (diag != null) diag_end();
+                }
             }
             return PositionSearchMoves - before;
         }
@@ -6503,13 +6540,18 @@ namespace g3
                 }
                 int before = JointMoves;
                 foreach (int t in bad) {
-                    if (stopped || joint_stage_over())
+                    if (stopped || joint_stage_over() || (extended && extension_exhausted())) {
+                        // (diagnostics: the triangles of this round that the stage's budget left unsearched)
+                        if (diag != null && stopped == false)
+                            diag.JointBudgetStops++;
                         break;
-                    if (extended && extension_exhausted())
-                        break;
+                    }
                     if (Mesh.IsTriangle(t) && is_bad(t) && in_inside_out_component(t, insideOut) == false) {
                         long proposals = JointSearchProposals, probes = JointProbes;
-                        if (search_pairs(t, round) == false && extended) {
+                        if (diag != null) diag_begin(t, -1);
+                        bool movedPair = search_pairs(t, round);
+                        if (diag != null) diag_end();
+                        if (movedPair == false && extended) {
                             // (the work of a search that made no move, once the extension has been reached; a round 0 after a move included)
                             wastedProposals += JointSearchProposals - proposals;
                             wastedProbes += JointProbes - probes;
@@ -6686,8 +6728,10 @@ namespace g3
                     if (pairFailed[2 * round + tier].Contains(pairKey))
                         continue;
                     double ru = room_at(u), rw = room_at(w);
-                    if (!(ru > 0) || !(rw > 0))
+                    if (!(ru > 0) || !(rw > 0)) {
+                        if (diagRec != null) diagRec.NoRoom++;
                         continue;
+                    }
                     star.Clear();
                     foreach (int x in Mesh.VtxTrianglesItr(u))
                         star.Add(x);
@@ -6721,10 +6765,14 @@ namespace g3
                                 foreach (Vector3d dw in SearchDirections) {
                                     Vector3d pw = cw + sw * dw;
                                     JointProbes++;
-                                    if (pair_removes_bad(u, pu, w, pw, star, need, atLeast) == false)
+                                    if (pair_removes_bad(u, pu, w, pw, star, need, atLeast) == false) {
+                                        if (diagRec != null) diagRec.ProbeRejected++;
                                         continue;
-                                    if (joint_stage_over())
+                                    }
+                                    if (joint_stage_over()) {
+                                        if (diagRec != null) diagRec.Limit++;
                                         return false;
+                                    }
                                     JointSearchProposals++;
                                     if (try_move_pair(u, pu, w, pw)) {
                                         forget_failed_pairs(u, w);
@@ -6758,8 +6806,10 @@ namespace g3
                     Vector3d c = Mesh.GetVertex(v);
                     double room = room_at(v);
                     // (a room that is 0, negative or not a number: nothing to try)
-                    if (!(room > 0))
+                    if (!(room > 0)) {
+                        if (diagRec != null) diagRec.NoRoom++;
                         continue;
+                    }
                     // (room / 2^(SearchSizes - 1), doubled up to the room itself: exact powers of two)
                     double s = room / (1 << (SearchSizes - 1));
                     double rejected = SmallestRejectedDrift;

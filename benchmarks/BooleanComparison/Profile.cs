@@ -24,6 +24,8 @@
 //                                            (switch on), in alternating order (AB, BA, ...), in this one process after one warm-up; one
 //                                            row per side with "side":"A"|"B" and its own times and hash (workflow benchmark-ab.yml).
 //                                            Switches: see AbSwitches (a new lever adds one entry there).
+//   env BOOLCMP_REPAIR_DIAG=1|2              the rounding's diagnostics (#1047): a `diag ...` line per case, op and side after its first run
+//                                            (2: also a `diag_defect ...` line per defect left); results and hashes are unchanged
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -57,6 +59,8 @@ static class Profile
         bool footprintCounts = false;
         string ab = null;
         int treeParallelFrom = -1;
+        int repairDiag = 0;
+        int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_REPAIR_DIAG") ?? "0", out repairDiag);
         var cases = new List<string>();
         for (int i = 0; i < args.Length; ++i) {
             if (args[i] == "--ops") ops = args[++i].Split(',').ToList();
@@ -158,6 +162,9 @@ static class Profile
                         boolean.AntipodalMaxBoundarySegments = int.MaxValue;
                         boolean.AntipodalMaxTriangles = int.MaxValue;
                     }
+                    // (BOOLCMP_REPAIR_DIAG=1: the rounding's diagnostics, #1047, a `diag ...` line per case, operation and side after its first
+                    // run; 2: also one `diag_defect ...` line per defect left. Read only: the result and its hash are the same)
+                    MeshRoundingRepair.DiagnosticsOnThisThread = repairDiag > 0;
                     var sw = Stopwatch.StartNew();
                     bool ok;
                     string error = null;
@@ -167,9 +174,13 @@ static class Profile
                     } catch (Exception e) {
                         ok = false;
                         error = e.GetType().Name + ": " + e.Message;
+                    } finally {
+                        MeshRoundingRepair.DiagnosticsOnThisThread = false;
                     }
                     long ms = sw.ElapsedMilliseconds;
                     times.Add(ms);
+                    if (repairDiag > 0 && r == 0)
+                        PrintRepairDiag(c, run.Key, ab == null ? null : (sd == 0 ? "A" : "B"), boolean.Rounding, repairDiag > 1);
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
@@ -227,6 +238,22 @@ static class Profile
         } finally {
             WindingContouring.DefaultKeepLocalAfterGrow = prevKeepLocalAfterGrow;
         }
+    }
+
+    // the `diag ...` line of the rounding's diagnostics (RepairDiagnostics.Summary) next to the JSON line of the case, with the
+    // remaining counts it must add up to; perDefect: one `diag_defect ...` line per defect left
+    static void PrintRepairDiag(string c, string op, string side, MeshRoundingRepair rounding, bool perDefect)
+    {
+        string head = "diag case=" + c + " op=" + op + (side != null ? " side=" + side : "");
+        RepairDiagnostics d = rounding?.Diagnostics;
+        if (d == null) {
+            Console.WriteLine(head + " none");
+            return;
+        }
+        Console.WriteLine(head + " remaining=" + rounding.RemainingDegenerate + "," + rounding.RemainingIntersections + "," + rounding.RemainingFalseContacts + " " + d.Summary());
+        if (perDefect)
+            foreach (string line in d.Lines())
+                Console.WriteLine("diag_defect case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
     }
 
     static void warm_boolean(IEnumerable<ExactMeshBoolean.Operations> ops, string ab, bool exact, bool safe)
