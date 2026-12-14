@@ -1692,5 +1692,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", part.PartitionedNotCleanReason);
             Assert.True(part.PartitionedParallelMs > 0);
         }
+
+        [Fact]
+        [Trait("Category", "Slow")] // Runs full Remesher (MaxDeviation) + TwoSided RemeshQualityPass + RemeshCertificate (~2-6 s under parallel load)
+        public void Tutorial03RemeshingAndRepairExample_RunsOldAndNewRoutesAndVerifiesDifferences()
+        {
+            var rem = Tutorial03RemeshingAndRepairExample.CompareClassicVsSafeRemesh();
+            Assert.True(rem.InputTriangles > 0);
+            Assert.True(rem.ClassicSelfIntersections > 0);
+            Assert.True(rem.ClassicMaxHausdorff > 1.0);
+            Assert.Equal(RemeshQualityStatus.Improved, rem.QualityStatus);
+            Assert.True(rem.QualityOpsApplied > 0);
+            Assert.Equal(0, rem.QualitySelfIntersections);
+            Assert.True(rem.QualityMinAngleDeg > rem.SafeMinAngleDeg);
+            Assert.True(rem.QualityWorst1PctDeg > rem.SafeWorst1PctDeg);
+            Assert.True(rem.CertificatePassed);
+            Assert.True(rem.CertificateWithinBand);
+            Assert.Equal("", rem.QualityNotCleanReason);
+            Assert.Equal(MeshTopologySummary.Changes.None, rem.TopologyChanges);
+            Assert.True(rem.NestingPreserved);
+        }
+
+        [Fact]
+        public void Tutorial03RemeshingAndRepairExample_AdaptiveSizingRefinesWithinBand()
+        {
+            var sizing = Tutorial03RemeshingAndRepairExample.CompareUniformVsAdaptiveSizing();
+            Assert.True(sizing.AdaptiveMeanFinEdge < sizing.AdaptiveMeanFlatEdge);
+            Assert.True(sizing.AdaptiveMeanDomeEdge < sizing.AdaptiveMeanFlatEdge);
+            Assert.True(sizing.AdaptiveMaxHausdorff <= sizing.UniformMaxHausdorff + 1e-6);
+            Assert.Equal(0, sizing.AdaptiveSelfIntersections);
+            Assert.True(sizing.AdaptivePassed);
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")] // Runs MeshAutoRepair + MeshRobustRepair (ExactResolve & Solidify) + snapped MeshAlphaWrap (~2-5 s under parallel load)
+        public void Tutorial03RemeshingAndRepairExample_RepairEscalationResolvesAndWraps()
+        {
+            var rep = Tutorial03RemeshingAndRepairExample.CompareRepairEscalation();
+            Assert.True(rep.CrackedAutoClosed);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, rep.CrackedRobustPath);
+            Assert.Equal("", rep.CrackedRobustNotClean);
+
+            Assert.True(rep.AssemblyAutoSelfIntersections > 0);
+            Assert.True(rep.AssemblyRobustUsedExactResolve);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, rep.AssemblyRobustPath);
+            Assert.Equal(0, rep.AssemblyRobustSelfIntersections);
+            Assert.Equal("", rep.AssemblyRobustNotClean);
+
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rep.SoupSolidifyPath);
+            Assert.Equal("", rep.SoupSolidifyNotClean);
+            Assert.True(rep.SoupSolidifyTriangles > 0);
+            Assert.Equal("", rep.SoupWrapRawNotClean);
+            Assert.True(rep.SoupWrapSnappedMovedShare > 0.5);
+            Assert.True(rep.SoupWrapSnappedHausdorffConverged);
+            Assert.Equal("", rep.SoupWrapSnappedNotClean);
+        }
     }
 }
