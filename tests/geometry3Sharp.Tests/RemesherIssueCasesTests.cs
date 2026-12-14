@@ -123,11 +123,12 @@ namespace geometry3Sharp.Tests
         // ---- remeshing and checks ----
 
         /// <summary> options as g3cli remesh: smoothing 0.5, projection onto a copy of the input, creases at 30 degrees </summary>
-        internal static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false)
+        internal static Remesher Remesher(DMesh3 mesh, DMesh3 input, double edge, bool features = true, double minQuality = 0, bool pro = false, bool targetNormal = false)
         {
             Remesher r = pro ? new RemesherPro(mesh) { MinTriangleQuality = 0 }: new Remesher(mesh) { MinTriangleQuality = 0 };
             r.SmoothSpeedT = 0.5;
             r.MinTriangleQuality = minQuality;
+            r.PreventTargetNormalFlips = targetNormal;
             if (input != null)
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(input)));
             if (features)

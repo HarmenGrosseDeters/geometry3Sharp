@@ -2021,7 +2021,15 @@ namespace g3 {
         /// True if moving vertex vID to newPos flips one of its (not flat) triangles, or leaves one below
         /// MinTriangleQuality and below the worst quality around vID before the move.
         /// </summary>
-        public static bool TargetNormalCheck = Environment.GetEnvironmentVariable("TNC") == "1";
+        /// <summary>
+        /// With PreventNormalFlips or MinTriangleQuality and an oriented projection target (MeshProjectionTarget): a smoothing or projection move, a collapse
+        /// or a flip is refused when a triangle it changes would face against the target's normal at its centroid while the old one did not, and an edge is
+        /// not split next to a triangle that already faces against it. The other checks compare a triangle with its own normal before (a turn of up to
+        /// 90 degrees per move) or with its ring, so thin slivers on a curved wall can turn away from the surface in steps and fold (#2404: the wall of a
+        /// thin rounded cylinder, 36 of 145 folds born in smoothing). Default false (output change)
+        /// </summary>
+        public bool PreventTargetNormalFlips = false;
+        bool TargetNormalCheck => PreventTargetNormalFlips;
         // the triangle (a,b,c) with normal n1 faces against the projection target's normal at its centroid, while the one it
         // replaced (normal n0) did not
         bool turns_against_target(Vector3d n0, Vector3d n1, ref Vector3d a, ref Vector3d b, ref Vector3d c)

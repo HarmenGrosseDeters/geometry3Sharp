@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
             o.WriteLine(sb.ToString());
             if (q == 0.2 && edge == 0.1) {
                 var m3 = new DMesh3(input);
-                var dg = new Diag(m3) { SmoothSpeedT = 0.5, MinTriangleQuality = q, Input = input, Tree = new DMeshAABBTree3(input, true) };
+                var dg = new Diag(m3) { SmoothSpeedT = 0.5, PreventTargetNormalFlips = Environment.GetEnvironmentVariable("TNC") == "1", MinTriangleQuality = q, Input = input, Tree = new DMeshAABBTree3(input, true) };
                 dg.SetProjectionTarget(MeshProjectionTarget.Auto(new DMesh3(input)));
                 MeshConstraintUtil.PreserveBoundaryAndFeatures(dg, 30);
                 dg.SetTargetEdgeLength(edge); dg.Log = o.WriteLine;
