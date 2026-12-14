@@ -186,7 +186,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python3 -m pip install --quiet numpy
+          # a venv: `python3 -I` ignores the user site, where a plain `pip install` puts numpy on the runner
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet numpy
+          PY=$RUNNER_TEMP/venv/bin/python
+          "$PY" -c 'import numpy; print("numpy", numpy.__version__)'
           echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           DLL=benchmarks/TetCdtCensus/bin/Release/net10.0/TetCdtCensus.dll
           CC=benchmarks/TetCdtCensus/compare/crosscheck.py
@@ -196,7 +200,7 @@ jobs:
           canary() {   # kind, expected substring of the independent output
             python3 benchmarks/TetCdtCensus/compare/make_shapes.py "$1" "$W/$1.stl"
             row "$W/$1.stl" "$1" "$W/$1.csv"
-            python3 -I $CC "$W/$1.stl" "$W/$1.csv" | tee "$W/$1.out"
+            "$PY" -I $CC "$W/$1.stl" "$W/$1.csv" | tee "$W/$1.out"
             grep -qx MATCH "$W/$1.out" && grep -q "$2" "$W/$1.out" || echo "INVALID: canary $1 (expected $2)" | tee -a "$W/report.txt"
           }
           canary wedge 'min_dihedral=3\.0000'
@@ -205,7 +209,7 @@ jobs:
           canary sliver 'min_dihedral=0\.19'
           grep -q 'max_dihedral=270\.0' "$W/lprism.out" || echo "INVALID: canary lprism (the reflex branch: max_dihedral 270)" | tee -a "$W/report.txt"
           sed '2s/^\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,\)[^,]*/\199/' "$W/wedge.csv" > "$W/tampered.csv"   # column 16 (cap_faces)
-          python3 -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
+          "$PY" -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
           # random meshes, seeded, up to 30 with at most 60000 triangles (pure numpy loops over edges)
           { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; echo 112544; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' | python3 -c "import random,sys; l=sys.stdin.read().split(); random.Random(20261214).shuffle(l); print('\n'.join(l))" > "$W/order.txt"
           ok=0; tried=0
@@ -220,7 +224,7 @@ jobs:
             [ "$st" = "OK" ] || { echo "$id status $st (not compared)" >> "$W/report.txt"; rm -f "$f"; continue; }
             tris=$(sed -n 2p "$W/$id.csv" | cut -d, -f3)
             [ "$tris" -le 60000 ] || { rm -f "$f"; continue; }
-            res=$(timeout -k 20 600 python3 -I $CC "$f" "$W/$id.csv" | tr '\n' ' ')
+            res=$(timeout -k 20 600 "$PY" -I $CC "$f" "$W/$id.csv" | tr '\n' ' ')
             echo "$id $res" | tee -a "$W/report.txt"
             ok=$((ok+1)); rm -f "$f"
           done
