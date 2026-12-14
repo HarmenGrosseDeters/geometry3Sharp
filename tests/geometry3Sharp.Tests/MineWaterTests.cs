@@ -122,7 +122,8 @@ namespace geometry3Sharp.Tests
             Assert.True(weak.DaysPumpsAtLimit > 100, System.Text.Json.JsonSerializer.Serialize(weak));
             Assert.True(weak.StandingWaterEndM3 > 0 && weak.WaterLevelEndZ > weak.SumpFloorZ && weak.PeakDepthOnFloorM > 0);
             Assert.True(weak.SumpPumpedM3 <= weak.SumpPumpCapacityM3PerDay * 120 + 1e-6);
-            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 12000.0))).Water;
+            // Unmodified PitTerrain() Day-30 storm + seepage inflow is ~293,000 m3/d (~12,204 m3/h); 13,000 m3/h = 312,000 m3/d clears it without hitting pump limit
+            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 13000.0))).Water;
             Assert.Equal(0, strong.DaysPumpsAtLimit);
             Assert.True(strong.StandingWaterEndM3 < 1e-6);
             var w0 = Water(0); w0.Pumps.Clear(); w0.HorizonDays = 1500;
@@ -989,7 +990,7 @@ namespace geometry3Sharp.Tests
         public void SlopeStability3D_Janbu_AppliesF0ToTheSimplifiedResult_AndExposesTheParts()
         {
             // concave (bowl) slip base along x: 100 m long over 12 m depth
-            Func<double, double> bowl = x => 40.0 - 4.0 * 12.0 * (x / 100.0) * (1.0 - x / 100.0);
+            Func<double, double> bowl = x => 40.0 - 0.12 * x - 4.0 * 12.0 * (x / 100.0) * (1.0 - x / 100.0);   // tilted so the driving force is not zero (a symmetric bowl has none now that passive-toe columns count)
             var r = SlopeStability3D.EvaluateColumns3D(
                 0.0, 0.0, 100.0, 40.0, 25, 4,
                 (x, y) => 60.0 + 0.0 * x, (x, y) => bowl(x), 0.0,
@@ -1211,6 +1212,70 @@ namespace geometry3Sharp.Tests
                 var simSsr = SlopeStability3D.EvaluateFemSsr(tm, scaledProps, new double[tm.Vertices.Count]);
                 Assert.True(simSsr.Ok, sim.Name);
                 Assert.Equal(refSsr.StrengthReductionFactor, simSsr.StrengthReductionFactor, sim.IsExact ? 12 : 6);
+            }
+        }
+
+        [Fact]
+        public void SlopeStability3D_RotationalSlip_IncludesPassiveToeResistance()
+        {
+            // Bench slope descending along +X from z=100 m (x<=45) to z=70 m (x>=85) with a rotational ellipsoid slip bowl
+            // whose upslope scarp has tanA > 0 and downslope passive toe rises with tanA < 0.
+            double TopZ(double x, double y) => x <= 45.0 ? 100.0 : (x >= 85.0 ? 70.0 : 100.0 - 30.0 * (x - 45.0) / 40.0);
+            double cx = 68.0, cy = 50.0, cz = 112.0, rx = 50.0, ry = 50.0, rz = 46.0;
+            double SlipZ(double x, double y)
+            {
+                double dx = (x - cx) / rx, dy = (y - cy) / ry;
+                double r2 = dx * dx + dy * dy;
+                return r2 >= 1.0 ? 500.0 : cz - rz * Math.Sqrt(1.0 - r2);
+            }
+
+            // Use EvaluateColumns3D with azimuthal grid where downslope toe columns have tanA < 0
+            var lem = SlopeStability3D.EvaluateColumns3D(
+                cx - rx, cy - ry, cx + rx, cy + ry, 20, 20,
+                TopZ, SlipZ, 0.0,
+                (_, _, _) => (19.0, 12.0, 31.0),
+                (_, _, _) => 0.0,
+                DesignSituation.Transient_BS_T);
+
+            Assert.True(lem.ActiveColumns > 50);
+            Assert.False(lem.ZeroDrivingForce);
+            Assert.False(lem.FsClamped);
+            Assert.True(lem.BishopConverged);
+            // With passive toe resistance included, dry 37 deg stepped bench with phi=31 deg and c=12 kPa yields plausible Fs > 1.0
+            Assert.InRange(lem.BishopFs, 1.0, 5.0);
+        }
+
+        [Fact]
+        public void SlopeStability3D_EvaluateCriticalSlopeForTerrain_PopulatesDiagnosticsAndActiveOnlySlipMesh()
+        {
+            var terrain = PitTerrain();
+            var report = SlopeStability3D.EvaluateCriticalSlopeForTerrain(terrain, Water(0), null, DesignSituation.Transient_BS_T);
+
+            Assert.InRange(report.CenterX, 0.0, terrain.WidthMetres);
+            Assert.InRange(report.CenterY, 0.0, terrain.HeightMetres);
+            Assert.True(report.LocalSlopeDeg > 0.0, $"Expected positive local slope, got {report.LocalSlopeDeg}");
+            Assert.False(string.IsNullOrWhiteSpace(report.DominantLayerName));
+            Assert.False(report.DarcyCoupled);
+            Assert.NotNull(report.SlipSurfaceMesh);
+            Assert.NotEmpty(report.SlipSurfaceMesh.Indices);
+
+            // Verify every vertex referenced by SlipSurfaceMesh stays at/below local terrain + 0.05 m tolerance
+            // and check the color bucket reflects BishopFs (red < 1.0, amber [1.0, 1.3), green >= 1.3).
+            var seen = new HashSet<uint>();
+            foreach (uint vi in report.SlipSurfaceMesh.Indices) {
+                if (!seen.Add(vi)) continue;
+                var p = report.SlipSurfaceMesh.Positions[vi];
+                double zt = terrain.SampleHeight(Math.Clamp((double)p.X, 0.0, terrain.WidthMetres - 1.0),
+                                                 Math.Clamp((double)p.Y, 0.0, terrain.HeightMetres - 1.0));
+                Assert.True(p.Z <= zt + 0.05, $"Slip surface vertex ({p.X},{p.Y},{p.Z}) protruded above terrain z={zt}");
+
+                var c = report.SlipSurfaceMesh.Colors[vi];
+                if (report.PumpedLem.BishopFs >= 1.30)
+                    Assert.True(c.Y > c.X && c.Y > c.Z, $"Expected green color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
+                else if (report.PumpedLem.BishopFs >= 1.00)
+                    Assert.True(c.X >= 0.8f && c.Y >= 0.5f, $"Expected amber color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
+                else
+                    Assert.True(c.X > c.Y && c.X > c.Z, $"Expected red color for Fs={report.PumpedLem.BishopFs:F2}, got ({c.X:F2},{c.Y:F2},{c.Z:F2})");
             }
         }
     }

@@ -113,8 +113,8 @@ namespace LigniteDesktop
                         HighWindow = kind == CutKind.Deep ? 0f : (float)Math.Min(28.0, baseOpts.Spec.MaxBench),
                         DeepWindow = kind == CutKind.High ? 0f : 12f,
                         BatterDeg = baseOpts.BatterDeg,
-                        Terraces = 1,
-                        TopDown = kind != CutKind.High,
+                        Terraces = 0,
+                        TopDown = true,
                         BothDirections = true,
                         Spec = baseOpts.Spec
                     };

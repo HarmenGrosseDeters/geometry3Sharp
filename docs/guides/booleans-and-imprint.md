@@ -859,6 +859,22 @@ Key outputs: `Result`, `SourceTriangle` (maps output triangles back to input tar
 
 ---
 
+## First Call in a Process (Warm-Up)
+
+The first exact boolean in a process pays for the JIT compilation of the boolean code: about 0.4 to 0.6 s for two boxes, against 1.6 ms for the second call (net10.0, #2701). The cost is the size of the code, not of the input. For an interactive application, run the boolean once at start-up, on a loading screen or a background thread.
+
+- `ExactMeshBooleanExample.WarmUp()` in `docs/examples/` is the recipe: every operation, with and without face provenance, on two boxes and two small spheres, with `SafeRounding` on. It takes about 0.6 s once.
+- The first real edit of a 588-triangle pair then takes 19 ms instead of 485 to 585 ms. Boxes alone leave about 100 ms for it, because axis-aligned inputs do not reach the code paths of general ones.
+- The warm-up result is a normal boolean result; the library keeps no state between calls.
+
+Runtime settings do not replace it. Measured on the same first call (median of 3 processes, 12-triangle boxes):
+
+- `DOTNET_TieredPGO=0` changes nothing.
+- `DOTNET_TieredCompilation=0` and `DOTNET_TC_QuickJitForLoops=0` make it 17 to 20 % slower.
+- Publishing the library ReadyToRun saves about 8 %: the hot loops are compiled fully optimized at their first call, which ReadyToRun code does not replace.
+
+---
+
 ## Host GC Tuning for Very Large Booleans
 
 Large exact booleans allocate heavily during classification. Workstation GC (the default for console/desktop .NET apps) can spend a substantial share of wall time in GC pauses on very large inputs. Applications running large booleans can enable Server GC in their host configuration (this is a host setting, not a library setting):
