@@ -75,7 +75,9 @@ def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
     (then the run tests everything). runs: the completed ci.yml runs of the branch, newest first (dicts with id, head_sha, head_branch);
     jobs_of(run) -> its jobs; diff(a, b) -> the changed paths between two commits, or None if git cannot tell"""
     last, last_jobs = None, []
-    for run in [r for r in runs if r.get("id") != run_id and r.get("head_branch") == branch
+    # (a run of a merge train's staging branch `train/...` (tools/merge_train.py) tested a head that master was then fast-forwarded to: it counts
+    # as the tested run of that head)
+    for run in [r for r in runs if r.get("id") != run_id and (r.get("head_branch") == branch or str(r.get("head_branch", "")).startswith("train/"))
                 and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
         try:
             jobs = jobs_of(run)
@@ -124,6 +126,10 @@ def main(argv):
     run_id = int(arg("--run-id", "0") or 0)
     try:
         runs = gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?branch={branch}&status=completed&per_page={MAX_RUNS}")["workflow_runs"]
+        # the manual runs of the merge train's staging branches (head_branch train/...), newest first among the master runs
+        runs += [r for r in gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&per_page={MAX_RUNS}")["workflow_runs"]
+                 if str(r.get("head_branch", "")).startswith("train/")]
+        runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
     except Exception as e:  # (no list: the full run is the safe answer)
         print(f"listing the runs failed: {e}", file=sys.stderr)
         runs = []
