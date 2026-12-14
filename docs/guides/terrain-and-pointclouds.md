@@ -117,7 +117,7 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 
 ## Basins, Spill Levels & Lake Volumes (`TerrainBasins`)
 
-A plane at a level also cuts the depressions that a rim keeps apart from the water. `gs.TerrainBasins` builds the tree of connected depressions of a terrain `DMesh3` (a TIN; `UpAxis` like `TerrainVolumeDifference`): a leaf is a local minimum, an inner node is the saddle where two lakes meet, and a pseudo node `OutsideNode` (id 0) stands for everything beyond the boundary. A vertex on the open boundary drains at once.
+A plane at a level also cuts the depressions that a rim keeps apart from the water. `gs.TerrainBasins` builds the tree of connected depressions of a terrain `DMesh3` (a TIN; `UpAxis` like `TerrainVolumeDifference`): a leaf is a local minimum, an inner node is the saddle where two lakes meet, and every lake that reaches the boundary gets its own outlet leaf (`IsOutside`) at the height of the boundary vertex where it drains, so valleys that drain separately stay separate. A node above an outlet is open (`IsOpen`): terrain, not a body of water. `NodeAtLevel` takes O(log depth).
 
 | Task | Call | Notes |
 |---|---|---|

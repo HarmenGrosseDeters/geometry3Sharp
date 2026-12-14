@@ -28,13 +28,19 @@ namespace gs
         /// <summary> the node that this lake joins at <see cref="SpillLevel"/>, or -1 for a root </summary>
         public int Parent { get; internal set; } = -1;
         /// <summary> the lakes that meet at this saddle (in increasing id order); empty for a leaf </summary>
-        public int[] Children { get; internal set; } = new int[0];
-        public bool IsLeaf { get { return Children.Length == 0; } }
-        /// <summary> the pseudo leaf that stands for everything beyond the boundary of the terrain (no triangles; level minus infinity) </summary>
+        public IReadOnlyList<int> Children { get { return children ?? (children = Array.AsReadOnly(ChildIds)); } }
+        internal int[] ChildIds = new int[0];
+        IReadOnlyList<int> children;
+        /// <summary> true for a depression that is a local minimum (a node without children) or an outlet (see <see cref="IsOutside"/>) </summary>
+        public bool IsLeaf { get { return ChildIds.Length == 0; } }
+        /// <summary>
+        /// an outlet: the pseudo leaf at the height of a boundary vertex through which a lake leaves the terrain. Every lake that reaches the boundary
+        /// gets its own outlet, so two valleys that drain separately stay two lakes. No triangles, <see cref="MinVertex"/> is -1.
+        /// </summary>
         public bool IsOutside { get; internal set; }
         /// <summary> the lowest vertex of the lake (in the order of height, then vertex id); -1 for <see cref="IsOutside"/> </summary>
         public int MinVertex { get; internal set; } = -1;
-        /// <summary> height of <see cref="MinVertex"/> (leaf: the bottom of the depression) </summary>
+        /// <summary> height of <see cref="MinVertex"/> (leaf: the bottom of the depression; an outlet: its own height) </summary>
         public double MinHeight { get; internal set; }
         /// <summary> the height at which this node begins to exist: a leaf the height of its minimum, an inner node the height of its saddle vertex </summary>
         public double Level { get; internal set; }
@@ -63,11 +69,12 @@ namespace gs
     /// scaling by a power of two. Vertices of equal height are ordered by vertex id (a symbolic perturbation), so a flat area has one deterministic result;
     /// a flat bowl floor shows as leaves of depth 0 that merge at their own height.
     ///
-    /// The boundary of the surface is open: a vertex on a boundary edge is connected to the pseudo node <see cref="OutsideNode"/> at its own height, so
-    /// a lake that reaches the lowest boundary height drains out (<see cref="TerrainBasinNode.IsOpen"/>). A hole of the mesh is a boundary too.
-    /// All boundary vertices join one pseudo node, so above the height at which two valleys each drain to the boundary they are one open node: such a node is not a body
-    /// of water, its volume is the volume of the terrain below the level over those valleys. A boundary vertex that is a local minimum is a leaf of depth 0 and is counted by
-    /// <see cref="LeafCount"/>. A vertex that no triangle uses is not part of the terrain (<see cref="NodeAtLevel"/> gives -1 for it).
+    /// The boundary of the surface is open: the first boundary vertex that a lake reaches gives that lake an outlet (a pseudo leaf,
+    /// <see cref="TerrainBasinNode.IsOutside"/>) at the height of that vertex, and the lake is open (<see cref="TerrainBasinNode.IsOpen"/>): it drains there and
+    /// holds no water above that height. A hole of the mesh is a boundary too. Lakes are the connected components of the sublevel set, so two valleys that drain at different
+    /// places are two nodes until they meet at a saddle; an open node is the terrain below the level over a connected region that reaches the boundary, not a body of water.
+    /// A boundary vertex that is a local minimum is a leaf of depth 0 and is counted by <see cref="LeafCount"/>. A vertex that no triangle uses is not part of
+    /// the terrain (<see cref="NodeAtLevel"/> gives -1 for it).
     ///
     /// Volumes and areas are sums over the triangles below a level in double arithmetic, in a fixed order (repeatable bit for bit); each triangle is
     /// integrated by a closed formula (the error is a small multiple of 2^-52 relative to the triangle's own terms, documented by tests against rational arithmetic),
@@ -78,23 +85,27 @@ namespace gs
     /// </summary>
     public sealed class TerrainBasins
     {
+        /// <summary> the terrain: a triangle mesh that is a height field along <see cref="UpAxis"/> </summary>
         public DMesh3 Terrain;
+        /// <summary> the axis that heights are read along </summary>
         public TerrainUpAxis UpAxis = TerrainUpAxis.Z;
+        /// <summary> polled during the sweep; true cancels <see cref="Compute"/> (null: never) </summary>
         public Func<bool> CancelF = () => false;
 
+        /// <summary> result of the last <see cref="Compute"/> </summary>
         public TerrainBasinsStatus Status { get; private set; }
+        /// <summary> why the last <see cref="Compute"/> failed; empty when it succeeded </summary>
         public string Message { get; private set; } = "";
-        /// <summary> all nodes: leaves and saddles, the pseudo leaf <see cref="OutsideNode"/> at index 0 </summary>
+        /// <summary> all nodes: leaves (depressions and outlets) and saddles; a node always has a higher id than its children </summary>
         public IReadOnlyList<TerrainBasinNode> Nodes { get { return nodes; } }
-        /// <summary> the nodes without a parent: one per connected piece of the terrain that does not touch the boundary, and one open root for everything that drains to the boundary </summary>
+        /// <summary> the nodes without a parent: one per connected piece of the terrain (a piece that touches the boundary has an open root) </summary>
         public IReadOnlyList<int> Roots { get { return roots; } }
-        /// <summary> the number of leaves that are depressions (without <see cref="OutsideNode"/>) </summary>
+        /// <summary> the number of leaves that are local minima (outlets are not counted; a flat floor gives several leaves of depth 0, and a boundary minimum counts too) </summary>
         public int LeafCount { get; private set; }
-        /// <summary> index of the pseudo leaf for the outside (always 0 after a successful Compute) </summary>
-        public const int OutsideNode = 0;
 
         List<TerrainBasinNode> nodes = new List<TerrainBasinNode>();
         List<int> roots = new List<int>();
+        int[] jump = new int[0];
         int[] owner;            // per vertex id: the node that owns the vertex (the lake the vertex joins when it is reached)
         double[] heightOf;      // per vertex id
         // triangles with positive overlay area, grouped by the DFS index of the owner of their lowest vertex, then by that vertex's height
@@ -105,7 +116,7 @@ namespace gs
         public bool Compute()
         {
             nodes = new List<TerrainBasinNode>(); roots = new List<int>();
-            owner = null; heightOf = null; triArea = triZ1 = triZ2 = triZ3 = null; groupStart = null;
+            jump = new int[0]; owner = null; heightOf = null; triArea = triZ1 = triZ2 = triZ3 = null; groupStart = null;
             LeafCount = 0;
             if (Terrain == null || Terrain.TriangleCount == 0 || Enum.IsDefined(typeof(TerrainUpAxis), UpAxis) == false)
                 return Fail(TerrainBasinsStatus.InvalidInput, "no terrain, no triangle or an undefined up axis");
@@ -141,30 +152,49 @@ namespace gs
             for (int i = 0; i < maxV; ++i) pos[i] = -1;
             for (int i = 0; i < n; ++i) pos[order[i]] = i;
 
-            // node 0: the outside
-            nodes.Add(new TerrainBasinNode { Id = 0, IsOutside = true, IsOpen = true, Level = double.NegativeInfinity, MinHeight = double.NegativeInfinity });
             owner = new int[maxV];
             for (int i = 0; i < maxV; ++i) owner[i] = -1;   // -1: the vertex is not used by any triangle
-            var uf = new int[maxV + 1];          // element maxV is the outside
-            var compNode = new int[maxV + 1];
-            for (int i = 0; i <= maxV; ++i) uf[i] = -1;   // -1: not yet reached (a vertex) ; the outside is reached from the start
-            uf[maxV] = maxV; compNode[maxV] = 0;
+            var uf = new int[maxV];
+            var compNode = new int[maxV];
+            for (int i = 0; i < maxV; ++i) uf[i] = -1;      // -1: not yet reached
             int Find(int x)
             {
                 while (uf[x] != x) { uf[x] = uf[uf[x]]; x = uf[x]; }
                 return x;
             }
+
+            // the neighbours that come earlier in the order (a vertex is joined to the lakes of its lower neighbours), in one array: no iterator per vertex.
+            // An edge of two triangles is listed twice; the duplicates fall away in the union-find.
+            var lowStart = new int[n + 1];
+            foreach (int tid in Terrain.TriangleIndices()) {
+                Index3i t = Terrain.GetTriangle(tid);
+                CountLower(pos, t.a, t.b, lowStart); CountLower(pos, t.b, t.c, lowStart); CountLower(pos, t.c, t.a, lowStart);
+            }
+            for (int i = 0; i < n; ++i) lowStart[i + 1] += lowStart[i];
+            var lowFill = new int[n];
+            var lower = new int[lowStart[n]];
+            foreach (int tid in Terrain.TriangleIndices()) {
+                Index3i t = Terrain.GetTriangle(tid);
+                AddLower(pos, t.a, t.b, lowStart, lowFill, lower); AddLower(pos, t.b, t.c, lowStart, lowFill, lower); AddLower(pos, t.c, t.a, lowStart, lowFill, lower);
+            }
+            var isBoundary = new bool[maxV];
+            foreach (int eid in Terrain.EdgeIndices()) {
+                if (Terrain.IsBoundaryEdge(eid) == false) continue;
+                Index2i ev = Terrain.GetEdgeV(eid);
+                isBoundary[ev.a] = true; isBoundary[ev.b] = true;
+            }
+
             var comps = new List<int>();
+            Func<bool> cancel = CancelF;
             for (int oi = 0; oi < n; ++oi) {
-                if ((oi & 0xFFFF) == 0 && CancelF()) return Fail(TerrainBasinsStatus.Cancelled, "cancelled");
+                if ((oi & 0xFFFF) == 0 && cancel != null && cancel()) return Fail(TerrainBasinsStatus.Cancelled, "cancelled");
                 int v = order[oi];
                 comps.Clear();
-                foreach (int u in Terrain.VtxVerticesItr(v)) {
-                    if (u >= maxV || pos[u] < 0 || pos[u] > oi) continue;
-                    int r = Find(u);
+                for (int k = lowStart[oi]; k < lowStart[oi + 1]; ++k) {
+                    int r = Find(lower[k]);
                     if (comps.Contains(r) == false) comps.Add(r);
                 }
-                bool boundary = Terrain.IsBoundaryVertex(v);
+                bool boundary = isBoundary[v];
                 if (comps.Count == 0) {
                     // a local minimum: a new depression; on the boundary it drains at once (depth 0)
                     var leaf = new TerrainBasinNode { Id = nodes.Count, MinVertex = v, MinHeight = h[v], Level = h[v] };
@@ -172,20 +202,26 @@ namespace gs
                     LeafCount++;
                     owner[v] = leaf.Id; uf[v] = v; compNode[v] = leaf.Id;
                     if (boundary == false) continue;
-                    comps.Add(v);   // the new leaf drains at once: fall through to the merge with the outside
+                    comps.Add(v);   // the new leaf drains at once: it gets its outlet below
                 }
+                // a boundary vertex gives every lake that does not drain yet its outlet
+                bool needOutlet = false;
                 if (boundary) {
-                    int ro = Find(maxV);
-                    if (comps.Contains(ro) == false) comps.Add(ro);
+                    needOutlet = true;
+                    foreach (int r in comps) if (nodes[compNode[r]].IsOpen) { needOutlet = false; break; }
                 }
-                if (comps.Count == 1) {
-
+                if (comps.Count == 1 && needOutlet == false) {
                     owner[v] = compNode[comps[0]];
                     uf[v] = comps[0];
                 } else {
-                    var kids = new List<int>(comps.Count);
-                    bool open = false;
+                    var kids = new List<int>(comps.Count + 1);
+                    bool open = needOutlet;
                     foreach (int r in comps) { kids.Add(compNode[r]); open |= nodes[compNode[r]].IsOpen; }
+                    if (needOutlet) {
+                        var outlet = new TerrainBasinNode { Id = nodes.Count, IsOutside = true, IsOpen = true, Level = h[v], MinHeight = h[v] };
+                        nodes.Add(outlet);
+                        kids.Add(outlet.Id);
+                    }
                     kids.Sort();
                     int minV = -1;
                     foreach (int k in kids) {
@@ -193,19 +229,30 @@ namespace gs
                         if (kn.IsOutside) continue;
                         if (minV < 0 || pos[kn.MinVertex] < pos[minV]) minV = kn.MinVertex;
                     }
-                    var m = new TerrainBasinNode { Id = nodes.Count, Children = kids.ToArray(), SaddleVertex = v, Level = h[v], IsOpen = open, MinVertex = minV, MinHeight = minV >= 0 ? h[minV] : h[v] };
+                    var m = new TerrainBasinNode { Id = nodes.Count, ChildIds = kids.ToArray(), SaddleVertex = v, Level = h[v], IsOpen = open, MinVertex = minV, MinHeight = minV >= 0 ? h[minV] : h[v] };
                     nodes.Add(m);
                     foreach (int k in kids) { nodes[k].Parent = m.Id; nodes[k].spill = m.Level; nodes[k].SpillVertex = v; }
-                    // union all into the first (smallest) root; the vertex joins it
+                    // union all lakes into the first discovered one; the vertex joins it
                     int root = comps[0];
                     for (int i = 1; i < comps.Count; ++i) uf[comps[i]] = root;
                     uf[v] = root; compNode[root] = m.Id;
                     owner[v] = m.Id;
                 }
             }
-            for (int i = 0; i < nodes.Count; ++i) if (nodes[i].Parent < 0 && nodes[i].IsOutside == false) roots.Add(i);
+            for (int i = 0; i < nodes.Count; ++i) if (nodes[i].Parent < 0) roots.Add(i);
 
-            // DFS numbering (children in id order); roots in id order, the outside is reached through its parent
+            // skew-binary jump pointers (parent ids are larger than child ids, so one pass from the top): Top() is O(log depth)
+            jump = new int[nodes.Count];
+            var depth = new int[nodes.Count];
+            for (int i = nodes.Count - 1; i >= 0; --i) {
+                int pa = nodes[i].Parent;
+                if (pa < 0) { jump[i] = i; depth[i] = 0; continue; }
+                depth[i] = depth[pa] + 1;
+                int jp = jump[pa];
+                jump[i] = (depth[pa] - depth[jp] == depth[jp] - depth[jump[jp]]) ? jump[jp] : pa;
+            }
+
+            // DFS numbering (children in id order), roots in id order
             int dfs = 0;
             var stack = new Stack<(int node, int child)>();
             var allRoots = new List<int>();
@@ -216,9 +263,9 @@ namespace gs
                     var (nd, ci) = stack.Pop();
                     TerrainBasinNode node = nodes[nd];
                     if (ci < 0) node.DfsIndex = dfs++;
-                    if (ci + 1 < node.Children.Length) {
+                    if (ci + 1 < node.ChildIds.Length) {
                         stack.Push((nd, ci + 1));
-                        stack.Push((node.Children[ci + 1], -1));
+                        stack.Push((node.ChildIds[ci + 1], -1));
                     } else node.DfsEnd = dfs;
                 }
             }
@@ -283,6 +330,19 @@ namespace gs
             return Math.Abs(e1a * e2b - e1b * e2a) * 0.5;
         }
 
+        static void CountLower(int[] pos, int x, int y, int[] lowStart)
+        {
+            if (pos[y] < pos[x]) lowStart[pos[x] + 1]++; else lowStart[pos[y] + 1]++;
+        }
+
+        static void AddLower(int[] pos, int x, int y, int[] lowStart, int[] fill, int[] lower)
+        {
+            int hi = x, lo = y;
+            if (pos[y] > pos[x]) { hi = y; lo = x; }
+            int p = pos[hi];
+            lower[lowStart[p] + fill[p]++] = lo;
+        }
+
         bool Fail(TerrainBasinsStatus s, string msg)
         {
             Status = s; Message = msg;
@@ -306,6 +366,8 @@ namespace gs
         int Top(int node, double level)
         {
             while (true) {
+                int j = jump[node];
+                if (j != node && nodes[j].Level < level) { node = j; continue; }
                 int p = nodes[node].Parent;
                 if (p >= 0 && nodes[p].Level < level) node = p; else return node;
             }
@@ -322,7 +384,7 @@ namespace gs
                 TerrainBasinNode nd = nodes[x];
                 if (nd.IsOutside) continue;
                 if (nd.Level < level) set.Add(Top(x, level));
-                else foreach (int c in nd.Children) stack.Push(c);
+                else foreach (int c in nd.ChildIds) stack.Push(c);
             }
             var list = new List<int>(set);
             list.Sort();
@@ -360,6 +422,7 @@ namespace gs
             TerrainBasinNode nd = nodes[node];
             double lo = nd.IsLeaf ? nd.MinHeight : nd.Level, hi = nd.SpillLevel;
             level = lo;
+            if (double.IsNaN(volume) || nd.IsOpen || nd.IsOutside) return false;
             if (!(volume > 0.0)) return true;
             if (!nd.IsLeaf && VolumeBelow(node, lo) > volume) return false;
             if (double.IsPositiveInfinity(hi)) hi = MaxHeightOf(node);

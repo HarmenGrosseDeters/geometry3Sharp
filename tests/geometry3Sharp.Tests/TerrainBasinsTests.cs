@@ -836,5 +836,88 @@ namespace geometry3Sharp.Tests
             b.CancelF = () => true;
             Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.Cancelled, b.Status);
         }
+
+        [Fact]
+        public void TwoSeparatelyDrainingValleys_AreTwoOutletsAndTwoOpenLakes_NotOne()
+        {
+            // a strip z = 0, 1, 5, 1, 0 between rims: both ends drain on their own; they never meet below 5
+            double[] z = { 0, 1, 5, 1, 0 };
+            var m = GridMesh(4, 2, (i, j) => j == 1 ? z[i] : 100.0);
+            var b = Run(m);
+            int left = 1 * 5 + 0, right = 1 * 5 + 4;
+            Assert.True(b.Nodes.Count(n => n.IsOutside) >= 2);
+            int a = b.NodeAtLevel(left, 2.0), c = b.NodeAtLevel(right, 2.0);
+            Assert.True(a >= 0 && c >= 0 && a != c);
+            Assert.True(b.Nodes[a].IsOpen && b.Nodes[c].IsOpen);
+            // above the ridge they are one lake
+            Assert.Equal(b.NodeAtLevel(left, 6.0), b.NodeAtLevel(right, 6.0));
+        }
+
+        [Fact]
+        public void TryLevelForVolume_RefusesNaN_OpenAndOutletNodes_AndCancelFNullIsTolerated()
+        {
+            var b = new TerrainBasins { Terrain = RimmedGrid(8, (i, j) => (i == 4 && j == 4) ? 0.0 : 20.0), CancelF = null };
+            Assert.True(b.Compute(), b.Message);
+            var pit = b.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
+            Assert.False(b.TryLevelForVolume(pit.Id, double.NaN, out _));
+            Assert.True(b.TryLevelForVolume(pit.Id, 1.0, out double lvl)); Assert.True(lvl > 0.0 && lvl < 20.0);
+            foreach (var n in b.Nodes.Where(n => n.IsOpen || n.IsOutside)) Assert.False(b.TryLevelForVolume(n.Id, 1.0, out _));
+            // a sloping terrain: the node above the bump is open terrain, whatever volume is asked
+            var sl = Run(GridMesh(6, 6, (i, j) => i * 10.0 + ((i == 3 && j == 3) ? -35.0 : 0.0)));
+            var bump = sl.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == -5.0);
+            var op = sl.Nodes[bump.Parent]; Assert.True(op.IsOpen);
+            Assert.False(sl.TryLevelForVolume(op.Id, sl.VolumeBelow(op.Id, op.Level + 5.0), out _));
+        }
+
+        [Fact]
+        public void RootCapacityIsInfinite_AndAClosedRootSolvesTheLevelUpToTheHighestVertex()
+        {
+            var b = Run(RimmedGrid(8, (i, j) => (i == 4 && j == 4) ? 0.0 : 20.0, 100.0));
+            var open = b.Nodes.First(n => n.Parent < 0);
+            Assert.True(double.IsPositiveInfinity(b.Capacity(open.Id)));
+            // a surface without a boundary (a tetrahedron): its only root is a closed node, and the search range ends at the highest vertex
+            var t = new DMesh3();
+            t.AppendVertex(new Vector3d(0, 0, 0)); t.AppendVertex(new Vector3d(4, 0, 1)); t.AppendVertex(new Vector3d(0, 4, 2)); t.AppendVertex(new Vector3d(1, 1, 5));
+            t.AppendTriangle(0, 2, 1); t.AppendTriangle(0, 1, 3); t.AppendTriangle(1, 2, 3); t.AppendTriangle(2, 0, 3);
+            var bt = Run(t);
+            var root = bt.Nodes[bt.Roots[0]];
+            Assert.False(root.IsOpen);
+            double target = bt.VolumeBelow(root.Id, 3.0);
+            Assert.True(target > 0.0);
+            Assert.True(bt.TryLevelForVolume(root.Id, target, out double lvl, 1e-10));
+            Assert.InRange(lvl, 3.0 - 1e-6, 3.0 + 1e-6);
+        }
+
+        [Fact]
+        public void FarSplitProbe_TieKeyOfEqualHeightsDoesNotDependOnTheTriangleOrder()
+        {
+            // heights in {0,1}, rim 3, jittered plan positions, triangles reversed: many equal heights, so the tie order of the last sort key matters
+            for (int seed = 1; seed <= 6; ++seed) {
+                var rnd = new Random(seed);
+                var m = GridMesh(12, 12, (i, j) => (i == 0 || j == 0 || i == 12 || j == 12) ? 3.0 : rnd.Next(0, 2));
+                foreach (int v in m.VertexIndices()) { var p = m.GetVertex(v); m.SetVertex(v, new Vector3d(p.x + 0.6 * (rnd.NextDouble() - 0.5), p.y + 0.6 * (rnd.NextDouble() - 0.5), p.z)); }
+                CheckOrderIndependence(m);
+            }
+        }
+
+        [Fact]
+        public void DeepNestedBasins_NodeAtLevelAgreesWithTheLinearClimb()
+        {
+            // pits at odd i, ridges at even i with growing heights: the tree is a chain of depth ~D
+            int D = 1500, nx = 2 * D;
+            var m = GridMesh(nx, 2, (i, j) => (j != 1 || i == 0 || i == nx) ? 1e6 : ((i & 1) == 1 ? 0.0 : i / 2.0));
+            var b = Run(m);
+            var rnd = new Random(3);
+            for (int t = 0; t < 400; ++t) {
+                int i = 1 + 2 * rnd.Next(0, D);
+                int v = 1 * (nx + 1) + i;
+                double level = rnd.Next(0, D + 1) + 0.5;
+                int node = b.NodeAtLevel(v, level);
+                // linear climb from the leaf that owns the vertex
+                int x = b.Nodes.First(n => n.IsLeaf && !n.IsOutside && n.MinVertex == v).Id;
+                while (b.Nodes[x].Parent >= 0 && b.Nodes[b.Nodes[x].Parent].Level < level) x = b.Nodes[x].Parent;
+                Assert.Equal(x, node);
+            }
+        }
     }
 }
