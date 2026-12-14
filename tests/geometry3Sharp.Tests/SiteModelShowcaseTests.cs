@@ -309,7 +309,6 @@ namespace geometry3Sharp.Tests
 
         // RotatedUtmMillimetre combines extreme scale (1e-3), 3D rotation, and UTM coordinates across all 3D stages.
         [Fact]
-        [Trait("Category", "Slow")]
         public void SiteModel_Pure3DStages_AreInvariantInRotatedUtmMillimetre()
         {
             VerifyPure3DInvariance(Similarity.RotatedUtmMillimetre);

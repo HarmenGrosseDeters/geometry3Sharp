@@ -10,13 +10,26 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
+    public sealed class SiteModelDocGradingFixture
+    {
+        public SiteModelShowcaseExample.TerrainAndGradingResult Grading { get; } =
+            SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck();
+    }
+
     /// <summary>
     /// Runs the examples in docs/examples (linked into this project) and checks the behaviour that
     /// docs/OPERATIONS.md and the examples' comments promise. Each example class needs a test here whose
     /// name starts with the class name, and a link from docs/OPERATIONS.md (see EveryExample_IsTestedAndLinked).
     /// </summary>
-    public class DocExamplesTests
+    public class DocExamplesTests : IClassFixture<SiteModelDocGradingFixture>
     {
+        readonly SiteModelDocGradingFixture _siteModelFixture;
+
+        public DocExamplesTests(SiteModelDocGradingFixture siteModelFixture)
+        {
+            _siteModelFixture = siteModelFixture;
+        }
+
         [Fact]
         public void EveryExample_IsTestedAndLinked()
         {
@@ -1672,14 +1685,10 @@ namespace geometry3Sharp.Tests
             Assert.True(part.PartitionedParallelMs > 0);
         }
 
-        static readonly Lazy<SiteModelShowcaseExample.TerrainAndGradingResult> SiteModelGradingRef =
-            new Lazy<SiteModelShowcaseExample.TerrainAndGradingResult>(
-                () => SiteModelShowcaseExample.RunTerrainGradingAndVolumeCheck());
-
         [Fact]
         public void SiteModelShowcaseExample_GradesUtmSiteAndTetrahedralizesSubsurface()
         {
-            var grading = SiteModelGradingRef.Value;
+            var grading = _siteModelFixture.Grading;
             Assert.False(grading.LocalFrameFallback);
             Assert.True(grading.UsedLocalOrigin != Vector2d.Zero);
             Assert.Equal(3, grading.BreaklineSegments);
@@ -1707,7 +1716,7 @@ namespace geometry3Sharp.Tests
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "g3-sitemodel-docexample-" + Guid.NewGuid().ToString("N"));
             try {
-                var massing = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(SiteModelGradingRef.Value, tempDir);
+                var massing = SiteModelShowcaseExample.BuildSiteMassingAndPrintablePlinth(_siteModelFixture.Grading, tempDir);
                 Assert.Equal("", massing.SiteCleanReason);
                 Assert.Equal("", massing.PrintableAssemblyCleanReason);
                 Assert.True(massing.PrintableTriangles > massing.PrintableGyroidCore.TriangleCount);
