@@ -145,8 +145,10 @@ namespace RealData2DBenchmark
             var tFillRule = asm.GetType("g3.Clipper2.Vendored.FillRule", true)!;
             var ctorClipper = tClipper64.GetConstructor(Type.EmptyTypes)!;
             var addSubject = tClipper64.GetMethod("AddSubject", new[] { tPaths64 })!;
+            var addClip = tClipper64.GetMethod("AddClip", new[] { tPaths64 })!;
             var executePaths = tClipper64.GetMethod("Execute", new[] { tClipType, tFillRule, tPaths64 })!;
             object clipUnion = Enum.Parse(tClipType, "Union");
+            object clipXor = Enum.Parse(tClipType, "Xor");
             object fillNonZero = Enum.Parse(tFillRule, "NonZero");
 
             var repairPaths = tRepair.GetMethod("RepairPaths", BindingFlags.Public | BindingFlags.Static, null, new[] { tPaths64, typeof(bool), typeof(int) }, null)!;
@@ -155,6 +157,9 @@ namespace RealData2DBenchmark
             var fOutOps = tRepair.GetField("LastOutsideFaceSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fDefOps = tRepair.GetField("LastHasDefectSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fEdgeOps = tRepair.GetField("LastHasDefectEdgeSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var fPhase2aOps = tRepair.GetField("LastRepairPhase2aOps", BindingFlags.NonPublic | BindingFlags.Static);
+            var fPhase2bOps = tRepair.GetField("LastRepairPhase2bOps", BindingFlags.NonPublic | BindingFlags.Static);
+            var fTrig = tRepair.GetField("RepairTriggerCount", BindingFlags.NonPublic | BindingFlags.Static);
             var fDisable = tRepair.GetField("DisableForTesting", BindingFlags.NonPublic | BindingFlags.Static);
 
             object MakePath(params long[] coords)
@@ -308,6 +313,99 @@ namespace RealData2DBenchmark
                 {
                     Console.Error.WriteLine($"Diagonal strip scaling check failed at m={m}: defect={defect}, okOn={okOn}, cntOn={cntOn}, okOff={okOff}, cntOff={cntOff}");
                     return 2;
+                }
+            }
+
+            object BuildDiagonalStrips1e7(int mStrips)
+            {
+                const long L10 = 10_000_000L;
+                object paths = ctorPaths.Invoke(new object[] { mStrips });
+                for (int k = 0; k < mStrips; ++k)
+                {
+                    long shift = k * 4L;
+                    addPath.Invoke(paths, new[] {
+                        MakePath(shift, 0L, shift + 2L, 0L, L10 + shift + 2L, L10, L10 + shift, L10)
+                    });
+                }
+                return paths;
+            }
+
+            if (fPhase2aOps != null && fPhase2bOps != null)
+            {
+                Console.WriteLine("=== RepairPaths (Diagonal Strips + Bowtie) Scaling ===");
+                foreach (int m in new[] { 1000, 2000, 4000, 8000 })
+                {
+                    object paths = BuildDiagonalStrips1e7(m);
+                    addPath.Invoke(paths, new[] { MakePath(-100L, 0L, -90L, 10L, -90L, 0L, -100L, 10L) });
+                    var sw = Stopwatch.StartNew();
+                    bool ok = (bool)repairPaths.Invoke(null, new[] { paths, (object)false, (object)20 })!;
+                    sw.Stop();
+                    bool def = (bool)hasDefectPaths.Invoke(null, new[] { paths })!;
+                    long p2a = (long)fPhase2aOps.GetValue(null)!;
+                    long p2b = (long)fPhase2bOps.GetValue(null)!;
+                    Console.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "m={0,4}: ok={1}, defect={2}, ms={3,8:F2}, phase2aOps={4,9}, phase2bOps={5,9}",
+                        m, ok, def, sw.Elapsed.TotalMilliseconds, p2a, p2b));
+                    if (!ok || def)
+                    {
+                        Console.Error.WriteLine($"RepairPaths diagonal strip scaling failed at m={m}");
+                        return 2;
+                    }
+                }
+
+                Console.WriteLine("=== Execute(Xor, NonZero) (Diagonal Strips + Xor Witness) Scaling ===");
+                foreach (int m in new[] { 1000, 2000, 4000, 8000 })
+                {
+                    object subXor = BuildDiagonalStrips1e7(m);
+                    addPath.Invoke(subXor, new[] { MakePath(-994L, 6L, -1003L, 3L, -1003L, 6L, -994L, -6L) });
+                    object clipW = ctorPaths.Invoke(new object[] { 1 });
+                    addPath.Invoke(clipW, new[] { MakePath(-1006L, 0L, -997L, 6L, -1000L, -3L, -1003L, 3L, -994L, 6L, -994L, -6L, -994L, 6L, -1000L, -3L) });
+
+                    object cXor = ctorClipper.Invoke(null);
+                    addSubject.Invoke(cXor, new[] { subXor });
+                    addClip.Invoke(cXor, new[] { clipW });
+                    object outXor = ctorPaths.Invoke(new object[] { m + 4 });
+                    int trigBefore = fTrig != null ? (int)fTrig.GetValue(null)! : 0;
+                    var swOn = Stopwatch.StartNew();
+                    bool okXor = (bool)executePaths.Invoke(cXor, new[] { clipXor, fillNonZero, outXor })!;
+                    swOn.Stop();
+                    int trigDelta = fTrig != null ? (int)fTrig.GetValue(null)! - trigBefore : -1;
+                    bool defXor = (bool)hasDefectPaths.Invoke(null, new[] { outXor })!;
+                    long p2a = (long)fPhase2aOps.GetValue(null)!;
+                    long p2b = (long)fPhase2bOps.GetValue(null)!;
+
+                    double offMs = -1.0;
+                    if (fDisable != null)
+                    {
+                        bool prev = (bool)fDisable.GetValue(null)!;
+                        fDisable.SetValue(null, true);
+                        try
+                        {
+                            object cOff = ctorClipper.Invoke(null);
+                            addSubject.Invoke(cOff, new[] { subXor });
+                            addClip.Invoke(cOff, new[] { clipW });
+                            object outOff = ctorPaths.Invoke(new object[] { m + 4 });
+                            var swOff = Stopwatch.StartNew();
+                            executePaths.Invoke(cOff, new[] { clipXor, fillNonZero, outOff });
+                            swOff.Stop();
+                            offMs = swOff.Elapsed.TotalMilliseconds;
+                        }
+                        finally
+                        {
+                            fDisable.SetValue(null, prev);
+                        }
+                    }
+
+                    Console.WriteLine(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "m={0,4}: execOnMs={1,8:F2}, execOffMs={2,8:F2}, phase2aOps={3,9}, phase2bOps={4,9}, triggerDelta={5}, ok={6}, defect={7}",
+                        m, swOn.Elapsed.TotalMilliseconds, offMs, p2a, p2b, trigDelta, okXor, defXor));
+                    if (!okXor || defXor || trigDelta != 1)
+                    {
+                        Console.Error.WriteLine($"Execute(Xor) diagonal strip scaling failed at m={m}");
+                        return 2;
+                    }
                 }
             }
             return 0;

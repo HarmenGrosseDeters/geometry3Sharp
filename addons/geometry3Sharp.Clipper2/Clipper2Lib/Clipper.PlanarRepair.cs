@@ -3,6 +3,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 #if USINGZ
@@ -20,11 +21,14 @@ namespace g3.Clipper2.Vendored
   internal static class ClipperPlanarRepair
   {
     [ThreadStatic] internal static bool DisableForTesting;
+    [ThreadStatic] internal static bool SkipRepairOnlyForTesting;
     [ThreadStatic] internal static int RepairTriggerCount;
     [ThreadStatic] internal static int LastRepairRounds;
     [ThreadStatic] internal static long LastOutsideFaceSweepOps;
     [ThreadStatic] internal static long LastHasDefectSweepOps;
     [ThreadStatic] internal static long LastHasDefectEdgeSweepOps;
+    [ThreadStatic] internal static long LastRepairPhase2aOps;
+    [ThreadStatic] internal static long LastRepairPhase2bOps;
     // Optional per-thread repair area log (null by default -> zero overhead).
     // When non-null, appends 4 doubles per successful repair: preGridSq, postGridSq, absDeltaGridSq, signedDeltaGridSq.
     [ThreadStatic] internal static List<double>? RepairEventLog;
@@ -94,16 +98,6 @@ namespace g3.Clipper2.Vendored
       }
     }
 
-    private struct BvhNode
-    {
-      public long MinX;
-      public long MinY;
-      public long MaxX;
-      public long MaxY;
-      public int LeftOrStart;
-      public int RightOrCount; // >= 0 => internal (Right child index), < 0 => leaf (~count)
-    }
-
     private struct RayEntry
     {
       public Point64 Origin;
@@ -125,6 +119,8 @@ namespace g3.Clipper2.Vendored
       public int Left;
       public int Right;
       public int Height;
+      public int Prev;
+      public int Next;
     }
 
     private struct RingInfo
@@ -185,48 +181,368 @@ namespace g3.Clipper2.Vendored
     // Public Entry Points: Exact Integer-Lattice Validator
     // -------------------------------------------------------------------------
 
+    private const long SafeCrossCoord = 1L << 51;
+    private const ulong SafeCrossSpan = 1UL << 52;
+    private const double FourU53 = 4.4408920985006262e-16; // 4 * 2^-53
+    private const int MaxRetainedScratchCap = 65536;
+
+    private sealed class DefectScratch
+    {
+      public bool InUse;
+      public RingInfo[] Rings = Array.Empty<RingInfo>();
+      public Seg[] Segs = Array.Empty<Seg>();
+      public int[] NextSeg = Array.Empty<int>();
+      public long[] VKeyX = Array.Empty<long>();
+      public long[] VKeyY = Array.Empty<long>();
+      public int[] VCount = Array.Empty<int>();
+      public int[] VStamp = Array.Empty<int>();
+      public int Stamp = 1;
+      public SweepEdge[] SweepEdges = Array.Empty<SweepEdge>();
+      public int[] HorzOrder = Array.Empty<int>();
+      public int[] InsOrder = Array.Empty<int>();
+      public int[] HeapChain = Array.Empty<int>();
+      public long[] HeapHiY = Array.Empty<long>();
+      public int[] EndBuf = Array.Empty<int>();
+      public int[] AdvBuf = Array.Empty<int>();
+      public long[] Keys = Array.Empty<long>();
+      public AvlNode[] AvlNodes = Array.Empty<AvlNode>();
+      public int[] LeftmostEdge = Array.Empty<int>();
+      public int[] EdgeLeftmostRing = Array.Empty<int>();
+      public int[] WOut = Array.Empty<int>();
+      public int[] Container = Array.Empty<int>();
+      public bool[] Processed = Array.Empty<bool>();
+      public int[] Stack = new int[64];
+      public bool[] LeftStack = new bool[64];
+      public int[] PopStack = new int[64];
+
+      public void EnsureRingCap(int m)
+      {
+        int cap = Math.Max(16, Math.Max(m, Rings.Length * 2));
+        if (Rings.Length < m) Array.Resize(ref Rings, cap);
+        if (LeftmostEdge.Length < m) LeftmostEdge = new int[cap];
+        if (WOut.Length < m) WOut = new int[cap];
+        if (Container.Length < m) Container = new int[cap];
+        if (Processed.Length < m) Processed = new bool[cap];
+      }
+
+      public void EnsureSegCap(int e)
+      {
+        int cap = Math.Max(e, 32);
+        if (Segs.Length < e) Segs = new Seg[cap];
+        if (NextSeg.Length < e) NextSeg = new int[cap];
+        if (SweepEdges.Length < e) SweepEdges = new SweepEdge[cap];
+        if (HorzOrder.Length < e) HorzOrder = new int[cap];
+        if (InsOrder.Length < e) InsOrder = new int[cap];
+        if (HeapChain.Length < e) HeapChain = new int[cap];
+        if (HeapHiY.Length < e) HeapHiY = new long[cap];
+        if (EndBuf.Length < e) EndBuf = new int[cap];
+        if (AdvBuf.Length < e) AdvBuf = new int[cap];
+        if (Keys.Length < e) Keys = new long[cap];
+        if (AvlNodes.Length < e) AvlNodes = new AvlNode[cap];
+        if (EdgeLeftmostRing.Length < e) EdgeLeftmostRing = new int[cap];
+      }
+
+      public int NextVertexStamp(int totalSegs, out int mask)
+      {
+        long target = (long) totalSegs * 2L;
+        int cap = 16;
+        while (cap < target && cap < (1 << 29)) cap <<= 1;
+        if (VStamp.Length < cap)
+        {
+          VKeyX = new long[cap];
+          VKeyY = new long[cap];
+          VCount = new int[cap];
+          VStamp = new int[cap];
+          Stamp = 1;
+        }
+        else
+        {
+          Stamp++;
+          if (Stamp == int.MaxValue || Stamp <= 0)
+          {
+            Array.Clear(VStamp, 0, VStamp.Length);
+            Stamp = 1;
+          }
+        }
+        mask = cap - 1;
+        return Stamp;
+      }
+
+      public void ReleaseLargeIfNeeded()
+      {
+        if (Rings.Length > MaxRetainedScratchCap) Rings = Array.Empty<RingInfo>();
+        if (LeftmostEdge.Length > MaxRetainedScratchCap)
+        {
+          LeftmostEdge = Array.Empty<int>();
+          WOut = Array.Empty<int>();
+          Container = Array.Empty<int>();
+          Processed = Array.Empty<bool>();
+        }
+        if (Segs.Length > MaxRetainedScratchCap)
+        {
+          Segs = Array.Empty<Seg>();
+          NextSeg = Array.Empty<int>();
+          SweepEdges = Array.Empty<SweepEdge>();
+          HorzOrder = Array.Empty<int>();
+          InsOrder = Array.Empty<int>();
+          HeapChain = Array.Empty<int>();
+          HeapHiY = Array.Empty<long>();
+          EndBuf = Array.Empty<int>();
+          AdvBuf = Array.Empty<int>();
+          Keys = Array.Empty<long>();
+          AvlNodes = Array.Empty<AvlNode>();
+          EdgeLeftmostRing = Array.Empty<int>();
+        }
+        if (VStamp.Length > MaxRetainedScratchCap * 2)
+        {
+          VKeyX = Array.Empty<long>();
+          VKeyY = Array.Empty<long>();
+          VCount = Array.Empty<int>();
+          VStamp = Array.Empty<int>();
+          Stamp = 1;
+        }
+      }
+    }
+
+    [ThreadStatic] private static DefectScratch? _defectScratch;
+
+    private static DefectScratch AcquireDefectScratch()
+    {
+      DefectScratch? s = _defectScratch;
+      if (s == null)
+      {
+        s = new DefectScratch();
+        _defectScratch = s;
+      }
+      else if (s.InUse)
+      {
+        return new DefectScratch();
+      }
+      s.InUse = true;
+      return s;
+    }
+
+    private static void ReleaseDefectScratch(DefectScratch s)
+    {
+      if (ReferenceEquals(s, _defectScratch))
+      {
+        s.ReleaseLargeIfNeeded();
+        s.InUse = false;
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int HashPointSlot(long x, long y, int mask)
+    {
+      unchecked
+      {
+        ulong h = ((ulong) x * 0x9E3779B97F4A7C15UL) ^ ((ulong) y * 0xBF58476D1CE4E5B9UL);
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9UL;
+        h ^= h >> 27;
+        return (int) (h & (ulong) mask);
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int FastCrossSign(Point64 a, Point64 b, Point64 c, Point64 d)
+    {
+      if (unchecked((ulong) a.X + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) a.Y + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) b.X + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) b.Y + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) c.X + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) c.Y + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) d.X + (ulong) SafeCrossCoord) <= SafeCrossSpan &&
+          unchecked((ulong) d.Y + (ulong) SafeCrossCoord) <= SafeCrossSpan)
+      {
+        long dx1 = b.X - a.X;
+        long dy1 = b.Y - a.Y;
+        long dx2 = d.X - c.X;
+        long dy2 = d.Y - c.Y;
+        double p1 = (double) dx1 * (double) dy2;
+        double p2 = (double) dy1 * (double) dx2;
+        double det = p1 - p2;
+        double err = FourU53 * (Math.Abs(p1) + Math.Abs(p2));
+        if (det > err) return 1;
+        if (det < -err) return -1;
+      }
+      return Int192.CrossDiff(a, b, c, d).Sign;
+    }
+
+    // Exact O(V) equivalence for a single simple strictly-CCW convex ring:
+    // Every consecutive turn has turning angle theta_i in [0, pi) (cross >= 0, forward dot > 0 if collinear),
+    // and Y-direction transitions from negative to positive exactly once (total turning angle = 2*pi, no self-crossings).
+    private static bool IsCleanConvexSingleRing(Path64 p)
+    {
+      int n = p.Count;
+      if (n < 3) return false;
+      int firstDir = 0;
+      int prevDir = 0;
+      int upTransitions = 0;
+      Point64 prev = p[n - 1];
+      Point64 a = p[0];
+      for (int i = 0; i < n; ++i)
+      {
+        Point64 b = p[i + 1 < n ? i + 1 : 0];
+        if (a.X == b.X && a.Y == b.Y)
+          return false;
+
+        int cs = FastCrossSign(prev, a, a, b);
+        if (cs < 0)
+          return false;
+        if (cs == 0 && DotDiff(prev, a, a, b).Sign <= 0)
+          return false;
+
+        int dy = b.Y.CompareTo(a.Y);
+        if (dy != 0)
+        {
+          if (firstDir == 0)
+          {
+            firstDir = dy;
+          }
+          else if (prevDir < 0 && dy > 0)
+          {
+            upTransitions++;
+            if (upTransitions > 1) return false;
+          }
+          prevDir = dy;
+        }
+        prev = a;
+        a = b;
+      }
+      if (firstDir == 0) return false;
+      if (prevDir < 0 && firstDir > 0) upTransitions++;
+      return upTransitions == 1;
+    }
+
     public static bool HasDefect(PolyTree64 tree)
     {
-      var rings = new List<RingInfo>();
-      CollectTreeRings(tree, 0, -1, rings);
-      if (rings.Count == 0)
-      {
-        LastHasDefectSweepOps = 0;
-        LastHasDefectEdgeSweepOps = 0;
+      LastHasDefectSweepOps = 0;
+      LastHasDefectEdgeSweepOps = 0;
+      if (tree.Count == 0)
         return false;
+
+      if (tree.Count == 1)
+      {
+        PolyPath64 c0 = tree.Child(0);
+        if (c0.Count == 0 && c0.Polygon != null)
+        {
+          Path64 p = c0.Polygon;
+          Int192 ta = InternalClipper.ExactTwiceArea(p);
+          if (p.Count < 3 || ta.Sign <= 0)
+            return true;
+          if (IsCleanConvexSingleRing(p))
+            return false;
+
+          DefectScratch singleScratch = AcquireDefectScratch();
+          try
+          {
+            singleScratch.EnsureRingCap(1);
+            singleScratch.Rings[0] = new RingInfo
+            {
+              Path = p,
+              TwiceArea = ta,
+              MinY = 0,
+              Depth = 0,
+              ParentIdx = -1
+            };
+            return HasDefectInternal(singleScratch, 1, checkHierarchy: true);
+          }
+          finally
+          {
+            Array.Clear(singleScratch.Rings, 0, 1);
+            ReleaseDefectScratch(singleScratch);
+          }
+        }
       }
-      return HasDefectInternal(rings, checkHierarchy: true);
+
+      DefectScratch scratch = AcquireDefectScratch();
+      int ringCount = 0;
+      try
+      {
+        CollectTreeRings(tree, 0, -1, scratch, ref ringCount);
+        if (ringCount == 0)
+          return false;
+        return HasDefectInternal(scratch, ringCount, checkHierarchy: true);
+      }
+      finally
+      {
+        if (ringCount > 0)
+          Array.Clear(scratch.Rings, 0, Math.Min(ringCount, scratch.Rings.Length));
+        ReleaseDefectScratch(scratch);
+      }
     }
 
     public static bool HasDefect(Paths64 paths)
     {
-      if (paths.Count == 0)
-      {
-        LastHasDefectSweepOps = 0;
-        LastHasDefectEdgeSweepOps = 0;
+      LastHasDefectSweepOps = 0;
+      LastHasDefectEdgeSweepOps = 0;
+      int m = paths.Count;
+      if (m == 0)
         return false;
-      }
-      var rings = new List<RingInfo>(paths.Count);
-      for (int i = 0; i < paths.Count; ++i)
+
+      if (m == 1)
       {
-        Path64 p = paths[i];
-        Rect64 b = ComputeBounds(p);
-        rings.Add(new RingInfo
+        Path64 p = paths[0];
+        Int192 ta = InternalClipper.ExactTwiceArea(p);
+        if (p.Count < 3 || ta.Sign <= 0)
+          return true;
+        if (IsCleanConvexSingleRing(p))
+          return false;
+
+        DefectScratch singleScratch = AcquireDefectScratch();
+        try
         {
-          Path = p,
-          TwiceArea = InternalClipper.ExactTwiceArea(p),
-          MinX = b.left,
-          MinY = b.top,
-          MaxX = b.right,
-          MaxY = b.bottom,
-          Depth = 0,
-          ParentIdx = -1
-        });
+          singleScratch.EnsureRingCap(1);
+          singleScratch.Rings[0] = new RingInfo
+          {
+            Path = p,
+            TwiceArea = ta,
+            MinY = 0,
+            Depth = 0,
+            ParentIdx = -1
+          };
+          return HasDefectInternal(singleScratch, 1, checkHierarchy: false);
+        }
+        finally
+        {
+          Array.Clear(singleScratch.Rings, 0, 1);
+          ReleaseDefectScratch(singleScratch);
+        }
       }
-      return HasDefectInternal(rings, checkHierarchy: false);
+
+      DefectScratch scratch = AcquireDefectScratch();
+      try
+      {
+        scratch.EnsureRingCap(m);
+        for (int i = 0; i < m; ++i)
+        {
+          Path64 p = paths[i];
+          Int192 ta = InternalClipper.ExactTwiceArea(p);
+          if (p.Count < 3 || ta.IsZero)
+            return true;
+          scratch.Rings[i] = new RingInfo
+          {
+            Path = p,
+            TwiceArea = ta,
+            MinY = ComputeMinY(p),
+            Depth = 0,
+            ParentIdx = -1
+          };
+        }
+        return HasDefectInternal(scratch, m, checkHierarchy: false);
+      }
+      finally
+      {
+        if (m > 0)
+          Array.Clear(scratch.Rings, 0, Math.Min(m, scratch.Rings.Length));
+        ReleaseDefectScratch(scratch);
+      }
     }
 
-    private static void CollectTreeRings(PolyPath64 node, int depth, int parentRingIdx, List<RingInfo> rings)
+    private static void CollectTreeRings(
+      PolyPath64 node, int depth, int parentRingIdx, DefectScratch scratch, ref int ringCount)
     {
       for (int i = 0; i < node.Count; ++i)
       {
@@ -235,23 +551,33 @@ namespace g3.Clipper2.Vendored
         if (child.Polygon != null)
         {
           Path64 p = child.Polygon;
-          Rect64 b = ComputeBounds(p);
-          curIdx = rings.Count;
-          rings.Add(new RingInfo
+          curIdx = ringCount++;
+          scratch.EnsureRingCap(ringCount);
+          scratch.Rings[curIdx] = new RingInfo
           {
             Path = p,
             TwiceArea = InternalClipper.ExactTwiceArea(p),
-            MinX = b.left,
-            MinY = b.top,
-            MaxX = b.right,
-            MaxY = b.bottom,
+            MinY = ComputeMinY(p),
             Depth = depth,
             ParentIdx = parentRingIdx
-          });
+          };
         }
         if (child.Count > 0)
-          CollectTreeRings(child, child.Polygon != null ? depth + 1 : depth, curIdx, rings);
+          CollectTreeRings(child, child.Polygon != null ? depth + 1 : depth, curIdx, scratch, ref ringCount);
       }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long ComputeMinY(Path64 path)
+    {
+      if (path.Count == 0) return 0;
+      long minY = path[0].Y;
+      for (int i = 1; i < path.Count; ++i)
+      {
+        long y = path[i].Y;
+        if (y < minY) minY = y;
+      }
+      return minY;
     }
 
     private static Rect64 ComputeBounds(Path64 path)
@@ -270,12 +596,13 @@ namespace g3.Clipper2.Vendored
       return new Rect64(minX, minY, maxX, maxY);
     }
 
-    private static bool HasDefectInternal(List<RingInfo> rings, bool checkHierarchy)
+    private static bool HasDefectInternal(DefectScratch scratch, int ringCount, bool checkHierarchy)
     {
       LastHasDefectSweepOps = 0;
       LastHasDefectEdgeSweepOps = 0;
+      RingInfo[] rings = scratch.Rings;
       int totalSegs = 0;
-      for (int r = 0; r < rings.Count; ++r)
+      for (int r = 0; r < ringCount; ++r)
       {
         RingInfo ri = rings[r];
         if (ri.Path.Count < 3 || ri.TwiceArea.IsZero)
@@ -291,31 +618,49 @@ namespace g3.Clipper2.Vendored
 
       if (totalSegs == 0) return false;
 
-      // Build segment array + vertex frequency table in O(V)
-      var segs = new Seg[totalSegs];
-      var vertCounts = new Dictionary<PtKey, int>(totalSegs);
+      scratch.EnsureSegCap(totalSegs);
+      Seg[] segs = scratch.Segs;
+      int vStampMask;
+      int vStamp = scratch.NextVertexStamp(totalSegs, out vStampMask);
+      long[] vKeyX = scratch.VKeyX;
+      long[] vKeyY = scratch.VKeyY;
+      int[] vCount = scratch.VCount;
+      int[] vStamps = scratch.VStamp;
+      bool anySharedVertex = false;
+
       int si = 0;
       int ringStart = 0;
-      for (int r = 0; r < rings.Count; ++r)
+      for (int r = 0; r < ringCount; ++r)
       {
         Path64 p = rings[r].Path;
         int n = p.Count;
+        Point64 prev = p[n - 1];
+        Point64 a = p[0];
         for (int i = 0; i < n; ++i)
         {
-          Point64 a = p[i];
           Point64 b = p[i + 1 < n ? i + 1 : 0];
           if (a.X == b.X && a.Y == b.Y)
             return true; // zero-length degenerate edge
-          Point64 prev = p[i == 0 ? n - 1 : i - 1];
-          if (Int192.CrossDiff(prev, a, a, b).IsZero && DotDiff(prev, a, a, b).Sign < 0)
+          if (FastCrossSign(prev, a, a, b) == 0 && DotDiff(prev, a, a, b).Sign < 0)
             return true; // 180-degree foldback at any vertex (including degree-2)
 
-          var keyA = new PtKey(a);
-          if (vertCounts.TryGetValue(keyA, out int cnt))
-            vertCounts[keyA] = cnt + 1;
-          else
-            vertCounts[keyA] = 1;
+          int slot = HashPointSlot(a.X, a.Y, vStampMask);
+          while (vStamps[slot] == vStamp)
+          {
+            if (vKeyX[slot] == a.X && vKeyY[slot] == a.Y)
+            {
+              vCount[slot]++;
+              anySharedVertex = true;
+              goto VertInserted;
+            }
+            slot = (slot + 1) & vStampMask;
+          }
+          vStamps[slot] = vStamp;
+          vKeyX[slot] = a.X;
+          vKeyY[slot] = a.Y;
+          vCount[slot] = 1;
 
+        VertInserted:
           segs[si] = new Seg
           {
             A = a,
@@ -329,34 +674,49 @@ namespace g3.Clipper2.Vendored
           };
           segs[si].ComputeBounds();
           si++;
+          prev = a;
+          a = b;
         }
         ringStart += n;
       }
 
-      // Check shared vertices (count >= 2) for cyclic ray interleaving pinches or coincident rays
-      if (HasVertexPinchDefect(segs, vertCounts))
+      // Check shared vertices (count >= 2) only when any shared vertex exists
+      if (anySharedVertex && HasVertexPinchDefect(segs, totalSegs, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask))
         return true;
 
-      // Exact O(E log E) Shamos-Hoey Y-sweep checks all crossings, vertex-on-interior T-junctions, and collinear overlaps
-      if (HasEdgePairDefect(segs))
-        return true;
-
-      // All boundaries are clean, simple, and non-crossing. Verify nesting & zero region overlap via exact witnesses.
-      if (HasHierarchyOrOverlapDefect(rings, checkHierarchy))
+      // Exact single fused O((C + H) log C + E) monotone-chain sweep checks edge crossings, T-junctions, collinear overlaps,
+      // and (for multi-ring inputs) exterior winding and parent-ring hierarchy in one pass.
+      if (HasEdgePairAndNestingDefect(scratch, totalSegs, ringCount, checkHierarchy, anySharedVertex, vStamp, vStampMask))
         return true;
 
       return false;
     }
 
-    private static bool HasVertexPinchDefect(Seg[] segs, Dictionary<PtKey, int> vertCounts)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int LookupVertexCount(
+      long x, long y, long[] vKeyX, long[] vKeyY, int[] vCount, int[] vStamps, int vStamp, int vStampMask)
+    {
+      int slot = HashPointSlot(x, y, vStampMask);
+      while (vStamps[slot] == vStamp)
+      {
+        if (vKeyX[slot] == x && vKeyY[slot] == y)
+          return vCount[slot];
+        slot = (slot + 1) & vStampMask;
+      }
+      return 0;
+    }
+
+    private static bool HasVertexPinchDefect(
+      Seg[] segs, int totalSegs,
+      long[] vKeyX, long[] vKeyY, int[] vCount, int[] vStamps, int vStamp, int vStampMask)
     {
       var multiIdx = new Dictionary<PtKey, List<RayEntry>>();
-      for (int i = 0; i < segs.Length; ++i)
+      for (int i = 0; i < totalSegs; ++i)
       {
         Seg s = segs[i];
-        var ka = new PtKey(s.A);
-        if (vertCounts[ka] >= 2)
+        if (LookupVertexCount(s.A.X, s.A.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) >= 2)
         {
+          var ka = new PtKey(s.A);
           if (!multiIdx.TryGetValue(ka, out var listA))
           {
             listA = new List<RayEntry>(4);
@@ -371,9 +731,9 @@ namespace g3.Clipper2.Vendored
           });
         }
 
-        var kb = new PtKey(s.B);
-        if (vertCounts[kb] >= 2)
+        if (LookupVertexCount(s.B.X, s.B.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) >= 2)
         {
+          var kb = new PtKey(s.B);
           if (!multiIdx.TryGetValue(kb, out var listB))
           {
             listB = new List<RayEntry>(4);
@@ -429,101 +789,409 @@ namespace g3.Clipper2.Vendored
       return false;
     }
 
-    private static bool HasEdgePairDefect(Seg[] segs)
+    private static void SortEndBufByHiX(SweepEdge[] edges, long[] keys, int[] endBuf, int count)
     {
-      int segCount = segs.Length;
-      if (segCount < 2) return false;
-
-      int nonHorzCount = 0;
-      int horzCount = 0;
-      for (int i = 0; i < segCount; ++i)
+      if (count <= 1) return;
+      if (count <= 16)
       {
-        if (segs[i].A.Y != segs[i].B.Y) nonHorzCount++;
-        else horzCount++;
-      }
-
-      var sweepEdges = new SweepEdge[nonHorzCount];
-      int[] horzOrder = horzCount > 0 ? new int[horzCount] : Array.Empty<int>();
-      int ne = 0;
-      int he = 0;
-      for (int i = 0; i < segCount; ++i)
-      {
-        Seg s = segs[i];
-        if (s.A.Y != s.B.Y)
+        for (int i = 1; i < count; ++i)
         {
-          bool down = s.A.Y > s.B.Y;
-          sweepEdges[ne++] = new SweepEdge
+          int cur = endBuf[i];
+          long cx = edges[cur].Hi.X;
+          int j = i - 1;
+          while (j >= 0 && edges[endBuf[j]].Hi.X > cx)
           {
-            Lo = down ? s.B : s.A,
-            Hi = down ? s.A : s.B,
-            Payload = i,
-            IsDownward = down
-          };
+            endBuf[j + 1] = endBuf[j];
+            j--;
+          }
+          endBuf[j + 1] = cur;
         }
-        else
+        return;
+      }
+      for (int i = 0; i < count; ++i)
+        keys[i] = edges[endBuf[i]].Hi.X;
+      Array.Sort(keys, endBuf, 0, count);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ChainHeapPush(
+      int[] heapChain, long[] heapHiY, ref int heapCount, int chainId, long hiY, ref long ops)
+    {
+      int i = heapCount++;
+      while (i > 0)
+      {
+        int p = (i - 1) >> 1;
+        ops++;
+        if (heapHiY[p] <= hiY) break;
+        heapChain[i] = heapChain[p];
+        heapHiY[i] = heapHiY[p];
+        i = p;
+      }
+      heapChain[i] = chainId;
+      heapHiY[i] = hiY;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ChainHeapSiftDown(
+      int[] heapChain, long[] heapHiY, int heapCount, int i, int chainId, long hiY, ref long ops)
+    {
+      int half = heapCount >> 1;
+      while (i < half)
+      {
+        int left = (i << 1) + 1;
+        int right = left + 1;
+        int best = left;
+        long bestY = heapHiY[left];
+        if (right < heapCount && heapHiY[right] < bestY)
         {
-          horzOrder[he++] = i;
+          best = right;
+          bestY = heapHiY[right];
+        }
+        ops++;
+        if (hiY <= bestY) break;
+        heapChain[i] = heapChain[best];
+        heapHiY[i] = bestY;
+        i = best;
+      }
+      heapChain[i] = chainId;
+      heapHiY[i] = hiY;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ChainHeapPop(
+      int[] heapChain, long[] heapHiY, ref int heapCount, ref long ops)
+    {
+      int top = heapChain[0];
+      int n = --heapCount;
+      if (n > 0)
+        ChainHeapSiftDown(heapChain, heapHiY, n, 0, heapChain[n], heapHiY[n], ref ops);
+      return top;
+    }
+
+    private static void SortInsOrderByLoYActiveEdge(SweepEdge[] edges, long[] keys, int[] order, int count)
+    {
+      for (int i = 0; i < count; ++i)
+      {
+        order[i] = i;
+        keys[i] = edges[i].Lo.Y;
+      }
+      if (count <= 1) return;
+      Array.Sort(keys, order, 0, count);
+      int start = 0;
+      while (start < count)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < count && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          int a = order[start], b = order[start + 1];
+          if (CompareActiveEdges(in edges[a], a, in edges[b], b) > 0)
+          {
+            order[start] = b;
+            order[start + 1] = a;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              int cur = order[i];
+              int j = i - 1;
+              while (j >= start && CompareActiveEdges(in edges[order[j]], order[j], in edges[cur], cur) > 0)
+              {
+                order[j + 1] = order[j];
+                j--;
+              }
+              order[j + 1] = cur;
+            }
+          }
+          else
+          {
+            Array.Sort(order, start, len, new SweepActiveEdgeComparer(edges));
+          }
+        }
+        start = end;
+      }
+    }
+
+    private static void SortHorzOrderByMinYMinXMaxX(Seg[] segs, long[] keys, int[] horzOrder, int horzCount)
+    {
+      if (horzCount <= 1) return;
+      for (int i = 0; i < horzCount; ++i)
+        keys[i] = segs[horzOrder[i]].MinY;
+      Array.Sort(keys, horzOrder, 0, horzCount);
+      int start = 0;
+      while (start < horzCount)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < horzCount && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          int a = horzOrder[start], b = horzOrder[start + 1];
+          long ax = segs[a].MinX, bx = segs[b].MinX;
+          if (ax > bx || (ax == bx && (segs[a].MaxX > segs[b].MaxX || (segs[a].MaxX == segs[b].MaxX && a > b))))
+          {
+            horzOrder[start] = b;
+            horzOrder[start + 1] = a;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              int cur = horzOrder[i];
+              long cx0 = segs[cur].MinX, cx1 = segs[cur].MaxX;
+              int j = i - 1;
+              while (j >= start)
+              {
+                int prev = horzOrder[j];
+                long px0 = segs[prev].MinX, px1 = segs[prev].MaxX;
+                if (px0 > cx0 || (px0 == cx0 && (px1 > cx1 || (px1 == cx1 && prev > cur))))
+                {
+                  horzOrder[j + 1] = prev;
+                  j--;
+                }
+                else break;
+              }
+              horzOrder[j + 1] = cur;
+            }
+          }
+          else
+          {
+            Array.Sort(horzOrder, start, len, new HorzSegComparer(segs));
+          }
+        }
+        start = end;
+      }
+    }
+
+    private static bool HasEdgePairAndNestingDefect(
+      DefectScratch scratch, int segCount, int ringCount, bool checkHierarchy,
+      bool anySharedVertex, int vStamp, int vStampMask)
+    {
+      if (segCount < 2) return false;
+      Seg[] segs = scratch.Segs;
+      int[] nextSeg = scratch.NextSeg;
+      RingInfo[] rings = scratch.Rings;
+      SweepEdge[] sweepEdges = scratch.SweepEdges;
+      int[] horzOrder = scratch.HorzOrder;
+      int[] leftmostEdge = scratch.LeftmostEdge;
+      int[] edgeLeftmostRing = scratch.EdgeLeftmostRing;
+      long[] vKeyX = scratch.VKeyX;
+      long[] vKeyY = scratch.VKeyY;
+      int[] vCount = scratch.VCount;
+      int[] vStamps = scratch.VStamp;
+
+      bool trackNesting = ringCount >= 2;
+      if (trackNesting)
+      {
+        for (int r = 0; r < ringCount; ++r)
+        {
+          leftmostEdge[r] = -1;
+          scratch.Processed[r] = false;
         }
       }
 
-      int[] insOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
-      int[] delOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
-      for (int i = 0; i < nonHorzCount; ++i)
+      int chainCount = 0;
+      int horzCount = 0;
+      int ringOff = 0;
+      for (int r = 0; r < ringCount; ++r)
       {
-        insOrder[i] = i;
-        delOrder[i] = i;
-      }
-      if (nonHorzCount > 1)
-      {
-        Array.Sort(insOrder, new SweepLoYXComparer(sweepEdges));
-        Array.Sort(delOrder, new SweepHiYXComparer(sweepEdges));
-      }
-      if (horzCount > 1)
-        Array.Sort(horzOrder, new HorzSegComparer(segs));
+        int n = rings[r].Path.Count;
+        long rMinY = trackNesting ? rings[r].MinY : 0;
+        for (int i = 0; i < n; ++i)
+        {
+          int segIdx = ringOff + i;
+          Seg s = segs[segIdx];
+          if (s.A.Y == s.B.Y)
+          {
+            horzOrder[horzCount++] = segIdx;
+            nextSeg[segIdx] = -1;
+            continue;
+          }
 
-      AvlNode[] avlNodes = nonHorzCount > 0 ? new AvlNode[nonHorzCount] : Array.Empty<AvlNode>();
-      int[] stack = new int[64];
-      bool[] leftStack = new bool[64];
-      int[] popStack = new int[64];
+          int prevRing = ringOff + (i > 0 ? i - 1 : n - 1);
+          int nextRing = ringOff + (i + 1 < n ? i + 1 : 0);
+          bool down = s.A.Y > s.B.Y;
+          Point64 lo;
+          Point64 hi;
+          bool hasPrev;
+
+          if (!down)
+          {
+            lo = s.A;
+            hi = s.B;
+            bool contNext = segs[nextRing].A.Y < segs[nextRing].B.Y &&
+              (!anySharedVertex || LookupVertexCount(hi.X, hi.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) == 1);
+            nextSeg[segIdx] = contNext ? nextRing : -1;
+            hasPrev = segs[prevRing].A.Y < segs[prevRing].B.Y &&
+              (!anySharedVertex || LookupVertexCount(lo.X, lo.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) == 1);
+          }
+          else
+          {
+            lo = s.B;
+            hi = s.A;
+            bool contPrev = segs[prevRing].A.Y > segs[prevRing].B.Y &&
+              (!anySharedVertex || LookupVertexCount(hi.X, hi.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) == 1);
+            nextSeg[segIdx] = contPrev ? prevRing : -1;
+            hasPrev = segs[nextRing].A.Y > segs[nextRing].B.Y &&
+              (!anySharedVertex || LookupVertexCount(lo.X, lo.Y, vKeyX, vKeyY, vCount, vStamps, vStamp, vStampMask) == 1);
+          }
+
+          if (!hasPrev)
+          {
+            int c = chainCount++;
+            sweepEdges[c] = new SweepEdge
+            {
+              Lo = lo,
+              Hi = hi,
+              Payload = segIdx,
+              IsDownward = down
+            };
+            edgeLeftmostRing[c] = -1;
+            if (trackNesting && lo.Y == rMinY)
+            {
+              int best = leftmostEdge[r];
+              if (best < 0 || CompareActiveEdges(in sweepEdges[c], c, in sweepEdges[best], best) < 0)
+                leftmostEdge[r] = c;
+            }
+          }
+        }
+        ringOff += n;
+      }
+
+      if (trackNesting)
+      {
+        for (int r = 0; r < ringCount; ++r)
+        {
+          int le = leftmostEdge[r];
+          // Unreachable by construction (defensive invariant): non-zero-area rings checked in HasDefectInternal
+          // always achieve their MinY on a non-horizontal edge.
+          if (le < 0)
+            return true;
+          edgeLeftmostRing[le] = r;
+          bool ringCCW = rings[r].TwiceArea.Sign > 0;
+          // Unreachable by construction (defensive invariant): all valid non-crossing rings achieve their MinY
+          // leftmost edge with CW/CCW orientation polarity matching TwiceArea; crossing rings are caught below.
+          if (sweepEdges[le].IsDownward != ringCCW)
+            return true;
+        }
+      }
+
+      int[] insOrder = scratch.InsOrder;
+      long[] keys = scratch.Keys;
+      SortInsOrderByLoYActiveEdge(sweepEdges, keys, insOrder, chainCount);
+      SortHorzOrderByMinYMinXMaxX(segs, keys, horzOrder, horzCount);
+
+      AvlNode[] avlNodes = scratch.AvlNodes;
+      int[] heapChain = scratch.HeapChain;
+      long[] heapHiY = scratch.HeapHiY;
+      int[] endBuf = scratch.EndBuf;
+      int[] advBuf = scratch.AdvBuf;
+      int[] wOut = scratch.WOut;
+      int[] container = scratch.Container;
+      bool[] processed = scratch.Processed;
+
       int root = -1;
+      int heapCount = 0;
       int iIdx = 0;
-      int dIdx = 0;
       int hIdx = 0;
       long ops = 0;
 
       try
       {
-        while (dIdx < nonHorzCount || iIdx < nonHorzCount || hIdx < horzCount)
+        while (heapCount > 0 || iIdx < chainCount || hIdx < horzCount)
         {
+          // Ultra-fast sole-advance path: single active monotone chain advances cleanly without other events at topY
+          if (heapCount > 0)
+          {
+            long topY = heapHiY[0];
+            if ((iIdx >= chainCount || sweepEdges[insOrder[iIdx]].Lo.Y > topY) &&
+                (hIdx >= horzCount || segs[horzOrder[hIdx]].MinY > topY))
+            {
+              int c = heapChain[0];
+              int nextSegIdx = nextSeg[sweepEdges[c].Payload];
+              if (nextSegIdx >= 0 &&
+                  (heapCount == 1 || (heapHiY[1] > topY && (heapCount == 2 || heapHiY[2] > topY))))
+              {
+                Seg ns = segs[nextSegIdx];
+                bool down = sweepEdges[c].IsDownward;
+                Point64 newLo = down ? ns.B : ns.A;
+                Point64 newHi = down ? ns.A : ns.B;
+                sweepEdges[c] = new SweepEdge
+                {
+                  Lo = newLo,
+                  Hi = newHi,
+                  Payload = nextSegIdx,
+                  IsDownward = down
+                };
+                ChainHeapSiftDown(heapChain, heapHiY, heapCount, 0, c, newHi.Y, ref ops);
+
+                int pred = avlNodes[c].Prev;
+                if (pred >= 0)
+                {
+                  ops++;
+                  if (EdgesHaveDefect(in segs[nextSegIdx], in segs[sweepEdges[pred].Payload]))
+                    return true;
+                }
+                int succ = avlNodes[c].Next;
+                if (succ >= 0)
+                {
+                  ops++;
+                  if (EdgesHaveDefect(in segs[nextSegIdx], in segs[sweepEdges[succ].Payload]))
+                    return true;
+                }
+                continue;
+              }
+            }
+          }
+
           long nextY = long.MaxValue;
-          if (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y < nextY)
-            nextY = sweepEdges[delOrder[dIdx]].Hi.Y;
-          if (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y < nextY)
+          if (heapCount > 0 && heapHiY[0] < nextY)
+            nextY = heapHiY[0];
+          if (iIdx < chainCount && sweepEdges[insOrder[iIdx]].Lo.Y < nextY)
             nextY = sweepEdges[insOrder[iIdx]].Lo.Y;
           if (hIdx < horzCount && segs[horzOrder[hIdx]].MinY < nextY)
             nextY = segs[horzOrder[hIdx]].MinY;
 
-          int dEnd = dIdx;
-          while (dEnd < nonHorzCount && sweepEdges[delOrder[dEnd]].Hi.Y == nextY)
-            dEnd++;
+          int endCount = 0;
+          int advCount = 0;
+          while (heapCount > 0 && heapHiY[0] == nextY)
+          {
+            int c = ChainHeapPop(heapChain, heapHiY, ref heapCount, ref ops);
+            if (nextSeg[sweepEdges[c].Payload] >= 0)
+              advBuf[advCount++] = c;
+            else
+              endBuf[endCount++] = c;
+          }
+
           int iEnd = iIdx;
-          while (iEnd < nonHorzCount && sweepEdges[insOrder[iEnd]].Lo.Y == nextY)
+          while (iEnd < chainCount && sweepEdges[insOrder[iEnd]].Lo.Y == nextY)
             iEnd++;
           int hEnd = hIdx;
           while (hEnd < horzCount && segs[horzOrder[hEnd]].MinY == nextY)
             hEnd++;
 
-          // Step 1: Delete segments ending at nextY and test newly adjacent neighbors
-          int dStart = dIdx;
-          for (int di = dStart; di < dEnd; ++di)
+          // Phase 1: Delete chains ending at nextY and test newly adjacent neighbors
+          for (int ei = 0; ei < endCount; ++ei)
           {
-            int edgeId = delOrder[di];
+            int c = endBuf[ei];
             root = AvlDeleteWithNeighbors(
-              sweepEdges, avlNodes, root, edgeId,
-              ref stack, ref leftStack, ref popStack,
+              sweepEdges, avlNodes, root, c,
+              ref scratch.Stack, ref scratch.LeftStack, ref scratch.PopStack,
               out bool found, out int pred, out int succ, ref ops);
+            // Unreachable by construction for crossing-free chains (defensive invariant): tree key mismatch
+            // occurs only when an earlier undetected crossing inverted active edge order.
             if (!found)
-              return true; // tree key mismatch implies an earlier crossing inverted active edge order
+              return true;
             if (pred >= 0 && succ >= 0)
             {
               ops++;
@@ -531,9 +1199,8 @@ namespace g3.Clipper2.Vendored
                 return true;
             }
           }
-          dIdx = dEnd;
 
-          // Step 2: Check horizontal segments at Y == nextY before inserting edges starting at nextY.
+          // Phase 2: Check horizontal segments at Y == nextY before advancing/inserting edges starting at nextY.
           // Closed pinch-free rings satisfy HasVertexPinchDefect == false, so any overlapping horizontal pair
           // extends to maximal chains with at least one chain endpoint strictly inside an edge of the other,
           // which is deterministically caught by the endpoint merges (2a/2b) below.
@@ -542,36 +1209,40 @@ namespace g3.Clipper2.Vendored
             int hp;
 
             // 2a: Horizontal vs upper endpoints ending at Y == nextY (both sorted by X)
-            hp = hIdx;
-            for (int di = dStart; di < dEnd; ++di)
+            if (endCount > 0)
             {
-              int edgeId = delOrder[di];
-              long x = sweepEdges[edgeId].Hi.X;
-              while (hp < hEnd && segs[horzOrder[hp]].MaxX <= x)
-                hp++;
-              if (hp >= hEnd) break;
-              ops++;
-              if (segs[horzOrder[hp]].MinX < x &&
-                  EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[edgeId].Payload]))
-                return true;
+              SortEndBufByHiX(sweepEdges, keys, endBuf, endCount);
+              hp = hIdx;
+              for (int ei = 0; ei < endCount; ++ei)
+              {
+                int c = endBuf[ei];
+                long x = sweepEdges[c].Hi.X;
+                while (hp < hEnd && segs[horzOrder[hp]].MaxX <= x)
+                  hp++;
+                if (hp >= hEnd) break;
+                ops++;
+                if (segs[horzOrder[hp]].MinX < x &&
+                    EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[c].Payload]))
+                  return true;
+              }
             }
 
             // 2b: Horizontal vs lower endpoints starting at Y == nextY (both sorted by X)
             hp = hIdx;
             for (int ii = iIdx; ii < iEnd; ++ii)
             {
-              int edgeId = insOrder[ii];
-              long x = sweepEdges[edgeId].Lo.X;
+              int c = insOrder[ii];
+              long x = sweepEdges[c].Lo.X;
               while (hp < hEnd && segs[horzOrder[hp]].MaxX <= x)
                 hp++;
               if (hp >= hEnd) break;
               ops++;
               if (segs[horzOrder[hp]].MinX < x &&
-                  EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[edgeId].Payload]))
+                  EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[c].Payload]))
                 return true;
             }
 
-            // 2c: Horizontal vs active non-horizontal edges strictly spanning nextY
+            // 2c: Horizontal vs active non-horizontal edges spanning or continuing through nextY
             if (root >= 0)
             {
               for (int k = hIdx; k < hEnd; ++k)
@@ -589,24 +1260,106 @@ namespace g3.Clipper2.Vendored
             hIdx = hEnd;
           }
 
-          // Step 3: Insert segments starting at nextY and test immediate neighbors
+          // Phase 3: Advance continuing chains at nextY in place and check their threaded neighbors
+          if (advCount > 0)
+          {
+            for (int ai = 0; ai < advCount; ++ai)
+            {
+              int c = advBuf[ai];
+              int nextSegIdx = nextSeg[sweepEdges[c].Payload];
+              Seg ns = segs[nextSegIdx];
+              bool down = sweepEdges[c].IsDownward;
+              Point64 newLo = down ? ns.B : ns.A;
+              Point64 newHi = down ? ns.A : ns.B;
+              sweepEdges[c] = new SweepEdge
+              {
+                Lo = newLo,
+                Hi = newHi,
+                Payload = nextSegIdx,
+                IsDownward = down
+              };
+              ChainHeapPush(heapChain, heapHiY, ref heapCount, c, newHi.Y, ref ops);
+            }
+            for (int ai = 0; ai < advCount; ++ai)
+            {
+              int c = advBuf[ai];
+              int segIdx = sweepEdges[c].Payload;
+              int pred = avlNodes[c].Prev;
+              if (pred >= 0)
+              {
+                ops++;
+                if (EdgesHaveDefect(in segs[segIdx], in segs[sweepEdges[pred].Payload]))
+                  return true;
+              }
+              int succ = avlNodes[c].Next;
+              if (succ >= 0)
+              {
+                ops++;
+                if (EdgesHaveDefect(in segs[segIdx], in segs[sweepEdges[succ].Payload]))
+                  return true;
+              }
+            }
+          }
+
+          // Phase 4: Insert chains starting at nextY (already ordered by CompareActiveEdges),
+          // test immediate neighbors, and compute nesting for ring leftmost edges in the same pass.
           for (int ii = iIdx; ii < iEnd; ++ii)
           {
-            int edgeId = insOrder[ii];
+            int c = insOrder[ii];
             root = AvlInsertWithNeighbors(
-              sweepEdges, avlNodes, root, edgeId,
-              ref stack, ref leftStack, out int pred, out int succ, ref ops);
+              sweepEdges, avlNodes, root, c,
+              ref scratch.Stack, ref scratch.LeftStack, out int pred, out int succ, ref ops);
+            ChainHeapPush(heapChain, heapHiY, ref heapCount, c, sweepEdges[c].Hi.Y, ref ops);
             if (pred >= 0)
             {
               ops++;
-              if (EdgesHaveDefect(in segs[sweepEdges[edgeId].Payload], in segs[sweepEdges[pred].Payload]))
+              if (EdgesHaveDefect(in segs[sweepEdges[c].Payload], in segs[sweepEdges[pred].Payload]))
                 return true;
             }
             if (succ >= 0)
             {
               ops++;
-              if (EdgesHaveDefect(in segs[sweepEdges[edgeId].Payload], in segs[sweepEdges[succ].Payload]))
+              if (EdgesHaveDefect(in segs[sweepEdges[c].Payload], in segs[sweepEdges[succ].Payload]))
                 return true;
+            }
+
+            if (trackNesting)
+            {
+              int r = edgeLeftmostRing[c];
+              if (r >= 0)
+              {
+                if (pred < 0)
+                {
+                  wOut[r] = 0;
+                  container[r] = -1;
+                }
+                else
+                {
+                  int rp = segs[sweepEdges[pred].Payload].RingId;
+                  // Unreachable by construction (defensive invariant): equal-Lo.Y insertions follow CompareActiveEdges
+                  // so any enclosing ring rp precedes r on this scanline or started at an earlier MinY.
+                  if (!processed[rp])
+                    return true;
+                  bool rpIsCCW = rings[rp].TwiceArea.Sign > 0;
+                  bool insideRp = (sweepEdges[pred].IsDownward == rpIsCCW);
+                  if (insideRp)
+                  {
+                    wOut[r] = wOut[rp] + (rpIsCCW ? 1 : -1);
+                    container[r] = rp;
+                  }
+                  else
+                  {
+                    wOut[r] = wOut[rp];
+                    container[r] = container[rp];
+                  }
+                }
+                processed[r] = true;
+                int expectedWOut = rings[r].TwiceArea.Sign > 0 ? 0 : 1;
+                if (wOut[r] != expectedWOut)
+                  return true;
+                if (checkHierarchy && container[r] != rings[r].ParentIdx)
+                  return true;
+              }
             }
           }
           iIdx = iEnd;
@@ -616,6 +1369,7 @@ namespace g3.Clipper2.Vendored
       finally
       {
         LastHasDefectEdgeSweepOps = ops;
+        LastHasDefectSweepOps = trackNesting ? ops : 0;
       }
     }
 
@@ -633,10 +1387,15 @@ namespace g3.Clipper2.Vendored
       if (a1c || a1d || b1c || b1d)
         return false; // Duplicate/opposite edges and same-direction rays at shared vertices are caught by HasVertexPinchDefect
 
-      int s1 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.A).Sign;
-      int s2 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.B).Sign;
-      int s3 = Int192.CrossDiff(e2.A, e2.B, e2.A, e1.A).Sign;
-      int s4 = Int192.CrossDiff(e2.A, e2.B, e2.A, e1.B).Sign;
+      int s1 = FastCrossSign(e1.A, e1.B, e1.A, e2.A);
+      int s2 = FastCrossSign(e1.A, e1.B, e1.A, e2.B);
+      if ((s1 > 0 && s2 > 0) || (s1 < 0 && s2 < 0))
+        return false;
+
+      int s3 = FastCrossSign(e2.A, e2.B, e2.A, e1.A);
+      int s4 = FastCrossSign(e2.A, e2.B, e2.A, e1.B);
+      if ((s3 > 0 && s4 > 0) || (s3 < 0 && s4 < 0))
+        return false;
 
       // Proper crossing
       if (((s1 > 0 && s2 < 0) || (s1 < 0 && s2 > 0)) &&
@@ -667,22 +1426,22 @@ namespace g3.Clipper2.Vendored
       {
         if (e1.Lo.X != e2.Lo.X)
           return e1.Lo.X < e2.Lo.X ? -1 : 1;
-        int s = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        int s = FastCrossSign(e1.Lo, e1.Hi, e2.Lo, e2.Hi);
         if (s != 0) return s;
         return id1.CompareTo(id2);
       }
       if (e1.Lo.Y > e2.Lo.Y)
       {
-        int s = Int192.CrossDiff(e2.Lo, e2.Hi, e2.Lo, e1.Lo).Sign;
+        int s = FastCrossSign(e2.Lo, e2.Hi, e2.Lo, e1.Lo);
         if (s != 0) return -s;
-        int sc = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        int sc = FastCrossSign(e1.Lo, e1.Hi, e2.Lo, e2.Hi);
         return sc != 0 ? sc : id1.CompareTo(id2);
       }
       else
       {
-        int s = Int192.CrossDiff(e1.Lo, e1.Hi, e1.Lo, e2.Lo).Sign;
+        int s = FastCrossSign(e1.Lo, e1.Hi, e1.Lo, e2.Lo);
         if (s != 0) return s;
-        int sc = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi).Sign;
+        int sc = FastCrossSign(e1.Lo, e1.Hi, e2.Lo, e2.Hi);
         return sc != 0 ? sc : id1.CompareTo(id2);
       }
     }
@@ -692,7 +1451,7 @@ namespace g3.Clipper2.Vendored
     {
       if (e.Lo.Y == q.Y)
         return e.Lo.X < q.X;
-      return Int192.CrossDiff(e.Lo, e.Hi, e.Lo, q).Sign < 0;
+      return FastCrossSign(e.Lo, e.Hi, e.Lo, q) < 0;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -754,7 +1513,7 @@ namespace g3.Clipper2.Vendored
       SweepEdge[] edges, AvlNode[] nodes, int root, int id,
       ref int[] stack, ref bool[] leftStack, ref long ops)
     {
-      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1 };
+      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1, Prev = -1, Next = -1 };
       if (root < 0)
       {
         ops++;
@@ -856,7 +1615,7 @@ namespace g3.Clipper2.Vendored
         rep = AvlRebalance(nodes, succ);
       }
 
-      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0 };
+      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0, Prev = -1, Next = -1 };
       int child = rep;
       for (int i = sp - 1; i >= 0; --i)
       {
@@ -874,7 +1633,7 @@ namespace g3.Clipper2.Vendored
     {
       pred = -1;
       succ = -1;
-      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1 };
+      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1, Prev = -1, Next = -1 };
       if (root < 0)
       {
         ops++;
@@ -902,6 +1661,11 @@ namespace g3.Clipper2.Vendored
         cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
       }
 
+      nodes[id].Prev = pred;
+      nodes[id].Next = succ;
+      if (pred >= 0) nodes[pred].Next = id;
+      if (succ >= 0) nodes[succ].Prev = id;
+
       int child = id;
       for (int i = sp - 1; i >= 0; --i)
       {
@@ -918,8 +1682,6 @@ namespace g3.Clipper2.Vendored
       ref int[] stack, ref bool[] leftStack, ref int[] popStack,
       out bool found, out int pred, out int succ, ref long ops)
     {
-      int ancPred = -1;
-      int ancSucc = -1;
       int sp = 0;
       int cur = root;
       while (cur >= 0 && cur != id)
@@ -932,10 +1694,6 @@ namespace g3.Clipper2.Vendored
         }
         stack[sp] = cur;
         bool goLeft = CompareActiveEdges(in edges[id], id, in edges[cur], cur) < 0;
-        if (goLeft)
-          ancSucc = cur;
-        else
-          ancPred = cur;
         leftStack[sp] = goLeft;
         sp++;
         cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
@@ -950,57 +1708,31 @@ namespace g3.Clipper2.Vendored
       found = true;
       ops++;
 
-      int curLeft = nodes[cur].Left;
-      int curRight = nodes[cur].Right;
-      if (curLeft >= 0)
-      {
-        int p = curLeft;
-        while (nodes[p].Right >= 0)
-        {
-          ops++;
-          p = nodes[p].Right;
-        }
-        pred = p;
-      }
-      else
-      {
-        pred = ancPred;
-      }
+      pred = nodes[cur].Prev;
+      succ = nodes[cur].Next;
+      if (pred >= 0) nodes[pred].Next = succ;
+      if (succ >= 0) nodes[succ].Prev = pred;
 
       int rep;
+      int curLeft = nodes[cur].Left;
+      int curRight = nodes[cur].Right;
       if (curLeft < 0)
       {
-        if (curRight >= 0)
-        {
-          int s = curRight;
-          while (nodes[s].Left >= 0)
-          {
-            ops++;
-            s = nodes[s].Left;
-          }
-          succ = s;
-        }
-        else
-        {
-          succ = ancSucc;
-        }
         rep = curRight;
       }
       else if (curRight < 0)
       {
-        succ = ancSucc;
         rep = curLeft;
       }
       else
       {
         int newRight = AvlPopMin(nodes, curRight, ref popStack, out int succNode, ref ops);
-        succ = succNode;
         nodes[succNode].Left = curLeft;
         nodes[succNode].Right = newRight;
         rep = AvlRebalance(nodes, succNode);
       }
 
-      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0 };
+      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0, Prev = -1, Next = -1 };
       int child = rep;
       for (int i = sp - 1; i >= 0; --i)
       {
@@ -1097,30 +1829,11 @@ namespace g3.Clipper2.Vendored
       }
     }
 
-    private sealed class SweepLoYXComparer : IComparer<int>
+    private sealed class SweepActiveEdgeComparer : IComparer<int>
     {
       private readonly SweepEdge[] _edges;
-      public SweepLoYXComparer(SweepEdge[] edges) { _edges = edges; }
-      public int Compare(int a, int b)
-      {
-        int c = _edges[a].Lo.Y.CompareTo(_edges[b].Lo.Y);
-        if (c != 0) return c;
-        c = _edges[a].Lo.X.CompareTo(_edges[b].Lo.X);
-        return c != 0 ? c : a.CompareTo(b);
-      }
-    }
-
-    private sealed class SweepHiYXComparer : IComparer<int>
-    {
-      private readonly SweepEdge[] _edges;
-      public SweepHiYXComparer(SweepEdge[] edges) { _edges = edges; }
-      public int Compare(int a, int b)
-      {
-        int c = _edges[a].Hi.Y.CompareTo(_edges[b].Hi.Y);
-        if (c != 0) return c;
-        c = _edges[a].Hi.X.CompareTo(_edges[b].Hi.X);
-        return c != 0 ? c : a.CompareTo(b);
-      }
+      public SweepActiveEdgeComparer(SweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b) => CompareActiveEdges(in _edges[a], a, in _edges[b], b);
     }
 
     private sealed class HorzSegComparer : IComparer<int>
@@ -1183,7 +1896,8 @@ namespace g3.Clipper2.Vendored
             nonHorzCount++;
         }
       }
-      // Defensive invariant: non-zero-area simple rings always have >= 2 non-horizontal edges
+      // Unreachable by construction (defensive invariant): all rings passed here have TwiceArea != 0
+      // and therefore strictly contain >= 2 non-horizontal edges.
       if (nonHorzCount == 0)
       {
         valid = false;
@@ -1218,7 +1932,8 @@ namespace g3.Clipper2.Vendored
             best = ei;
           ei++;
         }
-        // Defensive invariant: every non-horizontal ring achieves its minimum Y on a non-horizontal edge
+        // Unreachable by construction (defensive invariant): every non-zero-area ring achieves its minimum Y
+        // on at least one non-horizontal edge.
         if (best < 0)
         {
           valid = false;
@@ -1293,7 +2008,8 @@ namespace g3.Clipper2.Vendored
           else
           {
             int rp = sweepEdges[predEdge].Payload;
-            // Defensive invariant: predecessor ring has Lo.Y <= ring[r].MinY and earlier leftmost edge
+            // Unreachable by construction (defensive invariant): simple non-crossing rings sorted by MinY and
+            // CompareActiveEdges always process enclosing ancestor rings before their interior children.
             if (!processed[rp])
             {
               valid = false;
@@ -1316,30 +2032,6 @@ namespace g3.Clipper2.Vendored
           qIdx++;
         }
       }
-    }
-
-    private static bool HasHierarchyOrOverlapDefect(List<RingInfo> rings, bool checkHierarchy)
-    {
-      int m = rings.Count;
-      // Defensive invariant: a top-level single ring always has ParentIdx == -1 when collected from PolyTree64
-      if (m == 1)
-        return rings[0].TwiceArea.Sign < 0 || (checkHierarchy && rings[0].ParentIdx != -1);
-
-      ComputeRingNestingBySweep(rings, out int[] wOut, out int[] container, out bool valid, out long sweepOps);
-      LastHasDefectSweepOps = sweepOps;
-      if (!valid)
-        return true;
-
-      for (int r = 0; r < m; ++r)
-      {
-        int expectedWOut = rings[r].TwiceArea.Sign > 0 ? 0 : 1;
-        if (wOut[r] != expectedWOut)
-          return true;
-        if (checkHierarchy && container[r] != rings[r].ParentIdx)
-          return true;
-      }
-
-      return false;
     }
 
     // -------------------------------------------------------------------------
@@ -1407,7 +2099,8 @@ namespace g3.Clipper2.Vendored
         }
         else
         {
-          // Defensive invariant: rings are sorted by |area| descending so strictly enclosing parent p < i
+          // Unreachable by construction (defensive invariant): repaired is sorted by |TwiceArea| descending
+          // and every simple strictly-enclosing parent ring has strictly larger enclosed area (p < i).
           if (p >= i)
           {
             tree.Clear();
@@ -1476,9 +2169,1538 @@ namespace g3.Clipper2.Vendored
       }
     }
 
+    private struct P2aEndpointRef
+    {
+      public PtKey Pt;
+      public int SegIdx;
+      public Point64 Other;
+    }
+
+    private struct P2aSweepEdge
+    {
+      public Point64 Lo;
+      public Point64 Hi;
+      public int SegIdx;
+    }
+
+    private struct AvlNodeP
+    {
+      public int Left;
+      public int Right;
+      public int Parent;
+      public int Height;
+      public int EdgeId;
+    }
+
+    private struct CrossPoint
+    {
+      public long FloorY;
+      public long FloorX;
+      public Int192 RemY;
+      public Int192 RemX;
+      public Int192 Den;
+    }
+
+    private struct CrossEvent
+    {
+      public CrossPoint Pt;
+      public int EdgeA;
+      public int EdgeB;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlHeightP(AvlNodeP[] nodes, int id) => id < 0 ? 0 : nodes[id].Height;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AvlUpdateHeightP(AvlNodeP[] nodes, int id)
+    {
+      int hl = AvlHeightP(nodes, nodes[id].Left);
+      int hr = AvlHeightP(nodes, nodes[id].Right);
+      nodes[id].Height = 1 + (hl >= hr ? hl : hr);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlMinNodeP(AvlNodeP[] nodes, int id)
+    {
+      if (id < 0) return -1;
+      while (nodes[id].Left >= 0) id = nodes[id].Left;
+      return id;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlPrevNodeP(AvlNodeP[] nodes, int id)
+    {
+      if (id < 0) return -1;
+      int l = nodes[id].Left;
+      if (l >= 0)
+      {
+        while (nodes[l].Right >= 0) l = nodes[l].Right;
+        return l;
+      }
+      int p = nodes[id].Parent;
+      while (p >= 0 && nodes[p].Left == id)
+      {
+        id = p;
+        p = nodes[p].Parent;
+      }
+      return p;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AvlNextNodeP(AvlNodeP[] nodes, int id)
+    {
+      if (id < 0) return -1;
+      int r = nodes[id].Right;
+      if (r >= 0)
+      {
+        while (nodes[r].Left >= 0) r = nodes[r].Left;
+        return r;
+      }
+      int p = nodes[id].Parent;
+      while (p >= 0 && nodes[p].Right == id)
+      {
+        id = p;
+        p = nodes[p].Parent;
+      }
+      return p;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AvlRotateLeftP(AvlNodeP[] nodes, ref int root, int x)
+    {
+      int p = nodes[x].Parent;
+      int y = nodes[x].Right;
+      int b = nodes[y].Left;
+      nodes[x].Right = b;
+      if (b >= 0) nodes[b].Parent = x;
+      nodes[y].Left = x;
+      nodes[x].Parent = y;
+      nodes[y].Parent = p;
+      if (p < 0) root = y;
+      else if (nodes[p].Left == x) nodes[p].Left = y;
+      else nodes[p].Right = y;
+      AvlUpdateHeightP(nodes, x);
+      AvlUpdateHeightP(nodes, y);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AvlRotateRightP(AvlNodeP[] nodes, ref int root, int y)
+    {
+      int p = nodes[y].Parent;
+      int x = nodes[y].Left;
+      int b = nodes[x].Right;
+      nodes[y].Left = b;
+      if (b >= 0) nodes[b].Parent = y;
+      nodes[x].Right = y;
+      nodes[y].Parent = x;
+      nodes[x].Parent = p;
+      if (p < 0) root = x;
+      else if (nodes[p].Left == y) nodes[p].Left = x;
+      else nodes[p].Right = x;
+      AvlUpdateHeightP(nodes, y);
+      AvlUpdateHeightP(nodes, x);
+    }
+
+    private static int AvlRebalanceUpP(AvlNodeP[] nodes, int root, int cur, ref long ops)
+    {
+      while (cur >= 0)
+      {
+        ops++;
+        int nextCur = nodes[cur].Parent;
+        AvlUpdateHeightP(nodes, cur);
+        int bf = AvlHeightP(nodes, nodes[cur].Left) - AvlHeightP(nodes, nodes[cur].Right);
+        if (bf > 1)
+        {
+          int l = nodes[cur].Left;
+          if (AvlHeightP(nodes, nodes[l].Left) < AvlHeightP(nodes, nodes[l].Right))
+            AvlRotateLeftP(nodes, ref root, l);
+          AvlRotateRightP(nodes, ref root, cur);
+        }
+        else if (bf < -1)
+        {
+          int r = nodes[cur].Right;
+          if (AvlHeightP(nodes, nodes[r].Right) < AvlHeightP(nodes, nodes[r].Left))
+            AvlRotateRightP(nodes, ref root, r);
+          AvlRotateLeftP(nodes, ref root, cur);
+        }
+        cur = nextCur;
+      }
+      return root;
+    }
+
+    private static int AvlDeleteNodeP(
+      AvlNodeP[] nodes, int root, int u, int[] nodeOfEdge, ref long ops)
+    {
+      ops++;
+      nodeOfEdge[nodes[u].EdgeId] = -1;
+      int uLeft = nodes[u].Left;
+      int uRight = nodes[u].Right;
+      int uParent = nodes[u].Parent;
+      if (uLeft < 0 || uRight < 0)
+      {
+        int child = uLeft >= 0 ? uLeft : uRight;
+        if (child >= 0) nodes[child].Parent = uParent;
+        if (uParent < 0) root = child;
+        else if (nodes[uParent].Left == u) nodes[uParent].Left = child;
+        else nodes[uParent].Right = child;
+        nodes[u] = new AvlNodeP { Left = -1, Right = -1, Parent = -1, Height = 0, EdgeId = -1 };
+        return AvlRebalanceUpP(nodes, root, uParent, ref ops);
+      }
+
+      int s = uRight;
+      while (nodes[s].Left >= 0)
+      {
+        ops++;
+        s = nodes[s].Left;
+      }
+      int sp = nodes[s].Parent;
+      int rebalStart;
+      if (sp == u)
+      {
+        nodes[s].Parent = uParent;
+        if (uParent < 0) root = s;
+        else if (nodes[uParent].Left == u) nodes[uParent].Left = s;
+        else nodes[uParent].Right = s;
+        nodes[s].Left = uLeft;
+        nodes[uLeft].Parent = s;
+        rebalStart = s;
+      }
+      else
+      {
+        int sr = nodes[s].Right;
+        nodes[sp].Left = sr;
+        if (sr >= 0) nodes[sr].Parent = sp;
+        nodes[s].Parent = uParent;
+        if (uParent < 0) root = s;
+        else if (nodes[uParent].Left == u) nodes[uParent].Left = s;
+        else nodes[uParent].Right = s;
+        nodes[s].Left = uLeft;
+        nodes[uLeft].Parent = s;
+        nodes[s].Right = uRight;
+        nodes[uRight].Parent = s;
+        nodes[s].Height = nodes[u].Height;
+        rebalStart = sp;
+      }
+      nodes[u] = new AvlNodeP { Left = -1, Right = -1, Parent = -1, Height = 0, EdgeId = -1 };
+      return AvlRebalanceUpP(nodes, root, rebalStart, ref ops);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareActiveEdgesAtInsP2a(
+      P2aSweepEdge[] edges, AvlNodeP[] nodes, int newId, int curNodeId)
+    {
+      int curId = nodes[curNodeId].EdgeId;
+      if (newId == curId) return 0;
+      ref readonly P2aSweepEdge eNew = ref edges[newId];
+      ref readonly P2aSweepEdge eCur = ref edges[curId];
+      if (eCur.Lo.Y == eNew.Lo.Y)
+      {
+        if (eNew.Lo.X != eCur.Lo.X)
+          return eNew.Lo.X < eCur.Lo.X ? -1 : 1;
+      }
+      else
+      {
+        int s = FastCrossSign(eCur.Lo, eCur.Hi, eCur.Lo, eNew.Lo);
+        if (s != 0) return -s;
+      }
+      int sc = FastCrossSign(eNew.Lo, eNew.Hi, eCur.Lo, eCur.Hi);
+      return sc != 0 ? sc : newId.CompareTo(curId);
+    }
+
+    private static int AvlInsertP2a(
+      P2aSweepEdge[] edges, AvlNodeP[] nodes, int root, int id, int[] nodeOfEdge, ref long ops)
+    {
+      nodes[id] = new AvlNodeP { Left = -1, Right = -1, Parent = -1, Height = 1, EdgeId = id };
+      nodeOfEdge[id] = id;
+      if (root < 0)
+      {
+        ops++;
+        return id;
+      }
+
+      int cur = root;
+      int parent = -1;
+      bool wentLeft = false;
+      while (cur >= 0)
+      {
+        ops++;
+        parent = cur;
+        wentLeft = CompareActiveEdgesAtInsP2a(edges, nodes, id, cur) < 0;
+        cur = wentLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+
+      nodes[id].Parent = parent;
+      if (wentLeft) nodes[parent].Left = id;
+      else nodes[parent].Right = id;
+      return AvlRebalanceUpP(nodes, root, parent, ref ops);
+    }
+
+    private static int AvlInsertPhase2b(
+      SweepEdge[] edges, AvlNodeP[] nodes, int root, int id, ref long ops)
+    {
+      nodes[id] = new AvlNodeP { Left = -1, Right = -1, Parent = -1, Height = 1, EdgeId = id };
+      if (root < 0)
+      {
+        ops++;
+        return id;
+      }
+
+      int cur = root;
+      int parent = -1;
+      bool wentLeft = false;
+      while (cur >= 0)
+      {
+        ops++;
+        parent = cur;
+        int curId = nodes[cur].EdgeId;
+        wentLeft = CompareActiveEdges(in edges[id], id, in edges[curId], curId) < 0;
+        cur = wentLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+
+      nodes[id].Parent = parent;
+      if (wentLeft) nodes[parent].Left = id;
+      else nodes[parent].Right = id;
+      return AvlRebalanceUpP(nodes, root, parent, ref ops);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool PassesThroughIntP2a(in P2aSweepEdge e, Point64 q)
+    {
+      if (q.Y < e.Lo.Y || q.Y > e.Hi.Y) return false;
+      long minX = e.Lo.X <= e.Hi.X ? e.Lo.X : e.Hi.X;
+      long maxX = e.Lo.X >= e.Hi.X ? e.Lo.X : e.Hi.X;
+      if (q.X < minX || q.X > maxX) return false;
+      return FastCrossSign(e.Lo, e.Hi, e.Lo, q) == 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong MulUInt64(ulong a, ulong b, out ulong lo)
+    {
+#if NET5_0_OR_GREATER
+      return Math.BigMul(a, b, out lo);
+#else
+      InternalClipper.UInt128Struct p = InternalClipper.MultiplyUInt64(a, b);
+      lo = p.lo64;
+      return p.hi64;
+#endif
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareScalarFrac(
+      long f1, in Int192 r1, in Int192 d1,
+      long f2, in Int192 r2, in Int192 d2)
+    {
+      if (f1 != f2) return f1 < f2 ? -1 : 1;
+      bool z1 = r1.IsZero;
+      bool z2 = r2.IsZero;
+      if (z1 || z2) return z1 == z2 ? 0 : (z1 ? -1 : 1);
+      if (((ulong) r1.W2 | (ulong) d2.W2 | (ulong) r2.W2 | (ulong) d1.W2 |
+           r1.W1 | d2.W1 | r2.W1 | d1.W1) == 0)
+      {
+        ulong hi1 = MulUInt64(r1.W0, d2.W0, out ulong lo1);
+        ulong hi2 = MulUInt64(r2.W0, d1.W0, out ulong lo2);
+        if (hi1 != hi2) return hi1 < hi2 ? -1 : 1;
+        if (lo1 != lo2) return lo1 < lo2 ? -1 : 1;
+        return 0;
+      }
+      return (r1.ToBigInteger() * d2.ToBigInteger()).CompareTo(r2.ToBigInteger() * d1.ToBigInteger());
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareCrossPoint(in CrossPoint a, in CrossPoint b)
+    {
+      int cy = CompareScalarFrac(a.FloorY, in a.RemY, in a.Den, b.FloorY, in b.RemY, in b.Den);
+      if (cy != 0) return cy;
+      return CompareScalarFrac(a.FloorX, in a.RemX, in a.Den, b.FloorX, in b.RemX, in b.Den);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Int192 Int192FromUnsignedBigInt(System.Numerics.BigInteger b)
+    {
+      if (b.IsZero) return default;
+      ulong w0 = (ulong) (b & ulong.MaxValue);
+      b >>= 64;
+      ulong w1 = (ulong) (b & ulong.MaxValue);
+      b >>= 64;
+      long w2 = (long) (ulong) (b & ulong.MaxValue);
+      return new Int192(w0, w1, w2);
+    }
+
+    private static void ComputeCoordDivMod(
+      in Int192 num, in Int192 den, long baseCoord, ulong adelta, bool neg,
+      out long floorOut, out Int192 remOut)
+    {
+      if (adelta == 0)
+      {
+        floorOut = baseCoord;
+        remOut = default;
+        return;
+      }
+      if (!neg && ((ulong) num.W2 | num.W1 | (ulong) den.W2 | den.W1) == 0)
+      {
+        ulong hi = MulUInt64(num.W0, adelta, out ulong lo);
+        if (hi == 0)
+        {
+          ulong q = lo / den.W0;
+          ulong r = lo % den.W0;
+          floorOut = unchecked((long) ((ulong) baseCoord + q));
+          remOut = new Int192(r, 0UL, 0L);
+          return;
+        }
+      }
+
+      var prod = num.ToBigInteger() * new System.Numerics.BigInteger(adelta);
+      var denB = den.ToBigInteger();
+      var qB = System.Numerics.BigInteger.DivRem(prod, denB, out var rB);
+      if (!neg)
+      {
+        floorOut = unchecked((long) ((ulong) baseCoord + (ulong) qB));
+        remOut = Int192FromUnsignedBigInt(rB);
+      }
+      else if (rB.IsZero)
+      {
+        floorOut = unchecked((long) ((ulong) baseCoord - (ulong) qB));
+        remOut = default;
+      }
+      else
+      {
+        floorOut = unchecked((long) ((ulong) baseCoord - (ulong) qB - 1UL));
+        remOut = Int192FromUnsignedBigInt(denB - rB);
+      }
+    }
+
+    private static bool EdgePassesThroughExactPoint(in P2aSweepEdge e, in CrossPoint p)
+    {
+      if (p.FloorY < e.Lo.Y || p.FloorY > e.Hi.Y) return false;
+      if (p.FloorY == e.Hi.Y && !p.RemY.IsZero) return false;
+      long minX = e.Lo.X <= e.Hi.X ? e.Lo.X : e.Hi.X;
+      long maxX = e.Lo.X >= e.Hi.X ? e.Lo.X : e.Hi.X;
+      if (p.FloorX < minX || p.FloorX > maxX) return false;
+      if (p.FloorX == maxX && !p.RemX.IsZero) return false;
+
+      if (p.RemY.IsZero && p.RemX.IsZero)
+        return FastCrossSign(e.Lo, e.Hi, e.Lo, new Point64(p.FloorX, p.FloorY)) == 0;
+
+      // Exact equation: ((FloorX - Lo.X) * Den + RemX) * dy == ((FloorY - Lo.Y) * Den + RemY) * dx
+      var dB = p.Den.ToBigInteger();
+      var lhs = (((System.Numerics.BigInteger) p.FloorX - (System.Numerics.BigInteger) e.Lo.X) * dB + p.RemX.ToBigInteger())
+                * ((System.Numerics.BigInteger) e.Hi.Y - (System.Numerics.BigInteger) e.Lo.Y);
+      var rhs = (((System.Numerics.BigInteger) p.FloorY - (System.Numerics.BigInteger) e.Lo.Y) * dB + p.RemY.ToBigInteger())
+                * ((System.Numerics.BigInteger) e.Hi.X - (System.Numerics.BigInteger) e.Lo.X);
+      return lhs == rhs;
+    }
+
+    private static void PushCrossEvent(ref CrossEvent[] heap, ref int heapCount, in CrossEvent ev, ref long ops)
+    {
+      if (heapCount == heap.Length)
+        Array.Resize(ref heap, heap.Length * 2);
+      int idx = heapCount++;
+      heap[idx] = ev;
+      while (idx > 0)
+      {
+        ops++;
+        int parent = (idx - 1) >> 1;
+        if (CompareCrossPoint(in heap[parent].Pt, in heap[idx].Pt) <= 0)
+          break;
+        CrossEvent tmp = heap[parent];
+        heap[parent] = heap[idx];
+        heap[idx] = tmp;
+        idx = parent;
+      }
+    }
+
+    private static CrossEvent PopCrossEvent(CrossEvent[] heap, ref int heapCount, ref long ops)
+    {
+      CrossEvent top = heap[0];
+      int last = --heapCount;
+      if (last > 0)
+      {
+        heap[0] = heap[last];
+        int idx = 0;
+        while (true)
+        {
+          ops++;
+          int left = (idx << 1) + 1;
+          if (left >= heapCount) break;
+          int smallest = left;
+          int right = left + 1;
+          if (right < heapCount && CompareCrossPoint(in heap[right].Pt, in heap[left].Pt) < 0)
+            smallest = right;
+          if (CompareCrossPoint(in heap[idx].Pt, in heap[smallest].Pt) <= 0)
+            break;
+          CrossEvent tmp = heap[idx];
+          heap[idx] = heap[smallest];
+          heap[smallest] = tmp;
+          idx = smallest;
+        }
+      }
+      return top;
+    }
+
+    private static void TryPushCrossingP2a(
+      P2aSweepEdge[] edges, int edgeLeft, int edgeRight,
+      bool hasMinPoint, in CrossPoint minPt, long minIntY,
+      ref CrossEvent[] heap, ref int heapCount, ref long ops)
+    {
+      if (edgeLeft < 0 || edgeRight < 0 || edgeLeft == edgeRight) return;
+      ref readonly P2aSweepEdge e1 = ref edges[edgeLeft];
+      ref readonly P2aSweepEdge e2 = ref edges[edgeRight];
+
+      // Cheap Y-slope orientation guard: left crosses to right going upward iff slope(e1) > slope(e2)
+      if (FastCrossSign(e1.Lo, e1.Hi, e2.Lo, e2.Hi) <= 0)
+        return;
+
+      long minX1 = e1.Lo.X <= e1.Hi.X ? e1.Lo.X : e1.Hi.X;
+      long maxX1 = e1.Lo.X >= e1.Hi.X ? e1.Lo.X : e1.Hi.X;
+      long minX2 = e2.Lo.X <= e2.Hi.X ? e2.Lo.X : e2.Hi.X;
+      long maxX2 = e2.Lo.X >= e2.Hi.X ? e2.Lo.X : e2.Hi.X;
+      if (maxX1 < minX2 || minX1 > maxX2 || e1.Hi.Y <= e2.Lo.Y || e2.Hi.Y <= e1.Lo.Y)
+        return;
+
+      int s1 = FastCrossSign(e1.Lo, e1.Hi, e1.Lo, e2.Lo);
+      int s2 = FastCrossSign(e1.Lo, e1.Hi, e1.Lo, e2.Hi);
+      if ((s1 >= 0 && s2 >= 0) || (s1 <= 0 && s2 <= 0))
+        return;
+      int s3 = FastCrossSign(e2.Lo, e2.Hi, e2.Lo, e1.Lo);
+      int s4 = FastCrossSign(e2.Lo, e2.Hi, e2.Lo, e1.Hi);
+      if ((s3 >= 0 && s4 >= 0) || (s3 <= 0 && s4 <= 0))
+        return;
+
+      Int192 den = Int192.CrossDiff(e1.Lo, e1.Hi, e2.Lo, e2.Hi);
+      if (den.Sign <= 0) return;
+      Int192 num1 = Int192.CrossDiff(e1.Lo, e2.Lo, e2.Lo, e2.Hi);
+      if (num1.Sign <= 0 || num1.CompareTo(den) >= 0) return;
+
+      // Unsigned 64-bit deltas avoid signed overflow even when |Hi - Lo| >= 2^63
+      ulong ady1 = unchecked((ulong) e1.Hi.Y - (ulong) e1.Lo.Y);
+      bool xNeg = e1.Hi.X < e1.Lo.X;
+      ulong adx1 = xNeg
+        ? unchecked((ulong) e1.Lo.X - (ulong) e1.Hi.X)
+        : unchecked((ulong) e1.Hi.X - (ulong) e1.Lo.X);
+      CrossPoint cp;
+      cp.Den = den;
+      ComputeCoordDivMod(in num1, in den, e1.Lo.Y, ady1, false, out cp.FloorY, out cp.RemY);
+      ComputeCoordDivMod(in num1, in den, e1.Lo.X, adx1, xNeg, out cp.FloorX, out cp.RemX);
+
+      if (hasMinPoint)
+      {
+        if (CompareCrossPoint(in cp, in minPt) <= 0)
+          return;
+      }
+      else
+      {
+        if (cp.FloorY < minIntY)
+          return;
+      }
+
+      PushCrossEvent(ref heap, ref heapCount, new CrossEvent { Pt = cp, EdgeA = edgeLeft, EdgeB = edgeRight }, ref ops);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool P2aSegmentsShareEndpoint(in Seg a, in Seg b)
+    {
+      return (a.A.X == b.A.X && a.A.Y == b.A.Y) || (a.A.X == b.B.X && a.A.Y == b.B.Y) ||
+             (a.B.X == b.A.X && a.B.Y == b.A.Y) || (a.B.X == b.B.X && a.B.Y == b.B.Y);
+    }
+
+    private sealed class P2aEndpointPosComparer : IComparer<P2aEndpointRef>
+    {
+      public static readonly P2aEndpointPosComparer Instance = new P2aEndpointPosComparer();
+      public int Compare(P2aEndpointRef a, P2aEndpointRef b) => CompareEndpointRefPos(in a, in b);
+    }
+
+    private sealed class P2aRayComparer : IComparer<P2aEndpointRef>
+    {
+      private readonly Point64 _v;
+      public P2aRayComparer(Point64 v) { _v = v; }
+      public int Compare(P2aEndpointRef a, P2aEndpointRef b) => CompareRayFromSharedVertex(_v, in a, in b);
+    }
+
+    private sealed class P2aDelTieComparer : IComparer<int>
+    {
+      private readonly P2aSweepEdge[] _edges;
+      public P2aDelTieComparer(P2aSweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        int c = _edges[a].Hi.X.CompareTo(_edges[b].Hi.X);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class P2aInsTieComparer : IComparer<int>
+    {
+      private readonly P2aSweepEdge[] _edges;
+      public P2aInsTieComparer(P2aSweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        ref readonly P2aSweepEdge ea = ref _edges[a];
+        ref readonly P2aSweepEdge eb = ref _edges[b];
+        if (ea.Lo.X != eb.Lo.X) return ea.Lo.X < eb.Lo.X ? -1 : 1;
+        int sc = FastCrossSign(ea.Lo, ea.Hi, eb.Lo, eb.Hi);
+        return sc != 0 ? sc : a.CompareTo(b);
+      }
+    }
+
+    private sealed class P2aBundleComparer : IComparer<(int EdgeId, int OrigPos)>
+    {
+      private readonly P2aSweepEdge[] _edges;
+      public P2aBundleComparer(P2aSweepEdge[] edges) { _edges = edges; }
+      public int Compare((int EdgeId, int OrigPos) a, (int EdgeId, int OrigPos) b)
+      {
+        int sc = FastCrossSign(_edges[a.EdgeId].Lo, _edges[a.EdgeId].Hi,
+                               _edges[b.EdgeId].Lo, _edges[b.EdgeId].Hi);
+        return sc != 0 ? sc : a.OrigPos.CompareTo(b.OrigPos);
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareEndpointRefPos(in P2aEndpointRef a, in P2aEndpointRef b)
+    {
+      if (a.Pt.Y != b.Pt.Y) return a.Pt.Y < b.Pt.Y ? -1 : 1;
+      if (a.Pt.X != b.Pt.X) return a.Pt.X < b.Pt.X ? -1 : 1;
+      return a.SegIdx.CompareTo(b.SegIdx);
+    }
+
+    private static void SortEndpointRefsByVertex(P2aEndpointRef[] arr, int count)
+    {
+      if (count <= 1) return;
+      var keys = new long[count];
+      for (int i = 0; i < count; ++i) keys[i] = arr[i].Pt.Y;
+      Array.Sort(keys, arr, 0, count);
+      int start = 0;
+      while (start < count)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < count && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          if (CompareEndpointRefPos(in arr[start], in arr[start + 1]) > 0)
+          {
+            P2aEndpointRef tmp = arr[start];
+            arr[start] = arr[start + 1];
+            arr[start + 1] = tmp;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              P2aEndpointRef key = arr[i];
+              int j = i - 1;
+              while (j >= start && CompareEndpointRefPos(in arr[j], in key) > 0)
+              {
+                arr[j + 1] = arr[j];
+                j--;
+              }
+              arr[j + 1] = key;
+            }
+          }
+          else
+          {
+            Array.Sort(arr, start, len, P2aEndpointPosComparer.Instance);
+          }
+        }
+        start = end;
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareRayFromSharedVertex(Point64 v, in P2aEndpointRef a, in P2aEndpointRef b)
+    {
+      int ha = (a.Other.Y > v.Y || (a.Other.Y == v.Y && a.Other.X > v.X)) ? 0 : 1;
+      int hb = (b.Other.Y > v.Y || (b.Other.Y == v.Y && b.Other.X > v.X)) ? 0 : 1;
+      if (ha != hb) return ha < hb ? -1 : 1;
+      int c = FastCrossSign(v, b.Other, v, a.Other);
+      if (c != 0) return c;
+      int l = DotDiff(v, a.Other, v, a.Other).CompareTo(DotDiff(v, b.Other, v, b.Other));
+      return l != 0 ? l : a.SegIdx.CompareTo(b.SegIdx);
+    }
+
+    private static void SortDelOrderP2a(P2aSweepEdge[] edges, int[] order, int count)
+    {
+      if (count <= 1) return;
+      var keys = new long[count];
+      for (int i = 0; i < count; ++i) keys[i] = edges[order[i]].Hi.Y;
+      Array.Sort(keys, order, 0, count);
+      int start = 0;
+      while (start < count)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < count && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          int a = order[start], b = order[start + 1];
+          long ax = edges[a].Hi.X, bx = edges[b].Hi.X;
+          if (ax > bx || (ax == bx && a > b))
+          {
+            order[start] = b;
+            order[start + 1] = a;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              int key = order[i];
+              long kx = edges[key].Hi.X;
+              int j = i - 1;
+              while (j >= start)
+              {
+                int cur = order[j];
+                long cx = edges[cur].Hi.X;
+                if (cx < kx || (cx == kx && cur <= key)) break;
+                order[j + 1] = cur;
+                j--;
+              }
+              order[j + 1] = key;
+            }
+          }
+          else
+          {
+            Array.Sort(order, start, len, new P2aDelTieComparer(edges));
+          }
+        }
+        start = end;
+      }
+    }
+
+    private static void SortInsOrderP2a(P2aSweepEdge[] edges, int[] order, int count)
+    {
+      if (count <= 1) return;
+      var keys = new long[count];
+      for (int i = 0; i < count; ++i) keys[i] = edges[order[i]].Lo.Y;
+      Array.Sort(keys, order, 0, count);
+      int start = 0;
+      while (start < count)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < count && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          int a = order[start], b = order[start + 1];
+          ref readonly P2aSweepEdge ea = ref edges[a];
+          ref readonly P2aSweepEdge eb = ref edges[b];
+          bool swap = ea.Lo.X != eb.Lo.X
+            ? ea.Lo.X > eb.Lo.X
+            : FastCrossSign(ea.Lo, ea.Hi, eb.Lo, eb.Hi) is int sc && (sc > 0 || (sc == 0 && a > b));
+          if (swap)
+          {
+            order[start] = b;
+            order[start + 1] = a;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              int key = order[i];
+              ref readonly P2aSweepEdge ek = ref edges[key];
+              int j = i - 1;
+              while (j >= start)
+              {
+                int cur = order[j];
+                ref readonly P2aSweepEdge ec = ref edges[cur];
+                bool less = ec.Lo.X != ek.Lo.X
+                  ? ec.Lo.X < ek.Lo.X
+                  : FastCrossSign(ec.Lo, ec.Hi, ek.Lo, ek.Hi) is int sc && (sc != 0 ? sc < 0 : cur <= key);
+                if (less) break;
+                order[j + 1] = cur;
+                j--;
+              }
+              order[j + 1] = key;
+            }
+          }
+          else
+          {
+            Array.Sort(order, start, len, new P2aInsTieComparer(edges));
+          }
+        }
+        start = end;
+      }
+    }
+
+    private static void SortHorzOrderP2a(Seg[] segArr, int[] horzOrder, int count)
+    {
+      if (count <= 1) return;
+      var keys = new long[count];
+      for (int i = 0; i < count; ++i) keys[i] = segArr[horzOrder[i]].MinY;
+      Array.Sort(keys, horzOrder, 0, count);
+      int start = 0;
+      while (start < count)
+      {
+        long y = keys[start];
+        int end = start + 1;
+        while (end < count && keys[end] == y) end++;
+        int len = end - start;
+        if (len == 2)
+        {
+          int a = horzOrder[start], b = horzOrder[start + 1];
+          long ax = segArr[a].MinX, bx = segArr[b].MinX;
+          if (ax > bx || (ax == bx && (segArr[a].MaxX > segArr[b].MaxX || (segArr[a].MaxX == segArr[b].MaxX && a > b))))
+          {
+            horzOrder[start] = b;
+            horzOrder[start + 1] = a;
+          }
+        }
+        else if (len > 2)
+        {
+          if (len <= 16)
+          {
+            for (int i = start + 1; i < end; ++i)
+            {
+              int key = horzOrder[i];
+              Seg sk = segArr[key];
+              int j = i - 1;
+              while (j >= start)
+              {
+                int cur = horzOrder[j];
+                Seg sc = segArr[cur];
+                if (sc.MinX < sk.MinX || (sc.MinX == sk.MinX &&
+                    (sc.MaxX < sk.MaxX || (sc.MaxX == sk.MaxX && cur <= key))))
+                  break;
+                horzOrder[j + 1] = cur;
+                j--;
+              }
+              horzOrder[j + 1] = key;
+            }
+          }
+          else
+          {
+            Array.Sort(horzOrder, start, len, new HorzSegComparer(segArr));
+          }
+        }
+        start = end;
+      }
+    }
+
+    private static void CollectPairSplitsBySweep(
+      Seg[] segArr,
+      Dictionary<int, List<Point64>> splits,
+      HashSet<PtKey> hotPixels,
+      ref long phase2aOps)
+    {
+      int nSegs = segArr.Length;
+      if (nSegs < 2) return;
+
+      // Step 0: Find all shared-endpoint collinear ray overlaps without quadratic vertex pairs
+      var endRefs = new P2aEndpointRef[nSegs * 2];
+      int nonHorzCount = 0;
+      int horzCount = 0;
+      for (int i = 0; i < nSegs; ++i)
+      {
+        Seg s = segArr[i];
+        endRefs[i * 2] = new P2aEndpointRef { Pt = new PtKey(s.A), SegIdx = i, Other = s.B };
+        endRefs[i * 2 + 1] = new P2aEndpointRef { Pt = new PtKey(s.B), SegIdx = i, Other = s.A };
+        if (s.A.Y == s.B.Y) horzCount++;
+        else nonHorzCount++;
+      }
+      SortEndpointRefsByVertex(endRefs, endRefs.Length);
+      phase2aOps += nSegs * 2;
+
+      int erIdx = 0;
+      while (erIdx < endRefs.Length)
+      {
+        PtKey vKey = endRefs[erIdx].Pt;
+        int erEnd = erIdx + 1;
+        while (erEnd < endRefs.Length && endRefs[erEnd].Pt.X == vKey.X && endRefs[erEnd].Pt.Y == vKey.Y)
+          erEnd++;
+        int deg = erEnd - erIdx;
+        if (deg == 2)
+        {
+          phase2aOps++;
+          Point64 v = vKey.ToPoint64();
+          int seg0 = endRefs[erIdx].SegIdx, seg1 = endRefs[erIdx + 1].SegIdx;
+          if (seg0 != seg1)
+          {
+            Point64 p0 = endRefs[erIdx].Other;
+            Point64 p1 = endRefs[erIdx + 1].Other;
+            if (FastCrossSign(v, p0, v, p1) == 0 && DotDiff(v, p0, v, p1).Sign > 0)
+            {
+              if (DotDiff(v, p1, v, p1).CompareTo(DotDiff(v, p0, v, p0)) < 0)
+                AddSplitPoint(splits, seg0, p1);
+              else
+                AddSplitPoint(splits, seg1, p0);
+            }
+          }
+        }
+        else if (deg >= 3)
+        {
+          Point64 v = vKey.ToPoint64();
+          if (deg <= 16)
+          {
+            for (int i = erIdx + 1; i < erEnd; ++i)
+            {
+              P2aEndpointRef key = endRefs[i];
+              int j = i - 1;
+              while (j >= erIdx && CompareRayFromSharedVertex(v, in endRefs[j], in key) > 0)
+              {
+                endRefs[j + 1] = endRefs[j];
+                j--;
+                phase2aOps++;
+              }
+              endRefs[j + 1] = key;
+            }
+          }
+          else
+          {
+            Array.Sort(endRefs, erIdx, deg, new P2aRayComparer(v));
+            phase2aOps += deg;
+          }
+          int r = erIdx;
+          while (r < erEnd)
+          {
+            int rHalf = (endRefs[r].Other.Y > v.Y || (endRefs[r].Other.Y == v.Y && endRefs[r].Other.X > v.X)) ? 0 : 1;
+            int rEnd = r + 1;
+            while (rEnd < erEnd)
+            {
+              int h2 = (endRefs[rEnd].Other.Y > v.Y || (endRefs[rEnd].Other.Y == v.Y && endRefs[rEnd].Other.X > v.X)) ? 0 : 1;
+              if (h2 != rHalf || FastCrossSign(v, endRefs[r].Other, v, endRefs[rEnd].Other) != 0)
+                break;
+              rEnd++;
+            }
+            for (int a = r; a < rEnd - 1; ++a)
+            {
+              Point64 pa = endRefs[a].Other;
+              for (int b = a + 1; b < rEnd; ++b)
+              {
+                phase2aOps++;
+                if (endRefs[b].SegIdx == endRefs[a].SegIdx) continue;
+                Point64 pb = endRefs[b].Other;
+                if (pa.X == pb.X && pa.Y == pb.Y) continue;
+                AddSplitPoint(splits, endRefs[b].SegIdx, pa);
+              }
+            }
+            r = rEnd;
+          }
+        }
+        erIdx = erEnd;
+      }
+
+      if (nonHorzCount == 0 && horzCount < 2)
+        return;
+
+      var edges = new P2aSweepEdge[nonHorzCount];
+      int ei = 0;
+      var horzOrder = horzCount > 0 ? new int[horzCount] : Array.Empty<int>();
+      int hi = 0;
+      for (int i = 0; i < nSegs; ++i)
+      {
+        Seg s = segArr[i];
+        if (s.A.Y == s.B.Y)
+        {
+          horzOrder[hi++] = i;
+        }
+        else
+        {
+          bool down = s.A.Y > s.B.Y;
+          edges[ei++] = new P2aSweepEdge
+          {
+            Lo = down ? s.B : s.A,
+            Hi = down ? s.A : s.B,
+            SegIdx = i
+          };
+        }
+      }
+
+      int[] delOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      int[] insOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      for (int i = 0; i < nonHorzCount; ++i)
+      {
+        delOrder[i] = i;
+        insOrder[i] = i;
+      }
+      if (nonHorzCount > 1)
+      {
+        SortDelOrderP2a(edges, delOrder, nonHorzCount);
+        SortInsOrderP2a(edges, insOrder, nonHorzCount);
+      }
+      if (horzCount > 1)
+        SortHorzOrderP2a(segArr, horzOrder, horzCount);
+      phase2aOps += nonHorzCount + horzCount;
+
+      var nodes = nonHorzCount > 0 ? new AvlNodeP[nonHorzCount] : Array.Empty<AvlNodeP>();
+      var nodeOfEdge = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      var seenBundle = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      for (int i = 0; i < nonHorzCount; ++i) nodeOfEdge[i] = -1;
+      int root = -1;
+      int bundleStamp = 0;
+      var crossHeap = new CrossEvent[64];
+      int crossHeapCount = 0;
+      var seedEdges = new List<int>(8);
+      var slotBuf = new List<int>(8);
+      var bundleEdges = new List<(int EdgeId, int OrigPos)>(8);
+
+      int delCursor = 0;
+      int insCursor = 0;
+      int horzCursor = 0;
+
+      while (delCursor < nonHorzCount || insCursor < nonHorzCount || horzCursor < horzCount || crossHeapCount > 0)
+      {
+        bool hasIntEvent = delCursor < nonHorzCount || insCursor < nonHorzCount || horzCursor < horzCount;
+        long nextIntY = long.MaxValue;
+        if (delCursor < nonHorzCount && edges[delOrder[delCursor]].Hi.Y < nextIntY)
+          nextIntY = edges[delOrder[delCursor]].Hi.Y;
+        if (insCursor < nonHorzCount && edges[insOrder[insCursor]].Lo.Y < nextIntY)
+          nextIntY = edges[insOrder[insCursor]].Lo.Y;
+        if (horzCursor < horzCount && segArr[horzOrder[horzCursor]].MinY < nextIntY)
+          nextIntY = segArr[horzOrder[horzCursor]].MinY;
+
+        if (crossHeapCount > 0)
+        {
+          CrossPoint topPt = crossHeap[0].Pt;
+          if (!hasIntEvent || topPt.FloorY < nextIntY)
+          {
+            ProcessCrossingBundleP2a(
+              segArr, edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+              ref crossHeap, ref crossHeapCount, in topPt,
+              seedEdges, slotBuf, bundleEdges, splits, hotPixels, ref phase2aOps);
+            continue;
+          }
+        }
+
+        long y0 = nextIntY;
+
+        // 1. Delete edges ending at Hi.Y == y0 (check endpoints hitting continuing active edges)
+        int delStart = delCursor;
+        while (delCursor < nonHorzCount && edges[delOrder[delCursor]].Hi.Y == y0)
+        {
+          int delId = delOrder[delCursor++];
+          int u = nodeOfEdge[delId];
+          if (u < 0) continue;
+
+          Point64 hiPt = edges[delId].Hi;
+          int delSegIdx = edges[delId].SegIdx;
+          int scan = AvlPrevNodeP(nodes, u);
+          while (scan >= 0)
+          {
+            int ne = nodes[scan].EdgeId;
+            if (!PassesThroughIntP2a(in edges[ne], hiPt)) break;
+            if (edges[ne].Hi.Y > y0)
+              CollectPairSplits(in segArr[delSegIdx], in segArr[edges[ne].SegIdx], delSegIdx, edges[ne].SegIdx, splits, hotPixels);
+            scan = AvlPrevNodeP(nodes, scan);
+            phase2aOps++;
+          }
+          scan = AvlNextNodeP(nodes, u);
+          while (scan >= 0)
+          {
+            int ne = nodes[scan].EdgeId;
+            if (!PassesThroughIntP2a(in edges[ne], hiPt)) break;
+            if (edges[ne].Hi.Y > y0)
+              CollectPairSplits(in segArr[delSegIdx], in segArr[edges[ne].SegIdx], delSegIdx, edges[ne].SegIdx, splits, hotPixels);
+            scan = AvlNextNodeP(nodes, scan);
+            phase2aOps++;
+          }
+
+          int predNode = AvlPrevNodeP(nodes, u);
+          int succNode = AvlNextNodeP(nodes, u);
+          int predEdge = predNode >= 0 ? nodes[predNode].EdgeId : -1;
+          int succEdge = succNode >= 0 ? nodes[succNode].EdgeId : -1;
+          root = AvlDeleteNodeP(nodes, root, u, nodeOfEdge, ref phase2aOps);
+          if (predEdge >= 0 && succEdge >= 0 && edges[predEdge].Hi.Y > y0 && edges[succEdge].Hi.Y > y0)
+            TryPushCrossingP2a(edges, predEdge, succEdge, false, default, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+        }
+        int delEnd = delCursor;
+
+        // 2. Process proper crossings whose exact rational height == y0
+        while (crossHeapCount > 0 && crossHeap[0].Pt.FloorY == y0 && crossHeap[0].Pt.RemY.IsZero)
+        {
+          CrossPoint topPt = crossHeap[0].Pt;
+          ProcessCrossingBundleP2a(
+            segArr, edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+            ref crossHeap, ref crossHeapCount, in topPt,
+            seedEdges, slotBuf, bundleEdges, splits, hotPixels, ref phase2aOps);
+        }
+
+        // Find insBatch slice on y0 so Step 3 can merge against horzBatch
+        int insStart = insCursor;
+        while (insCursor < nonHorzCount && edges[insOrder[insCursor]].Lo.Y == y0)
+          insCursor++;
+        int insEnd = insCursor;
+
+        // 3. Process horizontal segments at MinY == y0 against horz/del/ins/active continuing edges
+        int horzStart = horzCursor;
+        while (horzCursor < horzCount && segArr[horzOrder[horzCursor]].MinY == y0)
+          horzCursor++;
+        int horzEnd = horzCursor;
+        if (horzStart < horzEnd)
+        {
+          int dBase = delStart;
+          int iBase = insStart;
+          for (int hIdx = horzStart; hIdx < horzEnd; ++hIdx)
+          {
+            int hSegId = horzOrder[hIdx];
+            Seg hSeg = segArr[hSegId];
+            phase2aOps++;
+
+            // 3a. Horizontal vs Horizontal overlap on y0
+            for (int h2Idx = hIdx + 1; h2Idx < horzEnd; ++h2Idx)
+            {
+              int h2SegId = horzOrder[h2Idx];
+              Seg h2Seg = segArr[h2SegId];
+              if (h2Seg.MinX > hSeg.MaxX) break;
+              phase2aOps++;
+              if (!P2aSegmentsShareEndpoint(in hSeg, in h2Seg))
+                CollectPairSplits(in hSeg, in h2Seg, hSegId, h2SegId, splits, hotPixels);
+            }
+
+            // 3b. Horizontal vs edges ending at y0 (delBatch sorted by Hi.X)
+            while (dBase < delEnd && edges[delOrder[dBase]].Hi.X < hSeg.MinX)
+              dBase++;
+            for (int k = dBase; k < delEnd && edges[delOrder[k]].Hi.X <= hSeg.MaxX; ++k)
+            {
+              phase2aOps++;
+              int eSegId = edges[delOrder[k]].SegIdx;
+              if (!P2aSegmentsShareEndpoint(in hSeg, in segArr[eSegId]))
+                CollectPairSplits(in hSeg, in segArr[eSegId], hSegId, eSegId, splits, hotPixels);
+            }
+
+            // 3c. Horizontal vs edges starting at y0 (insBatch sorted by Lo.X)
+            while (iBase < insEnd && edges[insOrder[iBase]].Lo.X < hSeg.MinX)
+              iBase++;
+            for (int k = iBase; k < insEnd && edges[insOrder[k]].Lo.X <= hSeg.MaxX; ++k)
+            {
+              phase2aOps++;
+              int eSegId = edges[insOrder[k]].SegIdx;
+              if (!P2aSegmentsShareEndpoint(in hSeg, in segArr[eSegId]))
+                CollectPairSplits(in hSeg, in segArr[eSegId], hSegId, eSegId, splits, hotPixels);
+            }
+
+            // 3d. Horizontal vs continuing active edges in AVL tree spanning y0
+            Point64 qMin = new Point64(hSeg.MinX, y0);
+            int cur = root;
+            int firstNode = -1;
+            while (cur >= 0)
+            {
+              phase2aOps++;
+              ref readonly P2aSweepEdge ec = ref edges[nodes[cur].EdgeId];
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMin) >= 0)
+              {
+                firstNode = cur;
+                cur = nodes[cur].Left;
+              }
+              else
+              {
+                cur = nodes[cur].Right;
+              }
+            }
+            Point64 qMax = new Point64(hSeg.MaxX, y0);
+            cur = firstNode;
+            while (cur >= 0)
+            {
+              phase2aOps++;
+              ref readonly P2aSweepEdge ec = ref edges[nodes[cur].EdgeId];
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMax) > 0)
+                break;
+              CollectPairSplits(in hSeg, in segArr[ec.SegIdx], hSegId, ec.SegIdx, splits, hotPixels);
+              cur = AvlNextNodeP(nodes, cur);
+            }
+          }
+        }
+
+        // 4. Insert edges starting at Lo.Y == y0 and schedule future crossings strictly > y0
+        CrossPoint y0FloorCp = new CrossPoint
+        {
+          FloorY = y0,
+          FloorX = long.MaxValue,
+          RemY = default,
+          RemX = default,
+          Den = new Int192(1UL, 0UL, 0L)
+        };
+        for (int ii = insStart; ii < insEnd; ++ii)
+        {
+          int id = insOrder[ii];
+          root = AvlInsertP2a(edges, nodes, root, id, nodeOfEdge, ref phase2aOps);
+
+          Point64 loPt = edges[id].Lo;
+          int newSegIdx = edges[id].SegIdx;
+          int predNode = AvlPrevNodeP(nodes, id);
+          int scan = predNode;
+          while (scan >= 0)
+          {
+            int ne = nodes[scan].EdgeId;
+            if (!PassesThroughIntP2a(in edges[ne], loPt)) break;
+            if (edges[ne].Lo.Y < y0)
+              CollectPairSplits(in segArr[newSegIdx], in segArr[edges[ne].SegIdx], newSegIdx, edges[ne].SegIdx, splits, hotPixels);
+            scan = AvlPrevNodeP(nodes, scan);
+            phase2aOps++;
+          }
+          int succNode = AvlNextNodeP(nodes, id);
+          scan = succNode;
+          while (scan >= 0)
+          {
+            int ne = nodes[scan].EdgeId;
+            if (!PassesThroughIntP2a(in edges[ne], loPt)) break;
+            if (edges[ne].Lo.Y < y0)
+              CollectPairSplits(in segArr[newSegIdx], in segArr[edges[ne].SegIdx], newSegIdx, edges[ne].SegIdx, splits, hotPixels);
+            scan = AvlNextNodeP(nodes, scan);
+            phase2aOps++;
+          }
+
+          if (predNode >= 0)
+            TryPushCrossingP2a(edges, nodes[predNode].EdgeId, id, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+          if (succNode >= 0)
+            TryPushCrossingP2a(edges, id, nodes[succNode].EdgeId, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+        }
+      }
+    }
+
+    private static void ProcessCrossingBundleP2a(
+      Seg[] segArr,
+      P2aSweepEdge[] edges,
+      AvlNodeP[] nodes,
+      int[] nodeOfEdge,
+      int[] seenBundle,
+      ref int bundleStamp,
+      ref CrossEvent[] crossHeap,
+      ref int crossHeapCount,
+      in CrossPoint targetPt,
+      List<int> seedEdges,
+      List<int> slotBuf,
+      List<(int EdgeId, int OrigPos)> bundleEdges,
+      Dictionary<int, List<Point64>> splits,
+      HashSet<PtKey> hotPixels,
+      ref long phase2aOps)
+    {
+      seedEdges.Clear();
+      while (crossHeapCount > 0 && CompareCrossPoint(in crossHeap[0].Pt, in targetPt) == 0)
+      {
+        CrossEvent ev = PopCrossEvent(crossHeap, ref crossHeapCount, ref phase2aOps);
+        if (nodeOfEdge[ev.EdgeA] >= 0) seedEdges.Add(ev.EdgeA);
+        if (nodeOfEdge[ev.EdgeB] >= 0) seedEdges.Add(ev.EdgeB);
+      }
+      if (seedEdges.Count < 2) return;
+
+      bundleStamp++;
+      for (int sIdx = 0; sIdx < seedEdges.Count; ++sIdx)
+      {
+        int seedEdge = seedEdges[sIdx];
+        if (seenBundle[seedEdge] == bundleStamp) continue;
+        int seedNode = nodeOfEdge[seedEdge];
+        if (seedNode < 0 || !EdgePassesThroughExactPoint(in edges[seedEdge], in targetPt))
+          continue;
+
+        int firstNode = seedNode;
+        while (true)
+        {
+          int p = AvlPrevNodeP(nodes, firstNode);
+          if (p < 0) break;
+          int pe = nodes[p].EdgeId;
+          if (!EdgePassesThroughExactPoint(in edges[pe], in targetPt))
+            break;
+          firstNode = p;
+        }
+
+        slotBuf.Clear();
+        bundleEdges.Clear();
+        int curNode = firstNode;
+        while (curNode >= 0)
+        {
+          int ce = nodes[curNode].EdgeId;
+          if (curNode != firstNode && !EdgePassesThroughExactPoint(in edges[ce], in targetPt))
+            break;
+          seenBundle[ce] = bundleStamp;
+          slotBuf.Add(curNode);
+          bundleEdges.Add((ce, bundleEdges.Count));
+          curNode = AvlNextNodeP(nodes, curNode);
+        }
+
+        int k = slotBuf.Count;
+        if (k < 2) continue;
+        phase2aOps += k;
+
+        int repA = bundleEdges[0].EdgeId;
+        int repB = -1;
+        ref readonly P2aSweepEdge eRepA = ref edges[repA];
+        for (int t = 1; t < k; ++t)
+        {
+          int cand = bundleEdges[t].EdgeId;
+          ref readonly P2aSweepEdge eCand = ref edges[cand];
+          if (FastCrossSign(eRepA.Lo, eRepA.Hi, eCand.Lo, eCand.Hi) != 0)
+          {
+            repB = cand;
+            break;
+          }
+        }
+        if (repB >= 0)
+        {
+          Seg segA = segArr[eRepA.SegIdx];
+          Seg segB = segArr[edges[repB].SegIdx];
+          if (InternalClipper.GetLineIntersectPt(segA.A, segA.B, segB.A, segB.B, out Point64 ip))
+          {
+            hotPixels.Add(new PtKey(ip));
+            for (int t = 0; t < k; ++t)
+            {
+              int segIdx = edges[bundleEdges[t].EdgeId].SegIdx;
+              Seg sk = segArr[segIdx];
+              if ((ip.X != sk.A.X || ip.Y != sk.A.Y) && (ip.X != sk.B.X || ip.Y != sk.B.Y))
+                AddSplitPoint(splits, segIdx, ip);
+            }
+          }
+        }
+
+        if (k == 2)
+        {
+          int e0 = bundleEdges[0].EdgeId;
+          int e1 = bundleEdges[1].EdgeId;
+          if (FastCrossSign(edges[e0].Lo, edges[e0].Hi, edges[e1].Lo, edges[e1].Hi) > 0)
+          {
+            nodes[slotBuf[0]].EdgeId = e1;
+            nodes[slotBuf[1]].EdgeId = e0;
+            nodeOfEdge[e1] = slotBuf[0];
+            nodeOfEdge[e0] = slotBuf[1];
+          }
+        }
+        else
+        {
+          if (k <= 16)
+          {
+            for (int i = 1; i < k; ++i)
+            {
+              var item = bundleEdges[i];
+              int j = i - 1;
+              while (j >= 0)
+              {
+                var prev = bundleEdges[j];
+                int sc = FastCrossSign(edges[prev.EdgeId].Lo, edges[prev.EdgeId].Hi,
+                                       edges[item.EdgeId].Lo, edges[item.EdgeId].Hi);
+                if (sc < 0 || (sc == 0 && prev.OrigPos < item.OrigPos))
+                  break;
+                bundleEdges[j + 1] = prev;
+                j--;
+              }
+              bundleEdges[j + 1] = item;
+            }
+          }
+          else
+          {
+            bundleEdges.Sort(new P2aBundleComparer(edges));
+          }
+          for (int t = 0; t < k; ++t)
+          {
+            int newE = bundleEdges[t].EdgeId;
+            nodes[slotBuf[t]].EdgeId = newE;
+            nodeOfEdge[newE] = slotBuf[t];
+          }
+        }
+
+        int leftOuter = AvlPrevNodeP(nodes, slotBuf[0]);
+        if (leftOuter >= 0)
+        {
+          TryPushCrossingP2a(edges, nodes[leftOuter].EdgeId, nodes[slotBuf[0]].EdgeId,
+            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+        }
+        int rightOuter = AvlNextNodeP(nodes, slotBuf[k - 1]);
+        if (rightOuter >= 0)
+        {
+          TryPushCrossingP2a(edges, nodes[slotBuf[k - 1]].EdgeId, nodes[rightOuter].EdgeId,
+            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+        }
+      }
+    }
+
+    private static void CollectHotPixelSplitsBySweep(
+      Seg[] segArr,
+      HashSet<PtKey> hotPixels,
+      Dictionary<int, List<Point64>> splits,
+      ref long phase2bOps)
+    {
+      if (segArr.Length == 0 || hotPixels.Count == 0) return;
+      var hotPts = new Point64[hotPixels.Count];
+      int hCount = 0;
+      foreach (PtKey pk in hotPixels)
+        hotPts[hCount++] = pk.ToPoint64();
+
+      CollectDirectedHotPixelSplits(segArr, hotPts, swapXY: false, splits, ref phase2bOps);
+      CollectDirectedHotPixelSplits(segArr, hotPts, swapXY: true, splits, ref phase2bOps);
+    }
+
+    private static void CollectDirectedHotPixelSplits(
+      Seg[] segArr,
+      Point64[] hotPts,
+      bool swapXY,
+      Dictionary<int, List<Point64>> splits,
+      ref long phase2bOps)
+    {
+      int m = 0;
+      for (int i = 0; i < segArr.Length; ++i)
+      {
+        Seg s = segArr[i];
+        ulong dx = s.B.X < s.A.X ? unchecked((ulong) s.A.X - (ulong) s.B.X) : unchecked((ulong) s.B.X - (ulong) s.A.X);
+        ulong dy = s.B.Y < s.A.Y ? unchecked((ulong) s.A.Y - (ulong) s.B.Y) : unchecked((ulong) s.B.Y - (ulong) s.A.Y);
+        if (!swapXY ? (dy >= dx) : (dx > dy))
+          m++;
+      }
+      if (m == 0) return;
+
+      var edges = new SweepEdge[m];
+      int ei = 0;
+      for (int i = 0; i < segArr.Length; ++i)
+      {
+        Seg s = segArr[i];
+        ulong dx = s.B.X < s.A.X ? unchecked((ulong) s.A.X - (ulong) s.B.X) : unchecked((ulong) s.B.X - (ulong) s.A.X);
+        ulong dy = s.B.Y < s.A.Y ? unchecked((ulong) s.A.Y - (ulong) s.B.Y) : unchecked((ulong) s.B.Y - (ulong) s.A.Y);
+        if (!swapXY ? (dy < dx) : (dx <= dy))
+          continue;
+
+        Point64 pa = swapXY ? new Point64(s.A.Y, s.A.X) : s.A;
+        Point64 pb = swapXY ? new Point64(s.B.Y, s.B.X) : s.B;
+        bool down = pa.Y > pb.Y;
+        edges[ei++] = new SweepEdge
+        {
+          Lo = down ? pb : pa,
+          Hi = down ? pa : pb,
+          Payload = i,
+          IsDownward = down
+        };
+      }
+
+      var delKeys = new long[m];
+      var delOrder = new int[m];
+      var insKeys = new long[m];
+      var insOrder = new int[m];
+      for (int i = 0; i < m; ++i)
+      {
+        delKeys[i] = edges[i].Hi.Y;
+        delOrder[i] = i;
+        insKeys[i] = edges[i].Lo.Y;
+        insOrder[i] = i;
+      }
+      if (m > 1)
+      {
+        Array.Sort(delKeys, delOrder);
+        Array.Sort(insKeys, insOrder);
+      }
+
+      int hCount = hotPts.Length;
+      var hotKeys = new long[hCount];
+      var hotOrder = new int[hCount];
+      for (int i = 0; i < hCount; ++i)
+      {
+        hotKeys[i] = swapXY ? hotPts[i].X : hotPts[i].Y;
+        hotOrder[i] = i;
+      }
+      if (hCount > 1)
+        Array.Sort(hotKeys, hotOrder);
+      phase2bOps += m + hCount;
+
+      var nodes = new AvlNodeP[m];
+      var dummyMap = new int[m];
+      for (int i = 0; i < m; ++i) dummyMap[i] = i;
+      int root = -1;
+
+      int delCursor = 0;
+      int hotCursor = 0;
+      int insCursor = 0;
+      while (delCursor < m || insCursor < m)
+      {
+        long nextY = long.MaxValue;
+        if (delCursor < m && delKeys[delCursor] < nextY) nextY = delKeys[delCursor];
+        if (insCursor < m && insKeys[insCursor] < nextY) nextY = insKeys[insCursor];
+        if (root >= 0)
+        {
+          if (hotCursor < hCount && hotKeys[hotCursor] < nextY)
+            nextY = hotKeys[hotCursor];
+        }
+        else
+        {
+          while (hotCursor < hCount && hotKeys[hotCursor] < nextY)
+            hotCursor++;
+        }
+        if (root < 0 && delCursor >= m && insCursor >= m)
+          break;
+
+        long y0 = nextY;
+
+        while (delCursor < m && delKeys[delCursor] == y0)
+        {
+          int id = delOrder[delCursor++];
+          if (dummyMap[id] >= 0)
+            root = AvlDeleteNodeP(nodes, root, dummyMap[id], dummyMap, ref phase2bOps);
+        }
+
+        while (hotCursor < hCount && hotKeys[hotCursor] == y0)
+        {
+          int hOrigIdx = hotOrder[hotCursor++];
+          if (root < 0) continue;
+
+          Point64 origV = hotPts[hOrigIdx];
+          Point64 tv = swapXY ? new Point64(origV.Y, origV.X) : origV;
+
+          int cur;
+          if (tv.X == long.MinValue)
+          {
+            cur = AvlMinNodeP(nodes, root);
+          }
+          else
+          {
+            Point64 qL = new Point64(tv.X - 1, y0);
+            int p = root;
+            cur = -1;
+            while (p >= 0)
+            {
+              phase2bOps++;
+              ref readonly SweepEdge ec = ref edges[nodes[p].EdgeId];
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qL) > 0)
+              {
+                cur = p;
+                p = nodes[p].Left;
+              }
+              else
+              {
+                p = nodes[p].Right;
+              }
+            }
+          }
+
+          bool hasRightBound = tv.X < long.MaxValue;
+          Point64 qR = hasRightBound ? new Point64(tv.X + 1, y0) : default;
+          while (cur >= 0)
+          {
+            phase2bOps++;
+            ref readonly SweepEdge ec = ref edges[nodes[cur].EdgeId];
+            if (hasRightBound && FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qR) >= 0)
+              break;
+
+            int origSegIdx = ec.Payload;
+            Seg origS = segArr[origSegIdx];
+            if (origV.X >= origS.MinX && origV.X <= origS.MaxX &&
+                origV.Y >= origS.MinY && origV.Y <= origS.MaxY &&
+                (origV.X != origS.A.X || origV.Y != origS.A.Y) &&
+                (origV.X != origS.B.X || origV.Y != origS.B.Y) &&
+                IsInsideOpenUnitPixel(origS.A, origS.B, origV))
+            {
+              AddSplitPoint(splits, origSegIdx, origV);
+            }
+            cur = AvlNextNodeP(nodes, cur);
+          }
+        }
+
+        while (insCursor < m && insKeys[insCursor] == y0)
+        {
+          int id = insOrder[insCursor++];
+          dummyMap[id] = id;
+          root = AvlInsertPhase2b(edges, nodes, root, id, ref phase2bOps);
+        }
+      }
+    }
+
     private static List<RingInfo>? BuildRepairedRings(List<Path64> inputPaths, bool preserveCollinear, int maxRounds)
     {
       LastRepairRounds = 0;
+      LastRepairPhase2aOps = 0;
+      LastRepairPhase2bOps = 0;
       var segs = new List<Seg>();
       for (int r = 0; r < inputPaths.Count; ++r)
       {
@@ -1500,6 +3722,11 @@ namespace g3.Clipper2.Vendored
       if (segs.Count == 0) return new List<RingInfo>();
 
       // Phase 2: Iterated integer-grid snap-rounding (<= maxRounds rounds)
+#if NETSTANDARD2_0
+      var persistentHotPixels = new HashSet<PtKey>();
+#else
+      var persistentHotPixels = new HashSet<PtKey>(segs.Count * 2);
+#endif
       bool converged = false;
       for (int round = 0; round < maxRounds; ++round)
       {
@@ -1510,91 +3737,25 @@ namespace g3.Clipper2.Vendored
           break;
         }
         Seg[] segArr = segs.ToArray();
-        int[] order = new int[segArr.Length];
-        for (int i = 0; i < order.Length; ++i) order[i] = i;
-        var nodes = new List<BvhNode>(segArr.Length * 2);
-        BuildBvh(segArr, order, 0, order.Length, nodes);
+        for (int i = 0; i < segArr.Length; ++i)
+        {
+          persistentHotPixels.Add(new PtKey(segArr[i].A));
+          persistentHotPixels.Add(new PtKey(segArr[i].B));
+        }
 
         var splits = new Dictionary<int, List<Point64>>();
-        var hotPixels = new HashSet<PtKey>();
-        for (int i = 0; i < segArr.Length; ++i)
-        {
-          hotPixels.Add(new PtKey(segArr[i].A));
-          hotPixels.Add(new PtKey(segArr[i].B));
-        }
 
         // 2a. Pairwise crossing intersections + collinear segment endpoint overlap splits
-        int[] stack = new int[128];
-        for (int i = 0; i < segArr.Length; ++i)
+        long round2aOps = 0;
+        CollectPairSplitsBySweep(segArr, splits, persistentHotPixels, ref round2aOps);
+        LastRepairPhase2aOps += round2aOps;
+
+        // 2b. Hot-pixel splits run only on crossing-free & collinear-overlap-free rounds
+        if (splits.Count == 0)
         {
-          Seg s1 = segArr[i];
-          int sp = 0;
-          stack[sp++] = 0;
-          while (sp > 0)
-          {
-            BvhNode node = nodes[stack[--sp]];
-            if (node.MaxX < s1.MinX || node.MinX > s1.MaxX ||
-                node.MaxY < s1.MinY || node.MinY > s1.MaxY)
-              continue;
-
-            if (node.RightOrCount < 0)
-            {
-              int start = node.LeftOrStart;
-              int end = start + (~node.RightOrCount);
-              for (int k = start; k < end; ++k)
-              {
-                int j = order[k];
-                if (j <= i) continue;
-                CollectPairSplits(in segArr[i], in segArr[j], i, j, splits, hotPixels);
-              }
-            }
-            else
-            {
-              if (sp + 2 >= stack.Length)
-                Array.Resize(ref stack, stack.Length * 2);
-              stack[sp++] = node.LeftOrStart;
-              stack[sp++] = node.RightOrCount;
-            }
-          }
-        }
-
-        // 2b. Hot-pixel splits: every hot pixel inside OPEN unit square of another segment splits that segment
-        foreach (PtKey pk in hotPixels)
-        {
-          Point64 v = pk.ToPoint64();
-          int sp = 0;
-          stack[sp++] = 0;
-          while (sp > 0)
-          {
-            BvhNode node = nodes[stack[--sp]];
-            if (v.X < node.MinX || v.X > node.MaxX ||
-                v.Y < node.MinY || v.Y > node.MaxY)
-              continue;
-
-            if (node.RightOrCount < 0)
-            {
-              int start = node.LeftOrStart;
-              int end = start + (~node.RightOrCount);
-              for (int k = start; k < end; ++k)
-              {
-                int idx = order[k];
-                Seg s = segArr[idx];
-                if (v.X < s.MinX || v.X > s.MaxX || v.Y < s.MinY || v.Y > s.MaxY)
-                  continue;
-                if ((v.X == s.A.X && v.Y == s.A.Y) || (v.X == s.B.X && v.Y == s.B.Y))
-                  continue;
-                if (IsInsideOpenUnitPixel(s.A, s.B, v))
-                  AddSplitPoint(splits, idx, v);
-              }
-            }
-            else
-            {
-              if (sp + 2 >= stack.Length)
-                Array.Resize(ref stack, stack.Length * 2);
-              stack[sp++] = node.LeftOrStart;
-              stack[sp++] = node.RightOrCount;
-            }
-          }
+          long round2bOps = 0;
+          CollectHotPixelSplitsBySweep(segArr, persistentHotPixels, splits, ref round2bOps);
+          LastRepairPhase2bOps += round2bOps;
         }
 
         if (splits.Count == 0)
@@ -2001,6 +4162,8 @@ namespace g3.Clipper2.Vendored
           if (coords[he[h].FromV].Y != coords[he[h].ToV].Y)
             nonHorzCount++;
         }
+        // Unreachable by construction (defensive invariant): multiple DCEL boundary components
+        // require nonzero enclosed area and therefore strictly contain >= 2 non-horizontal edges.
         if (nonHorzCount == 0)
         {
           complete = false;
@@ -2427,97 +4590,6 @@ namespace g3.Clipper2.Vendored
     // Shared Exact Predicates & Flat Rect64 BVH
     // -------------------------------------------------------------------------
 
-    private static void BuildBvh(Seg[] segs, int[] order, int start, int count, List<BvhNode> nodes)
-    {
-      int nodeIdx = nodes.Count;
-      nodes.Add(default);
-
-      long minX = segs[order[start]].MinX, maxX = segs[order[start]].MaxX;
-      long minY = segs[order[start]].MinY, maxY = segs[order[start]].MaxY;
-      for (int k = start + 1; k < start + count; ++k)
-      {
-        Seg s = segs[order[k]];
-        if (s.MinX < minX) minX = s.MinX;
-        if (s.MaxX > maxX) maxX = s.MaxX;
-        if (s.MinY < minY) minY = s.MinY;
-        if (s.MaxY > maxY) maxY = s.MaxY;
-      }
-
-      if (count <= 8)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      ulong spanX = unchecked((ulong) maxX - (ulong) minX);
-      ulong spanY = unchecked((ulong) maxY - (ulong) minY);
-      bool splitX = spanX >= spanY;
-
-      long sumMin = long.MaxValue, sumMax = long.MinValue;
-      for (int k = start; k < start + count; ++k)
-      {
-        Seg s = segs[order[k]];
-        long c2 = splitX ? unchecked((s.MinX >> 1) + (s.MaxX >> 1)) : unchecked((s.MinY >> 1) + (s.MaxY >> 1));
-        if (c2 < sumMin) sumMin = c2;
-        if (c2 > sumMax) sumMax = c2;
-      }
-
-      if (sumMin == sumMax)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      long mid = unchecked(sumMin + (long) ((unchecked((ulong) sumMax - (ulong) sumMin)) >> 1));
-      int i = start;
-      int j = start + count - 1;
-      while (i <= j)
-      {
-        Seg si = segs[order[i]];
-        long c2 = splitX ? unchecked((si.MinX >> 1) + (si.MaxX >> 1)) : unchecked((si.MinY >> 1) + (si.MaxY >> 1));
-        if (c2 <= mid)
-        {
-          i++;
-        }
-        else
-        {
-          int tmp = order[i];
-          order[i] = order[j];
-          order[j] = tmp;
-          j--;
-        }
-      }
-
-      int leftCount = i - start;
-      if (leftCount <= 0 || leftCount >= count)
-      {
-        nodes[nodeIdx] = new BvhNode
-        {
-          MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-          LeftOrStart = start, RightOrCount = ~count
-        };
-        return;
-      }
-
-      int leftIdx = nodes.Count;
-      BuildBvh(segs, order, start, leftCount, nodes);
-      int rightIdx = nodes.Count;
-      BuildBvh(segs, order, start + leftCount, count - leftCount, nodes);
-
-      nodes[nodeIdx] = new BvhNode
-      {
-        MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY,
-        LeftOrStart = leftIdx, RightOrCount = rightIdx
-      };
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Int192 DotDiff(Point64 a1, Point64 a2, Point64 b1, Point64 b2)
@@ -2549,7 +4621,7 @@ namespace g3.Clipper2.Vendored
     private static int CompareRayAngle(in RayEntry r1, in RayEntry r2)
     {
       if (r1.Half != r2.Half) return r1.Half < r2.Half ? -1 : 1;
-      return Int192.CrossDiff(r1.Origin, r2.Target, r1.Origin, r1.Target).Sign;
+      return FastCrossSign(r1.Origin, r2.Target, r1.Origin, r1.Target);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2558,7 +4630,7 @@ namespace g3.Clipper2.Vendored
       int h1 = GetHalfPlane(to1.X, origin.X, to1.Y, origin.Y);
       int h2 = GetHalfPlane(to2.X, origin.X, to2.Y, origin.Y);
       if (h1 != h2) return h1 < h2 ? -1 : 1;
-      return Int192.CrossDiff(origin, to2, origin, to1).Sign;
+      return FastCrossSign(origin, to2, origin, to1);
     }
 
     private sealed class RayEntryAngleComparer : IComparer<RayEntry>

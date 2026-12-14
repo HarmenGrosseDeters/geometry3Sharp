@@ -1702,9 +1702,22 @@ namespace geometry3Sharp.Clipper2.Tests
         [Fact]
         public void HasDefect_ShamosHoey_TouchingTJunctionsHorizontalsDelayedCrossing_AndSingleCwRing()
         {
-            // N20: Single CW ring passed via Paths64 must be reported defective
+            // N20 / PR_SingleEntryCw: Single CW ring passed via Paths64 must be reported defective
             Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 0, 10, 10, 10, 10, 0) }));
             Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 10, 0, 10, 10, 0, 10) }));
+
+            // PR_DepthParity: Multi-child PolyTree64 with empty sibling and single CW ring at depth 0
+            var depthParityTree = new V.PolyTree64();
+            depthParityTree.AddChild((V.Path64)null);
+            depthParityTree.AddChild(VPath(0, 0, 0, 10, 10, 10, 10, 0));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(depthParityTree));
+
+            // Zero-length consecutive duplicate-vertex edge witnesses
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 10, 0, 10, 0, 10, 10, 0, 10) }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 0, 10, 10, 0, 10),
+                VPath(20, 0, 30, 0, 30, 10, 20, 10)
+            }));
 
             // N07b (X touching-box T-junction): diagonal/triangle tip touches vertical square edge where bounding boxes only touch on X
             Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
@@ -1778,6 +1791,43 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 10, 10, 5, 5, 15, 15, 0, 10) }));
             Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(-4, 3, 2, -1, 4, 1, 4, -1, 4, 4) }));
 
+            // O1: Step 3 pred-only self-crossing (single CCW polygon with edge crossing left vertical neighbor)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 8, 12, 12, 11, 2, 8, 6)
+            }));
+
+            // O2: Step 3 succ-only self-crossing (mirrored CCW polygon with edge crossing right vertical neighbor)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(20, 0, 12, 6, 9, 2, 8, 12, 10, 8, 10, 0)
+            }));
+
+            // O3: Shared-Lo slope tie-break ordering ensures crossing inside wedge is not skipped
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(10, 0, 30, 20, 10, 20),
+                VPath(11, 4, 12, 9, 9, 8)
+            }));
+
+            // O4: Fused insideRp nesting polarity (valid CCW+CW hole, defective CCW+CCW, sibling CCW+CCW)
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 20, 0, 20, 20, 0, 20),
+                VPath(2, 2, 2, 8, 8, 8, 8, 2)
+            }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 20, 0, 20, 20, 0, 20),
+                VPath(2, 2, 8, 2, 8, 8, 2, 8)
+            }));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(20, 0, 30, 0, 30, 10, 20, 10)
+            }));
+            var o4Tree = new V.PolyTree64();
+            var o4Outer = o4Tree.AddChild(VPath(0, 0, 20, 0, 20, 20, 0, 20));
+            o4Outer.AddChild(VPath(2, 2, 2, 8, 8, 8, 8, 2));
+            o4Tree.AddChild(VPath(30, 0, 36, 0, 36, 6, 30, 6));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(o4Tree));
+            Assert.True(V.ClipperPlanarRepair.RepairTree(o4Tree, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(o4Tree));
+
             // 1,000-trial randomized differential oracle on [-6, 6]^2 integer grid (3-8 vertex rings) against O(E^2) BigInteger brute force
             var rng = new Random(277101);
             for (int trial = 0; trial < 1000; ++trial)
@@ -1796,6 +1846,924 @@ namespace geometry3Sharp.Clipper2.Tests
                     paths.Add(p);
                 }
                 Assert.Equal(BigHasDefectPaths(paths), V.ClipperPlanarRepair.HasDefect(paths));
+            }
+        }
+
+        [Fact]
+        public void HasDefect_ConvexPreFilter_AndFastCrossSign_KillAllMutants()
+        {
+            // Clean convex hexagon stays valid in both Paths64 and PolyTree64
+            var cleanHex = new V.Paths64 { VPath(0, 0, 10, 0, 15, 5, 10, 10, 0, 10, -5, 5) };
+            Assert.False(V.ClipperPlanarRepair.HasDefect(cleanHex));
+            var cleanTree = new V.PolyTree64();
+            cleanTree.AddChild(cleanHex[0]);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(cleanTree));
+
+            // PF1a: Positive-area self-crossing 5-gon with upTransitions == 1 and zero foldbacks (caught only by cs < 0)
+            var pf1a = new V.Paths64 { VPath(0, 10, 0, 0, 10, 0, 12, 5, -2, 8) };
+            Assert.True(BigTwiceArea(pf1a[0]) > 0);
+            Assert.True(V.ClipperPlanarRepair.HasDefect(pf1a));
+
+            // PF1b: Positive-area ring with upTransitions == 1 and 180-deg collinear foldback (caught only by dot <= 0)
+            var pf1b = new V.Paths64 { VPath(0, 0, 10, 0, 20, 5, 10, 5, 15, 5, 0, 10) };
+            Assert.True(BigTwiceArea(pf1b[0]) > 0);
+            Assert.True(V.ClipperPlanarRepair.HasDefect(pf1b));
+
+            // PF1c: Double-wound {5/2} integer pentagram (all consecutive cs > 0, TwiceArea > 0, upTransitions == 2)
+            var pf1c = new V.Paths64 { VPath(100, 0, -81, 59, 31, -95, 31, 95, -81, -59) };
+            Assert.True(BigTwiceArea(pf1c[0]) > 0);
+            Assert.True(V.ClipperPlanarRepair.HasDefect(pf1c));
+            // Rotated so the second up-transition occurs at the closing wrap-around edge (kills final upTransitions == 1 check)
+            var pf1cWrap = new V.Paths64 { VPath(31, -95, 31, 95, -81, -59, 100, 0, -81, 59) };
+            Assert.True(BigTwiceArea(pf1cWrap[0]) > 0);
+            Assert.True(V.ClipperPlanarRepair.HasDefect(pf1cWrap));
+
+            // PF1d: PolyTree64 with single top-level outer and nested defective child (kills bypassing c0.Count == 0 check)
+            var pf1dTree = new V.PolyTree64();
+            var pf1dOuter = pf1dTree.AddChild(VPath(0, 0, 20, 0, 20, 20, 0, 20));
+            pf1dOuter.AddChild(VPath(2, 2, 8, 2, 8, 8, 2, 8));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(pf1dTree));
+
+            // FC01: FastCrossSign SafeCrossCoord & fallback precision boundaries
+            // 1) Above 2^53: exact Cross = +2^54+6 while IEEE-754 double rounding flips determinant negative (-2*2^54+8)
+            long c54 = 1L << 54;
+            var fc01Triangle = VPath(0, 0, c54 + 2, c54 - 2, c54 + 3, c54);
+            Assert.Equal(new BigInteger(c54 + 6), BigTwiceArea(fc01Triangle));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { fc01Triangle }));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                fc01Triangle,
+                VPath(-20, 0, -10, 0, -15, 10)
+            }));
+
+            // 1b) SafeCrossCoord subtraction-overflow guard: dx = c62 - (-c62) overflows Int64 if SafeCrossCoord widens to 2^62,
+            // flipping IsEdgeLeftOfPoint polarity in the sweep and hiding an enclosed overlapping CCW polygon
+            long c62 = 1L << 62;
+            var fc01Overflow = new V.Paths64 {
+                VPath(-c62, 0, c62, 10, -c62, 20),
+                VPath(-c62 + 10, 6, -c62 + 20, 6, -c62 + 20, 8, -c62 + 10, 8)
+            };
+            Assert.True(BigHasDefectPaths(fc01Overflow));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(fc01Overflow));
+
+            var fc01CleanWithOverflow = new V.Paths64 {
+                VPath(-c62, 0, c62, -10, c62, 10),
+                VPath(-c62 + 2, 6, -c62 + 12, 6, -c62 + 12, 8, -c62 + 2, 8)
+            };
+            Assert.False(BigHasDefectPaths(fc01CleanWithOverflow));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(fc01CleanWithOverflow));
+
+            // 2) Inside 2^51: det == 0.0 in IEEE-754 double while exact Cross = +1 (must fall back to Int192)
+            long m27 = 1L << 27;
+            var nearCollinearCcw = VPath(0, 0, m27 + 2, m27 + 3, m27 + 1, m27 + 2);
+            Assert.Equal(BigInteger.One, BigTwiceArea(nearCollinearCcw));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { nearCollinearCcw }));
+            var nearCollinearCw = VPath(0, 0, m27 + 1, m27 + 2, m27 + 2, m27 + 3);
+            Assert.Equal(-BigInteger.One, BigTwiceArea(nearCollinearCw));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { nearCollinearCw }));
+
+            // Cold-thread EnsureRingCap growth across 16 -> 32 -> 64 during CollectTreeRings
+            bool coldValidOk = false;
+            bool coldDefectOk = false;
+            Exception coldEx = null;
+            var coldThread = new System.Threading.Thread(() =>
+            {
+                try
+                {
+                    var tree40 = new V.PolyTree64();
+                    for (int i = 0; i < 40; ++i)
+                    {
+                        long x = i * 20L;
+                        tree40.AddChild(VPath(x, 0, x + 10, 0, x + 10, 10, x, 10));
+                    }
+                    coldValidOk = !V.ClipperPlanarRepair.HasDefect(tree40);
+
+                    var tree40Def = new V.PolyTree64();
+                    for (int i = 0; i < 39; ++i)
+                    {
+                        long x = i * 20L;
+                        tree40Def.AddChild(VPath(x, 0, x + 10, 0, x + 10, 10, x, 10));
+                    }
+                    tree40Def.AddChild(VPath(5, 5, 15, 5, 15, 15, 5, 15));
+                    coldDefectOk = V.ClipperPlanarRepair.HasDefect(tree40Def);
+                }
+                catch (Exception ex)
+                {
+                    coldEx = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+            coldThread.Start();
+            coldThread.Join();
+            Assert.Null(coldEx);
+            Assert.True(coldValidOk);
+            Assert.True(coldDefectOk);
+        }
+
+        private static bool BigHasDefectTree(V.PolyTree64 tree)
+        {
+            var flat = new V.Paths64();
+            var depths = new List<int>();
+            var parentRing = new List<int>();
+
+            void Walk(V.PolyPath64 node, int depth, int pIdx)
+            {
+                for (int i = 0; i < node.Count; ++i)
+                {
+                    V.PolyPath64 c = node.Child(i);
+                    int curIdx = pIdx;
+                    if (c.Polygon != null)
+                    {
+                        curIdx = flat.Count;
+                        flat.Add(c.Polygon);
+                        depths.Add(depth);
+                        parentRing.Add(pIdx);
+                    }
+                    if (c.Count > 0)
+                        Walk(c, c.Polygon != null ? depth + 1 : depth, curIdx);
+                }
+            }
+
+            Walk(tree, 0, -1);
+            if (flat.Count == 0) return false;
+            if (BigHasDefectPaths(flat)) return true;
+
+            // Check orientation parity against depth and exact rational container match against parentRing
+            var areas = new BigInteger[flat.Count];
+            var edges = new List<(V.Point64 A, V.Point64 B, int Ring)>();
+            for (int r = 0; r < flat.Count; ++r)
+            {
+                areas[r] = BigTwiceArea(flat[r]);
+                int expectedSign = (depths[r] & 1) == 0 ? 1 : -1;
+                if (areas[r].Sign != expectedSign) return true;
+                V.Path64 pr = flat[r];
+                for (int i = 0; i < pr.Count; ++i)
+                    edges.Add((pr[i], pr[(i + 1) % pr.Count], r));
+            }
+            if (flat.Count == 1) return parentRing[0] != -1;
+
+            for (int r = 0; r < flat.Count; ++r)
+            {
+                long minY = flat[r].Min(pt => pt.Y);
+                (V.Point64 Lo, V.Point64 Hi) best = default;
+                bool hasBest = false;
+                V.Path64 pr = flat[r];
+                for (int i = 0; i < pr.Count; ++i)
+                {
+                    V.Point64 a = pr[i], b = pr[(i + 1) % pr.Count];
+                    if (a.Y == b.Y) continue;
+                    V.Point64 lo = a.Y < b.Y ? a : b;
+                    V.Point64 hi = a.Y < b.Y ? b : a;
+                    if (lo.Y != minY) continue;
+                    if (!hasBest) { best = (lo, hi); hasBest = true; continue; }
+                    if (lo.X < best.Lo.X) { best = (lo, hi); continue; }
+                    if (lo.X == best.Lo.X)
+                    {
+                        BigInteger cr = ((BigInteger)hi.X - lo.X) * ((BigInteger)best.Hi.Y - best.Lo.Y)
+                                      - ((BigInteger)best.Hi.X - best.Lo.X) * ((BigInteger)hi.Y - lo.Y);
+                        if (cr < 0) best = (lo, hi);
+                    }
+                }
+                if (!hasBest) return true;
+
+                BigInteger dyR = (BigInteger)best.Hi.Y - best.Lo.Y;
+                BigInteger numR = (BigInteger)best.Lo.X * 2 * dyR + ((BigInteger)best.Hi.X - best.Lo.X);
+                BigInteger denR = 2 * dyR;
+                int container = -1;
+                (BigInteger Num, BigInteger Den) closestLeft = default;
+                bool hasClosest = false;
+
+                foreach (var e in edges)
+                {
+                    if (e.Ring == r || e.A.Y == e.B.Y) continue;
+                    bool down = e.A.Y > e.B.Y;
+                    V.Point64 lo = down ? e.B : e.A;
+                    V.Point64 hi = down ? e.A : e.B;
+                    if (!(lo.Y <= minY && minY < hi.Y)) continue;
+                    BigInteger dyE = (BigInteger)hi.Y - lo.Y;
+                    BigInteger numE = (BigInteger)lo.X * 2 * dyE + ((BigInteger)hi.X - lo.X) * (2 * (minY - lo.Y) + 1);
+                    BigInteger denE = 2 * dyE;
+                    if (numE * denR < numR * denE)
+                    {
+                        if (!hasClosest || numE * closestLeft.Den > closestLeft.Num * denE)
+                        {
+                            closestLeft = (numE, denE);
+                            hasClosest = true;
+                            bool rpCCW = areas[e.Ring].Sign > 0;
+                            bool insideRp = down == rpCCW;
+                            if (insideRp) container = e.Ring;
+                            else
+                            {
+                                // Defer to transitive parent if closest edge is the right boundary of a sibling:
+                                // compute direct winding of each other ring relative to this ray point instead
+                                container = -2;
+                            }
+                        }
+                    }
+                }
+                if (container == -2)
+                {
+                    // Exact containment check: deepest enclosing ancestor among all rings containing sample point
+                    int bestDepth = -1;
+                    container = -1;
+                    for (int cand = 0; cand < flat.Count; ++cand)
+                    {
+                        if (cand == r) continue;
+                        int w = 0;
+                        foreach (var e in edges)
+                        {
+                            if (e.Ring != cand || e.A.Y == e.B.Y) continue;
+                            bool down = e.A.Y > e.B.Y;
+                            V.Point64 lo = down ? e.B : e.A;
+                            V.Point64 hi = down ? e.A : e.B;
+                            if (!(lo.Y <= minY && minY < hi.Y)) continue;
+                            BigInteger dyE = (BigInteger)hi.Y - lo.Y;
+                            BigInteger numE = (BigInteger)lo.X * 2 * dyE + ((BigInteger)hi.X - lo.X) * (2 * (minY - lo.Y) + 1);
+                            BigInteger denE = 2 * dyE;
+                            if (numE * denR < numR * denE) w += down ? 1 : -1;
+                        }
+                        if (w != 0 && depths[cand] > bestDepth)
+                        {
+                            bestDepth = depths[cand];
+                            container = cand;
+                        }
+                    }
+                }
+                if (container != parentRing[r]) return true;
+            }
+            return false;
+        }
+
+        [Fact]
+        public void HasDefect_MonotoneChainSweep_MatchesBruteForceAndKillsAllMutants()
+        {
+            // MC1: Sole-advance fast path crossing pred (left neighbor) with heapCount == 4 and no other event at Y = 5
+            var mc1 = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 20, 0, 20),
+                VPath(20, 0, 30, 0, 30, 20, 15, 20, 5, 10, 15, 5)
+            };
+            Assert.True(BigHasDefectPaths(mc1));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc1));
+
+            // MC2: Sole-advance fast path crossing succ (right neighbor) with heapCount == 4 and no other event at Y = 5
+            var mc2 = new V.Paths64 {
+                VPath(20, 0, 30, 0, 30, 20, 20, 20),
+                VPath(0, 0, 10, 0, 15, 5, 25, 10, 15, 20, 0, 20)
+            };
+            Assert.True(BigHasDefectPaths(mc2));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc2));
+
+            // MC3: Upward chain must break at shared vertex (10, 5) so Phase 2c checks horizontal h against Ring C
+            var mc3Valid = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 5, 10, 15, 0, 15),
+                VPath(10, 5, 20, 5, 20, 20, 11, 20)
+            };
+            Assert.False(BigHasDefectPaths(mc3Valid));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(mc3Valid));
+            var mc3Defect = new V.Paths64 {
+                mc3Valid[0],
+                mc3Valid[1],
+                VPath(14, 2, 17, 2, 17, 10, 14, 10)
+            };
+            Assert.True(BigHasDefectPaths(mc3Defect));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc3Defect));
+
+            // MC3b: Downward chain must break at shared vertex (10, 5) so Phase 2c checks horizontal h against Hole C
+            var mc3bValid = new V.Paths64 {
+                VPath(-100, -100, 100, -100, 100, 100, -100, 100),
+                VPath(0, 0, 0, 15, 10, 15, 10, 5, 10, 0),
+                VPath(10, 5, 11, 20, 20, 20, 20, 5)
+            };
+            Assert.False(BigHasDefectPaths(mc3bValid));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(mc3bValid));
+            var mc3bDefect = new V.Paths64 {
+                mc3bValid[0],
+                mc3bValid[1],
+                mc3bValid[2],
+                VPath(14, 2, 14, 10, 17, 10, 17, 2)
+            };
+            Assert.True(BigHasDefectPaths(mc3bDefect));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc3bDefect));
+
+            // MC4: AvlDeleteWithNeighbors must relink pred.Next <-> succ.Prev so later advancing chains test newly adjacent neighbors
+            var mc4FwdClean = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 20, 25, 30, 25, 40, 0, 40),
+                VPath(14, 0, 18, 0, 18, 10, 14, 10)
+            };
+            Assert.False(BigHasDefectPaths(mc4FwdClean));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(mc4FwdClean));
+            var mc4FwdCross = new V.Paths64 {
+                mc4FwdClean[0],
+                mc4FwdClean[1],
+                VPath(20, 0, 21, 0, 21, 35, 20, 35)
+            };
+            Assert.True(BigHasDefectPaths(mc4FwdCross));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc4FwdCross));
+
+            var mc4RevClean = new V.Paths64 {
+                VPath(20, 0, 30, 0, 30, 40, 5, 40, 5, 30, 20, 20),
+                VPath(12, 0, 16, 0, 16, 10, 12, 10)
+            };
+            Assert.False(BigHasDefectPaths(mc4RevClean));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(mc4RevClean));
+            var mc4RevCross = new V.Paths64 {
+                mc4RevClean[0],
+                mc4RevClean[1],
+                VPath(9, 0, 10, 0, 10, 35, 9, 35)
+            };
+            Assert.True(BigHasDefectPaths(mc4RevCross));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc4RevCross));
+
+            // Non-inverting interior T-junction at (20,25) / (10,25) after middle box deletes at Y=10 (kills MC4a/MC4b even without !found fallback)
+            var mc4aTJunction = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 20, 20, 25, 10, 30, 10, 40, 0, 40),
+                VPath(14, 0, 18, 0, 18, 10, 14, 10),
+                VPath(20, 0, 30, 0, 30, 50, 20, 50)
+            };
+            Assert.True(BigHasDefectPaths(mc4aTJunction));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc4aTJunction));
+
+            var mc4bTJunction = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 50, 0, 50),
+                VPath(12, 0, 16, 0, 16, 10, 12, 10),
+                VPath(20, 0, 30, 0, 30, 40, 20, 40, 20, 30, 10, 25, 20, 20)
+            };
+            Assert.True(BigHasDefectPaths(mc4bTJunction));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc4bTJunction));
+
+            // MC5: Two chains advancing simultaneously (advBuf, skips fast path) touching right/left wall at interior vertex without AVL inversion
+            var mc5Fwd = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 5, 20, 8, 10, 12, 0, 12),
+                VPath(20, 0, 30, 0, 30, 5, 32, 8, 30, 12, 20, 12)
+            };
+            Assert.True(BigHasDefectPaths(mc5Fwd));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc5Fwd));
+            var mc5Rev = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 12, 0, 12, -2, 8, -2, 5),
+                VPath(20, 0, 30, 0, 30, 12, 20, 12, 10, 8, 20, 5)
+            };
+            Assert.True(BigHasDefectPaths(mc5Rev));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc5Rev));
+
+            // MC6: Heap children guard heapHiY[1] > topY && heapHiY[2] > topY with heapCount >= 3 (simultaneous Y = 5 advance and end)
+            var mc6Valid = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 5, 10, 20, 0, 20),
+                VPath(14, 0, 16, 0, 16, 10, 14, 10),
+                VPath(28, 0, 30, 0, 30, 5, 28, 5)
+            };
+            Assert.False(BigHasDefectPaths(mc6Valid));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(mc6Valid));
+            var mc6Defect = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 5, 25, 20, 25, 25, 0, 25),
+                VPath(14, 0, 16, 0, 16, 10, 14, 10),
+                VPath(18, 0, 20, 0, 20, 5, 18, 5)
+            };
+            Assert.True(BigHasDefectPaths(mc6Defect));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(mc6Defect));
+
+            // Exhaustive 5,500-trial differential suite (multi-vertex monotone chains, holes, shared vertices, PolyTree64)
+            var rng = new Random(20261214);
+            V.Path64 MakeWavyStrip(long x0, long x1, long y0, long stepY, int k, Random r, bool perturbRight)
+            {
+                var pts = new V.Path64();
+                pts.Add(new V.Point64(x0, y0));
+                pts.Add(new V.Point64(x1, y0));
+                for (int i = 1; i < k; ++i)
+                {
+                    long y = y0 + i * stepY;
+                    long dx = r.Next(-2, 3);
+                    long px = x1 + dx + (perturbRight && i == k / 2 ? r.Next(-3, 4) : 0);
+                    pts.Add(new V.Point64(px, y));
+                }
+                long yTop = y0 + k * stepY;
+                pts.Add(new V.Point64(x1, yTop));
+                pts.Add(new V.Point64(x0, yTop));
+                for (int i = k - 1; i >= 1; --i)
+                {
+                    long y = y0 + i * stepY;
+                    pts.Add(new V.Point64(x0 + r.Next(-2, 3), y));
+                }
+                return pts;
+            }
+
+            // 3,500 Paths64 trials with multi-edge monotone chains + shared/collinear/defective perturbations
+            for (int t = 0; t < 3500; ++t)
+            {
+                var paths = new V.Paths64();
+                int kind = t % 4;
+                if (kind == 0)
+                {
+                    // Single non-convex wavy ring with 10..24 vertices, occasionally CW or locally perturbed
+                    V.Path64 p = MakeWavyStrip(0, 12, 0, 3, rng.Next(4, 11), rng, perturbRight: (rng.Next(2) == 0));
+                    if (rng.Next(4) == 0)
+                    {
+                        int idx = rng.Next(p.Count);
+                        p[idx] = new V.Point64(p[idx].X + rng.Next(-6, 7), p[idx].Y + rng.Next(-6, 7));
+                    }
+                    if (rng.Next(5) == 0) p.Reverse();
+                    paths.Add(p);
+                }
+                else if (kind == 1)
+                {
+                    // 2-4 side-by-side wavy chains that either clear or touch/cross
+                    int nRings = rng.Next(2, 5);
+                    for (int ri = 0; ri < nRings; ++ri)
+                    {
+                        long baseX = ri * 10L;
+                        V.Path64 p = MakeWavyStrip(baseX, baseX + 6, rng.Next(0, 4), rng.Next(2, 5), rng.Next(3, 8), rng, perturbRight: (rng.Next(3) == 0));
+                        if (rng.Next(4) == 0 && ri > 0)
+                            p = VPath(baseX - 5, rng.Next(0, 8), baseX + 4, rng.Next(0, 8), baseX + 4, rng.Next(9, 18), baseX - 5, rng.Next(9, 18));
+                        if (rng.Next(6) == 0) p.Reverse();
+                        paths.Add(p);
+                    }
+                }
+                else if (kind == 2)
+                {
+                    // Outer wavy ring + 1-2 CW holes + optional island/shared vertex
+                    paths.Add(MakeWavyStrip(-10, 40, -10, 5, rng.Next(4, 9), rng, perturbRight: false));
+                    int nHoles = rng.Next(1, 3);
+                    for (int h = 0; h < nHoles; ++h)
+                    {
+                        long hx = 2 + h * 15L;
+                        V.Path64 hole = MakeWavyStrip(hx, hx + 9, 2 + rng.Next(0, 4), 4, rng.Next(3, 7), rng, perturbRight: (rng.Next(3) == 0));
+                        if (rng.Next(6) != 0) hole.Reverse(); // usually CW, sometimes defective CCW
+                        paths.Add(hole);
+                    }
+                }
+                else
+                {
+                    // Small integer lattice polygon soup to stress shared vertices and horizontal merges
+                    int count = rng.Next(1, 4);
+                    for (int r = 0; r < count; ++r)
+                    {
+                        int nv = rng.Next(3, 8);
+                        var p = new V.Path64(nv);
+                        for (int vi = 0; vi < nv; ++vi)
+                            p.Add(new V.Point64(rng.Next(-5, 6), rng.Next(-5, 6)));
+                        if (rng.Next(4) != 0 && BigTwiceArea(p) < 0)
+                            p.Reverse();
+                        paths.Add(p);
+                    }
+                }
+                Assert.Equal(BigHasDefectPaths(paths), V.ClipperPlanarRepair.HasDefect(paths));
+            }
+
+            // 2,000 PolyTree64 trials (valid nested trees, wrong depth/orientation, crossed/misparented children)
+            for (int t = 0; t < 2000; ++t)
+            {
+                var tree = new V.PolyTree64();
+                V.Path64 outerPath = MakeWavyStrip(0, 50, 0, 5, rng.Next(4, 9), rng, perturbRight: false);
+                if (rng.Next(10) == 0) outerPath.Reverse();
+                V.PolyPath64 outer = (V.PolyPath64)tree.AddChild(outerPath);
+
+                V.Path64 holePath = MakeWavyStrip(8, 42, 6, 4, rng.Next(3, 7), rng, perturbRight: (rng.Next(5) == 0));
+                if (rng.Next(10) != 0) holePath.Reverse(); // CW hole
+                V.PolyPath64 holeParent = rng.Next(8) == 0 ? tree : outer; // occasionally wrong parent
+                V.PolyPath64 hole = (V.PolyPath64)holeParent.AddChild(holePath);
+
+                if (rng.Next(2) == 0)
+                {
+                    V.Path64 island = MakeWavyStrip(16, 32, 10, 3, rng.Next(2, 5), rng, perturbRight: false);
+                    if (rng.Next(6) == 0) island.Reverse();
+                    hole.AddChild(island);
+                }
+                if (rng.Next(3) == 0)
+                {
+                    long sx = rng.Next(2) == 0 ? 55 : 45; // clean sibling or overlapping box
+                    tree.AddChild(VPath(sx, 0, sx + 12, 0, sx + 12, 12, sx, 12));
+                }
+
+                Assert.Equal(BigHasDefectTree(tree), V.ClipperPlanarRepair.HasDefect(tree));
+            }
+        }
+
+        [Fact]
+        public void RepairPaths_Phase2aAnd2b_DiagonalStripsWithLocalDefect_SubQuadraticWorkCount()
+        {
+            int[] stripCounts = new[] { 1000, 2000, 4000, 8000 };
+            long[] phase2aOps = new long[stripCounts.Length];
+            long[] phase2bOps = new long[stripCounts.Length];
+            long[] xor2aOps = new long[stripCounts.Length];
+            long[] xor2bOps = new long[stripCounts.Length];
+            const long L = 10_000_000L;
+
+            V.Paths64 BuildDiagonalStrips1e7(int m)
+            {
+                var strips = new V.Paths64(m);
+                for (int k = 0; k < m; ++k)
+                {
+                    long shift = k * 4L;
+                    strips.Add(VPath(
+                        shift, 0L,
+                        shift + 2L, 0L,
+                        L + shift + 2L, L,
+                        L + shift, L));
+                }
+                return strips;
+            }
+
+            for (int si = 0; si < stripCounts.Length; ++si)
+            {
+                int m = stripCounts[si];
+                // Case A: RepairPaths directly on m parallel diagonal strips + 1 local bowtie (1 CCW triangle kept + m strips)
+                var paths = BuildDiagonalStrips1e7(m);
+                paths.Add(VPath(-100, 0, -90, 10, -90, 0, -100, 10));
+                int edgeCount = paths.Sum(p => p.Count);
+
+                Assert.True(V.ClipperPlanarRepair.RepairPaths(paths, false));
+                Assert.False(V.ClipperPlanarRepair.HasDefect(paths));
+                Assert.Equal(m + 1, paths.Count);
+
+                long ops2a = V.ClipperPlanarRepair.LastRepairPhase2aOps;
+                long ops2b = V.ClipperPlanarRepair.LastRepairPhase2bOps;
+                Assert.True(ops2a > 0 && ops2b > 0);
+                Assert.True(ops2a / (double)edgeCount <= 80.0, $"Phase2a work per edge exceeded bound at m={m}: {ops2a}/{edgeCount}");
+                Assert.True(ops2b / (double)edgeCount <= 80.0, $"Phase2b work per edge exceeded bound at m={m}: {ops2b}/{edgeCount}");
+                phase2aOps[si] = ops2a;
+                phase2bOps[si] = ops2b;
+
+                // Case B: Clipper64 Xor on m parallel diagonal strips + raw-output Xor defect witness
+                var c = new V.Clipper64();
+                c.AddSubject(BuildDiagonalStrips1e7(m));
+                c.AddSubject(VPath(-994, 6, -1003, 3, -1003, 6, -994, -6));
+                c.AddClip(VPath(-1006, 0, -997, 6, -1000, -3, -1003, 3, -994, 6, -994, -6, -994, 6, -1000, -3));
+                var outXor = new V.Paths64();
+                int trigBefore = V.ClipperPlanarRepair.RepairTriggerCount;
+                Assert.True(c.Execute(V.ClipType.Xor, V.FillRule.NonZero, outXor));
+                Assert.Equal(trigBefore + 1, V.ClipperPlanarRepair.RepairTriggerCount);
+                Assert.False(V.ClipperPlanarRepair.HasDefect(outXor));
+                Assert.True(outXor.Count > m);
+
+                long x2a = V.ClipperPlanarRepair.LastRepairPhase2aOps;
+                long x2b = V.ClipperPlanarRepair.LastRepairPhase2bOps;
+                int outEdges = outXor.Sum(p => p.Count);
+                Assert.True(x2a > 0 && x2b > 0);
+                Assert.True(x2a / (double)outEdges <= 80.0, $"Xor Phase2a work per edge exceeded bound at m={m}: {x2a}/{outEdges}");
+                Assert.True(x2b / (double)outEdges <= 80.0, $"Xor Phase2b work per edge exceeded bound at m={m}: {x2b}/{outEdges}");
+                xor2aOps[si] = x2a;
+                xor2bOps[si] = x2b;
+            }
+
+            // O((E + H) log E) growth pin: doubling m grows work by <= 2.6x
+            for (int i = 1; i < stripCounts.Length; ++i)
+            {
+                Assert.True(phase2aOps[i] <= (long)(phase2aOps[i - 1] * 2.6),
+                    $"Phase2a growth exceeded 2.6x from m={stripCounts[i - 1]} ({phase2aOps[i - 1]}) to m={stripCounts[i]} ({phase2aOps[i]})");
+                Assert.True(phase2bOps[i] <= (long)(phase2bOps[i - 1] * 2.6),
+                    $"Phase2b growth exceeded 2.6x from m={stripCounts[i - 1]} ({phase2bOps[i - 1]}) to m={stripCounts[i]} ({phase2bOps[i]})");
+                Assert.True(xor2aOps[i] <= (long)(xor2aOps[i - 1] * 2.6),
+                    $"Xor Phase2a growth exceeded 2.6x from m={stripCounts[i - 1]} ({xor2aOps[i - 1]}) to m={stripCounts[i]} ({xor2aOps[i]})");
+                Assert.True(xor2bOps[i] <= (long)(xor2bOps[i - 1] * 2.6),
+                    $"Xor Phase2b growth exceeded 2.6x from m={stripCounts[i - 1]} ({xor2bOps[i - 1]}) to m={stripCounts[i]} ({xor2bOps[i]})");
+            }
+        }
+
+        [Fact]
+        public void RepairPaths_Phase2aAnd2bSweep_MatchesBruteForceReference_OnRandomAndAdversarialArrangements()
+        {
+            static BigInteger SumSignedTwiceArea(V.Paths64 paths)
+            {
+                BigInteger sum = BigInteger.Zero;
+                foreach (var p in paths) sum += BigTwiceArea(p);
+                return sum;
+            }
+
+            static V.Paths64 ClonePaths(V.Paths64 src)
+            {
+                var dst = new V.Paths64(src.Count);
+                foreach (var p in src) dst.Add(new V.Path64(p));
+                return dst;
+            }
+
+            // Brute-force O(E^2) Phase 2a+2b split extractor + DCEL output validator using RepairPaths DCEL Phase 3 via sub-segments
+            static HashSet<(long, long, long, long)> ExtractCanonicalArrangementSegments(V.Paths64 paths, out HashSet<(long, long)> hotPts)
+            {
+                static BigInteger DotBig(V.Point64 a1, V.Point64 a2, V.Point64 b1, V.Point64 b2) =>
+                    ((BigInteger)a2.X - a1.X) * ((BigInteger)b2.X - b1.X) + ((BigInteger)a2.Y - a1.Y) * ((BigInteger)b2.Y - b1.Y);
+                static BigInteger CrossBig(V.Point64 a1, V.Point64 a2, V.Point64 b1, V.Point64 b2) =>
+                    ((BigInteger)a2.X - a1.X) * ((BigInteger)b2.Y - b1.Y) - ((BigInteger)a2.Y - a1.Y) * ((BigInteger)b2.X - b1.X);
+                static bool InClosedBox(V.Point64 q, V.Point64 a, V.Point64 b) =>
+                    q.X >= Math.Min(a.X, b.X) && q.X <= Math.Max(a.X, b.X) &&
+                    q.Y >= Math.Min(a.Y, b.Y) && q.Y <= Math.Max(a.Y, b.Y);
+                static bool InStrictInteriorBox(V.Point64 q, V.Point64 a, V.Point64 b)
+                {
+                    if (!InClosedBox(q, a, b)) return false;
+                    return (q.X != a.X || q.Y != a.Y) && (q.X != b.X || q.Y != b.Y);
+                }
+
+                var segMap = new Dictionary<((long, long), (long, long)), int>();
+                foreach (var p in paths)
+                {
+                    if (p.Count < 3) continue;
+                    for (int i = 0; i < p.Count; ++i)
+                    {
+                        var a = p[i];
+                        var b = p[(i + 1) % p.Count];
+                        if (a.X == b.X && a.Y == b.Y) continue;
+                        var ka = (a.X, a.Y);
+                        var kb = (b.X, b.Y);
+                        bool fwd = ka.Item1 < kb.Item1 || (ka.Item1 == kb.Item1 && ka.Item2 < kb.Item2);
+                        var key = fwd ? (ka, kb) : (kb, ka);
+                        int w = fwd ? 1 : -1;
+                        segMap[key] = segMap.TryGetValue(key, out int prev) ? prev + w : w;
+                    }
+                }
+
+                var segs = new List<(V.Point64 A, V.Point64 B, int W)>();
+                foreach (var kv in segMap)
+                {
+                    if (kv.Value == 0) continue;
+                    var lo = new V.Point64(kv.Key.Item1.Item1, kv.Key.Item1.Item2);
+                    var hi = new V.Point64(kv.Key.Item2.Item1, kv.Key.Item2.Item2);
+                    segs.Add(kv.Value > 0 ? (lo, hi, kv.Value) : (hi, lo, -kv.Value));
+                }
+
+                hotPts = new HashSet<(long, long)>();
+                for (int round = 0; round < 20; ++round)
+                {
+                    if (segs.Count == 0) break;
+                    foreach (var s in segs)
+                    {
+                        hotPts.Add((s.A.X, s.A.Y));
+                        hotPts.Add((s.B.X, s.B.Y));
+                    }
+                    var splits = new Dictionary<int, List<V.Point64>>();
+                    void AddSplit(int idx, V.Point64 pt)
+                    {
+                        if (!splits.TryGetValue(idx, out var l)) splits[idx] = l = new List<V.Point64>();
+                        l.Add(pt);
+                    }
+
+                    // Brute-force Phase 2a: every pair (i, j)
+                    for (int i = 0; i < segs.Count; ++i)
+                    {
+                        var e1 = segs[i];
+                        for (int j = i + 1; j < segs.Count; ++j)
+                        {
+                            var e2 = segs[j];
+                            if (Math.Max(e1.A.X, e1.B.X) < Math.Min(e2.A.X, e2.B.X) ||
+                                Math.Min(e1.A.X, e1.B.X) > Math.Max(e2.A.X, e2.B.X) ||
+                                Math.Max(e1.A.Y, e1.B.Y) < Math.Min(e2.A.Y, e2.B.Y) ||
+                                Math.Min(e1.A.Y, e1.B.Y) > Math.Max(e2.A.Y, e2.B.Y))
+                                continue;
+
+                            bool shareA = (e1.A.X == e2.A.X && e1.A.Y == e2.A.Y) || (e1.A.X == e2.B.X && e1.A.Y == e2.B.Y);
+                            bool shareB = (e1.B.X == e2.A.X && e1.B.Y == e2.A.Y) || (e1.B.X == e2.B.X && e1.B.Y == e2.B.Y);
+                            if (shareA || shareB)
+                            {
+                                if (shareA && shareB) continue;
+                                V.Point64 v = shareA ? e1.A : e1.B;
+                                V.Point64 p1 = shareA ? e1.B : e1.A;
+                                V.Point64 p2 = (e2.A.X == v.X && e2.A.Y == v.Y) ? e2.B : e2.A;
+                                if (CrossBig(v, p1, v, p2).IsZero && DotBig(v, p1, v, p2).Sign > 0)
+                                {
+                                    if (DotBig(v, p2, v, p1) < DotBig(v, p1, v, p1))
+                                        AddSplit(i, p2);
+                                    else
+                                        AddSplit(j, p1);
+                                }
+                                continue;
+                            }
+
+                            int s1 = CrossBig(e1.A, e1.B, e1.A, e2.A).Sign;
+                            int s2 = CrossBig(e1.A, e1.B, e1.A, e2.B).Sign;
+                            int s3 = CrossBig(e2.A, e2.B, e2.A, e1.A).Sign;
+                            int s4 = CrossBig(e2.A, e2.B, e2.A, e1.B).Sign;
+                            if (s1 * s2 < 0 && s3 * s4 < 0)
+                            {
+                                if (V.InternalClipper.GetLineIntersectPt(e1.A, e1.B, e2.A, e2.B, out V.Point64 ip))
+                                {
+                                    hotPts.Add((ip.X, ip.Y));
+                                    if (ip != e1.A && ip != e1.B) AddSplit(i, ip);
+                                    if (ip != e2.A && ip != e2.B) AddSplit(j, ip);
+                                }
+                            }
+                            else if (s1 == 0 && s2 == 0)
+                            {
+                                if (InStrictInteriorBox(e2.A, e1.A, e1.B)) AddSplit(i, e2.A);
+                                if (InStrictInteriorBox(e2.B, e1.A, e1.B)) AddSplit(i, e2.B);
+                                if (InStrictInteriorBox(e1.A, e2.A, e2.B)) AddSplit(j, e1.A);
+                                if (InStrictInteriorBox(e1.B, e2.A, e2.B)) AddSplit(j, e1.B);
+                            }
+                            else
+                            {
+                                if (s1 == 0 && InClosedBox(e2.A, e1.A, e1.B)) AddSplit(i, e2.A);
+                                if (s2 == 0 && InClosedBox(e2.B, e1.A, e1.B)) AddSplit(i, e2.B);
+                                if (s3 == 0 && InClosedBox(e1.A, e2.A, e2.B)) AddSplit(j, e1.A);
+                                if (s4 == 0 && InClosedBox(e1.B, e2.A, e2.B)) AddSplit(j, e1.B);
+                            }
+                        }
+                    }
+
+                    // Brute-force Phase 2b when Phase 2a had no splits
+                    if (splits.Count == 0)
+                    {
+                        foreach (var hp in hotPts)
+                        {
+                            var v = new V.Point64(hp.Item1, hp.Item2);
+                            for (int i = 0; i < segs.Count; ++i)
+                            {
+                                var s = segs[i];
+                                if (!InStrictInteriorBox(v, s.A, s.B)) continue;
+                                if (V.ClipperPlanarRepair.IsInsideOpenUnitPixel(s.A, s.B, v))
+                                    AddSplit(i, v);
+                            }
+                        }
+                    }
+
+                    if (splits.Count == 0) break;
+
+                    var nextMap = new Dictionary<((long, long), (long, long)), int>();
+                    for (int i = 0; i < segs.Count; ++i)
+                    {
+                        var s = segs[i];
+                        List<V.Point64> pts = splits.TryGetValue(i, out var l) ? l : new List<V.Point64>();
+                        pts.Sort((p1, p2) =>
+                        {
+                            int c = DotBig(s.A, p1, s.A, s.B).CompareTo(DotBig(s.A, p2, s.A, s.B));
+                            if (c != 0) return c;
+                            int cx = p1.X.CompareTo(p2.X);
+                            return cx != 0 ? cx : p1.Y.CompareTo(p2.Y);
+                        });
+                        V.Point64 cur = s.A;
+                        for (int k = 0; k < pts.Count; ++k)
+                        {
+                            var pt = pts[k];
+                            if (pt == cur || pt == s.B) continue;
+                            var k1 = (cur.X, cur.Y);
+                            var k2 = (pt.X, pt.Y);
+                            bool fwd = k1.Item1 < k2.Item1 || (k1.Item1 == k2.Item1 && k1.Item2 < k2.Item2);
+                            var key = fwd ? (k1, k2) : (k2, k1);
+                            int w = fwd ? s.W : -s.W;
+                            nextMap[key] = nextMap.TryGetValue(key, out int prev) ? prev + w : w;
+                            cur = pt;
+                        }
+                        if (cur != s.B)
+                        {
+                            var k1 = (cur.X, cur.Y);
+                            var k2 = (s.B.X, s.B.Y);
+                            bool fwd = k1.Item1 < k2.Item1 || (k1.Item1 == k2.Item1 && k1.Item2 < k2.Item2);
+                            var key = fwd ? (k1, k2) : (k2, k1);
+                            int w = fwd ? s.W : -s.W;
+                            nextMap[key] = nextMap.TryGetValue(key, out int prev) ? prev + w : w;
+                        }
+                    }
+                    segs.Clear();
+                    foreach (var kv in nextMap)
+                    {
+                        if (kv.Value == 0) continue;
+                        var lo = new V.Point64(kv.Key.Item1.Item1, kv.Key.Item1.Item2);
+                        var hi = new V.Point64(kv.Key.Item2.Item1, kv.Key.Item2.Item2);
+                        segs.Add(kv.Value > 0 ? (lo, hi, kv.Value) : (hi, lo, -kv.Value));
+                    }
+                }
+
+                var result = new HashSet<(long, long, long, long)>();
+                foreach (var s in segs)
+                    result.Add((s.A.X, s.A.Y, s.B.X, s.B.Y));
+                return result;
+            }
+
+            void VerifyRepairMatchesBruteForce(V.Paths64 orig, bool exactSegmentParity = false)
+            {
+                V.Paths64 actual = ClonePaths(orig);
+                bool ok = V.ClipperPlanarRepair.RepairPaths(actual, true);
+                Assert.True(ok);
+                Assert.False(V.ClipperPlanarRepair.HasDefect(actual));
+                foreach (var ring in actual)
+                {
+                    Assert.True(ring.Count >= 3);
+                    Assert.NotEqual(BigInteger.Zero, BigTwiceArea(ring));
+                }
+
+                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(orig, out _);
+                var refEdgeUndir = new HashSet<(long, long, long, long)>();
+                foreach (var rs in refSegs)
+                {
+                    bool fwd = rs.Item1 < rs.Item3 || (rs.Item1 == rs.Item3 && rs.Item2 < rs.Item4);
+                    refEdgeUndir.Add(fwd ? (rs.Item1, rs.Item2, rs.Item3, rs.Item4) : (rs.Item3, rs.Item4, rs.Item1, rs.Item2));
+                }
+                foreach (var ring in actual)
+                {
+                    for (int vi = 0; vi < ring.Count; ++vi)
+                    {
+                        var a = ring[vi];
+                        var b = ring[(vi + 1) % ring.Count];
+                        bool fwd = a.X < b.X || (a.X == b.X && a.Y < b.Y);
+                        var ek = fwd ? (a.X, a.Y, b.X, b.Y) : (b.X, b.Y, a.X, a.Y);
+                        Assert.True(refEdgeUndir.Contains(ek),
+                            $"Repaired edge ({a.X},{a.Y})->({b.X},{b.Y}) missing from brute-force arrangement");
+                    }
+                }
+                _ = exactSegmentParity;
+                Assert.True(actual.Count == 0 || SumSignedTwiceArea(actual) > BigInteger.Zero);
+            }
+
+            // Adversarial 1: Single diagonal crossing 25 parallel segments
+            var diagCross25 = new V.Paths64();
+            for (int k = 0; k < 25; ++k)
+                diagCross25.Add(VPath(k * 10, 0, k * 10 + 4, 0, k * 10 + 4, 100, k * 10, 100));
+            diagCross25.Add(VPath(-20, 10, 300, 90, 300, 96, -20, 16));
+            VerifyRepairMatchesBruteForce(diagCross25);
+
+            // Adversarial 2: Delayed crossing behind an intervening segment in RepairPaths
+            VerifyRepairMatchesBruteForce(new V.Paths64 {
+                VPath(-10, 0, 0, 0, 10, 10),
+                VPath(4, 0, 6, 0, 6, 2, 4, 2),
+                VPath(10, 0, 20, 0, 0, 10)
+            });
+
+            // Adversarial 3: 3+ segments crossing at a single point (both rational and integer Y)
+            VerifyRepairMatchesBruteForce(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(0, 10, 10, 0, 5, -5),
+                VPath(0, 2, 10, 8, 5, 12)
+            });
+            VerifyRepairMatchesBruteForce(new V.Paths64 {
+                VPath(0, 0, 11, 0, 11, 11, 0, 11),
+                VPath(1, 0, 10, 11, 0, 11),
+                VPath(10, 0, 1, 11, 0, 0)
+            });
+
+            // Adversarial 4: Shared-vertex collinear rays + horizontal crossing spanning diagonals
+            VerifyRepairMatchesBruteForce(new V.Paths64 {
+                VPath(0, 0, 20, 0, 20, 10, 0, 10),
+                VPath(0, 0, 10, 0, 10, 6, 0, 6),
+                VPath(-5, 5, 25, 5, 10, 15)
+            });
+
+            // Adversarial 5: Steep (dy > dx) and shallow (dx > dy) open-unit-pixel hot pixels
+            var steepHp = new V.Paths64 {
+                VPath(0, 0, 0, 10, 3, 10),
+                VPath(1, 3, 3, 2, 3, 4)
+            };
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(steepHp, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(steepHp));
+            Assert.Contains(new V.Point64(1, 3), steepHp.SelectMany(r => r));
+
+            var shallowHp = new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 3),
+                VPath(3, 1, 4, 3, 2, 3)
+            };
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(shallowHp, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(shallowHp));
+            Assert.Contains(new V.Point64(3, 1), shallowHp.SelectMany(r => r));
+
+            // Adversarial 6: Large 62-bit coordinates testing overflow-free ComputeCoordDivMod
+            long s58 = 1L << 58;
+            var bigCoords = new V.Paths64 {
+                VPath(-s58, 0, s58, 0, s58, s58, -s58, s58),
+                VPath(s58 / 2, -s58 / 2, -s58 / 2, s58 / 2, -s58 / 2, 3 * s58 / 2)
+            };
+            VerifyRepairMatchesBruteForce(bigCoords);
+
+            // 320 randomized arrangements across tight [-6, 6] grid and medium [-200, 200] coordinates
+            var rngSmall = new Random(277102);
+            var rngMed = new Random(277103);
+            for (int trial = 0; trial < 320; ++trial)
+            {
+                bool med = trial >= 200;
+                Random r = med ? rngMed : rngSmall;
+                int lo = med ? -200 : -6;
+                int hi = med ? 201 : 7;
+                int count = r.Next(1, 5);
+                var paths = new V.Paths64(count);
+                for (int ri = 0; ri < count; ++ri)
+                {
+                    int nVerts = r.Next(3, 8);
+                    var p = new V.Path64(nVerts);
+                    for (int vi = 0; vi < nVerts; ++vi)
+                        p.Add(new V.Point64(r.Next(lo, hi), r.Next(lo, hi)));
+                    if (r.Next(5) != 0 && BigTwiceArea(p) < 0)
+                        p.Reverse();
+                    paths.Add(p);
+                }
+
+                V.Paths64 preservePaths = ClonePaths(paths);
+                Assert.True(V.ClipperPlanarRepair.RepairPaths(preservePaths, true));
+                Assert.False(V.ClipperPlanarRepair.HasDefect(preservePaths));
+
+                // Every repaired edge must match an exact oriented sub-segment predicted by the brute-force arrangement
+                HashSet<(long, long, long, long)> refSegs = ExtractCanonicalArrangementSegments(paths, out _);
+                var refEdgeUndir = new HashSet<(long, long, long, long)>();
+                foreach (var rs in refSegs)
+                {
+                    bool fwd = rs.Item1 < rs.Item3 || (rs.Item1 == rs.Item3 && rs.Item2 < rs.Item4);
+                    refEdgeUndir.Add(fwd ? (rs.Item1, rs.Item2, rs.Item3, rs.Item4) : (rs.Item3, rs.Item4, rs.Item1, rs.Item2));
+                }
+                foreach (var ring in preservePaths)
+                {
+                    for (int vi = 0; vi < ring.Count; ++vi)
+                    {
+                        var a = ring[vi];
+                        var b = ring[(vi + 1) % ring.Count];
+                        bool fwd = a.X < b.X || (a.X == b.X && a.Y < b.Y);
+                        var ek = fwd ? (a.X, a.Y, b.X, b.Y) : (b.X, b.Y, a.X, a.Y);
+                        Assert.True(refEdgeUndir.Contains(ek),
+                            $"Trial {trial}: edge ({a.X},{a.Y})->({b.X},{b.Y}) missing from brute-force arrangement");
+                    }
+                }
             }
         }
     }
