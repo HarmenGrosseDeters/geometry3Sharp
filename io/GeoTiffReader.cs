@@ -9,7 +9,7 @@ namespace g3
     /// <summary>
     /// Clean-room Baseline TIFF 6.0 / OGC GeoTIFF 1.1 reader for single-band IEEE floating-point height rasters.
     /// Supports little-endian (<c>II</c>) and big-endian (<c>MM</c>) classic TIFFs, 32-bit and 64-bit floats,
-    /// uncompressed and zlib/Deflate payloads, stripped and tiled layouts, <c>ModelPixelScaleTag</c> +
+    /// uncompressed, LZW (TIFF 6.0), and zlib/Deflate payloads, stripped and tiled layouts, <c>ModelPixelScaleTag</c> +
     /// <c>ModelTiepointTag</c> or axis-aligned <c>ModelTransformationTag</c>, <c>GTRasterTypeGeoKey</c>, and
     /// <c>GDAL_NODATA</c>. Returns a structured <see cref="HeightGridReadResult"/> without throwing on malformed input.
     /// </summary>
@@ -53,10 +53,13 @@ namespace g3
         const ushort TypeDouble = 12;
 
         const ushort CompressionNone = 1;
+        const ushort CompressionLzw = 5;
         const ushort CompressionAdobeDeflate = 8;
         const ushort CompressionDeflate = 32946;
         // RFC 1951 theoretical maximum compression ratio (~1032:1 for all-zero blocks).
         const long MaxDeflateExpansionRatio = 1032;
+        // Bounded worst-case TIFF 6.0 12-bit LZW table expansion ratio before ClearCode reset.
+        const long MaxLzwExpansionRatio = 1500;
         // hard cap of the decoded bytes of one compressed strip or tile (the decode buffer is allocated once at this size before a byte is inflated): the
         // ratio above alone lets a 65 KB file ask for 64 MB and a 520 KB file for 512 MB; GDAL writes strips of a few KB and tiles of 256 x 256 to 512 x 512
         const long MaxDecodedChunkBytes = 64L * 1024 * 1024;
@@ -207,7 +210,7 @@ namespace g3
             if (tags.ContainsKey(TagCompression)) {
                 if (!TryGetUInt32Scalar(tags, TagCompression, bytes, le, out uint compU, out status, out msg))
                     return HeightGridReadResult.Fail(status, msg);
-                if (compU != CompressionNone && compU != CompressionAdobeDeflate && compU != CompressionDeflate)
+                if (compU != CompressionNone && compU != CompressionLzw && compU != CompressionAdobeDeflate && compU != CompressionDeflate)
                     return HeightGridReadResult.Fail(HeightGridStatus.UnsupportedFormat, "unsupported TIFF compression " + compU);
                 compression = (ushort)compU;
             }
@@ -305,29 +308,26 @@ namespace g3
                 totalCompressedBytes += byteCounts[s];
             }
             long effectiveCompressedBytes = Math.Min(totalCompressedBytes, (long)bytes.Length);
-            if (compression != CompressionNone && (long)nx * ny * bytesPerSample > MaxDeflateExpansionRatio * effectiveCompressedBytes + 4096L)
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed strips exceed maximum Deflate expansion ratio");
+            long maxRatio = compression == CompressionLzw ? MaxLzwExpansionRatio : MaxDeflateExpansionRatio;
+            if (compression != CompressionNone && (long)nx * ny * bytesPerSample > maxRatio * effectiveCompressedBytes + 4096L)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed strips exceed maximum compression expansion ratio");
 
             double[] z = null;
             byte[] scratch = new byte[8];
             byte[] decodedReuse = null;
+            short[] lzwPrefix = null;
+            byte[] lzwSuffix = null;
+            byte[] lzwStack = null;
 
             for (int s = 0; s < offsets.Length; ++s) {
                 int rowStart = (int)((long)s * rowsPerStrip);
                 int rowsInStrip = Math.Min((int)rowsPerStrip, ny - rowStart);
                 int expectedRawBytes = checked(rowsInStrip * nx * bytesPerSample);
 
-                byte[] srcBuf;
-                int srcOffset;
-                if (compression == CompressionNone) {
-                    srcBuf = bytes;
-                    srcOffset = (int)offsets[s];
-                } else {
-                    if (!DecompressZlibExact(bytes, (int)offsets[s], (int)byteCounts[s], expectedRawBytes, ref decodedReuse, out status, out msg))
-                        return HeightGridReadResult.Fail(status, msg);
-                    srcBuf = decodedReuse;
-                    srcOffset = 0;
-                }
+                if (!DecodeChunkPayload(bytes, offsets[s], byteCounts[s], compression, expectedRawBytes,
+                    ref decodedReuse, ref lzwPrefix, ref lzwSuffix, ref lzwStack,
+                    out byte[] srcBuf, out int srcOffset, out status, out msg))
+                    return HeightGridReadResult.Fail(status, msg);
 
                 if (z == null)
                     z = new double[nx * ny];
@@ -401,12 +401,16 @@ namespace g3
                 totalCompressedBytes += byteCounts[t];
             }
             long effectiveCompressedBytes = Math.Min(totalCompressedBytes, (long)bytes.Length);
-            if (compression != CompressionNone && expectedTiles * expectedRawBytes > MaxDeflateExpansionRatio * effectiveCompressedBytes + 4096L)
-                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed tiles exceed maximum Deflate expansion ratio");
+            long maxRatio = compression == CompressionLzw ? MaxLzwExpansionRatio : MaxDeflateExpansionRatio;
+            if (compression != CompressionNone && expectedTiles * expectedRawBytes > maxRatio * effectiveCompressedBytes + 4096L)
+                return HeightGridReadResult.Fail(HeightGridStatus.TooLarge, "compressed tiles exceed maximum compression expansion ratio");
 
             double[] z = null;
             byte[] scratch = new byte[8];
             byte[] decodedReuse = null;
+            short[] lzwPrefix = null;
+            byte[] lzwSuffix = null;
+            byte[] lzwStack = null;
 
             for (int ty = 0; ty < tilesY; ++ty) {
                 int yStart = ty * tileH;
@@ -416,17 +420,10 @@ namespace g3
                     int xStart = tx * tileW;
                     int xCount = Math.Min(tileW, nx - xStart);
 
-                    byte[] srcBuf;
-                    int srcOffset;
-                    if (compression == CompressionNone) {
-                        srcBuf = bytes;
-                        srcOffset = (int)offsets[tIndex];
-                    } else {
-                        if (!DecompressZlibExact(bytes, (int)offsets[tIndex], (int)byteCounts[tIndex], expectedRawBytes, ref decodedReuse, out status, out msg))
-                            return HeightGridReadResult.Fail(status, msg);
-                        srcBuf = decodedReuse;
-                        srcOffset = 0;
-                    }
+                    if (!DecodeChunkPayload(bytes, offsets[tIndex], byteCounts[tIndex], compression, expectedRawBytes,
+                        ref decodedReuse, ref lzwPrefix, ref lzwSuffix, ref lzwStack,
+                        out byte[] srcBuf, out int srcOffset, out status, out msg))
+                        return HeightGridReadResult.Fail(status, msg);
 
                     if (z == null)
                         z = new double[nx * ny];
@@ -475,9 +472,12 @@ namespace g3
                     return false;
                 }
             } else {
-                if (byteCount < 6) {
+                int minBytes = compression == CompressionLzw ? 2 : 6;
+                if (byteCount < minBytes) {
                     status = HeightGridStatus.Truncated;
-                    msg = "compressed strip/tile is shorter than zlib header + trailer";
+                    msg = compression == CompressionLzw
+                        ? "LZW strip/tile is shorter than minimum compressed payload"
+                        : "compressed strip/tile is shorter than zlib header + trailer";
                     return false;
                 }
                 if (expectedRawBytes > MaxDecodedChunkBytes) {
@@ -485,23 +485,181 @@ namespace g3
                     msg = "compressed strip/tile decodes to more than " + MaxDecodedChunkBytes + " bytes";
                     return false;
                 }
-                if (expectedRawBytes > MaxDeflateExpansionRatio * byteCount + 1024L) {
+                long maxRatio = compression == CompressionLzw ? MaxLzwExpansionRatio : MaxDeflateExpansionRatio;
+                if (expectedRawBytes > maxRatio * byteCount + 1024L) {
                     status = HeightGridStatus.TooLarge;
-                    msg = "compressed strip/tile exceeds maximum Deflate expansion ratio";
+                    msg = "compressed strip/tile exceeds maximum compression expansion ratio";
                     return false;
                 }
-                byte cmf = bytes[offset];
-                byte flg = bytes[offset + 1];
-                if ((cmf & 0x0F) != 8 || (((cmf << 8) | flg) % 31) != 0) {
+                if (compression != CompressionLzw) {
+                    byte cmf = bytes[offset];
+                    byte flg = bytes[offset + 1];
+                    if ((cmf & 0x0F) != 8 || (((cmf << 8) | flg) % 31) != 0) {
+                        status = HeightGridStatus.BadValue;
+                        msg = "invalid zlib header in compressed strip/tile";
+                        return false;
+                    }
+                    if ((flg & 0x20) != 0) {
+                        status = HeightGridStatus.UnsupportedFormat;
+                        msg = "preset zlib dictionary is not supported";
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        static bool DecodeChunkPayload(
+            byte[] bytes,
+            uint offset,
+            uint byteCount,
+            ushort compression,
+            int expectedRawBytes,
+            ref byte[] decodedReuse,
+            ref short[] lzwPrefix,
+            ref byte[] lzwSuffix,
+            ref byte[] lzwStack,
+            out byte[] srcBuf,
+            out int srcOffset,
+            out HeightGridStatus status,
+            out string msg)
+        {
+            status = HeightGridStatus.Ok;
+            msg = null;
+            if (compression == CompressionNone) {
+                srcBuf = bytes;
+                srcOffset = (int)offset;
+                return true;
+            }
+            if (compression == CompressionLzw) {
+                if (!DecompressTiffLzwExact(bytes, (int)offset, (int)byteCount, expectedRawBytes,
+                    ref decodedReuse, ref lzwPrefix, ref lzwSuffix, ref lzwStack, out status, out msg)) {
+                    srcBuf = null;
+                    srcOffset = 0;
+                    return false;
+                }
+            } else {
+                if (!DecompressZlibExact(bytes, (int)offset, (int)byteCount, expectedRawBytes, ref decodedReuse, out status, out msg)) {
+                    srcBuf = null;
+                    srcOffset = 0;
+                    return false;
+                }
+            }
+            srcBuf = decodedReuse;
+            srcOffset = 0;
+            return true;
+        }
+
+        static bool DecompressTiffLzwExact(
+            byte[] src,
+            int offset,
+            int byteCount,
+            int expectedRawBytes,
+            ref byte[] reuseBuffer,
+            ref short[] prefix,
+            ref byte[] suffix,
+            ref byte[] stack,
+            out HeightGridStatus status,
+            out string msg)
+        {
+            status = HeightGridStatus.Ok;
+            msg = null;
+            if (expectedRawBytes == 0)
+                return true;
+
+            if (reuseBuffer == null || reuseBuffer.Length < expectedRawBytes)
+                reuseBuffer = new byte[expectedRawBytes];
+            if (prefix == null) prefix = new short[4096];
+            if (suffix == null) suffix = new byte[4096];
+            if (stack == null) stack = new byte[4096];
+
+            int dstPos = 0;
+            long bitPos = 0;
+            long endBit = (long)byteCount * 8L;   // long: a chunk of more than 256 MiB must not overflow
+            int codeSize = 9;
+            int nextCode = 258;
+            int prevCode = -1;
+            byte firstChar = 0;
+
+            while (bitPos + codeSize <= endBit) {
+                int code = 0;
+                for (int k = 0; k < codeSize; ++k) {
+                    int b = (src[offset + (int)(bitPos >> 3)] >> (7 - (int)(bitPos & 7))) & 1;
+                    code = (code << 1) | b;
+                    ++bitPos;
+                }
+
+                if (code == 257)
+                    break;
+                if (code == 256) {
+                    codeSize = 9;
+                    nextCode = 258;
+                    prevCode = -1;
+                    firstChar = 0;
+                    continue;
+                }
+
+                int len = 0;
+                if (code < 256) {
+                    firstChar = (byte)code;
+                    stack[len++] = firstChar;
+                } else if (code < nextCode) {
+                    int c = code;
+                    while (c >= 256) {
+                        if (len >= stack.Length) {
+                            status = HeightGridStatus.BadValue;
+                            msg = "corrupt LZW dictionary cycle in compressed strip/tile";
+                            return false;
+                        }
+                        stack[len++] = suffix[c];
+                        c = prefix[c];
+                    }
+                    firstChar = (byte)c;
+                    stack[len++] = firstChar;
+                } else if (code == nextCode && prevCode >= 0) {
+                    stack[len++] = firstChar;
+                    int c = prevCode;
+                    while (c >= 256) {
+                        if (len >= stack.Length) {
+                            status = HeightGridStatus.BadValue;
+                            msg = "corrupt LZW dictionary cycle in compressed strip/tile";
+                            return false;
+                        }
+                        stack[len++] = suffix[c];
+                        c = prefix[c];
+                    }
+                    firstChar = (byte)c;
+                    stack[len++] = firstChar;
+                } else {
                     status = HeightGridStatus.BadValue;
-                    msg = "invalid zlib header in compressed strip/tile";
+                    msg = "invalid LZW code in compressed strip/tile";
                     return false;
                 }
-                if ((flg & 0x20) != 0) {
-                    status = HeightGridStatus.UnsupportedFormat;
-                    msg = "preset zlib dictionary is not supported";
+
+                if (dstPos + len > expectedRawBytes) {
+                    status = HeightGridStatus.BadValue;
+                    msg = "compressed strip/tile decoded more bytes than expected";
                     return false;
                 }
+
+                for (int i = len - 1; i >= 0; --i)
+                    reuseBuffer[dstPos++] = stack[i];
+
+                if (prevCode >= 0 && nextCode < 4096) {
+                    prefix[nextCode] = (short)prevCode;
+                    suffix[nextCode] = firstChar;
+                    ++nextCode;
+                    if (nextCode == 511) codeSize = 10;
+                    else if (nextCode == 1023) codeSize = 11;
+                    else if (nextCode == 2047) codeSize = 12;
+                }
+                prevCode = code;
+            }
+
+            if (dstPos < expectedRawBytes) {
+                status = HeightGridStatus.Truncated;
+                msg = "compressed strip/tile decoded fewer bytes than expected";
+                return false;
             }
             return true;
         }

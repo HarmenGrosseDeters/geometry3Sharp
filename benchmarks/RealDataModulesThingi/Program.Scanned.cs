@@ -15,9 +15,13 @@ using gs;
 
 static partial class Program
 {
+    const int SelfIntersectionCheckCap = 250000;   // (triangles: the input's self-intersection flag costs seconds up to here)
+
     static void RepairModule(DMesh3 mesh, double diag, ulong seed)
     {
-        row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, mesh.TriangleCount <= 60000));
+        bool siChecked = mesh.TriangleCount <= SelfIntersectionCheckCap;
+        row["si_checked"] = siChecked;      // (false: defects_in has no self-intersection flag; the GSO run of #2729 had 12 inputs of 65k to 101k triangles that the hole fill module found self-intersecting)
+        row["defects_in"] = MeshRobustRepair.DescribeDefects(MeshRobustRepair.FindDefects(mesh, siChecked));
         row["boundary_edges_in"] = mesh.BoundaryEdgeIndices().Count();
         foreach (int vid in mesh.VertexIndices()) {
             Vector3d v = mesh.GetVertex(vid);

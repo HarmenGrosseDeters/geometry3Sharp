@@ -49,7 +49,7 @@ namespace LigniteDesktop
         string ApplyPlan(MinePlan p)
         {
             var o = p.Options;
-            int preset = Array.FindIndex(ExcavatorSpec.Presets, s => s.Name == o.ExcavatorPreset);
+            int preset = Array.IndexOf(ExcavatorSpec.Presets, ExcavatorSpec.FindPreset(o.ExcavatorPreset));
             ExcavatorCombo.SelectedIndex = preset < 0 ? 0 : preset;
             _spec = ExcavatorSpec.Presets[preset < 0 ? 0 : preset];
             MethodCombo.SelectedIndex = (int)o.Method;

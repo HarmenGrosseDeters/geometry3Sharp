@@ -71,7 +71,7 @@ namespace LigniteDesktop
         /// <summary> shares of the pumped water for ecological infiltration and for process or drinking water; the rest goes to the rivers </summary>
         public double EcoShare { get; set; } = 0.18;
         public double ProcessShare { get; set; } = 0.24;
-        /// <summary> the drawdown that the permit line marks (RWE: the mining boundary is a 1 m drop) </summary>
+        /// <summary> the drawdown that the permit line marks (the mining boundary is a 1 m drop) </summary>
         public double PermitLineM { get; set; } = 1.0;
         /// <summary> a cell of the final terrain counts as pit when this run excavated it (at least 1 m lower than at the start) or when it lies at least this far below the plateau reference level (an existing hole in the real terrain) </summary>
         public double PitMinDepthM { get; set; } = 40.0;
