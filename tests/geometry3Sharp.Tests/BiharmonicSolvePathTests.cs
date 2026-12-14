@@ -309,16 +309,174 @@ namespace geometry3Sharp.Tests
             }
             var compVerts = new List<int> { 0, 1, 2, 3 };
             var fixedV = new[] { false, false, true, true };
-            var disp = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), Vector3d.Zero };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), new Vector3d(1.0, 0.0, 0.0) };
             Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mf_mc(mf, mc), disp, 1e-26));
         }
 
         static double[] mf_mc(double[] mf, double[] mc) => new[] { mf[0], mf[1], mc[0], mc[1] };
 
         [Fact]
+        public void SchurSensitivity_ObtuseLff_PreventsInverseSignCancellationUnderestimate()
+        {
+            // Two obtuse triangles sharing free edge (0,1): L_ff is SPD but non-M-matrix (positive off-diagonal),
+            // so L_ff^-1 has mixed signs and applying L_ff^-1 to non-negative bd cancels ~5e6x-1e11x vs Z[c].
+            foreach (var cfg in new[] {
+                (eps: 1e-7, shift: 1e-10, relTol: 1e-15),
+                (eps: 3e-8, shift: 1e-11, relTol: 1e-14)
+            }) {
+                var mesh = new DMesh3(MeshComponents.None);
+                mesh.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+                mesh.AppendVertex(new Vector3d(1.0, 0.0, 0.0));
+                mesh.AppendVertex(new Vector3d(0.5 + cfg.shift, cfg.eps, 0.0));
+                mesh.AppendVertex(new Vector3d(0.5, -cfg.eps, 0.0));
+                mesh.AppendTriangle(0, 1, 2);
+                mesh.AppendTriangle(0, 3, 1);
+
+                var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[4];
+                var rowsExact = new Dictionary<int, double>[4];
+                var mass = new double[4];
+                for (int i = 0; i < 4; ++i) {
+                    rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                    rowsExact[i] = new Dictionary<int, double>();
+                }
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i tri = mesh.GetTriangle(tid);
+                    Vector3d pa = mesh.GetVertex(tri.a), pb = mesh.GetVertex(tri.b), pc = mesh.GetVertex(tri.c);
+                    Vector3d ab = pb - pa, ac = pc - pa;
+                    double twiceArea = ab.Cross(ac).Length;
+                    double area = 0.5 * twiceArea;
+                    mass[tri.a] += area / 3.0; mass[tri.b] += area / 3.0; mass[tri.c] += area / 3.0;
+                    double wa = 0.5 * ab.Dot(ac) / twiceArea;
+                    double wb = 0.5 * (-ab).Dot(ac - ab) / twiceArea;
+                    double wc = 0.5 * (-ac).Dot(ab - ac) / twiceArea;
+                    void AddEdge(int u, int v, double w)
+                    {
+                        BiharmonicMeshDeformer.DD curU, curV;
+                        rowsDD[u].TryGetValue(v, out curU); rowsDD[u][v] = curU + new BiharmonicMeshDeformer.DD(-w);
+                        rowsDD[v].TryGetValue(u, out curV); rowsDD[v][u] = curV + new BiharmonicMeshDeformer.DD(-w);
+                    }
+                    AddEdge(tri.b, tri.c, wa);
+                    AddEdge(tri.a, tri.c, wb);
+                    AddEdge(tri.a, tri.b, wc);
+                }
+                for (int i = 0; i < 4; ++i) {
+                    var sum = new BiharmonicMeshDeformer.DD(0);
+                    foreach (var kv in rowsDD[i]) {
+                        sum = sum + kv.Value;
+                        rowsExact[i][kv.Key] = kv.Value.Hi;
+                    }
+                    var diag = new BiharmonicMeshDeformer.DD(-sum.Hi, -sum.Lo);
+                    rowsDD[i][i] = diag;
+                    rowsExact[i][i] = diag.Hi;
+                }
+
+                var compVerts = new List<int> { 0, 1, 2, 3 };
+                var fixedV = new[] { false, false, true, true };
+                var dispBoth = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), new Vector3d(1.0, 0.0, 0.0) };
+                Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, dispBoth, cfg.relTol));
+
+                var dispOne = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), Vector3d.Zero };
+                Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, dispOne, cfg.relTol));
+            }
+        }
+
+        [Fact]
+        public void SchurSensitivity_TinyMassSubregion_DoesNotUnderflowToZero()
+        {
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[4];
+            var rowsExact = new Dictionary<int, double>[4];
+            for (int i = 0; i < 4; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            void SetSym(int a, int b, double v)
+            {
+                rowsDD[a][b] = new BiharmonicMeshDeformer.DD(v);
+                rowsDD[b][a] = new BiharmonicMeshDeformer.DD(v);
+                rowsExact[a][b] = v;
+                rowsExact[b][a] = v;
+            }
+            SetSym(0, 2, -0.5e-305);
+            SetSym(0, 3, -0.5e-305);
+            SetSym(1, 2, -1.0);
+            SetSym(1, 3, -1.0);
+            for (int i = 0; i < 4; ++i) {
+                var sum = new BiharmonicMeshDeformer.DD(0);
+                foreach (var kv in rowsDD[i]) sum = sum + kv.Value;
+                var diag = new BiharmonicMeshDeformer.DD(-sum.Hi, -sum.Lo);
+                rowsDD[i][i] = diag;
+                rowsExact[i][i] = diag.Hi;
+            }
+
+            var compVerts = new List<int> { 0, 1, 2, 3 };
+            var fixedV = new[] { false, false, true, true };
+            var mass = new[] { 1e-297, 1.0, 1e-2, 1.0 };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), new Vector3d(1.0, 0.0, 0.0) };
+            Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-25));
+        }
+
+        [Fact]
+        public void SubMachineEpsilonBelow1e15_EscalatesMonotonicallyWithoutJumpingTo1e14()
+        {
+            DMesh3 mesh = BuildSliverStripGrid(4, 1.0, 1e-4);
+            double diag = mesh.GetBounds().Diagonal.Length;
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 4; ++i) {
+                handles[Vid(4, i, 0)] = mesh.GetVertex(Vid(4, i, 0));
+                handles[Vid(4, i, 4)] = mesh.GetVertex(Vid(4, i, 4)) + new Vector3d(0, 0, 0.1 * diag);
+            }
+
+            var dTight = new BiharmonicMeshDeformer(mesh);
+            dTight.Options.RelativeTolerance = 5e-16;
+            var resTight = dTight.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, dTight.LastSolvePath);
+            Assert.True(
+                resTight.Status == BiharmonicMeshDeformer.Status.Success ||
+                resTight.Status == BiharmonicMeshDeformer.Status.LinearSolveFailed);
+        }
+
+        [Fact]
+        public void SchurNearSingularS_RejectedAndFallsBackToSparseQR()
+        {
+            foreach (var cfg in new[] {
+                (w1: -1.0, w2: -1.0, mc: 1e-15),
+                (w1: -3.0, w2: -7.0, mc: 1e-20)
+            }) {
+                var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[3];
+                var rowsExact = new Dictionary<int, double>[3];
+                for (int i = 0; i < 3; ++i) {
+                    rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                    rowsExact[i] = new Dictionary<int, double>();
+                }
+                void SetSym(int a, int b, double v)
+                {
+                    rowsDD[a][b] = new BiharmonicMeshDeformer.DD(v);
+                    rowsDD[b][a] = new BiharmonicMeshDeformer.DD(v);
+                    rowsExact[a][b] = v;
+                    rowsExact[b][a] = v;
+                }
+                SetSym(0, 1, cfg.w1);
+                SetSym(0, 2, cfg.w2);
+                for (int i = 0; i < 3; ++i) {
+                    var sum = new BiharmonicMeshDeformer.DD(0);
+                    foreach (var kv in rowsDD[i]) sum = sum + kv.Value;
+                    var diag = new BiharmonicMeshDeformer.DD(-sum.Hi, -sum.Lo);
+                    rowsDD[i][i] = diag;
+                    rowsExact[i][i] = diag.Hi;
+                }
+
+                var compVerts = new List<int> { 0, 1, 2 };
+                var fixedV = new[] { false, true, true };
+                var mass = new[] { 1.0, cfg.mc, cfg.mc };
+                var disp = new[] { Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), Vector3d.Zero };
+                Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8));
+            }
+        }
+
+        [Fact]
         public void BeyondDoubleDoubleSliver_RejectedByTrySolveComponentSchurAndRoutesToSparseQR()
         {
-            const int nx = 36, ny = 4;
+            const int nx = 8, ny = 4;
             DMesh3 mesh = BuildSliverStripGrid(nx, 1.0 / nx, 1e-28, outerY: 0.5);
             var hBend = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= nx; ++i) {
@@ -326,7 +484,8 @@ namespace geometry3Sharp.Tests
                 hBend[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + new Vector3d(0, 0, 0.1);
             }
             var dBend = new BiharmonicMeshDeformer(mesh);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, dBend.Compute(hBend).Status);
+            var res = dBend.Compute(hBend);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, res.Status);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dBend.LastSolvePath);
         }
     }

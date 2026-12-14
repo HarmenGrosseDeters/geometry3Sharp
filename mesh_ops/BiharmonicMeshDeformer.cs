@@ -284,12 +284,17 @@ namespace g3
             }
         }
 
+        static int Pow2SqrtInvExp(double v)
+        {
+            if (!(v > 0) || !MathUtil.IsFinite(v)) return 0;
+            int exp = MathUtil.FloorLog2(v);
+            return -(exp >> 1);
+        }
+
         // Exact power-of-two diagonal equilibration factor ~ v^(-1/2), preserving 2^k scaling bit identity.
         static double Pow2Scale(double v)
         {
-            if (!(v > 0) || !MathUtil.IsFinite(v)) return 1.0;
-            int exp = MathUtil.FloorLog2(v);
-            return ExactPoint3.ScaleB(1.0, -(exp >> 1));
+            return ExactPoint3.ScaleB(1.0, Pow2SqrtInvExp(v));
         }
 
         static int Pow2ScaleExp(int maxAbsExp)
@@ -321,6 +326,12 @@ namespace g3
             DD sp = sx * sa;
             int sh = ex + ea + extraExp;
             return new DD(ExactPoint3.ScaleB(sp.Hi, sh), ExactPoint3.ScaleB(sp.Lo, sh));
+        }
+
+        static DD ScaleDDPow2(DD x, int expShift)
+        {
+            if (x.Hi == 0 && x.Lo == 0) return new DD(0);
+            return new DD(ExactPoint3.ScaleB(x.Hi, expShift), ExactPoint3.ScaleB(x.Lo, expShift));
         }
 
         // Forward probe on Q_ff: solve with unit constant handle displacement on moving components and measure |u_f - 1|_inf.
@@ -497,12 +508,14 @@ namespace g3
             for (int c = 0; c < nc; ++c) localHand[handList[c]] = c;
 
             var d = new double[nf];
+            var dExp = new int[nf];
             var chol = new SparseCholesky(nf);
             for (int i = 0; i < nf; ++i) {
                 int v = freeList[i];
                 double diagRaw;
                 if (!rowsExact[v].TryGetValue(v, out diagRaw) || !(Math.Abs(diagRaw) > 0)) return false;
-                d[i] = Pow2Scale(Math.Abs(diagRaw));
+                dExp[i] = Pow2SqrtInvExp(Math.Abs(diagRaw));
+                d[i] = ExactPoint3.ScaleB(1.0, dExp[i]);
             }
             for (int i = 0; i < nf; ++i) {
                 int v = freeList[i];
@@ -609,9 +622,11 @@ namespace g3
                 }
             }
             var ds = new double[nc];
+            var dsExp = new int[nc];
             for (int i = 0; i < nc; ++i) {
                 if (!(S[i, i].Hi > 0)) return false;
-                ds[i] = Pow2Scale(S[i, i].Hi);
+                dsExp[i] = Pow2SqrtInvExp(S[i, i].Hi);
+                ds[i] = ExactPoint3.ScaleB(1.0, dsExp[i]);
             }
             var LS = new double[nc, nc];
             for (int i = 0; i < nc; ++i) {
@@ -629,6 +644,85 @@ namespace g3
 
             if (!ComputeAbsScaledInverse(LS, nc, out double[,] absScaledSInv)) return false;
 
+            double sInvInfNorm = 0;
+            for (int i = 0; i < nc; ++i) {
+                double rowSum = 0;
+                for (int k = 0; k < nc; ++k) rowSum += absScaledSInv[i, k];
+                if (rowSum > sInvInfNorm) sInvInfNorm = rowSum;
+            }
+            if (!MathUtil.IsFinite(sInvInfNorm) || sInvInfNorm * (double)nc * (nc + 1) > 1e13) return false;
+
+            // Pre-solve Z[c] = L_ff^-1 (M_f W[c]) per handle in exponent-separated form so sensitivity avoids
+            // both L_ff^-1 sign cancellation on obtuse triangles and (mass * sumW) underflow on tiny-mass subregions.
+            var zAbs = new double[nc][];
+            var zExp = new int[nc];
+            var bZdd = new DD[nf];
+            var zDD = new DD[nf];
+            for (int c = 0; c < nc; ++c) {
+                int maxRhsExp = int.MinValue;
+                for (int i = 0; i < nf; ++i) {
+                    if (W[c][i].Hi != 0 && mass[freeList[i]] > 0) {
+                        int e = dExp[i] + MathUtil.FloorLog2(mass[freeList[i]]) + MathUtil.FloorLog2(Math.Abs(W[c][i].Hi));
+                        if (e > maxRhsExp) maxRhsExp = e;
+                    }
+                }
+                zAbs[c] = new double[nf];
+                if (maxRhsExp == int.MinValue) {
+                    zExp[c] = 0;
+                    continue;
+                }
+                int rhsShift = -maxRhsExp;
+                zExp[c] = maxRhsExp;
+                for (int i = 0; i < nf; ++i) {
+                    bZdd[i] = ScaleDDProd(W[c][i], mass[freeList[i]], dExp[i] + rhsShift);
+                    bd[i] = bZdd[i].Hi + bZdd[i].Lo;
+                    if (!MathUtil.IsFinite(bd[i])) return false;
+                }
+                chol.Solve(bd, xd);
+                for (int i = 0; i < nf; ++i) {
+                    if (!MathUtil.IsFinite(xd[i])) return false;
+                    zDD[i] = new DD(xd[i]);
+                }
+                double zPrevNorm = double.PositiveInfinity, lastZRel = 0;
+                for (int zit = 0; zit < 4; ++zit) {
+                    double maxR = 0, maxZ = 0;
+                    for (int i = 0; i < nf; ++i) {
+                        int v = freeList[i];
+                        DD sum = new DD(0);
+                        foreach (var kv in rowsDD[v]) {
+                            int j = localFree[kv.Key];
+                            if (j >= 0) sum = sum + ScaleDDPow2(kv.Value, dExp[i] + dExp[j]) * zDD[j];
+                        }
+                        DD ri = bZdd[i] - sum;
+                        r[i] = ri.Hi + ri.Lo;
+                        if (!MathUtil.IsFinite(r[i])) return false;
+                        maxR = Math.Max(maxR, Math.Abs(ri.Hi));
+                        maxZ = Math.Max(maxZ, Math.Abs(zDD[i].Hi));
+                    }
+                    if (maxR == 0) { lastZRel = 0; break; }
+                    chol.Solve(r, dx);
+                    double dzNorm = 0;
+                    for (int i = 0; i < nf; ++i) {
+                        if (!MathUtil.IsFinite(dx[i])) return false;
+                        dzNorm = Math.Max(dzNorm, Math.Abs(dx[i]));
+                    }
+                    double curZRel = dzNorm / Math.Max(1.0, maxZ);
+                    if (zit > 0 && dzNorm > zPrevNorm) {
+                        lastZRel = Math.Max(lastZRel, curZRel);
+                        break;
+                    }
+                    for (int i = 0; i < nf; ++i) {
+                        zDD[i] = zDD[i] + new DD(dx[i]);
+                        if (!MathUtil.IsFinite(zDD[i].Hi)) return false;
+                    }
+                    lastZRel = curZRel;
+                    if (lastZRel <= 1e-6 || (zit > 0 && dzNorm >= 0.9 * zPrevNorm)) break;
+                    zPrevNorm = dzNorm;
+                }
+                if (!MathUtil.IsFinite(lastZRel) || lastZRel > 0.1) return false;
+                for (int i = 0; i < nf; ++i) zAbs[c][i] = Math.Abs(zDD[i].Hi);
+            }
+
             var uf = new double[3][];
             var u0 = new DD[nf]; var du = new DD[nf];
             var rhs0 = new DD[nf]; var rhs1 = new DD[nf];
@@ -636,6 +730,7 @@ namespace g3
             var ys = new double[nc]; var dys = new double[nc]; var ysDD = new DD[nc];
             var rowAbsSumFree = new double[nc];
             var boundCArr = new double[nc];
+            var ecArr = new double[nc];
             for (int c = 0; c < nc; ++c) {
                 double rsAbs = 0;
                 foreach (var kv in rowsDD[handList[c]])
@@ -692,7 +787,7 @@ namespace g3
                 }
 
                 double sPrevNorm = double.PositiveInfinity, sStepErr = 0;
-                bool updatedYs = false;
+                bool updatedYs = false, sStalled = false;
                 for (int sit = 0; sit < 8; ++sit) {
                     double maxR = 0, maxY = 0;
                     bool allSmall = true;
@@ -733,6 +828,7 @@ namespace g3
                     double curRel = dyNorm / denom;
                     if (sit > 0 && dyNorm > sPrevNorm) {
                         sStepErr = Math.Max(sStepErr, curRel);
+                        sStalled = true;
                         break;
                     }
                     for (int i = 0; i < nc; ++i) {
@@ -741,10 +837,14 @@ namespace g3
                     }
                     updatedYs = true;
                     sStepErr = curRel;
-                    if (sStepErr <= 1e-30 || (sit > 0 && dyNorm >= 0.9 * sPrevNorm)) break;
+                    if (sStepErr <= 1e-30) break;
+                    if (sit > 0 && dyNorm >= 0.9 * sPrevNorm) {
+                        sStalled = true;
+                        break;
+                    }
                     sPrevNorm = dyNorm;
                 }
-                if (!MathUtil.IsFinite(sStepErr) || sStepErr > relTol) return false;
+                if (!MathUtil.IsFinite(sStepErr) || sStepErr > relTol || (sStalled && sStepErr > 1e-24)) return false;
                 if (updatedYs) {
                     for (int i = 0; i < nc; ++i) {
                         DD sSum = new DD(0);
@@ -775,35 +875,40 @@ namespace g3
                     continue;
                 }
 
-                double maxErrRc = 0;
+                int maxEcScaledExp = int.MinValue;
                 for (int c = 0; c < nc; ++c) {
                     double ec = 1e-30 * boundCArr[c] + u0DxNorm * rowAbsSumFree[c] + lastRcResAbs[c];
-                    double rs = ds[c] * ec;
-                    if (!MathUtil.IsFinite(rs)) return false;
-                    rcRes[c] = rs;
-                    maxErrRc = Math.Max(maxErrRc, rs);
+                    if (!MathUtil.IsFinite(ec)) return false;
+                    ecArr[c] = ec;
+                    if (ec > 0) {
+                        int e = dsExp[c] + MathUtil.FloorLog2(ec);
+                        if (e > maxEcScaledExp) maxEcScaledExp = e;
+                    }
                 }
-                if (maxErrRc > 0) {
+                if (maxEcScaledExp != int.MinValue) {
+                    int ecShift = -maxEcScaledExp;
+                    for (int c = 0; c < nc; ++c) {
+                        double rs = ecArr[c] > 0 ? ExactPoint3.ScaleB(ecArr[c], dsExp[c] + ecShift) : 0.0;
+                        if (!MathUtil.IsFinite(rs)) return false;
+                        rcRes[c] = rs;
+                    }
                     for (int i = 0; i < nc; ++i) {
                         double sum = 0;
                         for (int k = 0; k < nc; ++k) sum += absScaledSInv[i, k] * rcRes[k];
-                        double val = sum * ds[i];
-                        if (!MathUtil.IsFinite(val)) return false;
-                        dys[i] = val;
+                        if (!MathUtil.IsFinite(sum)) return false;
+                        dys[i] = sum;
                     }
-                    for (int i = 0; i < nf; ++i) {
-                        double sumW = 0;
-                        for (int c = 0; c < nc; ++c) sumW += Math.Abs(dys[c] * W[c][i].Hi);
-                        double bVal = d[i] * (mass[freeList[i]] * sumW);
-                        if (!MathUtil.IsFinite(bVal)) return false;
-                        bd[i] = bVal;
-                    }
-                    chol.Solve(bd, xd);
                     double duErrNorm = 0;
                     for (int i = 0; i < nf; ++i) {
-                        double vErr = Math.Abs(d[i] * xd[i]);
-                        if (!MathUtil.IsFinite(vErr)) return false;
-                        duErrNorm = Math.Max(duErrNorm, vErr);
+                        double vErr = 0;
+                        for (int c = 0; c < nc; ++c) {
+                            if (dys[c] == 0 || zAbs[c][i] == 0) continue;
+                            double term = ScaleProd(dys[c], zAbs[c][i], dsExp[c] + maxEcScaledExp + zExp[c] + dExp[i]);
+                            if (!MathUtil.IsFinite(term)) return false;
+                            vErr += term;
+                            if (!MathUtil.IsFinite(vErr)) return false;
+                        }
+                        if (vErr > duErrNorm) duErrNorm = vErr;
                     }
                     if (duErrNorm / Math.Max(1.0, maxU0) > relTol) return false;
                 }
@@ -1271,7 +1376,7 @@ namespace g3
                     result.Residual = Stationarity(rows, mass, free, displacement);
                     if (!needEscalate && anyMoving) {
                         double escalateTol = Math.Max(Options.RelativeTolerance, 1e-14);
-                        double residualEscalateTol = Options.RelativeTolerance >= 1e-15 ? Options.RelativeTolerance : escalateTol;
+                        double residualEscalateTol = Math.Max(Options.RelativeTolerance, 1e-15);
                         double transErr = ConstantProbeError(rows, mass, free, fixedV, motionScale, componentRoot, chol, count);
                         double stepErr = RefinementStepError(rows, mass, free, displacement, chol, count);
                         if (!MathUtil.IsFinite(transErr) || transErr > escalateTol ||

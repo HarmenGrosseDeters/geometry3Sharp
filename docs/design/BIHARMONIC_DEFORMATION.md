@@ -15,14 +15,15 @@ For each connected component, with displacement `u` per vertex and `u = target -
   obtuse triangles, where the Voronoi mass of Meyer et al. does not, which is why it was chosen.
 - With `Q = L^T M^-1 L`, the fast path assembles `Q_ff u_f = -Q_fc u_c` and factors it once with `SparseCholesky`.
 - After the fast solve, a constant-translation probe (`|u_f - 1|`), a one-step double-double residual refinement check,
-  and the stationarity `Residual` check test accuracy against `max(RelativeTolerance, 1e-14)` (or exact
-  `RelativeTolerance` for `Residual` down to `1e-15`). If `Q` overflows, Cholesky fails, or any check fails,
+  and the stationarity `Residual` check test accuracy against `max(RelativeTolerance, 1e-14)` (or
+  `max(RelativeTolerance, 1e-15)` for `Residual`). If `Q` overflows, Cholesky fails, or any check fails,
   `BiharmonicMeshDeformer` escalates per connected component without squaring `kappa(M^-1/2 L)`:
   1. Re-assemble `L` with Knuth `TwoSum` / Dekker `TwoProduct` double-double off-diagonals and exact negative row sums.
   2. For small handle counts (`nc <= 64`, `nf * nc <= 2e6`), solve the mixed KKT Schur complement on `L_ff` (power-of-two
      equilibrated Cholesky with double-double iterative refinement), verify partition of unity `L_ff^-1 L_fc 1 = -1`,
-     run a full constant-1 translation probe through Schur (`axis == 3`), and bound forward displacement sensitivity
-     to `rc` uncertainty using `|S^-1| * ec` (preventing off-diagonal sign cancellation).
+     guard `|S^-1|_inf` conditioning, run a full constant-1 translation probe through Schur (`axis == 3`), and bound
+     forward displacement sensitivity to `rc` uncertainty via `sum_c (|S^-1| ec)_c * |L_ff^-1 (M_f W_c)|` (avoiding both
+     `S^-1` and obtuse `L_ff^-1` sign cancellation as well as tiny-mass underflow).
   3. Otherwise (or if `L_ff` is indefinite/inaccurate), solve the column-scaled least-squares problem `M^-1/2 L_f D` via
      George & Heath (1980) row-by-row Givens sparse QR with Björck (1967) CSNE double-double residual refinement and a
      constant-reproduction forward-error gate.
@@ -71,10 +72,12 @@ was read.
   `SparseQR` escalation, unsolvable `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()`
   bit-identity on escalated paths, and `StationarityScaled` overflow fallback.
 - [`BiharmonicSolvePathTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicSolvePathTests.cs): internal `SolvePath`
-  dispatch checks and `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign sensitivity tests.
+  dispatch checks and `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign sensitivity tests
+  (including obtuse `L_ff^-1`, tiny-mass underflow, and near-singular `S` guards).
   Hand mutations killed: disabling the constant probe, dropping exact row sums, zeroing DD refinement steps, disabling
   `SparseQR`, dropping the forward-error gate, disabling diagonal equilibration, disabling `Schur`, disabling Schur
-  `axis == 3` / `rc`-perturbation gates, and using signed `S^-1 (+ec)` sensitivity.
+  `axis == 3` / `rc`-perturbation gates, using signed `S^-1 (+ec)` sensitivity, using non-negative `L_ff^-1 (bd)` sensitivity,
+  and disabling the `|S^-1|_inf` conditioning guard (`M1`–`M11`).
 
 ## Benchmark
 
