@@ -19,8 +19,7 @@ What it does, in this order (each step is a subcommand; `run` does build, test a
   The proxy of cloud sessions refuses the Git Refs, Merges and dispatch endpoints; git push, PRs, labels and the PR merge call are allowed.
 
 Eligible: open, ready (not draft), label `merge-train` (set after the review, the coordinator's approval), base master, the check `quick` green on the
-head, and none of the gates that a train run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) and no change of what the
-cross-runtime determinism comparison reads (tools/ci_scope.py DETERMINISM_PATHS). Those PRs keep their own full-ci run, as before.
+head, and none of the gates that a train run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) (the cross-runtime determinism comparison needs no exclusion: the train is a pull request, so it runs on the union of the changes). Those PRs keep their own full-ci run, as before.
 A red batch: re-run with half of the PRs (`build --prs 12,15`) and the other half; the culprit is in the red half.
 
 Needs git push rights for new branches and a token with pull-requests:write (PR, label, merge), statuses:read. Whether the PR may be merged depends on
@@ -40,8 +39,6 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ci_scope  # noqa: E402
 
 LABEL = "merge-train"
 BASE = "master"
@@ -84,7 +81,21 @@ class Gh:
 class Git:
     """the git commands of the build (a clone with origin = the repository, run in the current directory)"""
 
+    def __init__(self, repo=None):
+        self.repo = repo
+
+    def check_clone(self):
+        """the build checks out and resets branches: run it only in a throwaway clone of the repository (clean tree, origin = the repository)"""
+        if self.run("status", "--porcelain").stdout.strip():
+            raise RuntimeError("the working tree is not clean: run the train in a fresh clone")
+        if self.repo:
+            url = self.run("remote", "get-url", "origin").stdout.strip()
+            if not url.rstrip("/").removesuffix(".git").endswith(self.repo):
+                raise RuntimeError(f"origin ({url}) is not {self.repo}: run the train in a fresh clone of it")
+
     def run(self, *args, check=True):
+        if any(x in ("--force", "-f", "--force-with-lease", "--delete", "-d") or x.startswith("+") for x in args):
+            raise RuntimeError(f"git {' '.join(args)}: no force and no deletion in the merge train")
         p = subprocess.run(["git", *args], capture_output=True, text=True)
         if check and p.returncode != 0:
             raise RuntimeError(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[:300]}")
@@ -94,6 +105,9 @@ class Git:
         return bool(self.run("ls-remote", "--heads", "origin", branch).stdout.strip())
 
     def start(self, branch, base_sha):
+        if not branch.startswith("train/"):
+            raise RuntimeError(f"{branch} is not a train/ branch")
+        self.check_clone()
         self.run("fetch", "-q", "origin", BASE)
         if self.run("rev-parse", f"origin/{BASE}").stdout.strip() != base_sha:
             raise RuntimeError(f"origin/{BASE} is not {base_sha[:10]}: master moved during the build")
@@ -114,6 +128,8 @@ class Git:
         return self.run("rev-parse", "HEAD").stdout.strip()
 
     def push(self, branch):
+        if not branch.startswith("train/"):
+            raise RuntimeError(f"{branch} is not a train/ branch")
         self.run("push", "-q", "origin", f"{branch}:refs/heads/{branch}")   # a new branch: no force, nothing is overwritten
 
 
@@ -147,12 +163,12 @@ def why_not(gh, repo, pr):
         return "label bugfix: new-tests-on-base needs its own run on the PR"
     sha = pr["head"]["sha"]
     runs = paged(gh, f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
-    quick = sorted((r for r in runs if r["name"] == "quick" and r.get("conclusion") != "skipped"), key=lambda r: r.get("id", 0))   # (the newest run that ran decides; a label event gives a skipped run)
-    if not quick or quick[-1].get("conclusion") != "success":
+    every = [r for r in runs if r["name"] == "quick"]
+    ran = sorted((r for r in every if r.get("conclusion") != "skipped"), key=lambda r: r.get("id", 0))   # (the newest run that ran decides)
+    # (a label event gives a skipped run next to the real one; a PR whose runs are all skipped has nothing for `quick` to test: the scope
+    # found no library change, the train's own full run covers it)
+    if not every or (ran and ran[-1].get("conclusion") != "success"):
         return "check quick is not green on the head"
-    paths = [f["filename"] for f in paged(gh, f"repos/{repo}/pulls/{pr['number']}/files")]
-    if ci_scope.scope(paths)["determinism"]:
-        return "changes what the determinism comparison reads: needs its own run on the PR"
     return None
 
 
@@ -174,7 +190,7 @@ def candidates(gh, repo, limit, only=None):
 
 def build(gh, repo, batch, now=None, git=None):
     """create train/<time> at master's head with plain git, merge the PR heads, push it. Returns the state dict."""
-    git = git or Git()
+    git = git or Git(repo)
     base = gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"]
     stamp = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y%m%d-%H%M%S")
     branch = f"train/{stamp}"
@@ -245,12 +261,19 @@ def land(gh, repo, state):
         names = labels(pr)
         bad = ("not open" if pr.get("state") != "open" else "draft" if pr.get("draft") else f"no label {LABEL}" if LABEL not in names
                else "label bugfix" if "bugfix" in names else f"base is {pr['base']['ref']}" if pr["base"]["ref"] != BASE else None)
-        if not bad and pr["head"]["sha"] != state.get("pr_heads", {}).get(str(n), pr["head"]["sha"]):
+        recorded = state.get("pr_heads", {}).get(str(n))
+        if not bad and recorded is None:
+            bad = "no head recorded at build time"      # (fail closed: an old or hand-made state file)
+        elif not bad and pr["head"]["sha"] != recorded:
             bad = "head changed since the batch was built"
         if bad:
             return False, f"PR #{n} is no longer eligible ({bad}): build a new batch without it"
     if not state.get("pr"):
         return False, "no train pull request: run `test` first"
+    # the last check, right before the merge call; what remains is the window of this call and the merge itself (seconds): a master that moves
+    # inside it is caught by the batched master run, which tests master's head after every change
+    if gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"] != state["base_sha"]:
+        return False, "master moved while the PRs were checked: build a new batch"
     try:
         gh.put(f"repos/{repo}/pulls/{state['pr']}/merge", {"sha": head, "merge_method": "merge",
                                                           "commit_title": f"Merge train {state['branch'][6:]}"})   # `sha`: GitHub refuses a changed head
