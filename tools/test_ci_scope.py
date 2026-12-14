@@ -24,6 +24,13 @@ class CiWorkflow(unittest.TestCase):
     def job(self, name):
         return re.search(r"\n  %s:\n(.*?)(?=\n  [a-z0-9-]+:\n|\Z)" % name, self.text, re.S).group(1)
 
+    def test_quick_empty_filter_is_not_a_run_of_the_whole_suite(self):
+        # a change with no test class (eg addons/ only) prints `filter=` and a newline; `[ -s filter.txt ]` is true for that lone newline, so
+        # `dotnet test --filter ""` ran the whole suite in the quick job and timed out (PR #2771). The step must strip the newline
+        step = re.search(r"- name: Which tests\n(.*?)\n      - name:", self.job("quick"), re.S).group(1)
+        self.assertRegex(step, r"sed -n 's/\^filter=//p' which\.txt \| tr -d '\\n' > filter\.txt")
+        self.assertIn("[ -s filter.txt ]", step)
+
     def test_master_runs_share_one_group_and_queue(self):
         # a group per SHA let every merge run to the end (20 runs piled up); cancelling master runs lost commits' results
         block = re.search(r"\nconcurrency:\n(.*?)\n\n", self.text, re.S).group(1)

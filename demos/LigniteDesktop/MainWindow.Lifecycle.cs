@@ -20,6 +20,7 @@ namespace LigniteDesktop
             _lastLifecycleReport = rep;
             UpdateLifecycleUi(rep);
             RefreshLifecycleOverlays();
+            if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
             LifecycleExpander?.BringIntoView();
             Say($"Lifecycle evaluated (NON-CERTIFIED / synthetic): {rep.TotalCoalTonnes / 1e6:F1} Mt coal (OB:Coal {rep.OverallStrippingRatio:F1}:1), toy subsidence peak {rep.PeakSubsidenceM:F2} m, synthetic lake eq. {rep.EquilibriumLakeZ:F1} m NHN.");
         }
@@ -257,6 +258,7 @@ namespace LigniteDesktop
             _lastLifecycleReport = rep;
             UpdateLifecycleUi(rep);
             RefreshLifecycleOverlays();
+            if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
             LifecycleExpander?.BringIntoView();
             return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson) };
         }
@@ -272,7 +274,8 @@ namespace LigniteDesktop
                 var sit = (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2);
                 var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods: 4, periodDays: 90.0, sit));
                 UpdateCoupledScheduleUi(rep);
-                LifecycleExpander?.BringIntoView();
+                if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
+            LifecycleExpander?.BringIntoView();
                 Say($"Coupled schedule (NON-CERTIFIED / synthetic): {rep.Note}");
             } catch (Exception ex) {
                 if (LifecycleSummaryText != null) LifecycleSummaryText.Text = "Coupled schedule error: " + ex.Message;
@@ -312,6 +315,7 @@ namespace LigniteDesktop
             var water = EnsureWater();
             var rep = await Task.Run(() => MineLifecycleEvaluator.EvaluateCoupledSchedule(copy, water, periods, periodDays, sit));
             UpdateCoupledScheduleUi(rep);
+            if (MainTabs != null && TabDeposit != null) MainTabs.SelectedItem = TabDeposit;
             LifecycleExpander?.BringIntoView();
             return new McpToolResult { Text = JsonSerializer.Serialize(rep, MetricsJson), IsError = !rep.Ok };
         }

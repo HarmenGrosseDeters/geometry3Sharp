@@ -118,6 +118,17 @@ class Gate(unittest.TestCase):
         with open(os.path.join(s.tm.ROOT, ".github", "workflows", "real-data-scanned-sets.yml")) as f:
             self.assertIn("scanned_sets.py summary --require-canary", f.read())
 
+    def test_summary_counts_inputs_without_the_self_intersection_flag(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                f.write(json.dumps({"case": "c-repair", "id": s.CANARY, "module": "repair", "verdict": "ok", "vol_out": 1.5}) + "\n")
+                for i, flag in enumerate((True, False, False)):
+                    f.write(json.dumps({"case": f"a{i}-repair", "id": f"a{i}", "module": "repair", "verdict": "ok", "tris_in": 5, "si_checked": flag}) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                s.summary([p])
+            self.assertIn("2 inputs without the self-intersection flag", out.getvalue())
+
 class Caps(unittest.TestCase):
     def test_zip_member_over_the_cap_is_refused(self):
         with tempfile.TemporaryDirectory() as d:

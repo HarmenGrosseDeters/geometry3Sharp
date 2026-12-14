@@ -216,6 +216,8 @@ Limits: the facing test is necessary, not sufficient. Parts of the sheet that li
 Nearly coincident inputs can create exact vertices that round to colliding `double` positions, leaving slivers or self-intersections. `SafeRounding` (on by default) runs `MeshRoundingRepair` after rounding and verifies the output exactly (`RoundingClean`):
 
 - **Displacement bound:** Every untouched triangle is the exact rounded output. Repaired edits stay within `Rounding.MaxDrift <= RoundingMaxDisplacement * diagonal` (default `1e-5` of the largest connected component's diagonal, plus a few ULPs far from the origin controlled by `RoundingUlpFactor` or `RoundingAbsoluteTolerance`). Edits exceeding the bound are rejected.
+- **A result that stops at the bound (#2757):** The bound covers all edits around a defect together. If removing tiny exact faces (edges about 1e-8 to 3e-6 of the diagonal, area below `1e-12 * diagonal^2`) needs more, the repair uses the whole bound and returns with `RemainingDegenerate > 0`, `RoundingClean == false` (`StrictRounding`: `RoundingNotClean`). Seen once in 1800 results of 600 ABC pairs (a model against its mirror image). `RoundingMaxDisplacement` ten times the default made it clean (volume change 1e-6 relative). The default stays; a larger bound is the caller's choice.
+- **A larger bound does not always help (#1047):** On two large Thingi10K models, ten times the default bound still left defects and the repair used the whole bound each time, so another cause is at play there. Do not read `RoundingMaxDisplacement` as a general fix.
 - **Volume change:** The bound is on the distance, not on the volume: a repair that moves the surface by `MaxDrift` changes the volume by up to that distance times the area (seen: 6.5e-9 on a body of volume 44 after a cut that starts on the face of the previous cut, #2571), so `V(A - B)` can differ from `V(A) - V(A n B)` by far more than rounding (1e-15). `ExactMeshBoolean.Rounding.VolumeChange` (`VolumeAfter - VolumeBefore`) is that change (including minus the volume of any component the repair removed as tiny or thin, `Rounding.RemovedComponents`); it is 0 when the repair changed nothing. Callers that need the volume of the exact solid use `SafeRounding = false` or `ResultExactVertices`.
 - **Effort budget:** Controlled by `RoundingMaxPairTests` (default 5M, scaling with initial defects via `RoundingPairTestsDefectScale` and `RoundingPairTestsMaxGrowth`). The repair's evaluations are charged the exact triangle pair tests they make plus 1/16 of the box neighbours they count (#2380), so that fan caps of thousands of slices finish clean while the time of the enumeration stays bounded.
 - **What the neighbours count (#2478):** The neighbours counted are those the edit does not remove and the star filter does not take; the hub index lists little more than these, so a repair at a vertex of thousands of edges stops later or not at all.
@@ -856,6 +858,22 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 - **Further reading:** [EXACT_IMPRINT.md](../design/EXACT_IMPRINT.md)
 
 Key outputs: `Result`, `SourceTriangle` (maps output triangles back to input target triangles), and `CurveEdges` (with optional `LabelCurves` numbering each curve).
+
+---
+
+## First Call in a Process (Warm-Up)
+
+The first exact boolean in a process pays for the JIT compilation of the boolean code: about 0.4 to 0.6 s for two boxes, against 1.6 ms for the second call (net10.0, #2701). The cost is the size of the code, not of the input. For an interactive application, run the boolean once at start-up, on a loading screen or a background thread.
+
+- `ExactMeshBooleanExample.WarmUp()` in `docs/examples/` is the recipe: every operation, with and without face provenance, on two boxes and two small spheres, with `SafeRounding` on. It takes about 0.6 s once.
+- The first real edit of a 588-triangle pair then takes 19 ms instead of 485 to 585 ms. Boxes alone leave about 100 ms for it, because axis-aligned inputs do not reach the code paths of general ones.
+- The warm-up result is a normal boolean result; the library keeps no state between calls.
+
+Runtime settings do not replace it. Measured on the same first call (median of 3 processes, 12-triangle boxes):
+
+- `DOTNET_TieredPGO=0` changes nothing.
+- `DOTNET_TieredCompilation=0` and `DOTNET_TC_QuickJitForLoops=0` make it 17 to 20 % slower.
+- Publishing the library ReadyToRun saves about 8 %: the hot loops are compiled fully optimized at their first call, which ReadyToRun code does not replace.
 
 ---
 
