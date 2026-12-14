@@ -787,6 +787,10 @@ namespace g3cli
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
             c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
                 "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
+            c.Params.Add(new Param("guard_work_budget", ParamType.Integer, "work budget of the guarded rerun (guard_fallback): exact triangle pair tests of its edge operations " +
+                "(Remesher.GuardWork), the same on every run; over it the rerun is stopped and the result without the guard is kept (status RerunBudgetExceeded). " +
+                "0 = no budget. The default is GuardedRemesh.DefaultMaxRerunWork (the 95th percentile of the reruns on 3129 Thingi10K models; the time outside the count, " +
+                "copies, two exact checks and the first run, is not limited)") { Default = (int)GuardedRemesh.DefaultMaxRerunWork });
             c.Params.Add(new Param("sharp_vertex_angle", ParamType.Number, "also pin vertices where the surface comes to a point (absolute " +
                 "angle deficit at least this, degrees; 0 = off), such as the apex of a cone with many slices, which is no crease and " +
                 "is rounded off otherwise (MeshConstraintUtil.PinSharpVertices, off in the library); vertices on kept boundaries and creases " +
@@ -860,6 +864,7 @@ namespace g3cli
                         "inside-out parts); use a smaller edge length or --thickness-sizing 1" +
                         (minQuality > 0 ? ", or --min-quality 0, which keeps such walls closer to the input" : ""));
                 Action<Remesher> passes = rr => { for (int k = 0; k < iterations; ++k) rr.BasicRemeshPass(); };
+                long guardBudget = Math.Max(0, args.Integer("guard_work_budget"));
                 string guardStatus;
                 if (safe) {
                     passes(make(mesh));                     // the preset: the guard on in every operation
@@ -869,10 +874,10 @@ namespace g3cli
                     guardStatus = "off";
                 } else {
                     // the guard only where the result has a crossing (GuardedRemesh, #2664): a rerun of the input with PreventSelfIntersections, within a work budget
-                    var st = GuardedRemesh.Run(mesh, make, passes, 0, GuardedRemesh.DefaultMaxRerunWork, out long _);
+                    var st = GuardedRemesh.Run(mesh, make, passes, 0, guardBudget, out long _);
                     guardStatus = st.ToString();
                     if (st == GuardedRemeshStatus.RerunBudgetExceeded)
-                        warnings.Add("the result has self-intersections: the remesh with the self-intersection guard needed more than " + GuardedRemesh.DefaultMaxRerunWork + " exact tests and was stopped; the result is the one without the guard");
+                        warnings.Add("the result has self-intersections: the remesh with the self-intersection guard needed more than " + guardBudget + " exact tests and was stopped; the result is the one without the guard");
                     else if (st == GuardedRemeshStatus.InputIntersecting)
                         warnings.Add("the input has self-intersections and the result has some: the guard cannot remove those of the input");
                 }

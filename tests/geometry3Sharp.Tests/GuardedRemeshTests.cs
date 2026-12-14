@@ -159,5 +159,17 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact)
                     Assert.Equal(w0, work(Invariance.Transformed(input, s), s.ApplyLength(0.8), false));
         }
+
+        [Fact]
+        public void WorkBudget_StopsTheRerunEarly_NotAfterItsEnd()
+        {
+            DMesh3 input = FoldedTube();
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(new DMesh3(input), Make(input, 0.8), Passes, 0, 0, out long work));
+            var m = new DMesh3(input);
+            long budget = work / 10;
+            Assert.Equal(GuardedRemeshStatus.RerunBudgetExceeded, GuardedRemesh.Run(m, Make(input, 0.8), Passes, 0, budget, out long used));
+            // stopped at the first edge after the budget (a few hundred pair tests at most), not run to its end
+            Assert.InRange(used, budget + 1, budget + work / 20);
+        }
     }
 }

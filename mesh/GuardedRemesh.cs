@@ -33,7 +33,9 @@ namespace g3
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
         /// reruns on 3129 Thingi10K models at the CLI recipe (owner 2026-12-14, issue #2664): 97.5 % of the models clean, 2 in 3129 over 20 s in the
-        /// simulation, 7 of the 68 stopped reruns of the validation took 20 to 26 s. The budget is a count, not a time: the same on every run.
+        /// simulation, 7 of the 68 stopped reruns of the validation took 20 to 26 s. The budget is a count, not a time: the same on every run for the same input numbering. It is not independent of the triangle ids: a remesher visits
+        /// edges in id order, so another numbering is another remesh, and within an operation the tests stop at the first crossing, which the grid reports in an order that follows the ids.
+        /// Counting every candidate would remove the second effect but raises the count (+39 % on the folded-tube test) and so moves the calibration below.
         /// </summary>
         public const long DefaultMaxRerunWork = 19416710;
 
