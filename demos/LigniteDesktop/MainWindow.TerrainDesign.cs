@@ -103,6 +103,7 @@ namespace LigniteDesktop
 
                 UpdateCertifiedTerrainUi(rep);
                 RefreshOverlay();
+                if (MainTabs != null && TabGeotech != null) MainTabs.SelectedItem = TabGeotech;
                 CertTerrainExpander?.BringIntoView();
                 Say(bakedMsg == null ? rep.Message : rep.Message + " " + bakedMsg);
                 return rep;

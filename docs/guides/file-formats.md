@@ -53,7 +53,7 @@ if (mesh != null) {
 |---|---|---|---|
 | Quad / polygon meshes | `g3.PolyMeshIO` | `.obj`, `.ply` (ASCII & binary) | Preserves whole quads and n-gons (`DPolyMesh`); used by `QuadRemesher` |
 | Tetrahedral meshes | `gs.TetMeshWriter` | `.mesh` (Medit), `.msh` (Gmsh 4.1 / 2.2), `.vtk` (legacy ASCII) | Writers only (no readers); exports boundary patch markers & region refs |
-| Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF, uncompressed or Deflate, stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; GeoTIFF Deflate is bounded before any buffer exists (`MaxNodes`, the 1032:1 Deflate ratio, at most 64 MiB decoded per strip or tile; `TooLarge` otherwise) |
+| Height grids (DGM / DTM) | `g3.HeightGridReader`, `g3.GeoTiffReader`, `g3.HeightGridWriter` | `.xyz` (regular lattice), `.asc` (ESRI ASCII Grid), `.tif` / `.tiff` (single-band float32/float64 GeoTIFF: uncompressed, LZW or Deflate; stripped or tiled) | Status-based error reporting, no-data gaps; feeds `TerrainGridTin`; compressed chunks are bounded before allocation (`MaxNodes`, expansion ratio, max 64 MiB per strip or tile; `TooLarge` otherwise) |
 | 2D vector export | `g3.SVGWriter` | `.svg` | Exports 2D curves, polygons, and polylines |
 | Triangle 2D meshes (CLI) | `g3cli mesh2d` | `.poly`, `.node`, `.ele` | Exchange format for 2D constrained/quality meshing ([g3cli README](../../tools/g3cli/README.md)) |
 

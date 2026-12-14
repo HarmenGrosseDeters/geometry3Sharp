@@ -3,8 +3,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import benchmark_ab as ab
 
 
-def row(case, op, ms, h="h1", ok=True):
-    return json.dumps({"case": case, "op": op, "ms": ms, "hash": h, "ok": ok})
+def row(case, op, ms, h="h1", ok=True, clean=None):
+    d = {"case": case, "op": op, "ms": ms, "hash": h, "ok": ok}
+    if clean is not None:
+        d["rounding_clean"] = clean
+    return json.dumps(d)
 
 
 class Parse(unittest.TestCase):
@@ -41,6 +44,27 @@ class Summary(unittest.TestCase):
         self.assertFalse(rows[0]["hash_equal"])
         self.assertEqual(ab.exit_code(rows), 1)
         self.assertIn("HASH DIFFERS", ab.report(rows))
+
+    def test_b_unclean_where_a_is_clean_fails_and_is_named(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=True))], [ab.parse_rows(row("c", "union", [10], clean=False))])
+        self.assertEqual((rows[0]["clean_a"], rows[0]["clean_b"]), (True, False))
+        self.assertEqual(ab.exit_code(rows), 1)
+        self.assertIn("REGRESSION (NOT CLEAN)", ab.report(rows))
+
+    def test_unclean_on_both_sides_is_shown_but_does_not_fail(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=False))])
+        self.assertEqual(ab.exit_code(rows), 0)
+        text = ab.report(rows)
+        self.assertIn("not clean on both sides (known)", text)
+        self.assertIn("NO / NO", text)
+
+    def test_b_clean_where_a_is_not_and_missing_fields_do_not_fail(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=True))])
+        self.assertEqual(ab.exit_code(rows), 0)
+        rows = ab.summarize([ab.parse_rows(row("d", "union", [10]))], [ab.parse_rows(row("d", "union", [10]))])
+        self.assertIsNone(rows[0]["clean_a"])
+        self.assertEqual(ab.exit_code(rows), 0)
+        self.assertIn("- / -", ab.report(rows))
 
     def test_a_failed_run_fails(self):
         rows = ab.summarize([ab.parse_rows(row("c", "union", [10], ok=False))], [ab.parse_rows(row("c", "union", [10]))])
@@ -98,6 +122,22 @@ class Bounds(unittest.TestCase):
         for pairs, timeout in [(0, 10), (-1, 10), (3, 0), (50, 1800)]:
             with self.assertRaises(SystemExit):
                 ab.check_bounds(pairs, timeout)
+
+    def test_the_bound_covers_all_cases_of_the_in_process_mode(self):
+        # #2529 item 2: in switch mode every case is its own process with timeout * 2 * pairs, so several cases need the sum to fit
+        ab.check_bounds(5, 1800, 1)
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 1800, 2)
+        ab.check_bounds(5, 600, 3)       # 18000 s
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 600, 4)   # 24000 s
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 10, 0)
+
+    def test_run_refuses_a_switch_run_whose_cases_do_not_fit_before_starting_a_process(self):
+        a = ab.argparse.Namespace(pairs=5, timeout=1800, cases="a,b", switch="x", dll_a="none")
+        with self.assertRaises(SystemExit):
+            ab.cmd_run(a)     # would otherwise try to start dotnet; check_bounds comes first
 
 
 if __name__ == "__main__":
