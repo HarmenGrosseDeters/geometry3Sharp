@@ -105,10 +105,16 @@ static partial class Program
                 if (name == "pmp") {
                     var psi = new ProcessStartInfo(tool, $"\"{inFile}\" \"{outFile}\" {target.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} 10 30") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
                     using (var proc = Process.Start(psi)) {
-                        string so = proc.StandardOutput.ReadToEnd();
-                        if (!proc.WaitForExit((int)(budgetS * 1000))) { try { proc.Kill(true); } catch { } row["pmp_timeout"] = true; continue; }
-                        row["pmp_ms"] = sw.ElapsedMilliseconds;
-                        foreach (string line in so.Split('\n')) if (line.StartsWith("pmp_ms ")) row["pmp_tool_ms"] = long.Parse(line.Substring(7).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                        // (both streams are read asynchronously: a full pipe would block the tool, and a blocked tool is a false timeout)
+                        var so = new System.Text.StringBuilder(); var se = new System.Text.StringBuilder();
+                        proc.OutputDataReceived += (o, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
+                        proc.ErrorDataReceived += (o, e) => { if (e.Data != null) lock (se) se.AppendLine(e.Data); };
+                        proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                        if (!proc.WaitForExit((int)(budgetS * 1000))) { try { proc.Kill(true); } catch { } row["pmp_timeout"] = true; Defect("pmp_timeout", 1); continue; }
+                        proc.WaitForExit();     // (flushes the async readers)
+                        row["pmp_ms"] = sw.ElapsedMilliseconds;     // (the whole process: read, remesh, write, start-up; the comparison uses pmp_tool_ms)
+                        string outText; lock (so) outText = so.ToString();
+                        foreach (string line in outText.Split('\n')) if (line.StartsWith("pmp_ms ")) row["pmp_tool_ms"] = long.Parse(line.Substring(7).Trim(), System.Globalization.CultureInfo.InvariantCulture);
                         if (proc.ExitCode != 0) { row["pmp_exit"] = proc.ExitCode; Defect("pmp_failed", 1); continue; }
                     }
                     res = Load(outFile);

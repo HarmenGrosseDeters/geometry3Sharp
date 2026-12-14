@@ -153,7 +153,7 @@ METRICS = {
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
     "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
-    "remesh_ext": [r"(pmp|noguard|budgeted)_hausdorff_over_target", r"(pmp|noguard|budgeted)_ms", r"(pmp|noguard|budgeted)_tris", r"(pmp|noguard|budgeted)_quality_(mean|min)"],
+    "remesh_ext": [r"(pmp|noguard|budgeted)_hausdorff_over_target", r"pmp_tool_ms", r"(noguard|budgeted)_ms", r"(pmp|noguard|budgeted)_tris", r"(pmp|noguard|budgeted)_quality_(mean|min)"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
