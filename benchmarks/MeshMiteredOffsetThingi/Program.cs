@@ -2,7 +2,11 @@
 // (mesh, mode, distance as a fraction of the bounding box diagonal); the case prints exactly one JSON row. The row holds ids,
 // sizes, verdicts and counts, never a coordinate or a mesh. The driver is thingi_offset.py (README.md).
 //
-//   MeshMiteredOffsetThingi <mesh> <Outward|Inward> <fraction> [miter_limit]
+//   MeshMiteredOffsetThingi <mesh> <Outward|Inward> <fraction> [miter_limit] [--variant master|B|abs|Babs] [--perm N]
+//
+// --variant switches the internal probe switches of #2363 (B: apex of a wedge with one shifted face moved onto both planes; abs: legacy corner clipped
+// in the absolute frame; default master = both off); --perm N (N > 0) lists the triangles of the input in a seeded random order (the same solid, N = 0: the file's
+// order), to measure how often the outcome depends on the order. The row names both.
 //
 // verdict: ok (Success, clean, oracle passed), empty (an Inward inset that consumed the solid: Compute() true, no result),
 // oracle-fail (Success but the oracle found a violation), not-clean (Success but the result is not a clean closed solid),
@@ -36,10 +40,15 @@ static class Program
         }
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
-        var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = mode.ToString(), ["fraction"] = frac, ["miter_limit"] = miter };
+        string variant = Opt(args, "--variant") ?? "master";
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        int perm = int.Parse(Opt(args, "--perm") ?? "0", ci);
+        MiteredOffsetHooks.SetProbeSwitches(wedgeApexShift: variant == "B" || variant == "Babs", cornerAbsoluteFrame: variant == "abs" || variant == "Babs");
+        var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = mode.ToString(), ["fraction"] = frac, ["miter_limit"] = miter, ["variant"] = variant, ["perm"] = perm };
 
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
+        if (perm > 0) mesh = Permuted(mesh, perm);
         double diag = mesh.CachedBounds.DiagonalLength;
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
@@ -174,6 +183,26 @@ static class Program
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
         return s.Length > max ? s.Substring(0, max) : s;
+    }
+
+    static string Opt(string[] args, string name)
+    {
+        int i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    // the same solid with the triangles listed in another order (seeded Fisher-Yates; vertices and the orientation of every triangle unchanged)
+    static DMesh3 Permuted(DMesh3 m, int seed)
+    {
+        var map = new Dictionary<int, int>();
+        var r = new DMesh3();
+        foreach (int v in m.VertexIndices()) map[v] = r.AppendVertex(m.GetVertex(v));
+        var tris = new List<Index3i>();
+        foreach (int t in m.TriangleIndices()) { Index3i f = m.GetTriangle(t); tris.Add(new Index3i(map[f.a], map[f.b], map[f.c])); }
+        var rng = new Random(seed * 7919 + 1);
+        for (int i = tris.Count - 1; i > 0; --i) { int j = rng.Next(i + 1); (tris[i], tris[j]) = (tris[j], tris[i]); }
+        foreach (Index3i f in tris) r.AppendTriangle(f);
+        return r;
     }
 
     static void Emit(Dictionary<string, object> row, string verdict)

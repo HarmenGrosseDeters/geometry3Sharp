@@ -33,7 +33,7 @@ def seeded(ids, seed):
         pool[i], pool[j] = pool[j], pool[i]
     return pool
 
-def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()):
+def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=(), variants=()):
     tris = {k: n for k, n in tp.read_clean()}
     if ids:         # (named models: not restricted by the size limits; models outside the clean list get 0 triangles in the plan)
         pool = list(dict.fromkeys(ids))
@@ -44,7 +44,10 @@ def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()
     for k in pool[shard::shards]:
         for m in modes:
             for f in fractions:
-                cases.append({"case": f"{k}-{m}-{f}", "id": k, "mode": m, "fraction": f, "tris": tris[k]})
+                if not variants:
+                    cases.append({"case": f"{k}-{m}-{f}", "id": k, "mode": m, "fraction": f, "tris": tris[k]})
+                for v, perm in variants:       # (#2363: the same case under a probe variant and an order of the input triangles)
+                    cases.append({"case": f"{k}-{m}-{f}-{v}-p{perm}", "id": k, "mode": m, "fraction": f, "tris": tris[k], "variant": v, "perm": perm})
     with open(out, "w") as w:
         for c in cases:
             w.write(json.dumps(c) + "\n")
@@ -103,7 +106,8 @@ def run(cases, d, out, timeout, tool):
             continue
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])], capture_output=True, text=True, timeout=timeout)
+            extra = ["4", "--variant", c["variant"], "--perm", str(c["perm"])] if "variant" in c else []
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(c["fraction"])] + extra, capture_output=True, text=True, timeout=timeout)
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or "")[-300:])}]
@@ -111,6 +115,8 @@ def run(cases, d, out, timeout, tool):
             got = [{"verdict": "timeout", "timeout_s": timeout}]
         for r in got[:1]:
             r.update({"case": c["case"], "id": c["id"], "mode": c["mode"], "fraction": c["fraction"], "tris": r.get("tris", c["tris"]), "wall_s": round(time.time() - t0, 1)})
+            if "variant" in c:
+                r.update({"variant": c["variant"], "perm": c["perm"]})
             with open(out, "a") as f:
                 f.write(json.dumps(r) + "\n")
             print(c["case"], r["verdict"], r.get("status", ""), f'{r["wall_s"]}s', flush=True)
@@ -127,6 +133,34 @@ def pct(a, q):
     a = sorted(a)
     return a[min(len(a) - 1, int(q * len(a)))] if a else float("nan")
 
+def variant_summary(rs):
+    """#2363: the same cases under probe variants and input orders. The metric is the failures over several orders (not one run): per variant the runs,
+    the non-ok runs, and per case the non-ok runs over the orders next to every variant (the canary case must be ok everywhere)."""
+    vs = sorted({r["variant"] for r in rs})
+    print(f"## Probe variants and input orders ({len(rs)} runs)\n")
+    print("| variant | runs | ok | not ok | not ok % |")
+    print("|---|---|---|---|---|")
+    for v in vs:
+        x = [r for r in rs if r["variant"] == v]
+        bad = sum(r["verdict"] not in OK for r in x)
+        print(f"| {v} | {len(x)} | {len(x) - bad} | {bad} | {100 * bad / max(1, len(x)):.1f} |")
+    print("\nPer case: not ok runs / runs over the orders (a case that is not ok in some orders only is order dependent).\n")
+    print("| id | mode | fraction | " + " | ".join(vs) + " |")
+    print("|---|---|---|" + "---|" * len(vs))
+    cases = sorted({(r["id"], r["mode"], float(r["fraction"])) for r in rs}, key=lambda t: (int(t[0]), t[1], t[2]))
+    for i, m, f in cases:
+        cells = []
+        for v in vs:
+            x = [r for r in rs if r["id"] == i and r["mode"] == m and float(r["fraction"]) == f and r["variant"] == v]
+            cells.append(f"{sum(r['verdict'] not in OK for r in x)}/{len(x)}")
+        print(f"| {i} | {m} | {f} | " + " | ".join(cells) + " |")
+    print("\nStatus text of the not ok runs (counts masked):\n")
+    print("| variant | class | runs |")
+    print("|---|---|---|")
+    for (v, k), n in sorted(Counter((r["variant"], cls(r)) for r in rs if r["verdict"] not in OK).items(), key=lambda t: (t[0][0], -t[1])):
+        print(f"| {v} | {k} | {n} |")
+    print()
+
 def summary(paths):
     rs = load_rows(paths)
     seen, uniq = set(), []
@@ -134,6 +168,12 @@ def summary(paths):
         if r["case"] not in seen:
             seen.add(r["case"]); uniq.append(r)
     rs = uniq
+    vrows = [r for r in rs if "variant" in r]
+    rs = [r for r in rs if "variant" not in r]
+    if vrows:
+        variant_summary(vrows)
+        if not rs:
+            return 0
     print(f"## MeshMiteredOffset on Thingi10K ({len(rs)} cases, {len({r['id'] for r in rs})} models)\n")
     print("A case is a model, a mode and a distance (a fraction of the bounding box diagonal). `wrong` = Success whose result is not clean or fails the oracle; "
           "`refused` = a status other than Success or Empty (the library says no); `broken` = exception, load failure, timeout. "
@@ -173,6 +213,7 @@ def main():
     p.add_argument("--min-tris", type=int, default=12); p.add_argument("--fractions", default=FRACTIONS); p.add_argument("--modes", default=",".join(MODES))
     p.add_argument("--ids", default="", help="space separated model ids: exactly these models (count and the size limits are ignored)")
     p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--variants", default="", help="comma list of variant:order, eg master:0,B:0,B:1 (variant master, B, abs or Babs; order 0 is the file's order, N > 0 a seeded permutation of the triangles)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=300)
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "MeshMiteredOffsetThingi.dll"))
@@ -190,7 +231,13 @@ def main():
         ids = a.ids.split()
         if any(not x.isdigit() for x in ids):
             sys.exit("ids must be numbers separated by spaces")
-        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids)
+        variants = []
+        for x in [x for x in a.variants.split(",") if x]:
+            v, _, o = x.partition(":")
+            if v not in ("master", "B", "abs", "Babs") or not o.isdigit() or int(o) > 99:
+                sys.exit("variants: comma separated variant:order, variant master, B, abs or Babs, order 0 to 99")
+            variants.append((v, int(o)))
+        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool)
     else: sys.exit(summary(a.paths))

@@ -2164,6 +2164,10 @@ namespace gs
 
         /// <summary> Internal switch for the per-plane face rule (<see cref="PatchPlanes"/>, #2363). Enabled by default; false restores the former offsets (a vertex plus d times the normal) for A/B tests. </summary>
         internal bool PerPlaneFacesEnabled = true;
+        /// <summary> Probe switch (#2363, default off): the miter apex of a wedge whose two faces differ in shift (<c>shiftedA != shiftedB</c>) is moved onto both planes the wedge uses, as for <c>shiftedA &amp;&amp; shiftedB</c>. </summary>
+        internal static bool WedgeApexShiftConsistentEnabled = false;
+        /// <summary> Probe switch (#2363, default off): the legacy convex corner polyhedron is clipped in the absolute work frame (the plane rhs of a shifted patch exact there), as the wedges are, instead of the normalized frame. </summary>
+        internal static bool CornerAbsoluteFrameEnabled = false;
 
         /// <summary>
         /// One shifted plane per offset plane (#2363, the per-plane face rule): the faces of a patch of nearly coplanar faces share one canonical normal, but their
@@ -3467,12 +3471,12 @@ namespace gs
                 Vector3d fA = shiftedA ? faceNormals[refTriA] : n1, fB = shiftedB ? faceNormals[refTriB] : n2;
                 if (shiftedA) { ptsA[1] = planes.Shift(pa, fA, pidA, sideSign, d); ptsB[1] = planes.Shift(pb, fA, pidA, sideSign, d); }
                 if (shiftedB) { ptsA[k - 1] = planes.Shift(pa, fB, pidB, sideSign, d); ptsB[k - 1] = planes.Shift(pb, fB, pidB, sideSign, d); }
-                if (k == 4 && shiftedA && shiftedB) {
+                if (k == 4 && ((shiftedA && shiftedB) || WedgeApexShiftConsistentEnabled)) {
                     double g = n1.Dot(n2), det = 1.0 - g * g;
                     if (det > 1e-6) {
                         for (int e = 0; e < 2; ++e) {
                             Vector3d q = e == 0 ? pa : pb;
-                            double d1 = (planes.Shift(q, fA, pidA, sideSign, d) - q).Dot(n1) - d, d2 = (planes.Shift(q, fB, pidB, sideSign, d) - q).Dot(n2) - d;
+                            double d1 = shiftedA ? (planes.Shift(q, fA, pidA, sideSign, d) - q).Dot(n1) - d : 0.0, d2 = shiftedB ? (planes.Shift(q, fB, pidB, sideSign, d) - q).Dot(n2) - d : 0.0;
                             Vector3d corr = ((d1 - g * d2) / det) * n1 + ((d2 - g * d1) / det) * n2;
                             if (e == 0) ptsA[2] = pa + profile[2] + corr; else ptsB[2] = pb + profile[2] + corr;
                         }
@@ -3834,6 +3838,7 @@ namespace gs
             var normalPatches = new List<int>(umbrella.Count);
             // Stryker disable once Arithmetic: initial capacity only
             var planes = new List<(Vector3d n, double rhs)>(umbrella.Count * 2 + 4);
+            var absRhs = new List<double>();   // per face plane: the shifted rhs in the work frame (NaN: unshifted)
             Vector3d vPos = workVerts[v];
             Vector3d normalSum = Vector3d.Zero;
 
@@ -3849,6 +3854,7 @@ namespace gs
                     normals.Add(n);
                     normalPatches.Add(pid);
                     planes.Add((n, pp != null && pp.Has(pid) ? pp.CornerRhs(vPos, faceNormals[tid], pid, side, d) : 1.0));
+                    absRhs.Add(pp != null && pp.Has(pid) ? side * pp.C(pid, side, d) - n.Dot(vPos) : double.NaN);
                     normalSum += n;
                 }
             }
@@ -3961,20 +3967,30 @@ namespace gs
             const byte outerKind = (byte)OffsetPrimitiveKind.CornerOuter;
             const byte slabKind = (byte)OffsetPrimitiveKind.CornerOverlapSlab;
             var poly = ConvexPolyhedron.CreateBox(B, trackKinds: outTriKinds != null, initialKind: outerKind);
+            // the clips are recorded to replay them in the absolute frame (CornerAbsoluteFrameEnabled)
+            var absOps = CornerAbsoluteFrameEnabled ? new List<(Vector3d n, double rhs, double eps, byte kind, double abs)>() : null;
+            int absFace = -1;
+            bool clip_corner(Vector3d pn, double prhs, double peps, byte pkind)
+            {
+                if (absOps != null) absOps.Add((pn, prhs, peps, pkind, absFace >= 0 && absFace < absRhs.Count ? absRhs[absFace] : double.NaN));
+                return poly.Clip(pn, prhs, peps, pkind);
+            }
             for (int i = 0; i < planes.Count; ++i) {
-                if (!poly.Clip(planes[i].n, planes[i].rhs, clipEps, outerKind))
+                absFace = i;
+                if (!clip_corner(planes[i].n, planes[i].rhs, clipEps, outerKind))
                     return false;
             }
+            absFace = -1;
             if (hasBackStop) {
                 double backStopRhs = 0.01;
                 for (int i = 0; i < edgePlanes.Count; ++i)
                     backStopRhs = Math.Min(backStopRhs, 0.25 * edgePlanes[i].maxLenNorm);
-                if (!poly.Clip(-nAvg, backStopRhs, clipEps, slabKind))
+                if (!clip_corner(-nAvg, backStopRhs, clipEps, slabKind))
                     return false;
             }
             if (rimPlanes != null) {
                 for (int i = 0; i < rimPlanes.Count; ++i) {
-                    if (!poly.Clip(rimPlanes[i], 0.0, clipEps, outerKind))
+                    if (!clip_corner(rimPlanes[i], 0.0, clipEps, outerKind))
                         return false;
                 }
             }
@@ -4000,7 +4016,7 @@ namespace gs
                     }
                 }
                 if (exceedsAlongAxis) {
-                    if (!poly.Clip(nAvg, miterLimit, clipEps, outerKind))
+                    if (!clip_corner(nAvg, miterLimit, clipEps, outerKind))
                         return false;
                     add_unique_plane_norm(planes, nAvg, miterLimit);
                     appliedBevelCap = true;
@@ -4021,7 +4037,7 @@ namespace gs
                     }
                     if (clipDirs.Count > 0) {
                         for (int i = 0; i < clipDirs.Count; ++i) {
-                            if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
+                            if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
                                 return false;
                             add_unique_plane_norm(planes, clipDirs[i], miterLimit);
                         }
@@ -4049,7 +4065,7 @@ namespace gs
 
             // 4. Clip by incident edge half-spaces.
             for (int i = 0; i < edgePlanes.Count; ++i) {
-                if (!poly.Clip(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
+                if (!clip_corner(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
                     return false;
             }
 
@@ -4075,11 +4091,23 @@ namespace gs
                         add_unique_dir(clipDirs, p / plen);
                 }
                 for (int i = 0; i < clipDirs.Count; ++i) {
-                    if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
+                    if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
                         return false;
                 }
             }
 
+            if (absOps != null) {
+                var ab = ConvexPolyhedron.CreateBox(B * d, trackKinds: outTriKinds != null, initialKind: outerKind);
+                for (int i = 0; i < ab.Verts.Count; ++i) ab.Verts[i] = ab.Verts[i] + vPos;
+                bool okAbs = true;
+                foreach (var op in absOps) {
+                    double off = double.IsNaN(op.abs) ? op.rhs * d : op.abs;
+                    if (!ab.Clip(op.n, vPos, off, op.eps * d, op.kind)) { okAbs = false; break; }
+                }
+                if (okAbs)
+                    return ab.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d, outTriKinds: outTriKinds,
+                        dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
+            }
             return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
         }
