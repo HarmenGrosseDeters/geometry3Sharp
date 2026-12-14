@@ -277,7 +277,7 @@ class Net48Legs(unittest.TestCase):
         self.assertIn('ok "$DETERMINISM" && ok "$LINUX_TOOLS"', gate)
         import master_batch
         self.assertIn("linux-tools", master_batch.NEWER)
-        self.assertIn("Quad", ci_scope.LINUX_SHARD_B)   # (the families that moved from leg c to the leg that lost the benchmark steps)
+        self.assertIn("Quad", c.LINUX_SHARD_B)   # (the families that moved from leg c to the leg that lost the benchmark steps)
 
     def test_a_pull_request_runs_one_leg_named_netstandard(self):
         self.assertEqual([{"name": "netstandard", "shard": "pr"}], self.legs("pull_request"))
