@@ -112,7 +112,7 @@ static partial class Program
             var er = ex.Compute(new[] { s });
             row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
             if (er == ExactMeshGeodesicDistance.Result.Ok) {
-                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0; double worstW = 0; var widths = new List<double>();
+                int bad = 0, outsideEnc = 0, nonmono = 0, cnt = 0, nmHiLo = 0, nmEuclid = 0, nmDij = 0; double worstEuclid = 0, worstDij = 0, worstHiLo = 0; double worstW = 0; var widths = new List<double>();
                 for (int v = 0; v < n; ++v) {
                     if (!mesh.IsVertex(v)) continue;
                     double lo = ex.Lower[v], hi = ex.Upper[v];
@@ -121,12 +121,15 @@ static partial class Program
                     ++cnt;
                     double e = (mesh.GetVertex(v) - ps).Length;
                     double tol = 1e-9 * diag;
+                    if (lo > hi) { ++nmHiLo; worstHiLo = Math.Max(worstHiLo, (lo - hi) / diag); }
+                    if (lo < e * (1 - 1e-9) - tol) { ++nmEuclid; worstEuclid = Math.Max(worstEuclid, (e - lo) / diag); }
+                    if (lo > dij[v] + tol) { ++nmDij; worstDij = Math.Max(worstDij, (lo - dij[v]) / diag); }
                     if (lo > hi || lo < e * (1 - 1e-9) - tol || lo > dij[v] + tol) ++nonmono;   // the true distance is in [lo, hi], at least the line, at most Dijkstra
                     if (dp != null && !double.IsNaN(dp[v]) && (dp[v] < lo - 1e-6 * diag || dp[v] > hi + 1e-6 * diag)) ++outsideEnc;
                     if (v != s) { double w = (hi - lo) / Math.Max(hi, 1e-300); widths.Add(w); worstW = Math.Max(worstW, w); }
                 }
                 row["exact_width_rel_p50"] = Pct(widths, 0.5); row["exact_width_rel_max"] = worstW;
-                row["exact_enclosure_violations"] = nonmono; row["exact_poly_outside_enclosure"] = outsideEnc;
+                row["exact_enclosure_violations"] = nonmono; row["exact_viol_lo_gt_hi"] = nmHiLo; row["exact_viol_lo_below_euclid"] = nmEuclid; row["exact_viol_lo_above_dijkstra"] = nmDij; row["exact_viol_worst_rel_diag"] = new[] { worstHiLo, worstEuclid, worstDij }.Max(); row["exact_poly_outside_enclosure"] = outsideEnc;
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
