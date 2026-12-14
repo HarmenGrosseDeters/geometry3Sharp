@@ -227,8 +227,8 @@ static class Profile
                         var rr2 = boolean.Rounding; int maxDeg = 0;
                         foreach (int vid in boolean.Result.VertexIndices()) maxDeg = Math.Max(maxDeg, boolean.Result.GetVtxEdgeCount(vid));
                         long rms; boolean.PhaseMilliseconds.TryGetValue("rounding", out rms);
-                        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "diag effort {0} | {1} | tris {2} | max_vertex_degree {3} | rounding_ms {4} | evaluations {5} | pair_tests {6} | scan_units {7} | star_visits {8} | initial_degenerate {9} | collapses {10}",
-                            System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, maxDeg, rms, rr2.Evaluations, rr2.PairTests, rr2.ScanUnits, rr2.StarVisits, rr2.InitialDegenerate, rr2.Collapses));
+                        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "diag effort {0} | {1} | tris {2} | max_vertex_degree {3} | rounding_ms {4} | evaluations {5} | pair_tests {6} | scan_units {7} | star_visits {8} | initial_degenerate {9} | collapses {10} | initial_intersections {11} | initial_false_contacts {12}",
+                            System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, maxDeg, rms, rr2.Evaluations, rr2.PairTests, rr2.ScanUnits, rr2.StarVisits, rr2.InitialDegenerate, rr2.Collapses, rr2.InitialIntersections, rr2.InitialFalseContacts));
                     }
                     if (stats.Count > 0)
                         best["predicates"] = stats;
