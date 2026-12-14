@@ -123,6 +123,22 @@ class Bounds(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 ab.check_bounds(pairs, timeout)
 
+    def test_the_bound_covers_all_cases_of_the_in_process_mode(self):
+        # #2529 item 2: in switch mode every case is its own process with timeout * 2 * pairs, so several cases need the sum to fit
+        ab.check_bounds(5, 1800, 1)
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 1800, 2)
+        ab.check_bounds(5, 600, 3)       # 18000 s
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 600, 4)   # 24000 s
+        with self.assertRaises(SystemExit):
+            ab.check_bounds(5, 10, 0)
+
+    def test_run_refuses_a_switch_run_whose_cases_do_not_fit_before_starting_a_process(self):
+        a = ab.argparse.Namespace(pairs=5, timeout=1800, cases="a,b", switch="x", dll_a="none")
+        with self.assertRaises(SystemExit):
+            ab.cmd_run(a)     # would otherwise try to start dotnet; check_bounds comes first
+
 
 if __name__ == "__main__":
     unittest.main()
