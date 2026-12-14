@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     // #2230: a fan cap whose corners were snapped to a grid has thousands of small coplanar groups at its hub. The path choice then
     // falls back ("every plane put up") and every proxy queried the whole star of its hub, quadratic in the degree (65 s at 32k
-    // triangles). A fallback caused by the planes of hub triangles now takes the legacy pair path (bit-identical pairs); a fallback
+    // triangles). A fallback caused by the planes of hub triangles now takes the legacy pair path (same arrangement; the pair diagnostics differ); a fallback
     // from planes two meshes share keeps putting every plane up.
     public class ExactMeshBooleanHubFallbackTests
     {
@@ -55,6 +55,7 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Counts.ContainsKey("path_choice_fallback_hub"));
             Assert.Equal(1, op.Counts["path_choice_fallback"]);
             Assert.Equal(1, op.Counts["path_choice_fallback_hub"]);
+            Assert.Equal(0, op.Counts["path_choice_early_exit"]);
             Assert.False(op.Arrangement.UsedLinearCoplanarPairs);
             Assert.True(op.Arrangement.SelfJoinHubs >= 2);          // (the hub-star join of the legacy path ran)
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
@@ -102,7 +103,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void UnsnappedFan_HasNoFallback_AndKeepsTheLinearPath()
+        public void UnsnappedFan_HasNoFallback()
         {
             DMesh3 cyl = new CappedCylinderGenerator() { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = 2000 }.Generate().MakeDMesh();
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.7, 0, 0.1), new Vector3d(0.3, 0.2, 0.2)) }.Generate().MakeDMesh();
@@ -122,6 +123,23 @@ namespace geometry3Sharp.Tests
                 MeshEditor.Append(m, b);
             }
             return m;
+        }
+
+        // the hub flag is per Compute: one arrangement computed with a ratio that forces a hub fallback, then with the default ratio
+        // (a shared-plane fallback), must not keep the first flag
+        [Fact]
+        public void HubFlag_IsResetBetweenComputes()
+        {
+            var inputs = new List<DMesh3> { Stack(140, 0), Stack(140, 0.5) };
+            var arr = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true, LinearProxyCostRatio = 3 };
+            arr.Compute();
+            Assert.True(arr.PathChoiceFallbackHub);
+            Assert.False(arr.UsedLinearCoplanarPairs);
+            arr.LinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
+            arr.Compute();
+            Assert.True(arr.PathChoiceFallback);
+            Assert.False(arr.PathChoiceFallbackHub);
+            Assert.True(arr.UsedLinearCoplanarPairs);
         }
 
         [Fact]

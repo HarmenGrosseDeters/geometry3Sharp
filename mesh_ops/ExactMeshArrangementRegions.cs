@@ -1771,8 +1771,8 @@ namespace g3
                     // (#2230) a fallback from the hub triangles: more than LinearProxyMaxCandidatePlanes planes among them are small groups
                     // of a fan (eg a fan cap whose corners were snapped to a grid), and putting them all up makes every proxy query the whole
                     // star of its hub, quadratic in the degree. The legacy path pairs the star by MeshStarIntersections (self_pairs_hubs).
-                    // A fallback from planes two meshes share keeps every plane up: there the proxies are the point. The pairs found are
-                    // the same either way (the linear path is bit-identical to the legacy one).
+                    // A fallback from planes two meshes share keeps every plane up: there the proxies are the point. The arrangement is the
+                    // same either way; only the diagnostics differ (intersecting_pairs counts differently on the two paths, used_linear_coplanar_pairs).
                     if (PathChoiceFallbackHub && NoHubFallbackToLegacyOnThisThread == false)
                         return false;
                     gated = false;
