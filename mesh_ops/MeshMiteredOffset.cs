@@ -250,6 +250,15 @@ namespace gs
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
         /// <summary> (diagnostics) called with the boolean's result, the input and the distance (all in the work frame) just before the result distances are verified, so that a refusal by that check can be examined; the hook must not modify the meshes; null (the default): no call </summary>
         internal Action<DMesh3, DMesh3, double> VerifyHook;
+        /// <summary> Diagnostic hook (#2764, default null): the patches of the input after the canonical normals and the shifted planes (<see cref="PatchPlanes"/>) are built; to find where the order of the input triangles enters. </summary>
+        internal Action<PatchStageInfo> PatchStageHook;
+        /// <summary> Diagnostic hook (#2764, default null): the work mesh and the combined offset pieces just before the exact boolean runs. </summary>
+        internal Action<DMesh3, DMesh3> PiecesStageHook;
+        internal sealed class PatchStageInfo
+        {
+            internal Vector3d[] Verts; internal List<Index3i> Tris; internal bool[] Valid; internal int[] PatchId; internal Vector3d[] Normal;
+            internal Func<int, bool> Active; internal Func<int, double> Spread;
+        }
         /// <summary> (tests) called with each attempt's simplified candidate and 0-based attempt index inside the retry loop. </summary>
         internal Func<DMesh3, int, DMesh3> SimplifyAttemptHook;
 
@@ -581,6 +590,8 @@ namespace gs
             for (int i = 0; i < nv; ++i)
                 workVerts[i] = scale_vec(vertsOrig[i] - origin, -scaleExp);
 
+            if (CanonicalInputOrderEnabled && ArrangementProvenanceHook == null)
+                canonicalize_input_order(ref workVerts, ref tris);
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
@@ -858,6 +869,7 @@ namespace gs
                 for (int v = 0; v < nv; ++v) if (hasConvex[v] && hasReflex[v]) mixedVert[v] = true;
             }
             var pplanes = new PatchPlanes(nt, workVerts, tris, faceValid, faceNormal, patchId, vertTris, dWork, PerPlaneFacesEnabled, mixedVert);
+            PatchStageHook?.Invoke(new PatchStageInfo { Verts = workVerts, Tris = tris, Valid = faceValid, PatchId = patchId, Normal = faceNormal, Active = pplanes.Has, Spread = pplanes.Spread });
 
             // #1806: the Inward inset of an exactly convex solid is a convex polytope, computed directly; the general path below would build n
             // overlapping prisms and an arrangement that grows as n^3 at a needle tip.
@@ -1483,6 +1495,7 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
+            PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
             if (trackProv) {
                 ArrangementProvenanceHook(new ArrangementProvenanceSnapshot {
@@ -2168,6 +2181,10 @@ namespace gs
         internal static bool WedgeApexShiftConsistentEnabled = false;
         /// <summary> Probe switch (#2363, default off): the legacy convex corner polyhedron is clipped in the absolute work frame (the plane rhs of a shifted patch exact there), as the wedges are, instead of the normalized frame. </summary>
         internal static bool CornerAbsoluteFrameEnabled = false;
+        /// <summary> Probe switch (#2764, default off): the canonical normal of a patch is summed in an order that does not depend on the numbering of the input (triangles ordered, and each rotated to start at its lowest vertex, by coordinates). </summary>
+        internal static bool CanonicalPatchSumEnabled = false;
+        /// <summary> Probe switch (#2764, default off): the work mesh is renumbered by coordinates (vertices by their coordinates, each triangle rotated to start at its lowest vertex, triangles sorted) before anything is built, so that the whole operation sees the same input for every order of the input triangles. Not combined with face provenance. </summary>
+        internal static bool CanonicalInputOrderEnabled = false;
 
         /// <summary>
         /// One shifted plane per offset plane (#2363, the per-plane face rule): the faces of a patch of nearly coplanar faces share one canonical normal, but their
@@ -2239,6 +2256,7 @@ namespace gs
 
             /// <summary> whether the plane of the patch <paramref name="pid"/> is shifted (its vertices disagree on the plane by the rounding of the input, and by no more) </summary>
             internal bool Has(int pid) { return pid >= 0 && pid < root.Length && active[root[pid]]; }
+            internal double Spread(int pid) { return pid >= 0 && pid < root.Length ? cMax[root[pid]] - cMin[root[pid]] : 0.0; }
 
             /// <summary> the plane constant n . x = c of the offset plane of the patch, side +1 outward, -1 inward, for the canonical (outward) normal of the patch </summary>
             internal double C(int pid, double side, double d)
@@ -2876,6 +2894,50 @@ namespace gs
             list.Add((tri, u, v));
         }
 
+        // renumbers vertices by coordinates (ties by the old id) and sorts the triangles, each rotated to its lowest vertex, by coordinates
+        static void canonicalize_input_order(ref Vector3d[] verts, ref List<Index3i> tris)
+        {
+            int nv = verts.Length;
+            var order = new int[nv];
+            for (int i = 0; i < nv; ++i) order[i] = i;
+            var v0 = verts;
+            Array.Sort(order, (x, y) => { int c = compare_points(v0[x], v0[y]); return c != 0 ? c : x.CompareTo(y); });
+            var newId = new int[nv];
+            var nverts = new Vector3d[nv];
+            for (int i = 0; i < nv; ++i) { newId[order[i]] = i; nverts[i] = verts[order[i]]; }
+            var nt = new List<Index3i>(tris.Count);
+            foreach (Index3i f in tris) nt.Add(rotate_to_lowest_vertex(nverts, new Index3i(newId[f.a], newId[f.b], newId[f.c])));
+            nt.Sort((f, g) => { int c = f.a.CompareTo(g.a); if (c != 0) return c; c = f.b.CompareTo(g.b); return c != 0 ? c : f.c.CompareTo(g.c); });
+            verts = nverts;
+            tris = nt;
+        }
+
+        static int compare_points(Vector3d p, Vector3d q)
+        {
+            int c = p.x.CompareTo(q.x);
+            if (c != 0) return c;
+            c = p.y.CompareTo(q.y);
+            return c != 0 ? c : p.z.CompareTo(q.z);
+        }
+
+        // the triangle with its vertices cyclically rotated (orientation kept) so that the lowest vertex, by coordinates, comes first
+        static Index3i rotate_to_lowest_vertex(Vector3d[] verts, Index3i f)
+        {
+            if (compare_points(verts[f.b], verts[f.a]) < 0 && compare_points(verts[f.b], verts[f.c]) <= 0) return new Index3i(f.b, f.c, f.a);
+            if (compare_points(verts[f.c], verts[f.a]) < 0 && compare_points(verts[f.c], verts[f.b]) < 0) return new Index3i(f.c, f.a, f.b);
+            return f;
+        }
+
+        // an order of triangles that depends on the coordinates only: by the rotated triangle's vertices
+        static int compare_tris_by_coordinates(Vector3d[] verts, Index3i f, Index3i g)
+        {
+            Index3i a = rotate_to_lowest_vertex(verts, f), b = rotate_to_lowest_vertex(verts, g);
+            int c = compare_points(verts[a.a], verts[b.a]);
+            if (c != 0) return c;
+            c = compare_points(verts[a.b], verts[b.b]);
+            return c != 0 ? c : compare_points(verts[a.c], verts[b.c]);
+        }
+
         static int[] canonicalize_coplanar_normals(int nt, Vector3d[] verts, List<Index3i> tris,
             bool[] faceValid, Vector3d[] faceNormal,
             List<long> edgeKeys, Dictionary<long, List<HalfEdgeInc>> edgeInc)
@@ -2923,7 +2985,8 @@ namespace gs
                     }
                 }
                 if (members.Count > 1) {
-                    members.Sort();
+                    if (CanonicalPatchSumEnabled) members.Sort((x, y) => compare_tris_by_coordinates(verts, tris[x], tris[y]));
+                    else members.Sort();
                     double maxPatchComp = 0;
                     for (int i = 0; i < members.Count; ++i) {
                         Index3i f = tris[members[i]];
@@ -2933,7 +2996,7 @@ namespace gs
                         int pExp = pow2_exp(maxPatchComp);
                         Vector3d weighted = Vector3d.Zero;
                         for (int i = 0; i < members.Count; ++i) {
-                            Index3i f = tris[members[i]];
+                            Index3i f = CanonicalPatchSumEnabled ? rotate_to_lowest_vertex(verts, tris[members[i]]) : tris[members[i]];
                             Vector3d se1 = scale_vec(verts[f.b] - verts[f.a], -pExp);
                             Vector3d se2 = scale_vec(verts[f.c] - verts[f.a], -pExp);
                             weighted += se1.Cross(se2);
