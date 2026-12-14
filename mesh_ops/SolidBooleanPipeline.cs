@@ -1150,6 +1150,10 @@ namespace gs
         /// <summary> what the last Compute() did (set also when it failed, as far as it got) </summary>
         public SolidBooleanReport Report = new SolidBooleanReport();
 
+        // the Error of ExactMeshBoolean for an open input names AllowOpenMeshes, which this pipeline sets itself and does not expose;
+        // its own text names the options it has (InputRoles, InputRepair) (#2651; a constant, like ExactMeshPartition's, #2291)
+        const string OpenInputText = "an input mesh is not closed (every edge used equally often in both directions). State what the input is: an open cutting surface used as the tool of a Difference gets the role Sheet (InputRoles); a solid with holes can be repaired (InputRepair = AutoRepair or AutoRepairThenRobust); a repair of a cutting surface cuts nothing";
+
         public SolidBooleanPipeline(IEnumerable<DMesh3> inputs, ExactMeshBoolean.Operations op)
         {
             Inputs = new List<DMesh3>(inputs ?? new DMesh3[0]);
@@ -2338,7 +2342,7 @@ namespace gs
                             if (op.ExactWinding != null && k < op.ExactWinding.Length && !op.ExactWinding[k] && !isSheet(active[k]))
                                 open.Add(active[k].ToString(System.Globalization.CultureInfo.InvariantCulture));
                         if (open.Count == 0)
-                            return fail(PipelineStatus.OpenInput, "an input is not closed (InputRepair is Refuse): " + op.Error, total);
+                            return fail(PipelineStatus.OpenInput, "an input is not closed (InputRepair is Refuse): " + OpenInputText, total);
                         return fail(PipelineStatus.OpenInput, (open.Count == 1 ? "input " : "inputs ") + string.Join(", ", open) + (open.Count == 1 ? " is" : " are") +
                             " not closed (InputRepair is Refuse). State what the input is: an open cutting surface used as the tool of a Difference gets the role Sheet (InputRoles); " +
                             "a solid with holes can be repaired (InputRepair = AutoRepair or AutoRepairThenRobust; a repair of a cutting surface cuts nothing)", total);
@@ -2412,7 +2416,7 @@ namespace gs
                     if (op.Status == ExactMeshBoolean.BooleanStatus.SheetRefused && op.SheetWitnessMesh >= 0 && op.SheetWitnessMesh < active.Count)
                         refusedInput = active[op.SheetWitnessMesh];
                     captureSheetWitness(op);
-                    return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + op.Error, total);
+                    return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
                 }
                 Report.InsideOutCells = op.InsideOutCells;
                 Report.InsideOutUndecided = op.InsideOutUndecided;
@@ -4130,7 +4134,7 @@ namespace gs
             if (op.Status != ExactMeshBoolean.BooleanStatus.Success && !thinOnly) {
                 Report.RoundingRemoved = acc.AllRemoved;
                 Report.BooleanMilliseconds = clock.ElapsedMilliseconds;
-                return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + op.Error, total);
+                return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
             }
             if (checkInsideOut) {
                 int insideOutCount = singleRawRightIndex >= 0 && op.InsideOutCellsOfInput != null && op.InsideOutCellsOfInput.Length > 1
