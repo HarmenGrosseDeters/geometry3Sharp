@@ -75,6 +75,65 @@ namespace geometry3Sharp.Tests
             return nx % 2 == 0 ? BuildSymmetricGrid(xs, ys) : BuildGrid(xs, ys);
         }
 
+        static DMesh3 BuildCenteredInteriorSliverGrid(int nx, double dx, double eps, double outerY = 2.0)
+        {
+            double[] xs = UniformAxis(nx, dx);
+            double[] ys = { -outerY, 0.0, eps, 2.0 * eps, outerY };
+            return nx % 2 == 0 ? BuildSymmetricGrid(xs, ys) : BuildGrid(xs, ys);
+        }
+
+        static DMesh3 BuildInteriorSliverMesh(int nx, int ny, double eps)
+        {
+            var mesh = new DMesh3();
+            int mid = ny / 2;
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j) {
+                    double y = j <= mid ? (double)j : (j == mid + 1 ? mid + eps : (double)(j - 1));
+                    mesh.AppendVertex(new Vector3d((double)i, y, 0.0));
+                }
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < ny; ++j) {
+                    int v00 = Vid(ny, i, j);
+                    int v10 = Vid(ny, i + 1, j);
+                    mesh.AppendTriangle(v00, v10, v00 + 1);
+                    mesh.AppendTriangle(v10, v10 + 1, v00 + 1);
+                }
+            }
+            return mesh;
+        }
+
+        static void AssertValidDeformedOutput(
+            DMesh3 source,
+            BiharmonicMeshDeformer.ResultInfo res,
+            IReadOnlyDictionary<int, Vector3d> handles,
+            double maxResidual = 1e-8,
+            bool allowNonManifoldVertices = false)
+        {
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, res.Status);
+            Assert.NotNull(res.Mesh);
+            Assert.Equal(source.VertexCount, res.Mesh.VertexCount);
+            Assert.Equal(source.TriangleCount, res.Mesh.TriangleCount);
+            Assert.True(res.Mesh.CheckValidity(allowNonManifoldVertices, FailMode.ReturnOnly),
+                "Deformed mesh failed CheckValidity");
+            Assert.True(Invariance.AllFinite(res.Mesh), "Deformed mesh contains non-finite vertices");
+            Assert.True(MathUtil.IsFinite(res.Residual) && res.Residual <= maxResidual,
+                $"Unexpected Residual {res.Residual:E3} > {maxResidual:E3}");
+            foreach (var h in handles) {
+                Vector3d p = res.Mesh.GetVertex(h.Key);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(h.Value.x), BitConverter.DoubleToInt64Bits(p.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(h.Value.y), BitConverter.DoubleToInt64Bits(p.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(h.Value.z), BitConverter.DoubleToInt64Bits(p.z));
+            }
+        }
+
+        static void AssertTranslationAccuracy(DMesh3 source, DMesh3 deformed, Vector3d shift, double maxErr)
+        {
+            double worst = 0.0;
+            foreach (int v in source.VertexIndices())
+                worst = Math.Max(worst, (deformed.GetVertex(v) - (source.GetVertex(v) + shift)).Length);
+            Assert.True(worst <= maxErr, $"Translation error {worst:E3} > {maxErr:E3}");
+        }
+
         [Fact]
         public void FastCholeskyPath_IsUsedForWellConditionedGrid()
         {
@@ -94,8 +153,9 @@ namespace geometry3Sharp.Tests
 
             var deformer = new BiharmonicMeshDeformer(mesh);
             var res = deformer.Compute(handles);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, res.Status);
+            AssertValidDeformedOutput(mesh, res, handles);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholesky, deformer.LastSolvePath);
+            Assert.Equal(0L, deformer.LastQrWork);
         }
 
         [Fact]
@@ -115,7 +175,8 @@ namespace geometry3Sharp.Tests
 
             var deformer = new BiharmonicMeshDeformer(mesh);
             var res = deformer.Compute(handles);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, res.Status);
+            AssertValidDeformedOutput(mesh, res, handles);
+            AssertTranslationAccuracy(mesh, res.Mesh, Vector3d.Zero, 0.0);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.None, deformer.LastSolvePath);
         }
 
@@ -125,7 +186,7 @@ namespace geometry3Sharp.Tests
         public void ExtremeSliverAndSubEpsilonTolerance_RouteThroughEscalatedSchur(double eps)
         {
             const int nx = 4, ny = 4;
-            DMesh3 mesh = BuildSliverStripGrid(nx, 1.0, eps);
+            DMesh3 mesh = BuildCenteredInteriorSliverGrid(nx, 1.0, eps);
             double diag = mesh.GetBounds().Diagonal.Length;
             Vector3d shift = new Vector3d(-0.1 * diag, 0.25 * diag, 0.18 * diag);
             var transHandles = new Dictionary<int, Vector3d>();
@@ -140,14 +201,17 @@ namespace geometry3Sharp.Tests
             }
 
             var dTrans = new BiharmonicMeshDeformer(mesh);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, dTrans.Compute(transHandles).Status);
+            var rTrans = dTrans.Compute(transHandles);
+            AssertValidDeformedOutput(mesh, rTrans, transHandles);
+            AssertTranslationAccuracy(mesh, rTrans.Mesh, shift, Math.Max(1.0, diag) * 1e-10);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, dTrans.LastSolvePath);
 
             var dBend = new BiharmonicMeshDeformer(mesh);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, dBend.Compute(bendHandles).Status);
+            var rBend = dBend.Compute(bendHandles);
+            AssertValidDeformedOutput(mesh, rBend, bendHandles);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, dBend.LastSolvePath);
 
-            DMesh3 tightMesh = BuildSliverStripGrid(4, 1.0, 1e-4);
+            DMesh3 tightMesh = BuildCenteredInteriorSliverGrid(4, 1.0, 1e-4);
             double tightDiag = tightMesh.GetBounds().Diagonal.Length;
             var tightHandles = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= 4; ++i) {
@@ -158,7 +222,8 @@ namespace geometry3Sharp.Tests
             }
             var tightDeformer = new BiharmonicMeshDeformer(tightMesh);
             tightDeformer.Options.RelativeTolerance = 1e-15;
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, tightDeformer.Compute(tightHandles).Status);
+            var rTight = tightDeformer.Compute(tightHandles);
+            AssertValidDeformedOutput(tightMesh, rTight, tightHandles, maxResidual: 1e-15);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, tightDeformer.LastSolvePath);
         }
 
@@ -166,7 +231,7 @@ namespace geometry3Sharp.Tests
         public void LargeHandleAndExtremeSliver_RouteThroughEscalatedSparseQR()
         {
             const int nx = 36, ny = 4;
-            DMesh3 mesh = BuildSliverStripGrid(nx, 1.0, 1e-8);
+            DMesh3 mesh = BuildCenteredInteriorSliverGrid(nx, 1.0, 1e-6);
             double diag = mesh.GetBounds().Diagonal.Length;
             Vector3d shift = new Vector3d(0.15 * diag, -0.05 * diag, 0.2 * diag);
             var h = new Dictionary<int, Vector3d>();
@@ -175,8 +240,11 @@ namespace geometry3Sharp.Tests
                 h[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + shift;
             }
             var d = new BiharmonicMeshDeformer(mesh);
-            Assert.Equal(BiharmonicMeshDeformer.Status.Success, d.Compute(h).Status);
+            var r = d.Compute(h);
+            AssertValidDeformedOutput(mesh, r, h);
+            AssertTranslationAccuracy(mesh, r.Mesh, shift, Math.Max(1.0, diag) * 1e-10);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, d.LastSolvePath);
+            Assert.True(d.LastQrWork > 0);
 
             // Interior sliver escalation across Similarity.All() for both Schur and SparseQR
             foreach (var spec in new[] {
@@ -193,7 +261,9 @@ namespace geometry3Sharp.Tests
                         hs[Vid(ny, i, ny)] = mT.GetVertex(Vid(ny, i, ny)) + sh;
                     }
                     var defT = new BiharmonicMeshDeformer(mT);
-                    Assert.Equal(BiharmonicMeshDeformer.Status.Success, defT.Compute(hs).Status);
+                    var rT = defT.Compute(hs);
+                    AssertValidDeformedOutput(mT, rT, hs);
+                    AssertTranslationAccuracy(mT, rT.Mesh, sh, sh.Length * 1e-8);
                     Assert.Equal(spec.expected, defT.LastSolvePath);
                 }
             }
@@ -204,7 +274,7 @@ namespace geometry3Sharp.Tests
         {
             foreach (int nx in new[] { 4, 36 }) {
                 const int ny = 4;
-                double totalW = 1e-144, dySliver = 1e-151, totalH = 1e-144;
+                double totalW = 1e-144, dySliver = 1e-152, totalH = 1e-144;
                 DMesh3 mesh = BuildSymmetricGrid(UniformAxis(nx, totalW / nx),
                     new[] { 0.0, dySliver, 2.0 * dySliver, 0.5 * totalH, totalH });
                 int anchor0 = mesh.AppendVertex(new Vector3d(0.0, -1.0, 0.0));
@@ -221,7 +291,9 @@ namespace geometry3Sharp.Tests
                     h[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + shift;
                 }
                 var d = new BiharmonicMeshDeformer(mesh);
-                Assert.Equal(BiharmonicMeshDeformer.Status.Success, d.Compute(h).Status);
+                var r = d.Compute(h);
+                AssertValidDeformedOutput(mesh, r, h, allowNonManifoldVertices: true);
+                AssertTranslationAccuracy(mesh, r.Mesh, shift, 1e-10);
                 Assert.Equal(
                     nx == 4 ? BiharmonicMeshDeformer.SolvePath.EscalatedSchur : BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR,
                     d.LastSolvePath);
@@ -418,7 +490,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SubMachineEpsilonBelow1e15_EscalatesMonotonicallyWithoutJumpingTo1e14()
         {
-            DMesh3 mesh = BuildSliverStripGrid(4, 1.0, 1e-4);
+            DMesh3 mesh = BuildCenteredInteriorSliverGrid(4, 1.0, 1e-4);
             double diag = mesh.GetBounds().Diagonal.Length;
             var handles = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= 4; ++i) {
@@ -477,16 +549,531 @@ namespace geometry3Sharp.Tests
         public void BeyondDoubleDoubleSliver_RejectedByTrySolveComponentSchurAndRoutesToSparseQR()
         {
             const int nx = 8, ny = 4;
-            DMesh3 mesh = BuildSliverStripGrid(nx, 1.0 / nx, 1e-28, outerY: 0.5);
-            var hBend = new Dictionary<int, Vector3d>();
+            DMesh3 meshExtreme = BuildSliverStripGrid(nx, 1.0 / nx, 1e-80, outerY: 0.5);
+            var hExtreme = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= nx; ++i) {
-                hBend[Vid(ny, i, 0)] = mesh.GetVertex(Vid(ny, i, 0));
-                hBend[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + new Vector3d(0, 0, 0.1);
+                hExtreme[Vid(ny, i, 0)] = meshExtreme.GetVertex(Vid(ny, i, 0));
+                hExtreme[Vid(ny, i, ny)] = meshExtreme.GetVertex(Vid(ny, i, ny)) + new Vector3d(0, 0, 0.1);
             }
-            var dBend = new BiharmonicMeshDeformer(mesh);
-            var res = dBend.Compute(hBend);
+            var dExtreme = new BiharmonicMeshDeformer(meshExtreme);
+            var res = dExtreme.Compute(hExtreme);
             Assert.Equal(BiharmonicMeshDeformer.Status.Success, res.Status);
-            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dBend.LastSolvePath);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dExtreme.LastSolvePath);
+            Assert.True(dExtreme.LastQrWork > 0);
+        }
+
+        [Fact]
+        public void MildSliverAndNonConstantCancellation_ConvergeViaFastCholeskyRefined()
+        {
+            // 1. 9-vertex non-constant sliver cancellation (M12) refines directly via FastCholeskyRefined
+            double eps = Math.Pow(2.0, -44);
+            var patch = new DMesh3();
+            patch.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            patch.AppendVertex(new Vector3d(1.0, 0.0, 0.0));
+            patch.AppendVertex(new Vector3d(1.0, 1.0, 0.0));
+            patch.AppendVertex(new Vector3d(0.0, 1.0, 0.0));
+            patch.AppendVertex(new Vector3d(0.5, 0.5, 0.0));
+            patch.AppendVertex(new Vector3d(0.5, -eps, 0.0));
+            patch.AppendVertex(new Vector3d(0.5, 1.0 + eps, 0.0));
+            patch.AppendVertex(new Vector3d(2.0, 0.5, 0.0));
+            patch.AppendVertex(new Vector3d(-1.0, 0.5, 0.0));
+            patch.AppendTriangle(4, 0, 1);
+            patch.AppendTriangle(4, 1, 2);
+            patch.AppendTriangle(4, 2, 3);
+            patch.AppendTriangle(4, 3, 0);
+            patch.AppendTriangle(0, 5, 1);
+            patch.AppendTriangle(2, 6, 3);
+            patch.AppendTriangle(1, 7, 2);
+            patch.AppendTriangle(3, 8, 0);
+            var hp = new Dictionary<int, Vector3d>();
+            foreach (int h in new[] { 0, 1, 2, 3, 7, 8 })
+                hp[h] = patch.GetVertex(h) + new Vector3d(0.0, 0.0, 0.3);
+            hp[5] = patch.GetVertex(5) + new Vector3d(0.0, 0.0, 1.0);
+            hp[6] = patch.GetVertex(6) + new Vector3d(0.0, 0.0, -0.4);
+            var dp = new BiharmonicMeshDeformer(patch);
+            var rp = dp.Compute(hp);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, rp.Status);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, dp.LastSolvePath);
+            Assert.Equal(0L, dp.LastQrWork);
+            Assert.True(Math.Abs(rp.Mesh.GetVertex(4).z - 0.3) < 1e-12);
+
+            // 2. Large-handle strip (nc=74) with eps=1e-8 refines via FastCholeskyRefined without SparseQR
+            const int nx = 36, ny = 4;
+            DMesh3 strip = BuildSliverStripGrid(nx, 1.0, 1e-8);
+            double diag = strip.GetBounds().Diagonal.Length;
+            Vector3d sh = new Vector3d(0.15 * diag, -0.05 * diag, 0.2 * diag);
+            var hs = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                hs[Vid(ny, i, 0)] = strip.GetVertex(Vid(ny, i, 0)) + sh;
+                hs[Vid(ny, i, ny)] = strip.GetVertex(Vid(ny, i, ny)) + sh;
+            }
+            var ds = new BiharmonicMeshDeformer(strip);
+            var rs = ds.Compute(hs);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, rs.Status);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, ds.LastSolvePath);
+            Assert.Equal(0L, ds.LastQrWork);
+
+            // 3. Similarity.All() bit-identity on FastCholeskyRefined (boundary strip eps=2e-6, dx=100, nx=4)
+            DMesh3 g = BuildSliverStripGrid(4, 100.0, 2e-6, 100.0);
+            Vector3d shiftG = new Vector3d(-15.0, 8.0, 20.0);
+            var hg = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 4; ++i) {
+                hg[Vid(4, i, 0)] = g.GetVertex(Vid(4, i, 0)) + shiftG;
+                hg[Vid(4, i, 4)] = g.GetVertex(Vid(4, i, 4)) + shiftG;
+            }
+            var dRef = new BiharmonicMeshDeformer(g);
+            var rRef = dRef.Compute(hg);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, rRef.Status);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, dRef.LastSolvePath);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 gT = Invariance.Transformed(g, s);
+                Vector3d shT = s.Scale * s.ApplyDirection(shiftG);
+                var hT = new Dictionary<int, Vector3d>();
+                for (int i = 0; i <= 4; ++i) {
+                    hT[Vid(4, i, 0)] = gT.GetVertex(Vid(4, i, 0)) + shT;
+                    hT[Vid(4, i, 4)] = gT.GetVertex(Vid(4, i, 4)) + shT;
+                }
+                var dT = new BiharmonicMeshDeformer(gT);
+                var rT = dT.Compute(hT);
+                Assert.Equal(BiharmonicMeshDeformer.Status.Success, rT.Status);
+                if (s.IsExact) {
+                    foreach (int v in g.VertexIndices()) {
+                        Vector3d back = s.Inverse(rT.Mesh.GetVertex(v));
+                        Vector3d expected = rRef.Mesh.GetVertex(v);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(back.x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(back.y));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(back.z));
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void SchurPartitionOfUnityGate_RejectsCancellationBetweenU0AndDu()
+        {
+            // Symmetric SPD L = [[2, -1], [-1, 1.5]] (v0 free, v1 handle):
+            // free row sum = 2 + (-1) = +1 != 0, so W[0][0] = -1/2 (-1) and poErr = 0.5 > 1e-8.
+            // Without the poErr gate (Opus M6), axis==3 gives u0 = 0.5, du = +0.5 => u0+du = 1.0 exact,
+            // worstDx == 0, and sStepErr == 0, so Schur would silently accept broken L_ff.
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[2];
+            var rowsExact = new Dictionary<int, double>[2];
+            for (int i = 0; i < 2; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            rowsDD[0][0] = new BiharmonicMeshDeformer.DD(2.0); rowsExact[0][0] = 2.0;
+            rowsDD[0][1] = new BiharmonicMeshDeformer.DD(-1.0); rowsExact[0][1] = -1.0;
+            rowsDD[1][0] = new BiharmonicMeshDeformer.DD(-1.0); rowsExact[1][0] = -1.0;
+            rowsDD[1][1] = new BiharmonicMeshDeformer.DD(1.5); rowsExact[1][1] = 1.5;
+
+            var compVerts = new List<int> { 0, 1 };
+            var fixedV = new[] { false, true };
+            var mass = new[] { 1.0, 0.25 };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero };
+            Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8));
+        }
+
+        [Fact]
+        public void SchurAxis3TranslationProbe_RejectsPerturbedHandleDiagonal()
+        {
+            // v0 free, v1 & v2 handles. Free row L[0,*] has exact zero sum (+2, -1, -1 => poErr == 0),
+            // and disp == Zero makes axis = 0..2 pass trivially with u0 = du = 0, worstDx == 0, sStepErr == 0.
+            // Only handle row L[1,1] = 1 + 1e-4 violates L*1 = 0, which only the axis==3 probe & schurTransErr gate catch (Opus M10 & M17).
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[3];
+            var rowsExact = new Dictionary<int, double>[3];
+            for (int i = 0; i < 3; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            void Set(int r, int c, double v)
+            {
+                rowsDD[r][c] = new BiharmonicMeshDeformer.DD(v);
+                rowsExact[r][c] = v;
+            }
+            Set(0, 0, 2.0); Set(0, 1, -1.0); Set(0, 2, -1.0);
+            Set(1, 0, -1.0); Set(1, 1, 1.0 + 1e-4);
+            Set(2, 0, -1.0); Set(2, 2, 1.0);
+
+            var compVerts = new List<int> { 0, 1, 2 };
+            var fixedV = new[] { false, true, true };
+            var mass = new[] { 1.0, 1.0, 1.0 };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero, Vector3d.Zero };
+            Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8));
+
+            long qrWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.NumericalFailure,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8, 1000, ref qrWork, 100000));
+        }
+
+        [Fact]
+        public void SparseQR_WorkBudget_ExactPinSizeSeriesSimilarityAndGlobalCap()
+        {
+            // 1. Exact == work pin on procedural escalated SparseQR strip (Class 16)
+            const int ny = 4;
+            const long expectedPinWork = 8293L;
+            DMesh3 pinMesh = BuildInteriorSliverGrid(35, 25.0, 5e-4, 100.0);
+            Vector3d pinShift = new Vector3d(15.0, -8.0, 20.0);
+            var hPin = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 35; ++i) {
+                hPin[Vid(ny, i, 0)] = pinMesh.GetVertex(Vid(ny, i, 0)) + pinShift;
+                hPin[Vid(ny, i, ny)] = pinMesh.GetVertex(Vid(ny, i, ny)) + pinShift;
+            }
+            var dPin = new BiharmonicMeshDeformer(pinMesh);
+            var rPin = dPin.Compute(hPin);
+            AssertValidDeformedOutput(pinMesh, rPin, hPin);
+            AssertTranslationAccuracy(pinMesh, rPin.Mesh, pinShift, 1e-9);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dPin.LastSolvePath);
+            Assert.Equal(expectedPinWork, dPin.LastQrWork);
+
+            // 2. Similarity.All() invariance of LastQrWork (bit-exact transformations yield identical work)
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 mT = Invariance.Transformed(pinMesh, s);
+                Vector3d shT = s.Scale * s.ApplyDirection(pinShift);
+                var hT = new Dictionary<int, Vector3d>();
+                for (int i = 0; i <= 35; ++i) {
+                    hT[Vid(ny, i, 0)] = mT.GetVertex(Vid(ny, i, 0)) + shT;
+                    hT[Vid(ny, i, ny)] = mT.GetVertex(Vid(ny, i, ny)) + shT;
+                }
+                var dT = new BiharmonicMeshDeformer(mT);
+                var rT = dT.Compute(hT);
+                AssertValidDeformedOutput(mT, rT, hT);
+                AssertTranslationAccuracy(mT, rT.Mesh, shT, shT.Length * 1e-8);
+                Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dT.LastSolvePath);
+                if (s.IsExact)
+                    Assert.Equal(expectedPinWork, dT.LastQrWork);
+                else
+                    Assert.True(dT.LastQrWork > 0 && dT.LastQrWork < expectedPinWork * 2);
+            }
+
+            // 3. Deterministic ID renumbering invariance (shifted non-compact IDs preserve exact work charge)
+            var shiftedMesh = new DMesh3();
+            for (int pad = 0; pad < 50; ++pad) shiftedMesh.AppendVertex(Vector3d.Zero);
+            var idMap = new Dictionary<int, int>();
+            foreach (int v in pinMesh.VertexIndices())
+                idMap[v] = shiftedMesh.AppendVertex(pinMesh.GetVertex(v));
+            for (int pad = 0; pad < 50; ++pad) shiftedMesh.RemoveVertex(pad, false, false);
+            foreach (int t in pinMesh.TriangleIndices()) {
+                Index3i tri = pinMesh.GetTriangle(t);
+                shiftedMesh.AppendTriangle(idMap[tri.a], idMap[tri.b], idMap[tri.c]);
+            }
+            var hShifted = new Dictionary<int, Vector3d>();
+            foreach (var kv in hPin) hShifted[idMap[kv.Key]] = kv.Value;
+            var dShifted = new BiharmonicMeshDeformer(shiftedMesh);
+            var rShifted = dShifted.Compute(hShifted);
+            AssertValidDeformedOutput(shiftedMesh, rShifted, hShifted);
+            AssertTranslationAccuracy(shiftedMesh, rShifted.Mesh, pinShift, 1e-9);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dShifted.LastSolvePath);
+            Assert.Equal(expectedPinWork, dShifted.LastQrWork);
+
+            // 4. Size series over 3 growing sizes (Class 14): near-linear growth along strip, and reuse resets work to 0
+            long[] seriesWork = new long[3];
+            int[] nxSeries = { 35, 51, 71 };
+            for (int si = 0; si < nxSeries.Length; ++si) {
+                int nx = nxSeries[si];
+                DMesh3 g = BuildInteriorSliverGrid(nx, 25.0, 5e-4, 100.0);
+                var hg = new Dictionary<int, Vector3d>();
+                for (int i = 0; i <= nx; ++i) {
+                    hg[Vid(ny, i, 0)] = g.GetVertex(Vid(ny, i, 0)) + pinShift;
+                    hg[Vid(ny, i, ny)] = g.GetVertex(Vid(ny, i, ny)) + pinShift;
+                }
+                var dg = new BiharmonicMeshDeformer(g);
+                var rg = dg.Compute(hg);
+                AssertValidDeformedOutput(g, rg, hg);
+                AssertTranslationAccuracy(g, rg.Mesh, pinShift, 1e-9);
+                Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dg.LastSolvePath);
+                seriesWork[si] = dg.LastQrWork;
+            }
+            Assert.Equal(8293L, seriesWork[0]);
+            Assert.Equal(12120L, seriesWork[1]);
+            Assert.Equal(16896L, seriesWork[2]);
+            Assert.True((double)seriesWork[2] / seriesWork[0] < 3.0);
+
+            // Reusing same deformer on a fast-path grid resets LastQrWork to 0
+            DMesh3 fastMesh = BuildGrid(UniformAxis(4), UniformAxis(4));
+            var hFast = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 4; ++i) {
+                hFast[Vid(4, i, 0)] = fastMesh.GetVertex(Vid(4, i, 0));
+                hFast[Vid(4, i, 4)] = fastMesh.GetVertex(Vid(4, i, 4)) + new Vector3d(0, 0, 0.1);
+            }
+            dPin.Mesh = fastMesh;
+            var rFast = dPin.Compute(hFast);
+            AssertValidDeformedOutput(fastMesh, rFast, hFast);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholesky, dPin.LastSolvePath);
+            Assert.Equal(0L, dPin.LastQrWork);
+
+            // 5. Exact off-by-one boundary test (used vs used - 1) on TrySolveComponentSparseQR
+            int nv = pinMesh.VertexCount;
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[nv];
+            var rowsExact = new Dictionary<int, double>[nv];
+            var mass = new double[nv];
+            for (int i = 0; i < nv; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            Vector3d o = pinMesh.GetVertex(0);
+            double scale = 0;
+            foreach (int v in pinMesh.VertexIndices()) {
+                Vector3d dv = pinMesh.GetVertex(v) - o;
+                scale = Math.Max(scale, Math.Max(Math.Abs(dv.x), Math.Max(Math.Abs(dv.y), Math.Abs(dv.z))));
+            }
+            var rest = new Vector3d[nv];
+            for (int i = 0; i < nv; ++i) rest[i] = (pinMesh.GetVertex(i) - o) / scale;
+            foreach (int tid in pinMesh.TriangleIndices()) {
+                Index3i tri = pinMesh.GetTriangle(tid);
+                Vector3d ab = rest[tri.b] - rest[tri.a], ac = rest[tri.c] - rest[tri.a];
+                double twiceArea = ab.Cross(ac).Length;
+                double wa = 0.5 * ab.Dot(ac) / twiceArea;
+                double wb = 0.5 * (-ab).Dot(ac - ab) / twiceArea;
+                double wc = 0.5 * (-ac).Dot(ab - ac) / twiceArea;
+                void AddOff(int u, int v, double w)
+                {
+                    BiharmonicMeshDeformer.DD curU, curV;
+                    rowsDD[u].TryGetValue(v, out curU); rowsDD[u][v] = curU + new BiharmonicMeshDeformer.DD(-w);
+                    rowsDD[v].TryGetValue(u, out curV); rowsDD[v][u] = curV + new BiharmonicMeshDeformer.DD(-w);
+                }
+                AddOff(tri.b, tri.c, wa); AddOff(tri.a, tri.c, wb); AddOff(tri.a, tri.b, wc);
+                double share = twiceArea / 6.0;
+                mass[tri.a] += share; mass[tri.b] += share; mass[tri.c] += share;
+            }
+            for (int i = 0; i < nv; ++i) {
+                var s = new BiharmonicMeshDeformer.DD(0);
+                foreach (var kv in rowsDD[i]) { s = s + kv.Value; rowsExact[i][kv.Key] = kv.Value.Hi; }
+                var d = new BiharmonicMeshDeformer.DD(-s.Hi, -s.Lo);
+                rowsDD[i][i] = d; rowsExact[i][i] = d.Hi;
+            }
+            var compVerts = new List<int>(nv);
+            for (int i = 0; i < nv; ++i) compVerts.Add(i);
+            var fixedV = new bool[nv];
+            var dispArr = new Vector3d[nv];
+            foreach (var kv in hPin) { fixedV[kv.Key] = true; dispArr[kv.Key] = new Vector3d(1.0, -0.5, 0.5); }
+
+            long usedWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.Success,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(compVerts, fixedV, rowsDD, rowsExact, mass,
+                    (Vector3d[])dispArr.Clone(), 1e-8, 10000000L, ref usedWork, long.MaxValue));
+            Assert.True(usedWork > 0);
+
+            long exactWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.Success,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(compVerts, fixedV, rowsDD, rowsExact, mass,
+                    (Vector3d[])dispArr.Clone(), 1e-8, 10000000L, ref exactWork, usedWork));
+            Assert.Equal(usedWork, exactWork);
+
+            long minusOneWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.ResourceLimit,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(compVerts, fixedV, rowsDD, rowsExact, mass,
+                    (Vector3d[])dispArr.Clone(), 1e-8, 10000000L, ref minusOneWork, usedWork - 1));
+            Assert.Equal(usedWork, minusOneWork);
+
+            // 6. Global budget across components (not per-component): 1 component fits under MaxMatrixContributions=150k,
+            // while 2 identical components exceed maxQrWork=6_000_000 and return Status.ResourceLimit with Mesh == null.
+            DMesh3 oneComp = BuildInteriorSliverMesh(60, 24, 1e-8);
+            var hOne = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 60; ++i) {
+                hOne[Vid(24, i, 0)] = oneComp.GetVertex(Vid(24, i, 0)) + new Vector3d(1, 2, 3);
+                hOne[Vid(24, i, 24)] = oneComp.GetVertex(Vid(24, i, 24)) + new Vector3d(1, 2, 3);
+            }
+            var dOne = new BiharmonicMeshDeformer(oneComp);
+            dOne.Options.MaxMatrixContributions = 150000L;
+            var rOne = dOne.Compute(hOne);
+            AssertValidDeformedOutput(oneComp, rOne, hOne);
+            AssertTranslationAccuracy(oneComp, rOne.Mesh, new Vector3d(1, 2, 3), 1e-9);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dOne.LastSolvePath);
+            Assert.True(dOne.LastQrWork > 0 && dOne.LastQrWork <= 150000L * BiharmonicMeshDeformer.QrWorkPerContribution);
+
+            var twoComp = new DMesh3(oneComp);
+            var hTwo = new Dictionary<int, Vector3d>(hOne);
+            var map2 = new Dictionary<int, int>();
+            foreach (int v in oneComp.VertexIndices())
+                map2[v] = twoComp.AppendVertex(oneComp.GetVertex(v) + new Vector3d(0, 0, 50.0));
+            foreach (int t in oneComp.TriangleIndices()) {
+                Index3i tri = oneComp.GetTriangle(t);
+                twoComp.AppendTriangle(map2[tri.a], map2[tri.b], map2[tri.c]);
+            }
+            foreach (var kv in hOne) hTwo[map2[kv.Key]] = kv.Value;
+
+            var dTwo = new BiharmonicMeshDeformer(twoComp);
+            dTwo.Options.MaxMatrixContributions = 150000L;
+            var rTwo = dTwo.Compute(hTwo);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, rTwo.Status);
+            Assert.Null(rTwo.Mesh);
+            Assert.True(double.IsNaN(rTwo.Residual));
+            Assert.True(dTwo.LastQrWork > 150000L * BiharmonicMeshDeformer.QrWorkPerContribution);
+        }
+
+        [Fact]
+        public void MildInteriorSliverMediumGrid_FastCholeskyRefined_TimingPin()
+        {
+            const int nx = 100, ny = 63;
+            DMesh3 mesh = BuildInteriorSliverMesh(nx, ny, 1e-4);
+            Vector3d shift = new Vector3d(1.0, 2.0, 3.0);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                handles[Vid(ny, i, 0)] = mesh.GetVertex(Vid(ny, i, 0)) + shift;
+                handles[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + shift;
+            }
+            var d = new BiharmonicMeshDeformer(mesh);
+            var res = d.Compute(handles);
+            AssertValidDeformedOutput(mesh, res, handles);
+            AssertTranslationAccuracy(mesh, res.Mesh, shift, 1e-10);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, d.LastSolvePath);
+            Assert.Equal(0L, d.LastQrWork);
+        }
+
+        // Slow: 101k-vertex mild-sliver grid (~6.5 s alone) pinning FastCholeskyRefined without escalating to SparseQR (#2772).
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void LargeGrid101k_MildInteriorSliver_RefinesFastUnderTimeRule()
+        {
+            const int nx = 400, ny = 252;
+            DMesh3 mesh = BuildInteriorSliverMesh(nx, ny, 1e-2);
+            Vector3d shift = new Vector3d(1.0, 2.0, 3.0);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                handles[Vid(ny, i, 0)] = mesh.GetVertex(Vid(ny, i, 0)) + shift;
+                handles[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + shift;
+            }
+            var d = new BiharmonicMeshDeformer(mesh);
+            var res = d.Compute(handles);
+            AssertValidDeformedOutput(mesh, res, handles);
+            AssertTranslationAccuracy(mesh, res.Mesh, shift, 1e-10);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, d.LastSolvePath);
+            Assert.Equal(0L, d.LastQrWork);
+        }
+
+        // Slow: 101k-vertex severe-sliver grid (~7.9 s alone) pinning deterministic SparseQR Class B work-budget abort (#2787).
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void LargeGrid101k_SevereInteriorSliver_HitsResourceLimitUnderTimeRule()
+        {
+            const int nx = 400, ny = 252;
+            DMesh3 mesh = BuildInteriorSliverMesh(nx, ny, 1e-8);
+            Vector3d shift = new Vector3d(1.0, 2.0, 3.0);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                handles[Vid(ny, i, 0)] = mesh.GetVertex(Vid(ny, i, 0)) + shift;
+                handles[Vid(ny, i, ny)] = mesh.GetVertex(Vid(ny, i, ny)) + shift;
+            }
+            var d = new BiharmonicMeshDeformer(mesh);
+            var res = d.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, res.Status);
+            Assert.Null(res.Mesh);
+            Assert.True(double.IsNaN(res.Residual));
+            long maxQrWork = d.Options.MaxMatrixContributions * BiharmonicMeshDeformer.QrWorkPerContribution;
+            Assert.True(d.LastQrWork > maxQrWork && d.LastQrWork <= maxQrWork + 10000L,
+                $"Unexpected LastQrWork {d.LastQrWork} for limit {maxQrWork}");
+        }
+
+        [Fact]
+        public void FastResidualEscalationGate_EscalatesWhenForwardChecksPassButResidualExceedsTolerance()
+        {
+            const int k = 600;
+            var mesh = new DMesh3();
+            int center = mesh.AppendVertex(Vector3d.Zero);
+            var ring = new int[k];
+            for (int i = 0; i < k; ++i) {
+                double a = 2.0 * Math.PI * i / k;
+                double r = (i % 2 == 0) ? 1.0 : 1.37;
+                ring[i] = mesh.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), 0.0));
+            }
+            for (int i = 0; i < k; ++i)
+                mesh.AppendTriangle(center, ring[i], ring[(i + 1) % k]);
+
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i < k; ++i)
+                handles[ring[i]] = mesh.GetVertex(ring[i]) + new Vector3d(0.0, 0.0, (i % 2 == 0) ? 1.0 : -1.0);
+
+            // At relTol = 1e-14, transErr and stepErr already pass <= 1e-14 so FastCholesky stays active;
+            // at relTol = 1e-15, escalateTol stays 1e-14 while residualEscalateTol tightens to 1e-15,
+            // so only the fast Residual > residualEscalateTol gate escalates (M3).
+            var d = new BiharmonicMeshDeformer(mesh);
+            d.Options.RelativeTolerance = 1e-15;
+            var res = d.Compute(handles);
+            AssertValidDeformedOutput(mesh, res, handles, maxResidual: 1e-15);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, d.LastSolvePath);
+        }
+
+        [Fact]
+        public void SchurStepErrorGate_RejectsStalledSchurRefinementBelowSInvInfLimit()
+        {
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[3];
+            var rowsExact = new Dictionary<int, double>[3];
+            for (int i = 0; i < 3; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            void SetSym(int a, int b, double v)
+            {
+                rowsDD[a][b] = new BiharmonicMeshDeformer.DD(v);
+                rowsDD[b][a] = new BiharmonicMeshDeformer.DD(v);
+                rowsExact[a][b] = v;
+                rowsExact[b][a] = v;
+            }
+            SetSym(0, 1, -3.0);
+            SetSym(0, 2, -7.0);
+            for (int i = 0; i < 3; ++i) {
+                var sum = new BiharmonicMeshDeformer.DD(0);
+                foreach (var kv in rowsDD[i]) sum = sum + kv.Value;
+                var diag = new BiharmonicMeshDeformer.DD(-sum.Hi, -sum.Lo);
+                rowsDD[i][i] = diag;
+                rowsExact[i][i] = diag.Hi;
+            }
+
+            var compVerts = new List<int> { 0, 1, 2 };
+            var fixedV = new[] { false, true, true };
+            var mass = new[] { 1.0, 1e-9, 1e-9 };
+            var disp = new[] { Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), Vector3d.Zero };
+            Assert.False(BiharmonicMeshDeformer.TrySolveComponentSchur(compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8));
+        }
+
+        [Fact]
+        public void SparseQrStepErrorGate_RejectsNonConvergentCsneWhenTranslationIsExact()
+        {
+            // Overdetermined inconsistent system with handle columns pure in (1,1) and ||r|| ~ O(1) while
+            // free mode (1,-1) has eigenvalue 2*eps: constant-1 has r == 0 (qrTransErr <= 1e-8), whereas
+            // Bjorck (1967) CSNE stalls/diverges at kappa^2 * eps_mach * ||r|| >> 1 (qrStepErr > 1e-8, M24).
+            const double eps = 1e-12;
+            var rowsDD = new Dictionary<int, BiharmonicMeshDeformer.DD>[4];
+            var rowsExact = new Dictionary<int, double>[4];
+            for (int i = 0; i < 4; ++i) {
+                rowsDD[i] = new Dictionary<int, BiharmonicMeshDeformer.DD>();
+                rowsExact[i] = new Dictionary<int, double>();
+            }
+            void SetSym(int a, int b, double v)
+            {
+                rowsDD[a][b] = new BiharmonicMeshDeformer.DD(v);
+                rowsDD[b][a] = new BiharmonicMeshDeformer.DD(v);
+                rowsExact[a][b] = v;
+                rowsExact[b][a] = v;
+            }
+            SetSym(0, 1, 1.0 - eps);
+            SetSym(0, 2, -1.0);
+            SetSym(1, 2, -1.0);
+            SetSym(0, 3, -1.0);
+            SetSym(1, 3, -1.0);
+            for (int i = 0; i < 4; ++i) {
+                var sum = new BiharmonicMeshDeformer.DD(0);
+                foreach (var kv in rowsDD[i]) sum = sum + kv.Value;
+                var diag = new BiharmonicMeshDeformer.DD(-sum.Hi, -sum.Lo);
+                rowsDD[i][i] = diag;
+                rowsExact[i][i] = diag.Hi;
+            }
+
+            var compVerts = new List<int> { 0, 1, 2, 3 };
+            var fixedV = new[] { false, false, true, true };
+            var mass = new[] { 1.0, 1.0, 1.0, 1.0 };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1.0, 0.0, 0.0), new Vector3d(-0.99, 0.0, 0.0) };
+            long qrWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.NumericalFailure,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(
+                    compVerts, fixedV, rowsDD, rowsExact, mass, disp, 1e-8,
+                    10000000L, ref qrWork, 10000000L * BiharmonicMeshDeformer.QrWorkPerContribution));
         }
     }
 }
+

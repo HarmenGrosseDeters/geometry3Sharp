@@ -725,7 +725,86 @@ namespace geometry3Sharp.Tests
             AssertValidDeformedMesh(tightMesh, rTight, tightHandles, maxResidual: 1e-15);
             AssertBendSymmetryAndBound(tightMesh, rTight.Mesh, 4, 4, tightDiag);
         }
+
+        [Fact]
+        public void NonConstantSliverCancellation_RequiresRefinementStepError()
+        {
+            // Symmetric 9-vertex patch with opposing handle-only sliver pairs (eps = 2^-44):
+            // constant translation handles cancel identically on Q (transErr == 0) and
+            // Stationarity <= 2e-16, while non-constant sliver handle motions (+0.7 / -0.7)
+            // swamp double RHS summation so vertex 4 drifts by ~3.9e-5 unless RefinementStepError triggers.
+            double eps = Math.Pow(2.0, -44);
+            var mesh = new DMesh3();
+            mesh.AppendVertex(new Vector3d(0.0, 0.0, 0.0));       // 0: handle bottom-left
+            mesh.AppendVertex(new Vector3d(1.0, 0.0, 0.0));       // 1: handle bottom-right
+            mesh.AppendVertex(new Vector3d(1.0, 1.0, 0.0));       // 2: handle top-right
+            mesh.AppendVertex(new Vector3d(0.0, 1.0, 0.0));       // 3: handle top-left
+            mesh.AppendVertex(new Vector3d(0.5, 0.5, 0.0));       // 4: free interior center
+            mesh.AppendVertex(new Vector3d(0.5, -eps, 0.0));      // 5: handle bottom sliver
+            mesh.AppendVertex(new Vector3d(0.5, 1.0 + eps, 0.0)); // 6: handle top sliver
+            mesh.AppendVertex(new Vector3d(2.0, 0.5, 0.0));       // 7: handle right symmetry cap
+            mesh.AppendVertex(new Vector3d(-1.0, 0.5, 0.0));      // 8: handle left symmetry cap
+            mesh.AppendTriangle(4, 0, 1);
+            mesh.AppendTriangle(4, 1, 2);
+            mesh.AppendTriangle(4, 2, 3);
+            mesh.AppendTriangle(4, 3, 0);
+            mesh.AppendTriangle(0, 5, 1);
+            mesh.AppendTriangle(2, 6, 3);
+            mesh.AppendTriangle(1, 7, 2);
+            mesh.AppendTriangle(3, 8, 0);
+
+            var handles = new Dictionary<int, Vector3d>();
+            foreach (int h in new[] { 0, 1, 2, 3, 7, 8 })
+                handles[h] = mesh.GetVertex(h) + new Vector3d(0.0, 0.0, 0.3);
+            handles[5] = mesh.GetVertex(5) + new Vector3d(0.0, 0.0, 1.0);
+            handles[6] = mesh.GetVertex(6) + new Vector3d(0.0, 0.0, -0.4);
+
+            var res = new BiharmonicMeshDeformer(mesh).Compute(handles);
+            AssertValidDeformedMesh(mesh, res, handles);
+            double zErr = Math.Abs(res.Mesh.GetVertex(4).z - 0.3);
+            Assert.True(zErr < 1e-12, $"Non-constant sliver cancellation drifted center z by {zErr:E3}");
+        }
+
+        [Fact]
+        public void MildInteriorSliverGrid_RefinesAccurately()
+        {
+            const int nx = 60, ny = 32, mid = 16;
+            const double eps = 1e-4;
+            var mesh = new DMesh3();
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j)
+                    mesh.AppendVertex(new Vector3d((double)i, j <= mid ? (double)j : (j == mid + 1 ? mid + eps : (double)(j - 1)), 0.0));
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < ny; ++j) {
+                    int v00 = Vid(ny, i, j);
+                    int v10 = Vid(ny, i + 1, j);
+                    int v01 = v00 + 1;
+                    int v11 = v10 + 1;
+                    mesh.AppendTriangle(v00, v10, v01);
+                    mesh.AppendTriangle(v10, v11, v01);
+                }
+            }
+
+            double diag = MeshDiag(mesh);
+            Vector3d shift = new Vector3d(0.1 * diag, -0.05 * diag, 0.2 * diag);
+            var hTrans = new Dictionary<int, Vector3d>();
+            var hBend = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                int v0 = Vid(ny, i, 0);
+                int vN = Vid(ny, i, ny);
+                hTrans[v0] = mesh.GetVertex(v0) + shift;
+                hTrans[vN] = mesh.GetVertex(vN) + shift;
+                hBend[v0] = mesh.GetVertex(v0);
+                hBend[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0, 0.1 * diag);
+            }
+
+            var rTrans = new BiharmonicMeshDeformer(mesh).Compute(hTrans);
+            AssertValidDeformedMesh(mesh, rTrans, hTrans);
+            double tErr = MaxTranslationError(mesh, rTrans.Mesh, shift) / diag;
+            Assert.True(tErr < 1e-10, $"60x32 mild interior sliver translation error was {tErr:E3} * diag");
+
+            var rBend = new BiharmonicMeshDeformer(mesh).Compute(hBend);
+            AssertValidDeformedMesh(mesh, rBend, hBend);
+        }
     }
 }
-
-

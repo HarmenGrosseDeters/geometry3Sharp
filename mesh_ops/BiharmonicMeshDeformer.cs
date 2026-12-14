@@ -16,9 +16,9 @@ namespace g3
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, ResourceLimit }
 
         public class Settings {
-            /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>).</summary>
+            /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
-            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed.</summary>
+            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback.</summary>
             public long MaxMatrixContributions = 10000000;
         }
 
@@ -37,8 +37,11 @@ namespace g3
         public DMesh3 Mesh;
         public Settings Options = new Settings();
 
-        internal enum SolvePath { None, FastCholesky, EscalatedSchur, EscalatedSparseQR }
+        internal enum SolvePath { None, FastCholesky, FastCholeskyRefined, EscalatedSchur, EscalatedSparseQR }
+        internal enum QrOutcome { Success, NumericalFailure, ResourceLimit }
+        internal const long QrWorkPerContribution = 40;
         internal SolvePath LastSolvePath { get; private set; }
+        internal long LastQrWork { get; private set; }
 
         public BiharmonicMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
 
@@ -282,6 +285,15 @@ namespace g3
                 p.Lo += x.Hi * y.Lo + x.Lo * y.Hi;
                 return TwoSum(p.Hi, p.Lo);
             }
+
+            public static DD Div(DD x, double y)
+            {
+                double q1 = x.Hi / y;
+                if (q1 == 0 || !MathUtil.IsFinite(q1)) return new DD(q1, 0);
+                DD r = x - TwoProd(q1, y);
+                double q2 = (r.Hi + r.Lo) / y;
+                return TwoSum(q1, q2);
+            }
         }
 
         static int Pow2SqrtInvExp(double v)
@@ -334,83 +346,296 @@ namespace g3
             return new DD(ExactPoint3.ScaleB(x.Hi, expShift), ExactPoint3.ScaleB(x.Lo, expShift));
         }
 
-        // Forward probe on Q_ff: solve with unit constant handle displacement on moving components and measure |u_f - 1|_inf.
-        static double ConstantProbeError(Dictionary<int, double>[] rows, double[] mass, int[] free,
-            bool[] fixedV, double[] motionScale, int[] componentRoot, SparseCholesky chol, int count)
+        // Forward probe on Q_ff: solve with pre-assembled unit constant handle displacement on moving components and measure |u_f - 1|_inf.
+        static double ConstantProbeError(double[] bOnes, bool bOnesOverflow, double[] motionScale, int[] componentRoot,
+            int[] free, SparseCholesky chol, int count, out double[] solOnes)
         {
-            var bOnes = new double[count];
-            for (int k = 0; k < rows.Length; ++k) {
-                if (rows[k].Count == 0 || motionScale[componentRoot[k]] == 0) continue;
-                double constrained = 0;
-                foreach (var e in rows[k]) if (fixedV[e.Key]) constrained += e.Value;
-                if (!MathUtil.IsFinite(constrained)) return double.PositiveInfinity;
-                foreach (var e in rows[k]) {
-                    int vi = free[e.Key]; if (vi < 0) continue;
-                    double term = -(e.Value / mass[k]) * constrained;
-                    if (!MathUtil.IsFinite(term)) return double.PositiveInfinity;
-                    bOnes[vi] += term;
-                }
-            }
+            solOnes = null;
+            if (bOnesOverflow) return double.PositiveInfinity;
             for (int i = 0; i < count; ++i) if (!MathUtil.IsFinite(bOnes[i])) return double.PositiveInfinity;
             var sol = new double[count];
             chol.Solve(bOnes, sol);
+            for (int i = 0; i < count; ++i) if (!MathUtil.IsFinite(sol[i])) return double.PositiveInfinity;
             double err = 0;
-            for (int i = 0; i < rows.Length; ++i) {
+            for (int i = 0; i < free.Length; ++i) {
                 int vi = free[i];
                 if (vi < 0 || motionScale[componentRoot[i]] == 0) continue;
-                double v = sol[vi];
-                if (!MathUtil.IsFinite(v)) return double.PositiveInfinity;
-                err = Math.Max(err, Math.Abs(v - 1.0));
+                err = Math.Max(err, Math.Abs(sol[vi] - 1.0));
             }
+            solOnes = sol;
             return err;
         }
 
-        // One-step DD-residual refinement probe on Q_ff for (x, y, z): returns ||du||_inf / max(1, ||u||_inf).
+        // One-step DD-residual refinement probe on Q_ff for active axes: returns ||du||_inf / max(1, ||u||_inf).
         static double RefinementStepError(Dictionary<int, double>[] rows, double[] mass, int[] free,
-            Vector3d[] displacement, SparseCholesky chol, int count)
+            Vector3d[] displacement, SparseCholesky chol, int count, bool activeX, bool activeY, bool activeZ)
         {
-            var gxDd = new DD[count]; var gyDd = new DD[count]; var gzDd = new DD[count];
+            if (!activeX && !activeY && !activeZ) return 0.0;
+            var gxDd = activeX ? new DD[count] : null;
+            var gyDd = activeY ? new DD[count] : null;
+            var gzDd = activeZ ? new DD[count] : null;
             double maxU = 0;
             for (int i = 0; i < displacement.Length; ++i)
                 if (free[i] >= 0) maxU = Math.Max(maxU, MaxAbs(displacement[i]));
+            var rKeys = new int[32];
+            var rVals = new double[32];
             for (int k = 0; k < rows.Length; ++k) {
                 if (rows[k].Count == 0) continue;
+                int len = 0;
+                if (rows[k].Count > rKeys.Length) {
+                    int cap = Math.Max(rows[k].Count, rKeys.Length * 2);
+                    rKeys = new int[cap];
+                    rVals = new double[cap];
+                }
                 DD lx = new DD(0), ly = new DD(0), lz = new DD(0);
                 foreach (var e in rows[k]) {
-                    Vector3d u = displacement[e.Key];
-                    lx = lx + DD.TwoProd(e.Value, u.x);
-                    ly = ly + DD.TwoProd(e.Value, u.y);
-                    lz = lz + DD.TwoProd(e.Value, u.z);
+                    int key = e.Key;
+                    double val = e.Value;
+                    rKeys[len] = key;
+                    rVals[len++] = val;
+                    if (val == 0) continue;
+                    Vector3d u = displacement[key];
+                    if (activeX && u.x != 0) lx = lx + DD.TwoProd(val, u.x);
+                    if (activeY && u.y != 0) ly = ly + DD.TwoProd(val, u.y);
+                    if (activeZ && u.z != 0) lz = lz + DD.TwoProd(val, u.z);
                 }
                 double invM = 1.0 / mass[k];
-                DD vx = lx * invM, vy = ly * invM, vz = lz * invM;
-                if (!MathUtil.IsFinite(vx.Hi) || !MathUtil.IsFinite(vy.Hi) || !MathUtil.IsFinite(vz.Hi))
-                    return double.PositiveInfinity;
-                foreach (var e in rows[k]) {
-                    int vi = free[e.Key]; if (vi < 0) continue;
-                    gxDd[vi] = gxDd[vi] - vx * e.Value;
-                    gyDd[vi] = gyDd[vi] - vy * e.Value;
-                    gzDd[vi] = gzDd[vi] - vz * e.Value;
+                DD vx = new DD(0), vy = new DD(0), vz = new DD(0);
+                if (activeX && (lx.Hi != 0 || lx.Lo != 0)) {
+                    vx = lx * invM;
+                    if (!MathUtil.IsFinite(vx.Hi)) return double.PositiveInfinity;
+                }
+                if (activeY && (ly.Hi != 0 || ly.Lo != 0)) {
+                    vy = ly * invM;
+                    if (!MathUtil.IsFinite(vy.Hi)) return double.PositiveInfinity;
+                }
+                if (activeZ && (lz.Hi != 0 || lz.Lo != 0)) {
+                    vz = lz * invM;
+                    if (!MathUtil.IsFinite(vz.Hi)) return double.PositiveInfinity;
+                }
+                bool anyV = (vx.Hi != 0 || vx.Lo != 0) || (vy.Hi != 0 || vy.Lo != 0) || (vz.Hi != 0 || vz.Lo != 0);
+                if (!anyV) continue;
+                for (int t = 0; t < len; ++t) {
+                    int vi = free[rKeys[t]];
+                    if (vi < 0) continue;
+                    double val = rVals[t];
+                    if (val == 0) continue;
+                    if (vx.Hi != 0 || vx.Lo != 0) gxDd[vi] = gxDd[vi] - vx * val;
+                    if (vy.Hi != 0 || vy.Lo != 0) gyDd[vi] = gyDd[vi] - vy * val;
+                    if (vz.Hi != 0 || vz.Lo != 0) gzDd[vi] = gzDd[vi] - vz * val;
                 }
             }
-            var gx = new double[count]; var gy = new double[count]; var gz = new double[count];
+            var gx = activeX ? new double[count] : null;
+            var gy = activeY ? new double[count] : null;
+            var gz = activeZ ? new double[count] : null;
             for (int i = 0; i < count; ++i) {
-                gx[i] = gxDd[i].Hi + gxDd[i].Lo;
-                gy[i] = gyDd[i].Hi + gyDd[i].Lo;
-                gz[i] = gzDd[i].Hi + gzDd[i].Lo;
-                if (!MathUtil.IsFinite(gx[i]) || !MathUtil.IsFinite(gy[i]) || !MathUtil.IsFinite(gz[i]))
-                    return double.PositiveInfinity;
+                if (activeX) {
+                    gx[i] = gxDd[i].Hi + gxDd[i].Lo;
+                    if (!MathUtil.IsFinite(gx[i])) return double.PositiveInfinity;
+                }
+                if (activeY) {
+                    gy[i] = gyDd[i].Hi + gyDd[i].Lo;
+                    if (!MathUtil.IsFinite(gy[i])) return double.PositiveInfinity;
+                }
+                if (activeZ) {
+                    gz[i] = gzDd[i].Hi + gzDd[i].Lo;
+                    if (!MathUtil.IsFinite(gz[i])) return double.PositiveInfinity;
+                }
             }
-            var dx = new double[count]; var dy = new double[count]; var dz = new double[count];
-            chol.Solve(gx, dx); chol.Solve(gy, dy); chol.Solve(gz, dz);
+            var dx = activeX ? new double[count] : null;
+            var dy = activeY ? new double[count] : null;
+            var dz = activeZ ? new double[count] : null;
+            if (activeX) chol.Solve(gx, dx);
+            if (activeY) chol.Solve(gy, dy);
+            if (activeZ) chol.Solve(gz, dz);
             double maxStep = 0;
             for (int i = 0; i < count; ++i) {
-                if (!MathUtil.IsFinite(dx[i]) || !MathUtil.IsFinite(dy[i]) || !MathUtil.IsFinite(dz[i]))
+                double sx = activeX ? dx[i] : 0.0;
+                double sy = activeY ? dy[i] : 0.0;
+                double sz = activeZ ? dz[i] : 0.0;
+                if (!MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy) || !MathUtil.IsFinite(sz))
                     return double.PositiveInfinity;
-                double s = Math.Max(Math.Abs(dx[i]), Math.Max(Math.Abs(dy[i]), Math.Abs(dz[i])));
+                double s = Math.Max(Math.Abs(sx), Math.Max(Math.Abs(sy), Math.Abs(sz)));
                 maxStep = Math.Max(maxStep, s);
             }
             return maxStep / Math.Max(1.0, maxU);
+        }
+
+        // Apply up to 4 DD-residual refinement steps using the existing fast Cholesky factor before escalating to Schur / SparseQR.
+        static bool TryRefineFastCholesky(Dictionary<int, DD>[] rowsDD, Dictionary<int, double>[] rowsExact,
+            double[] mass, int[] free, double[] motionScale, int[] componentRoot,
+            SparseCholesky chol, int count, Vector3d[] displacement, double[] solOnes,
+            bool activeX, bool activeY, bool activeZ, double relTol, double escalateTol, double residualEscalateTol,
+            out double refinedResidual)
+        {
+            refinedResidual = double.NaN;
+            int n = rowsDD.Length;
+            var gxDd = activeX ? new DD[count] : null;
+            var gyDd = activeY ? new DD[count] : null;
+            var gzDd = activeZ ? new DD[count] : null;
+            var g1Dd = new DD[count];
+            var gx = activeX ? new double[count] : null;
+            var gy = activeY ? new double[count] : null;
+            var gz = activeZ ? new double[count] : null;
+            var g1 = new double[count];
+            var dx = activeX ? new double[count] : null;
+            var dy = activeY ? new double[count] : null;
+            var dz = activeZ ? new double[count] : null;
+            var d1 = new double[count];
+            var rKeys = new int[32];
+            var rVals = new DD[32];
+
+            double prevStepErr = double.PositiveInfinity;
+            double prevStep1 = double.PositiveInfinity;
+
+            for (int it = 0; it < 4; ++it) {
+                if (activeX) Array.Clear(gxDd, 0, count);
+                if (activeY) Array.Clear(gyDd, 0, count);
+                if (activeZ) Array.Clear(gzDd, 0, count);
+                Array.Clear(g1Dd, 0, count);
+
+                double maxU = 0;
+                for (int i = 0; i < n; ++i)
+                    if (free[i] >= 0) maxU = Math.Max(maxU, MaxAbs(displacement[i]));
+
+                for (int k = 0; k < n; ++k) {
+                    if (rowsDD[k].Count == 0) continue;
+                    bool compMoves = motionScale[componentRoot[k]] > 0;
+                    int len = 0;
+                    if (rowsDD[k].Count > rKeys.Length) {
+                        int cap = Math.Max(rowsDD[k].Count, rKeys.Length * 2);
+                        rKeys = new int[cap];
+                        rVals = new DD[cap];
+                    }
+                    DD lx = new DD(0), ly = new DD(0), lz = new DD(0), l1 = new DD(0);
+                    foreach (var kv in rowsDD[k]) {
+                        int key = kv.Key;
+                        DD val = kv.Value;
+                        rKeys[len] = key;
+                        rVals[len++] = val;
+                        if (val.Hi == 0 && val.Lo == 0) continue;
+                        Vector3d u = displacement[key];
+                        if (activeX && u.x != 0) lx = lx + val * u.x;
+                        if (activeY && u.y != 0) ly = ly + val * u.y;
+                        if (activeZ && u.z != 0) lz = lz + val * u.z;
+                        if (compMoves) {
+                            int fi = free[key];
+                            double o = fi >= 0 ? solOnes[fi] : 1.0;
+                            if (o != 0) l1 = l1 + val * o;
+                        }
+                    }
+                    double mk = mass[k];
+                    DD vx = new DD(0), vy = new DD(0), vz = new DD(0), v1 = new DD(0);
+                    if (activeX && (lx.Hi != 0 || lx.Lo != 0)) {
+                        vx = DD.Div(lx, mk);
+                        if (!MathUtil.IsFinite(vx.Hi)) return false;
+                    }
+                    if (activeY && (ly.Hi != 0 || ly.Lo != 0)) {
+                        vy = DD.Div(ly, mk);
+                        if (!MathUtil.IsFinite(vy.Hi)) return false;
+                    }
+                    if (activeZ && (lz.Hi != 0 || lz.Lo != 0)) {
+                        vz = DD.Div(lz, mk);
+                        if (!MathUtil.IsFinite(vz.Hi)) return false;
+                    }
+                    if (compMoves && (l1.Hi != 0 || l1.Lo != 0)) {
+                        v1 = DD.Div(l1, mk);
+                        if (!MathUtil.IsFinite(v1.Hi)) return false;
+                    }
+                    bool anyV = (vx.Hi != 0 || vx.Lo != 0) || (vy.Hi != 0 || vy.Lo != 0) ||
+                        (vz.Hi != 0 || vz.Lo != 0) || (v1.Hi != 0 || v1.Lo != 0);
+                    if (!anyV) continue;
+                    for (int t = 0; t < len; ++t) {
+                        int vi = free[rKeys[t]];
+                        if (vi < 0) continue;
+                        DD val = rVals[t];
+                        if (vx.Hi != 0 || vx.Lo != 0) gxDd[vi] = gxDd[vi] - vx * val;
+                        if (vy.Hi != 0 || vy.Lo != 0) gyDd[vi] = gyDd[vi] - vy * val;
+                        if (vz.Hi != 0 || vz.Lo != 0) gzDd[vi] = gzDd[vi] - vz * val;
+                        if (v1.Hi != 0 || v1.Lo != 0) g1Dd[vi] = g1Dd[vi] - v1 * val;
+                    }
+                }
+
+                for (int i = 0; i < count; ++i) {
+                    if (activeX) {
+                        gx[i] = gxDd[i].Hi + gxDd[i].Lo;
+                        if (!MathUtil.IsFinite(gx[i])) return false;
+                    }
+                    if (activeY) {
+                        gy[i] = gyDd[i].Hi + gyDd[i].Lo;
+                        if (!MathUtil.IsFinite(gy[i])) return false;
+                    }
+                    if (activeZ) {
+                        gz[i] = gzDd[i].Hi + gzDd[i].Lo;
+                        if (!MathUtil.IsFinite(gz[i])) return false;
+                    }
+                    g1[i] = g1Dd[i].Hi + g1Dd[i].Lo;
+                    if (!MathUtil.IsFinite(g1[i])) return false;
+                }
+
+                if (activeX) chol.Solve(gx, dx);
+                if (activeY) chol.Solve(gy, dy);
+                if (activeZ) chol.Solve(gz, dz);
+                chol.Solve(g1, d1);
+
+                double stepMax = 0, step1 = 0;
+                for (int i = 0; i < n; ++i) {
+                    int vi = free[i];
+                    if (vi < 0) continue;
+                    double sx = activeX ? dx[vi] : 0.0;
+                    double sy = activeY ? dy[vi] : 0.0;
+                    double sz = activeZ ? dz[vi] : 0.0;
+                    double s1 = d1[vi];
+                    if (!MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy) ||
+                        !MathUtil.IsFinite(sz) || !MathUtil.IsFinite(s1)) return false;
+                    double s = Math.Max(Math.Abs(sx), Math.Max(Math.Abs(sy), Math.Abs(sz)));
+                    if (s > stepMax) stepMax = s;
+                    if (motionScale[componentRoot[i]] > 0 && Math.Abs(s1) > step1) step1 = Math.Abs(s1);
+                }
+
+                double stepErr = stepMax / Math.Max(1.0, maxU);
+                if (!MathUtil.IsFinite(stepErr) || !MathUtil.IsFinite(step1)) return false;
+
+                if (it > 0 && ((stepErr > escalateTol && stepErr > 0.5 * prevStepErr) ||
+                               (step1 > escalateTol && step1 > 0.5 * prevStep1))) {
+                    return false;
+                }
+                if (it == 3 && (stepErr > escalateTol || step1 > escalateTol)) return false;
+
+                for (int i = 0; i < n; ++i) {
+                    int vi = free[i];
+                    if (vi < 0) continue;
+                    if (activeX) displacement[i].x += dx[vi];
+                    if (activeY) displacement[i].y += dy[vi];
+                    if (activeZ) displacement[i].z += dz[vi];
+                    if (!displacement[i].IsFinite) return false;
+                    if (motionScale[componentRoot[i]] > 0) {
+                        solOnes[vi] += d1[vi];
+                        if (!MathUtil.IsFinite(solOnes[vi])) return false;
+                    }
+                }
+
+                double transErr = 0;
+                for (int i = 0; i < n; ++i) {
+                    int vi = free[i];
+                    if (vi < 0 || motionScale[componentRoot[i]] == 0) continue;
+                    transErr = Math.Max(transErr, Math.Abs(solOnes[vi] - 1.0));
+                }
+
+                if (MathUtil.IsFinite(transErr) && transErr <= escalateTol &&
+                    stepErr <= escalateTol && step1 <= escalateTol) {
+                    double refRes = Stationarity(rowsExact, mass, free, displacement);
+                    if (MathUtil.IsFinite(refRes) && refRes <= residualEscalateTol && refRes <= relTol) {
+                        refinedResidual = refRes;
+                        return true;
+                    }
+                    return false;
+                }
+
+                prevStepErr = stepErr;
+                prevStep1 = step1;
+            }
+            return false;
         }
 
         static bool AddDD(Dictionary<int, DD> row, int col, double value)
@@ -928,22 +1153,22 @@ namespace g3
 
         // Fallback un-squared least-squares solver: row-by-row Givens QR of M^{-1/2} L_{:,f} D
         // (George & Heath 1980) with Bjorck (1967) CSNE refinement. Handles large nc and indefinite L_ff.
-        static bool TrySolveComponentSparseQR(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
-            Dictionary<int, double>[] rowsExact, double[] mass, Vector3d[] displacement, double relTol, long maxContributions)
+        internal static QrOutcome TrySolveComponentSparseQR(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
+            Dictionary<int, double>[] rowsExact, double[] mass, Vector3d[] displacement, double relTol,
+            long maxContributions, ref long qrWork, long maxQrWork)
         {
             int n = rowsExact.Length;
             var freeList = new List<int>();
             for (int t = 0; t < compVerts.Count; ++t) if (!fixedV[compVerts[t]]) freeList.Add(compVerts[t]);
             int nf = freeList.Count;
-            if (nf == 0) return true;
+            if (nf == 0) return QrOutcome.Success;
 
             var localFree = new int[n];
             for (int i = 0; i < n; ++i) localFree[i] = -1;
             for (int i = 0; i < nf; ++i) localFree[freeList[i]] = i;
 
-            // Obtain fill-reducing column permutation of A^T A from SparseCholesky's symbolic analysis.
-            var cholSym = new SparseCholesky(nf);
-            for (int i = 0; i < nf; ++i) cholSym.Add(i, i, 1.0);
+            // Obtain fill-reducing column permutation of A^T A from symbolic Cholesky analysis (no numeric factorization).
+            var rowLower = new List<int>[nf];
             var fl = new List<int>(16);
             for (int t = 0; t < compVerts.Count; ++t) {
                 int k = compVerts[t];
@@ -954,13 +1179,42 @@ namespace g3
                 }
                 for (int a = 0; a < fl.Count; ++a)
                     for (int b = 0; b < a; ++b) {
-                        cholSym.Add(fl[a], fl[a], 1.0); cholSym.Add(fl[b], fl[b], 1.0); cholSym.Add(fl[a], fl[b], -1.0);
+                        int hi = fl[a] > fl[b] ? fl[a] : fl[b];
+                        int lo = fl[a] > fl[b] ? fl[b] : fl[a];
+                        if (rowLower[hi] == null) rowLower[hi] = new List<int>(8);
+                        rowLower[hi].Add(lo);
                     }
             }
-            if (!cholSym.Factorize()) return false;
-            int[] perm = cholSym.AnalysisArrays[0];
-            var iperm = new int[nf];
-            for (int k = 0; k < nf; ++k) iperm[perm[k]] = k;
+            var colCounts = new int[nf + 1];
+            for (int c = 0; c < nf; ++c) colCounts[c + 1] = 1; // diagonal always present
+            var mark = new int[nf];
+            for (int i = 0; i < nf; ++i) mark[i] = -1;
+            for (int r = 0; r < nf; ++r) {
+                var list = rowLower[r];
+                if (list == null) continue;
+                int w = 0;
+                for (int i = 0; i < list.Count; ++i) {
+                    int c = list[i];
+                    if (mark[c] != r) {
+                        mark[c] = r;
+                        list[w++] = c;
+                        colCounts[c + 1]++;
+                    }
+                }
+                if (w < list.Count) list.RemoveRange(w, list.Count - w);
+            }
+            for (int c = 0; c < nf; ++c) colCounts[c + 1] += colCounts[c];
+            var aColPtr = (int[])colCounts.Clone();
+            var aRow = new int[colCounts[nf]];
+            for (int c = 0; c < nf; ++c) aRow[colCounts[c]++] = c;
+            for (int r = 0; r < nf; ++r) {
+                var list = rowLower[r];
+                if (list == null) continue;
+                for (int i = 0; i < list.Count; ++i)
+                    aRow[colCounts[list[i]]++] = r;
+            }
+            var analysis = new CholeskyAnalysis(nf, 1, aColPtr, aRow, false, CholeskyDefaultOrdering.For(nf));
+            int[] iperm = analysis.IPerm;
 
             var invSqrtM = new double[compVerts.Count];
             var colMaxExp = new int[nf];
@@ -968,7 +1222,7 @@ namespace g3
             for (int t = 0; t < compVerts.Count; ++t) {
                 int k = compVerts[t];
                 double im = 1.0 / Math.Sqrt(mass[k]);
-                if (!MathUtil.IsFinite(im)) return false;
+                if (!MathUtil.IsFinite(im)) return QrOutcome.NumericalFailure;
                 invSqrtM[t] = im;
                 int imExp = MathUtil.FloorLog2(im);
                 foreach (var kv in rowsExact[k]) {
@@ -999,7 +1253,7 @@ namespace g3
                     int fi = localFree[kv.Key];
                     if (fi >= 0) {
                         double scaled = ScaleProd(im, kv.Value.Hi, colScaleExp[fi]);
-                        if (!MathUtil.IsFinite(scaled)) return false;
+                        if (!MathUtil.IsFinite(scaled)) return QrOutcome.NumericalFailure;
                         if (scaled != 0) { colsTmp.Add(iperm[fi]); valsTmp.Add(scaled); }
                     } else {
                         Vector3d dc = displacement[kv.Key];
@@ -1021,7 +1275,7 @@ namespace g3
                 rowBx[t] = -im * (cx.Hi + cx.Lo); rowBy[t] = -im * (cy.Hi + cy.Lo);
                 rowBz[t] = -im * (cz.Hi + cz.Lo); rowB1[t] = -im * (c1.Hi + c1.Lo);
                 if (!MathUtil.IsFinite(rowBx[t]) || !MathUtil.IsFinite(rowBy[t]) ||
-                    !MathUtil.IsFinite(rowBz[t]) || !MathUtil.IsFinite(rowB1[t])) return false;
+                    !MathUtil.IsFinite(rowBz[t]) || !MathUtil.IsFinite(rowB1[t])) return QrOutcome.NumericalFailure;
                 int fc = rowCols[t][0];
                 next[t] = head[fc]; head[fc] = t;
             }
@@ -1044,13 +1298,17 @@ namespace g3
                     while (wCols.Count > 0) {
                         int j = wCols[0]; double wj = wVals[0];
                         if (rCols[j] == null) {
+                            qrWork += wCols.Count;
+                            if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
                             curRNnz += wCols.Count;
-                            if (curRNnz > maxRNnz) return false;
+                            if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
                             rCols[j] = wCols.ToArray(); rVals[j] = wVals.ToArray();
                             rBx[j] = wx; rBy[j] = wy; rBz[j] = wz; rB1[j] = w1;
                             break;
                         }
                         int[] rjC = rCols[j]; double[] rjV = rVals[j];
+                        qrWork += rjC.Length + wCols.Count;
+                        if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
                         double rjj = rjV[0];
                         double cRot, sRot, rho;
                         if (Math.Abs(wj) > Math.Abs(rjj)) {
@@ -1097,7 +1355,7 @@ namespace g3
                             if (nw != 0) { nWCols.Add(cw); nWVals.Add(nw); }
                         }
                         curRNnz += nRCols.Count - rjC.Length;
-                        if (curRNnz > maxRNnz) return false;
+                        if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
                         rCols[j] = nRCols.ToArray(); rVals[j] = nRVals.ToArray();
                         var tc = wCols; wCols = nWCols; nWCols = tc;
                         var tv = wVals; wVals = nWVals; nWVals = tv;
@@ -1111,7 +1369,7 @@ namespace g3
             }
 
             for (int j = 0; j < nf; ++j)
-                if (rCols[j] == null || !(rVals[j][0] > 0) || !MathUtil.IsFinite(rVals[j][0])) return false;
+                if (rCols[j] == null || !(rVals[j][0] > 0) || !MathUtil.IsFinite(rVals[j][0])) return QrOutcome.NumericalFailure;
 
             var yx = new double[nf]; var yy = new double[nf]; var yz = new double[nf]; var y1 = new double[nf];
             for (int j = nf - 1; j >= 0; --j) {
@@ -1124,7 +1382,7 @@ namespace g3
                 double invD = 1.0 / rv[0];
                 yx[j] = sx * invD; yy[j] = sy * invD; yz[j] = sz * invD; y1[j] = s1 * invD;
                 if (!MathUtil.IsFinite(yx[j]) || !MathUtil.IsFinite(yy[j]) ||
-                    !MathUtil.IsFinite(yz[j]) || !MathUtil.IsFinite(y1[j])) return false;
+                    !MathUtil.IsFinite(yz[j]) || !MathUtil.IsFinite(y1[j])) return QrOutcome.NumericalFailure;
             }
 
             // Copy initial QR solution into component vertices and apply Bjorck CSNE refinement with DD residuals.
@@ -1136,7 +1394,7 @@ namespace g3
                     ExactPoint3.ScaleB(yy[k], csExp),
                     ExactPoint3.ScaleB(yz[k], csExp));
                 double init1 = ExactPoint3.ScaleB(y1[k], csExp);
-                if (!initU.IsFinite || !MathUtil.IsFinite(init1)) return false;
+                if (!initU.IsFinite || !MathUtil.IsFinite(init1)) return QrOutcome.NumericalFailure;
                 displacement[freeList[i]] = initU;
                 onesFree[i] = init1;
             }
@@ -1174,7 +1432,7 @@ namespace g3
                     zx[j] = gx[j].Hi + gx[j].Lo; zy[j] = gy[j].Hi + gy[j].Lo;
                     zz[j] = gz[j].Hi + gz[j].Lo; z1[j] = g1[j].Hi + g1[j].Lo;
                     if (!MathUtil.IsFinite(zx[j]) || !MathUtil.IsFinite(zy[j]) ||
-                        !MathUtil.IsFinite(zz[j]) || !MathUtil.IsFinite(z1[j])) return false;
+                        !MathUtil.IsFinite(zz[j]) || !MathUtil.IsFinite(z1[j])) return QrOutcome.NumericalFailure;
                 }
                 // Forward substitution: R^T z = g
                 for (int j = 0; j < nf; ++j) {
@@ -1197,7 +1455,7 @@ namespace g3
                     double invD = 1.0 / rv[0];
                     dyx[j] = sx * invD; dyy[j] = sy * invD; dyz[j] = sz * invD; dy1[j] = s1 * invD;
                     if (!MathUtil.IsFinite(dyx[j]) || !MathUtil.IsFinite(dyy[j]) ||
-                        !MathUtil.IsFinite(dyz[j]) || !MathUtil.IsFinite(dy1[j])) return false;
+                        !MathUtil.IsFinite(dyz[j]) || !MathUtil.IsFinite(dy1[j])) return QrOutcome.NumericalFailure;
                 }
                 double stepMax = 0, step1 = 0;
                 for (int i = 0; i < nf; ++i) {
@@ -1207,7 +1465,7 @@ namespace g3
                         ExactPoint3.ScaleB(dyy[k], csExp),
                         ExactPoint3.ScaleB(dyz[k], csExp));
                     double d1 = ExactPoint3.ScaleB(dy1[k], csExp);
-                    if (!duv.IsFinite || !MathUtil.IsFinite(d1)) return false;
+                    if (!duv.IsFinite || !MathUtil.IsFinite(d1)) return QrOutcome.NumericalFailure;
                     displacement[freeList[i]] += duv;
                     onesFree[i] += d1;
                     stepMax = Math.Max(stepMax, MaxAbs(duv));
@@ -1218,13 +1476,16 @@ namespace g3
             }
             qrTransErr = 0;
             for (int i = 0; i < nf; ++i) qrTransErr = Math.Max(qrTransErr, Math.Abs(onesFree[i] - 1.0));
-            return MathUtil.IsFinite(qrTransErr) && qrTransErr <= relTol && MathUtil.IsFinite(qrStepErr) && qrStepErr <= relTol;
+            return (MathUtil.IsFinite(qrTransErr) && qrTransErr <= relTol && MathUtil.IsFinite(qrStepErr) && qrStepErr <= relTol)
+                ? QrOutcome.Success
+                : QrOutcome.NumericalFailure;
         }
 
         /// <summary>Compute from the current mesh and handle targets; repeated calls do not mutate the input.</summary>
         public ResultInfo Compute(IReadOnlyDictionary<int, Vector3d> handles)
         {
             LastSolvePath = SolvePath.None;
+            LastQrWork = 0;
             var result = new ResultInfo { Status = Status.InvalidInput, Residual = double.NaN };
             if (Mesh == null || Mesh.VertexCount == 0 || handles == null || Options == null ||
                 !(Options.RelativeTolerance > 0) || !MathUtil.IsFinite(Options.RelativeTolerance) || Options.MaxMatrixContributions <= 0) return result;
@@ -1326,6 +1587,7 @@ namespace g3
                 }
                 int root = componentRoot[i]; motionScale[root] = Math.Max(motionScale[root], MaxAbs(displacement[i]));
             }
+            bool activeX = false, activeY = false, activeZ = false;
             foreach (var h in handles) {
                 int i = lookup[h.Key]; if (!active[i]) continue;
                 double s = motionScale[componentRoot[i]];
@@ -1333,10 +1595,15 @@ namespace g3
                 Vector3d before = displacement[i]; displacement[i] /= s;
                 if ((before.x != 0 && displacement[i].x == 0) || (before.y != 0 && displacement[i].y == 0) ||
                     (before.z != 0 && displacement[i].z == 0)) { result.Status = Status.NumericalRange; return result; }
+                if (displacement[i].x != 0) activeX = true;
+                if (displacement[i].y != 0) activeY = true;
+                if (displacement[i].z != 0) activeZ = true;
             }
             if (count > 0) {
                 var chol = new SparseCholesky(count);
                 var bx = new double[count]; var by = new double[count]; var bz = new double[count];
+                var bOnes = new double[count];
+                bool bOnesOverflow = false;
                 for (int k = 0; k < n; ++k)
                     if (rows[k].Count > 0 && (!(mass[k] > 0) || !MathUtil.IsFinite(mass[k]))) { result.Status = Status.NumericalRange; return result; }
                 bool qOverflow = false;
@@ -1344,14 +1611,25 @@ namespace g3
                 for (int k = 0; k < n && !qOverflow; ++k) {
                     if (rows[k].Count == 0) continue; // fixed isolated vertex
                     var entries = new List<KeyValuePair<int, double>>(rows[k]);
+                    bool compMoves = motionScale[componentRoot[k]] > 0;
                     Vector3d constrained = Vector3d.Zero;
-                    foreach (var e in entries) if (fixedV[e.Key]) constrained += e.Value * displacement[e.Key];
+                    double constrainedOne = 0;
+                    foreach (var e in entries) if (fixedV[e.Key]) {
+                        constrained += e.Value * displacement[e.Key];
+                        if (compMoves) constrainedOne += e.Value;
+                    }
+                    if (compMoves && !MathUtil.IsFinite(constrainedOne)) bOnesOverflow = true;
                     for (int i = 0; i < entries.Count && !qOverflow; ++i) {
                         int v = entries[i].Key, vi = free[v]; if (vi < 0) continue;
                         double factor = entries[i].Value / mass[k];
                         Vector3d rhs = -factor * constrained;
                         if (!rhs.IsFinite || !MathUtil.IsFinite(factor)) { qOverflow = true; break; }
                         bx[vi] += rhs.x; by[vi] += rhs.y; bz[vi] += rhs.z;
+                        if (compMoves && !bOnesOverflow) {
+                            double rhs1 = -factor * constrainedOne;
+                            if (!MathUtil.IsFinite(rhs1)) bOnesOverflow = true;
+                            else bOnes[vi] += rhs1;
+                        }
                         for (int j = 0; j <= i; ++j) {
                             int uj = free[entries[j].Key]; if (uj < 0) continue;
                             double value = factor * entries[j].Value;
@@ -1365,20 +1643,25 @@ namespace g3
                 for (int c = 0; c < activeComponents.Count; ++c)
                     if (motionScale[activeComponents[c].Root] > 0) { anyMoving = true; break; }
 
-                bool needEscalate = qOverflow || !chol.Factorize();
+                bool cholFactorized = !qOverflow && chol.Factorize();
+                bool fastSolutionFinite = true;
+                double[] solOnes = null;
+                bool needEscalate = !cholFactorized;
+                double escalateTol = Math.Max(Options.RelativeTolerance, 1e-14);
+                double residualEscalateTol = Math.Max(Options.RelativeTolerance, 1e-15);
                 if (!needEscalate) {
                     var x = new double[count]; var y = new double[count]; var z = new double[count];
-                    chol.Solve(bx, x); chol.Solve(by, y); chol.Solve(bz, z);
+                    if (activeX) chol.Solve(bx, x);
+                    if (activeY) chol.Solve(by, y);
+                    if (activeZ) chol.Solve(bz, z);
                     for (int i = 0; i < n; ++i) if (free[i] >= 0) {
                         int j = free[i]; displacement[i] = new Vector3d(x[j], y[j], z[j]);
-                        if (!displacement[i].IsFinite) { needEscalate = true; break; }
+                        if (!displacement[i].IsFinite) { fastSolutionFinite = false; needEscalate = true; break; }
                     }
                     result.Residual = Stationarity(rows, mass, free, displacement);
                     if (!needEscalate && anyMoving) {
-                        double escalateTol = Math.Max(Options.RelativeTolerance, 1e-14);
-                        double residualEscalateTol = Math.Max(Options.RelativeTolerance, 1e-15);
-                        double transErr = ConstantProbeError(rows, mass, free, fixedV, motionScale, componentRoot, chol, count);
-                        double stepErr = RefinementStepError(rows, mass, free, displacement, chol, count);
+                        double transErr = ConstantProbeError(bOnes, bOnesOverflow, motionScale, componentRoot, free, chol, count, out solOnes);
+                        double stepErr = RefinementStepError(rows, mass, free, displacement, chol, count, activeX, activeY, activeZ);
                         if (!MathUtil.IsFinite(transErr) || transErr > escalateTol ||
                             !MathUtil.IsFinite(stepErr) || stepErr > escalateTol ||
                             !MathUtil.IsFinite(result.Residual) || result.Residual > residualEscalateTol) {
@@ -1392,30 +1675,50 @@ namespace g3
                 if (!needEscalate) {
                     if (count > 0) LastSolvePath = SolvePath.FastCholesky;
                 } else {
+                    result.Residual = double.NaN;
                     Dictionary<int, DD>[] rowsDD; Dictionary<int, double>[] rowsExact;
                     if (!AssembleExactRowSumLaplacian(Mesh, lookup, active, rest, out rowsDD, out rowsExact)) {
                         result.Status = Status.NumericalRange; return result;
                     }
-                    for (int i = 0; i < n; ++i) if (free[i] >= 0) displacement[i] = Vector3d.Zero;
-                    bool usedSchur = false;
-                    bool usedSparseQR = false;
-                    for (int c = 0; c < activeComponents.Count; ++c) {
-                        var comp = activeComponents[c];
-                        if (motionScale[comp.Root] == 0) continue;
-                        if (TrySolveComponentSchur(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement, Options.RelativeTolerance)) {
-                            usedSchur = true;
-                        } else if (TrySolveComponentSparseQR(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement, Options.RelativeTolerance, Options.MaxMatrixContributions)) {
-                            usedSparseQR = true;
-                        } else {
-                            result.Status = Status.LinearSolveFailed; return result;
+                    double refinedRes;
+                    if (anyMoving && cholFactorized && fastSolutionFinite && solOnes != null &&
+                        TryRefineFastCholesky(rowsDD, rowsExact, mass, free, motionScale, componentRoot, chol, count,
+                            displacement, solOnes, activeX, activeY, activeZ, Options.RelativeTolerance, escalateTol, residualEscalateTol, out refinedRes)) {
+                        result.Residual = refinedRes;
+                        LastSolvePath = SolvePath.FastCholeskyRefined;
+                    } else {
+                        for (int i = 0; i < n; ++i) if (free[i] >= 0) displacement[i] = Vector3d.Zero;
+                        long maxQrWork = Options.MaxMatrixContributions <= long.MaxValue / QrWorkPerContribution
+                            ? Options.MaxMatrixContributions * QrWorkPerContribution
+                            : long.MaxValue;
+                        long qrWork = 0;
+                        bool usedSchur = false;
+                        bool usedSparseQR = false;
+                        for (int c = 0; c < activeComponents.Count; ++c) {
+                            var comp = activeComponents[c];
+                            if (motionScale[comp.Root] == 0) continue;
+                            if (TrySolveComponentSchur(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement, Options.RelativeTolerance)) {
+                                usedSchur = true;
+                            } else {
+                                QrOutcome qrOutcome = TrySolveComponentSparseQR(comp.Verts, fixedV, rowsDD, rowsExact, mass, displacement,
+                                    Options.RelativeTolerance, Options.MaxMatrixContributions, ref qrWork, maxQrWork);
+                                if (qrOutcome == QrOutcome.Success) {
+                                    usedSparseQR = true;
+                                } else {
+                                    LastQrWork = qrWork;
+                                    result.Status = qrOutcome == QrOutcome.ResourceLimit ? Status.ResourceLimit : Status.LinearSolveFailed;
+                                    return result;
+                                }
+                            }
                         }
+                        LastQrWork = qrWork;
+                        if (usedSparseQR) LastSolvePath = SolvePath.EscalatedSparseQR;
+                        else if (usedSchur) LastSolvePath = SolvePath.EscalatedSchur;
+                        for (int i = 0; i < n; ++i) if (free[i] >= 0 && !displacement[i].IsFinite) {
+                            result.Status = Status.NonFiniteResult; return result;
+                        }
+                        result.Residual = Stationarity(rowsExact, mass, free, displacement);
                     }
-                    if (usedSparseQR) LastSolvePath = SolvePath.EscalatedSparseQR;
-                    else if (usedSchur) LastSolvePath = SolvePath.EscalatedSchur;
-                    for (int i = 0; i < n; ++i) if (free[i] >= 0 && !displacement[i].IsFinite) {
-                        result.Status = Status.NonFiniteResult; return result;
-                    }
-                    result.Residual = Stationarity(rowsExact, mass, free, displacement);
                 }
 
                 result.Iterations = 1;
