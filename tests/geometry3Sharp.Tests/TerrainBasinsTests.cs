@@ -81,14 +81,22 @@ namespace geometry3Sharp.Tests
             }
             public static Rat Of(double v)
             {
-                Assert.True(v == Math.Floor(v) || (v * 2 == Math.Floor(v * 2)), "oracle inputs are halves");
-                return new Rat(new BigInteger(v * 2), 2);
+                // every finite double is exactly mantissa * 2^exponent
+                Assert.True(!double.IsNaN(v) && !double.IsInfinity(v));
+                long bits = BitConverter.DoubleToInt64Bits(v);
+                bool neg = bits < 0;
+                int exp = (int)((bits >> 52) & 0x7FF);
+                long man = bits & 0xFFFFFFFFFFFFFL;
+                if (exp == 0) exp++; else man |= 1L << 52;
+                exp -= 1075;
+                BigInteger num = new BigInteger(man) * (neg ? -1 : 1);
+                return exp >= 0 ? new Rat(num * BigInteger.Pow(2, exp), 1) : new Rat(num, BigInteger.Pow(2, -exp));
             }
             public static Rat operator +(Rat a, Rat b) => new Rat(a.N * b.D + b.N * a.D, a.D * b.D);
             public static Rat operator -(Rat a, Rat b) => new Rat(a.N * b.D - b.N * a.D, a.D * b.D);
             public static Rat operator *(Rat a, Rat b) => new Rat(a.N * b.N, a.D * b.D);
             public static Rat operator /(Rat a, Rat b) => new Rat(a.N * b.D, a.D * b.N);
-            public double ToDouble() => (double)new System.Numerics.BigInteger(1) * (double)N / (double)D;
+            public double ToDouble() => Math.ScaleB((double)((N << 200) / D), -200);   // 200 extra bits: exact enough for any ratio the tests use
             public static bool Less(Rat a, Rat b) => (a - b).N.Sign < 0;
             public static Rat Min(Rat a, Rat b) => Less(a, b) ? a : b;
         }
@@ -199,6 +207,34 @@ namespace geometry3Sharp.Tests
                 return total;
             }
 
+            /// <summary> the exact area of the triangle in the plane (half the absolute cross product of exact differences of the coordinates) </summary>
+            Rat TriArea(int a, int b, int c)
+            {
+                Rat cross = (Rat.Of(X[b]) - Rat.Of(X[a])) * (Rat.Of(Y[c]) - Rat.Of(Y[a])) - (Rat.Of(Y[b]) - Rat.Of(Y[a])) * (Rat.Of(X[c]) - Rat.Of(X[a]));
+                return new Rat(BigInteger.Abs(cross.N), cross.D * 2);
+            }
+
+            /// <summary>
+            /// the same exact measure with another way to pick the triangles of a lake: a triangle belongs to it when ANY of its corners below the level is a vertex of the lake
+            /// (the part of a triangle below a level is convex, so all its corners below the level lie in one lake). The library and <see cref="Measure"/> use the lowest corner.
+            /// </summary>
+            public (double volume, double area) MeasureByTouch(IEnumerable<HashSet<int>> comps, double level)
+            {
+                var inSet = new HashSet<int>(comps.SelectMany(c => c));
+                Rat vol = new Rat(0, 1), area = new Rat(0, 1);
+                Rat h = Rat.Of(level);
+                foreach (var (a, b, c) in Tris) {
+                    bool touches = (Z[a] < level && inSet.Contains(a)) || (Z[b] < level && inSet.Contains(b)) || (Z[c] < level && inSet.Contains(c));
+                    if (!touches) continue;
+                    Rat ar = TriArea(a, b, c);
+                    if (ar.N.IsZero) continue;
+                    var zs = new[] { Z[a], Z[b], Z[c] }.OrderBy(z => z).ToArray();
+                    vol = vol + ExactVolume(ar, Rat.Of(zs[0]), Rat.Of(zs[1]), Rat.Of(zs[2]), h, true);
+                    area = area + ExactVolume(ar, Rat.Of(zs[0]), Rat.Of(zs[1]), Rat.Of(zs[2]), h, false);
+                }
+                return (vol.ToDouble(), area.ToDouble());
+            }
+
             public (double volume, double area) Measure(IEnumerable<HashSet<int>> comps, double level)
             {
                 var inSet = new HashSet<int>(comps.SelectMany(c => c));
@@ -206,7 +242,7 @@ namespace geometry3Sharp.Tests
                 foreach (var (a, b, c) in Tris) {
                     int low = new[] { a, b, c }.OrderBy(v => Pos[v]).First();
                     if (!inSet.Contains(low)) continue;
-                    Rat ar = new Rat(new BigInteger(Math.Abs((X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]))), 2);
+                    Rat ar = TriArea(a, b, c);
                     if (ar.N.IsZero) continue;
                     var zs = new[] { Z[a], Z[b], Z[c] }.OrderBy(z => z).ToArray();
                     Rat h = Rat.Of(level);
@@ -477,6 +513,131 @@ namespace geometry3Sharp.Tests
                     if (o.Z[v] < level) { Assert.True(nd >= 0); Assert.Contains(b.Nodes[nd].MinVertex, o.Component(v, level)); }
                     else Assert.Equal(-1, nd);
                 }
+        }
+
+        /// <summary> the whole tree against the oracle: leaves are the local minima, spill vertices by minimax search, every vertex in one lake, and the volume and area of every node at several levels with both ways of assigning triangles </summary>
+        static TerrainBasins VerifyWholeTree(DMesh3 m)
+        {
+            var b = Run(m);
+            var o = new Oracle(m);
+            var minima = Enumerable.Range(0, o.V).Where(v => o.Adj[v].Count > 0 && o.IsLocalMin(v)).ToList();
+            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside).ToList();
+            Assert.Equal(minima.OrderBy(v => v), leaves.Select(l => l.MinVertex).OrderBy(v => v));
+            foreach (var leaf in leaves) {
+                int sv = o.SpillVertexOfMinimum(leaf.MinVertex);
+                Assert.Equal(sv, leaf.SpillVertex);
+                Assert.Equal(o.Z[sv], leaf.SpillLevel);
+            }
+            foreach (var node in b.Nodes.Where(n => !n.IsOutside)) {
+                var minsUnder = LeafMinimaUnder(b, node.Id);
+                foreach (double level in new[] { node.Level + 0.25, node.Level + 0.5, node.Level + 1.5, node.Level + 6.0 }) {
+                    var comps = new List<HashSet<int>>();
+                    foreach (int mv in minsUnder) {
+                        if (!(o.Z[mv] < level)) continue;
+                        if (comps.All(x => !x.Contains(mv))) comps.Add(o.Component(mv, level));
+                    }
+                    var lowest = o.Measure(comps, level);
+                    var touch = o.MeasureByTouch(comps, level);
+                    Assert.Equal(lowest.volume, touch.volume);   // the two assignments are the same exact number
+                    Assert.Equal(lowest.area, touch.area);
+                    double v = b.VolumeBelow(node.Id, level), a = b.AreaBelow(node.Id, level);
+                    Assert.True(Math.Abs(v - touch.volume) <= 1e-12 * Math.Max(1.0, touch.volume), $"volume node {node.Id} level {level}: {v} vs {touch.volume}");
+                    Assert.True(Math.Abs(a - touch.area) <= 1e-12 * Math.Max(1.0, touch.area), $"area node {node.Id} level {level}: {a} vs {touch.area}");
+                    foreach (var c in comps) Assert.Single(c.Select(vv => b.NodeAtLevel(vv, level)).Distinct());
+                }
+            }
+            return b;
+        }
+
+        /// <summary> a jittered grid (irregular triangles, non-integer heights, a high rim) </summary>
+        static DMesh3 JitteredTin(int n, int seed)
+        {
+            var rnd = new Random(seed);
+            var m = new DMesh3();
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    bool rim = i == 0 || j == 0 || i == n || j == n;
+                    double jx = rim ? 0.0 : 0.4 * (rnd.NextDouble() - 0.5), jy = rim ? 0.0 : 0.4 * (rnd.NextDouble() - 0.5);
+                    m.AppendVertex(new Vector3d(i + jx, j + jy, rim ? 12.0 : 10.0 * rnd.NextDouble()));
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i, b = a + 1, c = a + n + 2, d = a + n + 1;
+                    if (((i * 7 + j * 3) & 1) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void IrregularTin_TheLowestCornerAndTheAnyCornerAssignmentsAgreeWithTheLibrary(int seed)
+        {
+            VerifyWholeTree(JitteredTin(9, seed));
+        }
+
+        [Fact]
+        public void BowtieVertex_TwoFansSharingOneVertex_AreTwoPitsThatMeetAtThatVertex()
+        {
+            // two pyramids with floors at 0 and 1 and rims at 10; they share the rim vertex S (height 4), which is a bowtie vertex of the mesh
+            var m = new DMesh3();
+            int cA = m.AppendVertex(new Vector3d(0, 0, 0));
+            int s = m.AppendVertex(new Vector3d(2, 0, 4));
+            int[] ra = { m.AppendVertex(new Vector3d(0, 2, 10)), m.AppendVertex(new Vector3d(-2, 0, 10)), m.AppendVertex(new Vector3d(0, -2, 10)) };
+            int cB = m.AppendVertex(new Vector3d(4, 0, 1));
+            int[] rb = { m.AppendVertex(new Vector3d(4, 2, 10)), m.AppendVertex(new Vector3d(6, 0, 10)), m.AppendVertex(new Vector3d(4, -2, 10)) };
+            int[] fa = { s, ra[0], ra[1], ra[2], s }, fb = { s, rb[2], rb[1], rb[0], s };
+            for (int i = 0; i < 4; ++i) Assert.True(m.AppendTriangle(cA, fa[i], fa[i + 1]) >= 0);
+            for (int i = 0; i < 4; ++i) Assert.True(m.AppendTriangle(cB, fb[i], fb[i + 1]) >= 0);
+            // the fans touch only at S: no edge is shared, so S has two separate triangle fans around it
+            var b = VerifyWholeTree(m);
+            Assert.Equal(2, b.LeafCount - b.Nodes.Count(n => n.IsLeaf && !n.IsOutside && n.MinHeight >= 10));   // the two floors are the only depressions that matter
+            int lakeA = b.NodeAtLevel(cA, 3.9), lakeB = b.NodeAtLevel(cB, 3.9);
+            Assert.True(lakeA >= 0 && lakeB >= 0 && lakeA != lakeB);   // below S the pits are separate lakes
+            Assert.NotEqual(-1, b.NodeAtLevel(s, 4.5));
+            Assert.Equal(b.NodeAtLevel(cA, 4.5), b.NodeAtLevel(cB, 4.5));   // above S (a mesh vertex both fans share) one lake
+        }
+
+        [Fact]
+        public void NonManifoldEdge_IsNotRepresentableInADMesh3_SoTheTreeIsBuiltFromWhatIsThere()
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(1, 0, 3)), c = m.AppendVertex(new Vector3d(0, 1, 3));
+            int d = m.AppendVertex(new Vector3d(0, -1, 3)), e = m.AppendVertex(new Vector3d(0, 0, 5));
+            Assert.True(m.AppendTriangle(a, b, c) >= 0);
+            Assert.True(m.AppendTriangle(b, a, d) >= 0);
+            Assert.True(m.AppendTriangle(a, b, e) < 0);   // a third triangle on the edge a-b: DMesh3 refuses it, so a non-manifold edge cannot reach TerrainBasins
+            var t = Run(m);
+            Assert.Equal(TerrainBasinsStatus.Ok, t.Status);
+            Assert.Equal(1, t.LeafCount);
+        }
+
+        [Fact]
+        public void VertexIdGaps_RemovedVerticesChangeNothing_NotTheTreeNorABitOfAVolume()
+        {
+            var plain = JitteredTin(9, 5);
+            // the same terrain with a removed vertex between every two vertices: MaxVertexID is about twice the vertex count and ids keep their order
+            var gapped = new DMesh3();
+            var map = new int[plain.MaxVertexID];
+            var dummies = new List<int>();
+            for (int v = 0; v < plain.MaxVertexID; ++v) {
+                map[v] = gapped.AppendVertex(plain.GetVertex(v));
+                dummies.Add(gapped.AppendVertex(new Vector3d(1000 + v, 1000, 0)));
+            }
+            foreach (int t in plain.TriangleIndices()) { var tr = plain.GetTriangle(t); Assert.True(gapped.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]) >= 0); }
+            foreach (int dv in dummies) Assert.Equal(MeshResult.Ok, gapped.RemoveVertex(dv));
+            Assert.True(gapped.MaxVertexID >= 2 * gapped.VertexCount - 1);
+            var bp = VerifyWholeTree(plain);
+            var bg = VerifyWholeTree(gapped);
+            Assert.Equal(bp.Nodes.Count, bg.Nodes.Count);
+            foreach (var n in bp.Nodes.Where(n => !n.IsOutside)) {
+                int g = bg.NodeAtLevel(map[n.MinVertex], n.Level + 1.0), p = bp.NodeAtLevel(n.MinVertex, n.Level + 1.0);
+                Assert.True(g >= 0 && p >= 0);
+                foreach (double level in new[] { n.Level + 0.5, n.Level + 1.0, 7.0 })
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(bp.VolumeBelow(p, level)), BitConverter.DoubleToInt64Bits(bg.VolumeBelow(g, level)));
+            }
         }
 
         [Theory]
