@@ -232,7 +232,7 @@ namespace gs
         /// is the result. A result that closes without this tier is unchanged bit for bit; nothing runs if AlignCreases is already on.
         /// </summary>
         public bool RetryAlignCreases = false;
-        /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45, 75) </summary>
+        /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45; 75 closed none of 72 unseen failures and 1 of 163 in sample) </summary>
         public double[] AlignCreasesLadder = { 60, 45 };
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
         public bool FeaturePreservingRemeshedCopy = false;
@@ -795,6 +795,7 @@ namespace gs
                 second.CreaseAngleDegrees = angle;
                 second.RetryAlignCreases = false;     // (no further level)
                 second.ComputeCore();
+                AlignCreasesRunProbe?.Invoke(second, angle);
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
                 AlignCreasesRung = angle;
@@ -802,6 +803,9 @@ namespace gs
             }
             return false;
         }
+
+        /// <summary> (tests) called with the run of a rung of RetryAlignCreases and its angle before the result is judged, so that a test can replace the result; null (default) changes nothing </summary>
+        internal Action<QuadRemesher, double> AlignCreasesRunProbe;
 
         /// <summary> (tests) called with the run of RetryAdaptedEdge before its result is judged, so that a test can replace the result of a run that succeeded; null (default) changes nothing </summary>
         internal Action<QuadRemesher> AdaptedRunProbe;

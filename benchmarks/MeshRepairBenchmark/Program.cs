@@ -227,6 +227,15 @@ class Program
                     r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
                     r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
                     r["manifold"] = pm.IsManifold;
+                    // components of the result (faces joined by shared vertices) and its area over the input's area (a result with several components or a ratio far from 1 is not the input's surface)
+                    try {
+                        DMesh3 cm = qr.Result.ToDMesh3(out int[] _t2f);
+                        var cc = new MeshConnectedComponents(cm); cc.FindConnectedT(); r["comps"] = cc.Components.Count;
+                        double ia = 0, ra = 0;
+                        foreach (int t in qin.TriangleIndices()) ia += qin.GetTriArea(t);
+                        foreach (int t in cm.TriangleIndices()) ra += cm.GetTriArea(t);
+                        r["area_ratio"] = ia > 0 ? ra / ia : 0.0;
+                    } catch (Exception ex) { r["comps_exception"] = ex.GetType().Name; }
                     // BENCH_QUAD_DEV=1: vertex-sampled two-sided deviation between the result (fan-triangulated) and the input, over the target edge (dev_ab: result vertices to the input, dev_ba: input vertices to the result; max and RMS)
                     if (Environment.GetEnvironmentVariable("BENCH_QUAD_DEV") == "1" && qr.Status == QuadRemeshStatus.Success) {
                         try {

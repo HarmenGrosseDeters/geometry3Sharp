@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -117,6 +118,129 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, q.Status);
             double dev = q.ResultDeviation(out double rms);
             Assert.InRange(dev, 0.0, 1.0); Assert.InRange(rms, 0.0, dev);
+        }
+
+        // ---- the ladder path itself (slab: refused by the default, 2 x 100 x 100; the probe stands in for a rung that closes or does not) ----
+
+        static DMesh3 SlabIn() => QuadRemesherAdaptedEdgeTests.Slab(2.0, 32);
+        static double SlabEdge(DMesh3 m) => 0.06 * m.GetBounds().DiagonalLength;
+
+        // a closed polygon mesh of Euler characteristic 2 that covers a sliver of the slab (it passes the topology check, not the coverage check)
+        static DPolyMesh Cube()
+        {
+            var cube = new DPolyMesh();
+            foreach (int i in Enumerable.Range(0, 8)) cube.AppendVertex(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            foreach (int[] f in new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } })
+                cube.AppendFace(new List<int>(f), 0);
+            return cube;
+        }
+
+        static QuadRemesher Good(DMesh3 m, double edge) => QuadRemesherAdaptedEdgeTests.Run(new DMesh3(m), edge, adapted: true);
+
+        static QuadRemesher Ladder(DMesh3 m, double edge, Action<QuadRemesher, double> probe, bool on = true) =>
+            new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = on, AlignCreasesRunProbe = probe };
+
+        // the first rung that closes is the result: the probe gives rung 60 a closed result of the right topology and coverage
+        [Fact]
+        public void Ladder_AcceptsTheFirstRungThatCloses()
+        {
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            QuadRemesher good = Good(m, edge);
+            Assert.Equal(QuadRemeshStatus.Success, good.Status);
+            var angles = new List<double>();
+            QuadRemesher q = Ladder(m, edge, (second, a) => { angles.Add(a); second.Status = QuadRemeshStatus.Success; second.Result = good.Result; });
+            q.Compute();
+            Assert.Equal(new double[] { 60 }, angles.ToArray());
+            Assert.Equal(QuadRemeshStatus.Success, q.Status);
+            Assert.Equal(60.0, q.AlignCreasesRung);
+            Assert.False(q.AlignCreases);
+            Assert.Equal(edge, q.TargetEdgeLength);
+            Assert.Equal(QuadRemesherAdaptedEdgeTests.HashOf(good), QuadRemesherAdaptedEdgeTests.HashOf(q));
+            QuadBooleanScenarioShapes.AssertClosed(q, 2, "slab");
+        }
+
+        // a rung whose result closes but covers a sliver is refused and the next rung is tried
+        [Fact]
+        public void Ladder_RefusesARungThatDoesNotCover_AndTriesTheNext()
+        {
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            QuadRemesher good = Good(m, edge);
+            var angles = new List<double>();
+            QuadRemesher q = Ladder(m, edge, (second, a) => {
+                angles.Add(a); second.Status = QuadRemeshStatus.Success;
+                second.Result = a == 60 ? Cube() : good.Result;
+            });
+            q.Compute();
+            Assert.Equal(new double[] { 60, 45 }, angles.ToArray());
+            Assert.Equal(45.0, q.AlignCreasesRung);
+            Assert.Equal(QuadRemesherAdaptedEdgeTests.HashOf(good), QuadRemesherAdaptedEdgeTests.HashOf(q));
+        }
+
+        // every rung refused: the instance is as the run without the ladder left it (fail closed), the options as set
+        [Fact]
+        public void Ladder_AllRungsRefused_LeavesTheDefaultRefusal()
+        {
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            QuadRemesher off = Ladder(m, edge, null, on: false); off.Compute();
+            Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
+            int n = 0;
+            QuadRemesher q = Ladder(m, edge, (second, a) => { ++n; second.Status = QuadRemeshStatus.Success; second.Result = Cube(); });
+            q.Compute();
+            Assert.Equal(2, n);
+            Assert.Equal(off.Status, q.Status);
+            Assert.Equal(0.0, q.AlignCreasesRung);
+            Assert.False(q.AlignCreases);
+            Assert.Equal(60.0 * 0 + 30.0, q.CreaseAngleDegrees);       // (the default angle: Adopt/rungs restore the options)
+            Assert.Equal(QuadRemesherAdaptedEdgeTests.HashOf(off), QuadRemesherAdaptedEdgeTests.HashOf(q));
+        }
+
+        // off: the probe is never called and a rung never runs
+        [Fact]
+        public void Ladder_Off_RunsNoRung()
+        {
+            DMesh3 m = SlabIn();
+            int n = 0;
+            QuadRemesher q = Ladder(m, SlabEdge(m), (second, a) => ++n, on: false); q.Compute();
+            Assert.Equal(0, n); Assert.Equal(0.0, q.AlignCreasesRung);
+        }
+
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
+
+        // invariance: the real ladder (no probe) on the slab decides the same in every exact frame (status, rung, topology, size); in the others a success is closed with the input's topology
+        [Theory, MemberData(nameof(Frames))]
+        public void Ladder_IsInvariantUnderSimilarities(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            QuadRemesher baseQr = Ladder(m, edge, null); baseQr.Compute();
+            QuadRemesher qr = Ladder(Invariance.Transformed(m, sim), sim.Scale * edge, null); qr.Compute();
+            if (sim.IsExact) {
+                Assert.Equal(baseQr.Status, qr.Status);
+                Assert.Equal(baseQr.AlignCreasesRung, qr.AlignCreasesRung);
+                if (baseQr.Status == QuadRemeshStatus.Success) {
+                    Assert.Equal(QuadBooleanScenarioShapes.Hash(baseQr.Result), QuadBooleanScenarioShapes.Hash(qr.Result, sim.Scale));
+                }
+            } else if (qr.Status == QuadRemeshStatus.Success)
+                Assert.Equal(2, PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic);
+        }
+
+        // reuse (Compute twice on one instance), determinism (a second instance) and serial equals parallel
+        [Fact]
+        public void Ladder_IsReusableDeterministicAndSerialEqualsParallel()
+        {
+            DMesh3 m = SlabIn(); double edge = SlabEdge(m);
+            QuadRemesher good = Good(m, edge);
+            Action<QuadRemesher, double> probe = (s, a) => { s.Status = QuadRemeshStatus.Success; s.Result = Good(m, edge).Result; };
+            QuadRemesher a1 = Ladder(m, edge, probe); a1.Compute();
+            ulong h = QuadRemesherAdaptedEdgeTests.HashOf(a1);
+            a1.Compute();
+            Assert.Equal(h, QuadRemesherAdaptedEdgeTests.HashOf(a1)); Assert.Equal(60.0, a1.AlignCreasesRung);
+            QuadRemesher a2 = Ladder(m, edge, probe); a2.Compute();
+            Assert.Equal(h, QuadRemesherAdaptedEdgeTests.HashOf(a2));
+            QuadRemesher a3 = Ladder(m, edge, probe); a3.Parallel = false; a3.Compute();
+            Assert.Equal(h, QuadRemesherAdaptedEdgeTests.HashOf(a3));
+            a1.RetryAlignCreases = false; a1.Compute();
+            Assert.Equal(0.0, a1.AlignCreasesRung); Assert.Equal(QuadRemeshStatus.NoFaces, a1.Status);
         }
     }
 }
