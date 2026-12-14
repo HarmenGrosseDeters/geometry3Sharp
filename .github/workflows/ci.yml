@@ -760,7 +760,7 @@ jobs:
           fi
           if [ "$FULL" != true ]; then
             state=pending; desc="label full-ci not set: the full matrix has not run on this head"
-          elif [ "$LINUX" = success ] && ok "$LINUX_TOOLS" && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM"; then
+          elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM" && ok "$LINUX_TOOLS"; then
             state=success; desc="full matrix passed on this head"
             [ "$EVENT" = workflow_dispatch ] && desc="manual full run passed on this head (no PR: new-tests-on-base and determinism not run)"
           else
