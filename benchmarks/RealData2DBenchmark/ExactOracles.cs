@@ -306,6 +306,7 @@ namespace RealData2DBenchmark
                 double icErr = 1e-10 * icPerm;
 
                 if (double.IsFinite(oErr) && double.IsFinite(icErr) &&
+                    oPerm >= 1e-290 && icPerm >= 1e-290 &&
                     Math.Abs(o) > oErr && Math.Abs(ic) > icErr)
                 {
                     return (o > 0.0) ? (ic > 0.0) : (ic < 0.0);

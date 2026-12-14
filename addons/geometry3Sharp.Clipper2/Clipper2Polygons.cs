@@ -452,7 +452,7 @@ namespace g3.Clipper2
             return InternalClipper.ExactTwiceArea(p).Sign > 0;
         }
 
-        static bool TryExecuteSpatialTreeUnion(
+        internal static bool TryExecuteSpatialTreeUnion(
             ClipType op, Clipper2Options options, Paths64 subject, Paths64 clip, Paths64 openSubject, Clipper2Result result)
         {
             if (op != ClipType.Union || openSubject != null || options.PreserveCollinear)

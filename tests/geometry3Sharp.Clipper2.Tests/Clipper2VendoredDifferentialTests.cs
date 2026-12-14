@@ -331,6 +331,7 @@ namespace geometry3Sharp.Clipper2.Tests
                         if (d < bestIp) { bestIp = d; match = ip; }
                     }
                     Assert.True(match.HasValue && bestIp <= 1.0, where + ": displaced vendored vertex " + q + " is " + bestIp + " from exact intersection");
+                    Assert.True(pOut.Any(p => p.Count > 0), where + ": package output empty when vendored output had displaced vertex");
                     double pkgDist = pOut.SelectMany(p => p).Min(pv => PtDist(pv, match.Value));
                     Assert.True(pkgDist > 2.0, where + ": package vertex near exact intersection (" + pkgDist + "), unexpected divergence");
                 }
@@ -345,6 +346,7 @@ namespace geometry3Sharp.Clipper2.Tests
                         if (d < bestIp) { bestIp = d; match = ip; }
                     }
                     Assert.True(match.HasValue && bestIp > 2.0, where + ": unexpected displaced package vertex " + p + " near exact intersection");
+                    Assert.True(vOut.Any(vp => vp.Count > 0), where + ": vendored output empty when package output had displaced vertex");
                     double vendDist = vOut.SelectMany(vp => vp).Min(vv => PtDist(vv, match.Value));
                     Assert.True(vendDist <= 1.0, where + ": vendored vertex missing at displaced package crossing (" + vendDist + ")");
                 }

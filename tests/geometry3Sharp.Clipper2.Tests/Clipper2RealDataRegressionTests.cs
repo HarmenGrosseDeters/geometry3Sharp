@@ -359,16 +359,75 @@ namespace geometry3Sharp.Clipper2.Tests
                     Assert.Equal(r1.Polygons[i].Holes[h].Vertices, r2.Polygons[i].Holes[h].Vertices);
             }
 
-            // Clipper64 reuse on repaired bowtie output
+            // Clipper64 reuse on repaired bowtie output (repeat Execute without Clear)
             var c = new V.Clipper64();
             c.AddSubject(VPath(0, 0, 10, 10, 10, 0, 0, 10));
             var out1 = new V.PolyTree64();
             var out2 = new V.PolyTree64();
             Assert.True(c.Execute(V.ClipType.Union, V.FillRule.NonZero, out1));
             Assert.True(c.Execute(V.ClipType.Union, V.FillRule.NonZero, out2));
-            Assert.Equal(out1.Count, out2.Count);
-            for (int i = 0; i < out1.Count; ++i)
-                Assert.Equal(out1[i].Polygon, out2[i].Polygon);
+            AssertPolyTreeBitIdentical(out1, out2);
+
+            // Clipper64 reuse across distinct inputs A -> Clear() -> B (Paths64 and PolyTree64) matches fresh instances bit-for-bit
+            V.Path64 subA = VPath(0, 0, 20, 20, 20, 0, 0, 10);
+            V.Path64 clipA = VPath(5, -2, 15, -2, 15, 18, 5, 18);
+            V.Path64 subBOuter = VPath(-4, -4, 24, -4, 24, 24, -4, 24);
+            V.Path64 subBHole = VPath(2, 2, 2, 10, 10, 10, 10, 2);
+            V.Path64 clipB = VPath(8, 8, 30, 8, 30, 30, 8, 30);
+
+            var reusable = new V.Clipper64();
+            reusable.AddSubject(subA);
+            reusable.AddClip(clipA);
+            var reuseTreeA = new V.PolyTree64();
+            Assert.True(reusable.Execute(V.ClipType.Union, V.FillRule.NonZero, reuseTreeA));
+
+            var freshA = new V.Clipper64();
+            freshA.AddSubject(subA);
+            freshA.AddClip(clipA);
+            var freshTreeA = new V.PolyTree64();
+            Assert.True(freshA.Execute(V.ClipType.Union, V.FillRule.NonZero, freshTreeA));
+            AssertPolyTreeBitIdentical(freshTreeA, reuseTreeA);
+
+            reusable.Clear();
+            reusable.AddSubject(subBOuter);
+            reusable.AddSubject(subBHole);
+            reusable.AddClip(clipB);
+            var reusePathsB = new V.Paths64();
+            Assert.True(reusable.Execute(V.ClipType.Difference, V.FillRule.NonZero, reusePathsB));
+
+            var freshBPathsClipper = new V.Clipper64();
+            freshBPathsClipper.AddSubject(subBOuter);
+            freshBPathsClipper.AddSubject(subBHole);
+            freshBPathsClipper.AddClip(clipB);
+            var freshPathsB = new V.Paths64();
+            Assert.True(freshBPathsClipper.Execute(V.ClipType.Difference, V.FillRule.NonZero, freshPathsB));
+            Assert.Equal(freshPathsB.Count, reusePathsB.Count);
+            for (int i = 0; i < freshPathsB.Count; ++i)
+                Assert.Equal(freshPathsB[i], reusePathsB[i]);
+
+            reusable.Clear();
+            reusable.AddSubject(subBOuter);
+            reusable.AddSubject(subBHole);
+            reusable.AddClip(clipB);
+            var reuseTreeB = new V.PolyTree64();
+            Assert.True(reusable.Execute(V.ClipType.Difference, V.FillRule.NonZero, reuseTreeB));
+
+            var freshBTreeClipper = new V.Clipper64();
+            freshBTreeClipper.AddSubject(subBOuter);
+            freshBTreeClipper.AddSubject(subBHole);
+            freshBTreeClipper.AddClip(clipB);
+            var freshTreeB = new V.PolyTree64();
+            Assert.True(freshBTreeClipper.Execute(V.ClipType.Difference, V.FillRule.NonZero, freshTreeB));
+            AssertPolyTreeBitIdentical(freshTreeB, reuseTreeB);
+        }
+
+        static void AssertPolyTreeBitIdentical(V.PolyPath64 expected, V.PolyPath64 actual)
+        {
+            Assert.Equal(expected.IsHole, actual.IsHole);
+            Assert.Equal(expected.Polygon, actual.Polygon);
+            Assert.Equal(expected.Count, actual.Count);
+            for (int i = 0; i < expected.Count; ++i)
+                AssertPolyTreeBitIdentical(expected[i], actual[i]);
         }
 
         private static long BigRoundEven(System.Numerics.BigInteger num, System.Numerics.BigInteger den)
@@ -595,6 +654,232 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(c.Execute(V.ClipType.Union, V.FillRule.NonZero, tree));
             Assert.True(tree.Count > 0);
             Assert.False(V.ClipperPlanarRepair.HasDefect(tree));
+        }
+
+        static V.Path64 MakeDisjointPositiveTri(int idx)
+        {
+            long x = idx * 10L;
+            return VPath(x, 0, x + 8, 0, x + 4, 6);
+        }
+
+        static V.Path64 MakeDisjointNegativeSliver(int idx)
+        {
+            long x = -1000L - idx * 10L;
+            return VPath(x, -1000, x + 4, -994, x + 8, -1000);
+        }
+
+        [Fact]
+        public void SpatialTreeUnion_Boundaries_AndNegativeSliverCap_TriggerExactCutoffs()
+        {
+            var clipEmpty = new V.Paths64();
+            var optsNonZero = new Clipper2Options { FillRule = FillRule.NonZero, PreserveCollinear = false };
+            var optsPositive = new Clipper2Options { FillRule = FillRule.Positive, PreserveCollinear = false };
+
+            // 2047 positive convex triangles -> below threshold (2048)
+            var s2047 = new V.Paths64(2047);
+            for (int i = 0; i < 2047; ++i)
+                s2047.Add(MakeDisjointPositiveTri(i));
+            var r2047 = new Clipper2Result { Status = Clipper2Status.Success, Frame = new ClipperFrame(Vector2d.Zero, 1.0) };
+            Assert.False(Clipper2Polygons.TryExecuteSpatialTreeUnion(ClipType.Union, optsNonZero, s2047, clipEmpty, null, r2047));
+
+            // 2048 positive convex triangles -> triggers spatial tree union
+            var s2048 = new V.Paths64(s2047);
+            s2048.Add(MakeDisjointPositiveTri(2047));
+            var r2048 = new Clipper2Result { Status = Clipper2Status.Success, Frame = new ClipperFrame(Vector2d.Zero, 1.0) };
+            Assert.True(Clipper2Polygons.TryExecuteSpatialTreeUnion(ClipType.Union, optsNonZero, s2048, clipEmpty, null, r2048));
+            Oracle.CheckWellFormed(r2048);
+            Assert.Equal(2048, r2048.Polygons.Count);
+            Assert.Equal(2048 * 24.0, r2048.Area, 1e-6);
+
+            // 2048 positive + 256 negative slivers -> hits SpatialTreeMaxOtherPaths (256) and succeeds
+            var s256Neg = new V.Paths64(s2048);
+            for (int i = 0; i < 256; ++i)
+                s256Neg.Add(MakeDisjointNegativeSliver(i));
+
+            var r256Pos = new Clipper2Result { Status = Clipper2Status.Success, Frame = new ClipperFrame(Vector2d.Zero, 1.0) };
+            Assert.True(Clipper2Polygons.TryExecuteSpatialTreeUnion(ClipType.Union, optsPositive, s256Neg, clipEmpty, null, r256Pos));
+            Oracle.CheckWellFormed(r256Pos);
+            Assert.Equal(2048, r256Pos.Polygons.Count);
+            Assert.Equal(2048 * 24.0, r256Pos.Area, 1e-6);
+
+            var r256Nz = new Clipper2Result { Status = Clipper2Status.Success, Frame = new ClipperFrame(Vector2d.Zero, 1.0) };
+            Assert.True(Clipper2Polygons.TryExecuteSpatialTreeUnion(ClipType.Union, optsNonZero, s256Neg, clipEmpty, null, r256Nz));
+            Oracle.CheckWellFormed(r256Nz);
+            Assert.Equal(2048 + 256, r256Nz.Polygons.Count);
+            Assert.Equal((2048 + 256) * 24.0, r256Nz.Area, 1e-6);
+
+            // 2048 positive + 257 negative slivers -> exceeds cap (256) and returns false
+            var s257Neg = new V.Paths64(s256Neg);
+            s257Neg.Add(MakeDisjointNegativeSliver(256));
+            var r257 = new Clipper2Result { Status = Clipper2Status.Success, Frame = new ClipperFrame(Vector2d.Zero, 1.0) };
+            Assert.False(Clipper2Polygons.TryExecuteSpatialTreeUnion(ClipType.Union, optsPositive, s257Neg, clipEmpty, null, r257));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void SpatialTreeUnion_SimilarityInvariance_CoversScaleRotationAndUtm(string similarityName)
+        {
+            Similarity s = Similarity.ByName(similarityName);
+
+            var tris = new List<Polygon2d>(2048);
+            for (int iy = 0; iy < 32; ++iy) {
+                for (int ix = 0; ix < 32; ++ix) {
+                    double x0 = ix * 0.8;
+                    double y0 = iy * 0.8;
+                    double x1 = x0 + 1.0;
+                    double y1 = y0 + 1.0;
+                    tris.Add(Ring(x0, y0, x1, y0, x1, y1));
+                    tris.Add(Ring(x0, y0, x1, y1, x0, y1));
+                }
+            }
+
+            Clipper2Result baseline = Clipper2Polygons.BooleanPaths(ClipType.Union, tris, Array.Empty<Polygon2d>());
+            var mapped = new List<Polygon2d>(tris.Count);
+            for (int i = 0; i < tris.Count; ++i)
+                mapped.Add(new Polygon2d(tris[i].Vertices.Select(s.Apply2d)));
+
+            Clipper2Result res = Clipper2Polygons.BooleanPaths(ClipType.Union, mapped, Array.Empty<Polygon2d>());
+            Oracle.CheckWellFormed(res);
+            Assert.Single(res.Polygons);
+            Assert.Empty(res.Polygons[0].Holes);
+            double expectedArea = baseline.Area * s.Scale * s.Scale;
+            Assert.Equal(expectedArea, res.Area, Math.Max(1e-6, expectedArea * 1e-6));
+
+            if (s.IsExact) {
+                Assert.Equal(baseline.Polygons[0].Outer.Vertices.Select(s.Apply2d), res.Polygons[0].Outer.Vertices);
+            }
+        }
+
+        static bool BigPerpDistSqGtOne(V.Point64 pt, V.Point64 line1, V.Point64 line2)
+        {
+            if (line1.X == line2.X && line1.Y == line2.Y) return false;
+            BigInteger dx = (BigInteger)line2.X - line1.X;
+            BigInteger dy = (BigInteger)line2.Y - line1.Y;
+            BigInteger px = (BigInteger)pt.X - line1.X;
+            BigInteger py = (BigInteger)pt.Y - line1.Y;
+            BigInteger cross = px * dy - py * dx;
+            return cross * cross > dx * dx + dy * dy;
+        }
+
+        [Fact]
+        public void PerpendicDistFromLineSqrdGreaterThanOne_MatchesBigInteger_AcrossAllWordBranches()
+        {
+            void Check(V.Point64 pt, V.Point64 line1, V.Point64 line2)
+            {
+                bool expected = BigPerpDistSqGtOne(pt, line1, line2);
+                bool actual = V.InternalClipper.PerpendicDistFromLineSqrdGreaterThanOne(pt, line1, line2);
+                Assert.Equal(expected, actual);
+            }
+
+            // Degenerate line
+            Check(new V.Point64(5, 7), new V.Point64(3, 4), new V.Point64(3, 4));
+
+            // W1 == 0 (both <= and >)
+            Check(new V.Point64(5, 1), new V.Point64(0, 0), new V.Point64(10, 0));
+            Check(new V.Point64(5, 2), new V.Point64(0, 0), new V.Point64(10, 0));
+            Check(new V.Point64(1L << 49, 1), new V.Point64(0, 0), new V.Point64(1L << 50, 0));
+            Check(new V.Point64(1L << 49, 2), new V.Point64(0, 0), new V.Point64(1L << 50, 0));
+
+            // W1 == 1: line = (MinValue, MinValue) -> (MaxValue, MaxValue - 1) so lenSq.W2 == 1 and lenSq.W1 = 2^64 - 6
+            var l1 = new V.Point64(long.MinValue, long.MinValue);
+            var l2 = new V.Point64(long.MaxValue, long.MaxValue - 1);
+
+            // W1 == 1, <= case (absCross ~ 1.25 * 2^64, W0 < 2^63)
+            var ptW1Le = new V.Point64((1L << 62) + 2, 1L << 62);
+            V.Int192 acLe = V.Int192.CrossDiff(l1, ptW1Le, l1, l2).Abs();
+            Assert.True(acLe.W2 == 0 && acLe.W1 == 1 && (acLe.W0 >> 63) == 0);
+            Assert.False(BigPerpDistSqGtOne(ptW1Le, l1, l2));
+            Check(ptW1Le, l1, l2);
+
+            // W1 == 1, > case with (W0 >> 63) == 0 and carry == 1 into w2 (kills M12)
+            var ptW1Carry = new V.Point64(1476627963145224194L, 1476627963145224192L);
+            V.Int192 acCarry = V.Int192.CrossDiff(l1, ptW1Carry, l1, l2).Abs();
+            Assert.True(acCarry.W2 == 0 && acCarry.W1 == 1 && (acCarry.W0 >> 63) == 0);
+            Assert.True(BigPerpDistSqGtOne(ptW1Carry, l1, l2));
+            Check(ptW1Carry, l1, l2);
+
+            // W1 == 1, > case with (W0 >> 63) == 1
+            var ptW1Hi = new V.Point64(-(1L << 62) + 2, -(1L << 62));
+            V.Int192 acHi = V.Int192.CrossDiff(l1, ptW1Hi, l1, l2).Abs();
+            Assert.True(acHi.W2 == 0 && acHi.W1 == 1 && (acHi.W0 >> 63) == 1);
+            Check(ptW1Hi, l1, l2);
+
+            // W1 >= 2 (W2 == 0)
+            var lDiag = new V.Point64(long.MaxValue, long.MaxValue);
+            var ptW1Ge2 = new V.Point64(long.MinValue + 3, long.MinValue);
+            V.Int192 acGe2 = V.Int192.CrossDiff(l1, ptW1Ge2, l1, lDiag).Abs();
+            Assert.True(acGe2.W2 == 0 && acGe2.W1 >= 2);
+            Check(ptW1Ge2, l1, lDiag);
+
+            // Max-magnitude triangle in Point64 range: |cross| = (2^64 - 1)^2 => W2 == 0, W1 == ulong.MaxValue - 1 (>= 2)
+            var ptMax = new V.Point64(long.MinValue, long.MaxValue);
+            V.Int192 acMax = V.Int192.CrossDiff(l1, ptMax, l1, lDiag).Abs();
+            Assert.True(acMax.W2 == 0 && acMax.W1 >= 2);
+            Check(ptMax, l1, lDiag);
+
+            // Boundary sweep around sqrt(2) * 2^64 threshold
+            for (int d = -20; d <= 20; ++d)
+                Check(new V.Point64(1372630000000000000L + d * (1L << 52) + 2, 1372630000000000000L + d * (1L << 52)), l1, l2);
+        }
+
+        [Fact]
+        public void PlanarRepair_NonConvergenceAtZeroMaxRounds_FailsClosed_AndHighValencePinchUsesArrayPath()
+        {
+            // Asymmetric self-intersecting bowtie (non-zero area if unsplit) must fail closed when maxRounds == 0 (kills M13)
+            V.Path64 bowtie = VPath(0, 0, 20, 20, 20, 0, 0, 10);
+            var crossingPaths = new V.Paths64 { bowtie };
+            Assert.False(V.ClipperPlanarRepair.RepairPaths(crossingPaths, false, maxRounds: 0));
+            Assert.Empty(crossingPaths);
+
+            var crossingTree = new V.PolyTree64();
+            crossingTree.AddChild(bowtie);
+            Assert.False(V.ClipperPlanarRepair.RepairTree(crossingTree, false, maxRounds: 0));
+            Assert.Equal(0, crossingTree.Count);
+
+            // Clean square must also fail closed when snap-rounding loop is given 0 rounds (directly enforces !converged gate, kills M13)
+            var zeroRoundPaths = new V.Paths64 { VPath(0, 0, 10, 0, 10, 10, 0, 10) };
+            Assert.False(V.ClipperPlanarRepair.RepairPaths(zeroRoundPaths, false, maxRounds: 0));
+            Assert.Empty(zeroRoundPaths);
+
+            // 40-wedge radial star meeting at (0, 0) -> 80 outgoing half-edges exercising vo.Count > 64 array path
+            const int wedges = 40;
+            const double R = 10000.0;
+            var star = new V.Paths64(wedges);
+            BigInteger expectedStarTwiceArea = 0;
+            for (int k = 0; k < wedges; ++k) {
+                double a0 = 2.0 * Math.PI * (2 * k) / (2 * wedges);
+                double a1 = 2.0 * Math.PI * (2 * k + 1) / (2 * wedges);
+                var p1 = new V.Point64((long)Math.Round(R * Math.Cos(a0)), (long)Math.Round(R * Math.Sin(a0)));
+                var p2 = new V.Point64((long)Math.Round(R * Math.Cos(a1)), (long)Math.Round(R * Math.Sin(a1)));
+                var tri = new V.Path64 { new V.Point64(0, 0), p1, p2 };
+                expectedStarTwiceArea += BigTwiceArea(tri);
+                star.Add(tri);
+            }
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(star, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(star));
+            Assert.Equal(wedges, star.Count);
+            BigInteger actualStarTwiceArea = 0;
+            for (int i = 0; i < star.Count; ++i)
+                actualStarTwiceArea += BigTwiceArea(star[i]);
+            Assert.Equal(expectedStarTwiceArea, actualStarTwiceArea);
+
+            // 4,000-collinear-vertex square simplifies cleanly to 4 vertices in < 1 s
+            const int perSide = 1000;
+            var colSq = new V.Path64(perSide * 4);
+            for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(i, 0));
+            for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(perSide, i));
+            for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(perSide - i, perSide));
+            for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(0, perSide - i));
+
+            var sqPaths = new V.Paths64 { colSq };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(sqPaths, false));
+            sw.Stop();
+            Assert.True(sw.Elapsed.TotalSeconds < 1.0, $"Expected < 1 s, took {sw.Elapsed.TotalSeconds:F3} s");
+            Assert.Single(sqPaths);
+            Assert.Equal(4, sqPaths[0].Count);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(sqPaths));
+            Assert.Equal((BigInteger)2000000, BigTwiceArea(sqPaths[0]));
         }
     }
 }

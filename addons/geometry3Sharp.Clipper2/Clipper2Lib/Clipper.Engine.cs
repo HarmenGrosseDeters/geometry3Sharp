@@ -3333,8 +3333,13 @@ private void DoHorizontal(Active horz)
         ExecuteInternal(clipType, fillRule);
         BuildPaths(solutionClosed, solutionOpen);
         if (_succeeded && !ReverseSolution && solutionClosed.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(solutionClosed))
-          ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear);
+            ClipperPlanarRepair.HasDefect(solutionClosed) &&
+            !ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear))
+        {
+          solutionClosed.Clear();
+          solutionOpen.Clear();
+          _succeeded = false;
+        }
       }
       catch
       {
@@ -3361,8 +3366,13 @@ private void DoHorizontal(Active horz)
         ExecuteInternal(clipType, fillRule);
         BuildTree(polytree, openPaths);
         if (_succeeded && !ReverseSolution && polytree.Count > 0 &&
-            ClipperPlanarRepair.HasDefect(polytree))
-          ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear);
+            ClipperPlanarRepair.HasDefect(polytree) &&
+            !ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear))
+        {
+          polytree.Clear();
+          openPaths.Clear();
+          _succeeded = false;
+        }
       }
       catch
       {

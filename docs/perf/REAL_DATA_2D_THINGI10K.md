@@ -59,6 +59,6 @@ All failures occurred in `Clipper2`. Every fix has procedural unit tests in `tes
 ## Weakest Point
 
 - Every non-reverse `Clipper64.Execute` call runs `ClipperPlanarRepair.HasDefect` to certify planar validity, raising small-input median `Clipper2` time (`5.5 ms -> 11.1 ms`) while total time across the 350-model suite drops by 34% (`877.8 s -> 581.3 s`).
-- Complex intersecting inputs that trigger `ClipperPlanarRepair` run up to 8 snap-rounding passes and increase P95 latency on binary booleans (e.g., `clip_boolean_difference` P95 `30.2 ms -> 108.5 ms`).
+- Complex intersecting inputs that trigger `ClipperPlanarRepair` run up to 20 snap-rounding passes (failing closed if non-convergent) and increase P95 latency on binary booleans (e.g., `clip_boolean_difference` P95 `30.2 ms -> 108.5 ms`).
 - Peak `clip_offset_round` max on dense ~9k-vertex slices is ~1.08x `origin/master` (`8.55 s` vs `7.95 s`).
 - Scope covers standalone `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `Clipper2`, and `SnapRounding2` only; `QualityMesh2` refinement and 3D callers were not modified or benchmarked.
