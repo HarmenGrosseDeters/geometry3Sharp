@@ -38,6 +38,7 @@ static partial class Program
         row["t3_refinement"] = targets.Count == 3;
         int targetIx = 0;
         DMeshAABBTree3 inTree = null;
+        BirthsOnce(mesh, target1);
         foreach (var (pre, target) in targets) {
             var modes = pre == "t3_" ? new[] { ("noguard", 0), ("tnc", 4) } : pre == "" ? new[] { ("noguard", 0), ("tnc", 4), ("budgeted", 3) } : new[] { ("noguard", 0), ("tnc", 4) };
             int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
@@ -83,6 +84,29 @@ static partial class Program
                 }
             }
         }
+    }
+
+    // TEMPORARY (#2404): births of folded triangles per stage over the 10 passes of the default recipe at the first target, models up to 30000 triangles
+    static void BirthsOnce(DMesh3 mesh, double target)
+    {
+        if (mesh.TriangleCount > 30000) return;
+        var m = new DMesh3(mesh);
+        var r = new BirthRemesher(m) { Input = mesh, Tree = new DMeshAABBTree3(mesh, true) };
+        r.SmoothSpeedT = 0.5;
+        r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+        r.SetTargetEdgeLength(target);
+        var sw = Stopwatch.StartNew();
+        var folds = new List<int>();
+        for (int k = 0; k < 10; ++k) {
+            r.BasicRemeshPass();
+            int f = 0; foreach (int t in m.TriangleIndices()) { int nt = r.Tree.FindNearestTriangle(m.GetTriCentroid(t)); if (nt != DMesh3.InvalidID && m.GetTriNormal(t).Dot(mesh.GetTriNormal(nt)) < -0.5) f++; }
+            folds.Add(f);
+            if (sw.Elapsed.TotalSeconds > budgetS) { row["births_timeout"] = true; break; }
+        }
+        row["births_folds_per_pass"] = string.Join(",", folds);
+        foreach (var kv in r.Births) row["birth_" + kv.Key] = kv.Value;
+        foreach (var kv in r.Removed) row["birth_removed_" + kv.Key] = kv.Value;
     }
 
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
