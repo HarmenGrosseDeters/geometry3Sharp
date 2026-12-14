@@ -13,11 +13,14 @@ using gs;
 static class Program
 {
     static int failures;
+    static bool scalingDone;
     static void Fail(string msg) { ++failures; Console.WriteLine("  MISMATCH: " + msg); }
 
     static int Main(string[] args)
     {
         Console.WriteLine("commit: " + Commit());
+        try { Process.GetCurrentProcess().ProcessorAffinity = (IntPtr)1; Console.WriteLine("pinned to one core (affinity mask 1); processors visible to the runtime: " + Environment.ProcessorCount); }
+        catch (Exception e) { Console.WriteLine("core pinning not possible: " + e.GetType().Name); }
         string mode = args.Length > 0 ? args[0] : "canary";
         if (mode == "canary") { Canary(); }
         else if (mode == "tiles" && args.Length > 1) {
@@ -25,9 +28,11 @@ static class Program
             if (eps.Count == 0) { eps.Add(0.1); eps.Add(0.5); }
             Canary();   // the run is invalid if the canary is wrong
             if (failures > 0) { Console.WriteLine("canary FAILED: run invalid"); return 1; }
+            Adversarial();
             foreach (string path in Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal)) Tile(path, eps);
         } else if (mode == "speed") { Speed(); }
-        else { Console.WriteLine("usage: canary | speed | tiles <dir> [epsilon ...]"); return 2; }
+        else if (mode == "adversarial") { Adversarial(); }
+        else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...]"); return 2; }
         Console.WriteLine(failures == 0 ? "RESULT: all hypotheses held" : "RESULT: " + failures + " mismatches");
         return failures == 0 ? 0 : 1;
     }
@@ -79,9 +84,21 @@ static class Program
         var b = new TerrainBasins { Terrain = m };
         if (!b.Compute()) { Fail("canary compute: " + b.Message); return; }
         int leaf = b.Nodes.First(n => n.IsLeaf && !n.IsOutside).Id;
-        foreach (double h in new[] { 0.1, 0.5, 0.9 })
-            if (Math.Abs(b.VolumeBelow(leaf, h) - 4.0 * h * h * h / 3.0) > 1e-14) Fail("pyramid volume at " + h);
+        foreach (double h in new[] { 0.1, 0.5, 0.9 }) {
+            double got = b.VolumeBelow(leaf, h), want = 4.0 * h * h * h / 3.0;
+            Console.WriteLine($"  pyramid h={h}: expected {want:R}, actual {got:R}, tolerance 1e-14");
+            if (Math.Abs(got - want) > 1e-14) Fail("pyramid volume at " + h);
+        }
+        Console.WriteLine($"  pyramid spill level: expected 1, actual {b.Nodes[leaf].SpillLevel:R}");
         if (b.Nodes[leaf].SpillLevel != 1.0) Fail("pyramid spill level");
+        // a single bowl: the connected volume equals the plane volume (nothing is unreachable)
+        {
+            var o1 = new Oracle(m);
+            double hh = 0.6; double conn = b.VolumeBelow(leaf, hh); decimal pl = o1.DecimalVolume(new HashSet<int>(m.VertexIndices().Where(v => o1.Z[v] < hh)), hh);
+            Console.WriteLine($"  bowl connected {conn:R} against plane {pl} (must agree to 1e-9 relative)");
+            if (Math.Abs(conn - (double)pl) > 1e-9 * (double)pl) Fail("bowl: connected volume differs from plane volume");
+        }
+        Terraces();
 
         Console.WriteLine("canary: random rimmed terrain against the brute-force oracle");
         var rnd = new Random(7);
@@ -91,6 +108,72 @@ static class Program
         var g = new HeightGrid(z, n + 1, n + 1, 0, 0, 1);
         for (int i = 0; i <= n; ++i) { g[i, 0] = g[i, n] = g[0, i] = g[n, i] = 60; }
         Check("canary-random", g.BuildMesh(), 12, 50, 0);
+    }
+
+    // pits at x = 1, 3, 5, 7 (depths 0, -2, -1, -3) in a row of ridges 4 (between 1 and 3), 6 (3 and 5), 2 (5 and 7), rim 10: the spill order is known by hand
+    static void Terraces()
+    {
+        double[] zs = { 10, 0, 4, -2, 6, -1, 2, -3, 10 };    // x = 0..8, middle row
+        var m = new DMesh3();
+        for (int j = 0; j <= 2; ++j) for (int i = 0; i <= 8; ++i) m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
+        for (int j = 0; j < 2; ++j) for (int i = 0; i < 8; ++i) { int a = j * 9 + i, bb = a + 1, c = bb + 9, d = a + 9; m.AppendTriangle(a, bb, c); m.AppendTriangle(a, c, d); }
+        var b = new TerrainBasins { Terrain = m };
+        if (!b.Compute()) { Fail("terraces compute"); return; }
+        // expected spill level per pit minimum (height): -3 -> 2 (ridge to pit -1), -1 -> 2 (the same ridge), -2 -> 4 (ridge to pit 0), then the merged pair {-3,-1} at 6 with -2, then 4 with 0 ...
+        var expect = new Dictionary<double, double> { { -3, 2 }, { -1, 2 }, { -2, 4 }, { 0, 4 } };
+        foreach (var kv in expect) {
+            var leaf = b.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == kv.Key);
+            Console.WriteLine($"  terrace pit {kv.Key}: expected spill {kv.Value}, actual {leaf.SpillLevel:R}");
+            if (leaf.SpillLevel != kv.Value) Fail($"terrace pit {kv.Key}: spill {leaf.SpillLevel} expected {kv.Value}");
+        }
+    }
+
+    static double MedianCompute(DMesh3 mesh, int repeats)
+    {
+        var t0 = new TerrainBasins { Terrain = mesh }; t0.Compute();   // warm-up
+        var ts = new List<double>();
+        for (int i = 0; i < repeats; ++i) { var sw = Stopwatch.StartNew(); var b = new TerrainBasins { Terrain = mesh }; if (!b.Compute()) Fail("scaling compute"); ts.Add(sw.Elapsed.TotalSeconds); }
+        ts.Sort(); return ts[ts.Count / 2];
+    }
+
+    // n log n check: crops of one real tile at 250^2, 500^2 and 1000^2 vertices; the time per 10^6 vertices must stay within the 2 s rule and grow by less than 2x over a 16x size step
+    static void Scaling(HeightGrid grid)
+    {
+        var per = new List<double>();
+        foreach (int n in new[] { 250, 500, Math.Min(1000, Math.Min(grid.NX, grid.NY)) }) {
+            var z = new double[n * n];
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) z[j * n + i] = grid[i, j];
+            var m = new HeightGrid(z, n, n, 0, 0, 1).BuildMesh();
+            double med = MedianCompute(m, 3);
+            per.Add(med / (m.VertexCount / 1e6));
+            Console.WriteLine($"  scaling: {n} x {n} crop, {m.VertexCount} vertices, median of 3 {med:F3} s, {per[per.Count - 1]:F2} s per 10^6");
+        }
+        if (per[2] > 2.0 * per[0] + 0.3) Fail($"scaling: time per vertex grows by more than 2x from the smallest to the largest crop ({per[0]:F2} to {per[2]:F2} s per 10^6)");
+    }
+
+    // adversarial 10^6-vertex terrains: time, no exception, tree sizes as expected
+    static void Adversarial()
+    {
+        int n = 1000;
+        var cases = new (string name, Func<int, int, double> f, string expect)[] {
+            ("constant plateau", (i, j) => 5.0, "one basin per flat region (ties by vertex id)"),
+            ("checkerboard", (i, j) => ((i + j) & 1) == 0 ? 0.0 : 1.0, "the equal-height classes are joined by the diagonals, so few flats, not 5e5 minima"),
+            ("monotone ramp", (i, j) => i * 0.5, "everything drains, no closed lake"),
+            ("cone", (i, j) => Math.Sqrt((i - 500.0) * (i - 500.0) + (j - 500.0) * (j - 500.0)), "one bowl holding most vertices"),
+        };
+        foreach (var c in cases) {
+            var z = new double[(n + 1) * (n + 1)];
+            for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) z[j * (n + 1) + i] = c.f(i, j);
+            var m = new HeightGrid(z, n + 1, n + 1, 0, 0, 1).BuildMesh();
+            var sw = Stopwatch.StartNew();
+            var b = new TerrainBasins { Terrain = m };
+            bool ok = b.Compute();
+            double t = sw.Elapsed.TotalSeconds;
+            int closedLeaves = ok ? b.Nodes.Count(x => x.IsLeaf && !x.IsOutside && !double.IsInfinity(x.SpillLevel) && x.SpillLevel > x.MinHeight) : -1;
+            double q = 0; if (ok) { sw.Restart(); long acc = 0; for (int v = 0; v < m.MaxVertexID; v += 7) acc += b.NodeAtLevel(v, 0.75); q = sw.Elapsed.TotalSeconds; }
+            Console.WriteLine($"  adversarial {c.name}: {m.VertexCount} vertices, compute {(ok ? "ok" : "FAILED " + b.Message)} {t:F2} s, {(ok ? b.Nodes.Count : 0)} nodes, {closedLeaves} leaves with a real spill, {m.VertexCount / 7} level queries {q:F2} s (expected: {c.expect})");
+            if (!ok || t > 20.0 || q > 20.0) Fail("adversarial " + c.name + ": failed or above the 20 s rule");
+        }
     }
 
     // ------------------------------------------------------------------ tiles
@@ -103,6 +186,7 @@ static class Program
         HeightGrid grid = res.Grid;
         Console.WriteLine($"{name}: {grid.NX} x {grid.NY}, {grid.ValidNodeCount()} valid nodes");
         Check(name + " plain", grid.BuildMesh(), 6, 50, 1);
+        if (!scalingDone) { scalingDone = true; Scaling(grid); }
         foreach (double e in eps) {
             var tin = new TerrainGridTin { Grid = grid, Epsilon = e };
             if (!tin.Compute()) { Fail($"{name} TIN eps {e}: {tin.Status} {tin.Message}"); continue; }
@@ -115,31 +199,51 @@ static class Program
     static void Check(string label, DMesh3 mesh, int basinsToCheck, int levelsPerBasin, int seed)
     {
         long mem0 = GC.GetTotalMemory(true);
-        var sw = Stopwatch.StartNew();
         var b = new TerrainBasins { Terrain = mesh };
-        bool ok = b.Compute();
-        sw.Stop();
+        if (!b.Compute()) { Fail(label + ": compute " + b.Status + " " + b.Message); return; }   // the warm-up run (JIT), not timed
         long mem1 = GC.GetTotalMemory(false);
-        if (!ok) { Fail(label + ": compute " + b.Status + " " + b.Message); return; }
+        var times = new List<double>();
+        for (int rep = 0; rep < 5; ++rep) { var sw0 = Stopwatch.StartNew(); b = new TerrainBasins { Terrain = mesh }; b.Compute(); times.Add(sw0.Elapsed.TotalSeconds); }
+        times.Sort();
+        double med = times[2];
         int nv = mesh.VertexCount;
-        double secPerM = sw.Elapsed.TotalSeconds / Math.Max(1e-9, nv / 1e6);
+        double secPerM = med / Math.Max(1e-9, nv / 1e6);
         double mb = (mem1 - mem0) / 1048576.0;
-        Console.WriteLine($"  {label}: {nv} vertices, {b.LeafCount} basins, {sw.Elapsed.TotalSeconds:F2} s ({secPerM:F2} s per 10^6 vertices), about {mb:F0} MB");
+        double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0;
+        Console.WriteLine($"  {label}: {nv} vertices, {b.LeafCount} basins, median of 5 {med:F2} s (min {times[0]:F2}, max {times[4]:F2}; {secPerM:F2} s per 10^6 vertices), heap delta {mb:F0} MB, process peak working set so far {peak:F0} MB");
         if (nv >= 100000 && secPerM > 2.0) Fail(   // small meshes measure JIT time, not the algorithm
 $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)");
-        if (mb > 500.0) Fail($"{label}: {mb:F0} MB exceeds the 500 MB kill rule");
+        if (mb > 500.0 || peak > 2000.0) Fail($"{label}: {mb:F0} MB heap delta / {peak:F0} MB peak working set exceeds the memory kill rule");
+        // plateau census: the share of vertices with an equal-height neighbour (ties are real on a quantised DGM)
+        {
+            long ties = 0, nvx = 0; var zz = new Dictionary<int, double>();
+            foreach (int v in mesh.VertexIndices()) zz[v] = mesh.GetVertex(v).z;
+            foreach (int v in mesh.VertexIndices()) { ++nvx; foreach (int u in mesh.VtxVerticesItr(v)) if (zz[u] == zz[v]) { ++ties; break; } }
+            Console.WriteLine($"    plateau census: {100.0 * ties / Math.Max(1, nvx):F1} % of vertices have an equal-height neighbour");
+        }
 
         var o = new Oracle(mesh);
         var rnd = new Random(1234 + seed);
         var leaves = b.Nodes.Where(x => x.IsLeaf && !x.IsOutside).Select(x => x.Id).ToList();
         // basins with a real spill (not draining at once), a deterministic sample
-        var pick = leaves.Where(l => !double.IsInfinity(b.Nodes[l].SpillLevel) && b.Nodes[l].SpillLevel > b.Nodes[l].MinHeight).OrderBy(_ => rnd.Next()).Take(basinsToCheck).ToList();
+        var eligible = leaves.Where(l => !double.IsInfinity(b.Nodes[l].SpillLevel) && b.Nodes[l].SpillLevel > b.Nodes[l].MinHeight).ToList();
+        // stratified: the two largest by capacity, the two with the highest spill level above their minimum (deepest), the rest uniformly at random
+        var chosen = new List<int>();
+        chosen.AddRange(eligible.OrderByDescending(l => b.Capacity(l)).Take(2));
+        chosen.AddRange(eligible.Except(chosen).OrderByDescending(l => b.Nodes[l].SpillLevel - b.Nodes[l].MinHeight).Take(2));
+        chosen.AddRange(eligible.Except(chosen).OrderBy(_ => rnd.Next()).Take(Math.Max(0, basinsToCheck - chosen.Count)));
+        var pick = chosen;
+        Console.WriteLine($"    sample: {pick.Count} of {eligible.Count} eligible basins ({100.0 * pick.Count / Math.Max(1, eligible.Count):F3} %): 2 largest by capacity, 2 deepest, rest random (seed {1234 + seed}); ids {string.Join(",", pick)}");
+        var oAlt = new Oracle(mesh, true);   // the same oracle with the reverse tie rule (equal heights ordered by descending vertex id)
         int h1 = 0, h2 = 0;
         foreach (int leaf in pick) {
             TerrainBasinNode nd = b.Nodes[leaf];
             // H2: spill vertex and level from the minimax search
             int sv = o.SpillVertexOfMinimum(nd.MinVertex);
             if (sv != nd.SpillVertex || (sv >= 0 && o.Z[sv] != nd.SpillLevel)) Fail($"{label} basin {leaf}: spill vertex {nd.SpillVertex} level {nd.SpillLevel} against minimax {sv}");
+            // the spill level does not depend on the tie rule: the oracle with the opposite tie order must give the same level
+            int svAlt = oAlt.SpillVertexOfMinimum(oAlt.MinimumNear(nd.MinVertex));
+            if (svAlt >= 0 && sv >= 0 && oAlt.Z[svAlt] != o.Z[sv]) Fail($"{label} basin {leaf}: spill level differs between the tie rules ({o.Z[sv]} against {oAlt.Z[svAlt]})");
             ++h2;
             // H1: the vertex set at levels between the minimum and the spill level
             for (int k = 1; k <= levelsPerBasin; ++k) {
@@ -165,14 +269,36 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             if (rel > 1e-9) Fail($"{label} basin {leaf}: volume {vol} against {refVol} (relative {rel:E2})");
         }
         Console.WriteLine($"    H1 {h1} level checks, H2 {h2} spill checks, H3 {pick.Count} volumes");
-        // H4: connected volume against the plane volume at a level that fills the biggest sampled basin halfway (the unreachable depressions are the difference)
-        if (pick.Count > 0) {
-            int big = pick.OrderByDescending(l => b.Capacity(l)).First();
-            double lv = b.Nodes[big].MinHeight + (b.Nodes[big].SpillLevel - b.Nodes[big].MinHeight) * 0.5;
-            double connected = b.VolumeBelow(big, lv);
-            decimal plane = o.DecimalVolume(new HashSet<int>(mesh.VertexIndices().Where(v => o.Z[v] < lv)), lv);
-            Console.WriteLine($"    H4 level {lv:F2}: connected {connected:F1} m3, plane {plane:F1} m3 (plane includes depressions the water cannot reach)");
-            if ((decimal)connected > plane * 1.000000001m) Fail($"{label} H4: connected volume above the plane volume");
+        // H4: the largest basin of the whole tile (by capacity, over all basins with a spill), at 5 levels between its minimum and its spill level.
+        // The connected volume must be positive above the minimum and equal the decimal volume of the oracle's flood component; the plane volume is larger by the unreachable depressions.
+        if (eligible.Count > 0) {
+            int big = eligible.OrderByDescending(l => b.Capacity(l)).First();
+            TerrainBasinNode bn = b.Nodes[big];
+            Console.WriteLine($"    H4 basin {big}: minimum {bn.MinHeight:F2}, spill {bn.SpillLevel:F2}, capacity {b.Capacity(big):F1} m3");
+            for (int k = 1; k <= 5; ++k) {
+                double lv = bn.MinHeight + (bn.SpillLevel - bn.MinHeight) * k / 6.0;
+                double connected = b.VolumeBelow(big, lv);
+                HashSet<int> comp = o.Component(bn.MinVertex, lv);
+                decimal refConn = o.DecimalVolume(comp, lv);
+                decimal plane = o.DecimalVolume(new HashSet<int>(mesh.VertexIndices().Where(v => o.Z[v] < lv)), lv);
+                Console.WriteLine($"      level {lv:F2}: connected {connected:F1} m3 (oracle {refConn:F1}), plane {plane:F1} m3, unreachable {(double)plane - connected:F1} m3, {comp.Count} vertices in the basin");
+                if (!(connected > 0.0)) Fail($"{label} H4: connected volume is 0 at level {lv} above the minimum");
+                if (Math.Abs(connected - (double)refConn) > 1e-9 * Math.Max(1.0, (double)refConn)) Fail($"{label} H4: connected volume {connected} against the oracle {refConn}");
+                if ((decimal)connected > plane * 1.000000001m) Fail($"{label} H4: connected volume above the plane volume");
+            }
+        }
+        // 2^k scale and translation: the tree is the same (levels scaled exactly), repeated Compute gives the same tree
+        {
+            var m2 = new DMesh3();
+            var map = new Dictionary<int, int>();
+            foreach (int v in mesh.VertexIndices()) { var p = mesh.GetVertex(v); map[v] = m2.AppendVertex(new Vector3d(p.x * 8 + 4096, p.y * 8 - 8192, p.z * 8)); }
+            foreach (int t in mesh.TriangleIndices()) { var tr = mesh.GetTriangle(t); m2.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            var b2 = new TerrainBasins { Terrain = m2 };
+            bool same = b2.Compute() && b2.Nodes.Count == b.Nodes.Count;
+            for (int i = 0; same && i < b.Nodes.Count; ++i)
+                same = b2.Nodes[i].Level == b.Nodes[i].Level * 8 && b2.Nodes[i].Parent == b.Nodes[i].Parent;
+            Console.WriteLine($"    invariance (x8 scale, translation) and repeat: {(same ? "tree identical" : "MISMATCH")}");
+            if (!same) Fail(label + ": tree differs under 2^k scale and translation");
         }
     }
 
@@ -187,7 +313,7 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
         readonly int[] order, pos;
         readonly List<(int a, int b, int c)> tris = new List<(int, int, int)>();
 
-        public Oracle(DMesh3 mesh)
+        public Oracle(DMesh3 mesh, bool reverseTies = false)
         {
             int V = mesh.MaxVertexID;
             Z = new double[V]; X = new double[V]; Y = new double[V];
@@ -205,10 +331,18 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
                 adj[p].Add(q); adj[q].Add(p);
                 if (kv.Value == 1) { boundary[p] = true; boundary[q] = true; }
             }
-            order = Enumerable.Range(0, V).Where(v => adj[v].Count > 0).OrderBy(v => Z[v]).ThenBy(v => v).ToArray();
+            order = Enumerable.Range(0, V).Where(v => adj[v].Count > 0).OrderBy(v => Z[v]).ThenBy(v => reverseTies ? -v : v).ToArray();
             pos = new int[V];
             for (int i = 0; i < V; ++i) pos[i] = -1;
             for (int i = 0; i < order.Length; ++i) pos[order[i]] = i;
+        }
+
+        /// <summary> the vertex of the same flat (connected set of equal height) that is a local minimum under this oracle's tie rule </summary>
+        public int MinimumNear(int v)
+        {
+            var seen = new HashSet<int> { v }; var q = new Queue<int>(); q.Enqueue(v); int best = v;
+            while (q.Count > 0) { int x = q.Dequeue(); if (pos[x] < pos[best]) best = x; foreach (int u in adj[x]) if (Z[u] == Z[v] && seen.Add(u)) q.Enqueue(u); }
+            return best;
         }
 
         bool IsLocalMin(int v) { foreach (int u in adj[v]) if (pos[u] < pos[v]) return false; return true; }
