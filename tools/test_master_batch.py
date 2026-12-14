@@ -495,6 +495,13 @@ class MergeTrain(unittest.TestCase):
             self.assertIn("no longer eligible", msg, what)
             self.assertEqual(g.refs["master"], "m" * 40, what)
 
+    def test_a_pr_whose_quick_runs_are_all_skipped_may_join_but_a_missing_one_may_not(self):
+        g = FakeGh()
+        sha = g.pr(1, quick="skipped")
+        self.assertIsNone(mt.why_not(g, "R", g.prs[0]))
+        g.checks[sha] = None                       # no quick run at all (the checks have not started)
+        self.assertIn("quick", mt.why_not(g, "R", g.prs[0]))
+
     def test_a_skipped_quick_run_does_not_hide_a_green_one(self):
         g = FakeGh()
         sha = g.pr(1)

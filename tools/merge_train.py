@@ -147,8 +147,11 @@ def why_not(gh, repo, pr):
         return "label bugfix: new-tests-on-base needs its own run on the PR"
     sha = pr["head"]["sha"]
     runs = paged(gh, f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
-    quick = sorted((r for r in runs if r["name"] == "quick" and r.get("conclusion") != "skipped"), key=lambda r: r.get("id", 0))   # (the newest run that ran decides; a label event gives a skipped run)
-    if not quick or quick[-1].get("conclusion") != "success":
+    every = [r for r in runs if r["name"] == "quick"]
+    ran = sorted((r for r in every if r.get("conclusion") != "skipped"), key=lambda r: r.get("id", 0))   # (the newest run that ran decides)
+    # (a label event gives a skipped run next to the real one; a PR whose runs are all skipped has nothing for `quick` to test: the scope
+    # found no library change, the train's own full run covers it)
+    if not every or (ran and ran[-1].get("conclusion") != "success"):
         return "check quick is not green on the head"
     paths = [f["filename"] for f in paged(gh, f"repos/{repo}/pulls/{pr['number']}/files")]
     if ci_scope.scope(paths)["determinism"]:
