@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -74,6 +74,12 @@ namespace LigniteDesktop
         public int SlewDirection { get; private set; } = 1;
 
         public double PendingBankM3 { get; private set; }
+        /// <summary> Bunker / chute buffer (bank m3) that the spreader holds before the belt must stop: assumed, there is no published figure. </summary>
+        public double BufferBankM3 { get; set; } = 2000.0;
+        /// <summary> The spreader takes a packet if its buffer is empty or the packet fits; otherwise the belt in front of it stops. </summary>
+        public bool CanAccept(double bankM3) => PendingBankM3 <= 1e-9 || PendingBankM3 + bankM3 <= BufferBankM3;
+        /// <summary> Seconds in which the terrain at the discharge tip took less than was asked (the volume stays in the buffer; the spreader slews on and advances). </summary>
+        public double NoRoomSeconds { get; private set; }
         public double DumpedBankM3 { get; private set; }
         public double DumpedLooseM3 { get; private set; }
         /// <summary> bank m3 this spreader received from the belts (= dumped + pending) </summary>
@@ -342,10 +348,22 @@ namespace LigniteDesktop
 
                 double tanRepose = Math.Tan(ReposeAngleForClass(LastMaterialClass) * Math.PI / 180.0);
                 touchedTiles = store.DumpTerrace(tipX, tipY, targetZ, looseVol, tanRepose, out double placedLoose);
+                // What did not become geometry is not dumped: it stays in the buffer (the spreader slews on and advances; when it stays full the belt stops).
+                // Nothing is booked as a deviation; a few cm of rounding above the request are placed volume as well.
+                double placedBank = placedLoose / SwellFactor;
+                double unplacedBank = Math.Max(0.0, dumpBank - placedBank);
+                if (unplacedBank * SwellFactor < Math.Max(1.0, 0.002 * looseVol)) unplacedBank = 0.0;   // height quantisation (1.5 cm per cell), not a lack of room
+                if (unplacedBank > 0.0) {
+                    PendingBankM3 += unplacedBank;
+                    if (looseVol > 0.5) store.UnbookDumpRequest(unplacedBank * SwellFactor);
+                    NoRoomSeconds += Math.Max(0.0, simDt);
+                }
+                double dumpedBank = dumpBank - unplacedBank;
+                _dumpBudgetM3 = Math.Max(0.0, _dumpBudgetM3 + unplacedBank);
                 PlacedLooseM3 += placedLoose;
-                DumpedBankM3 += dumpBank;
-                DumpedLooseM3 += looseVol;
-                _passDumpedBankM3 += dumpBank;
+                DumpedBankM3 += dumpedBank;
+                DumpedLooseM3 += dumpedBank * SwellFactor;
+                _passDumpedBankM3 += dumpedBank;
             }
         }
 

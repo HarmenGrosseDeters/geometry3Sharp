@@ -695,7 +695,8 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
                 double[] delta = new double[before.Length];
                 for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
-                var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(Viewport.ExcX, Viewport.ExcY, standZ) : null;
+                var wheelX = Viewport.ExcX + Math.Cos(st.Axis) * (_spec?.Reach ?? 85.0); var wheelY = Viewport.ExcY + Math.Sin(st.Axis) * (_spec?.Reach ?? 85.0);   // the quality is sampled at the bucket wheel, not at the stand
+                var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(wheelX, wheelY, floor) : null;
                 _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
             } else {
                 _store.NoteRemovedWithoutBelt(removed);

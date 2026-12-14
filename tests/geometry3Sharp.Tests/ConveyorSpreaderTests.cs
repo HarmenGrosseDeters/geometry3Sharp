@@ -19,6 +19,7 @@ namespace geometry3Sharp.Tests
             var dumpLine = new List<Vector2> { new Vector2(200f, 200f), new Vector2(800f, 200f) };
             net.BuildTopology(store, new Vector2(700f, 750f), dumpLine, new Vector2(850f, 120f));
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); }   // room for the spoil at the tip
 
             // Class 0 (topsoil): 1000 m3, Class 1 (sand): 2000 m3, Class 3 (lignite): 500 m3
             net.EnqueueCut(new double[] { 1000.0, 2000.0, 0.0, 500.0, 0.0 });
@@ -200,6 +201,7 @@ namespace geometry3Sharp.Tests
             var spreader = new SpreaderAgent();
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 260.0, 10.0, 40.0, 0.6, out _); }   // room for the spoil at the tip
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -408,6 +410,7 @@ namespace geometry3Sharp.Tests
 
             net.BuildTopology(store, new Vector2(500f, 700f), dumpLine, new Vector2(880f, 120f), benchLine, faceOnRight: true);
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
+            { Vector2 tip = spreader.DischargeTip; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); }   // room for the spoil at the tip
             net.UpdateExcavatorTail(store, new Vector2(500f, 700f), 0f);
 
             double expectedStart = net.HopperDistanceByExcavatorId.Values.First();
@@ -452,6 +455,7 @@ namespace geometry3Sharp.Tests
             Assert.True(stations.Count >= 2);
 
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(700f, 250f), new Vector2(850f, 250f) }, null, line, opts.FaceRight);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             string key = net.FaceBenchByExcavatorId.Keys.First();
             Vector2 beltStartBefore = net.FaceBenchByExcavatorId[key].Points[0];
             Vector2 benchStartBefore = line[0];
@@ -616,6 +620,7 @@ namespace geometry3Sharp.Tests
 
             var net = new ConveyorNetwork();
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", b, line, stations, opts);
             var touched = new HashSet<int>();
 
@@ -700,9 +705,9 @@ namespace geometry3Sharp.Tests
             return (store, net, spreader);
         }
 
-        /// <summary> The gap that motivated the balance: without room at the tip nothing reaches the terrain, yet the old counters booked the full request as dumped and as spoil. </summary>
+        /// <summary> Full dump canary: without room at the tip nothing reaches the terrain and nothing is booked as dumped; the spoil stays in the spreader's buffer (no phantom deviation, no lost volume). </summary>
         [Fact]
-        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheRequestIsAReportedDeviation()
+        public void NoRoomAtTheTip_TheSpoilStaysInTheBuffer_NothingIsLostOrBookedAsDumped()
         {
             var (store, net, spreader) = Rig(pit: false);
             var before = Snapshot(store);
@@ -713,9 +718,14 @@ namespace geometry3Sharp.Tests
             double measured = SummedHeightGain(store, before);
             Assert.Equal(measured, spreader.PlacedLooseM3, 0);
             Assert.Equal(measured, store.SpoilLooseM3, 0);
-            Assert.Equal(5000.0 * SpreaderAgent.SwellFactor, store.SpoilRequestedLooseM3, 6);
-            Assert.Equal(spreader.DumpedLooseM3 - measured, spreader.DumpDeviationLooseM3, 0);
-            Assert.True(spreader.DumpDeviationLooseM3 > 1000.0, "the unplaced request must show up as a deviation");
+            Assert.Equal(spreader.DumpedLooseM3, spreader.PlacedLooseM3, 0);        // dumped means placed: no deviation
+            Assert.True(spreader.PendingBankM3 > 4000.0, "the volume without room stays pending");
+            Assert.Equal(5000.0, spreader.PendingBankM3 + spreader.DumpedBankM3, 6);  // nothing lost
+            Assert.True(store.SpoilRequestedLooseM3 - store.SpoilLooseM3 < 1.0, "the store books no unplaced request");
+            Assert.True(spreader.NoRoomSeconds > 0.0);
+            var rep = MassBalanceReport.Build(store, net, new[] { spreader });
+            Assert.True(rep.Closes());
+            Assert.True(Math.Abs(rep.DumpDeviationLooseM3) < 1.0);
         }
 
         [Fact]
@@ -962,6 +972,7 @@ namespace geometry3Sharp.Tests
             var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
             var net = new ConveyorNetwork();
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", spec, line, stations, opts);
             unit.SyncGround(store);
 
@@ -1074,6 +1085,7 @@ namespace geometry3Sharp.Tests
 
             var net = new ConveyorNetwork();
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
             unit.SyncGround(store);
 
@@ -1193,6 +1205,7 @@ namespace geometry3Sharp.Tests
             var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
             var net = new ConveyorNetwork();
             net.BuildTopology(store, stations[0].Pivot, new List<Vector2> { new Vector2(200f, 200f), new Vector2(400f, 200f) }, null, line, opts.FaceRight);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var unit = new AutoExcavatorUnit("exc0", "Bagger 288", "spreader0", fast, line, stations, opts);
             unit.SyncGround(store);
             Assert.True(unit.TerraceCount >= 2);
@@ -1305,6 +1318,9 @@ namespace geometry3Sharp.Tests
             });
         }
 
+        /// <summary> Buffers so large that the interlock never acts: for tests that step a machine without running the belts. </summary>
+        public static void OpenBuffers(ConveyorNetwork net) { foreach (var seg in net.Segments) seg.BufferBankM3 = 1e15; }
+
         /// <summary> Sum of all cell heights (m, one cell is 1 m2): the terrain volume above the datum, measured without any counter of the store. </summary>
         public static double VolumeSum(DgmTileStore s)
         {
@@ -1403,6 +1419,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
             var net = new ConveyorNetwork();
             net.BuildTopology(store, new Vector2(300f, 300f), null);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var touched = new HashSet<int>();
             var trail = new List<(Vector2 p, double z)>();
             double limit = opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg;
@@ -1416,6 +1433,108 @@ namespace geometry3Sharp.Tests
             Assert.True(TrailGradeDeg(trail) <= limit, $"drove {TrailGradeDeg(trail):F1} deg");
             Assert.True(unit.MaxStandRangeM <= AutoExcavatorUnit.StandRangeLimitM + 1e-6, $"stand footprint range {unit.MaxStandRangeM:F2} m");
             Assert.True(store.EarthworkCutM3 > 0 && store.EarthworkFillM3 > 0);
+        }
+
+        // ---- T3 / T4 material flow ----
+
+        /// <summary> Largest queue overshoot (bank m3) a buffer may show: the excavator digs only into free room, so it can exceed the buffer by what one step cuts after the check. </summary>
+        const double BufferOvershootM3 = 400.0;
+
+        static double WorstQueueExcess(ConveyorNetwork net)
+        {
+            double worst = double.MinValue;
+            foreach (var seg in net.Segments) worst = Math.Max(worst, seg.QueuedBankM3 - seg.BufferBankM3);
+            return worst;
+        }
+
+        [Fact]
+        public void T4_T3_FullRun_QueuesStayInTheirBuffers_AndEverySpoilVolumeIsPlaced()
+        {
+            var (coord, store, net) = StartPit(5, 3, 2);
+            double worst = double.MinValue;
+            for (int step = 0; step < 4000; ++step) {
+                coord.Step(6f, 0.05f, store, net, out _);
+                worst = Math.Max(worst, WorstQueueExcess(net));
+            }
+            Assert.True(worst <= BufferOvershootM3, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            Assert.True(rep.Closes());
+            Assert.True(rep.SpreaderReceivedBankM3 > 1000.0, "the scenario must move overburden");
+            // T3: what was dumped is what the terrain received (height quantisation only); the rest waits in the buffers
+            Assert.True(Math.Abs(rep.DumpDeviationLooseM3) <= 0.005 * rep.DumpRequestedLooseM3 + 5.0, $"dump deviation {rep.DumpDeviationLooseM3:F0} of {rep.DumpRequestedLooseM3:F0} loose m3");
+        }
+
+        [Fact]
+        public void Canary_ABlockedSpreader_StopsTheChain_NothingIsLostAndNothingPilesUp()
+        {
+            var (coord, store, net) = StartPit(6, 3, 2);
+            for (int step = 0; step < 600; ++step) coord.Step(6f, 0.05f, store, net, out _);   // one hour of normal work
+            double mined1h = coord.Excavators.Sum(e => e.ExcavatedBankM3);
+            Assert.True(mined1h > 1000.0);
+            // the spreaders break down: they take nothing off their buffers any more
+            foreach (var (_, _, agent, _) in coord.Spreaders) agent.CapacityBankM3PerHour = 1e-6;
+            double worst = double.MinValue;
+            for (int step = 0; step < 3000; ++step) { coord.Step(6f, 0.05f, store, net, out _); worst = Math.Max(worst, WorstQueueExcess(net)); }   // five hours
+            double minedMid = coord.Excavators.Sum(e => e.ExcavatedBankM3);
+            for (int step = 0; step < 1200; ++step) { coord.Step(6f, 0.05f, store, net, out _); worst = Math.Max(worst, WorstQueueExcess(net)); }   // two more
+            double minedEnd = coord.Excavators.Sum(e => e.ExcavatedBankM3);
+            Assert.True(worst <= BufferOvershootM3, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            // the system holds a bounded volume: after the buffers are full the excavators stop (interlock), they do not keep digging into phantom queues
+            Assert.True(minedEnd - minedMid <= 0.02 * minedMid + 50.0, $"still digging after the stop: {minedEnd - minedMid:F0} m3 in 2 h");
+            Assert.True(coord.Excavators.Any(e => e.BeltBlockedSeconds > 3600.0), "the excavators must report the time lost to the full belt");
+            var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
+            Assert.True(rep.Closes());
+            Assert.True(net.Segments.Any(sg => sg.IsBlocked), "a belt must stand still");
+        }
+
+        // ---- T6 belt geometry, T8 assay location ----
+
+        [Fact]
+        public void T6_Belts_LieOnPlanums_AndTheirEndsMeetTheirNodes()
+        {
+            var (coord, store, net) = StartPit(7, 3, 2);
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            int checkedBelts = 0;
+            foreach (var seg in net.Segments) {
+                if (seg.From == seg.To || seg.Name.StartsWith("Beladegeraet")) continue;   // the dump bench rail and the short loader bridge belong to their machines
+                ++checkedBelts;
+                double g = TerrainPlanner.MaxGradeDeg(store, seg.Points);
+                Assert.True(g <= limit, $"{seg.Name}: {g:F1} deg, limit {limit:F1}");
+                Assert.True(Vector2.Distance(seg.Points[0], seg.From.Position) < 1f, $"{seg.Name}: start gap {Vector2.Distance(seg.Points[0], seg.From.Position):F1} m");
+                // a link belt ends where the dump bench starts (the tripper car then travels along the dump bench, so its node moves away from that point)
+                Vector2 expectedEnd = seg.To.Kind == ConveyorNodeKind.TripperCarBsw
+                    ? net.DumpBenchBySpreaderId.Values.First(d => d.From == seg.To).Points[0]
+                    : seg.To.Position;
+                Assert.True(Vector2.Distance(seg.Points[seg.Points.Count - 1], expectedEnd) < 1f, $"{seg.Name}: end gap");
+            }
+            Assert.True(checkedBelts >= 7);
+            // the belt lines were graded and booked as earthworks
+            Assert.True(store.EarthworkCutM3 + store.EarthworkFillM3 > 0.0);
+        }
+
+        [Fact]
+        public void T8_TheCoalQuality_IsSampledAtTheBucketWheel_NotAtTheStand()
+        {
+            // a floor 390 m below the plateau: the 8 m under the stand are the coal seam (class 3), and the quality has a known gradient in x
+            var store = MineTestTerrain.FromFunction(2, (x, y) => Math.Sqrt((x - 1000) * (x - 1000) + (y - 1000) * (y - 1000)) < 300.0 ? 210.0 : 600.0);
+            var opts = Opts();
+            opts.Kind = CutKind.Deep;
+            var line = new List<Vector2> { new Vector2(1000f, 900f), new Vector2(1000f, 1100f) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(1000f, 1000f), Axis = 0f, Lo = 0.4f, Hi = 0.4f, TravelHeading = 1.57f } };
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts);
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(300f, 300f), null);
+            MineTestTerrain.OpenBuffers(net);
+            var calls = new List<(double x, double y, double z)>();
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 300; ++i)
+                unit.Step(6f, 0.05f, store, net, touched, (x, y, z) => { calls.Add((x, y, z)); return (10.0 + x * 0.001, 5.0, 0.3); });
+            Assert.True(calls.Count > 0, "the scenario must cut coal");
+            foreach (var c in calls) {
+                double dist = Math.Sqrt((c.x - unit.Pos.X) * (c.x - unit.Pos.X) + (c.y - unit.Pos.Y) * (c.y - unit.Pos.Y));
+                Assert.InRange(dist, opts.Spec.Reach - 0.01, opts.Spec.Reach + 0.01);
+            }
         }
 
         // ---- T2 planner contract ----
@@ -1543,6 +1662,7 @@ namespace geometry3Sharp.Tests
             unit.SyncGround(store);
             var net = new ConveyorNetwork();
             net.BuildTopology(store, new Vector2(300f, 300f), null);
+            MineTestTerrain.OpenBuffers(net);   // this test steps the machine alone: the belts do not run, so their buffers must not stop it
             var touched = new HashSet<int>();
             for (int i = 0; i < 4000; ++i) unit.Step(6f, 0.05f, store, net, touched);
             Assert.True(unit.BlockedStations >= 1, "the unreachable station must be counted");

@@ -196,6 +196,31 @@ namespace LigniteDesktop
             return new List<Vector2> { from, to };
         }
 
+        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16). </summary>
+        public const double BeltMaxGradeDeg = 16.0;
+
+        /// <summary>
+        /// Lays a belt line on a planum: a grade profile is fitted to the ground along <paramref name="line"/> (every 15 m, forward and backward clamped to 80 % of
+        /// <paramref name="maxGradeDeg"/>) and the corridor of the belt (12 m wide, 1:2 batters) is graded to it. The earthworks are booked in the store.
+        /// Returns the tile indices that changed (the caller reports them to the viewport).
+        /// </summary>
+        public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
+        {
+            if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
+            var dense = Resample(new List<Vector2>(line), 15f);
+            if (dense.Count < 2) return new List<int>();
+            if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);
+            double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            int n = dense.Count;
+            var z = new double[n];
+            for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
+                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
+            }
+            return s.GradeCorridor(dense, z, 6.0, 0.5, 0.5, out _, out _, maxBatterM: 40.0);
+        }
+
         static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)
         {
             if (pts.Count <= 2) return pts;

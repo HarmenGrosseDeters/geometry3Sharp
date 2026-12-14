@@ -60,6 +60,8 @@ namespace LigniteDesktop
         public string BlockedReason { get; private set; } = "";
         /// <summary> Length (m) and number of access roads built, and the route of the current travel (null while standing). </summary>
         public int AccessRoadsBuilt { get; private set; }
+        /// <summary> Seconds of digging time lost because the belt in front of the excavator was full (interlock). </summary>
+        public double BeltBlockedSeconds { get; private set; }
         public IReadOnlyList<Vector2> CurrentRoute => _route;
         /// <summary> Crawler metres driven. </summary>
         public double TravelledM { get; private set; }
@@ -346,7 +348,13 @@ namespace LigniteDesktop
 
             if (!double.IsInfinity(capBankPerSec)) {
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0f, simDt), maxReserve);
+                double add = capBankPerSec * Math.Max(0f, simDt);
+                if (net != null) {
+                    // interlock: the excavator digs only what the belt in front of it can take
+                    double room = net.FaceRoomBankM3(Id) - Math.Max(0.0, _digBudgetBankM3);
+                    if (room < add) { add = Math.Max(0.0, room); BeltBlockedSeconds += simDt * (1.0 - add / Math.Max(1e-9, capBankPerSec * simDt)); }
+                }
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + add, maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -402,7 +410,7 @@ namespace LigniteDesktop
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? coalAssayFn(Pos.X, Pos.Y, Z)
+                        ? coalAssayFn(WheelPoint(midWorld).X, WheelPoint(midWorld).Y, ActiveTerraceFloorZ)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -477,6 +485,13 @@ namespace LigniteDesktop
                 }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        /// <summary> Where the bucket wheel digs when the boom points along the world angle <paramref name="worldAngle"/>: the quality of the coal is sampled here, not at the stand. </summary>
+        public Vector2 WheelPoint(float worldAngle)
+        {
+            double reach = Spec?.Reach ?? 85.0;
+            return new Vector2(Pos.X + (float)(Math.Cos(worldAngle) * reach), Pos.Y + (float)(Math.Sin(worldAngle) * reach));
         }
 
         void NoteTravel(float stepLen)
@@ -1262,6 +1277,7 @@ namespace LigniteDesktop
             touchedTiles = new List<int>();
             if (!IsActive || store == null) return;
             var touched = new HashSet<int>();
+            foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
 
             foreach (var ex in Excavators) {
                 ex.Step(simDt, realDt, store, net, touched, coalAssayFn);

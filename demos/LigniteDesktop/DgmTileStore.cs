@@ -159,6 +159,9 @@ namespace LigniteDesktop
         /// <summary> loose volume (m3) that dump calls asked for; <see cref="SpoilLooseM3"/> is what the terrain received, the difference is a reported deviation of the mass balance </summary>
         public double SpoilRequestedLooseM3 { get; private set; }
 
+        /// <summary> A dump call placed less than it asked for and the caller keeps the rest: takes the unplaced loose volume off the request counter, so that requested minus received stays a true deviation. </summary>
+        public void UnbookDumpRequest(double looseM3) { if (looseM3 > 0) SpoilRequestedLooseM3 = Math.Max(SpoilLooseM3, SpoilRequestedLooseM3 - looseM3); }
+
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
         public double ZRef => _zRef ??= ComputeZRef(0.90);
@@ -578,52 +581,55 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
             if (Tiles == null || centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
             double reach = halfWidthM + maxBatterM;
-            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
-            foreach (var p in centre) { minX = Math.Min(minX, p.X); maxX = Math.Max(maxX, p.X); minY = Math.Min(minY, p.Y); maxY = Math.Max(maxY, p.Y); }
-            int x0 = Math.Max(0, (int)Math.Floor(minX - reach)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(maxX + reach));
-            int y0 = Math.Max(0, (int)Math.Floor(minY - reach)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(maxY + reach));
             double span = Math.Max(1.0, ZMax - ZMin);
             double tc = Math.Max(0.05, tanCut), tf = Math.Max(0.05, tanFill);
-            for (int y = y0; y <= y1; ++y) {
-                double py = y + 0.5;
-                int ty = y / TileSize;
-                int row = TileSize - 1 - (y - ty * TileSize);
-                for (int x = x0; x <= x1; ++x) {
-                    double px = x + 0.5;
-                    double bestD2 = double.MaxValue, zc = 0.0;
-                    if (centre.Count == 1) {
-                        double dx = px - centre[0].X, dy = py - centre[0].Y;
-                        bestD2 = dx * dx + dy * dy; zc = zAtVertex[0];
-                    } else {
-                        for (int i = 0; i + 1 < centre.Count; ++i) {
-                            double ax = centre[i].X, ay = centre[i].Y, bx = centre[i + 1].X - ax, by = centre[i + 1].Y - ay;
-                            double l2 = bx * bx + by * by;
-                            double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
-                            double qx = px - (ax + t * bx), qy = py - (ay + t * by);
-                            double d2 = qx * qx + qy * qy;
-                            if (d2 < bestD2) { bestD2 = d2; zc = zAtVertex[i] + t * (zAtVertex[i + 1] - zAtVertex[i]); }
-                        }
+
+            // nearest point of the polyline per cell: one pass over the bounding box of each segment (a long belt must not scan the box of the whole line)
+            var best = new Dictionary<long, (double d2, double z)>();
+            int nSeg = Math.Max(1, centre.Count - 1);
+            int wMax = (int)WidthMetres - 1, hMax = (int)HeightMetres - 1;
+            for (int i = 0; i < nSeg; ++i) {
+                Vector2 pa = centre[i], pb = centre.Count == 1 ? centre[0] : centre[i + 1];
+                double za = zAtVertex[i], zb = centre.Count == 1 ? za : zAtVertex[i + 1];
+                double ax = pa.X, ay = pa.Y, bx = pb.X - ax, by = pb.Y - ay;
+                double l2 = bx * bx + by * by;
+                int x0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.X, pb.X) - reach)), x1 = Math.Min(wMax, (int)Math.Ceiling(Math.Max(pa.X, pb.X) + reach));
+                int y0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.Y, pb.Y) - reach)), y1 = Math.Min(hMax, (int)Math.Ceiling(Math.Max(pa.Y, pb.Y) + reach));
+                for (int y = y0; y <= y1; ++y) {
+                    double py = y + 0.5;
+                    for (int x = x0; x <= x1; ++x) {
+                        double px = x + 0.5;
+                        double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
+                        double qx = px - (ax + t * bx), qy = py - (ay + t * by);
+                        double d2 = qx * qx + qy * qy;
+                        if (d2 > reach * reach) continue;
+                        long key = (long)y * 1_000_003L + x;
+                        double zc = za + t * (zb - za);
+                        if (!best.TryGetValue(key, out var cur0) || d2 < cur0.d2) best[key] = (d2, zc);
                     }
-                    double d = Math.Sqrt(bestD2);
-                    if (d > reach) continue;
-                    int tx = x / TileSize;
-                    int tileIdx = ty * TilesX + tx;
-                    if (Tiles[tileIdx] == null) continue;
-                    int cell = row * TileSize + (x - tx * TileSize);
-                    double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
-                    double target;
-                    if (d <= halfWidthM) target = zc;
-                    else if (cur > zc) target = Math.Min(cur, zc + (d - halfWidthM) * tc);
-                    else target = Math.Max(cur, zc - (d - halfWidthM) * tf);
-                    int q = Math.Clamp((int)Math.Round((target - ZMin) / span * 32767.0), 0, 32767);
-                    double stored = ZMin + q * (span / 32767.0);
-                    if (Math.Abs(stored - cur) <= 1e-9) continue;
-                    ushort[] tile = WritableTile(tileIdx);
-                    _recording?.Add(tileIdx, cell, tile[cell]);
-                    if (stored < cur) cutM3 += cur - stored; else fillM3 += stored - cur;
-                    tile[cell] = (ushort)((q << 1) | 1);
-                    touched.Add(tileIdx);
                 }
+            }
+            foreach (var kv in best) {
+                int y = (int)(kv.Key / 1_000_003L), x = (int)(kv.Key % 1_000_003L);
+                double d = Math.Sqrt(kv.Value.d2), zc = kv.Value.z;
+                int ty = y / TileSize, tx = x / TileSize;
+                int row = TileSize - 1 - (y - ty * TileSize);
+                int tileIdx = ty * TilesX + tx;
+                if (Tiles[tileIdx] == null) continue;
+                int cell = row * TileSize + (x - tx * TileSize);
+                double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+                double target;
+                if (d <= halfWidthM) target = zc;
+                else if (cur > zc) target = Math.Min(cur, zc + (d - halfWidthM) * tc);
+                else target = Math.Max(cur, zc - (d - halfWidthM) * tf);
+                int q = Math.Clamp((int)Math.Round((target - ZMin) / span * 32767.0), 0, 32767);
+                double stored = ZMin + q * (span / 32767.0);
+                if (Math.Abs(stored - cur) <= 1e-9) continue;
+                ushort[] tile = WritableTile(tileIdx);
+                _recording?.Add(tileIdx, cell, tile[cell]);
+                if (stored < cur) cutM3 += cur - stored; else fillM3 += stored - cur;
+                tile[cell] = (ushort)((q << 1) | 1);
+                touched.Add(tileIdx);
             }
             EarthworkCutM3 += cutM3;
             EarthworkFillM3 += fillM3;
