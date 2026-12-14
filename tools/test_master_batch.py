@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import master_batch as mb  # noqa: E402
 import master_bisect as bis  # noqa: E402
+import merge_train as mt  # noqa: E402
 
 HEAD = "h" * 40
 OLD = "a" * 40
@@ -115,7 +116,7 @@ class Decide(unittest.TestCase):
 
     def test_main_prints_the_suites(self):
         import io, contextlib, unittest.mock as um
-        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"jobs": jobs("success")}]), \
+        with um.patch.object(mb, "gh_json", side_effect=[{"workflow_runs": [dict(run(2, OLD), event="schedule")]}, {"workflow_runs": []}, {"jobs": jobs("success")}]), \
                 um.patch.object(mb, "git_diff", return_value=["tools/a.py"]):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -242,6 +243,184 @@ class Bisect(unittest.TestCase):
         self.assertEqual("make", bis.check_command("x", "make"))
         with self.assertRaises(SystemExit):
             bis.check_command(None, None)
+
+
+class TrainRunsCountAsTested(unittest.TestCase):
+    def test_a_run_of_a_staging_branch_tested_masters_head(self):
+        # master was fast-forwarded to the head that train/... tested: the scheduled run has nothing new to test
+        runs = [run(5, HEAD, "train/20261214-120000"), run(2, OLD)]
+        full, reason, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
+        self.assertFalse(full)
+        self.assertIn("already tested", reason)
+
+    def test_other_branches_are_still_ignored(self):
+        runs = [run(5, HEAD, "feature/x"), run(2, OLD)]
+        full, _, _ = mb.decide(HEAD, runs, lambda r: jobs("success"), lambda a, b: ["math/Vector3d.cs"])
+        self.assertTrue(full)
+
+
+class FakeGh:
+    """the REST calls of tools/merge_train.py against a dict-backed repository"""
+
+    def __init__(self):
+        self.refs = {"master": "m" * 40}
+        self.prs = []
+        self.checks = {}      # head sha -> quick conclusion
+        self.files = {}       # pr number -> paths
+        self.statuses = {}    # sha -> state of full-ci
+        self.conflicts = set()
+        self.calls = []
+        self.refuse_ff = False
+
+    def pr(self, n, labels=("merge-train",), draft=False, base="master", quick="success", files=("math/Vector3d.cs",)):
+        sha = f"{n:040x}"
+        self.prs.append({"number": n, "title": f"t{n}", "draft": draft, "base": {"ref": base}, "head": {"sha": sha},
+                         "labels": [{"name": x} for x in labels]})
+        self.checks[sha] = quick
+        self.files[n] = list(files)
+        return sha
+
+    def get(self, path):
+        if path.startswith("repos/R/pulls?"):
+            return list(self.prs)
+        if "/check-runs" in path:
+            sha = path.split("/commits/")[1].split("/")[0]
+            return {"check_runs": [{"name": "quick", "conclusion": self.checks[sha]}]} if self.checks.get(sha) else {"check_runs": []}
+        if "/files" in path:
+            n = int(path.split("/pulls/")[1].split("/")[0])
+            return [{"filename": f} for f in self.files[n]]
+        if "/git/ref/heads/" in path:
+            return {"object": {"sha": self.refs[path.split("/git/ref/heads/")[1]]}}
+        if "/statuses" in path:
+            sha = path.split("/commits/")[1].split("/")[0]
+            return [{"context": "full-ci", "state": self.statuses[sha], "target_url": "u"}] if sha in self.statuses else []
+        raise AssertionError(path)
+
+    def post(self, path, fields=None):
+        self.calls.append(("POST", path, fields))
+        if path.endswith("/git/refs"):
+            name = fields["ref"].split("refs/heads/")[1]
+            if name in self.refs:
+                raise mt.Gh.ApiError(422, "exists")
+            self.refs[name] = fields["sha"]
+        elif path.endswith("/merges"):
+            if fields["head"] in self.conflicts:
+                raise mt.Gh.ApiError(409, "conflict")
+            self.refs[fields["base"]] = ("c" + fields["head"])[:40]
+        return {}
+
+    def patch(self, path, fields=None):
+        self.calls.append(("PATCH", path, fields))
+        if self.refuse_ff:
+            raise mt.Gh.ApiError(403, "protected")
+        assert fields["force"] is False
+        self.refs[path.split("/git/refs/heads/")[1]] = fields["sha"]
+        return {}
+
+
+class MergeTrain(unittest.TestCase):
+    def test_eligibility_rules(self):
+        g = FakeGh()
+        ok = g.pr(1)
+        g.pr(2, labels=())                       # no label: not approved
+        g.pr(3, draft=True)
+        g.pr(4, labels=("merge-train", "bugfix"))
+        g.pr(5, quick="failure")
+        g.pr(6, files=("tools/DeterminismHarness/x.cs",))
+        g.pr(7, base="release")
+        batch, skipped = mt.candidates(g, "R", 4)
+        self.assertEqual([p["number"] for p in batch], [1])
+        reasons = dict(skipped)
+        self.assertNotIn(2, reasons)             # (an unlabelled PR is not listed at all)
+        for n in (3, 4, 5, 6, 7):
+            self.assertIn(n, reasons)
+        self.assertEqual(ok, batch[0]["head"]["sha"])
+
+    def test_batch_is_the_oldest_four_eligible(self):
+        g = FakeGh()
+        for n in range(1, 8):
+            g.pr(n)
+        batch, _ = mt.candidates(g, "R", 4)
+        self.assertEqual([p["number"] for p in batch], [1, 2, 3, 4])
+
+    def test_build_merges_every_head_and_skips_a_conflict(self):
+        g = FakeGh()
+        a, b, c = g.pr(1), g.pr(2), g.pr(3)
+        g.conflicts.add(b)
+        batch, _ = mt.candidates(g, "R", 4)
+        st = mt.build(g, "R", batch)
+        self.assertEqual(st["prs"], [1, 3])
+        self.assertEqual([n for n, _ in st["skipped"]], [2])
+        self.assertTrue(st["branch"].startswith("train/"))
+        self.assertEqual(g.refs["master"], "m" * 40)          # master is untouched by the build
+        self.assertEqual(st["base_sha"], "m" * 40)
+
+    def test_build_never_overwrites_an_existing_branch(self):
+        import datetime
+        g = FakeGh()
+        g.pr(1)
+        batch, _ = mt.candidates(g, "R", 4)
+        now = datetime.datetime(2026, 12, 14, 12, 0, 0, tzinfo=datetime.timezone.utc)
+        mt.build(g, "R", batch, now)
+        with self.assertRaises(mt.Gh.ApiError):
+            mt.build(g, "R", batch, now)
+
+    def state(self, g):
+        g.pr(1), g.pr(2)
+        batch, _ = mt.candidates(g, "R", 4)
+        return mt.build(g, "R", batch)
+
+    def test_land_is_a_fast_forward_after_a_green_run(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        ok, msg = mt.land(g, "R", st)
+        self.assertTrue(ok, msg)
+        self.assertEqual(g.refs["master"], st["head"])
+        patch = [c for c in g.calls if c[0] == "PATCH"][0]
+        self.assertIs(patch[2]["force"], False)
+        self.assertEqual(len([c for c in g.calls if c[1].endswith("/comments")]), 2)
+
+    def test_land_refuses_a_red_pending_or_missing_status(self):
+        for state in ("failure", "pending", None):
+            g = FakeGh()
+            st = self.state(g)
+            if state:
+                g.statuses[st["head"]] = state
+            ok, _ = mt.land(g, "R", st)
+            self.assertFalse(ok, state)
+            self.assertEqual(g.refs["master"], "m" * 40, state)
+
+    def test_land_refuses_when_master_moved(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        g.refs["master"] = "n" * 40
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("moved", msg)
+        self.assertEqual(g.refs["master"], "n" * 40)
+
+    def test_land_reports_a_protected_master_and_changes_nothing(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        g.refuse_ff = True
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("branch protection", msg)
+        self.assertEqual(g.refs["master"], "m" * 40)
+
+    def test_wait_returns_green_red_and_timeout(self):
+        g = FakeGh()
+        t = [0]
+        clock = lambda: t[0]
+        sleep = lambda s: t.__setitem__(0, t[0] + s)
+        self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 2)
+        g.statuses["x" * 40] = "success"
+        self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 0)
+        g.statuses["x" * 40] = "failure"
+        self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 1)
 
 
 if __name__ == "__main__":

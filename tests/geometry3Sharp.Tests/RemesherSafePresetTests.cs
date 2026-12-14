@@ -54,7 +54,7 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        static void Setup(Remesher r, DMesh3 input, double edge, bool preset, bool parallel)
+        internal static void Setup(Remesher r, DMesh3 input, double edge, bool preset, bool parallel)
         {
             r.SmoothSpeedT = 0.5;
             r.EnableParallelSmooth = r.EnableParallelProjection = parallel;
@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
             r.SetTargetEdgeLength(edge);
         }
 
-        static void Run(Remesher r, bool pro)
+        internal static void Run(Remesher r, bool pro)
         {
             for (int k = 0; k < 20; ++k) {
                 if (pro) ((RemesherPro)r).RemeshIteration();
@@ -130,7 +130,7 @@ namespace geometry3Sharp.Tests
 
         // closed thin-walled tube (outer radius R, wall w): outer and inner wall joined by annular rims at both ends
         // (benchmarks/RemeshQualityBenchmark)
-        static DMesh3 Tube(int slices, int rings, double R, double w, double H)
+        internal static DMesh3 Tube(int slices, int rings, double R, double w, double H)
         {
             var m = new DMesh3();
             int[,] o = new int[rings + 1, slices], i = new int[rings + 1, slices];
