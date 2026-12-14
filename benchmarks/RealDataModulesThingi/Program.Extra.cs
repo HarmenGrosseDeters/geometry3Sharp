@@ -38,7 +38,7 @@ static partial class Program
         row["t3_refinement"] = targets.Count == 3;
         int targetIx = 0;
         foreach (var (pre, target) in targets) {
-            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
+            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : pre == "" ? new[] { ("noguard", 0), ("guard", 1), ("guarded", 2), ("budgeted", 3) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
             int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
             modes = modes.Skip(rot).Concat(modes.Take(rot)).ToArray();
             row[pre + "mode_order"] = string.Join(",", modes.Select(m => m.Item1));
@@ -47,7 +47,7 @@ static partial class Program
                 var sw = Stopwatch.StartNew();
                 DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
                 if (mode != 0) row[name + "_work"] = gwork;
-                if (mode == 2) row[name + "_status"] = gstatus.ToString();
+                if (mode >= 2) row[name + "_status"] = gstatus.ToString();
                 row[name + "_ms"] = sw.ElapsedMilliseconds;
                 if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
                 row[name + "_tris"] = res.TriangleCount;
@@ -67,17 +67,19 @@ static partial class Program
                 if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
                 row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
                 if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
-                if (repeat && mode == 2) {
+                if ((repeat || pre == "" && mode == 3) && mode >= 2) {
                     sw.Restart();
-                    DMesh3 res2 = RemeshOnce(mesh, target, 2, out bool to2, out GuardedRemeshStatus _, out long _w);
+                    DMesh3 res2 = RemeshOnce(mesh, target, mode, out bool to2, out GuardedRemeshStatus _, out long _w);
                     row[name + "_ms2"] = sw.ElapsedMilliseconds;
-                    if (!to2 && !SamePositions(res, res2)) Defect("guarded_not_deterministic", 1);
+                    if (!to2 && !SamePositions(res, res2)) Defect(name0 + "_not_deterministic", 1);
                 }
             }
         }
     }
 
-    // mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing, no rerun above 25000 result triangles)
+    const long BudgetedRerunWork = 19416710;
+
+    // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing, no rerun above 25000 result triangles)
     static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
         timedOut = false;
@@ -100,7 +102,9 @@ static partial class Program
             }
         };
         DMesh3 mesh = new DMesh3(input);
-        if (mode == 2) {
+        if (mode == 3) {
+            status = GuardedRemesh.Run(mesh, make, run, 0, BudgetedRerunWork, out guardWork);       // (work budget at the 95th percentile of the reruns of run 49168264521)
+        } else if (mode == 2) {
             status = GuardedRemesh.Run(mesh, make, run, 0, 0, out guardWork);       // (always rerun here: the size and work limits are simulated from the rows, guard_work and the sizes)
         } else {
             Remesher r = make(mesh);
