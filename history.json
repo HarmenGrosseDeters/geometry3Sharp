@@ -299,6 +299,19 @@
      1.699
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 1.603,
+    "ok": true,
+    "runs_s": [
+     1.603,
+     1.538,
+     1.616
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-knot-dense-wrap": [
@@ -600,6 +613,19 @@
      1.935
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 1.73,
+    "ok": true,
+    "runs_s": [
+     1.699,
+     1.73,
+     1.733
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-111959-wrappipe": [
@@ -905,6 +931,19 @@
      24.838
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 19.597,
+    "ok": true,
+    "runs_s": [
+     19.642,
+     19.597,
+     18.299
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-1514905-wrappipe": [
@@ -1206,6 +1245,19 @@
      16.76
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 10.313,
+    "ok": true,
+    "runs_s": [
+     10.203,
+     10.313,
+     10.5
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-222687-wrappipe": [
@@ -1511,6 +1563,19 @@
      31.76
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 22.796,
+    "ok": true,
+    "runs_s": [
+     22.743,
+     22.993,
+     22.796
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-222695-wrappipe": [
@@ -1816,6 +1881,19 @@
      34.34
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 24.451,
+    "ok": true,
+    "runs_s": [
+     24.619,
+     24.451,
+     24.44
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-224108-wrappipe": [
@@ -2121,6 +2199,19 @@
      22.77
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 15.06,
+    "ok": true,
+    "runs_s": [
+     14.951,
+     15.06,
+     15.28
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-39368-wrappipe": [
@@ -2424,6 +2515,19 @@
      20.06
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 15.273,
+    "ok": true,
+    "runs_s": [
+     15.403,
+     14.929,
+     15.273
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-40118-wrappipe": [
@@ -2695,6 +2799,19 @@
      86.179
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 58.907,
+    "ok": true,
+    "runs_s": [
+     58.753,
+     59.56,
+     58.907
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-49901-wrappipe": [
@@ -3000,6 +3117,19 @@
      24.487
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 15.793,
+    "ok": true,
+    "runs_s": [
+     16.135,
+     15.481,
+     15.793
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-49998-wrappipe": [
@@ -3305,6 +3435,19 @@
      22.327
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 15.639,
+    "ok": true,
+    "runs_s": [
+     15.639,
+     15.754,
+     15.551
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-500097-wrappipe": [
@@ -3610,6 +3753,19 @@
      34.843
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 23.345,
+    "ok": true,
+    "runs_s": [
+     23.345,
+     23.832,
+     23.297
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-500099-wrappipe": [
@@ -3915,6 +4071,19 @@
      25.896
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 17.839,
+    "ok": true,
+    "runs_s": [
+     17.736,
+     17.839,
+     18.22
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-500115-wrappipe": [
@@ -4220,6 +4389,19 @@
      29.843
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 21.076,
+    "ok": true,
+    "runs_s": [
+     21.076,
+     20.459,
+     21.11
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-520646-wrappipe": [
@@ -4525,6 +4707,19 @@
      34.907
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 24.425,
+    "ok": true,
+    "runs_s": [
+     25.011,
+     24.392,
+     24.425
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-535629-wrappipe": [
@@ -4830,6 +5025,19 @@
      35.906
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 24.69,
+    "ok": true,
+    "runs_s": [
+     24.93,
+     24.69,
+     24.637
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-679615-wrappipe": [
@@ -5135,6 +5343,19 @@
      29.287
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 18.4,
+    "ok": true,
+    "runs_s": [
+     18.445,
+     17.954,
+     18.4
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-69261-wrappipe": [
@@ -5440,6 +5661,19 @@
      36.713
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 25.026,
+    "ok": true,
+    "runs_s": [
+     24.663,
+     25.168,
+     25.026
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-78968-wrappipe": [
@@ -5745,6 +5979,19 @@
      28.338
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 19.689,
+    "ok": true,
+    "runs_s": [
+     20.044,
+     19.689,
+     19.438
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-84042-wrappipe": [
@@ -6048,6 +6295,19 @@
      19.406
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 14.315,
+    "ok": true,
+    "runs_s": [
+     14.293,
+     14.361,
+     14.315
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "alphawrap-thingi-860049-wrappipe": [
@@ -6352,6 +6612,19 @@
      74.276
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 46.489,
+    "ok": true,
+    "runs_s": [
+     45.492,
+     47.007,
+     46.489
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-knot-default-union": [
@@ -6653,6 +6926,19 @@
      2.189
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 1.588,
+    "ok": true,
+    "runs_s": [
+     1.626,
+     1.588,
+     1.552
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-knot-dense-union": [
@@ -6954,6 +7240,19 @@
      4.189
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 3.293,
+    "ok": true,
+    "runs_s": [
+     3.41,
+     3.279,
+     3.293
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-1005586-union": [
@@ -7259,6 +7558,19 @@
      43.292
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 31.715,
+    "ok": true,
+    "runs_s": [
+     31.715,
+     34.886,
+     31.355
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-107554-union": [
@@ -7564,6 +7876,19 @@
      18.54
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 16.151,
+    "ok": true,
+    "runs_s": [
+     16.151,
+     16.201,
+     16.121
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-1087141-union": [
@@ -7873,6 +8198,19 @@
      40.747
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 21.697,
+    "ok": true,
+    "runs_s": [
+     21.697,
+     21.559,
+     21.745
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-112798-union": [
@@ -8178,6 +8516,19 @@
      44.149
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 23.485,
+    "ok": true,
+    "runs_s": [
+     23.485,
+     23.251,
+     23.634
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-113906-union": [
@@ -8483,6 +8834,19 @@
      0.13
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 0.094,
+    "ok": true,
+    "runs_s": [
+     0.094,
+     0.092,
+     0.097
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-117959-union": [
@@ -8788,6 +9152,19 @@
      37.142
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 23.369,
+    "ok": true,
+    "runs_s": [
+     23.037,
+     23.369,
+     23.638
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-1368057-union": [
@@ -9093,6 +9470,19 @@
      26.705
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 17.574,
+    "ok": true,
+    "runs_s": [
+     17.574,
+     17.588,
+     17.403
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-42327-union": [
@@ -9398,6 +9788,19 @@
      24.446
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 14.535,
+    "ok": true,
+    "runs_s": [
+     14.746,
+     14.517,
+     14.535
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-498458-union": [
@@ -9699,6 +10102,19 @@
      11.829
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 9.337,
+    "ok": true,
+    "runs_s": [
+     9.337,
+     9.377,
+     9.318
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-519511-union": [
@@ -10000,6 +10416,19 @@
      13.098
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 13.666,
+    "ok": true,
+    "runs_s": [
+     13.666,
+     13.892,
+     13.571
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-55928-difference": [
@@ -10259,6 +10688,19 @@
      413.834
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 4.54,
+    "ok": true,
+    "runs_s": [
+     4.54,
+     4.611,
+     4.527
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ],
   "boolean-thingi-55928-union": [
@@ -10520,6 +10962,17 @@
      442.686
     ],
     "sha": "64f5532fbadc2a8add0246cc685a3ecc17002a74"
+   },
+   {
+    "date": "2026-12-14T15:37:19Z",
+    "flags": [],
+    "machine": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "median_s": 173.36,
+    "ok": true,
+    "runs_s": [
+     173.36
+    ],
+    "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
    }
   ]
  },
