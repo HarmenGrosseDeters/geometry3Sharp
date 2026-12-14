@@ -85,7 +85,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "Adaptive Sizing (Curv + Wall)",
-                    Subtitle = $"{a.AdaptiveTriangles} tris; fin mean {a.AdaptiveMeanFinEdge:F2} vs flat {a.AdaptiveMeanFlatEdge:F2}",
+                    Subtitle = $"{a.AdaptiveTriangles} tris | fin {a.AdaptiveMeanFinEdge:F2} vs flat {a.AdaptiveMeanFlatEdge:F2}",
                     SharedBounds = aBounds,
                     YawDeg = 46,
                     PitchDeg = 30,
@@ -100,7 +100,7 @@ namespace DocRender.Scenes
             };
 
             MeshPngRenderer.RenderComposite(
-                panelWidth: 460,
+                panelWidth: 470,
                 panelHeight: 330,
                 columns: 2,
                 panels: panels,
@@ -135,7 +135,7 @@ namespace DocRender.Scenes
                 },
                 new RenderPanel {
                     Title = "2. MeshAutoRepair Alone",
-                    Subtitle = $"Closed, leaves {rep.AssemblyAutoSelfIntersections} self-intersections",
+                    Subtitle = $"Closed; {rep.AssemblyAutoSelfIntersections} self-intersections",
                     SharedBounds = asmBounds,
                     YawDeg = 42,
                     PitchDeg = 28,
@@ -203,8 +203,8 @@ namespace DocRender.Scenes
             };
 
             MeshPngRenderer.RenderComposite(
-                panelWidth: 380,
-                panelHeight: 300,
+                panelWidth: 420,
+                panelHeight: 310,
                 columns: 3,
                 panels: panels,
                 mainTitle: "Tutorial 3: Repair Escalation Ladder and Snapped Alpha Wrap",

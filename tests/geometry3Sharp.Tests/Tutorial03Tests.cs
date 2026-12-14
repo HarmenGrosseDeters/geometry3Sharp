@@ -81,12 +81,25 @@ namespace geometry3Sharp.Tests
                 r0.QualitySelfIntersections, r0.QualityHausdorffForward, r0.QualityHausdorffBackward,
                 r0.CertificatePassed, r0.CertificateWithinBand));
 
-            Assert.True(r0.ClassicSelfIntersections > 0);
-            Assert.True(r0.ClassicMaxHausdorff > 1.0);
+            Assert.Equal(340, r0.InputTriangles);
+            Assert.Equal(134, r0.ClassicTriangles);
+            Assert.InRange(r0.ClassicMinAngleDeg, 0.975, 0.985);
+            Assert.InRange(r0.ClassicWorst1PctDeg, 13.515, 13.525);
+            Assert.Equal(4, r0.ClassicSelfIntersections);
+            Assert.InRange(r0.ClassicMaxHausdorff, 3.2235, 3.2245);
+            Assert.Equal(746, r0.SafeTriangles);
+            Assert.InRange(r0.SafeMinAngleDeg, 1.305, 1.315);
+            Assert.InRange(r0.SafeWorst1PctDeg, 8.685, 8.695);
+            Assert.Equal(0, r0.SafeSelfIntersections);
+            Assert.Equal(702, r0.QualityTriangles);
             Assert.Equal(RemeshQualityStatus.Improved, r0.QualityStatus);
-            Assert.True(r0.QualityOpsApplied > 0);
+            Assert.Equal(85, r0.QualityOpsApplied);
+            Assert.Equal(0, r0.QualitySelfIntersections);
+            Assert.InRange(r0.QualityMinAngleDeg, 6.845, 6.855);
+            Assert.InRange(r0.QualityWorst1PctDeg, 29.965, 29.975);
             Assert.True(r0.QualityMinAngleDeg > r0.SafeMinAngleDeg);
             Assert.True(r0.QualityWorst1PctDeg > r0.SafeWorst1PctDeg);
+            Assert.True(r0.QualityHausdorffForward <= 1.60e-5 && r0.QualityHausdorffBackward <= 1.60e-5);
             Assert.True(r0.CertificatePassed);
             Assert.True(r0.CertificateWithinBand);
 
@@ -154,8 +167,17 @@ namespace geometry3Sharp.Tests
                 s0.AdaptiveTriangles, s0.AdaptiveMinAngleDeg, s0.AdaptiveMaxHausdorff, s0.AdaptiveSelfIntersections,
                 s0.AdaptiveMeanFinEdge, s0.AdaptiveMeanDomeEdge, s0.AdaptiveMeanFlatEdge, s0.AdaptivePassed));
 
+            Assert.Equal(174, s0.InputTriangles);
+            Assert.Equal(242, s0.UniformTriangles);
+            Assert.InRange(s0.UniformMaxHausdorff, 0.78245, 0.78255);
+            Assert.Equal(1000, s0.AdaptiveTriangles);
             Assert.True(s0.AdaptivePassed);
             Assert.Equal(0, s0.AdaptiveSelfIntersections);
+            Assert.InRange(s0.AdaptiveMeanFinEdge, 0.4495, 0.4505);
+            Assert.InRange(s0.AdaptiveMeanDomeEdge, 0.8535, 0.8545);
+            Assert.InRange(s0.AdaptiveMeanFlatEdge, 1.6765, 1.6775);
+            Assert.InRange(s0.AdaptiveMaxHausdorff, 0.18845, 0.18855);
+            Assert.InRange(s0.UniformMaxHausdorff / s0.AdaptiveMaxHausdorff, 4.145, 4.155);
             Assert.True(s0.AdaptiveMeanFinEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMeanDomeEdge < s0.AdaptiveMeanFlatEdge);
             Assert.True(s0.AdaptiveMaxHausdorff <= s0.UniformMaxHausdorff + 1e-6);
@@ -195,13 +217,33 @@ namespace geometry3Sharp.Tests
                 r0.SoupWrapSnappedTriangles, r0.SoupWrapSnappedMovedShare,
                 r0.SoupWrapSnappedHausdorffUpper, r0.SoupWrapSnappedHausdorffConverged, r0.SoupWrapSnappedMinAngleDeg));
 
+            Assert.Equal(106, r0.CrackedTriangles);
+            Assert.True(r0.CrackedAutoClosed);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r0.CrackedRobustPath);
             Assert.Equal("", r0.CrackedRobustNotClean);
+            Assert.Equal(128, r0.AssemblyAutoSelfIntersections);
+            Assert.Equal("self-intersections", r0.AssemblyAutoNotClean);
             Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r0.AssemblyRobustPath);
+            Assert.True(r0.AssemblyRobustUsedExactResolve);
+            Assert.Equal(0, r0.AssemblyRobustSelfIntersections);
             Assert.Equal("", r0.AssemblyRobustNotClean);
+            Assert.InRange(r0.AssemblyRobustVolumeIoU, 0.99995, 1.00005);
+            Assert.InRange(r0.AssemblyRobustLostOutsideShare, 0.0, 0.00005);
+            Assert.Equal(151, r0.SoupAutoSelfIntersections);
+            Assert.Equal("self-intersections", r0.SoupAutoNotClean);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r0.SoupSolidifyPath);
+            Assert.Equal(714, r0.SoupSolidifyTriangles);
+            Assert.InRange(r0.SoupSolidifyLostOutsideShare, 0.0, 0.00005);
             Assert.Equal("", r0.SoupSolidifyNotClean);
+            Assert.Equal(1088, r0.SoupWrapRawTriangles);
+            Assert.InRange(r0.SoupWrapUsedAlpha, 0.65785, 0.65795);
+            Assert.InRange(r0.SoupWrapUsedOffset, 0.06575, 0.06585);
             Assert.Equal("", r0.SoupWrapRawNotClean);
+            Assert.Equal(1088, r0.SoupWrapSnappedTriangles);
+            Assert.InRange(100.0 * r0.SoupWrapSnappedMovedShare, 79.485, 79.495);
+            Assert.InRange(r0.SoupWrapSnappedHausdorffUpper, 1.35585, 1.35595);
             Assert.True(r0.SoupWrapSnappedHausdorffConverged);
+            Assert.InRange(r0.SoupWrapSnappedMinAngleDeg, 0.115, 0.125);
             Assert.Equal("", r0.SoupWrapSnappedNotClean);
 
             Assert.Equal("", Invariance.Difference(r0.CrackedRobustMesh, r1.CrackedRobustMesh));
