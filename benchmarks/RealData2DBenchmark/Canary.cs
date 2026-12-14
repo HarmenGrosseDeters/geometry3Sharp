@@ -228,7 +228,11 @@ namespace RealData2DBenchmark
                     (new Vector2d(0, 0), new Vector2d(1e8, 1e8), new Vector2d(2e8, 2e8 + 1e-7), new Vector2d(5e7, 5e7 + 1.0)),
                     (new Vector2d(0, 0), new Vector2d(1e-75, 0), new Vector2d(2e-75, 1e-85), new Vector2d(1e-75, -1e-75)),
                     (new Vector2d(0, 0), new Vector2d(1e75, 0), new Vector2d(2e75, 1e65), new Vector2d(1e75, 1.0)),
-                    (new Vector2d(0, 0), new Vector2d(1e-160, 0), new Vector2d(0, 1e-160), new Vector2d(1.0, 0))
+                    (new Vector2d(0, 0), new Vector2d(1e-160, 0), new Vector2d(0, 1e-160), new Vector2d(1.0, 0)),
+                    (new Vector2d(Math.ScaleB(1.0, -540), 0.0),
+                     new Vector2d(Math.ScaleB(3.0, 228), Math.ScaleB(3.0 - Math.ScaleB(1.0, -10), -535)),
+                     new Vector2d(Math.ScaleB(1.0, 229), Math.ScaleB(1.0 + Math.ScaleB(1.0, -10), -535)),
+                     new Vector2d(0.0, 0.0))
                 };
                 foreach (var (a, b, c, d) in testCases)
                 {

@@ -807,7 +807,7 @@ namespace g3.Clipper2.Vendored
       if (repaired == null) return false;
       if (repaired.Count == 0) return true;
 
-      // Sort by absolute area descending with deterministic bbox/sign tie-breakers
+      // Sort by absolute area descending with deterministic bbox/sign/vertex tie-breakers
       repaired.Sort((a, b) =>
       {
         int cmp = b.TwiceArea.Abs().CompareTo(a.TwiceArea.Abs());
@@ -820,7 +820,18 @@ namespace g3.Clipper2.Vendored
         if (cmp != 0) return cmp;
         cmp = a.MaxY.CompareTo(b.MaxY);
         if (cmp != 0) return cmp;
-        return b.TwiceArea.Sign.CompareTo(a.TwiceArea.Sign);
+        cmp = b.TwiceArea.Sign.CompareTo(a.TwiceArea.Sign);
+        if (cmp != 0) return cmp;
+        cmp = a.Path.Count.CompareTo(b.Path.Count);
+        if (cmp != 0) return cmp;
+        for (int vi = 0; vi < a.Path.Count; ++vi)
+        {
+          cmp = a.Path[vi].X.CompareTo(b.Path[vi].X);
+          if (cmp != 0) return cmp;
+          cmp = a.Path[vi].Y.CompareTo(b.Path[vi].Y);
+          if (cmp != 0) return cmp;
+        }
+        return 0;
       });
       AssignParentRings(repaired);
 

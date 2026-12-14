@@ -303,7 +303,11 @@ namespace RealData2DBenchmark
                 double icPerm = (Math.Abs(bdxcdy) + Math.Abs(cdxbdy)) * alift
                               + (Math.Abs(cdxady) + Math.Abs(adxcdy)) * blift
                               + (Math.Abs(adxbdy) + Math.Abs(bdxady)) * clift;
-                double icErr = 1e-10 * icPerm;
+                double icScale = alift + blift + clift
+                               + Math.Abs(bdxcdy) + Math.Abs(cdxbdy)
+                               + Math.Abs(cdxady) + Math.Abs(adxcdy)
+                               + Math.Abs(adxbdy) + Math.Abs(bdxady);
+                double icErr = 1e-10 * icPerm + 1e-305 * icScale;
 
                 if (double.IsFinite(oErr) && double.IsFinite(icErr) &&
                     oPerm >= 1e-290 && icPerm >= 1e-290 &&

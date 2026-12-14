@@ -145,7 +145,7 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.True(V.ClipperPlanarRepair.HasDefect(crossing));
             var crossingOut = new V.Paths64(crossing);
-            V.ClipperPlanarRepair.RepairPaths(crossingOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(crossingOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(crossingOut));
             Assert.Equal((BigInteger)350, crossingOut.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
 
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(V.ClipperPlanarRepair.HasDefect(bowtie));
             var bowtieTree = new V.PolyTree64();
             bowtieTree.AddChild(bowtie[0]);
-            V.ClipperPlanarRepair.RepairTree(bowtieTree, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairTree(bowtieTree, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(bowtieTree));
             Assert.Equal(1, bowtieTree.Count);
             Assert.True(BigTwiceArea(bowtieTree[0].Polygon) > 0);
@@ -166,7 +166,7 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.True(V.ClipperPlanarRepair.HasDefect(tJunction));
             var tOut = new V.Paths64(tJunction);
-            V.ClipperPlanarRepair.RepairPaths(tOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(tOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(tOut));
             Assert.Equal((BigInteger)232, tOut.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
 
@@ -176,7 +176,7 @@ namespace geometry3Sharp.Clipper2.Tests
             };
             Assert.True(V.ClipperPlanarRepair.HasDefect(phantom));
             var pOut = new V.Paths64(phantom);
-            V.ClipperPlanarRepair.RepairPaths(pOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(pOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(pOut));
             Assert.Single(pOut);
             Assert.Equal((BigInteger)800, BigTwiceArea(pOut[0]));
@@ -186,7 +186,7 @@ namespace geometry3Sharp.Clipper2.Tests
             // Introduce an extra T-junction on outer edge so HasDefect triggers repair
             touchingHoleTree.AddChild(VPath(0, 0, 10, 0, 20, 0, 20, 20, 0, 20));
             touchingHoleTree[0].AddChild(VPath(10, 0, 6, 8, 14, 8));
-            V.ClipperPlanarRepair.RepairTree(touchingHoleTree, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairTree(touchingHoleTree, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(touchingHoleTree));
             Assert.Equal(1, touchingHoleTree.Count);
             Assert.Equal(1, touchingHoleTree[0].Count);
@@ -202,7 +202,7 @@ namespace geometry3Sharp.Clipper2.Tests
             BigInteger expectedPinchArea = BigTwiceArea(pinch3[0]) + BigTwiceArea(pinch3[1]);
             Assert.True(expectedPinchArea > 0);
             var pinchOut = new V.Paths64(pinch3);
-            V.ClipperPlanarRepair.RepairPaths(pinchOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(pinchOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(pinchOut));
             Assert.Equal(expectedPinchArea, pinchOut.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
 
@@ -213,7 +213,7 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(BigTwiceArea(purePinchCross[0]) > 0);
             Assert.True(V.ClipperPlanarRepair.HasDefect(purePinchCross));
             var purePinchOut = new V.Paths64(purePinchCross);
-            V.ClipperPlanarRepair.RepairPaths(purePinchOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(purePinchOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(purePinchOut));
 
             // 8. Open-unit-pixel boundary exactness: vertex (1,2) lies on closed-pixel corner of edge (4,4)->(0,0)
@@ -223,7 +223,7 @@ namespace geometry3Sharp.Clipper2.Tests
                 VPath(0, 2, 1, 2, 0, 3)
             };
             var pbOut = new V.Paths64(pixelBoundary);
-            V.ClipperPlanarRepair.RepairPaths(pbOut, preserveCollinear: false);
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(pbOut, preserveCollinear: false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(pbOut));
             Assert.Equal(2, pbOut.Count);
             Assert.Equal((BigInteger)17, pbOut.Aggregate(BigInteger.Zero, (s, p) => s + BigTwiceArea(p)));
@@ -843,15 +843,17 @@ namespace geometry3Sharp.Clipper2.Tests
 
             // 40-wedge radial star meeting at (0, 0) -> 80 outgoing half-edges exercising vo.Count > 64 array path
             const int wedges = 40;
-            const double R = 10000.0;
+            var perim = new V.Point64[wedges * 2];
+            for (int i = 0; i < 20; ++i) {
+                perim[i] = new V.Point64(-100 + 10 * i, -100);
+                perim[20 + i] = new V.Point64(100, -100 + 10 * i);
+                perim[40 + i] = new V.Point64(100 - 10 * i, 100);
+                perim[60 + i] = new V.Point64(-100, 100 - 10 * i);
+            }
             var star = new V.Paths64(wedges);
             BigInteger expectedStarTwiceArea = 0;
             for (int k = 0; k < wedges; ++k) {
-                double a0 = 2.0 * Math.PI * (2 * k) / (2 * wedges);
-                double a1 = 2.0 * Math.PI * (2 * k + 1) / (2 * wedges);
-                var p1 = new V.Point64((long)Math.Round(R * Math.Cos(a0)), (long)Math.Round(R * Math.Sin(a0)));
-                var p2 = new V.Point64((long)Math.Round(R * Math.Cos(a1)), (long)Math.Round(R * Math.Sin(a1)));
-                var tri = new V.Path64 { new V.Point64(0, 0), p1, p2 };
+                var tri = new V.Path64 { new V.Point64(0, 0), perim[2 * k], perim[2 * k + 1] };
                 expectedStarTwiceArea += BigTwiceArea(tri);
                 star.Add(tri);
             }
