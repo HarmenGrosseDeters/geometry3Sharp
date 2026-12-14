@@ -3,8 +3,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import benchmark_ab as ab
 
 
-def row(case, op, ms, h="h1", ok=True):
-    return json.dumps({"case": case, "op": op, "ms": ms, "hash": h, "ok": ok})
+def row(case, op, ms, h="h1", ok=True, clean=None):
+    d = {"case": case, "op": op, "ms": ms, "hash": h, "ok": ok}
+    if clean is not None:
+        d["rounding_clean"] = clean
+    return json.dumps(d)
 
 
 class Parse(unittest.TestCase):
@@ -41,6 +44,21 @@ class Summary(unittest.TestCase):
         self.assertFalse(rows[0]["hash_equal"])
         self.assertEqual(ab.exit_code(rows), 1)
         self.assertIn("HASH DIFFERS", ab.report(rows))
+
+    def test_a_result_that_is_not_rounding_clean_fails_and_is_named(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=False))], [ab.parse_rows(row("c", "union", [10], clean=True))])
+        self.assertIs(rows[0]["clean"], False)
+        self.assertEqual(ab.exit_code(rows), 1)
+        self.assertIn("NOT CLEAN", ab.report(rows))
+
+    def test_clean_rows_and_rows_without_the_field_do_not_fail(self):
+        rows = ab.summarize([ab.parse_rows(row("c", "union", [10], clean=True)), ab.parse_rows(row("d", "union", [10]))][:1],
+                            [ab.parse_rows(row("c", "union", [10], clean=True))])
+        self.assertIs(rows[0]["clean"], True)
+        self.assertEqual(ab.exit_code(rows), 0)
+        rows = ab.summarize([ab.parse_rows(row("d", "union", [10]))], [ab.parse_rows(row("d", "union", [10]))])
+        self.assertIsNone(rows[0]["clean"])
+        self.assertEqual(ab.exit_code(rows), 0)
 
     def test_a_failed_run_fails(self):
         rows = ab.summarize([ab.parse_rows(row("c", "union", [10], ok=False))], [ab.parse_rows(row("c", "union", [10]))])

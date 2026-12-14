@@ -31,7 +31,7 @@ def _json_rows(stdout):
         except ValueError:
             continue
         if "case" in r and "op" in r and "ms" in r:
-            yield r, {"ms": [float(x) for x in r["ms"]], "hash": r.get("hash", ""), "ok": bool(r.get("ok", True))}
+            yield r, {"ms": [float(x) for x in r["ms"]], "hash": r.get("hash", ""), "ok": bool(r.get("ok", True)), "clean": r.get("rounding_clean")}
 
 
 def parse_rows(stdout):
@@ -49,8 +49,14 @@ def switch_runs(stdout):
         for i, t in enumerate(v["ms"]):
             while len(runs) <= i:
                 runs.append({})
-            runs[i][(r["case"], r["op"])] = {"ms": [t], "hash": v["hash"], "ok": v["ok"]}
+            runs[i][(r["case"], r["op"])] = {"ms": [t], "hash": v["hash"], "ok": v["ok"], "clean": v["clean"]}
     return sides["A"], sides["B"]
+
+
+def _clean(values):
+    """rounding_clean of the runs of a case (profile --safe-rounding): False if any run was not clean, True if all were, None if no run reported it"""
+    known = [v for v in values if v is not None]
+    return None if not known else all(known)
 
 
 def summarize(runs_a, runs_b, expected=None):
@@ -63,7 +69,7 @@ def summarize(runs_a, runs_b, expected=None):
         tb = [min(r[k]["ms"]) for r in runs_b if k in r and r[k]["ms"]]
         ha = {r[k]["hash"] for r in runs_a if k in r}
         hb = {r[k]["hash"] for r in runs_b if k in r}
-        row = {"case": k[0], "op": k[1], "n_a": len(ta), "n_b": len(tb), "hash_equal": ha == hb and len(ha) == 1, "ok": all(r[k]["ok"] for r in runs_a + runs_b if k in r), "incomplete": len(ta) != len(tb) or not ta or (expected is not None and len(ta) < expected)}
+        row = {"case": k[0], "op": k[1], "n_a": len(ta), "n_b": len(tb), "hash_equal": ha == hb and len(ha) == 1, "ok": all(r[k]["ok"] for r in runs_a + runs_b if k in r), "clean": _clean([r[k].get("clean") for r in runs_a + runs_b if k in r]), "incomplete": len(ta) != len(tb) or not ta or (expected is not None and len(ta) < expected)}
         if ta and tb:
             ma, mb = st.median(ta), st.median(tb)
             row.update(median_a=ma, median_b=mb, ratio=mb / ma if ma > 0 else float("nan"), min_a=min(ta), max_a=max(ta), min_b=min(tb), max_b=max(tb))
@@ -75,24 +81,31 @@ def summarize(runs_a, runs_b, expected=None):
     return out
 
 
+def _clean_text(r):
+    c = r.get("clean")
+    return "-" if c is None else ("yes" if c else "NO")
+
+
 def report(rows, label_a="A", label_b="B"):
-    lines = ["| case | op | n | median %s ms | median %s ms | ratio B/A | ranges overlap | hashes equal | verdict |" % (label_a, label_b), "|---|---|---:|---:|---:|---:|---|---|---|"]
+    lines = ["| case | op | n | median %s ms | median %s ms | ratio B/A | ranges overlap | hashes equal | rounding clean | verdict |" % (label_a, label_b), "|---|---|---:|---:|---:|---:|---|---|---|---|"]
     for r in rows:
         if "median_a" not in r:
-            lines.append("| %s | %s | %d/%d | - | - | - | - | %s | missing |" % (r["case"], r["op"], r["n_a"], r["n_b"], "yes" if r["hash_equal"] else "NO"))
+            lines.append("| %s | %s | %d/%d | - | - | - | - | %s | %s | missing |" % (r["case"], r["op"], r["n_a"], r["n_b"], "yes" if r["hash_equal"] else "NO", _clean_text(r)))
             continue
         verdict = "REGRESSION" if r["regression"] else ("faster" if r["ratio"] < 1 / REGRESSION_RATIO and not r["overlap"] else "no difference shown")
         if r["incomplete"]:
             verdict = "INCOMPLETE"
         if not r["hash_equal"]:
             verdict = "HASH DIFFERS"
-        lines.append("| %s | %s | %d/%d | %.0f | %.0f | %.3f | %s | %s | %s |" % (
-            r["case"], r["op"], r["n_a"], r["n_b"], r["median_a"], r["median_b"], r["ratio"], "yes" if r["overlap"] else "no", "yes" if r["hash_equal"] else "NO", verdict))
+        if r.get("clean") is False and verdict in ("no difference shown", "faster"):
+            verdict = "NOT CLEAN"
+        lines.append("| %s | %s | %d/%d | %.0f | %.0f | %.3f | %s | %s | %s | %s |" % (
+            r["case"], r["op"], r["n_a"], r["n_b"], r["median_a"], r["median_b"], r["ratio"], "yes" if r["overlap"] else "no", "yes" if r["hash_equal"] else "NO", _clean_text(r), verdict))
     return "\n".join(lines) + "\n"
 
 
 def exit_code(rows):
-    return 1 if any(r["regression"] or not r["hash_equal"] or not r["ok"] or r["incomplete"] for r in rows) else 0
+    return 1 if any(r["regression"] or not r["hash_equal"] or not r["ok"] or r["incomplete"] or r.get("clean") is False for r in rows) else 0
 
 
 def run_profile(dll, extra, common, cases, ops, repeat, timeout):
