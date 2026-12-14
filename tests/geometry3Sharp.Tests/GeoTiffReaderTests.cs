@@ -272,6 +272,11 @@ namespace geometry3Sharp.Tests
                     }
                 }
                 WriteCode(w, codeSize);
+                // like libtiff: the last data code still defines a table entry on the decoder side, which can widen the code of EndOfInformation
+                ++nextCode;
+                if (nextCode == 512) codeSize = 10;
+                else if (nextCode == 1024) codeSize = 11;
+                else if (nextCode == 2048) codeSize = 12;
             }
             WriteCode(257, codeSize);
             if (bitCount > 0)
@@ -888,6 +893,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(HeightGridStatus.BadValue, ReadLzwChunk(Pack9(256, 0, 258, 259, 260, 261, 0, 0, 257)).Status);
             // EndOfInformation after 8 bytes, then codes that would fill the rest: the stream is 8 bytes long, not 16
             Assert.Equal(HeightGridStatus.Truncated, ReadLzwChunk(Pack9(256, 0, 0, 0, 0, 0, 0, 0, 0, 257, 0, 0, 0, 0, 0, 0, 0, 0)).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwStreamWithoutEndOfInformation_AndCodeRightAfterClear()
+        {
+            // Clear plus seven data codes = 72 bits = 9 bytes, no EndOfInformation: the last code ends exactly on the byte boundary and still counts.
+            // Codes 0,0,0,0,0,1,258 decode to 0 0 0 0 0 1 0 0 (258 is the entry "00"): eight bytes = 1 x 2 float32
+            Assert.Equal(HeightGridStatus.Ok, ReadLzwChunk(Pack9(256, 0, 0, 0, 0, 0, 1, 258), 1, 2).Status);
+            // code 258 as the very first code after Clear refers to an entry that does not exist (and is not a KwKwK repeat)
+            Assert.Equal(HeightGridStatus.BadValue, ReadLzwChunk(Pack9(256, 258, 0, 0, 0, 0, 0, 257)).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwNoisyChunksOfManyLengths_DecodeAcrossTheCodeWidthBoundaries()
+        {
+            // chunk lengths sweep through the points where the code width changes (including the width of EndOfInformation after the last data code)
+            uint lcg = 99u;
+            for (int n = 60; n <= 1400; n += 3) {
+                var raw = new byte[n * 4];
+                for (int i = 0; i < raw.Length; ++i) { lcg = lcg * 1664525u + 1013904223u; raw[i] = (byte)(lcg >> 24); }
+                HeightGridReadResult r = ReadLzwChunk(EncodeTiffLzw(raw), n, 1);
+                // random bytes make random floats, some of them NaN: only the status is the point here (decoding succeeded for the exact length)
+                Assert.True(r.Status == HeightGridStatus.Ok, $"n={n}: {r.Status} {r.Message}");
+            }
         }
 
         [Fact]

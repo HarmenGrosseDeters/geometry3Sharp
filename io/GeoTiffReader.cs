@@ -574,8 +574,8 @@ namespace g3
             if (stack == null) stack = new byte[4096];
 
             int dstPos = 0;
-            int bitPos = 0;
-            int endBit = checked(byteCount * 8);
+            long bitPos = 0;
+            long endBit = (long)byteCount * 8L;   // long: a chunk of more than 256 MiB must not overflow
             int codeSize = 9;
             int nextCode = 258;
             int prevCode = -1;
@@ -584,7 +584,7 @@ namespace g3
             while (bitPos + codeSize <= endBit) {
                 int code = 0;
                 for (int k = 0; k < codeSize; ++k) {
-                    int b = (src[offset + (bitPos >> 3)] >> (7 - (bitPos & 7))) & 1;
+                    int b = (src[offset + (int)(bitPos >> 3)] >> (7 - (int)(bitPos & 7))) & 1;
                     code = (code << 1) | b;
                     ++bitPos;
                 }
