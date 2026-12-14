@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
             var q = new QuadRemesher(Box(10, 10, 10, 4));
             Assert.False(q.RetryAlignCreases);
             Assert.False(q.FeaturePreservingRemeshedCopy);
-            Assert.Equal(new double[] { 60, 45, 75 }, q.AlignCreasesLadder);
+            Assert.Equal(new double[] { 60, 45 }, q.AlignCreasesLadder);
         }
 
         // a run that the default closes is the same bit for bit with the ladder on, and the options stay as set

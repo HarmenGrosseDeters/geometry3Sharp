@@ -233,7 +233,7 @@ namespace gs
         /// </summary>
         public bool RetryAlignCreases = false;
         /// <summary> the crease angles of RetryAlignCreases, tried in this order (default 60, 45, 75) </summary>
-        public double[] AlignCreasesLadder = { 60, 45, 75 };
+        public double[] AlignCreasesLadder = { 60, 45 };
         /// <summary> if set, the remeshed copy of a run with AlignCreases keeps its boundary and its sharp features (CreaseAngleDegrees); no effect without AlignCreases (default off) </summary>
         public bool FeaturePreservingRemeshedCopy = false;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
