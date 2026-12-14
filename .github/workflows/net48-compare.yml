@@ -39,6 +39,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Log the commit under test
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse HEAD).Trim()
+          "commit under test: $sha (ref input: ${{ inputs.ref }})" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -71,10 +77,24 @@ jobs:
               if ($id -notmatch '^[0-9]+$') { throw 'not a numeric Thingi10K id' }
               $stl = "$B\thingi-src\$id.stl"
               if (-not (Test-Path $stl)) { Invoke-WebRequest "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" -OutFile $stl }
+              # (SHA256 of every download: checked against benchmarks\net48-compare\thingi-sha256.txt where the id is pinned there, else logged to be pinned)
+              $hash = (Get-FileHash -Algorithm SHA256 $stl).Hash.ToLowerInvariant()
+              if ((Get-Item $stl).Length -eq 0) { throw "empty download for $id" }
+              $pin = $null
+              foreach ($line in (Get-Content benchmarks\net48-compare\thingi-sha256.txt -ErrorAction SilentlyContinue)) { if ($line -match "^$id\s+([0-9a-f]{64})\s*$") { $pin = $Matches[1] } }
+              if ($pin -and $pin -ne $hash) { throw "SHA256 of model $id differs from the pinned value ($hash)" }
+              $status = if ($pin) { 'pinned, equal' } else { 'unpinned' }
+              "model $id sha256 $hash ($status)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
               dotnet benchmarks\BooleanComparison\bin\Release\net10.0\BooleanComparison.dll export $stl "$B\cases\thingi\$id" | Out-Null
               if ($LASTEXITCODE -ne 0) { throw "export of a model failed" }
           }
           "BDATA=$B" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Canary (tiny procedural cases, one round; the harness is valid only if the hashes agree between the runtimes)
+        shell: pwsh
+        run: |
+          & benchmarks\net48-compare\run.ps1 -Smoke -NoBuild -OutDir (Join-Path $env:RUNNER_TEMP 'net48-smoke')
+          if ($LASTEXITCODE -ne 0) { throw 'canary failed: the result hashes of the tiny procedural cases differ between net10.0 and net48, or a run failed; the measurement is not valid' }
+          'canary: tiny procedural cases give equal hashes on net10.0 and net48' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Measure
         shell: pwsh
         env:
