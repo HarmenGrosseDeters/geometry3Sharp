@@ -1,0 +1,645 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// TerrainBasins (docs/design/TERRAIN_BASINS.md): the tree against a brute-force sublevel-set flood and an exact rational volume, on procedural terrains.
+    /// The oracle shares no code with the library: components by breadth-first search over the mesh edges, spill by re-running the flood on every prefix of the
+    /// height order, volumes by integrating the area function of each triangle in BigInteger fractions.
+    /// </summary>
+    public class TerrainBasinsTests
+    {
+        // ------------------------------------------------------------------ terrains
+
+        /// <summary> a grid of (nx + 1) x (ny + 1) nodes at integer positions with z = f(i, j); the diagonal alternates </summary>
+        static DMesh3 GridMesh(int nx, int ny, Func<int, int, double> f, Func<int, int, bool> skipCell = null)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j <= ny; ++j)
+                for (int i = 0; i <= nx; ++i)
+                    m.AppendVertex(new Vector3d(i, j, f(i, j)));
+            int Id(int i, int j) => j * (nx + 1) + i;
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    if (skipCell != null && skipCell(i, j)) continue;
+                    int a = Id(i, j), b = Id(i + 1, j), c = Id(i + 1, j + 1), d = Id(i, j + 1);
+                    if (((i + j) & 1) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            return m;
+        }
+
+        /// <summary> interior heights from f, a rim of height `rim` all around so that nothing drains until the level reaches the rim </summary>
+        static DMesh3 RimmedGrid(int n, Func<int, int, double> f, double rim = 100.0)
+            => GridMesh(n, n, (i, j) => (i == 0 || j == 0 || i == n || j == n) ? rim : f(i, j));
+
+        static Func<int, int, double> RandomField(int seed, int range)
+        {
+            var rnd = new Random(seed);
+            var cache = new Dictionary<(int, int), double>();
+            return (i, j) => {
+                if (cache.TryGetValue((i, j), out double v) == false) cache[(i, j)] = v = rnd.Next(0, range);
+                return v;
+            };
+        }
+
+        static DMesh3 Permuted(DMesh3 mesh, TerrainUpAxis up)
+        {
+            var c = new DMesh3(mesh, false, false, false, false);
+            foreach (int v in c.VertexIndices()) {
+                Vector3d p = c.GetVertex(v);
+                // the inverse of the cyclic permutation of TerrainVolumeDifference: heights go to y (Y) or x (X)
+                c.SetVertex(v, up == TerrainUpAxis.Y ? new Vector3d(p.y, p.z, p.x) : new Vector3d(p.z, p.x, p.y));
+            }
+            return c;
+        }
+
+        static TerrainBasins Run(DMesh3 mesh, TerrainUpAxis up = TerrainUpAxis.Z)
+        {
+            var b = new TerrainBasins { Terrain = mesh, UpAxis = up };
+            Assert.True(b.Compute(), b.Message);
+            return b;
+        }
+
+        // ------------------------------------------------------------------ the oracle
+
+        readonly struct Rat
+        {
+            public readonly BigInteger N, D;
+            public Rat(BigInteger n, BigInteger d)
+            {
+                if (d.Sign < 0) { n = -n; d = -d; }
+                BigInteger g = BigInteger.GreatestCommonDivisor(n, d);
+                if (g > 1) { n /= g; d /= g; }
+                N = n; D = d;
+            }
+            public static Rat Of(double v)
+            {
+                Assert.True(v == Math.Floor(v) || (v * 2 == Math.Floor(v * 2)), "oracle inputs are halves");
+                return new Rat(new BigInteger(v * 2), 2);
+            }
+            public static Rat operator +(Rat a, Rat b) => new Rat(a.N * b.D + b.N * a.D, a.D * b.D);
+            public static Rat operator -(Rat a, Rat b) => new Rat(a.N * b.D - b.N * a.D, a.D * b.D);
+            public static Rat operator *(Rat a, Rat b) => new Rat(a.N * b.N, a.D * b.D);
+            public static Rat operator /(Rat a, Rat b) => new Rat(a.N * b.D, a.D * b.N);
+            public double ToDouble() => (double)new System.Numerics.BigInteger(1) * (double)N / (double)D;
+            public static bool Less(Rat a, Rat b) => (a - b).N.Sign < 0;
+            public static Rat Min(Rat a, Rat b) => Less(a, b) ? a : b;
+        }
+
+        sealed class Oracle
+        {
+            public readonly int V;
+            public readonly double[] Z;
+            public readonly List<int>[] Adj;
+            public readonly bool[] Boundary;
+            public readonly List<(int a, int b, int c)> Tris = new List<(int, int, int)>();
+            public readonly double[] X, Y;
+            public readonly int[] Order, Pos;
+
+            public Oracle(DMesh3 mesh)
+            {
+                V = mesh.MaxVertexID;
+                Z = new double[V]; X = new double[V]; Y = new double[V];
+                Adj = new List<int>[V];
+                Boundary = new bool[V];
+                for (int v = 0; v < V; ++v) { Adj[v] = new List<int>(); Vector3d p = mesh.GetVertex(v); X[v] = p.x; Y[v] = p.y; Z[v] = p.z; }
+                var edgeCount = new Dictionary<(int, int), int>();
+                foreach (int t in mesh.TriangleIndices()) {
+                    Index3i tr = mesh.GetTriangle(t);
+                    Tris.Add((tr.a, tr.b, tr.c));
+                    foreach (var (p, q) in new[] { (tr.a, tr.b), (tr.b, tr.c), (tr.c, tr.a) }) {
+                        var k = p < q ? (p, q) : (q, p);
+                        edgeCount[k] = edgeCount.TryGetValue(k, out int c) ? c + 1 : 1;
+                    }
+                }
+                foreach (var kv in edgeCount) {
+                    Adj[kv.Key.Item1].Add(kv.Key.Item2); Adj[kv.Key.Item2].Add(kv.Key.Item1);
+                    if (kv.Value == 1) { Boundary[kv.Key.Item1] = true; Boundary[kv.Key.Item2] = true; }
+                }
+                Order = Enumerable.Range(0, V).Where(v => Adj[v].Count > 0).OrderBy(v => Z[v]).ThenBy(v => v).ToArray();
+                Pos = new int[V];
+                for (int i = 0; i < V; ++i) Pos[i] = -1;
+                for (int i = 0; i < Order.Length; ++i) Pos[Order[i]] = i;
+            }
+
+            /// <summary> a local minimum: every neighbour is higher in the order (height, id) </summary>
+            public bool IsLocalMin(int v) => Adj[v].All(u => Pos[u] > Pos[v]);
+
+            /// <summary> the vertices connected to `start` through vertices with z &lt; level </summary>
+            public HashSet<int> Component(int start, double level)
+            {
+                var set = new HashSet<int>();
+                if (!(Z[start] < level)) return set;
+                var q = new Queue<int>(); q.Enqueue(start); set.Add(start);
+                while (q.Count > 0) {
+                    int v = q.Dequeue();
+                    foreach (int u in Adj[v]) if (Z[u] < level && set.Add(u)) q.Enqueue(u);
+                }
+                return set;
+            }
+
+            /// <summary> the vertices connected to `start` through the first `count` vertices of the order </summary>
+            HashSet<int> Prefix(int start, int count)
+            {
+                var set = new HashSet<int> { start };
+                var q = new Queue<int>(); q.Enqueue(start);
+                while (q.Count > 0) {
+                    int v = q.Dequeue();
+                    foreach (int u in Adj[v]) if (Pos[u] < count && set.Add(u)) q.Enqueue(u);
+                }
+                return set;
+            }
+
+            /// <summary> the vertex at which the depression of the local minimum m first connects to another local minimum or to the boundary </summary>
+            public int SpillVertexOfMinimum(int m)
+            {
+                bool Drains(int v) => Boundary[v];
+                if (Drains(m)) return m;
+                for (int count = Pos[m] + 1; count <= Order.Length; ++count) {
+                    HashSet<int> comp = Prefix(m, count);
+                    foreach (int v in comp) if (v != m && (IsLocalMin(v) || Drains(v))) return Order[count - 1];
+                }
+                return -1;
+            }
+
+            // ---- exact volume of the triangles of the components in `comps` below a level
+
+            static Rat ExactVolume(Rat a, Rat z1, Rat z2, Rat z3, Rat h, bool volume)
+            {
+                // by the area function A(t) of {z < t} in the triangle: piecewise quadratic, integrated from z1 to h
+                var zero = new Rat(0, 1); var one = new Rat(1, 1);
+                Rat Area(Rat t)
+                {
+                    if (!Rat.Less(z1, t)) return zero;
+                    if (!Rat.Less(z2, t)) return a * ((t - z1) * (t - z1)) / ((z2 - z1) * (z3 - z1));
+                    if (Rat.Less(t, z3)) return a * (one - ((z3 - t) * (z3 - t)) / ((z3 - z1) * (z3 - z2)));
+                    return a;
+                }
+                if (!volume) return Area(h);
+                if (!Rat.Less(z1, h)) return zero;
+                Rat total = zero;
+                var three = new Rat(3, 1);
+                if (Rat.Less(z1, z2)) {
+                    Rat T = Rat.Min(h, z2);
+                    total = total + a * ((T - z1) * (T - z1) * (T - z1)) / (three * (z2 - z1) * (z3 - z1));
+                }
+                if (Rat.Less(z2, z3) && Rat.Less(z2, h)) {
+                    Rat T = Rat.Min(h, z3);
+                    Rat s = (z3 - z2) * (z3 - z2) * (z3 - z2) - (z3 - T) * (z3 - T) * (z3 - T);
+                    total = total + a * ((T - z2) - s / (three * (z3 - z1) * (z3 - z2)));
+                }
+                if (Rat.Less(z3, h)) total = total + a * (h - z3);
+                return total;
+            }
+
+            public (double volume, double area) Measure(IEnumerable<HashSet<int>> comps, double level)
+            {
+                var inSet = new HashSet<int>(comps.SelectMany(c => c));
+                Rat vol = new Rat(0, 1), area = new Rat(0, 1);
+                foreach (var (a, b, c) in Tris) {
+                    int low = new[] { a, b, c }.OrderBy(v => Pos[v]).First();
+                    if (!inSet.Contains(low)) continue;
+                    Rat ar = new Rat(new BigInteger(Math.Abs((X[b] - X[a]) * (Y[c] - Y[a]) - (Y[b] - Y[a]) * (X[c] - X[a]))), 2);
+                    if (ar.N.IsZero) continue;
+                    var zs = new[] { Z[a], Z[b], Z[c] }.OrderBy(z => z).ToArray();
+                    Rat h = Rat.Of(level);
+                    vol = vol + ExactVolume(ar, Rat.Of(zs[0]), Rat.Of(zs[1]), Rat.Of(zs[2]), h, true);
+                    area = area + ExactVolume(ar, Rat.Of(zs[0]), Rat.Of(zs[1]), Rat.Of(zs[2]), h, false);
+                }
+                return (vol.ToDouble(), area.ToDouble());
+            }
+        }
+
+        static List<int> LeafMinimaUnder(TerrainBasins b, int node)
+        {
+            var res = new List<int>();
+            var st = new Stack<int>(); st.Push(node);
+            while (st.Count > 0) {
+                var n = b.Nodes[st.Pop()];
+                if (n.IsOutside) continue;
+                if (n.IsLeaf) res.Add(n.MinVertex); else foreach (int c in n.Children) st.Push(c);
+            }
+            return res;
+        }
+
+        // ------------------------------------------------------------------ hand-made terrains
+
+        [Fact]
+        public void PyramidPit_HasTheClosedFormVolume_AndSpillsOverTheRim()
+        {
+            // centre (0,0,0), rim corners (+-1,+-1) at height 1: the area below t is 4 t^2, the volume below h is 4 h^3 / 3
+            var m = new DMesh3();
+            int c = m.AppendVertex(new Vector3d(0, 0, 0));
+            int[] r = { m.AppendVertex(new Vector3d(1, 1, 1)), m.AppendVertex(new Vector3d(-1, 1, 1)), m.AppendVertex(new Vector3d(-1, -1, 1)), m.AppendVertex(new Vector3d(1, -1, 1)) };
+            for (int i = 0; i < 4; ++i) m.AppendTriangle(c, r[i], r[(i + 1) % 4]);
+            var b = Run(m);
+            Assert.Equal(1, b.LeafCount);
+            int leaf = b.Nodes.First(n => n.IsLeaf && !n.IsOutside).Id;
+            Assert.Equal(1.0, b.Nodes[leaf].SpillLevel);
+            Assert.True(b.Nodes[b.Nodes[leaf].Parent].IsOpen);
+            Assert.Equal(4.0 * 0.125 / 3.0, b.VolumeBelow(leaf, 0.5), 14);
+            Assert.Equal(4.0 * 0.25, b.AreaBelow(leaf, 0.5), 14);
+            Assert.Equal(4.0 / 3.0, b.Capacity(leaf), 14);
+            Assert.True(b.TryLevelForVolume(leaf, 4.0 * 0.125 / 3.0, out double lvl));
+            Assert.Equal(0.5, lvl, 9);
+            Assert.False(b.TryLevelForVolume(leaf, 2.0, out double over));
+            Assert.Equal(1.0, over);
+            Assert.Equal(0.0, b.VolumeBelow(leaf, 0.0));
+            Assert.Equal(0.0, b.VolumeBelow(leaf, -3.0));
+        }
+
+        /// <summary> two pits of depth 5 and 7 behind a ridge of 20; the boundary rim is 100 high (profile along x, constant in y) </summary>
+        static DMesh3 TwoPitsBehindARidge()
+        {
+            double[] profile = { 100, 60, 20, 8, 20, 50, 20, 30, 50, 20, 16, 30, 100 };    // x = 0..12
+            // pit A at x = 3 (8), ridge x = 5 (50), pit B at x = 6 (20 is not a minimum: 20 > 8?) -> use explicit design below
+            return GridMesh(12, 6, (i, j) => (i == 0 || i == 12 || j == 0 || j == 6) ? 100.0 : profile[i]);
+        }
+
+        [Fact]
+        public void TwoPits_SpillOverTheirSharedRidge_ThenOverTheRim()
+        {
+            // interior profile along x: ..., 20, 8, 20 | 50 | 20, 30, 50, 20, 16, 30 ... : pits at x = 3 (8) and x = 10 (16), a pit at x = 6 (20)
+            var m = TwoPitsBehindARidge();
+            var b = Run(m);
+            var o = new Oracle(m);
+            // every local minimum of the mesh not on the boundary is a leaf, with the oracle's spill vertex
+            var minima = Enumerable.Range(0, o.V).Where(v => o.Adj[v].Count > 0 && o.IsLocalMin(v) && !o.Boundary[v]).ToList();
+            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside).ToList();
+            Assert.Equal(minima.Count, leaves.Count);
+            foreach (var leaf in leaves) {
+                Assert.Contains(leaf.MinVertex, minima);
+                Assert.Equal(o.SpillVertexOfMinimum(leaf.MinVertex), leaf.SpillVertex);
+                Assert.Equal(o.Z[leaf.SpillVertex], leaf.SpillLevel);
+            }
+            // the rim at 100 closes everything: the root is open at exactly 100 and no lake below it is open
+            var root = b.Nodes[b.Roots[0]];
+            Assert.Equal(100.0, root.Level);
+            Assert.True(root.IsOpen);
+            Assert.All(b.Nodes.Where(n => !n.IsOutside && n.Id != root.Id), n => Assert.False(n.IsOpen));
+        }
+
+        [Fact]
+        public void DeepestPitFillsFirst_SpillGoesIntoTheNeighbourThroughTheSaddle()
+        {
+            // two pits 0 and 3 on a line, ridge 10 between, rim 100: the shallow one (3) spills over 10 into the deep one, the lakes merge at 10
+            double[] profile = { 100, 5, 0, 5, 10, 5, 3, 5, 100 };
+            var m = GridMesh(8, 4, (i, j) => (i == 0 || i == 8 || j == 0 || j == 4) ? 100.0 : profile[i]);
+            var b = Run(m);
+            Assert.Equal(2, b.LeafCount);
+            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside).OrderBy(n => n.MinHeight).ToList();
+            Assert.Equal(0.0, leaves[0].MinHeight); Assert.Equal(3.0, leaves[1].MinHeight);
+            Assert.Equal(10.0, leaves[0].SpillLevel); Assert.Equal(10.0, leaves[1].SpillLevel);
+            Assert.Equal(leaves[0].Parent, leaves[1].Parent);
+            var merge = b.Nodes[leaves[0].Parent];
+            Assert.Equal(10.0, merge.Level);
+            Assert.Equal(new[] { leaves[0].Id, leaves[1].Id }.OrderBy(x => x), merge.Children);
+            Assert.Equal(100.0, b.Nodes[merge.Parent].Level);
+            // capacities: the deep pit holds more than the shallow one up to the ridge; the lakes of both below the saddle are separate
+            Assert.True(b.Capacity(leaves[0].Id) > b.Capacity(leaves[1].Id));
+            double both = b.VolumeBelow(merge.Id, 9.5);
+            Assert.Equal(b.VolumeBelow(leaves[0].Id, 9.5) + b.VolumeBelow(leaves[1].Id, 9.5), both, 9);
+            // above the saddle each leaf reports the merged lake
+            Assert.Equal(b.VolumeBelow(merge.Id, 12.5), b.VolumeBelow(leaves[1].Id, 12.5), 9);
+        }
+
+        /// <summary> like <see cref="GridMesh"/> with the vertices inserted in a random order (the vertex ids break the ties of equal heights) </summary>
+        static DMesh3 ShuffledGrid(int nx, int ny, Func<int, int, double> f, int seed)
+        {
+            int count = (nx + 1) * (ny + 1);
+            var perm = Enumerable.Range(0, count).ToArray();
+            var rnd = new Random(seed);
+            for (int i = count - 1; i > 0; --i) { int k = rnd.Next(i + 1); (perm[i], perm[k]) = (perm[k], perm[i]); }
+            var m = new DMesh3();
+            var id = new int[count];
+            foreach (int cell in perm) {
+                int i = cell % (nx + 1), j = cell / (nx + 1);
+                id[cell] = m.AppendVertex(new Vector3d(i, j, f(i, j)));
+            }
+            int Id(int i, int j) => id[j * (nx + 1) + i];
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    int a = Id(i, j), b = Id(i + 1, j), c = Id(i + 1, j + 1), d = Id(i, j + 1);
+                    if (((i + j) & 1) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+                }
+            return m;
+        }
+
+        [Fact]
+        public void FlatFloor_HasOneBasinAndZeroDepthLeaves_AndTheVertexIdsBreakTheTies()
+        {
+            // a 5 x 5 floor at height 0 inside a rim at 10: the floor vertices are level with their neighbours; ties go by vertex id
+            Func<int, int, double> floor = (i, j) => (i >= 2 && i <= 6 && j >= 2 && j <= 6) ? 0.0 : 10.0;
+            var m = ShuffledGrid(8, 8, (i, j) => (i == 0 || j == 0 || i == 8 || j == 8) ? 10.0 : floor(i, j), 3);
+            var b = Run(m);
+            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
+            Assert.True(leaves.Count > 1, "the shuffled ids give several local minima of the order on the floor");
+            // every floor leaf meets its neighbours at height 0 (depth 0); the lake they form there is an inner node that stands from 0 to the rim at 10
+            Assert.All(leaves, l => Assert.Equal(0.0, l.SpillLevel));
+            int lake = b.NodeAtLevel(leaves[0].MinVertex, 5.0);
+            Assert.False(b.Nodes[lake].IsLeaf);
+            Assert.Equal(0.0, b.Nodes[lake].Level);
+            Assert.Equal(10.0, b.Nodes[lake].SpillLevel);
+            Assert.All(leaves, l => Assert.Equal(lake, b.NodeAtLevel(l.MinVertex, 5.0)));
+            var deep = new List<TerrainBasinNode> { b.Nodes[lake] };
+            var o = new Oracle(m);
+            var comp = o.Component(leaves[0].MinVertex, 5.0);
+            Assert.Equal(25, comp.Count);
+            Assert.Equal(o.Measure(new[] { comp }, 5.0).volume, b.VolumeBelow(lake, 5.0), 9);
+        }
+
+        [Fact]
+        public void LocalMinimumOnTheBoundary_DrainsAtOnce()
+        {
+            // z = x + small bump: the lowest vertices lie on the left edge of the grid
+            var m = GridMesh(6, 6, (i, j) => i * 10.0 + ((i == 3 && j == 3) ? -35.0 : 0.0));
+            var b = Run(m);
+            foreach (var n in b.Nodes.Where(n => n.IsLeaf && !n.IsOutside))
+                if (m.IsBoundaryVertex(n.MinVertex)) { Assert.Equal(0.0, n.Depth); Assert.True(b.Nodes[n.Parent].IsOpen); }
+            // the interior bump at (3, 3) has height -5: a depression that overflows the saddle on its way to the left
+            var bump = b.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == -5.0);
+            Assert.False(bump.IsOpen);
+            Assert.True(b.Nodes[bump.Parent].IsOpen);
+        }
+
+        [Fact]
+        public void HoleInTheMesh_IsAnOpenBoundary()
+        {
+            var closed = RimmedGrid(8, (i, j) => (i == 4 && j == 4) ? 0.0 : 20.0);
+            var holed = GridMesh(8, 8, (i, j) => (i == 0 || j == 0 || i == 8 || j == 8) ? 100.0 : ((i == 4 && j == 4) ? 0.0 : 20.0), (ci, cj) => ci == 3 && cj == 3);   // a hole cell touching the pit vertex
+            var b1 = Run(closed); var b2 = Run(holed);
+            var pit1 = b1.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
+            var pit2 = b2.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
+            Assert.Equal(20.0, pit1.SpillLevel);
+            Assert.False(b1.Nodes[pit1.Parent].IsOpen);
+            Assert.Equal(0.0, pit2.SpillLevel);        // the pit vertex lies on the border of the hole: it drains at its own height
+            Assert.True(b2.Nodes[pit2.Parent].IsOpen);
+        }
+
+        [Fact]
+        public void VerticalWalls_ConnectButAddNoVolume()
+        {
+            // a pit 4 wide, 6 deep with vertical sides (the wall triangles have no overlay area): V(h) = 16 h
+            var m = new DMesh3();
+            // build explicit geometry: ground ring at 6 around a floor at 0 with walls: use a grid on x 0..10 where the wall is a column of triangles
+            // between x = 3 and 3 (zero width): duplicate the ring vertices at the wall (one at 6, one at 0)
+            var o = new List<Vector3d> { new Vector3d(0, 0, 6), new Vector3d(10, 0, 6), new Vector3d(10, 10, 6), new Vector3d(0, 10, 6),
+                                          new Vector3d(3, 3, 6), new Vector3d(7, 3, 6), new Vector3d(7, 7, 6), new Vector3d(3, 7, 6),
+                                          new Vector3d(3, 3, 0), new Vector3d(7, 3, 0), new Vector3d(7, 7, 0), new Vector3d(3, 7, 0) };
+            foreach (var p in o) m.AppendVertex(p);
+            // ground: ring between the outer square (0..3) and the inner square at height 6
+            int[][] ring = { new[] { 0, 1, 5 }, new[] { 0, 5, 4 }, new[] { 1, 2, 6 }, new[] { 1, 6, 5 }, new[] { 2, 3, 7 }, new[] { 2, 7, 6 }, new[] { 3, 0, 4 }, new[] { 3, 4, 7 } };
+            foreach (var t in ring) m.AppendTriangle(t[0], t[1], t[2]);
+            // floor
+            m.AppendTriangle(8, 9, 10); m.AppendTriangle(8, 10, 11);
+            // walls: each wall is two vertical triangles (zero overlay area)
+            for (int i = 0; i < 4; ++i) {
+                int a = 4 + i, b = 4 + (i + 1) % 4, c = 8 + (i + 1) % 4, d = 8 + i;
+                m.AppendTriangle(a, d, c); m.AppendTriangle(a, c, b);
+            }
+            var bs = Run(m);
+            var leaf = bs.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);   // the other leaf is the boundary corner at 6, which drains at once
+            Assert.Equal(6.0, leaf.SpillLevel);
+            Assert.Equal(16.0 * 3.0, bs.VolumeBelow(leaf.Id, 3.0), 12);
+            Assert.Equal(16.0 * 6.0, bs.Capacity(leaf.Id), 12);
+            Assert.Equal(16.0, bs.AreaBelow(leaf.Id, 3.0), 12);
+        }
+
+        // ------------------------------------------------------------------ against the oracle
+
+        public static IEnumerable<object[]> Seeds() { foreach (int s in new[] { 1, 2, 3, 4, 5, 6 }) yield return new object[] { s }; }
+
+        [Theory]
+        [MemberData(nameof(Seeds))]
+        public void RandomTerrain_MatchesTheBruteForceFloodAndTheExactVolume(int seed)
+        {
+            var f = RandomField(seed, 12);
+            var m = GridMesh(11, 9, (i, j) => (i == 0 || j == 0 || i == 11 || j == 9) ? 12.0 : f(i, j));
+            var b = Run(m);
+            var o = new Oracle(m);
+
+            // H2: leaves and their spill vertices
+            var minima = Enumerable.Range(0, o.V).Where(v => o.Adj[v].Count > 0 && o.IsLocalMin(v)).ToList();
+            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside).ToList();
+            Assert.Equal(minima.OrderBy(v => v), leaves.Select(l => l.MinVertex).OrderBy(v => v));
+            foreach (var leaf in leaves) {
+                int sv = o.SpillVertexOfMinimum(leaf.MinVertex);
+                Assert.Equal(sv, leaf.SpillVertex);
+                Assert.Equal(o.Z[sv], leaf.SpillLevel);
+            }
+
+            // H1 and H3 for every node at levels strictly between heights (halves): the lake of the node at a level
+            foreach (var node in b.Nodes.Where(n => !n.IsOutside)) {
+                var minsUnder = LeafMinimaUnder(b, node.Id);
+                // the lowest vertex of the lake (height, then id) and its height; the saddle of an inner node is a vertex at the node's level
+                if (node.SpillLevel > node.Level + 0.5) {
+                    HashSet<int> own = o.Component(node.MinVertex, node.Level + 0.5);
+                    Assert.Equal(own.OrderBy(v => o.Pos[v]).First(), node.MinVertex);
+                    Assert.Equal(o.Z[node.MinVertex], node.MinHeight);
+                }
+                if (!node.IsLeaf) Assert.Equal(o.Z[node.SaddleVertex], node.Level);
+                foreach (double level in new[] { node.Level + 0.5, node.Level + 1.5, 6.5, 9.5, 13.5 }) {
+                    // the lakes at the level that contain a minimum of the subtree (minima below the level only)
+                    var comps = new List<HashSet<int>>();
+                    foreach (int mv in minsUnder) {
+                        if (!(o.Z[mv] < level)) continue;
+                        HashSet<int> c = o.Component(mv, level);
+                        if (comps.All(x => !x.Contains(mv))) comps.Add(c);
+                    }
+                    var expected = o.Measure(comps, level);
+                    double v = b.VolumeBelow(node.Id, level), a = b.AreaBelow(node.Id, level);
+                    Assert.True(Math.Abs(v - expected.volume) <= 1e-12 * Math.Max(1.0, expected.volume), "volume node " + node.Id + " level " + level + ": " + v + " vs " + expected.volume);
+                    Assert.True(Math.Abs(a - expected.area) <= 1e-12 * Math.Max(1.0, expected.area), "area node " + node.Id + " level " + level);
+                    // the vertices of each lake are owned by one node, the lake's top node
+                    foreach (var c in comps) {
+                        var tops = c.Select(vv => b.NodeAtLevel(vv, level)).Distinct().ToList();
+                        Assert.Single(tops);
+                    }
+                }
+            }
+            // a level equal to a vertex height does not contain that vertex (the sublevel set is strict)
+            int someVertex = Enumerable.Range(0, o.V).First(v => o.Adj[v].Count > 0 && !o.Boundary[v]);
+            Assert.Equal(-1, b.NodeAtLevel(someVertex, o.Z[someVertex]));
+            Assert.True(b.NodeAtLevel(someVertex, o.Z[someVertex] + 0.5) >= 0);
+            // every vertex below a level lies in exactly one lake of the tree and NodeAtLevel is -1 above
+            foreach (double level in new[] { 3.5, 8.5 })
+                for (int v = 0; v < o.V; ++v) {
+                    if (o.Adj[v].Count == 0) continue;
+                    int nd = b.NodeAtLevel(v, level);
+                    if (o.Z[v] < level) { Assert.True(nd >= 0); Assert.Contains(b.Nodes[nd].MinVertex, o.Component(v, level)); }
+                    else Assert.Equal(-1, nd);
+                }
+        }
+
+        [Theory]
+        [MemberData(nameof(Seeds))]
+        public void LevelForVolume_InvertsTheVolume(int seed)
+        {
+            var f = RandomField(seed, 12);
+            var m = GridMesh(11, 9, (i, j) => (i == 0 || j == 0 || i == 11 || j == 9) ? 12.0 : f(i, j));
+            var b = Run(m);
+            foreach (var node in b.Nodes.Where(n => !n.IsOutside && !double.IsInfinity(n.SpillLevel) && !double.IsNaN(n.SpillLevel))) {
+                double cap = b.Capacity(node.Id);
+                if (!(cap > 0)) continue;
+                foreach (double frac in new[] { 0.1, 0.5, 0.99 }) {
+                    double floor = node.IsLeaf ? 0.0 : b.VolumeBelow(node.Id, node.Level);
+                    double vol = floor + frac * (cap - floor);
+                    Assert.True(b.TryLevelForVolume(node.Id, vol, out double lvl));
+                    Assert.InRange(lvl, node.IsLeaf ? node.MinHeight : node.Level, node.SpillLevel);
+                    Assert.True(Math.Abs(b.VolumeBelow(node.Id, lvl) - vol) <= 1e-9 * cap + 1e-12);
+                }
+                if (!node.IsLeaf && b.VolumeBelow(node.Id, node.Level) > 0) {
+                    Assert.False(b.TryLevelForVolume(node.Id, 0.5 * b.VolumeBelow(node.Id, node.Level), out double under));
+                    Assert.Equal(node.Level, under);
+                }
+                Assert.False(b.TryLevelForVolume(node.Id, cap * 1.01, out double over), "node " + node.Id + " cap " + cap + " spill " + node.SpillLevel);
+                Assert.Equal(node.SpillLevel, over);
+            }
+        }
+
+        // ------------------------------------------------------------------ invariance, reuse, determinism, axes
+
+        static string Fingerprint(TerrainBasins b)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var n in b.Nodes)
+                sb.Append(n.Id).Append(':').Append(n.Parent).Append(':').Append(string.Join(",", n.Children)).Append(':').Append(n.MinVertex).Append(':').Append(n.SaddleVertex).Append(':').Append(n.IsOpen ? 1 : 0).Append(';');
+            return sb.ToString();
+        }
+
+        static DMesh3 Transformed(DMesh3 mesh, Similarity s)
+        {
+            var c = new DMesh3(mesh, false, false, false, false);
+            foreach (int v in c.VertexIndices()) c.SetVertex(v, s.Apply(c.GetVertex(v)));
+            return c;
+        }
+
+        [Fact]
+        public void Invariance_TreeIsTheSameUnderTheFramesOfThePlane_AndPowersOfTwoScaleExactly()
+        {
+            // heights are multiples of 1/8, so a scaling, a translation and a rotation about z keep which heights are equal and their order
+            var rnd = new Random(7);
+            var cache = new Dictionary<(int, int), double>();
+            double F(int i, int j) { if (!cache.TryGetValue((i, j), out double v)) cache[(i, j)] = v = rnd.Next(0, 24) / 8.0; return v; }
+            var m = GridMesh(10, 8, (i, j) => (i == 0 || j == 0 || i == 10 || j == 8) ? 4.0 : F(i, j));
+            var reference = Run(m);
+            string fp = Fingerprint(reference);
+            foreach (var s in Similarity.All2D()) {
+                var b = Run(Transformed(m, s));
+                Assert.True(fp == Fingerprint(b), "tree differs in frame " + s.Name);
+                foreach (var n in reference.Nodes.Where(n => !n.IsOutside)) {
+                    double lvl = n.Level + 1.0;   // the areas come from differences of rounded coordinates: the bound below is the frame's Resolution per unit cell
+                    double v0 = reference.VolumeBelow(n.Id, lvl);
+                    double v1 = b.VolumeBelow(n.Id, s.Scale * lvl + s.Translation.z);
+                    if (s.IsExact) Assert.Equal(v0 * s.Scale * s.Scale * s.Scale, v1);
+                    else Assert.True(Math.Abs(v1 - v0 * s.Scale * s.Scale * s.Scale) <= (1e-9 + 64 * s.Resolution(10)) * v0 * s.Scale * s.Scale * s.Scale, s.Name + " node " + n.Id + ": " + v1 + " vs " + v0 * s.Scale * s.Scale * s.Scale);
+                    if (n.IsLeaf == false) continue;
+                    Assert.Equal(n.SpillLevel, (b.Nodes[n.Id].SpillLevel - s.Translation.z) / s.Scale, 6);
+                }
+            }
+        }
+
+        [Fact]
+        public void Reuse_ComputeTwiceOnOneInstance_GivesTheSameResult_AndFollowsAChangedTerrain()
+        {
+            var f = RandomField(3, 12);
+            var m = GridMesh(11, 9, (i, j) => (i == 0 || j == 0 || i == 11 || j == 9) ? 12.0 : f(i, j));
+            var b = new TerrainBasins { Terrain = m };
+            Assert.True(b.Compute());
+            string fp1 = Fingerprint(b); double v1 = b.VolumeBelow(b.Roots[0], 11.5);
+            Assert.True(b.Compute());
+            Assert.Equal(fp1, Fingerprint(b));
+            Assert.Equal(v1, b.VolumeBelow(b.Roots[0], 11.5));
+            // another terrain on the same instance: no state of the first remains
+            b.Terrain = GridMesh(6, 6, (i, j) => (i == 0 || j == 0 || i == 6 || j == 6) ? 9.0 : 1.0);
+            Assert.True(b.Compute());
+            Assert.Equal(Fingerprint(Run(b.Terrain)), Fingerprint(b));
+            // a failed Compute leaves no tree to query
+            b.Terrain = null;
+            Assert.False(b.Compute());
+            Assert.Empty(b.Nodes);
+            Assert.Throws<InvalidOperationException>(() => b.VolumeBelow(0, 1.0));
+        }
+
+        [Fact]
+        public void Determinism_RepeatedRunsAreBitIdentical()
+        {
+            var f = RandomField(11, 40);
+            var m = GridMesh(30, 30, (i, j) => (i == 0 || j == 0 || i == 30 || j == 30) ? 40.0 : f(i, j));
+            var b1 = Run(m);
+            for (int k = 0; k < 3; ++k) {
+                var b2 = Run(m);
+                Assert.Equal(Fingerprint(b1), Fingerprint(b2));
+                foreach (var n in b1.Nodes.Where(n => !n.IsOutside))
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(b1.VolumeBelow(n.Id, n.Level + 0.5)), BitConverter.DoubleToInt64Bits(b2.VolumeBelow(n.Id, n.Level + 0.5)));
+            }
+        }
+
+        [Fact]
+        public void TriangleInsertionOrder_ChangesNothing_NotTheTreeNorTheLastBitOfAVolume()
+        {
+            var f = RandomField(21, 40);
+            CheckOrderIndependence(GridMesh(30, 30, (i, j) => (i == 0 || j == 0 || i == 30 || j == 30) ? 40.0 : f(i, j)));
+            // a flat floor (many ties in height) with irregular plan positions, so the areas are not exact and a sum depends on its order
+            var flat = GridMesh(24, 24, (i, j) => (i == 0 || j == 0 || i == 24 || j == 24) ? 40.0 : 0.1);
+            foreach (int v in flat.VertexIndices()) { var p = flat.GetVertex(v); flat.SetVertex(v, new Vector3d(p.x + 0.37 * Math.Sin(v * 1.7), p.y + 0.29 * Math.Cos(v * 2.3), p.z)); }
+            CheckOrderIndependence(flat);
+        }
+
+        static void CheckOrderIndependence(DMesh3 m)
+        {
+            // the same vertices (same ids), the triangles appended in reverse order: adjacency lists come out in another order
+            var r = new DMesh3();
+            foreach (int v in m.VertexIndices()) r.AppendVertex(m.GetVertex(v));
+            var tris = m.TriangleIndices().Reverse().ToList();
+            foreach (int t in tris) { var tri = m.GetTriangle(t); r.AppendTriangle(tri.a, tri.c, tri.b); }
+            var b1 = Run(m); var b2 = Run(r);
+            Assert.Equal(Fingerprint(b1), Fingerprint(b2));
+            foreach (var n in b1.Nodes.Where(n => !n.IsOutside))
+                foreach (double dl in new[] { 0.5, 5.2 })
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(b1.VolumeBelow(n.Id, n.Level + dl)), BitConverter.DoubleToInt64Bits(b2.VolumeBelow(n.Id, n.Level + dl)));
+        }
+
+        [Theory]
+        [InlineData(TerrainUpAxis.Y)]
+        [InlineData(TerrainUpAxis.X)]
+        public void UpAxis_GivesTheSameResultAsAPermutedCopy(TerrainUpAxis up)
+        {
+            var f = RandomField(5, 12);
+            var m = GridMesh(11, 9, (i, j) => (i == 0 || j == 0 || i == 11 || j == 9) ? 12.0 : f(i, j));
+            var z = Run(m);
+            var other = Run(Permuted(m, up), up);
+            Assert.Equal(Fingerprint(z), Fingerprint(other));
+            foreach (var n in z.Nodes.Where(n => !n.IsOutside))
+                Assert.Equal(BitConverter.DoubleToInt64Bits(z.VolumeBelow(n.Id, n.Level + 0.5)), BitConverter.DoubleToInt64Bits(other.VolumeBelow(n.Id, n.Level + 0.5)));
+        }
+
+        // ------------------------------------------------------------------ refusals
+
+        [Fact]
+        public void InvalidInput_IsRefusedWithAStatus()
+        {
+            var b = new TerrainBasins();
+            Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.InvalidInput, b.Status);
+            b.Terrain = new DMesh3();
+            Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.InvalidInput, b.Status);
+            b.Terrain = RimmedGrid(6, (i, j) => 1.0);
+            b.UpAxis = (TerrainUpAxis)7;
+            Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.InvalidInput, b.Status);
+            b.UpAxis = TerrainUpAxis.Z;
+            b.Terrain.SetVertex(10, new Vector3d(1, 1, double.NaN));
+            Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.NonFiniteCoordinate, b.Status);
+            b.Terrain = RimmedGrid(6, (i, j) => 1.0);
+            b.CancelF = () => true;
+            Assert.False(b.Compute()); Assert.Equal(TerrainBasinsStatus.Cancelled, b.Status);
+        }
+    }
+}

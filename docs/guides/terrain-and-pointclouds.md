@@ -115,6 +115,24 @@ Set `BandBoundaries` on a `TerrainCellVolumes` before `Compute()` to split every
 
 ---
 
+## Basins, Spill Levels & Lake Volumes (`TerrainBasins`)
+
+A plane at a level also cuts the depressions that a rim keeps apart from the water. `gs.TerrainBasins` builds the tree of connected depressions of a terrain `DMesh3` (a TIN; `UpAxis` like `TerrainVolumeDifference`): a leaf is a local minimum, an inner node is the saddle where two lakes meet, and a pseudo node `OutsideNode` (id 0) stands for everything beyond the boundary. A vertex on the open boundary drains at once.
+
+| Task | Call | Notes |
+|---|---|---|
+| Build the tree | `Compute()`, then `Nodes`, `Roots`, `LeafCount` | `Status` is `Ok`, `InvalidInput`, `NonFiniteCoordinate` or `Cancelled`; `Message` says why |
+| Which lake holds a vertex at a level | `NodeAtLevel(vertex, level)` | The lake of the sublevel set `z < level`; -1 if the vertex is not below the level |
+| Water in a lake | `VolumeBelow(node, level)`, `AreaBelow(node, level)`, `Capacity(node)` | Connected region only; above the spill level the merged lake of the parent |
+| Fill to a volume | `TryLevelForVolume(node, volume, out level, tolerance)` | Bisection; false when the volume is outside the node's range |
+| Spill | `TerrainBasinNode.SpillLevel`, `SpillVertex`, `IsOpen` | Spill and merge levels are heights of input vertices |
+
+- **Exact part:** connectivity, spill levels and merge order use only comparisons of input heights, so they are bit-identical under translation, rotation of the plane and scaling by a power of two; ties between equal heights are broken by vertex id.
+- **Volumes and areas:** closed-form sums over clipped triangles in double precision, in an order that does not depend on triangle ids or insertion order, so a repeated run is bit-identical. The error is measured in the tests against exact rationals, not certified.
+- **Not covered:** a time-varying inflow over the tree (the tree gives the numbers), and tiles whose edge cuts a basin (the basin is open there; the true level depends on the neighbour tile).
+- **More:** design and the pre-registered check in [TERRAIN_BASINS.md](../design/TERRAIN_BASINS.md); benchmark `benchmarks/TerrainBasinsBench`.
+- **Example:** [TerrainBasinsExample.cs](../examples/TerrainBasinsExample.cs) (`TwoPits`)
+
 ## Point Cloud Processing
 
 Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using `.xyz` (`x y z` or `x y z nx ny nz`) or face-less `.ply` (loads as a vertex-only `DMesh3`).

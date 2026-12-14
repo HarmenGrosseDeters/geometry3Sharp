@@ -1,6 +1,6 @@
 # Terrain basins: connected depressions, spill levels and volumes (design note, #2704)
 
-Status: proposal, 2026-12-13. No code. New public API is owner-only; this note asks for that decision (section 7).
+Status: implemented 2026-12-14 as `gs.TerrainBasins` (`mesh_ops/TerrainBasins.cs`). The public class was approved (coordinator, under the owner's standing OK for new APIs, 2026-12-14). The pre-registered check of section 6 is `benchmarks/TerrainBasinsBench`; its real-data run on NRW tiles needs a runner workflow (separate PR).
 
 ## 1. Problem
 
