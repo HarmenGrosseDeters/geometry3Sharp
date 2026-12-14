@@ -174,7 +174,8 @@ jobs:
           git diff --name-only --no-renames HEAD^1 HEAD > changed.txt
           python3 tools/ci_scope.py --quick --summary "$GITHUB_STEP_SUMMARY" < changed.txt > which.txt
           sed -n 's/^broad=//p' which.txt
-          sed -n 's/^filter=//p' which.txt > filter.txt
+          # no newline in the file: an empty filter (eg a change that only touches addons/) must give any=false; `-s` is true for a lone newline
+          sed -n 's/^filter=//p' which.txt | tr -d '\n' > filter.txt
           echo "any=$([ -s filter.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Test the changed areas (net10.0)
         if: steps.which.outputs.any == 'true'
