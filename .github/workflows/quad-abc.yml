@@ -52,12 +52,14 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Install 7-Zip and build the benchmark
+        env:
+          CHUNK: ${{ inputs.chunk }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q p7zip-full
           dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
           grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
-          { git rev-parse HEAD; nproc; dotnet --version; echo "chunk ${{ inputs.chunk }}"; } > lib_sha.txt
+          { git rev-parse HEAD; nproc; dotnet --version; echo "chunk $CHUNK"; } > lib_sha.txt
       - name: Download the chunk, select and extract the sample
         env:
           CHUNK: ${{ inputs.chunk }}
@@ -83,6 +85,7 @@ jobs:
           cp data/meshes/*.off benchmarks/MeshRepairBenchmark/data/ids/meshes/
           tail -n +2 clean_raw.csv.clean | cut -d, -f1 > ids.txt
           wc -l ids.txt
+          [ -s ids.txt ] || { echo "::error::no clean model in the sample"; exit 1; }
       - name: Run the cases in 4 parallel streams (every row is printed to the log)
         env:
           EDGE: ${{ inputs.edge }}
@@ -91,15 +94,18 @@ jobs:
           [[ "$TIMEOUT_S" =~ ^[0-9]{2,3}$ ]] || { echo "timeout_s must be a number"; exit 1; }
           [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
           for k in 0 1 2 3; do awk -v k=$k 'NR%4==k' ids.txt > ids-$k.txt; done
+          pids=()
           for k in 0 1 2 3; do
             python3 -I benchmarks/MeshRepairBenchmark/quad_reference.py run ids-$k.txt "$GITHUB_WORKSPACE/out-$k" \
               --tools ours --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min 300 --ext .off &
+            pids+=($!)
           done
-          wait
+          rc=0; for p in "${pids[@]}"; do wait "$p" || rc=1; done
+          [ "$rc" = 0 ] || echo "::warning::a stream failed (rows of the others are kept)"
       - name: Merge and report
         run: |
           B=benchmarks/MeshRepairBenchmark
-          python3 $B/quad_reference.py merge merged out-0 out-1 out-2 out-3
+          python3 -I $B/quad_reference.py merge merged out-0 out-1 out-2 out-3
           cp lib_sha.txt selected.txt clean_raw.csv merged/ 2>/dev/null || true
           python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
           cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
