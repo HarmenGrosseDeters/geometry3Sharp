@@ -271,10 +271,13 @@ namespace RealData2DBenchmark
                 object cOn = ctorClipper.Invoke(null);
                 addSubject.Invoke(cOn, new[] { strips });
                 var swOn = Stopwatch.StartNew();
-                executePaths.Invoke(cOn, new[] { clipUnion, fillNonZero, outOn });
+                bool okOn = (bool)executePaths.Invoke(cOn, new[] { clipUnion, fillNonZero, outOn })!;
                 swOn.Stop();
+                int cntOn = ((System.Collections.ICollection)outOn).Count;
 
                 double offMs = -1.0;
+                bool okOff = true;
+                int cntOff = m;
                 if (fDisable != null)
                 {
                     bool prev = (bool)fDisable.GetValue(null)!;
@@ -285,8 +288,9 @@ namespace RealData2DBenchmark
                         object cOff = ctorClipper.Invoke(null);
                         addSubject.Invoke(cOff, new[] { strips });
                         var swOff = Stopwatch.StartNew();
-                        executePaths.Invoke(cOff, new[] { clipUnion, fillNonZero, outOff });
+                        okOff = (bool)executePaths.Invoke(cOff, new[] { clipUnion, fillNonZero, outOff })!;
                         swOff.Stop();
+                        cntOff = ((System.Collections.ICollection)outOff).Count;
                         offMs = swOff.Elapsed.TotalMilliseconds;
                     }
                     finally
@@ -297,8 +301,14 @@ namespace RealData2DBenchmark
 
                 Console.WriteLine(string.Format(
                     CultureInfo.InvariantCulture,
-                    "m={0,4}: defect={1}, hasDefectMs={2,8:F2}, edgeSweepOps={3,10}, execOnMs={4,8:F2}, execOffMs={5,8:F2}",
-                    m, defect, swDef.Elapsed.TotalMilliseconds, edgeOps, swOn.Elapsed.TotalMilliseconds, offMs));
+                    "m={0,4}: defect={1}, hasDefectMs={2,8:F2}, edgeSweepOps={3,10}, execOnMs={4,8:F2} (ok={5}, out={6}), execOffMs={7,8:F2} (ok={8}, out={9})",
+                    m, defect, swDef.Elapsed.TotalMilliseconds, edgeOps, swOn.Elapsed.TotalMilliseconds, okOn, cntOn, offMs, okOff, cntOff));
+
+                if (defect || !okOn || cntOn != m || !okOff || cntOff != m)
+                {
+                    Console.Error.WriteLine($"Diagonal strip scaling check failed at m={m}: defect={defect}, okOn={okOn}, cntOn={cntOn}, okOff={okOff}, cntOff={cntOff}");
+                    return 2;
+                }
             }
             return 0;
         }

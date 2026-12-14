@@ -1300,13 +1300,31 @@ namespace geometry3Sharp.Clipper2.Tests
         [Fact]
         public void PlanarRepair_UniqueClauseWitnesses_PinchOverlapHierarchyHalfPlaneHotPixel()
         {
-            // M18: Tip (10,0) has vertCount == 1; (0,0) has balanced cornerStack [0,2,2,0]; all pairs at (0,0) share (0,0) so
-            // EdgesHaveDefect returns false; m==1 with positive twice-area 50; CompareRayAngle == 0 uniquely catches it
+            // M18: Spike (with 180-deg tip) + non-foldback high-degree coincident-edge tangent witness (CompareRayAngle == 0):
+            // Horizontal edge (0,0)-(1000,0) shared by two opposite CCW triangles plus 7 right-up petals at (1000,0)
+            // has no consecutive 180-deg foldbacks, passes HasEdgePairDefect and HasHierarchyOrOverlapDefect,
+            // and balances cornerStack under sort tie order when CompareRayAngle == 0 is skipped.
             var m18Spike = new V.Paths64 { VPath(0, 0, 10, 0, 0, 0, 5, 5, 0, 10) };
             Assert.True(V.ClipperPlanarRepair.HasDefect(m18Spike));
             Assert.True(V.ClipperPlanarRepair.RepairPaths(m18Spike, false));
             Assert.False(V.ClipperPlanarRepair.HasDefect(m18Spike));
             Assert.Equal((BigInteger)50, BigTwiceArea(m18Spike[0]));
+
+            var m18Tangent = new V.Paths64 {
+                VPath(0, 0, 500, -500, 1000, 0),
+                VPath(0, 0, 1000, 0, 500, 500)
+            };
+            for (int k = 1; k <= 7; ++k)
+                m18Tangent.Add(VPath(1000, 0, 2000, 100 + k * 10, 2000, 105 + k * 10));
+            BigInteger m18TangentTwice = 0;
+            for (int i = 0; i < m18Tangent.Count; ++i) m18TangentTwice += BigTwiceArea(m18Tangent[i]);
+            Assert.True(V.ClipperPlanarRepair.HasDefect(m18Tangent));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(m18Tangent, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(m18Tangent));
+            Assert.Equal(8, m18Tangent.Count);
+            BigInteger m18ActualTwice = 0;
+            for (int i = 0; i < m18Tangent.Count; ++i) m18ActualTwice += BigTwiceArea(m18Tangent[i]);
+            Assert.Equal(m18TangentTwice, m18ActualTwice);
 
             // M25: Single-ring (m == 1) 3-lobe alternating pinwheel around (0,0) with maxW - minW == 1 and zero edge-pair defects:
             // local winding oscillates 0,+1,0,+1,0,+1,0 so only cornerStack interleaving catches it
@@ -1552,6 +1570,11 @@ namespace geometry3Sharp.Clipper2.Tests
                     V.Point64 a = p[i];
                     V.Point64 b = p[i + 1 < p.Count ? i + 1 : 0];
                     if (a.X == b.X && a.Y == b.Y) return true;
+                    V.Point64 prev = p[i == 0 ? p.Count - 1 : i - 1];
+                    BigInteger dx1 = (BigInteger)a.X - prev.X, dy1 = (BigInteger)a.Y - prev.Y;
+                    BigInteger dx2 = (BigInteger)b.X - a.X, dy2 = (BigInteger)b.Y - a.Y;
+                    if (dx1 * dy2 - dy1 * dx2 == BigInteger.Zero && dx1 * dx2 + dy1 * dy2 < BigInteger.Zero)
+                        return true;
                     var ka = (a.X, a.Y);
                     vertCount[ka] = vertCount.TryGetValue(ka, out int c) ? c + 1 : 1;
                     edges.Add((a, b, r, cStart + i, cStart + (i + 1 < p.Count ? i + 1 : 0)));
@@ -1745,18 +1768,28 @@ namespace geometry3Sharp.Clipper2.Tests
                 VPath(0, 0, 5, 0, 10, 0, 10, 10, 0, 10)
             }));
 
-            // 200-trial randomized differential oracle on [-6, 6]^2 integer grid against O(E^2) BigInteger brute force
+            // S05: 180-degree foldbacks at degree-2 (vertCounts == 1) vertices (horizontal, diagonal, vertical, 4-vertex)
+            var foldback4 = new V.Paths64 { VPath(4, -3, -4, 3, 0, 0, 2, 3) };
+            Assert.True(V.ClipperPlanarRepair.HasDefect(foldback4));
+            Assert.True(V.ClipperPlanarRepair.RepairPaths(foldback4, false));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(foldback4));
+
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 20, 0, 10, 0, 30, 0, 0, 10) }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 10, 10, 5, 5, 15, 15, 0, 10) }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(-4, 3, 2, -1, 4, 1, 4, -1, 4, 4) }));
+
+            // 1,000-trial randomized differential oracle on [-6, 6]^2 integer grid (3-8 vertex rings) against O(E^2) BigInteger brute force
             var rng = new Random(277101);
-            for (int trial = 0; trial < 200; ++trial)
+            for (int trial = 0; trial < 1000; ++trial)
             {
-                int count = rng.Next(1, 6);
+                int count = rng.Next(1, 5);
                 var paths = new V.Paths64(count);
                 for (int r = 0; r < count; ++r)
                 {
-                    bool quad = rng.Next(2) == 0;
-                    V.Path64 p = quad
-                        ? VPath(rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7))
-                        : VPath(rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7));
+                    int nVerts = rng.Next(3, 9);
+                    var p = new V.Path64(nVerts);
+                    for (int vi = 0; vi < nVerts; ++vi)
+                        p.Add(new V.Point64(rng.Next(-6, 7), rng.Next(-6, 7)));
                     // Occasionally keep CW or make CCW
                     if (rng.Next(4) != 0 && BigTwiceArea(p) < 0)
                         p.Reverse();

@@ -5,7 +5,7 @@ Real-data evaluation and hardening of the standalone 2D geometry modules (`Delau
 ## How it was measured
 
 - **Canary & self-test:** procedural `SteppedHollowTower` with exact integer-coordinate slices and analytical expected areas, built with `dotnet build benchmarks/RealData2DBenchmark/RealData2DBenchmark.csproj -c Release -f net10.0` and run via `dotnet benchmarks/RealData2DBenchmark/bin/Release/net10.0/RealData2DBenchmark.dll canary` and `selftest`.
-- **Thingi10K stratified A/B:** interleaved comparison on 350 stratified Thingi10K models (`benchmarks/RealData2DBenchmark/run_corpus.py`) against `origin/master` (`99a6d45`) on the same machine, 2 concurrent model pairs, 120 s per-model budget.
+- **Thingi10K stratified A/B:** interleaved comparison on 350 stratified Thingi10K models (`benchmarks/RealData2DBenchmark/run_corpus.py`) against `origin/master` (`99a6d45`) on the same machine, 2 concurrent model pairs, 120 s per-model budget (full 350-model A/B measured at `a10934c7`, prior to replacing `HasEdgePairDefect`'s BVH scan with the `O(E log E)` Shamos-Hoey sweep + degree-2 foldback guard).
 - **Inputs per model:** 5 fractional + 1 vertex-level Z-slice, +Z and tilted `(1,2,3)` silhouettes, `+`/`-` offsets at `0.002`, `0.01`, `0.05` of diagonal (`Round`, `Miter`, `Bevel`), pairwise slice booleans, and CDT/SnapRounding on normalized, UTM-shifted, binary-scaled, and wedge inputs.
 - **Exact oracles & area telemetry:** `ExactOracles` checks CDT (constraint edges, empty Delaunay circumcircles via adaptive predicates, no overlaps, area parity), Clipper2 (planar validity: CCW outers, CW holes, non-crossing, no vertex pinches or collinear overlaps, proper nesting — not area parity), SnapRounding2 (exact snapped segment topology), and `2^k` scale bit identity (`2^-10` and `2^10`). Because `VerifyClipper2` checks planar validity rather than area parity, pre- vs post-repair exact shoelace area deltas are recorded separately per operation via `ClipperPlanarRepair.RepairEventLog`.
 
@@ -15,7 +15,7 @@ Real-data evaluation and hardening of the standalone 2D geometry modules (`Delau
 
 ## 350-Model Thingi10K A/B Results
 
-All 350 models loaded and finished within budget on both sides (`timed_out_budget: 0`, `regressions: 0`). The 6,300 non-Clipper2 subcases (`DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`) matched `origin/master` with `0` status/result mismatches.
+Measured at `a10934c7` vs `origin/master` (`99a6d45`; subsequent `HasEdgePairDefect` Shamos-Hoey sweep + degree-2 foldback changes are pinned in `### Algorithmic Scaling Pins`, `canary`, `selftest`, `351/351` unit tests, 1,000-trial exact `BigInteger` differential checks, and 50-variant hand mutation kills): all 350 models loaded and finished within budget on both sides (`timed_out_budget: 0`, `regressions: 0`). The 6,300 non-Clipper2 subcases (`DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `SnapRounding2`) matched `origin/master` with `0` status/result mismatches.
 
 | Module | Side | Cases | Ok | Empty | Refused | Defect | Exc | >20s | 2k Fail | MedMs | P95Ms | MaxMs | SumSec |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -73,9 +73,9 @@ Measured in Release (`net10.0`) via `dotnet run --project benchmarks/RealData2DB
 
 | Routine | Workload | Scale Series | Elapsed (ms) | Exact Sweep Ops (`O((E+C) log E)`) | Pre-Sweep Baseline Note |
 |---|---|---|---:|---:|---|
-| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `326.1 / 472.8 / 432.0 / 600.2 / 865.6` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
-| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `10.6 / 20.4 / 44.9 / 120.0` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
-| `HasEdgePairDefect` (via `HasDefect(Paths64)`) | `m` parallel diagonal strips (`4m` overlapping boxes) | `m = 1k / 2k / 4k / 8k` | `7.2 / 6.9 / 15.2 / 39.6` | `43,059 / 93,119 / 200,239 / 428,479` | BVH `O(E²)` box overlap: `8k` thin strips took `14.2 s` (`1.3 s` master); `Clipper64.Execute` repair on vs off at `m = 1k..8k`: `39.5 / 99.9 / 551.0 / 1694.4` vs `22.6 / 179.1 / 212.8 / 1586.0 ms` |
+| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `264.0 / 436.4 / 544.5 / 511.1 / 1857.8` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
+| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `24.2 / 44.2 / 49.7 / 138.7` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
+| `HasEdgePairDefect` (via `HasDefect(Paths64)`) | `m` parallel diagonal strips (`4m` overlapping boxes) | `m = 1k / 2k / 4k / 8k` | `7.7 / 7.6 / 15.6 / 46.9` | `41,061 / 89,121 / 192,241 / 412,481` | BVH `O(E²)` box overlap: `8k` thin strips took `14.2 s` (`1.3 s` master); `Clipper64.Execute` repair on vs off at `m = 1k..8k`: `41.1 / 108.3 / 539.5 / 1639.3` vs `23.3 / 162.0 / 224.2 / 1572.6 ms` |
 
 ## Root Causes & Procedural Fixtures
 

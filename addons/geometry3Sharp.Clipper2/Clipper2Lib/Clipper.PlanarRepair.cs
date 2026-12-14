@@ -306,6 +306,9 @@ namespace g3.Clipper2.Vendored
           Point64 b = p[i + 1 < n ? i + 1 : 0];
           if (a.X == b.X && a.Y == b.Y)
             return true; // zero-length degenerate edge
+          Point64 prev = p[i == 0 ? n - 1 : i - 1];
+          if (Int192.CrossDiff(prev, a, a, b).IsZero && DotDiff(prev, a, a, b).Sign < 0)
+            return true; // 180-degree foldback at any vertex (including degree-2)
 
           var keyA = new PtKey(a);
           if (vertCounts.TryGetValue(keyA, out int cnt))
