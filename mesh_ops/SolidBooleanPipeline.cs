@@ -2349,7 +2349,7 @@ namespace gs
                     }
                     // (the boolean refuses an input that IsWindingClosed accepts: nothing to repair)
                     if (!anyOpen)
-                        return fail(PipelineStatus.OpenInput, OpenInputText, total);
+                        return fail(PipelineStatus.OpenInput, op.Error, total);
                     used = new List<DMesh3>(used);
                     clock.Restart();
                     for (int k = 0; k < active.Count; ++k) {
