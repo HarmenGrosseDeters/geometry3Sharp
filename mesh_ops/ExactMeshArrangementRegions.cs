@@ -214,8 +214,8 @@ namespace g3
         internal bool PathChoiceFallback;
         /// <summary> the last Compute(): the fallback came from the hub triangles (more candidate planes than LinearProxyMaxCandidatePlanes among the planes of hub triangles), not from planes two meshes share (#2230) </summary>
         internal bool PathChoiceFallbackHub;
-        /// <summary> a fallback caused by hub triangles takes the legacy pair path (its hub-star join) instead of putting up every plane: with thousands of small groups at a hub, every proxy queries the whole star (#2230) </summary>
-        internal bool LinearProxyHubFallbackToLegacy = true;
+        /// <summary> for tests: a fallback caused by hub triangles puts up every plane (the behaviour before #2230) instead of taking the legacy pair path </summary>
+        [ThreadStatic] internal static bool NoHubFallbackToLegacyOnThisThread;
 
         // the triangles of the planes that pass the choice (null: no plane passes; all true is not returned: the fallback is signalled by
         // PathChoiceFallback and a null mask). skip[m]: meshes that Step 2 skips (small isolated meshes)
@@ -1768,7 +1768,12 @@ namespace g3
                 selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
                 if (fallback) {
                     PathChoiceFallback = true;
-                    if (PathChoiceFallbackHub && LinearProxyHubFallbackToLegacy)
+                    // (#2230) a fallback from the hub triangles: more than LinearProxyMaxCandidatePlanes planes among them are small groups
+                    // of a fan (eg a fan cap whose corners were snapped to a grid), and putting them all up makes every proxy query the whole
+                    // star of its hub, quadratic in the degree. The legacy path pairs the star by MeshStarIntersections (self_pairs_hubs).
+                    // A fallback from planes two meshes share keeps every plane up: there the proxies are the point. The pairs found are
+                    // the same either way (the linear path is bit-identical to the legacy one).
+                    if (PathChoiceFallbackHub && NoHubFallbackToLegacyOnThisThread == false)
                         return false;
                     gated = false;
                 } else if (selected == null) {
