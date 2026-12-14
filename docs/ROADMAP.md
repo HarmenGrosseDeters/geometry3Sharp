@@ -33,7 +33,7 @@ Relation to upstream: stay public-API compatible with `1.0.324`, which existing 
 
 ## Now
 
-Status on **2026-12-08 (Berlin)**, after merges up to `#2437`. See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the milestone log.
+Status on **2026-12-14 (Berlin)**, after merges up to `#2767` (the bullets below were last rewritten on 2026-12-08 and list later merges as they are added). See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the milestone log.
 
 - **Exact Boolean & Multi-Material Pipeline** (speed stop lifted 2026-11-29):
   - Merged: attribute/provenance propagation (`#1764`), `SolidBooleanPipeline.Verification` v2 (`#1760`), `BatchUnion` (`4A-2`), `Diagnose()` and `g3cli`/MCP tools (`#1923`, `#1959`), differentiable volumetric CSG (`#1755`, `#1810`, `#1900`, `#1958`), Stage 3A/3B (`#1964`, `#2017`), `ToleranceBandBoolean` (`#2138`), `PolyhedralCutCellMesher` (`#2139`), the coupled multi-sheet rounding escalation (`#2148`), and Stage 5 (`#2171` parallel, `#2188` `LinearCoplanarPairs` on by default, `#2185`, `#2300` pair path per plane, closing `#2293`).
