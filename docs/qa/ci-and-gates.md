@@ -378,11 +378,11 @@ had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It
 
 **Merge rule (changed).** For a PR in a train the rule "the commit status `full-ci` is green on the final head" becomes "`full-ci` is green on the batch head that contains the PR's final head, and nothing was pushed to the PR after the batch was built" (a push to a PR after `build` is not in the batch: the PR lands with the head that was tested and stays open for the newer commits). A PR outside a train follows the old rule. No force push and no branch deletion: the staging branches stay and can be deleted by the owner.
 
-**Master batch.** A run of a staging branch counts as the tested run of its head for `tools/master_batch.py`, so the 2-hourly master run finds master's head already tested after a landing.
+**Master batch.** The train PR's run has no `isolated` and `time-rule` (master batches only), so a landing does not count as a tested master head: the next batched master run (every 2 hours at most, as for any merge) tests the merge commit, with those jobs. No extra run follows from a train. `land` checks `master` against the batch's base twice (before the PR re-checks and right before the merge call); what remains is the few seconds between that check and the merge, and the master run catches it.
 
 **Red batch.** Re-run with half of the PRs (`build --prs 12,15`, then the other half); the culprit is in the red half. `tools/master_bisect.py` works on master's history as before.
 
-**Needs.** `git push` of new branches and a token with pull-request write (open, label, merge), statuses read and issues write (a comment on each landed PR). Cloud sessions can do this: their proxy refuses the Git Refs, Merges and dispatch endpoints, which the script no longer uses. Whether the PR may be merged depends on the branch protection of master: `land` reports a refusal and changes nothing. The merge commit is new, so the next master run tests it once (same tree as the tested head).
+**Needs.** Run it in a fresh clone of the repository (the build checks out and resets branches; the script refuses a dirty tree or a foreign `origin`, any force or delete flag, and any branch outside `train/`). `git push` of new branches and a token with pull-request write (open, label, merge), statuses read and issues write (a comment on each landed PR). Cloud sessions can do this: their proxy refuses the Git Refs, Merges and dispatch endpoints, which the script no longer uses. Whether the PR may be merged depends on the branch protection of master: `land` reports a refusal and changes nothing. The merge commit is new, so the next master run tests it once (same tree as the tested head).
 
 ## 3.1 Micro benchmarks with regression detection
 
