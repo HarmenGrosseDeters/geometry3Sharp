@@ -42,9 +42,11 @@ jobs:
           persist-credentials: false
       - name: Log the commit under test
         shell: pwsh
+        env:
+          REF: ${{ inputs.ref }}
         run: |
           $sha = (git rev-parse HEAD).Trim()
-          "commit under test: $sha (ref input: ${{ inputs.ref }})" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          "commit under test: $sha (ref input: $env:REF)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
