@@ -302,9 +302,11 @@ too much, so the first step measures the window count on procedural terrain and 
 
 ### 4.4 Real-data heat regimes (Thingi10K run 48859052803, #2750)
 
-Triage of 2,942 clean closed Thingi10K models in `benchmarks/RealDataModulesThingi` (32 timeouts were 100 % in
-`ExactMeshGeodesicDistance`, #2659; `MeshGeodesicDistance` finished 2,910 / 2,910 with 0 solver/determinism defects)
-grouped the heat method's deviations into three regimes:
+Triage of 2,942 clean closed Thingi10K models in `benchmarks/RealDataModulesThingi` (`geodesic`, 60 s per-model budget;
+32 timeouts were 100 % in `ExactMeshGeodesicDistance`, #2659; `MeshGeodesicDistance` finished 2,910 / 2,910 with 0
+solver/determinism defects) and a stratified 37-model `HeatIntrinsicAB` probe (10 worst `above_dijkstra`, 10 worst
+`below_euclid`, 10 worst `rel_p50`, 5 typical defects, 5 `ok` deduplicated to 37 unique models) grouped the heat
+method's deviations into three regimes:
 
 | Regime | Cause | Observed behaviour | Remedy / choice |
 |---|---|---|---|

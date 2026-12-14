@@ -231,6 +231,8 @@ namespace geometry3Sharp.Tests
                 DMesh3 mT = TransformBy(bar, s);
                 var ht = new MeshGeodesicDistance(mT) { IntrinsicRefine = true };
                 Assert.True(ht.Compute(new[] { src }));
+                // Coplanar quad diagonals of BuildGradedBarMesh have exact zero area-Delaunay margin; 1e7-shifted
+                // RotatedUtmMillimetre rounding flips intrinsic edge flips differently, bounded by one bar cross-section.
                 double tol = s == Similarity.RotatedUtmMillimetre ? 0.05 * diag : 1e-4 * diag;
                 foreach (int v in bar.VertexIndices()) {
                     double norm = ht.Distance[v] / s.Scale;

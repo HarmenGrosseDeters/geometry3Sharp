@@ -54,8 +54,9 @@ was read.
   away like in any floating-point assembly. Rejected instead as `NumericalRange` are losses that remove a whole quantity:
   a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
 - Limits: `MaxMatrixContributions` (default 10^7 uncompressed outer-product entries) bounds assembly and `SparseQR` fill
-  (`max(MaxMatrixContributions, 20M)` nonzeros). The solver is serial, deterministic (no `Array.Sort`, no libm/FMA), and
-  runs one `Compute` at a time per instance without reusing factors across calls.
+  (`2 * MaxMatrixContributions` nonzeros). The solver is deterministic (no libm/FMA; fast `SparseCholesky` keeps its
+  deterministic `Array.Sort`/`gParallel.ForRange` ordering, while `Schur`/`SparseQR` escalation runs strictly serial
+  without `Array.Sort`) and runs one `Compute` at a time per instance without reusing factors across calls.
 
 ## Tests
 
@@ -64,9 +65,10 @@ was read.
   extreme-range cases, `MaxMatrixContributions`, and an independent dense reference solve on obtuse triangles.
 - [`BiharmonicDefectTriageTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicDefectTriageTests.cs): analytic paraboloid
   canary (`u = x^2 + y^2`), CAD-like slivers failing silently or returning `LinearSolveFailed` on `master`, `nc > 64`
-  `SparseQR` escalation, unsolvable `1e-16` sliver rejection, mixed-conditioning components, and `Similarity.All()`
-  bit-identity on escalated paths. Hand mutations killed: disabling the constant probe, dropping exact row sums,
-  zeroing DD refinement steps, disabling `SparseQR`, dropping the forward-error gate, and disabling diagonal equilibration.
+  `SparseQR` escalation, unsolvable `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()`
+  bit-identity on escalated paths, and `StationarityScaled` overflow fallback. Hand mutations killed: disabling the
+  constant probe, dropping exact row sums, zeroing DD refinement steps, disabling `SparseQR`, dropping the
+  forward-error gate, disabling diagonal equilibration, and disabling `Schur`.
 
 ## Benchmark
 

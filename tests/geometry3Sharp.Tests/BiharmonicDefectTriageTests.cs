@@ -50,6 +50,31 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
+        static DMesh3 BuildSymmetricGrid(double[] xs, double[] ys)
+        {
+            int nx = xs.Length - 1, ny = ys.Length - 1;
+            var mesh = new DMesh3();
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j)
+                    mesh.AppendVertex(new Vector3d(xs[i], ys[j], 0.0));
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < ny; ++j) {
+                    int v00 = Vid(ny, i, j);
+                    int v10 = Vid(ny, i + 1, j);
+                    int v01 = Vid(ny, i, j + 1);
+                    int v11 = Vid(ny, i + 1, j + 1);
+                    if (i < nx / 2) {
+                        mesh.AppendTriangle(v00, v10, v01);
+                        mesh.AppendTriangle(v10, v11, v01);
+                    } else {
+                        mesh.AppendTriangle(v00, v10, v11);
+                        mesh.AppendTriangle(v00, v11, v01);
+                    }
+                }
+            }
+            return mesh;
+        }
+
         static double[] UniformAxis(int n, double step = 1.0)
         {
             var a = new double[n + 1];
@@ -61,14 +86,14 @@ namespace geometry3Sharp.Tests
         {
             double[] xs = UniformAxis(nx, dx);
             double[] ys = new[] { 0.0, eps, 2.0 * eps, outerY, 2.0 * outerY };
-            return BuildGrid(xs, ys);
+            return nx % 2 == 0 ? BuildSymmetricGrid(xs, ys) : BuildGrid(xs, ys);
         }
 
         static DMesh3 BuildInteriorSliverGrid(int nx, double dx, double eps, double outerY = 2.0)
         {
             double[] xs = UniformAxis(nx, dx);
             double[] ys = new[] { 0.0, outerY, outerY + eps, outerY + 2.0 * eps, 2.0 * outerY };
-            return BuildGrid(xs, ys);
+            return nx % 2 == 0 ? BuildSymmetricGrid(xs, ys) : BuildGrid(xs, ys);
         }
 
         static double MaxTranslationError(DMesh3 source, DMesh3 result, Vector3d shift)
@@ -82,17 +107,37 @@ namespace geometry3Sharp.Tests
         }
 
         static void AssertValidDeformedMesh(DMesh3 input, BiharmonicMeshDeformer.ResultInfo result,
-            IReadOnlyDictionary<int, Vector3d> handles)
+            IReadOnlyDictionary<int, Vector3d> handles, double maxResidual = 1e-8, bool allowNonManifoldVertices = false)
         {
             Assert.Equal(BiharmonicMeshDeformer.Status.Success, result.Status);
             Assert.NotNull(result.Mesh);
-            Assert.True(result.Mesh.CheckValidity());
+            Assert.True(result.Mesh.CheckValidity(bAllowNonManifoldVertices: allowNonManifoldVertices));
             Assert.True(Invariance.AllFinite(result.Mesh));
+            Assert.True(MathUtil.IsFinite(result.Residual) && result.Residual <= maxResidual,
+                $"Unexpected deformer residual {result.Residual:E3} (limit {maxResidual:E3})");
             if (input.IsClosed()) Assert.True(result.Mesh.IsClosed());
             Assert.Equal(input.VertexCount, result.Mesh.VertexCount);
             Assert.Equal(input.TriangleCount, result.Mesh.TriangleCount);
             foreach (var h in handles)
                 AssertBitEqual(h.Value, result.Mesh.GetVertex(h.Key));
+        }
+
+        static void AssertBendSymmetryAndBound(DMesh3 rest, DMesh3 deformed, int nx, int ny, double diag, double maxDispMultiple = 2.0)
+        {
+            double maxDisp = 0.0;
+            double maxSymErr = 0.0;
+            for (int i = 0; i <= nx; ++i) {
+                for (int j = 0; j <= ny; ++j) {
+                    int vL = Vid(ny, i, j);
+                    int vR = Vid(ny, nx - i, j);
+                    Vector3d uL = deformed.GetVertex(vL) - rest.GetVertex(vL);
+                    Vector3d uR = deformed.GetVertex(vR) - rest.GetVertex(vR);
+                    maxDisp = Math.Max(maxDisp, uL.Length);
+                    maxSymErr = Math.Max(maxSymErr, (uL - uR).Length);
+                }
+            }
+            Assert.True(maxDisp < maxDispMultiple * diag, $"Bounded bend displacement violated: {maxDisp:E3} vs {maxDispMultiple * diag:E3}");
+            Assert.True(maxSymErr < 1e-7 * diag, $"Mirror symmetry violated on bend: {maxSymErr:E3} vs {(1e-7 * diag):E3}");
         }
 
         [Fact]
@@ -115,8 +160,10 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            var res = new BiharmonicMeshDeformer(mesh).Compute(handles);
+            var deformer = new BiharmonicMeshDeformer(mesh);
+            var res = deformer.Compute(handles);
             AssertValidDeformedMesh(mesh, res, handles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholesky, deformer.LastSolvePath);
 
             double maxZErr = 0, maxXYErr = 0;
             foreach (int v in mesh.VertexIndices()) {
@@ -161,6 +208,7 @@ namespace geometry3Sharp.Tests
 
                 var resBend = new BiharmonicMeshDeformer(mesh).Compute(bendHandles);
                 AssertValidDeformedMesh(mesh, resBend, bendHandles);
+                AssertBendSymmetryAndBound(mesh, resBend.Mesh, nx, ny, diag);
             }
         }
 
@@ -189,20 +237,25 @@ namespace geometry3Sharp.Tests
                 bendHandles[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0, 0.1 * diag);
             }
 
-            var resTrans = new BiharmonicMeshDeformer(mesh).Compute(transHandles);
+            var deformerTrans = new BiharmonicMeshDeformer(mesh);
+            var resTrans = deformerTrans.Compute(transHandles);
             AssertValidDeformedMesh(mesh, resTrans, transHandles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, deformerTrans.LastSolvePath);
             double tErr = MaxTranslationError(mesh, resTrans.Mesh, shift) / diag;
             Assert.True(tErr < 1e-9, $"Translation error on eps={eps:E0} extreme sliver was {tErr:E3} * diag");
 
-            var resBend = new BiharmonicMeshDeformer(mesh).Compute(bendHandles);
+            var deformerBend = new BiharmonicMeshDeformer(mesh);
+            var resBend = deformerBend.Compute(bendHandles);
             AssertValidDeformedMesh(mesh, resBend, bendHandles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, deformerBend.LastSolvePath);
+            AssertBendSymmetryAndBound(mesh, resBend.Mesh, nx, ny, diag);
         }
 
         [Fact]
         public void LargeHandleCountSliverMesh_EscalatesToSparseQRAndSucceeds()
         {
-            // nc = 72 handles (> MaxSchurHandles = 64) forces escalation past Schur to TrySolveComponentSparseQR.
-            const int nx = 35, ny = 4;
+            // nc = 74 handles (> MaxSchurHandles = 64) forces escalation past Schur to TrySolveComponentSparseQR.
+            const int nx = 36, ny = 4;
             DMesh3 mesh = BuildSliverStripGrid(nx, 1.0, 1e-8);
             double diag = MeshDiag(mesh);
             Vector3d shift = new Vector3d(0.15 * diag, -0.05 * diag, 0.2 * diag);
@@ -217,15 +270,20 @@ namespace geometry3Sharp.Tests
                 bendHandles[v0] = mesh.GetVertex(v0);
                 bendHandles[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0.05 * diag, 0.1 * diag);
             }
-            Assert.Equal(72, transHandles.Count);
+            Assert.Equal(74, transHandles.Count);
 
-            var resTrans = new BiharmonicMeshDeformer(mesh).Compute(transHandles);
+            var deformerTrans = new BiharmonicMeshDeformer(mesh);
+            var resTrans = deformerTrans.Compute(transHandles);
             AssertValidDeformedMesh(mesh, resTrans, transHandles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, deformerTrans.LastSolvePath);
             double tErr = MaxTranslationError(mesh, resTrans.Mesh, shift) / diag;
-            Assert.True(tErr < 1e-8, $"SparseQR nc=72 translation error was {tErr:E3} * diag");
+            Assert.True(tErr < 1e-8, $"SparseQR nc=74 translation error was {tErr:E3} * diag");
 
-            var resBend = new BiharmonicMeshDeformer(mesh).Compute(bendHandles);
+            var deformerBend = new BiharmonicMeshDeformer(mesh);
+            var resBend = deformerBend.Compute(bendHandles);
             AssertValidDeformedMesh(mesh, resBend, bendHandles);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, deformerBend.LastSolvePath);
+            AssertBendSymmetryAndBound(mesh, resBend.Mesh, nx, ny, diag);
         }
 
         [Theory]
@@ -337,11 +395,11 @@ namespace geometry3Sharp.Tests
         {
             // Scale x=25, y=5e-4, outerY=100 keeps min triangle height 5e-4 well above RotatedUtmMillimetre ULP (~1e-9),
             // while cotangent ratio (25/5e-4)^2 / (5e-4) triggers escalation to both Schur (nc<=64) and SparseQR (nc=72).
-            RunEscalationInvarianceCase(nx: 4, eps: 5e-4, label: "Schur");
-            RunEscalationInvarianceCase(nx: 35, eps: 5e-4, label: "SparseQR");
+            RunEscalationInvarianceCase(nx: 4, eps: 5e-4, label: "Schur", BiharmonicMeshDeformer.SolvePath.EscalatedSchur);
+            RunEscalationInvarianceCase(nx: 35, eps: 5e-4, label: "SparseQR", BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR);
         }
 
-        static void RunEscalationInvarianceCase(int nx, double eps, string label)
+        static void RunEscalationInvarianceCase(int nx, double eps, string label, BiharmonicMeshDeformer.SolvePath expectedPath)
         {
             const int ny = 4;
             DMesh3 mesh = BuildInteriorSliverGrid(nx, 25.0, eps, 100.0);
@@ -367,9 +425,14 @@ namespace geometry3Sharp.Tests
             // Determinism + Reuse
             var deformer1 = new BiharmonicMeshDeformer(mesh);
             var rA1 = deformer1.Compute(hA);
+            Assert.Equal(expectedPath, deformer1.LastSolvePath);
             var rB = deformer1.Compute(hB);
+            Assert.Equal(expectedPath, deformer1.LastSolvePath);
             var rA2 = deformer1.Compute(hA);
-            var rFresh = new BiharmonicMeshDeformer(mesh).Compute(hA);
+            Assert.Equal(expectedPath, deformer1.LastSolvePath);
+            var deformerFresh = new BiharmonicMeshDeformer(mesh);
+            var rFresh = deformerFresh.Compute(hA);
+            Assert.Equal(expectedPath, deformerFresh.LastSolvePath);
 
             AssertValidDeformedMesh(mesh, rA1, hA);
             AssertValidDeformedMesh(mesh, rB, hB);
@@ -387,8 +450,10 @@ namespace geometry3Sharp.Tests
                 DMesh3 mT = Invariance.Transformed(mesh, s);
                 Vector3d shiftT = s.Scale * s.ApplyDirection(shiftA);
                 var hT = MakeHandles(mT, shiftT);
-                var rT = new BiharmonicMeshDeformer(mT).Compute(hT);
+                var deformerT = new BiharmonicMeshDeformer(mT);
+                var rT = deformerT.Compute(hT);
                 AssertValidDeformedMesh(mT, rT, hT);
+                Assert.Equal(expectedPath, deformerT.LastSolvePath);
 
                 double mappedBackErr = MaxTranslationError(mesh, Invariance.MappedBack(rT.Mesh, s), shiftA) / diag;
                 if (s.IsExact) {
@@ -497,7 +562,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SparseQR_ExtremeSliverBend_SucceedsWithDiagonalEquilibration()
         {
-            const int nx = 35, ny = 4;
+            const int nx = 36, ny = 4;
             DMesh3 mesh = BuildSliverStripGrid(nx, 1.0 / nx, 1e-28, outerY: 0.5);
             var hTrans = new Dictionary<int, Vector3d>();
             var hBend = new Dictionary<int, Vector3d>();
@@ -510,13 +575,18 @@ namespace geometry3Sharp.Tests
                 hBend[v0] = mesh.GetVertex(v0);
                 hBend[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0, 0.1);
             }
-            var rTrans = new BiharmonicMeshDeformer(mesh).Compute(hTrans);
+            var deformerTrans = new BiharmonicMeshDeformer(mesh);
+            var rTrans = deformerTrans.Compute(hTrans);
             AssertValidDeformedMesh(mesh, rTrans, hTrans);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, deformerTrans.LastSolvePath);
             double tErr = MaxTranslationError(mesh, rTrans.Mesh, shift);
             Assert.True(tErr < 1e-8, $"SparseQR eps=1e-28 translation error was {tErr:E3}");
 
-            var rBend = new BiharmonicMeshDeformer(mesh).Compute(hBend);
+            var deformerBend = new BiharmonicMeshDeformer(mesh);
+            var rBend = deformerBend.Compute(hBend);
             AssertValidDeformedMesh(mesh, rBend, hBend);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, deformerBend.LastSolvePath);
+            AssertBendSymmetryAndBound(mesh, rBend.Mesh, nx, ny, MeshDiag(mesh));
         }
 
         [Fact]
@@ -544,8 +614,10 @@ namespace geometry3Sharp.Tests
             }
             hBend[farHandle] = mesh.GetVertex(farHandle);
 
-            var rBend = new BiharmonicMeshDeformer(mesh).Compute(hBend);
+            var dBend = new BiharmonicMeshDeformer(mesh);
+            var rBend = dBend.Compute(hBend);
             AssertValidDeformedMesh(mesh, rBend, hBend);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dBend.LastSolvePath);
 
             var hFar = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= nx; ++i) {
@@ -555,8 +627,137 @@ namespace geometry3Sharp.Tests
                 hFar[vN] = mesh.GetVertex(vN);
             }
             hFar[farHandle] = mesh.GetVertex(farHandle) + new Vector3d(0, 0, 1.0);
-            var rFar = new BiharmonicMeshDeformer(mesh).Compute(hFar);
+            var dFar = new BiharmonicMeshDeformer(mesh);
+            var rFar = dFar.Compute(hFar);
             AssertValidDeformedMesh(mesh, rFar, hFar);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dFar.LastSolvePath);
+        }
+
+        [Fact]
+        public void StationarityScaled_OverflowingWeights_DetectsZeroAndCorruptSolutions()
+        {
+            var rows = new Dictionary<int, double>[4];
+            for (int i = 0; i < 4; ++i) rows[i] = new Dictionary<int, double>();
+            rows[0][0] = 1e10; rows[0][1] = -1e10; rows[1][0] = -1e10; rows[1][1] = 1e10;
+            rows[2][2] = 1.0; rows[2][3] = -1.0; rows[3][2] = -1.0; rows[3][3] = 1.0;
+            var mass = new[] { 1e-300, 1e-300, 1.0, 1.0 };
+            var free = new[] { -1, 0, -1, 1 };
+            var u = new[] { Vector3d.Zero, new Vector3d(0.5, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 0, 0) };
+            Assert.True(BiharmonicMeshDeformer.Stationarity(rows, mass, free, u) > 0.1);
+            u[1] = Vector3d.Zero;
+            Assert.Equal(0.0, BiharmonicMeshDeformer.Stationarity(rows, mass, free, u));
+
+            foreach (int nx in new[] { 4, 36 }) {
+                const int ny = 4;
+                double totalW = 1e-144, dySliver = 1e-151, totalH = 1e-144;
+                double[] xs = UniformAxis(nx, totalW / nx);
+                double[] ys = { 0.0, dySliver, 2.0 * dySliver, 0.5 * totalH, totalH };
+                DMesh3 mesh = BuildSymmetricGrid(xs, ys);
+                int v00 = Vid(ny, 0, 0);
+                int anchor0 = mesh.AppendVertex(new Vector3d(0.0, -1.0, 0.0));
+                int anchor1 = mesh.AppendVertex(new Vector3d(1.0, -1.0, 0.0));
+                mesh.AppendTriangle(anchor0, anchor1, v00);
+
+                var expectedPath = nx == 4
+                    ? BiharmonicMeshDeformer.SolvePath.EscalatedSchur
+                    : BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR;
+
+                Vector3d shift = new Vector3d(0.0, 0.0, 0.25);
+                var hTrans = new Dictionary<int, Vector3d> {
+                    [anchor0] = mesh.GetVertex(anchor0) + shift,
+                    [anchor1] = mesh.GetVertex(anchor1) + shift,
+                };
+                var hBend = new Dictionary<int, Vector3d> {
+                    [anchor0] = mesh.GetVertex(anchor0),
+                    [anchor1] = mesh.GetVertex(anchor1),
+                };
+                for (int i = 0; i <= nx; ++i) {
+                    int v0 = Vid(ny, i, 0);
+                    int vN = Vid(ny, i, ny);
+                    hTrans[v0] = mesh.GetVertex(v0) + shift;
+                    hTrans[vN] = mesh.GetVertex(vN) + shift;
+                    hBend[v0] = mesh.GetVertex(v0);
+                    hBend[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0, 0.1 * totalH);
+                }
+
+                var dTrans = new BiharmonicMeshDeformer(mesh);
+                var rTrans = dTrans.Compute(hTrans);
+                AssertValidDeformedMesh(mesh, rTrans, hTrans, allowNonManifoldVertices: true);
+                Assert.Equal(expectedPath, dTrans.LastSolvePath);
+                Assert.True(MaxTranslationError(mesh, rTrans.Mesh, shift) < 1e-8);
+
+                var dBend = new BiharmonicMeshDeformer(mesh);
+                var rBend = dBend.Compute(hBend);
+                AssertValidDeformedMesh(mesh, rBend, hBend, allowNonManifoldVertices: true);
+                Assert.Equal(expectedPath, dBend.LastSolvePath);
+            }
+        }
+
+        [Theory]
+        [InlineData(4, 1e-35)]
+        [InlineData(4, 1e-103)]
+        [InlineData(35, 1e-103)]
+        public void ExtremeSliver_BeyondDoubleDoubleConditioning_NeverReturnsSilentBadSuccess(int nx, double eps)
+        {
+            const int ny = 4;
+            DMesh3 mesh = BuildSliverStripGrid(nx, 1.0, eps);
+            double diag = MeshDiag(mesh);
+            Vector3d shift = new Vector3d(0.0, 0.0, 0.25 * diag);
+
+            var hTrans = new Dictionary<int, Vector3d>();
+            var hBend = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                int v0 = Vid(ny, i, 0);
+                int vN = Vid(ny, i, ny);
+                hTrans[v0] = mesh.GetVertex(v0) + shift;
+                hTrans[vN] = mesh.GetVertex(vN) + shift;
+                hBend[v0] = mesh.GetVertex(v0);
+                hBend[vN] = mesh.GetVertex(vN) + new Vector3d(0, 0, 0.1 * diag);
+            }
+
+            var rTrans = new BiharmonicMeshDeformer(mesh).Compute(hTrans);
+            if (rTrans.Status == BiharmonicMeshDeformer.Status.Success) {
+                AssertValidDeformedMesh(mesh, rTrans, hTrans);
+                double tErr = MaxTranslationError(mesh, rTrans.Mesh, shift) / diag;
+                Assert.True(tErr < 1e-6, $"Returned Success on nx={nx}, eps={eps:E0} with silent error {tErr:E3}");
+            } else {
+                Assert.True(
+                    rTrans.Status == BiharmonicMeshDeformer.Status.LinearSolveFailed ||
+                    rTrans.Status == BiharmonicMeshDeformer.Status.NumericalRange,
+                    $"Unexpected refusal status {rTrans.Status}");
+                Assert.Null(rTrans.Mesh);
+            }
+
+            var rBend = new BiharmonicMeshDeformer(mesh).Compute(hBend);
+            if (rBend.Status == BiharmonicMeshDeformer.Status.Success) {
+                AssertValidDeformedMesh(mesh, rBend, hBend);
+            } else {
+                Assert.True(
+                    rBend.Status == BiharmonicMeshDeformer.Status.LinearSolveFailed ||
+                    rBend.Status == BiharmonicMeshDeformer.Status.NumericalRange,
+                    $"Unexpected refusal status {rBend.Status}");
+                Assert.Null(rBend.Mesh);
+            }
+        }
+
+        [Fact]
+        public void SubMachineEpsilonTolerance_EscalatesWhenFastResidualExceedsFloor()
+        {
+            DMesh3 tightMesh = BuildSliverStripGrid(4, 1.0, 1e-4);
+            double tightDiag = MeshDiag(tightMesh);
+            var tightHandles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 4; ++i) {
+                int v0 = Vid(4, i, 0);
+                int vN = Vid(4, i, 4);
+                tightHandles[v0] = tightMesh.GetVertex(v0);
+                tightHandles[vN] = tightMesh.GetVertex(vN) + new Vector3d(0, 0, 0.1 * tightDiag);
+            }
+            var tightDeformer = new BiharmonicMeshDeformer(tightMesh);
+            tightDeformer.Options.RelativeTolerance = 1e-15;
+            var rTight = tightDeformer.Compute(tightHandles);
+            AssertValidDeformedMesh(tightMesh, rTight, tightHandles, maxResidual: 1e-15);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, tightDeformer.LastSolvePath);
+            AssertBendSymmetryAndBound(tightMesh, rTight.Mesh, 4, 4, tightDiag);
         }
     }
 }
