@@ -483,10 +483,13 @@ namespace LigniteDesktop
         /// <summary> Expected share of the nameplate output: availability x shift share x performance. </summary>
         public double ExpectedFactor => MtbfHours / (MtbfHours + MttrHours) * (1.0 - ShiftChangeMinutes / 60.0 / ShiftHours) * PerformanceFactor;
 
+        /// <summary> Base seed of the breakdown schedules (changes every machine's up and down times; the default 17 is the one all earlier results used). </summary>
+        public int Seed { get; set; } = 17;
+
         /// <summary> A reproducible schedule for one machine. </summary>
         public Schedule NewSchedule(string machineId)
         {
-            int seed = 17;
+            int seed = Seed;
             foreach (char c in machineId ?? "") seed = unchecked(seed * 31 + c);
             return new Schedule(this, new Random(seed));
         }

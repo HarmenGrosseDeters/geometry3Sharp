@@ -878,14 +878,15 @@ namespace LigniteDesktop
             return null;
         }
 
-        public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null)
+        public static async Task<DgmTileStore> DownloadHambach1mAsync(int tilesKm, Action<string> progress = null, int centreEastingKm = 324, int centreNorthingKm = 5642)
         {
-            int e0 = 324 - tilesKm / 2, n0 = 5642 - tilesKm / 2;
+            // the centre defaults to the Hambach pit; another pit (a second terrain block for checks) is a different centre, with its own cache file
+            int e0 = centreEastingKm - tilesKm / 2, n0 = centreNorthingKm - tilesKm / 2;
             string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "G3Lignite", "nrw_dgm1");
             Directory.CreateDirectory(cacheDir);
 
             // 1. packed cache of the whole block: no GeoTIFF decoding, no network, a few seconds from disk
-            string packedPath = Path.Combine(cacheDir, $"hambach_{tilesKm}km_packed_v2.g3dgm");
+            string packedPath = Path.Combine(cacheDir, (centreEastingKm == 324 && centreNorthingKm == 5642 ? $"hambach_{tilesKm}km_packed_v2.g3dgm" : $"block_{centreEastingKm}_{centreNorthingKm}_{tilesKm}km_packed_v2.g3dgm"));
             if (File.Exists(packedPath)) {
                 try {
                     progress?.Invoke($"Reading cached {tilesKm}x{tilesKm} km block from disk ...");

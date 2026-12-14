@@ -1731,9 +1731,10 @@ namespace geometry3Sharp.Tests
             // another machine piles a spoil hump on it: the ground is no longer what the plan saw
             double zRoad = store.SampleHeight(600f, 700f);
             store.GradeCorridor(new List<Vector2> { new Vector2(600f, 700f) }, new List<double> { zRoad + 25.0 }, 6.0, 0.5, 0.5, out _, out _);
-            spec.MaxTravelGradeDeg = 5.0;
+            spec.MaxTravelGradeDeg = 15.0;   // above the 8 deg ground, below the hump (about 27 deg over the 6 m baseline): only the hump can make the look-ahead fire
             for (int i = 0; i < 400; ++i) unit.Step(6f, 0.05f, store, net, touched);
-            Assert.True(unit.LookAheadReplans >= 1, $"the look-ahead did not replan (phase {unit.Phase}, pos {unit.Pos}, travelled {unit.TravelledM:F0} m)");
+            Assert.True(unit.GroundChangesAhead.Count >= 1 && unit.GroundChangesAhead.Max(g => g.DeltaZ) > 1.0, $"the ground change ahead (the hump) must be in the log (logged {unit.GroundChangesAhead.Count}, max dz {(unit.GroundChangesAhead.Count == 0 ? 0 : unit.GroundChangesAhead.Max(g => g.DeltaZ)):F1}, replans {unit.LookAheadReplans}, violations {unit.GradeViolations})");
+            Assert.True(unit.LookAheadReplans >= 1, $"the look-ahead did not replan (phase {unit.Phase}, pos {unit.Pos}, travelled {unit.TravelledM:F0} m, hump z {store.SampleHeight(600,700):F1} road z {zRoad:F1}, route grade now {(unit.CurrentRoute == null ? -1 : TerrainPlanner.MaxGradeDeg(store, unit.CurrentRoute.ToList())):F1}, logged {unit.GroundChangesAhead.Count})");
             Assert.Equal(0, unit.GradeViolations);
         }
     }
@@ -2062,6 +2063,51 @@ namespace geometry3Sharp.Tests
             var a = new SpreaderAgent();
             Assert.False(a.PlannedShiftDue(500_000.0));
             Assert.False(a.PlannedShiftDue(0.0));
+        }
+    }
+
+    public class SelfBuiltBenchTests
+    {
+        static (DgmTileStore store, ConveyorNetwork net, SpreaderAgent sp) Setup()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(460f, 300f) });
+            var sp = new SpreaderAgent { Mode = DumpMode.Tiefschuettung, TargetLiftM = 0.0, DumpToRight = true };
+            sp.ResetToConveyor(store, net.DumpBenchSegment);
+            return (store, net, sp);
+        }
+
+        [Fact]
+        public void SelfBuiltTrack_IsReadyOnFlatDumpedGround_AndNotOnA6MetreRidge_AndNeedsNoEarthwork()
+        {
+            var (store, net, sp) = Setup();
+            Assert.False(sp.DozerLevelledMoves);   // dozers are for ramps and roads only
+            Assert.True(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f), sp.SelfBuiltReason);
+            double cut0 = store.EarthworkCutM3, fill0 = store.EarthworkFillM3;
+            // a 6 m ridge along the shifted belt line (not built by dumping to the level of the strip): the track is not ready, and asking costs no earthwork
+            var line = new List<Vector2>(); var zs = new List<double>();
+            for (float x = 200f; x <= 460f; x += 20f) { line.Add(new Vector2(x, 324f)); zs.Add(56.0); }
+            store.GradeCorridor(line, zs, 5.0, 0.5, 0.5, out _, out _);
+            double cutAfterRidge = store.EarthworkCutM3, fillAfterRidge = store.EarthworkFillM3;
+            Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));
+            Assert.NotEqual("", sp.SelfBuiltReason);
+            Assert.Equal(cutAfterRidge, store.EarthworkCutM3);
+            Assert.Equal(fillAfterRidge, store.EarthworkFillM3);
+            Assert.True(fillAfterRidge > fill0 || cutAfterRidge > cut0);
+        }
+
+        [Fact]
+        public void SelfBuiltFlatness_IsTheDecidingParameter()
+        {
+            var (store, net, sp) = Setup();
+            var line = new List<Vector2>(); var zs = new List<double>();
+            for (float x = 150f; x <= 520f; x += 20f) { line.Add(new Vector2(x, 324f)); zs.Add(x == 330f ? 51.5 : 50.0); }
+            store.GradeCorridor(line, zs, 30.0, 0.5, 0.5, out _, out _);   // a bump of 1.5 m in the middle of the belt line: inside the roughness tolerance of 2.0 m
+            Assert.True(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f), sp.SelfBuiltReason);
+            sp.SelfBuiltFlatnessM = 1.0;
+            Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));
+            Assert.Contains("belt line roughness", sp.SelfBuiltReason);
         }
     }
 }

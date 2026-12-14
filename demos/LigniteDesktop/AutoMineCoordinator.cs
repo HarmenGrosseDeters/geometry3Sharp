@@ -91,6 +91,11 @@ namespace LigniteDesktop
         int _routeI;
         int _consecutiveBlocked;
         bool _routeIsTravel;
+        float[] _routeZ; bool[] _routeZFlagged; double _simSeconds;
+        /// <summary> Ground changes found ahead of the machine on its planned route (ground height at planning against now, more than <see cref="GroundChangeLogM"/>). The evidence behind the look-ahead replans. </summary>
+        public List<GroundChangeEvent> GroundChangesAhead { get; } = new List<GroundChangeEvent>();
+        public const double GroundChangeLogM = 0.25;
+        public readonly struct GroundChangeEvent { public readonly double Hours; public readonly Vector2 At; public readonly int RouteIndex; public readonly double DeltaZ; public GroundChangeEvent(double h, Vector2 at, int i, double dz) { Hours = h; At = at; RouteIndex = i; DeltaZ = dz; } }
         List<int> _pendingTouched = new List<int>();
 
         readonly List<double> _terraceFloors = new List<double>();
@@ -266,6 +271,7 @@ namespace LigniteDesktop
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
             if (Stations.Count == 0 || store == null) return;
+            _simSeconds += simDt;
             foreach (int t in _pendingTouched) touchedTiles.Add(t);
             _pendingTouched.Clear();
             if (Phase == ExcavatorPhase.Blocked) return;
@@ -307,7 +313,13 @@ namespace LigniteDesktop
                     // the ground ahead can have changed since the route was planned (other machines' roads, ramps, dump work): look 40 m ahead and replan instead of driving into a step
                     var ahead = new List<Vector2> { Pos };
                     float acc = 0f;
-                    for (int k = _routeI; k < _route.Count && acc < 40f; ++k) { acc += Vector2.Distance(ahead[ahead.Count - 1], _route[k]); ahead.Add(_route[k]); }
+                    for (int k = _routeI; k < _route.Count && acc < 40f; ++k) {
+                        acc += Vector2.Distance(ahead[ahead.Count - 1], _route[k]); ahead.Add(_route[k]);
+                        if (_routeZ != null && k < _routeZ.Length && !_routeZFlagged[k]) {
+                            double dzNow = store.SampleHeight(_route[k].X, _route[k].Y) - _routeZ[k];
+                            if (Math.Abs(dzNow) > GroundChangeLogM) { _routeZFlagged[k] = true; GroundChangesAhead.Add(new GroundChangeEvent(_simSeconds / 3600.0, _route[k], k, dzNow)); }
+                        }
+                    }
                     double lim0 = Spec?.MaxTravelGradeDeg ?? 3.18;
                     if (ahead.Count > 2 && TerrainPlanner.MaxGradeDeg(store, ahead) > lim0 + TerrainPlanner.GradeToleranceDeg) {
                         ++LookAheadReplans; _route = null; _trail.Clear();
@@ -630,6 +642,8 @@ namespace LigniteDesktop
             _pendingTouched.Clear();
             if (route != null) {
                 _route = route;
+                _routeZ = new float[route.Count]; for (int zi = 0; zi < route.Count; ++zi) _routeZ[zi] = (float)store.SampleHeight(route[zi].X, route[zi].Y);
+                _routeZFlagged = new bool[route.Count];
                 _routeI = 0;
                 _routeIsTravel = TerrainPlanner.PathLength(route) > 3f;
                 _trail.Clear();   // the ground under old trail points may have been regraded since (dozer work): measure the new route from its own steps
@@ -1399,7 +1413,7 @@ namespace LigniteDesktop
                     if (agent.Mode == DumpMode.Hochschuettung) {
                         // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
                         float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.IsShiftTrackLevel(store, bench, retreatShift) || (agent.TryPrepareShiftPlanum(store, bench, retreatShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, retreatShift))) {
+                        if (agent.MoveTrackReady(store, bench, retreatShift, _dumpPlanumTouched)) {
                             net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
@@ -1411,10 +1425,10 @@ namespace LigniteDesktop
                         float forwardShift = agent.DumpToRight ? -24f : 24f;
                         float useShift = forwardShift;
                         bool ok = agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && (agent.IsShiftTrackLevel(store, bench, forwardShift) || (agent.TryPrepareShiftPlanum(store, bench, forwardShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, forwardShift)));
+                            && agent.MoveTrackReady(store, bench, forwardShift, _dumpPlanumTouched);
                         if (!ok && stuck) {   // full and the strip ahead cannot be used: move back onto ground that can be levelled
                             useShift = -forwardShift;
-                            ok = agent.IsShiftTrackLevel(store, bench, useShift) || (agent.TryPrepareShiftPlanum(store, bench, useShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, useShift));
+                            ok = agent.MoveTrackReady(store, bench, useShift, _dumpPlanumTouched);
                         }
                         if (ok) {
                             net.ShiftDumpConveyor(store, sid, useShift);

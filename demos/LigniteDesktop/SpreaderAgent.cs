@@ -222,7 +222,72 @@ namespace LigniteDesktop
         /// are graded to <see cref="BenchPlanumZ"/> (the earthwork is booked in the store). Refused (false, nothing carved) when the ground is more than
         /// <see cref="MaxPlanumDeviationM"/> away from the planum somewhere on the lines, or the earthwork estimate is above <see cref="MaxShiftEarthworkM3"/>.
         /// </summary>
+        /// <summary> Allows the old way to make a moved dump bench track level: dozers regrade it (<see cref="TryPrepareShiftPlanum"/>, priced in dozer hours). Default off: the spreader builds its next track by dumping (<see cref="IsSelfBuiltTrackReady"/>) and dozers work on ramps and roads only. </summary>
+        public bool DozerLevelledMoves { get; set; }
+        /// <summary> Largest deviation (m) of the shifted belt line from the chord of its usable run (crawler path: 1.5 times) that still counts as a smooth self-built track (named parameter, ASSUMED: the dump tolerance is 0.35 m, the crawler tolerates a few degrees). </summary>
+        public double SelfBuiltFlatnessM { get; set; } = 2.0;
+        /// <summary> Why the last <see cref="IsSelfBuiltTrackReady"/> said no. </summary>
+        public string SelfBuiltReason { get; private set; } = "";
+        /// <summary> Shortest working stretch (m) of a dump bench that a self-built track must offer the spreader (named parameter, ASSUMED: the spreader pendulum needs room to slew and advance). </summary>
+        public double MinUsableStretchM { get; set; } = 80.0;
+
+        /// <summary>
+        /// A dump bench move without dozers: the shifted belt line and crawler path lie on ground the spreader has built itself, so they are flat (height spread within
+        /// <see cref="SelfBuiltFlatnessM"/> along both lines) and the crawler gradient limit holds. No earthwork is done; if the strip is not built yet the spreader keeps dumping.
+        /// </summary>
+        public bool IsSelfBuiltTrackReady(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
+        {
+            SelfBuiltReason = "";
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 shift = leftNormal * lateralShiftM;
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
+            const int probes = 13;
+            // the spreader does not need the whole bench level: it needs a usable stretch (slope within the crawler limit on the belt line and the crawler path) that holds its present position
+            // and is long enough to work on; the belt ends and pit-edge flanks outside it are not used (the spreader reverses at steep ground, see IsBeltPointTraversable)
+            double margin = Math.Min(20.0, dumpBench.LengthM * 0.1), workLo = margin, workHi = Math.Max(margin, dumpBench.LengthM - margin);
+            var zb = new double[probes]; var zc = new double[probes]; var ok = new bool[probes];
+            for (int i = 0; i < probes; ++i) {
+                Vector2 pb = dumpBench.SamplePointAt(workLo + (workHi - workLo) * i / (probes - 1)) + shift, pc = pb + crawlerOffset;
+                if (pb.X < 60f || pb.Y < 60f || pb.X > store.WidthMetres - 60.0 || pb.Y > store.HeightMetres - 60.0 || pc.X < 60f || pc.Y < 60f || pc.X > store.WidthMetres - 60.0 || pc.Y > store.HeightMetres - 60.0) continue;
+                zb[i] = store.SampleHeight(pb.X, pb.Y); zc[i] = store.SampleHeight(pc.X, pc.Y);
+                ok[i] = store.Gradient(pb.X, pb.Y, 10.0) <= maxTan && store.Gradient(pc.X, pc.Y, 10.0) <= maxTan * 1.25;
+            }
+            int here = (int)Math.Round((Math.Clamp(BswDistanceM, workLo, workHi) - workLo) / Math.Max(1e-6, workHi - workLo) * (probes - 1));
+            if (!ok[here]) { SelfBuiltReason = "the spreader's position would be on a slope"; return false; }
+            int lo = here, hi = here;
+            while (lo > 0 && ok[lo - 1]) --lo;
+            while (hi < probes - 1 && ok[hi + 1]) ++hi;
+            double stretch = (hi - lo) * (workHi - workLo) / (probes - 1);
+            double need = Math.Min(MinUsableStretchM, 0.5 * (workHi - workLo));   // a short bench needs half of its working stretch
+            if (stretch < need) { SelfBuiltReason = $"usable stretch {stretch:F0} m"; return false; }
+            // roughness, not absolute spread: a long track on a gentle natural slope is fine (the gradient gate above holds); what is not fine is a ridge or hollow against the chord of the run
+            double bMin = double.MaxValue, bMax = double.MinValue, cMin = double.MaxValue, cMax = double.MinValue;
+            double dbMax = 0.0, dcMax = 0.0; int span = Math.Max(1, hi - lo);
+            for (int i = lo; i <= hi; ++i) {
+                double t = (double)(i - lo) / span;
+                dbMax = Math.Max(dbMax, Math.Abs(zb[i] - (zb[lo] + (zb[hi] - zb[lo]) * t)));
+                dcMax = Math.Max(dcMax, Math.Abs(zc[i] - (zc[lo] + (zc[hi] - zc[lo]) * t)));
+                bMin = Math.Min(bMin, zb[i]); bMax = Math.Max(bMax, zb[i]); cMin = Math.Min(cMin, zc[i]); cMax = Math.Max(cMax, zc[i]);
+            }
+            if (dbMax > SelfBuiltFlatnessM) { SelfBuiltReason = $"belt line roughness {dbMax:F1} m"; return false; }
+            if (dcMax > SelfBuiltFlatnessM * 1.5) { SelfBuiltReason = $"crawler path roughness {dcMax:F1} m"; return false; }
+            double off = Math.Abs((cMin + cMax) / 2 - (bMin + bMax) / 2);
+            if (off > 6.0) { SelfBuiltReason = $"crawler path {off:F1} m off the belt line"; return false; }
+            return true;
+        }
+
         int _dryRunPause;
+        /// <summary> Dozers regrade the moved track: always when <see cref="DozerLevelledMoves"/> is on, and for the high dump (Hochschuettung), whose track has to be laid again on older ground behind the dump: it cannot be built by dumping. </summary>
+        public bool UsesDozersForMoves => DozerLevelledMoves || Mode == DumpMode.Hochschuettung;
+        /// <summary> The track of a dump bench move is usable: as it is, built by the spreader itself, or (where dozers are used) after regrading it, priced by <see cref="LastShiftEarthworkM3"/>. </summary>
+        public bool MoveTrackReady(DgmTileStore store, ConveyorSegment bench, float shift, List<int> touched)
+            => IsShiftTrackLevel(store, bench, shift) || IsSelfBuiltTrackReady(store, bench, shift)
+               || (UsesDozersForMoves && TryPrepareShiftPlanum(store, bench, shift, touched) && IsShiftTrackLevel(store, bench, shift));
         /// <summary> Earthwork (m3, cut + fill, from the dry run) of the last successful <see cref="TryPrepareShiftPlanum"/>; the caller turns it into dozer time. </summary>
         public double LastShiftEarthworkM3 { get; private set; }
         /// <summary> Seconds the spreader waits for the dozers after a dump bench move (earthwork / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
