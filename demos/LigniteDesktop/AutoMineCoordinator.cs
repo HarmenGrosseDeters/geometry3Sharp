@@ -237,6 +237,9 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> Breakdown/shift schedule of this machine; null = nameplate behaviour (tests, benchmarks). </summary>
+        public OperatingTimeModel.Schedule Operating { get; set; }
+
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, HashSet<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
@@ -244,6 +247,13 @@ namespace LigniteDesktop
             foreach (int t in _pendingTouched) touchedTiles.Add(t);
             _pendingTouched.Clear();
             if (Phase == ExcavatorPhase.Blocked) return;
+            // operating time: breakdowns and shift handover stop the machine; the performance factor scales the cutting rate
+            double workFrac = 1.0, perfFactor = 1.0;
+            if (Operating != null) {
+                workFrac = Operating.Advance(simDt);
+                perfFactor = Operating.Model.PerformanceFactor;
+                if (workFrac <= 0.0) { _activeCuttingContact = false; return; }
+            }
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
 
@@ -348,7 +358,7 @@ namespace LigniteDesktop
 
             if (!double.IsInfinity(capBankPerSec)) {
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                double add = capBankPerSec * Math.Max(0f, simDt);
+                double add = capBankPerSec * Math.Max(0f, simDt) * workFrac * perfFactor;
                 if (net != null) {
                     // interlock: the excavator digs only what the belt in front of it can take
                     double room = net.FaceRoomBankM3(Id) - Math.Max(0.0, _digBudgetBankM3);
@@ -704,6 +714,9 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
+        /// <summary> Operating time of every excavator (breakdowns, shifts, performance). Null = nameplate. The default is the calibrated model (output about 0.73 of nameplate). </summary>
+        public OperatingTimeModel OperatingModel { get; set; } = OperatingTimeModel.Calibrated;
+
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
@@ -945,6 +958,7 @@ namespace LigniteDesktop
                 var b = opt.SelectedBenches[i];
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, b.Options.Spec, b.BenchLine, b.Stations, b.Options) {
+                    Operating = OperatingModel?.NewSchedule($"Bagger_{i + 1}"),
                     IsCoalTargeted = b.CoalBankM3 > b.OverburdenBankM3 * 0.12
                 };
                 unit.SyncGround(store);
@@ -1195,6 +1209,7 @@ namespace LigniteDesktop
                 var stations = passes.SelectMany(p => p.Stations).ToList();
                 string sid = $"Absetzer_{(i % spreaderCount) + 1}";
                 var unit = new AutoExcavatorUnit($"Bagger_{i + 1}", $"Bagger {288 + i}", sid, spec, line, stations, opts);
+                unit.Operating = OperatingModel?.NewSchedule(unit.Id);
                 unit.SyncGround(store);
                 net.UpdateExcavatorTail(store, unit.Pos, unit.Yaw, unit.Id);
                 Excavators.Add(unit);
@@ -1370,6 +1385,7 @@ namespace LigniteDesktop
                 };
                 var stations = MiningPlan.Build(contour, opts).SelectMany(p => p.Stations).ToList();
                 var replacement = new AutoExcavatorUnit(first.Id, first.Label, first.AssignedSpreaderId, first.Spec, contour, stations, opts);
+                replacement.Operating = first.Operating;
                 replacement.SyncGround(store);
                 Excavators[0] = replacement;
                 RebuildAutoTopology(store, net);

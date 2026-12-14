@@ -13,6 +13,9 @@ Each realism claim is an invariant that tests check on procedural terrain, measu
 | T3a | The change of the terrain volume equals excavation, spoil and earthworks books | package 1 |
 | T3 | What a spreader dumps is what the terrain receives (height quantisation only): spoil without room stays in the spreader buffer, nothing is booked as deviation | package 2 |
 | T4 | A belt queue never exceeds its buffer plus one step of digging; a full belt stops the belt behind it and the excavator in front of it | package 2 |
+| T6 | Belt lines have a gradient of at most 16 degrees (assumed belt limit) and their ends meet their nodes | package 2 |
+| T8 | The coal assay is sampled at the bucket wheel (reach distance from the machine), not at the stand | package 2 |
+| T9 | An excavator's output equals nameplate x performance x uptime of its schedule; it digs nothing while it is down | package 3 |
 | T7 | When a station starts to cut, the ground under the machine footprint is a planum (height range at most 1.5 m) | package 1 |
 
 ## 2. Package 1: workable ground
@@ -29,3 +32,9 @@ Each realism claim is an invariant that tests check on procedural terrain, measu
 - **Spoil reaches the terrain.** When `DgmTileStore.DumpTerrace` places less than asked, the rest stays in the spreader buffer (`PendingBankM3`, `NoRoomSeconds`), the spreader keeps slewing and advancing, and when it stays full the chain stops. The request counter of the store is corrected (`UnbookDumpRequest`), so requested minus received is a true deviation.
 - **Real-data finding.** On the Hambach block (UI defaults, 3 excavators, 2 spreaders, 24 h) the chain is now limited by the spreaders (about 16,000 loose m3/h), not by the excavators' nameplate: the excavators report their blocked time and the phantom queue (28 % of the mined volume) is gone; the dump deviation is 0.06 % of the requested volume.
 - **Weakest points.** Buffer sizes and belt capacities are assumed; belts of one type all carry 8,000 bank m3/h. The coal bunker still rejects when full (books `RejectedTonnes`) instead of blocking. Packets are not mixed in a belt; head-of-line blocking is approximate (admission order).
+
+## 4. Package 3: operating time
+
+- **Model.** `OperatingTimeModel` gives each excavator a deterministic schedule (`AutoExcavatorUnit.Operating`): exponential up times (MTBF 60 h) and repairs (MTTR 8.6 h) drawn from a generator seeded by the machine id, so the schedule does not depend on the time step; a 15 minute shift handover at the end of every 8 h shift; a performance factor of 0.86 on the cutting rate. While the machine is down it stands and digs nothing. `AutoMineCoordinator.OperatingModel` defaults to `OperatingTimeModel.Calibrated`; `null` restores nameplate behaviour (used by the older tests and benchmarks).
+- **Calibration, not validation.** The public annual figures of the Hambach surface mine (about 250-300 Mm3 of overburden and about 40 Mt of coal a year, Wikipedia) correspond to roughly 0.73 of the summed nameplate capacity of six assumed bucket-wheel excavators. The defaults give 0.875 x 0.969 x 0.86 = 0.73. This is a default output change: a run now delivers about 73 % of nameplate in the long run.
+- **Weakest points.** An annual total constrains only the product, not the three factors; the machine count, the bank/loose basis and the failure statistics are assumed. In a short run (hours) the result depends on whether a breakdown falls inside it; only long runs average to 0.73. Waiting for belts and relocation are produced by the simulation, not by this model, so the 0.86 factor must not hide them.

@@ -1672,4 +1672,70 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.MaxCrawlerGradeDeg <= opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);
         }
     }
+
+    public class OperatingTimeTests
+    {
+        [Fact]
+        public void Model_MeanFractionOverManyMachines_MatchesTheExpectedFactor_AndTheCalibrationHits073()
+        {
+            var m = OperatingTimeModel.Calibrated;
+            Assert.InRange(m.ExpectedFactor, 0.72, 0.74);
+            double sum = 0.0; int n = 40;
+            for (int i = 0; i < n; ++i) {
+                var s = m.NewSchedule("m" + i);
+                double work = 0.0, t = 0.0, dt = 60.0, total = 365.0 * 86400.0;
+                for (; t < total; t += dt) work += s.Advance(dt) * dt;
+                sum += work / total * m.PerformanceFactor;
+            }
+            Assert.InRange(sum / n, m.ExpectedFactor * 0.97, m.ExpectedFactor * 1.03);
+        }
+
+        [Fact]
+        public void Schedule_DoesNotDependOnTheTimeStep_AndIsReproducible()
+        {
+            var m = OperatingTimeModel.Calibrated;
+            double Down(double dt) {
+                var s = m.NewSchedule("Bagger_1");
+                for (double t = 0; t < 30 * 86400.0; t += dt) s.Advance(dt);
+                return s.DownSeconds;
+            }
+            double a = Down(6.0), b = Down(60.0), c = Down(6.0);
+            Assert.Equal(a, c);
+            Assert.True(a > 0.0, "30 days must contain a breakdown");
+            Assert.InRange(Math.Abs(a - b), 0.0, 120.0);
+        }
+
+        [Fact]
+        public void Unit_OutputIsNameplateTimesPerformanceTimesUptime_AndItStandsWhileDown()
+        {
+            var model = new OperatingTimeModel { MtbfHours = 2.0, MttrHours = 1.0, PerformanceFactor = 0.8 };
+            double Run(OperatingTimeModel mm, out AutoExcavatorUnit unit, out double standWhileDown)
+            {
+                var store = MineTestTerrain.TerracedPit(3);
+                var net = new ConveyorNetwork();
+                var coord = new AutoMineCoordinator { OperatingModel = mm };
+                var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+                Assert.True(coord.BuildAndStart(store, net, 1, 2, opts) is string msg && coord.IsActive, "start");
+                unit = coord.Excavators[0];
+                standWhileDown = 0.0;
+                for (int i = 0; i < 6000; ++i) {
+                    var lastPos = unit.Pos; float lastSlew = unit.BoomSlew, lastPitch = unit.BoomPitch;
+                    bool wasDown = unit.Operating != null && unit.Operating.IsDown;
+                    coord.Step(6f, 0.05f, store, net, out _);
+                    if (wasDown && unit.Operating.IsDown)   // a whole step inside a repair
+                        standWhileDown = Math.Max(standWhileDown, Vector2.Distance(lastPos, unit.Pos) + Math.Abs(lastSlew - unit.BoomSlew) + Math.Abs(lastPitch - unit.BoomPitch));
+                }
+                return unit.ExcavatedBankM3;
+            }
+            double nameplate = Run(null, out _, out _);
+            double withModel = Run(model, out var u, out double moved);
+            Assert.True(nameplate > 1000.0, "the reference run must dig");
+            double downFrac = u.Operating.DownSeconds / u.Operating.Clock;
+            double bound = nameplate * model.PerformanceFactor * (1.0 - downFrac);
+            Assert.True(u.Operating.Breakdowns >= 1, "this scenario needs a breakdown");
+            Assert.True(withModel <= bound * 1.05 + 50.0, $"dug {withModel:F0}, bound {bound:F0}");
+            Assert.True(withModel >= bound * 0.6, $"dug {withModel:F0}, expected about {bound:F0}");
+            Assert.True(moved < 1e-6, $"the machine moved ({moved:F4}) in a step in which it was down");
+        }
+    }
 }

@@ -458,4 +458,85 @@ namespace LigniteDesktop
         public const string SensitivityStudyDe =
             "Sensitivitätsstudie, keine kalibrierte Unsicherheit: 25 Ziehungen einer angenommenen, gleichverteilten Flözverschiebung von +/-6 m; P10/P50/P90 sind nur Perzentile dieser Ziehungen.";
     }
+
+    /// <summary>
+    /// Operating time of a machine: what separates the nameplate capacity from the output of a mine. Three factors, all deterministic for a given machine id:
+    /// breakdowns (an exponential up time with mean <see cref="MtbfHours"/>, then a repair of mean <see cref="MttrHours"/>, drawn from a generator seeded by the id, so the
+    /// schedule does not depend on the time step), the shift handover (<see cref="ShiftChangeMinutes"/> at the end of every <see cref="ShiftHours"/>, the mine runs around the clock),
+    /// and a performance factor for cutting resistance and part-load. Waiting for belts and relocation are not factors here: the simulation produces them.
+    /// <para>Calibration (not validation): the public annual figures of the large Rhenish mines (Wikipedia, Hambach surface mine: about 250-300 Mm3 of overburden and about 40 Mt of coal
+    /// a year) correspond to about 0.73 of the summed nameplate capacity of the bucket-wheel excavators assumed to work there (six machines of 240,000 loose m3/day, swell 1.25).
+    /// The defaults give 0.875 x 0.969 x 0.86 = 0.73. An annual total constrains only the product, not the factors, and the machine count is itself assumed.</para>
+    /// </summary>
+    public sealed class OperatingTimeModel
+    {
+        public double MtbfHours { get; set; } = 60.0;
+        public double MttrHours { get; set; } = 8.6;
+        public double ShiftHours { get; set; } = 8.0;
+        public double ShiftChangeMinutes { get; set; } = 15.0;
+        public double PerformanceFactor { get; set; } = 0.86;
+        public string Source { get; set; } = "assumed; product calibrated to public annual totals (about 0.73 of nameplate)";
+
+        /// <summary> The calibrated defaults. </summary>
+        public static OperatingTimeModel Calibrated => new OperatingTimeModel();
+
+        /// <summary> Expected share of the nameplate output: availability x shift share x performance. </summary>
+        public double ExpectedFactor => MtbfHours / (MtbfHours + MttrHours) * (1.0 - ShiftChangeMinutes / 60.0 / ShiftHours) * PerformanceFactor;
+
+        /// <summary> A reproducible schedule for one machine. </summary>
+        public Schedule NewSchedule(string machineId)
+        {
+            int seed = 17;
+            foreach (char c in machineId ?? "") seed = unchecked(seed * 31 + c);
+            return new Schedule(this, new Random(seed));
+        }
+
+        public sealed class Schedule
+        {
+            readonly OperatingTimeModel _m;
+            readonly Random _rnd;
+            double _nextFailure, _repairEnd;
+            public double DownSeconds { get; private set; }
+            public double ShiftSeconds { get; private set; }
+            public double Clock { get; private set; }
+            public OperatingTimeModel Model => _m;
+            public bool IsDown { get; private set; }
+            public int Breakdowns { get; private set; }
+
+            internal Schedule(OperatingTimeModel m, Random rnd) { _m = m; _rnd = rnd; _nextFailure = Exp(m.MtbfHours) * 3600.0; _repairEnd = -1.0; }
+
+            double Exp(double meanH) => -meanH * Math.Log(1.0 - _rnd.NextDouble());
+
+            /// <summary> Advances the clock by <paramref name="dt"/> seconds; returns the fraction (0..1) of this step in which the machine may work. </summary>
+            public double Advance(double dt)
+            {
+                double work = 0.0, t = Clock, end = Clock + dt;
+                while (t < end) {
+                    double seg;
+                    if (IsDown) {
+                        seg = Math.Min(end, _repairEnd) - t;
+                        DownSeconds += seg;
+                        t += seg;
+                        if (t >= _repairEnd - 1e-9) { IsDown = false; _nextFailure = t + Exp(_m.MtbfHours) * 3600.0; }
+                    } else {
+                        seg = Math.Min(end, _nextFailure) - t;
+                        // the shift handover inside this piece: the last ShiftChangeMinutes of every ShiftHours
+                        double shiftLen = _m.ShiftHours * 3600.0, handover = _m.ShiftChangeMinutes * 60.0;
+                        double a = t, b = t + seg;
+                        double lost = 0.0;
+                        for (double k = Math.Floor(a / shiftLen); k * shiftLen < b; ++k) {
+                            double h1 = (k + 1.0) * shiftLen, h0 = h1 - handover;   // the handover closes each shift, so a run starts at work
+                            lost += Math.Max(0.0, Math.Min(b, h1) - Math.Max(a, h0));
+                        }
+                        ShiftSeconds += lost;
+                        work += seg - lost;
+                        t += seg;
+                        if (t >= _nextFailure - 1e-9) { IsDown = true; ++Breakdowns; _repairEnd = t + Exp(_m.MttrHours) * 3600.0; }
+                    }
+                }
+                Clock = end;
+                return dt > 0 ? work / dt : 1.0;
+            }
+        }
+    }
 }
