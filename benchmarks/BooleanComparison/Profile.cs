@@ -54,6 +54,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        double maxDisplacement = -1;
         bool footprintCounts = false;
         string ab = null;
         int treeParallelFrom = -1;
@@ -68,6 +69,7 @@ static class Profile
             else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
+            else if (args[i] == "--rounding-max-displacement") maxDisplacement = double.Parse(args[++i], System.Globalization.CultureInfo.InvariantCulture);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
             else if (File.Exists(args[i]) && Directory.Exists(args[i]) == false)
                 cases.AddRange(File.ReadAllLines(args[i]).Select(l => l.Trim()).Where(l => l.Length > 0 && l.StartsWith("#") == false));
@@ -154,6 +156,8 @@ static class Profile
                         AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
                         boolean.RoundingMaxPairTests = maxPairTests;
+                    if (maxDisplacement >= 0)
+                        boolean.RoundingMaxDisplacement = maxDisplacement;
                     if (antipodalUnlimited) {
                         boolean.AntipodalMaxBoundarySegments = int.MaxValue;
                         boolean.AntipodalMaxTriangles = int.MaxValue;
