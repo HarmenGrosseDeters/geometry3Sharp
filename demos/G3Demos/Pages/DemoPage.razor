@@ -876,6 +876,9 @@
         if (ap.Shape == "uploaded") ap.Shape = "rib";
         if (up.Shape == "uploaded") up.Shape = "torus";
         if (dp.Shape == "uploaded") dp.Shape = "bar";
+        if (tbp.Scene == "uploaded") tbp.Scene = "pin";
+        if (top.Scene == "uploaded") top.Scene = "hill";
+        if (crp.Shape == "uploaded") crp.Shape = "sphere";
     }
 
     void SelectUploadedForCurrentTab()
@@ -901,6 +904,9 @@
             case "analysis": ap.Shape = "uploaded"; break;
             case "uv": up.Shape = "uploaded"; break;
             case "deform": dp.Shape = "uploaded"; break;
+            case "tolerance-band": tbp.Scene = "uploaded"; break;
+            case "terrain-offset": top.Scene = "uploaded"; break;
+            case "certified-remesh": crp.Shape = "uploaded"; break;
         }
     }
 
