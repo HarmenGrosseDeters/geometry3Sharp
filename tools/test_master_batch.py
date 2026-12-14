@@ -271,6 +271,8 @@ class FakeGh:
         self.conflicts = set()
         self.calls = []
         self.refuse_ff = False
+        self.state = {}       # pr number -> "closed"
+        self.extra_runs = {}  # head sha -> more check runs
 
     def pr(self, n, labels=("merge-train",), draft=False, base="master", quick="success", files=("math/Vector3d.cs",)):
         sha = f"{n:040x}"
@@ -283,9 +285,21 @@ class FakeGh:
     def get(self, path):
         if path.startswith("repos/R/pulls?"):
             return list(self.prs)
+        if "/pulls/" in path and "/files" not in path:
+            n = int(path.split("/pulls/")[1].split("?")[0])
+            pr = [p for p in self.prs if p["number"] == n][0]
+            return dict(pr, state=self.state.get(n, "open"))
+        if "&page=" in path:     # (the lists are served in pages of 100, like the API)
+            base, q = path.split("?")
+            page = int([x for x in q.split("&") if x.startswith("page=")][0][5:])
+            whole = self.get(base)
+            key = "check_runs" if isinstance(whole, dict) else None
+            items = whole[key] if key else whole
+            part = items[(page - 1) * 100:page * 100]
+            return {key: part} if key else part
         if "/check-runs" in path:
             sha = path.split("/commits/")[1].split("/")[0]
-            return {"check_runs": [{"name": "quick", "conclusion": self.checks[sha]}]} if self.checks.get(sha) else {"check_runs": []}
+            return {"check_runs": [{"id": 1, "name": "quick", "conclusion": self.checks[sha]}] + self.extra_runs.get(sha, [])} if self.checks.get(sha) else {"check_runs": []}
         if "/files" in path:
             n = int(path.split("/pulls/")[1].split("/")[0])
             return [{"filename": f} for f in self.files[n]]
@@ -302,6 +316,7 @@ class FakeGh:
             name = fields["ref"].split("refs/heads/")[1]
             if name in self.refs:
                 raise mt.Gh.ApiError(422, "exists")
+            assert fields["sha"] == self.refs["master"], "the staging branch must start at master's head"
             self.refs[name] = fields["sha"]
         elif path.endswith("/merges"):
             if fields["head"] in self.conflicts:
@@ -410,6 +425,77 @@ class MergeTrain(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("branch protection", msg)
         self.assertEqual(g.refs["master"], "m" * 40)
+
+    def test_land_refuses_when_the_staging_branch_changed_since_the_test(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        g.refs[st["branch"]] = "z" * 40          # a push to the staging branch after the run
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("staging branch changed", msg)
+        self.assertEqual(g.refs["master"], "m" * 40)
+
+    def test_land_refuses_a_pr_that_is_no_longer_eligible(self):
+        for what in ("closed", "draft", "bugfix", "unlabelled", "base"):
+            g = FakeGh()
+            st = self.state(g)
+            g.statuses[st["head"]] = "success"
+            pr = g.prs[0]
+            if what == "closed":
+                g.state[1] = "closed"
+            elif what == "draft":
+                pr["draft"] = True
+            elif what == "bugfix":
+                pr["labels"].append({"name": "bugfix"})
+            elif what == "unlabelled":
+                pr["labels"] = []
+            else:
+                pr["base"]["ref"] = "release"
+            ok, msg = mt.land(g, "R", st)
+            self.assertFalse(ok, what)
+            self.assertIn("no longer eligible", msg, what)
+            self.assertEqual(g.refs["master"], "m" * 40, what)
+
+    def test_land_twice_says_already_landed(self):
+        g = FakeGh()
+        st = self.state(g)
+        g.statuses[st["head"]] = "success"
+        self.assertTrue(mt.land(g, "R", st)[0])
+        ok, msg = mt.land(g, "R", st)
+        self.assertFalse(ok)
+        self.assertIn("already landed", msg)
+
+    def test_a_determinism_path_beyond_the_first_100_files_is_found(self):
+        g = FakeGh()
+        g.pr(1, files=[f"docs/x{i}.cs" for i in range(150)] + ["tools/DeterminismHarness/x.cs"])
+        batch, skipped = mt.candidates(g, "R", 4)
+        self.assertEqual(batch, [])
+        self.assertIn("determinism", dict(skipped)[1])
+
+    def test_the_newest_quick_run_decides_and_more_than_100_runs_are_read(self):
+        g = FakeGh()
+        sha = g.pr(1)
+        g.extra_runs[sha] = [{"id": 0, "name": "other", "conclusion": "failure"}] * 120 + [{"id": 9, "name": "quick", "conclusion": "failure"}]
+        batch, skipped = mt.candidates(g, "R", 4)
+        self.assertEqual(batch, [])
+        self.assertIn("quick", dict(skipped)[1])
+
+    def test_the_quick_run_with_the_highest_id_decides_not_the_last_listed(self):
+        g = FakeGh()
+        sha = g.pr(1)
+        g.extra_runs[sha] = [{"id": 0, "name": "quick", "conclusion": "failure"}]    # (listed after the green run, but older)
+        batch, _ = mt.candidates(g, "R", 4)
+        self.assertEqual([p["number"] for p in batch], [1])
+
+    def test_a_title_with_a_mention_does_not_reach_the_merge_message(self):
+        g = FakeGh()
+        g.pr(1)
+        g.prs[0]["title"] = "fix for @someone"
+        batch, _ = mt.candidates(g, "R", 4)
+        mt.build(g, "R", batch)
+        msg = [c for c in g.calls if c[1].endswith("/merges")][0][2]["commit_message"]
+        self.assertNotIn("@", msg)
 
     def test_wait_returns_green_red_and_timeout(self):
         g = FakeGh()
