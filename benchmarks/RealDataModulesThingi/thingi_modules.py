@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "contour", "slice2d", "repair")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "contour", "slice2d", "repair")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -99,7 +99,7 @@ def load_rows(paths):
 def case_env(module):
     """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
     env = dict(os.environ)
-    if module == "remesh":
+    if module in ("remesh", "remesh_ext"):
         env["DOTNET_TieredCompilation"] = "0"
     return env
 
@@ -153,6 +153,7 @@ METRICS = {
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
     "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
+    "remesh_ext": [r"(pmp|noguard|budgeted)_hausdorff_over_target", r"(pmp|noguard|budgeted)_ms", r"(pmp|noguard|budgeted)_tris", r"(pmp|noguard|budgeted)_quality_(mean|min)"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],

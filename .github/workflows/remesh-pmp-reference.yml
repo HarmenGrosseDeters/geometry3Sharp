@@ -1,0 +1,163 @@
+name: Remesher reference (pmp-library) on Thingi10K
+
+# Black-box comparison of Remesher with the isotropic remesher of pmp-library (MIT; #2229, benchmarks/RemeshReference) on the clean closed Thingi10K models: same input,
+# same target edge length, same judge (module remesh_ext of benchmarks/RealDataModulesThingi: NotCleanReason, topology, Hausdorff distance, quality, time). pmp-library is built
+# on the runner from its public repository at the tag given, nothing of it is read, ported, committed or distributed; the models are fetched from huggingface at run time, no mesh
+# is committed and no row holds a mesh. Manual only (workflow_dispatch), GitHub-hosted runners only, read-only token, no secrets. Based on real-data-modules-thingi.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, the benchmark and the scripts'
+        default: 'master'
+      pmp_tag:
+        description: 'Tag of pmp-library to build (https://github.com/pmp-library/pmp-library)'
+        default: '3.0.0'
+      count:
+        description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
+        default: '0'
+      shards:
+        description: 'Number of shards (1 to 64); the cases go round robin over them'
+        default: '64'
+      max_tris:
+        description: 'Only models with at most this many triangles (12 to 1000000; every module also has its own cap)'
+        default: '60000'
+      ids:
+        description: 'Only these models (comma list of ids of clean_models.csv, in this order; empty: the sample of count and max_tris)'
+        default: ''
+      timeout_s:
+        description: 'Timeout per case in seconds (30 to 900)'
+        default: '300'
+      budget_s:
+        description: 'Seconds per long step inside a case (5 to 300)'
+        default: '60'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: remesh-pmp-reference-${{ inputs.ids == '' && 'all' || 'ids' }}-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          PMP_TAG: ${{ inputs.pmp_tag }}
+          COUNT: ${{ inputs.count }}
+          SHARDS: ${{ inputs.shards }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          e = os.environ
+          def num(name, lo, hi):
+              if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
+                  sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
+          if not re.fullmatch(r"[0-9A-Za-z._-]{1,40}", e["PMP_TAG"]):
+              sys.exit("pmp_tag must be a tag name")
+          with open(e["GITHUB_OUTPUT"], "a") as f:
+              f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
+          PY
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: Build pmp-library and the reference tool (black box, public API only)
+        env:
+          PMP_TAG: ${{ inputs.pmp_tag }}
+        run: |
+          set -e
+          sudo apt-get update -qq && sudo apt-get install -y -qq cmake build-essential
+          git clone --depth 1 --branch "$PMP_TAG" https://github.com/pmp-library/pmp-library.git "$RUNNER_TEMP/pmp-src"
+          git -C "$RUNNER_TEMP/pmp-src" rev-parse HEAD > pmp_sha.txt
+          cmake -S "$RUNNER_TEMP/pmp-src" -B "$RUNNER_TEMP/pmp-build" -DCMAKE_BUILD_TYPE=Release -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
+          cmake --build "$RUNNER_TEMP/pmp-build" -j"$(nproc)"
+          g++ -O2 -std=c++17 -I"$RUNNER_TEMP/pmp-src/src" -I"$RUNNER_TEMP/pmp-build" benchmarks/RemeshReference/pmp_remesh.cpp -o "$RUNNER_TEMP/pmp_remesh" $(find "$RUNNER_TEMP/pmp-build" -name 'libpmp*.a' | head -1) -lpthread
+          "$RUNNER_TEMP/pmp_remesh" 2>&1 | head -1 || true
+      - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          COUNT: ${{ inputs.count }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+          IDS: ${{ inputs.ids }}
+        run: |
+          S=benchmarks/RealDataModulesThingi/thingi_modules.py
+          python3 -I $S plan cases.jsonl --modules remesh_ext --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
+          python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Run the cases (every row is printed to the log)
+        env:
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+          BUDGET_S: ${{ inputs.budget_s }}
+          PMP_REMESH: ${{ runner.temp }}/pmp_remesh
+        run: |
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" --deadline 18000   # (300 min of the 345 of the job: the cases left are reported as "not run")
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.shard }}
+          path: |
+            rows-${{ matrix.shard }}.jsonl
+            lib_sha.txt
+            pmp_sha.txt
+
+  report:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: rows-*
+          merge-multiple: true
+      - name: Summary (also in this log)
+        run: |
+          set -o pipefail
+          python3 -I benchmarks/RealDataModulesThingi/thingi_modules.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: |
+            report.md
+            art/rows-*.jsonl
