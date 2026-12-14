@@ -96,7 +96,7 @@ namespace geometry3Sharp.Tests
             public static Rat operator -(Rat a, Rat b) => new Rat(a.N * b.D - b.N * a.D, a.D * b.D);
             public static Rat operator *(Rat a, Rat b) => new Rat(a.N * b.N, a.D * b.D);
             public static Rat operator /(Rat a, Rat b) => new Rat(a.N * b.D, a.D * b.N);
-            public double ToDouble() => Math.ScaleB((double)((N << 200) / D), -200);   // 200 extra bits: exact enough for any ratio the tests use
+            public double ToDouble() => (double)((N << 200) / D) * Math.Pow(2.0, -200);   // 200 extra bits: exact enough for any ratio the tests use
             public static bool Less(Rat a, Rat b) => (a - b).N.Sign < 0;
             public static Rat Min(Rat a, Rat b) => Less(a, b) ? a : b;
         }
