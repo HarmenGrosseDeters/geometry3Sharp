@@ -25,8 +25,8 @@ namespace DocRender
         public static Dictionary<string, string> LoadSnippets(string examplesDir)
         {
             var snippets = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (string file in Directory.GetFiles(examplesDir, "*.cs")) {
-                string fileName = Path.GetFileName(file);
+            foreach (string file in Directory.GetFiles(examplesDir, "*.cs", SearchOption.AllDirectories)) {
+                string fileName = Path.GetRelativePath(examplesDir, file).Replace('\\', '/');
                 string[] lines = File.ReadAllLines(file);
                 string openId = null;
                 var body = new List<string>();

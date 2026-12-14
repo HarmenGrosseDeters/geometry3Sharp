@@ -27,15 +27,28 @@ namespace DocRender
                 .ToList();
 
             if (args.Length == 0 || args[0] == "--list") {
+                if (args.Length > 1) {
+                    Console.Error.WriteLine("--list takes no extra arguments.");
+                    return 2;
+                }
                 foreach (IDocRenderScene s in scenes)
                     Console.WriteLine(s.Name);
                 return 0;
             }
 
-            if (args[0] == "--self-test")
+            if (args[0] == "--self-test") {
+                if (args.Length != 1) {
+                    Console.Error.WriteLine("--self-test takes no extra arguments; run subcommands separately.");
+                    return 2;
+                }
                 return RunSelfTest();
+            }
 
             if (args[0] == "--render") {
+                if (args.Length > 2) {
+                    Console.Error.WriteLine("Usage: DocRender --render <all|name>");
+                    return 2;
+                }
                 string target = args.Length > 1 ? args[1] : "all";
                 int ran = 0;
                 foreach (IDocRenderScene s in scenes) {
@@ -114,20 +127,34 @@ namespace DocRender
                 if (!threwDup)
                     throw new InvalidOperationException("Duplicate snippet key was not rejected.");
 
-                // 2. Verify MeshPngRenderer produces deterministic valid PNG at extreme 2^-12 scale
+                // 2. Verify MeshPngRenderer produces deterministic valid PNG with non-zero mesh rasterization at 2^-12 scale and renders '|' glyph
                 DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
                 MeshTransforms.Scale(box, 1.0 / 4096.0);
-                var panel = new RenderPanel { Title = "Box", Subtitle = "scale 2^-12", Layers = { new MeshLayer(box, RgbColor.SlateBlue) } };
+                var panel = new RenderPanel { Title = "Box", Subtitle = "a | b | scale 2^-12", Layers = { new MeshLayer(box, RgbColor.SlateBlue) } };
+                var emptyPanel = new RenderPanel { Title = "Box", Subtitle = "a   b   scale 2^-12" };
                 string p1 = Path.Combine(tmp, "a.png");
                 string p2 = Path.Combine(tmp, "b.png");
-                MeshPngRenderer.RenderComposite(240, 200, 1, new[] { panel }, "Test", p1);
-                MeshPngRenderer.RenderComposite(240, 200, 1, new[] { panel }, "Test", p2);
+                string pEmpty = Path.Combine(tmp, "empty.png");
+                int painted1 = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(360, 240, 1, new[] { panel }, "Test", p1);
+                int painted2 = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(360, 240, 1, new[] { panel }, "Test", p2);
+                int paintedEmpty = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(360, 240, 1, new[] { emptyPanel }, "Test", pEmpty);
                 byte[] b1 = File.ReadAllBytes(p1);
                 byte[] b2 = File.ReadAllBytes(p2);
+                byte[] bEmpty = File.ReadAllBytes(pEmpty);
                 if (b1.Length < 200 || b1[0] != 137 || b1[1] != 80 || b1[2] != 78 || b1[3] != 71)
                     throw new InvalidOperationException("Invalid PNG output.");
-                if (!b1.AsSpan().SequenceEqual(b2))
+                if (!b1.AsSpan().SequenceEqual(b2) || painted1 != painted2)
                     throw new InvalidOperationException("PNG output was not deterministic.");
+                if (painted1 <= paintedEmpty + 1000 || b1.AsSpan().SequenceEqual(bEmpty))
+                    throw new InvalidOperationException("Mesh rasterization produced insufficient non-background pixels.");
+
+                // 3. Verify '|' glyph renders visibly rather than falling back to space
+                var pipePanel = new RenderPanel { Title = "Glyph", Subtitle = "a | b | c" };
+                var spacePanel = new RenderPanel { Title = "Glyph", Subtitle = "a   b   c" };
+                int paintedPipe = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(360, 120, 1, new[] { pipePanel }, "Test", Path.Combine(tmp, "pipe.png"));
+                int paintedSpace = MeshPngRenderer.RenderCompositeCountingNonBackgroundPixels(360, 120, 1, new[] { spacePanel }, "Test", Path.Combine(tmp, "space.png"));
+                if (paintedPipe <= paintedSpace)
+                    throw new InvalidOperationException("'|' glyph was not visibly rendered.");
 
                 Console.WriteLine("DocRender self-test OK.");
                 return 0;

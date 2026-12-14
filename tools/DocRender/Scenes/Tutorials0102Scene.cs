@@ -48,7 +48,7 @@ namespace DocRender.Scenes
 
                 var pStl = new RenderPanel {
                     Title = "Classic: Binary STL at UTM",
-                    Subtitle = "float32 collapse: error 0.199 m, IsClosed=false (red seams)",
+                    Subtitle = "float32: 0.199 m error | Open seams",
                     SharedBounds = shared,
                     YawDeg = 35,
                     PitchDeg = 25,
@@ -64,7 +64,7 @@ namespace DocRender.Scenes
 
                 var p3mf = new RenderPanel {
                     Title = "Fork: 3MF / Double PLY at UTM",
-                    Subtitle = "0 m error, closed watertight solid (IsClosed=true)",
+                    Subtitle = "0 m error | Closed watertight",
                     SharedBounds = shared,
                     YawDeg = 35,
                     PitchDeg = 25,
@@ -78,7 +78,7 @@ namespace DocRender.Scenes
                 };
 
                 MeshPngRenderer.RenderComposite(
-                    440, 380, 2,
+                    460, 390, 2,
                     new[] { pStl, p3mf },
                     "Tutorial 1: UTM (500000, 5000000, 30) Round-Trip Fidelity",
                     outPath);
@@ -108,7 +108,7 @@ namespace DocRender.Scenes
 
             var p1 = new RenderPanel {
                 Title = "One-sided MaxDeviation = 0.05",
-                Subtitle = "14 tris, MaxZ < 1.01 (spike clipped away)",
+                Subtitle = "14 tris | MaxZ < 1.01 (clipped)",
                 SharedBounds = spikeBounds,
                 YawDeg = 40,
                 PitchDeg = 28,
@@ -117,7 +117,7 @@ namespace DocRender.Scenes
 
             var p2 = new RenderPanel {
                 Title = "Two-sided MaxDeviation = 0.05",
-                Subtitle = "20 tris, MaxZ = 1.50 (spike preserved inside envelope)",
+                Subtitle = "20 tris | MaxZ = 1.50 (kept)",
                 SharedBounds = spikeBounds,
                 YawDeg = 40,
                 PitchDeg = 28,
@@ -126,7 +126,7 @@ namespace DocRender.Scenes
 
             var p3 = new RenderPanel {
                 Title = "PreventSelfIntersections = false",
-                Subtitle = "36 tris, intersecting lip triangles highlighted in red",
+                Subtitle = "36 tris | Intersections in red",
                 SharedBounds = uBounds,
                 YawDeg = 122,
                 PitchDeg = 24,
@@ -140,7 +140,7 @@ namespace DocRender.Scenes
 
             var p4 = new RenderPanel {
                 Title = "PreventSelfIntersections = true",
-                Subtitle = "36 tris, NotCleanReason = \"\" (clean)",
+                Subtitle = "36 tris | NotCleanReason = \"\"",
                 SharedBounds = uBounds,
                 YawDeg = 122,
                 PitchDeg = 24,
@@ -148,7 +148,7 @@ namespace DocRender.Scenes
             };
 
             MeshPngRenderer.RenderComposite(
-                440, 360, 2,
+                460, 370, 2,
                 new[] { p1, p2, p3, p4 },
                 "Tutorial 2: Certified Two-Sided Deviation & Exact Self-Intersection Guard",
                 outPath);
