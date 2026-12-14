@@ -1279,6 +1279,7 @@ namespace g3
             Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
             Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
             Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["path_choice_fallback_hub"] = arr.PathChoiceFallbackHub ? 1 : 0;
             Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;

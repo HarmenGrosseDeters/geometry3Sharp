@@ -1099,7 +1099,9 @@ rules could decide, and cost more than the whole legacy join: total 81.3 s with 
   only chooses candidates, so a miss costs time, not correctness. The wedges around a cone apex are hub triangles on as many planes, each a component of one triangle,
   and Stage 5 never puts those up. Planes that two meshes share (kmin > 0) are found by a bucket of the approximate plane, from
   the double corners. A candidate is kept once, by an exact coplanarity test against the earlier ones; more than
-  `LinearProxyMaxCandidatePlanes = 256` candidates fall back to the path before the choice.
+  `LinearProxyMaxCandidatePlanes = 256` candidates fall back, in one of two ways (#2230):
+  - *Among the planes of hub triangles:* the legacy path (no Stage 5 for this call). These are thousands of small coplanar groups of a fan, eg a fan cap whose corners were snapped to a grid; putting them all up makes every proxy query the whole star of its hub, quadratic in the degree (65 s at 32k triangles, 0.8 s on the legacy path, same output).
+  - *Among planes two meshes share:* every plane is put up, as before (the proxies are the point there).
 - **Membership (no global Steps 2-3), in two stages.**
   - *For the decision:* every active triangle is counted on the first candidate plane whose three corners it lies within
     2^-40 |e1| |e2| |q - p0| of (a floating-point test relative to the sizes, deterministic, and scale-invariant while the products of three lengths stay in the normal range: lengths of about 1e-100 to 1e100; outside, underflow or overflow decides, the cost only). N, S and kmin
