@@ -226,6 +226,8 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
+        /// <summary>TEMPORARY profile (#2229, not for master): Stopwatch ticks in the exact check of new triangles, the grid updates and the guarded smoothing moves</summary>
+        public long TicksCheck, TicksGrid, TicksMoves; public long CallsCheck;
         bool countGuardWork;
 
         /// <summary>
@@ -1639,6 +1641,8 @@ namespace g3 {
         // re-insert the triangles (their boxes changed), and the grid is up to date again
         void update_triangle_grid(int t0, int t1 = DMesh3.InvalidID)
         {
+            long __t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
             foreach (int tid in new[] { t0, t1 }) {
                 if (tid == DMesh3.InvalidID) continue;
                 triangleGrid.Remove(tid);
@@ -1646,23 +1650,30 @@ namespace g3 {
                     triangleGrid.Insert(tid, triangle_box(tid));
             }
             gridTimestamp = mesh.Timestamp;
+        } finally { TicksGrid += System.Diagnostics.Stopwatch.GetTimestamp() - __t0; }
         }
 
         void update_triangle_grid_around(int vID)
         {
+            long __t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
             foreach (int tid in mesh.VtxTrianglesItr(vID)) {
                 triangleGrid.Remove(tid);
                 triangleGrid.Insert(tid, triangle_box(tid));
             }
             gridTimestamp = mesh.Timestamp;
+        } finally { TicksGrid += System.Diagnostics.Stopwatch.GetTimestamp() - __t0; }
         }
 
         // after a collapse to vKeep: the triangles of the old one-rings (in gridChangedTris) are gone or changed
         void update_triangle_grid_after_collapse(int vKeep)
         {
+            long __t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
             foreach (int tid in gridChangedTris)
                 triangleGrid.Remove(tid);
             update_triangle_grid_around(vKeep);
+        } finally { TicksGrid += System.Diagnostics.Stopwatch.GetTimestamp() - __t0; }
         }
 
         // triangle A (vertex ids ia) intersects a triangle of the grid that is not in exclude (beyond shared vertices
@@ -1729,6 +1740,8 @@ namespace g3 {
         // the new triangles (gridNewIds, gridNewTris) intersect each other or a triangle outside gridChangedTris
         bool new_triangles_intersect()
         {
+            long __t0 = System.Diagnostics.Stopwatch.GetTimestamp(); CallsCheck++;
+            try {
             countGuardWork = true;        // (the edge operations are serial: the count is deterministic)
             try {
                 for (int i = 0; i < gridNewTris.Count; ++i) {
@@ -1745,6 +1758,7 @@ namespace g3 {
                 }
                 return false;
             } finally { countGuardWork = false; }
+        } finally { TicksCheck += System.Diagnostics.Stopwatch.GetTimestamp() - __t0; }
         }
 
         void add_new_triangle(Index3i ids, Vector3d p0, Vector3d p1, Vector3d p2)
@@ -1850,6 +1864,8 @@ namespace g3 {
         // the order or the thread timing. The grid is up to date afterwards.
         void apply_moves_without_intersections(bool bParallel)
         {
+            long __t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try {
             int NV = mesh.MaxVertexID;
             var oldPos = new Dictionary<int, Vector3d>();
             for (int vid = 0; vid < NV; ++vid) {
@@ -1935,6 +1951,7 @@ namespace g3 {
                 }
             }
             gridTimestamp = mesh.Timestamp;
+        } finally { TicksMoves += System.Diagnostics.Stopwatch.GetTimestamp() - __t0; }
         }
 
         // apply_moves_without_intersections with MinTriangleQuality: triangle tid (some vertex still moved) faces against

@@ -37,6 +37,7 @@ static partial class Program
         if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
         row["t3_refinement"] = targets.Count == 3;
         int targetIx = 0;
+        ProfileOnce(mesh, target1);
         foreach (var (pre, target) in targets) {
             var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : pre == "" ? new[] { ("noguard", 0), ("guard", 1), ("guarded", 2), ("budgeted", 3) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
             int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
@@ -73,6 +74,33 @@ static partial class Program
                     row[name + "_ms2"] = sw.ElapsedMilliseconds;
                     if (!to2 && !SamePositions(res, res2)) Defect(name0 + "_not_deterministic", 1);
                 }
+            }
+        }
+    }
+
+    // TEMPORARY (#2229): where the time of the guarded default goes (PreventSelfIntersections on, 10 passes at the first target), models up to 40000 triangles
+    static void ProfileOnce(DMesh3 mesh, double target)
+    {
+        if (mesh.TriangleCount > 40000) return;
+        double ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+        foreach (bool guard in new[] { false, true }) {
+            var m = new DMesh3(mesh);
+            var r = new ProfileRemesher(m);
+            r.PreventSelfIntersections = guard;
+            r.SmoothSpeedT = 0.5;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(target);
+            var sw = Stopwatch.StartNew();
+            for (int k = 0; k < 10; ++k) { r.BasicRemeshPass(); if (sw.Elapsed.TotalSeconds > budgetS) { row["prof_timeout"] = true; break; } }
+            string n = guard ? "profg_" : "prof0_";
+            row[n + "total_ms"] = sw.ElapsedMilliseconds;
+            row[n + "ops_ms"] = ms(r.TOps); row[n + "smooth_ms"] = ms(r.TSmooth); row[n + "project_ms"] = ms(r.TProject);
+            foreach (var kv in r.ByResult) { row[n + "op_" + kv.Key + "_ms"] = ms(kv.Value); row[n + "op_" + kv.Key + "_n"] = r.CountByResult[kv.Key]; }
+            row[n + "tris"] = m.TriangleCount;
+            if (guard) {
+                row[n + "check_ms"] = ms(r.TicksCheck); row[n + "grid_ms"] = ms(r.TicksGrid); row[n + "moves_ms"] = ms(r.TicksMoves);
+                row[n + "check_calls"] = r.CallsCheck; row[n + "work"] = r.GuardWork;
             }
         }
     }
