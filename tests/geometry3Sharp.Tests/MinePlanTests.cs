@@ -11,6 +11,21 @@ namespace geometry3Sharp.Tests
 {
     public class MinePlanTests
     {
+        [Fact]
+        public void ExcavatorPresets_CarryNoOperatorTag_AndLegacyPlanNamesStillResolve()
+        {
+            foreach (var p in G3Demos.Demos.ExcavatorSpec.Presets) Assert.DoesNotContain("RWE", p.Name);
+            Assert.DoesNotContain("RWE", new PlanOptions().ExcavatorPreset);
+            Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, G3Demos.Demos.ExcavatorSpec.FindPreset("Bagger 293"));
+            // plans saved before the tag was dropped
+            Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, G3Demos.Demos.ExcavatorSpec.FindPreset("Bagger 293 (RWE)"));
+            Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger288, G3Demos.Demos.ExcavatorSpec.FindPreset("Bagger 288 (RWE)"));
+            Assert.Null(G3Demos.Demos.ExcavatorSpec.FindPreset("unknown"));
+            Assert.Null(G3Demos.Demos.ExcavatorSpec.FindPreset(null));
+            var legacy = new PlanOptions { ExcavatorPreset = "Bagger 293 (RWE)" }.ToMiningOptions();
+            Assert.Equal("Bagger 293", legacy.Spec.Name);
+        }
+
         static DgmTileStore PitTerrain()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -300.0, zMax: 150.0, flatZ: 80.0);
