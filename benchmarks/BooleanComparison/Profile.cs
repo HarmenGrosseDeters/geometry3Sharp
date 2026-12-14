@@ -222,6 +222,14 @@ static class Profile
                             System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, boolean.RoundingClean, rr.RemainingDegenerate, rr.RemainingIntersections, rr.RemainingFalseContacts,
                             rr.EvaluationLimitReached, rr.StoppedByPairTests, rr.MaxDrift, rr.MaxLength, rr.RemovedComponents, MeshRobustRepair.NotCleanReason(boolean.Result)));
                     }
+                    // (#1630) effort of the rounding next to its time, and the largest vertex degree of the result (a hub is a high degree): numbers only
+                    if (ok && boolean.Rounding != null && Environment.GetEnvironmentVariable("BOOLCMP_QUALITY_LINE") != "0") {
+                        var rr2 = boolean.Rounding; int maxDeg = 0;
+                        foreach (int vid in boolean.Result.VertexIndices()) maxDeg = Math.Max(maxDeg, boolean.Result.GetVtxEdgeCount(vid));
+                        long rms; boolean.PhaseMilliseconds.TryGetValue("rounding", out rms);
+                        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "diag effort {0} | {1} | tris {2} | max_vertex_degree {3} | rounding_ms {4} | evaluations {5} | pair_tests {6} | scan_units {7} | star_visits {8} | initial_degenerate {9} | collapses {10}",
+                            System.IO.Path.GetFileName(c), run.Key, boolean.Result.TriangleCount, maxDeg, rms, rr2.Evaluations, rr2.PairTests, rr2.ScanUnits, rr2.StarVisits, rr2.InitialDegenerate, rr2.Collapses));
+                    }
                     if (stats.Count > 0)
                         best["predicates"] = stats;
                     if (error != null)
