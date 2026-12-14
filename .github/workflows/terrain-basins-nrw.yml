@@ -32,11 +32,12 @@ env:
 
 # Dispatches of the same ref queue instead of cancelling each other.
 concurrency:
-  group: terrain-basins-nrw-${{ inputs.ref || 'master' }}
+  group: terrain-basins-nrw-${{ github.run_id }}   # (per run: a pending dispatch is never replaced by a newer one)
   cancel-in-progress: false
 
 jobs:
   check:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest
     timeout-minutes: 240
     steps:
@@ -67,21 +68,42 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tiles"
           python3 -I - <<'PY'
-          import os, re, json, urllib.request
+          import os, re, urllib.request, urllib.parse
+          HOST = "www.opengeodata.nrw.de"
+          class SameHost(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if urllib.parse.urlparse(newurl).hostname != HOST:
+                      raise SystemExit("redirect to another host refused")
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+          opener = urllib.request.build_opener(SameHost)
+          MAX_TILE, MAX_TOTAL, MAX_INDEX = 64 << 20, 512 << 20, 32 << 20
+          def fetch(url, limit):
+              with opener.open(url, timeout=600) as r:
+                  data = r.read(limit + 1)
+              if len(data) > limit:
+                  raise SystemExit("download above the cap of %d bytes: %s" % (limit, url))
+              return data
           base = "https://www.opengeodata.nrw.de/produkte/geobasis/hm/dgm1_tiff/dgm1_tiff/"
           k = int(os.environ["TILES_KM"])
           e0, n0 = 324 - k // 2, 5642 - k // 2       # the block the Lignite demo loads around the Hambach pit
-          index = urllib.request.urlopen(base + "index.json", timeout=120).read().decode()
+          index = fetch(base + "index.json", MAX_INDEX).decode()
           names = {}
-          for m in re.finditer(r'"name":"(dgm1_32_(\d{3})_(\d{4})_1_nw_[^"]*\.tif)"', index):
+          for m in re.finditer(r'"name":"(dgm1_32_(\d{3})_(\d{4})_1_nw_[A-Za-z0-9_.\-]*\.tif)"', index):
               names[(int(m.group(2)), int(m.group(3)))] = m.group(1)
           out = os.path.join(os.environ["RUNNER_TEMP"], "tiles")
+          total = 0
           for e in range(e0, e0 + k):
               for n in range(n0, n0 + k):
                   name = names.get((e, n))
                   if name is None:
                       raise SystemExit("tile 32_%d_%d not in the index" % (e, n))
-                  data = urllib.request.urlopen(base + name, timeout=600).read()
+                  name = os.path.basename(name)
+                  data = fetch(base + name, MAX_TILE)
+                  total += len(data)
+                  if total > MAX_TOTAL:
+                      raise SystemExit("tiles above the total cap")
+                  if data[:4] not in (b"II*\x00", b"MM\x00*"):
+                      raise SystemExit("not a TIFF: " + name)
                   open(os.path.join(out, name), "wb").write(data)
                   print("fetched", name, len(data), "bytes")
           PY
