@@ -1370,6 +1370,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TerrainBasinsExample_ConnectedLakeIsSmallerThanThePlaneVolume()
+        {
+            TerrainBasins b = TerrainBasinsExample.TwoPits(out int left, out int right);
+            Assert.Equal(TerrainBasinsStatus.Ok, b.Status);
+            Assert.True(left >= 0 && right >= 0 && left != right);
+            // at level 4 the right pit (floor 3, ridge 6 to its left) holds water, the left pit (floor 5) holds none
+            double connectedRight = b.VolumeBelow(right, 4.0);
+            Assert.True(connectedRight > 0.0);
+            Assert.Equal(0.0, b.VolumeBelow(left, 4.0));
+            // above the ridge the two pits are one lake: the volume of the parent node at level 7 exceeds the sum of the two pits at level 5.9
+            int parent = b.Nodes[left].Parent;
+            Assert.True(b.VolumeBelow(parent, 7.0) > b.VolumeBelow(left, 5.9) + b.VolumeBelow(right, 5.9));
+        }
+
+        [Fact]
         public void TerrainToolsExample_CertifiesTinComputesCellVolumesAndFiltersGround()
         {
             TerrainGridTin tin = TerrainToolsExample.GridToCertifiedTin(0.05);
