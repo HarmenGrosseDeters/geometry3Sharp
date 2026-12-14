@@ -37,10 +37,11 @@ env:
   SHARDS: ${{ inputs.shards || '6' }}
   TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
   G3_CENSUS_MAX_TRIS: ${{ inputs.max_tris || '300000' }}
+  CROSSCHECK: ${{ inputs.crosscheck || 'false' }}
 
-# A third dispatch of the same ref replaces the pending second one (queued runs are limited to one per group).
+# One group per run (run_id): dispatches never replace each other, and a cross-check never queues behind a census of the same ref.
 concurrency:
-  group: tet-cdt-census-${{ inputs.ref || 'master' }}
+  group: tet-cdt-census-${{ inputs.ref || 'master' }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -79,6 +80,8 @@ jobs:
               if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
                   raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
               return int(v)
+          if os.environ["CROSSCHECK"] not in ("true", "false"):
+              raise SystemExit("input crosscheck must be exactly true or false")
           n = num("SHARDS", 1, 8); num("TIMEOUT_S", 30, 1200); num("G3_CENSUS_MAX_TRIS", 1000, 1000000)
           ids = set()
           for f in ("benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt", "benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt"):
@@ -189,13 +192,20 @@ jobs:
           CC=benchmarks/TetCdtCensus/compare/crosscheck.py
           W=$RUNNER_TEMP/cc; mkdir -p "$W"; : > "$W/report.txt"
           row() { { dotnet $DLL header; dotnet $DLL row "$1" "$2"; } > "$3"; }
-          # procedural canaries: the 3 degree wedge must give dihedral 3 in BOTH implementations; a tampered census row must be reported as MISMATCH
-          python3 benchmarks/TetCdtCensus/compare/make_wedge.py "$W/wedge.stl"
-          row "$W/wedge.stl" wedge "$W/wedge.csv"
-          python3 -I $CC "$W/wedge.stl" "$W/wedge.csv" | tee "$W/wedge.out"
-          grep -q 'min_dihedral=3\.0000' "$W/wedge.out" && grep -qx MATCH "$W/wedge.out" || { echo "INVALID: wedge canary" | tee -a "$W/report.txt"; }
-          sed '2s/^\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,\)[^,]*/\199/' "$W/wedge.csv" > "$W/tampered.csv"
-          python3 -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || { echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"; }
+          # procedural canaries with a known answer (both implementations must agree with it); a tampered census row must be reported as MISMATCH
+          canary() {   # kind, expected substring of the independent output
+            python3 benchmarks/TetCdtCensus/compare/make_shapes.py "$1" "$W/$1.stl"
+            row "$W/$1.stl" "$1" "$W/$1.csv"
+            python3 -I $CC "$W/$1.stl" "$W/$1.csv" | tee "$W/$1.out"
+            grep -qx MATCH "$W/$1.out" && grep -q "$2" "$W/$1.out" || echo "INVALID: canary $1 (expected $2)" | tee -a "$W/report.txt"
+          }
+          canary wedge 'min_dihedral=3\.0000'
+          canary tetra 'min_dihedral=70\.5287'
+          canary lprism 'min_dihedral=90\.0'
+          canary sliver 'min_dihedral=0\.19'
+          grep -q 'max_dihedral=270\.0' "$W/lprism.out" || echo "INVALID: canary lprism (the reflex branch: max_dihedral 270)" | tee -a "$W/report.txt"
+          sed '2s/^\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,\)[^,]*/\199/' "$W/wedge.csv" > "$W/tampered.csv"   # column 16 (cap_faces)
+          python3 -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
           # random meshes, seeded, up to 30 with at most 60000 triangles (pure numpy loops over edges)
           { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; echo 112544; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' | python3 -c "import random,sys; l=sys.stdin.read().split(); random.Random(20261214).shuffle(l); print('\n'.join(l))" > "$W/order.txt"
           ok=0; tried=0
@@ -215,7 +225,7 @@ jobs:
             ok=$((ok+1)); rm -f "$f"
           done
           { echo "## Cross-check"; echo; echo "compared meshes: $ok (tried $tried)"; echo "matches: $(grep -c ' MATCH' "$W/report.txt" || true), mismatches: $(grep -c 'MISMATCH' "$W/report.txt" || true), invalid markers: $(grep -c '^INVALID' "$W/report.txt" || true)"; echo; echo '```'; cut -c1-400 "$W/report.txt"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY" > "$W/summary.md"
-          [ "$ok" -ge 20 ] && ! grep -q '^INVALID' "$W/report.txt"
+          [ "$ok" -ge 20 ] && ! grep -q '^INVALID' "$W/report.txt" && [ "$(grep -c MISMATCH "$W/report.txt")" -eq 0 ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:

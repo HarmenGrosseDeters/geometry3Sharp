@@ -3,7 +3,7 @@
 Usage: crosscheck.py <mesh.stl> <census row csv line file>
 Own STL parser, own welding (identical float32 coordinates), own formulas (the dihedral from the two in-plane directions
 perpendicular to the edge, the convex or reflex side from the normal), numpy. Prints one line `id,key=value,...` of the independent values
-and `MISMATCH ...` lines against the census row. Exit 0 always; the caller counts MISMATCH lines."""
+and `MISMATCH ...` lines against the census row. Exit code 1 when a MISMATCH is printed, else 0 (the workflow also counts MISMATCH lines)."""
 import sys, struct, math
 import numpy as np
 
@@ -88,6 +88,7 @@ def main():
         dihs.append(ang_in)
     out["closed_oriented_manifold"] = int(closed and consistent)
     out["min_dihedral"] = float(min(dihs)) if dihs else float("nan")
+    out["max_dihedral"] = float(max(dihs)) if dihs else float("nan")
     print("INDEPENDENT " + ",".join("%s=%s" % kv for kv in sorted(out.items())))
     # compare with the census row
     cols = open(rowfile).read().splitlines()
@@ -106,8 +107,10 @@ def main():
     cmp("min_tri_angle", out["min_tri_angle"], r["min_tri_angle"], 1e-6)
     if out["closed_oriented_manifold"] and r["closed"] == "1" and r["inconsistent_edges"] == "0" and r["nonmanifold_edges"] == "0":
         cmp("min_dihedral", out["min_dihedral"], r["min_dihedral"], 1e-6)
+        cmp("max_dihedral", out["max_dihedral"], r["max_dihedral"], 1e-6)
     elif out["closed_oriented_manifold"] != int(r["closed"] == "1" and r["inconsistent_edges"] == "0" and r["nonmanifold_edges"] == "0"):
         bad.append("closed/oriented/manifold flag differs (independent %d)" % out["closed_oriented_manifold"])
     print("MISMATCH " + "; ".join(bad) if bad else "MATCH")
+    return 1 if bad else 0
 
-main()
+sys.exit(main())
