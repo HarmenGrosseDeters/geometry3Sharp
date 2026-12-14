@@ -94,9 +94,9 @@ was read.
   `CholeskyNestedDissection`, `Similarity.All()` exact `==`, 90° rotations, mirrors, `x/y` swaps), mixed-sign
   sensitivity tests, and gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual, stalled `sStepErr`,
   `SparseQR` fill cap, `NaN` residual reset, and `qrStepErr`).
-  Unbundled single-gate hand mutations (`32` mutants): `31/32` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined `relTol`,
-  `N9a`–`N9d` fill caps, `N13` `NaN` reset, `N14` 1-WL canonical order, `N15` structural zeros); `M10` (`worstDx > relTol`)
-  survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
+  Unbundled single-gate hand mutations (`33` mutants): `32/33` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined `relTol`,
+  `N9a`–`N9d` fill caps, `N13` `NaN` reset, `N14` 1-WL canonical order, `N15` structural zeros, `N16` `wj == 0` guard);
+  `M10` (`worstDx > relTol`) survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
 
 ## Benchmark
 

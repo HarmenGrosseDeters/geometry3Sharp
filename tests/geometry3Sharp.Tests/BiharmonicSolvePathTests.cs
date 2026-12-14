@@ -1441,6 +1441,45 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(res.Residual));
             Assert.True(d.LastQrWork > 120000L * BiharmonicMeshDeformer.QrWorkPerContribution);
         }
+
+        [Fact]
+        public void SparseQrStructuralZeroPivot_ZeroOverZeroGuard_DoesNotProduceNaN()
+        {
+            // m=3, nf=1 (rows 0 and 1 have structural 0.0 at free col 0, row 2 supplies pivot 1.0):
+            // merging row 1 into row 0 hits rjj == 0.0 && wj == 0.0, which must stay finite rather than computing 0/0 = NaN.
+            var compVerts = new List<int> { 0, 1, 2 };
+            var fixedV = new[] { false, true, true };
+            var rowsDD = new[] {
+                new Dictionary<int, BiharmonicMeshDeformer.DD> {
+                    { 0, new BiharmonicMeshDeformer.DD(0.0) },
+                    { 1, new BiharmonicMeshDeformer.DD(1.0) },
+                    { 2, new BiharmonicMeshDeformer.DD(-1.0) }
+                },
+                new Dictionary<int, BiharmonicMeshDeformer.DD> {
+                    { 0, new BiharmonicMeshDeformer.DD(0.0) },
+                    { 1, new BiharmonicMeshDeformer.DD(1.0) },
+                    { 2, new BiharmonicMeshDeformer.DD(-1.0) }
+                },
+                new Dictionary<int, BiharmonicMeshDeformer.DD> {
+                    { 0, new BiharmonicMeshDeformer.DD(1.0) },
+                    { 1, new BiharmonicMeshDeformer.DD(-0.5) },
+                    { 2, new BiharmonicMeshDeformer.DD(-0.5) }
+                }
+            };
+            var rowsEx = new[] {
+                new Dictionary<int, double> { { 0, 0.0 }, { 1, 1.0 }, { 2, -1.0 } },
+                new Dictionary<int, double> { { 0, 0.0 }, { 1, 1.0 }, { 2, -1.0 } },
+                new Dictionary<int, double> { { 0, 1.0 }, { 1, -0.5 }, { 2, -0.5 } }
+            };
+            var mass = new[] { 1.0, 1.0, 1.0 };
+            var disp = new[] { Vector3d.Zero, Vector3d.Zero, Vector3d.Zero };
+            long qrWork = 0;
+            Assert.Equal(
+                BiharmonicMeshDeformer.QrOutcome.Success,
+                BiharmonicMeshDeformer.TrySolveComponentSparseQR(
+                    compVerts, fixedV, rowsDD, rowsEx, mass, disp, 1e-8, 100L, ref qrWork, 1000L));
+            Assert.Equal(5L, qrWork);
+        }
     }
 }
 
