@@ -370,6 +370,21 @@ static class Program
             }
             r["probe_displacement"] = probe;
         }
+        // (#2478) where a difference comes out empty: the certified interval of the exact (unrounded) volume of A minus B and of B minus A
+        // (SolidBooleanPipeline ExactQuantities), i.e. the volume the thin-solid rule removed, with the volume of A for scale
+        if (ok && op == "difference" && boolean.Result.TriangleCount == 0 && Environment.GetEnvironmentVariable("BOOLCMP_INPUT_DIFF_VOLUME") != "0") {
+            try {
+                var dv = new Dictionary<string, object>();
+                foreach (var side in new[] { ("a_minus_b", a, b), ("b_minus_a", b, a) }) {
+                    var pl = new SolidBooleanPipeline(side.Item2, side.Item3, ExactMeshBoolean.Operations.Difference) { Verification = SolidBooleanPipeline.VerificationModes.ExactQuantities };
+                    bool pok = pl.Compute();
+                    dv[side.Item1] = new Dictionary<string, object> { ["ok"] = pok, ["status"] = pl.Status.ToString(),
+                        ["volume_min"] = Finite(pl.Report.ExactVolumeMin), ["volume_max"] = Finite(pl.Report.ExactVolumeMax),
+                        ["area_min"] = Finite(pl.Report.ExactAreaMin), ["area_max"] = Finite(pl.Report.ExactAreaMax) };
+                }
+                r["input_diff_volume"] = dv;
+            } catch (Exception e) { r["input_diff_volume_error"] = e.Message; }
+        }
         Console.WriteLine(JsonSerializer.Serialize(r));
         return 0;
     }
