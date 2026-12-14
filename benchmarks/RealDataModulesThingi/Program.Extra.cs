@@ -29,7 +29,7 @@ static partial class Program
         // timed one takes the JIT out of the timing.
         // untimed warm-up on the model itself at the second target (cheap): the first remesh of a process pays for static tables, the thread pool and the JIT of the paths
         // this model takes (a box did not warm them: the first mode was 60 times slower than the same mode afterwards)
-        for (int w = 0; w < 3; ++w) RemeshOnce(mesh, 2 * target1, w, out bool _t, out GuardedRemeshStatus _s, out long _g);
+        foreach (int w in new[] { 0, 4, 2 }) RemeshOnce(mesh, 2 * target1, w, out bool _t, out GuardedRemeshStatus _s, out long _g);
         bool repeat = seed % 4 == 0;
         row["repeat"] = repeat;
         var targets = new List<(string, double)> { ("", target1), ("t2_", 2 * target1) };
@@ -37,8 +37,9 @@ static partial class Program
         if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
         row["t3_refinement"] = targets.Count == 3;
         int targetIx = 0;
+        DMeshAABBTree3 inTree = null;
         foreach (var (pre, target) in targets) {
-            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : pre == "" ? new[] { ("noguard", 0), ("guard", 1), ("guarded", 2), ("budgeted", 3) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
+            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("tnc", 4) } : pre == "" ? new[] { ("noguard", 0), ("tnc", 4), ("budgeted", 3) } : new[] { ("noguard", 0), ("tnc", 4) };
             int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
             modes = modes.Skip(rot).Concat(modes.Take(rot)).ToArray();
             row[pre + "mode_order"] = string.Join(",", modes.Select(m => m.Item1));
@@ -47,7 +48,7 @@ static partial class Program
                 var sw = Stopwatch.StartNew();
                 DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
                 if (mode != 0) row[name + "_work"] = gwork;
-                if (mode >= 2) row[name + "_status"] = gstatus.ToString();
+                if (mode == 2 || mode == 3) row[name + "_status"] = gstatus.ToString();
                 row[name + "_ms"] = sw.ElapsedMilliseconds;
                 if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
                 row[name + "_tris"] = res.TriangleCount;
@@ -58,6 +59,13 @@ static partial class Program
                 string nc = MeshRobustRepair.NotCleanReason(res, true);
                 row[name + "_check_ms"] = swc.ElapsedMilliseconds;       // (option C: the final check, then a rerun with the guard if it fails)
                 if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
+                if (mode == 0 || mode == 4) {
+                    // folds: a triangle whose normal is opposite (cos < -0.5) to the nearest input triangle's (#2404)
+                    inTree ??= new DMeshAABBTree3(mesh, true);
+                    int folds = 0;
+                    foreach (int t in res.TriangleIndices()) { int nt = inTree.FindNearestTriangle(res.GetTriCentroid(t)); if (nt != DMesh3.InvalidID && res.GetTriNormal(t).Dot(mesh.GetTriNormal(nt)) < -0.5) folds++; }
+                    row[name + "_folds"] = folds;
+                }
                 var topo = MeshTopologySummary.Compute(res);
                 var ch = MeshTopologySummary.Compare(topoIn, topo);
                 if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
@@ -67,7 +75,7 @@ static partial class Program
                 if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
                 row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
                 if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
-                if ((repeat || pre == "" && mode == 3) && mode >= 2) {
+                if ((repeat || pre == "" && mode == 3) && (mode == 2 || mode == 3 || mode == 4)) {
                     sw.Restart();
                     DMesh3 res2 = RemeshOnce(mesh, target, mode, out bool to2, out GuardedRemeshStatus _, out long _w);
                     row[name + "_ms2"] = sw.ElapsedMilliseconds;
@@ -89,6 +97,7 @@ static partial class Program
         bool to = false;
         Func<DMesh3, Remesher> make = m => {
             var r = new Remesher(m);
+            r.PreventTargetNormalFlips = mode == 4;
             r.SmoothSpeedT = 0.5;
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);

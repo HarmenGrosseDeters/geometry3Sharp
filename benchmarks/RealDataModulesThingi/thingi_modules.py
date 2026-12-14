@@ -152,7 +152,7 @@ METRICS = {
     "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
-    "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
+    "remesh": [r"(t[23]_)?(guard|noguard|guarded|tnc)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded|tnc)_ms2?", r"(t[23]_)?(guard|noguard|guarded|tnc)_tris", r"(t[23]_)?(noguard|tnc)_folds"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
