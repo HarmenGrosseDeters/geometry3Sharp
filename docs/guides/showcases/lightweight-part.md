@@ -13,7 +13,7 @@ This showcase combines parametric exact CSG, feature-preserving mitered offsetti
 
 The `[0, 60] x [0, 40] x [0, 50]` mm bracket unions a base flange, a vertical wall, and an extruded triangular gusset (`ConstrainedDelaunayMesh2` + `MeshExtrudeMesh`), then subtracts two mounting bores and a wall relief bore inside one symbolic `ExactMesh` expression before rounding once.
 
-The unbored intermediate solid stays available on the same symbolic DAG without redundant intersections, and the rounded `SolidBracket` reaches `548` closed manifold triangles (`45434.78` mm³ volume, `MeshRobustRepair.NotCleanReason == ""`).
+The unbored intermediate solid stays available on the same symbolic DAG without redundant intersections, and the rounded `SolidBracket` reaches `340` closed manifold triangles (`45434.78` mm³ volume, `MeshRobustRepair.NotCleanReason == ""`).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_parametric_csg -->
 ```csharp
@@ -55,7 +55,7 @@ DMesh3 solidBracket = unboredExpr
 
 `MeshMiteredOffset` offsets `SolidBracket` inward by `3.25` mm (`MiterLimit = 4.0`, `RoundingClean == true`) to form a watertight `InsetCore` that keeps solid collars around every bore, while `TpmsLattice` generates a Gyroid skeletal network (`TpmsStyle.SkeletalLow`, `CellSize = 26.0` mm, `Divisions = 4`, `VolumeFraction = 0.36`, `VerifySelfIntersections = true`).
 
-Subtracting `(InsetCore \ GyroidNetwork)` from `SolidBracket` in a single `ExactMesh` DAG avoids coplanar shell-to-core overlaps and cuts weight by `24.01%` (`34523.71` mm³, `1532` triangles, `NotCleanReason == ""`).
+Subtracting `(InsetCore \ GyroidNetwork)` from `SolidBracket` in a single `ExactMesh` DAG avoids coplanar shell-to-core overlaps and cuts solid volume by `24.01%` (mass reduction assuming uniform density; `34523.71` mm³, `1278` triangles, `NotCleanReason == ""`).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_gyroid_infill -->
 ```csharp
@@ -98,7 +98,7 @@ DMesh3 lightweightBracket = ExactMesh.FromDMesh(solidBracket)
 
 ## Stage 3: Volumetric Alpha-Wrap Tetrahedralization & `Msh41` Export
 
-`MeshTetrahedralization` (`RelativeAlpha = 40`, `RelativeOffset = 600`, `CreaseAngleDegrees = 30`) meshes the crease-recovered alpha wrap of `SolidBracket` (not an input-exact CDT) into `2819` vertices and `9827` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.06` deg), keeping all bores open and writing `TetMeshMarkers` to ASCII Gmsh 4.1.
+`MeshTetrahedralization` (`RelativeAlpha = 40`, `RelativeOffset = 600`, `CreaseAngleDegrees = 30`) meshes the crease-recovered alpha wrap of `SolidBracket` (not an input-exact CDT) into `2868` vertices and `10063` positively oriented tetrahedra (`0` inverted elements, minimum dihedral `10.05` deg), keeping all bores open and writing `TetMeshMarkers` to ASCII Gmsh 4.1.
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_tet_mesh -->
 ```csharp
@@ -125,13 +125,28 @@ using (var sw = new StringWriter(CultureInfo.InvariantCulture)) {
 
 ## Stage 4: Crease-Preserving `QuadRemesher` & `PolyMeshIO` Interchange
 
-`QuadRemesher` (`TargetEdgeLength = 4.0` mm, `AlignCreases = true`, `PreserveCreases = true`, `CreaseAngleDegrees = 35`, `RetryFinerScales = true`) converts `SolidBracket` into `780` polygon faces (`668` quads, `85.6%` quad share, `MeshHausdorffDistance` upper bound `1.199` mm).
+A split/flip-only `Remesher` preconditioning pass (`MaxEdgeLength = 6.0 * scale`, `PreserveBoundaryAndFeatures(..., 10.0)`) subdivides long flat CSG triangles without displacing vertices off planes or creases, then `QuadRemesher` (`TargetEdgeLength = 4.0` mm, `AlignCreases = true`, `PreserveCreases = true`, `CreaseAngleDegrees = 35`, `RetryFinerScales = true`) converts the mesh into `780` polygon faces (`660` quads, `84.6%` quad share, `MeshHausdorffDistance` upper bound `1.051` mm).
 
-Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` preserve exact topology (`759` vertices, `780` faces, identical per-face vertex indices) and `0.00` maximum vertex drift (`IOCode.Ok`).
+Both ASCII OBJ and double-precision binary PLY round-trips through `PolyMeshIO` preserve exact topology (`751` vertices, `780` faces, identical per-face vertex indices) and `0.00` maximum vertex drift (`IOCode.Ok`).
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_quad_remesh -->
 ```csharp
-var quadRemesh = new QuadRemesher(solidBracket) {
+// Split long flat CSG spans without moving vertices off exact planes or creases (10 deg locks 15 deg bore facets too).
+DMesh3 quadInput = new DMesh3(solidBracket);
+var preSplit = new Remesher(quadInput) {
+    EnableSplits = true,
+    EnableFlips = true,
+    EnableCollapses = false,
+    EnableSmoothing = false,
+    PreventNormalFlips = true,
+    MinTriangleQuality = 0.0,
+    MaxEdgeLength = 6.0 * scale
+};
+MeshConstraintUtil.PreserveBoundaryAndFeatures(preSplit, 10.0);
+for (int pass = 0; pass < 4; ++pass)
+    preSplit.BasicRemeshPass();
+
+var quadRemesh = new QuadRemesher(quadInput) {
     TargetEdgeLength = 4.0 * scale,
     AlignCreases = true,
     PreserveCreases = true,
@@ -173,9 +188,9 @@ using (var ms = new MemoryStream()) {
 
 ## Stage 5: Certified LOD (`Reducer`, `MeshHausdorffDistance`, `MeshEnvelope`)
 
-`Reducer` decimates `LightweightBracket` with `MaxDeviation = 0.18` mm, `MaxDeviationTwoSided = true`, and `PreventSelfIntersections = true`, cutting `1532` triangles to `808` (`47.3%` reduction) while keeping `NotCleanReason == ""`.
+`Reducer` decimates `LightweightBracket` with `MaxDeviation = 0.18` mm, `MaxDeviationTwoSided = true`, and `PreventSelfIntersections = true`, cutting `1278` triangles to `772` (`39.6%` reduction) while keeping `NotCleanReason == ""`.
 
-Symmetric `MeshHausdorffDistance` (default mode, converged at `Tolerance = 0.01` mm) reports `UpperBound = 0.1887 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the prism envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral clearance).
+Symmetric `MeshHausdorffDistance` (default mode, converged at `Tolerance = 0.01` mm) reports `UpperBound = 0.1889 <= 0.20` mm, and `MeshEnvelope(lightweightBracket, 0.45)` confirms `EnvelopeStatus.Ready` with `0` triangles outside the prism envelope (`0.554 * 0.45 = 0.249 > 0.20` mm lateral clearance). This certifies surface Hausdorff deviation and prism containment at this single tolerance only; it is not structural, thermal, or manufacturing certification of the part.
 
 <!-- snippet: LightweightPartShowcaseExample.cs#lightweight_part_certified_lod -->
 ```csharp
@@ -221,12 +236,14 @@ All values below come verbatim from `LightweightPartShowcaseTests.LightweightPar
 
 | Stage / Metric | Measured Result | Verification / Tolerance |
 |---|---|---|
-| Parametric `SolidBracket` (`ExactMesh`) | `548` tris, `45434.78` mm³ | Closed manifold (`NotCleanReason == ""`) |
+| Parametric `SolidBracket` (`ExactMesh`) | `340` tris, `45434.78` mm³ | Closed manifold (`NotCleanReason == ""`) |
 | `InsetCore` & Gyroid `TpmsNetwork` | Clean inset & Gyroid network | Both `NotCleanReason == ""` |
-| `LightweightBracket` (`3.25` mm skin + infill) | `1532` tris, `34523.71` mm³ (`24.01%` mass drop) | Closed manifold (`NotCleanReason == ""`) |
-| Volumetric `MeshTetrahedralization` | `2819` verts, `9827` tets, `10.06` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
-| `QuadRemesher` (`PreserveCreases`) | `780` faces, `668` quads (`85.6%`), `1.199` mm Hausdorff | Exact `759`-vert / `780`-face OBJ & PLY (`0.00` drift) |
-| Certified LOD (`Reducer`) | `808` tris (`-47.3%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1887 <= 0.20` mm |
-| Exact containment (`MeshEnvelope`) | `EnvelopeStatus.Ready`, `0` outside tris | `100%` LOD triangles inside `0.45` mm envelope |
+| `LightweightBracket` (`3.25` mm skin + infill) | `1278` tris, `34523.71` mm³ (`24.01%` vol drop) | Closed manifold (`NotCleanReason == ""`; mass drop assuming uniform density) |
+| Volumetric `MeshTetrahedralization` | `2868` verts, `10063` tets, `10.05` deg min dihedral | `InvertedTets == 0`, valid `Msh41` text |
+| `QuadRemesher` (`PreserveCreases`) | `780` faces, `660` quads (`84.6%`), `1.051` mm Hausdorff | Exact `751`-vert / `780`-face OBJ & PLY (`0.00` drift) |
+| Certified LOD (`Reducer`) | `772` tris (`-39.6%`) | `NotCleanReason == ""`, `Hausdorff <= 0.1889 <= 0.20` mm |
+| Exact containment (`MeshEnvelope`) | `EnvelopeStatus.Ready`, `0` outside tris | `100%` LOD triangles inside `0.45` mm envelope (geometric check only) |
+
+Note: the Certified LOD `MeshHausdorffDistance` and `MeshEnvelope` checks verify geometric proximity at this single tolerance only, not structural or manufacturing certification of the part.
 
 - **3D invariance & determinism:** All `8` frames of `Similarity.All()` are tested across `ExactMesh` CSG, `MeshExtrudeMesh`, `MeshMiteredOffset`, `TpmsLattice`, `FullInfillBoolean`, `MeshTetrahedralization`, `QuadRemesher`, and `Reducer`/`MeshEnvelope` LOD; exact `Pow2` geometric/bit checks run on CSG, `MeshExtrudeMesh`, `InsetCore`, `TpmsNetwork`, `FullInfillBoolean`, `TetMesh` vertices, `QuadRemesher`, and `TpmsSmallRef` LOD, alongside `Invariance.Permuted` and repeated runs.

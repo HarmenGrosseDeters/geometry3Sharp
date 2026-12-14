@@ -1,5 +1,4 @@
-// Copyright (c) Harmen Grosse Deters. Distributed under the Boost Software License, Version 1.0.
-// See https://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -38,6 +37,7 @@ namespace g3.Examples
             public string TpmsCleanReason;
             public string LightweightCleanReason;
             public double HollowVolume;
+            /// <summary>Volume reduction percent vs. solid bracket (mass reduction assuming uniform density).</summary>
             public double MassReductionPercent;
             public int Triangles;
         }
@@ -251,7 +251,22 @@ namespace g3.Examples
             if (solidBracket == null) throw new ArgumentNullException(nameof(solidBracket));
 
             // <snippet:lightweight_part_quad_remesh>
-            var quadRemesh = new QuadRemesher(solidBracket) {
+            // Split long flat CSG spans without moving vertices off exact planes or creases (10 deg locks 15 deg bore facets too).
+            DMesh3 quadInput = new DMesh3(solidBracket);
+            var preSplit = new Remesher(quadInput) {
+                EnableSplits = true,
+                EnableFlips = true,
+                EnableCollapses = false,
+                EnableSmoothing = false,
+                PreventNormalFlips = true,
+                MinTriangleQuality = 0.0,
+                MaxEdgeLength = 6.0 * scale
+            };
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(preSplit, 10.0);
+            for (int pass = 0; pass < 4; ++pass)
+                preSplit.BasicRemeshPass();
+
+            var quadRemesh = new QuadRemesher(quadInput) {
                 TargetEdgeLength = 4.0 * scale,
                 AlignCreases = true,
                 PreserveCreases = true,
@@ -441,27 +456,65 @@ namespace g3.Examples
             if (!ext.Extrude())
                 throw new InvalidOperationException("Gusset extrusion failed.");
 
-            // Map XY triangle (z = 0..thickness) into XZ plane spanning y = yMin..yMax with +Z up.
-            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisX, 90.0));
-            MeshTransforms.Translate(m, new Vector3d(0.0, yMax, 0.0));
+            // Map XY triangle (z = 0..thickness) into XZ plane spanning y = yMin..yMax with +Z up (exact zero-libm rotation +90 deg around X + translate).
+            foreach (int vid in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(vid);
+                m.SetVertex(vid, new Vector3d(p.x, yMax - p.z, p.y));
+            }
             return m;
         }
 
         static DMesh3 MakeCylinder(double radius, double height, int slices, Vector3d axis, Vector3d origin)
         {
-            DMesh3 cyl = new CappedCylinderGenerator {
-                BaseRadius = (float)radius,
-                TopRadius = (float)radius,
-                Height = (float)height,
-                Slices = slices
-            }.Generate().MakeDMesh();
+            if (slices != 24)
+                throw new ArgumentOutOfRangeException(nameof(slices), "Zero-libm cylinder helper expects 24 slices.");
 
-            if (axis.Dot(Vector3d.AxisZ) > 0.99)
-                MeshTransforms.Rotate(cyl, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisX, 90.0));
-            else if (axis.Dot(Vector3d.AxisX) > 0.99)
-                MeshTransforms.Rotate(cyl, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisZ, -90.0));
+            double c15 = (Math.Sqrt(6.0) + Math.Sqrt(2.0)) * 0.25;
+            double s15 = (Math.Sqrt(6.0) - Math.Sqrt(2.0)) * 0.25;
+            double c30 = Math.Sqrt(3.0) * 0.5;
+            double s30 = 0.5;
+            double c45 = Math.Sqrt(2.0) * 0.5;
 
-            MeshTransforms.Translate(cyl, origin);
+            double[] cos24 = {
+                1.0,  c15,  c30,  c45,  s30,  s15,
+                0.0, -s15, -s30, -c45, -c30, -c15,
+               -1.0, -c15, -c30, -c45, -s30, -s15,
+                0.0,  s15,  s30,  c45,  c30,  c15
+            };
+            double[] sin24 = {
+                0.0,  s15,  s30,  c45,  c30,  c15,
+                1.0,  c15,  c30,  c45,  s30,  s15,
+                0.0, -s15, -s30, -c45, -c30, -c15,
+               -1.0, -c15, -c30, -c45, -s30, -s15
+            };
+
+            Vector3d u, v, w;
+            if (axis.Dot(Vector3d.AxisZ) > 0.99) {
+                u = Vector3d.AxisX; v = Vector3d.AxisY; w = Vector3d.AxisZ;
+            } else if (axis.Dot(Vector3d.AxisX) > 0.99) {
+                u = Vector3d.AxisY; v = Vector3d.AxisZ; w = Vector3d.AxisX;
+            } else {
+                u = Vector3d.AxisZ; v = Vector3d.AxisX; w = Vector3d.AxisY;
+            }
+
+            var cyl = new DMesh3();
+            int[] bVerts = new int[slices];
+            int[] tVerts = new int[slices];
+            for (int k = 0; k < slices; ++k) {
+                Vector3d pB = origin + (radius * cos24[k]) * u + (radius * sin24[k]) * v;
+                bVerts[k] = cyl.AppendVertex(pB);
+                tVerts[k] = cyl.AppendVertex(pB + height * w);
+            }
+            int cBot = cyl.AppendVertex(origin);
+            int cTop = cyl.AppendVertex(origin + height * w);
+
+            for (int k = 0; k < slices; ++k) {
+                int kn = (k + 1) % slices;
+                cyl.AppendTriangle(bVerts[k], bVerts[kn], tVerts[kn]);
+                cyl.AppendTriangle(bVerts[k], tVerts[kn], tVerts[k]);
+                cyl.AppendTriangle(cTop, tVerts[k], tVerts[kn]);
+                cyl.AppendTriangle(cBot, bVerts[kn], bVerts[k]);
+            }
             return cyl;
         }
 

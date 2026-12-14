@@ -1,3 +1,4 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -113,8 +114,8 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedSolid(solid.SolidBracket, "SolidBracket");
             AssertCleanClosedSolid(solid.UnboredBracket, "UnboredBracket");
             Assert.Equal("", solid.CleanReason);
-            Assert.Equal(548, solid.Triangles);
-            Assert.InRange(solid.Volume, 45400.0, 45500.0);
+            Assert.Equal(340, solid.Triangles);
+            Assert.InRange(solid.Volume, 45434.775, 45434.785);
 
             AssertCleanClosedSolid(infill.InsetCore, "InsetCore");
             AssertCleanClosedSolid(infill.TpmsNetwork, "TpmsNetwork");
@@ -125,26 +126,31 @@ namespace geometry3Sharp.Tests
             double insetVol = Invariance.Volume(infill.InsetCore);
             Assert.True(infill.HollowVolume > (solid.Volume - insetVol) + 1000.0,
                 $"Expected Gyroid infill inside cavity; hollowVol={infill.HollowVolume}, emptyShell={solid.Volume - insetVol}");
-            Assert.InRange(infill.MassReductionPercent, 21.0, 26.5);
-            Assert.True(infill.Triangles > solid.Triangles);
+            Assert.Equal(1278, infill.Triangles);
+            Assert.InRange(infill.HollowVolume, 34523.705, 34523.715);
+            Assert.InRange(infill.MassReductionPercent, 24.005, 24.015);
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.True(tets.TetCount > 4000);
-            Assert.True(tets.MinDihedralDeg >= 10.0);
+            Assert.Equal(2868, tets.VertexCount);
+            Assert.Equal(10063, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
             Assert.Contains("4.1 0 8", tets.Msh41Text);
 
             Assert.Equal(QuadRemeshStatus.Success, quads.Status);
-            Assert.True(quads.FaceCount > 500);
-            Assert.True(quads.QuadFractionPct >= 75.0);
+            Assert.Equal(751, quads.VertexCount);
+            Assert.Equal(780, quads.FaceCount);
+            Assert.Equal(660, quads.QuadCount);
+            Assert.InRange(quads.QuadFractionPct, 84.55, 84.65);
             AssertPolyRoundTripExact(quads, 1.0);
-            Assert.True(quads.HausdorffUpper < 1.5);
+            Assert.InRange(quads.HausdorffUpper, 1.0505, 1.0515);
 
             AssertCleanClosedSolid(lod.LodMesh, "LodMesh");
             Assert.Equal("", lod.LodCleanReason);
-            Assert.True(lod.LodTriangles < lod.SourceTriangles);
-            Assert.True(lod.ReductionRatioPct >= 30.0);
+            Assert.Equal(772, lod.LodTriangles);
+            Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
+            Assert.InRange(lod.HausdorffUpper, 0.18885, 0.18895);
             Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
             Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
             Assert.Equal(0, lod.EnvelopeOutsideTriangles);
@@ -667,6 +673,90 @@ namespace geometry3Sharp.Tests
                     return dir.FullName;
             }
             throw new DirectoryNotFoundException("Repository root not found.");
+        }
+    }
+
+    public class LightweightPartDocExamplesTests : IClassFixture<LightweightPartFixture>
+    {
+        readonly LightweightPartFixture fixture;
+
+        public LightweightPartDocExamplesTests(LightweightPartFixture fixture)
+        {
+            this.fixture = fixture;
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsBracketAndGyroidInfill()
+        {
+            var solid = fixture.Solid;
+            Assert.Equal("", solid.CleanReason);
+            Assert.Equal(340, solid.Triangles);
+            Assert.InRange(solid.Volume, 45434.775, 45434.785);
+
+            var infill = fixture.Infill;
+            Assert.Equal("", infill.InsetCleanReason);
+            Assert.Equal("", infill.TpmsCleanReason);
+            Assert.Equal("", infill.LightweightCleanReason);
+            double insetVol = MeshMeasurements.VolumeArea(
+                infill.InsetCore, infill.InsetCore.TriangleIndices(), infill.InsetCore.GetVertex).x;
+            Assert.True(infill.HollowVolume > (solid.Volume - insetVol) + 1000.0,
+                $"Expected Gyroid infill inside cavity; hollowVol={infill.HollowVolume}, solid-inset={solid.Volume - insetVol}");
+            Assert.Equal(1278, infill.Triangles);
+            Assert.InRange(infill.HollowVolume, 34523.705, 34523.715);
+            Assert.InRange(infill.MassReductionPercent, 24.005, 24.015);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsTetMeshAndExportsMsh41()
+        {
+            var tets = fixture.Tets;
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
+            Assert.Equal(0, tets.InvertedTetCount);
+            Assert.Equal(2868, tets.VertexCount);
+            Assert.Equal(10063, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
+            Assert.Contains("$MeshFormat", tets.Msh41Text);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsQuadMeshAndRoundTripsInterchange()
+        {
+            var quads = fixture.Quads;
+            Assert.Equal(QuadRemeshStatus.Success, quads.Status);
+            Assert.Equal(751, quads.VertexCount);
+            Assert.Equal(780, quads.FaceCount);
+            Assert.Equal(660, quads.QuadCount);
+            Assert.InRange(quads.QuadFractionPct, 84.55, 84.65);
+            Assert.True(quads.ObjTopologyExact);
+            Assert.True(quads.PlyTopologyExact);
+            Assert.Equal(quads.VertexCount, quads.ObjRoundTripVertices);
+            Assert.Equal(quads.FaceCount, quads.ObjRoundTripFaces);
+            Assert.Equal(quads.VertexCount, quads.PlyRoundTripVertices);
+            Assert.Equal(quads.FaceCount, quads.PlyRoundTripFaces);
+            Assert.Equal(0.0, quads.PlyMaxVertexDrift);
+            Assert.True(quads.ObjMaxVertexDrift <= 1e-9);
+            Assert.InRange(quads.HausdorffUpper, 1.0505, 1.0515);
+            Assert.True(quads.HausdorffUpper < 1.5);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_CertifiesLodWithHausdorffAndEnvelope()
+        {
+            var lod = fixture.Lod;
+            Assert.Equal("", lod.LodCleanReason);
+            Assert.Equal(772, lod.LodTriangles);
+            Assert.InRange(lod.ReductionRatioPct, 39.55, 39.65);
+            Assert.InRange(lod.HausdorffUpper, 0.18885, 0.18895);
+            Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
+            Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
+            Assert.Equal(0, lod.EnvelopeOutsideTriangles);
+
+            var liveLod = fixture.TpmsSmallLodRef;
+            Assert.Equal("", liveLod.LodCleanReason);
+            Assert.True(liveLod.LodTriangles < liveLod.SourceTriangles);
+            Assert.True(liveLod.HausdorffUpper <= liveLod.MaxDeviationSetting);
+            Assert.Equal(EnvelopeStatus.Ready, liveLod.EnvelopeStatus);
+            Assert.Equal(0, liveLod.EnvelopeOutsideTriangles);
         }
     }
 }

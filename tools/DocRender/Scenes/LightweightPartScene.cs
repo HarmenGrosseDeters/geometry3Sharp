@@ -90,7 +90,7 @@ namespace DocRender.Scenes
             var panelInfill = new RenderPanel {
                 Title = "3.25 mm Skin + Gyroid (y >= 20 Cut)",
                 Subtitle = string.Format(CultureInfo.InvariantCulture,
-                    "{0:F1}% mass drop | {1} tris | Clean",
+                    "{0:F1}% vol drop | {1} tris | Clean",
                     infill.MassReductionPercent, infill.Triangles),
                 YawDeg = yawDeg,
                 PitchDeg = pitchDeg,
