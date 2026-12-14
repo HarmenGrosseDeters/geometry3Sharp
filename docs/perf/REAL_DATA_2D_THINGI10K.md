@@ -69,19 +69,20 @@ Exact pre- vs post-repair area delta telemetry from `ClipperPlanarRepair.RepairE
 
 ### Algorithmic Scaling Pins
 
-Measured in Release (`net10.0`) via `dotnet run --project benchmarks/RealData2DBenchmark/RealData2DBenchmark.csproj -c Release -f net10.0 -- scaling` (also pinned up to `16k` / `(20k, 4k)` in `Clipper2RealDataRegressionTests`):
+Measured in Release (`net10.0`) via `dotnet run --project benchmarks/RealData2DBenchmark/RealData2DBenchmark.csproj -c Release -f net10.0 -- scaling` (with operation-count pins up to `16k` / `(20k, 4k)` / `8k` strips in `Clipper2RealDataRegressionTests`):
 
 | Routine | Workload | Scale Series | Elapsed (ms) | Exact Sweep Ops (`O((E+C) log E)`) | Pre-Sweep Baseline Note |
 |---|---|---|---:|---:|---|
-| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `188.6 / 259.6 / 310.2 / 357.7 / 697.7` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
-| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `10.1 / 20.1 / 48.8 / 108.6` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
+| `ExtractBoundaryCyclesDcel` (via `RepairPaths`) | `C` disjoint 4x4 squares + 1 bowtie | `C = 2k / 4k / 8k / 16k / 32k` | `326.1 / 472.8 / 432.0 / 600.2 / 865.6` | `67,929 / 147,791 / 319,509 / 686,939 / 1,469,793` | Quadratic `O(C*E)`: `8k` `1.2 s`, `16k` `3.8 s`, `32k` `15.4 s` |
+| `HasDefect(PolyTree64)` | Regular outer + `m` interior CW holes | `(n, m) = (5k,1k) / (10k,2k) / (20k,4k) / (40k,8k)` | `10.6 / 20.4 / 44.9 / 120.0` | `35,212 / 72,078 / 147,510 / 304,729` | Quadratic `O(n*m)`: `(20k, 4k)` took `+735 ms` |
+| `HasEdgePairDefect` (via `HasDefect(Paths64)`) | `m` parallel diagonal strips (`4m` overlapping boxes) | `m = 1k / 2k / 4k / 8k` | `7.2 / 6.9 / 15.2 / 39.6` | `43,059 / 93,119 / 200,239 / 428,479` | BVH `O(E²)` box overlap: `8k` thin strips took `14.2 s` (`1.3 s` master); `Clipper64.Execute` repair on vs off at `m = 1k..8k`: `39.5 / 99.9 / 551.0 / 1694.4` vs `22.6 / 179.1 / 212.8 / 1586.0 ms` |
 
 ## Root Causes & Procedural Fixtures
 
 All failures occurred in `Clipper2`. Every fix has procedural unit tests in `tests/geometry3Sharp.Clipper2.Tests/Clipper2RealDataRegressionTests.cs`:
 
 - **Exact 192-bit area, slope, and intersection predicates (`Clipper.Core.cs`, `Clipper.Engine.cs`, `ClipperFrame.cs`, `Clipper2Polygons.cs`):** Replaced `double` shoelace areas, slope `TopX` products, `GetLineIntersectPt`, and `SegsIntersect` with `Int192` / `BigInteger` exact evaluation guarded by proved error-bounded IEEE `double` fast filters (and `UInt128.DivRem` on `.NET 7+`). Added `[long.MinValue, long.MaxValue]` saturation in `RoundAddMulDivToEven` and horizontal `TopX` (`topY == botY`).
-- **Exact planar post-repair & AVL sweep hierarchy (`Clipper.PlanarRepair.cs`, `Clipper.Engine.cs`):** Added `ClipperPlanarRepair.HasDefect`, `RepairPaths`, and `RepairTree` after `Clipper64.Execute`. When downstream scanbeam rounding leaves proper crossings, T-junctions, collinear overlaps, inverted/degenerate rings, or vertex-pinch crossings, exact iterated unit-pixel snap-rounding and DCEL extraction with per-vertex `useExactPairAtVert` bijection checks restore valid planar nesting (`106 -> 0` defects). Both exterior-face winding and hole/outer hierarchy use an exact `O((E+C) log E)` flat-array AVL Y-sweep.
+- **Exact planar post-repair & AVL sweep hierarchy (`Clipper.PlanarRepair.cs`, `Clipper.Engine.cs`):** Added `ClipperPlanarRepair.HasDefect`, `RepairPaths`, and `RepairTree` after `Clipper64.Execute`. When downstream scanbeam rounding leaves proper crossings, T-junctions, collinear overlaps, inverted/degenerate rings, or vertex-pinch crossings, exact iterated unit-pixel snap-rounding and DCEL extraction with per-vertex `useExactPairAtVert` bijection checks restore valid planar nesting (`106 -> 0` defects). Edge-pair defect detection (`HasEdgePairDefect`), exterior-face winding, and hole/outer hierarchy all use exact `O(E log E)` / `O((E+C) log E)` flat-array AVL Y-sweeps.
 - **Generalized Morton spatial tree union (`Clipper2Polygons.cs`):** Extended `TryExecuteSpatialTreeUnion` (`SpatialTreeUnionThreshold = 2048`, `SpatialTreeMaxOtherPaths = 256`) to isolate touching convex-positive triangles alongside negative/non-convex slivers and merge non-touching Morton-ordered leaves hierarchically, cutting silhouette union P95/Max latencies up to 10x.
 
 ## Weakest Point

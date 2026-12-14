@@ -140,10 +140,22 @@ namespace RealData2DBenchmark
             var ctorTree = tPolyTree64.GetConstructor(Type.EmptyTypes)!;
             var treeAddChild = tPolyPath64.GetMethod("AddChild", new[] { tPath64 })!;
 
+            var tClipper64 = asm.GetType("g3.Clipper2.Vendored.Clipper64", true)!;
+            var tClipType = asm.GetType("g3.Clipper2.Vendored.ClipType", true)!;
+            var tFillRule = asm.GetType("g3.Clipper2.Vendored.FillRule", true)!;
+            var ctorClipper = tClipper64.GetConstructor(Type.EmptyTypes)!;
+            var addSubject = tClipper64.GetMethod("AddSubject", new[] { tPaths64 })!;
+            var executePaths = tClipper64.GetMethod("Execute", new[] { tClipType, tFillRule, tPaths64 })!;
+            object clipUnion = Enum.Parse(tClipType, "Union");
+            object fillNonZero = Enum.Parse(tFillRule, "NonZero");
+
             var repairPaths = tRepair.GetMethod("RepairPaths", BindingFlags.Public | BindingFlags.Static, null, new[] { tPaths64, typeof(bool), typeof(int) }, null)!;
             var hasDefectTree = tRepair.GetMethod("HasDefect", BindingFlags.Public | BindingFlags.Static, null, new[] { tPolyTree64 }, null)!;
+            var hasDefectPaths = tRepair.GetMethod("HasDefect", BindingFlags.Public | BindingFlags.Static, null, new[] { tPaths64 }, null)!;
             var fOutOps = tRepair.GetField("LastOutsideFaceSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
             var fDefOps = tRepair.GetField("LastHasDefectSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var fEdgeOps = tRepair.GetField("LastHasDefectEdgeSweepOps", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var fDisable = tRepair.GetField("DisableForTesting", BindingFlags.NonPublic | BindingFlags.Static);
 
             object MakePath(params long[] coords)
             {
@@ -200,9 +212,29 @@ namespace RealData2DBenchmark
                 return tree;
             }
 
+            object BuildDiagonalStrips(int mStrips)
+            {
+                const long L = 1000000L;
+                object paths = ctorPaths.Invoke(new object[] { mStrips });
+                for (int k = 0; k < mStrips; ++k)
+                {
+                    long shift = k * 4L;
+                    addPath.Invoke(paths, new[] {
+                        MakePath(shift, 0L, shift + 2L, 0L, L + shift + 2L, L, L + shift, L)
+                    });
+                }
+                return paths;
+            }
+
             // JIT warmup
             repairPaths.Invoke(null, new[] { BuildIslands(100), (object)false, (object)20 });
             hasDefectTree.Invoke(null, new[] { BuildOuterWithHoles(200, 20) });
+            hasDefectPaths.Invoke(null, new[] { BuildDiagonalStrips(100) });
+            {
+                object cw = ctorClipper.Invoke(null);
+                addSubject.Invoke(cw, new[] { BuildDiagonalStrips(100) });
+                executePaths.Invoke(cw, new[] { clipUnion, fillNonZero, ctorPaths.Invoke(new object[] { 100 }) });
+            }
 
             Console.WriteLine("=== ExtractBoundaryCyclesDcel (Islands + Bowtie) Scaling ===");
             foreach (int c in new[] { 2000, 4000, 8000, 16000, 32000 })
@@ -224,6 +256,49 @@ namespace RealData2DBenchmark
                 sw.Stop();
                 long ops = (long)fDefOps.GetValue(null)!;
                 Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "(n={0,5}, m={1,4}): defect={2}, ms={3,8:F2}, sweepOps={4,10}", n, m, defect, sw.Elapsed.TotalMilliseconds, ops));
+            }
+
+            Console.WriteLine("=== HasEdgePairDefect (Parallel Diagonal Strips) Scaling ===");
+            foreach (int m in new[] { 1000, 2000, 4000, 8000 })
+            {
+                object strips = BuildDiagonalStrips(m);
+                var swDef = Stopwatch.StartNew();
+                bool defect = (bool)hasDefectPaths.Invoke(null, new[] { strips })!;
+                swDef.Stop();
+                long edgeOps = fEdgeOps != null ? (long)fEdgeOps.GetValue(null)! : -1L;
+
+                object outOn = ctorPaths.Invoke(new object[] { m });
+                object cOn = ctorClipper.Invoke(null);
+                addSubject.Invoke(cOn, new[] { strips });
+                var swOn = Stopwatch.StartNew();
+                executePaths.Invoke(cOn, new[] { clipUnion, fillNonZero, outOn });
+                swOn.Stop();
+
+                double offMs = -1.0;
+                if (fDisable != null)
+                {
+                    bool prev = (bool)fDisable.GetValue(null)!;
+                    fDisable.SetValue(null, true);
+                    try
+                    {
+                        object outOff = ctorPaths.Invoke(new object[] { m });
+                        object cOff = ctorClipper.Invoke(null);
+                        addSubject.Invoke(cOff, new[] { strips });
+                        var swOff = Stopwatch.StartNew();
+                        executePaths.Invoke(cOff, new[] { clipUnion, fillNonZero, outOff });
+                        swOff.Stop();
+                        offMs = swOff.Elapsed.TotalMilliseconds;
+                    }
+                    finally
+                    {
+                        fDisable.SetValue(null, prev);
+                    }
+                }
+
+                Console.WriteLine(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "m={0,4}: defect={1}, hasDefectMs={2,8:F2}, edgeSweepOps={3,10}, execOnMs={4,8:F2}, execOffMs={5,8:F2}",
+                    m, defect, swDef.Elapsed.TotalMilliseconds, edgeOps, swOn.Elapsed.TotalMilliseconds, offMs));
             }
             return 0;
         }

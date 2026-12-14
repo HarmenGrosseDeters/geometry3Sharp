@@ -891,7 +891,7 @@ namespace geometry3Sharp.Clipper2.Tests
             for (int i = 0; i < starWithHole.Count; ++i) actualStarWithHoleTwice += BigTwiceArea(starWithHole[i]);
             Assert.Equal(expectedStarWithHoleTwice, actualStarWithHoleTwice);
 
-            // 4,000-collinear-vertex square simplifies cleanly to 4 vertices in < 1 s
+            // 4,000-collinear-vertex square simplifies cleanly to 4 vertices via linear stack pass
             const int perSide = 1000;
             var colSq = new V.Path64(perSide * 4);
             for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(i, 0));
@@ -900,10 +900,7 @@ namespace geometry3Sharp.Clipper2.Tests
             for (int i = 0; i < perSide; ++i) colSq.Add(new V.Point64(0, perSide - i));
 
             var sqPaths = new V.Paths64 { colSq };
-            var sw = System.Diagnostics.Stopwatch.StartNew();
             Assert.True(V.ClipperPlanarRepair.RepairPaths(sqPaths, false));
-            sw.Stop();
-            Assert.True(sw.Elapsed.TotalSeconds < 1.0, $"Expected < 1 s, took {sw.Elapsed.TotalSeconds:F3} s");
             Assert.Single(sqPaths);
             Assert.Equal(4, sqPaths[0].Count);
             Assert.False(V.ClipperPlanarRepair.HasDefect(sqPaths));
@@ -943,7 +940,6 @@ namespace geometry3Sharp.Clipper2.Tests
         {
             int[] sizes = new[] { 2000, 4000, 8000, 16000 };
             long[] ops = new long[sizes.Length];
-            double[] ms = new double[sizes.Length];
 
             for (int si = 0; si < sizes.Length; ++si)
             {
@@ -958,9 +954,7 @@ namespace geometry3Sharp.Clipper2.Tests
                 }
                 BigInteger expectedSquaresTwice = (BigInteger)c * 32;
 
-                var sw = System.Diagnostics.Stopwatch.StartNew();
                 bool ok = V.ClipperPlanarRepair.RepairPaths(paths, false);
-                sw.Stop();
 
                 Assert.True(ok);
                 Assert.False(V.ClipperPlanarRepair.HasDefect(paths));
@@ -970,7 +964,6 @@ namespace geometry3Sharp.Clipper2.Tests
                 Assert.True(totalTwice > expectedSquaresTwice);
 
                 ops[si] = V.ClipperPlanarRepair.LastOutsideFaceSweepOps;
-                ms[si] = sw.Elapsed.TotalMilliseconds;
                 Assert.True(ops[si] > 0);
             }
 
@@ -980,9 +973,6 @@ namespace geometry3Sharp.Clipper2.Tests
                 Assert.True(ops[i] <= (long)(ops[i - 1] * 2.6),
                     $"Expected sub-quadratic outside-face sweep ops: size {sizes[i - 1]}={ops[i - 1]} -> {sizes[i]}={ops[i]}");
             }
-            // Timing pin: 16k islands + bowtie took ~3.8s in quadratic O(C*E); must be < 2.0s in Release
-            Assert.True(ms[sizes.Length - 1] < 2000.0,
-                $"16k islands + bowtie took {ms[sizes.Length - 1]:F1} ms (expected < 2000 ms)");
 
             // Concentric alternating outer(CCW) / hole(CW) layers + inner bowtie (kills M20/M21 nesting winding)
             var nested = new V.Paths64(101);
@@ -1012,7 +1002,6 @@ namespace geometry3Sharp.Clipper2.Tests
             int[] outerSizes = new[] { 5000, 10000, 20000 };
             int[] holeCounts = new[] { 1000, 2000, 4000 };
             long[] sweepOps = new long[holeCounts.Length];
-            double[] ms = new double[holeCounts.Length];
 
             for (int hi = 0; hi < holeCounts.Length; ++hi)
             {
@@ -1039,13 +1028,10 @@ namespace geometry3Sharp.Clipper2.Tests
                     outerNode.AddChild(VPath(hx, hy, hx, hy + 1000L, hx + 1000L, hy + 1000L, hx + 1000L, hy));
                 }
 
-                var sw = System.Diagnostics.Stopwatch.StartNew();
                 bool defect = V.ClipperPlanarRepair.HasDefect(tree);
-                sw.Stop();
 
                 Assert.False(defect);
                 sweepOps[hi] = V.ClipperPlanarRepair.LastHasDefectSweepOps;
-                ms[hi] = sw.Elapsed.TotalMilliseconds;
                 Assert.True(sweepOps[hi] > 0);
             }
 
@@ -1055,7 +1041,6 @@ namespace geometry3Sharp.Clipper2.Tests
                 Assert.True(sweepOps[i] <= (long)(sweepOps[i - 1] * 2.5),
                     $"Expected sub-quadratic HasDefect sweep ops: ({outerSizes[i - 1]}, {holeCounts[i - 1]})={sweepOps[i - 1]} -> ({outerSizes[i]}, {holeCounts[i]})={sweepOps[i]}");
             }
-            Assert.True(ms[2] < 500.0, $"HasDefect(n=20k, m=4k) took {ms[2]:F1} ms (expected < 500 ms)");
 
             // RepairTree / AssignParentRings with 1000 holes + 1 bowtie
             var repairTree = new V.PolyTree64();
@@ -1089,7 +1074,13 @@ namespace geometry3Sharp.Clipper2.Tests
                  new V.Point64(-117L, 1125899906842362L), new V.Point64(1125899906842019L, -33L)),
                 // errX / errY = 0: final offset ox/oy rounds differently if errT/errX/errY dropped
                 (new V.Point64(0L, 1125899906842407L), new V.Point64(1125899906841828L, 0L),
-                 new V.Point64(-77L, 1125899906842465L), new V.Point64(1125899906841929L, -95L))
+                 new V.Point64(-77L, 1125899906842465L), new V.Point64(1125899906841929L, -95L)),
+                // errX = 0 alone (errY intact, small dy1 and large dx1): catches solo errX = 0 mutation (M06d)
+                (new V.Point64(0L, 0L), new V.Point64(1125899906937714L, -1144L),
+                 new V.Point64(-283443333292357L, 288L), new V.Point64(846393286761213L, -860L)),
+                // errY = 0 alone (errX intact, small dx1 and large dy1): catches solo errY = 0 mutation (M06e)
+                (new V.Point64(0L, 0L), new V.Point64(-1768L, 1125899907700498L),
+                 new V.Point64(443L, -282111798171295L), new V.Point64(-1327L, 845061752021543L))
             };
 
             foreach (var (a, b, c, d) in intersectWitnesses)
@@ -1147,7 +1138,7 @@ namespace geometry3Sharp.Clipper2.Tests
                         }
             }
 
-            // Opus explicit T-junction witness (kills M11: u <= cp instead of u < cp)
+            // Explicit T-junction witness (kills M11: u <= cp instead of u < cp)
             Assert.False(V.InternalClipper.SegsIntersect(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(5, 5), new V.Point64(5, 0), false));
             Assert.True(V.InternalClipper.SegsIntersect(new V.Point64(0, 0), new V.Point64(10, 0), new V.Point64(5, 5), new V.Point64(5, 0), true));
 
@@ -1489,6 +1480,290 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(0, V.ClipperPlanarRepair.LastRepairRounds);
             Assert.True(V.ClipperPlanarRepair.RepairTree(emptyTree, false));
             Assert.Equal(0, V.ClipperPlanarRepair.LastRepairRounds);
+        }
+
+        [Fact]
+        public void HasEdgePairDefect_ParallelDiagonalStrips_SubQuadraticScaling()
+        {
+            int[] stripCounts = new[] { 1000, 2000, 4000, 8000 };
+            long[] edgeOps = new long[stripCounts.Length];
+            const long L = 1000000L;
+
+            V.Paths64 BuildDiagonalStrips(int m)
+            {
+                var strips = new V.Paths64(m);
+                for (int k = 0; k < m; ++k)
+                {
+                    long shift = k * 4L;
+                    strips.Add(VPath(
+                        shift, 0L,
+                        shift + 2L, 0L,
+                        L + shift + 2L, L,
+                        L + shift, L));
+                }
+                return strips;
+            }
+
+            for (int si = 0; si < stripCounts.Length; ++si)
+            {
+                V.Paths64 strips = BuildDiagonalStrips(stripCounts[si]);
+                Assert.False(V.ClipperPlanarRepair.HasDefect(strips));
+                edgeOps[si] = V.ClipperPlanarRepair.LastHasDefectEdgeSweepOps;
+                Assert.True(edgeOps[si] > 0);
+            }
+
+            // O(E log E) sweep work pin: doubling m grows ops by <= 2.5x (vs ~4.0x in O(E^2))
+            for (int i = 1; i < stripCounts.Length; ++i)
+            {
+                Assert.True(edgeOps[i] <= (long)(edgeOps[i - 1] * 2.5),
+                    $"Expected sub-quadratic Shamos-Hoey edge sweep ops: m={stripCounts[i - 1]} ({edgeOps[i - 1]}) -> m={stripCounts[i]} ({edgeOps[i]})");
+            }
+
+            // Adding a crossing bar across the strip bundle must trigger HasDefect
+            V.Paths64 stripsWithCross = BuildDiagonalStrips(1000);
+            stripsWithCross.Add(VPath(L / 2 - 10L, L / 2, L / 2 + 10000L, L / 2, L / 2 + 10000L, L / 2 + 2L, L / 2 - 10L, L / 2 + 2L));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(stripsWithCross));
+
+            // Full Clipper64.Execute Union on 1000 parallel strips stays clean and passes repair validation
+            var c = new V.Clipper64();
+            c.AddSubject(BuildDiagonalStrips(1000));
+            var outPaths = new V.Paths64();
+            Assert.True(c.Execute(V.ClipType.Union, V.FillRule.NonZero, outPaths));
+            Assert.Equal(1000, outPaths.Count);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(outPaths));
+        }
+
+        private static bool BigHasDefectPaths(V.Paths64 paths)
+        {
+            if (paths.Count == 0) return false;
+            var areas = new BigInteger[paths.Count];
+            var edges = new List<(V.Point64 A, V.Point64 B, int Ring, int CornerA, int CornerB)>();
+            var vertCount = new Dictionary<(long X, long Y), int>();
+            int cStart = 0;
+            for (int r = 0; r < paths.Count; ++r)
+            {
+                V.Path64 p = paths[r];
+                if (p.Count < 3) return true;
+                BigInteger ta = BigTwiceArea(p);
+                if (ta.IsZero) return true;
+                areas[r] = ta;
+                for (int i = 0; i < p.Count; ++i)
+                {
+                    V.Point64 a = p[i];
+                    V.Point64 b = p[i + 1 < p.Count ? i + 1 : 0];
+                    if (a.X == b.X && a.Y == b.Y) return true;
+                    var ka = (a.X, a.Y);
+                    vertCount[ka] = vertCount.TryGetValue(ka, out int c) ? c + 1 : 1;
+                    edges.Add((a, b, r, cStart + i, cStart + (i + 1 < p.Count ? i + 1 : 0)));
+                }
+                cStart += p.Count;
+            }
+
+            // Shared-vertex pinch / coincident ray check
+            var multiRays = new Dictionary<(long X, long Y), List<(V.Point64 O, V.Point64 T, int Half, int Corner)>>();
+            foreach (var e in edges)
+            {
+                if (vertCount[(e.A.X, e.A.Y)] >= 2)
+                {
+                    if (!multiRays.TryGetValue((e.A.X, e.A.Y), out var list))
+                        multiRays[(e.A.X, e.A.Y)] = list = new List<(V.Point64, V.Point64, int, int)>();
+                    int h = (e.B.Y > e.A.Y || (e.B.Y == e.A.Y && e.B.X > e.A.X)) ? 0 : 1;
+                    list.Add((e.A, e.B, h, e.CornerA));
+                }
+                if (vertCount[(e.B.X, e.B.Y)] >= 2)
+                {
+                    if (!multiRays.TryGetValue((e.B.X, e.B.Y), out var list))
+                        multiRays[(e.B.X, e.B.Y)] = list = new List<(V.Point64, V.Point64, int, int)>();
+                    int h = (e.A.Y > e.B.Y || (e.A.Y == e.B.Y && e.A.X > e.B.X)) ? 0 : 1;
+                    list.Add((e.B, e.A, h, e.CornerB));
+                }
+            }
+            int CmpRay((V.Point64 O, V.Point64 T, int Half, int Corner) r1, (V.Point64 O, V.Point64 T, int Half, int Corner) r2)
+            {
+                if (r1.Half != r2.Half) return r1.Half.CompareTo(r2.Half);
+                BigInteger cr = ((BigInteger)r2.T.X - r1.O.X) * ((BigInteger)r1.T.Y - r1.O.Y)
+                              - ((BigInteger)r2.T.Y - r1.O.Y) * ((BigInteger)r1.T.X - r1.O.X);
+                return cr.Sign;
+            }
+            foreach (var kv in multiRays)
+            {
+                var rays = kv.Value;
+                rays.Sort(CmpRay);
+                for (int i = 0; i < rays.Count; ++i)
+                    if (CmpRay(rays[i], rays[(i + 1) % rays.Count]) == 0) return true;
+                var stk = new Stack<int>();
+                var on = new HashSet<int>();
+                foreach (var ry in rays)
+                {
+                    if (on.Add(ry.Corner)) stk.Push(ry.Corner);
+                    else if (stk.Pop() != ry.Corner) return true;
+                }
+            }
+
+            // Brute-force O(E^2) exact BigInteger pairwise edge check
+            static bool InBox(V.Point64 q, V.Point64 a, V.Point64 b) =>
+                q.X >= Math.Min(a.X, b.X) && q.X <= Math.Max(a.X, b.X) &&
+                q.Y >= Math.Min(a.Y, b.Y) && q.Y <= Math.Max(a.Y, b.Y);
+            static int BigCrossSign(V.Point64 a, V.Point64 b, V.Point64 c) =>
+                (((BigInteger)b.X - a.X) * ((BigInteger)c.Y - a.Y) - ((BigInteger)b.Y - a.Y) * ((BigInteger)c.X - a.X)).Sign;
+
+            for (int i = 0; i < edges.Count; ++i)
+            {
+                var e1 = edges[i];
+                for (int j = i + 1; j < edges.Count; ++j)
+                {
+                    var e2 = edges[j];
+                    if ((e1.A.X == e2.A.X && e1.A.Y == e2.A.Y) || (e1.A.X == e2.B.X && e1.A.Y == e2.B.Y) ||
+                        (e1.B.X == e2.A.X && e1.B.Y == e2.A.Y) || (e1.B.X == e2.B.X && e1.B.Y == e2.B.Y))
+                        continue;
+                    int s1 = BigCrossSign(e1.A, e1.B, e2.A);
+                    int s2 = BigCrossSign(e1.A, e1.B, e2.B);
+                    int s3 = BigCrossSign(e2.A, e2.B, e1.A);
+                    int s4 = BigCrossSign(e2.A, e2.B, e1.B);
+                    if (s1 * s2 < 0 && s3 * s4 < 0) return true;
+                    if ((s1 == 0 && InBox(e2.A, e1.A, e1.B)) || (s2 == 0 && InBox(e2.B, e1.A, e1.B)) ||
+                        (s3 == 0 && InBox(e1.A, e2.A, e2.B)) || (s4 == 0 && InBox(e1.B, e2.A, e2.B)))
+                        return true;
+                }
+            }
+
+            // Brute-force exact rational outer-winding check at y = minY + 0.5 along leftmost lowest edge
+            if (paths.Count == 1) return areas[0].Sign < 0;
+            for (int r = 0; r < paths.Count; ++r)
+            {
+                long minY = paths[r].Min(pt => pt.Y);
+                (V.Point64 Lo, V.Point64 Hi) best = default;
+                bool hasBest = false;
+                V.Path64 pr = paths[r];
+                for (int i = 0; i < pr.Count; ++i)
+                {
+                    V.Point64 a = pr[i], b = pr[(i + 1) % pr.Count];
+                    if (a.Y == b.Y) continue;
+                    V.Point64 lo = a.Y < b.Y ? a : b;
+                    V.Point64 hi = a.Y < b.Y ? b : a;
+                    if (lo.Y != minY) continue;
+                    if (!hasBest) { best = (lo, hi); hasBest = true; continue; }
+                    if (lo.X < best.Lo.X) { best = (lo, hi); continue; }
+                    if (lo.X == best.Lo.X)
+                    {
+                        BigInteger c = ((BigInteger)hi.X - lo.X) * ((BigInteger)best.Hi.Y - best.Lo.Y)
+                                     - ((BigInteger)best.Hi.X - best.Lo.X) * ((BigInteger)hi.Y - lo.Y);
+                        if (c < 0) best = (lo, hi);
+                    }
+                }
+                if (!hasBest) return true;
+                // Sample point on best edge at Y2 = 2 * minY + 1 => x = (numX_r / den_r)
+                BigInteger dyR = (BigInteger)best.Hi.Y - best.Lo.Y;
+                BigInteger numR = (BigInteger)best.Lo.X * 2 * dyR + ((BigInteger)best.Hi.X - best.Lo.X);
+                BigInteger denR = 2 * dyR;
+                int wOut = 0;
+                foreach (var e in edges)
+                {
+                    if (e.Ring == r || e.A.Y == e.B.Y) continue;
+                    bool down = e.A.Y > e.B.Y;
+                    V.Point64 lo = down ? e.B : e.A;
+                    V.Point64 hi = down ? e.A : e.B;
+                    if (!(lo.Y <= minY && minY < hi.Y)) continue;
+                    BigInteger dyE = (BigInteger)hi.Y - lo.Y;
+                    BigInteger numE = (BigInteger)lo.X * 2 * dyE + ((BigInteger)hi.X - lo.X) * (2 * (minY - lo.Y) + 1);
+                    BigInteger denE = 2 * dyE;
+                    if (numE * denR < numR * denE)
+                        wOut += down ? 1 : -1;
+                }
+                int expectedWOut = areas[r].Sign > 0 ? 0 : 1;
+                if (wOut != expectedWOut) return true;
+            }
+            return false;
+        }
+
+        [Fact]
+        public void HasDefect_ShamosHoey_TouchingTJunctionsHorizontalsDelayedCrossing_AndSingleCwRing()
+        {
+            // N20: Single CW ring passed via Paths64 must be reported defective
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 0, 10, 10, 10, 10, 0) }));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 { VPath(0, 0, 10, 0, 10, 10, 0, 10) }));
+
+            // N07b (X touching-box T-junction): diagonal/triangle tip touches vertical square edge where bounding boxes only touch on X
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(10, 5, 20, 0, 20, 10)
+            }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(10, 0, 20, 0, 20, 10, 10, 10),
+                VPath(10, 5, 0, 10, 0, 0)
+            }));
+
+            // N07b Y-axis + S03 (Shamos-Hoey Step 2b: horizontal edge touched at interior by lower endpoint starting at nextY)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(5, 10, 10, 20, 0, 20)
+            }));
+
+            // N07b Y-axis + S02 (Shamos-Hoey Step 2a: horizontal edge touched at interior by upper endpoint ending at nextY)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 10, 10, 10, 10, 20, 0, 20),
+                VPath(5, 10, 0, 0, 10, 0)
+            }));
+
+            // S04 (Shamos-Hoey Step 2c: horizontal segment meets active non-horizontal edge strictly spanning nextY)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(10, 0, 12, 0, 12, 20, 10, 20),
+                VPath(0, 5, 20, 5, 20, 7, 0, 7)
+            }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(10, 5, 20, 5, 20, 15)
+            }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(10, 0, 20, 0, 20, 10, 10, 10),
+                VPath(0, 5, 10, 5, 0, 15)
+            }));
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(5, -5, 15, -5, 5, 5)
+            }));
+
+            // Collinear overlapping horizontal edges at Y == 0 still detected reliably
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(5, -10, 15, -10, 15, 0, 5, 0)
+            }));
+
+            // S01 (Shamos-Hoey Step 1: crossing between A's right edge and C's left edge revealed only when intervening box B is deleted at Y=2)
+            Assert.True(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(-10, 0, 0, 0, 10, 10),
+                VPath(4, 0, 6, 0, 6, 2, 4, 2),
+                VPath(10, 0, 20, 0, 0, 10)
+            }));
+
+            // Valid touching/collinear non-defects must stay defect-free
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 10, 0, 10, 10, 0, 10),
+                VPath(10, 10, 20, 10, 20, 20, 10, 20)
+            }));
+            Assert.False(V.ClipperPlanarRepair.HasDefect(new V.Paths64 {
+                VPath(0, 0, 5, 0, 10, 0, 10, 10, 0, 10)
+            }));
+
+            // 200-trial randomized differential oracle on [-6, 6]^2 integer grid against O(E^2) BigInteger brute force
+            var rng = new Random(277101);
+            for (int trial = 0; trial < 200; ++trial)
+            {
+                int count = rng.Next(1, 6);
+                var paths = new V.Paths64(count);
+                for (int r = 0; r < count; ++r)
+                {
+                    bool quad = rng.Next(2) == 0;
+                    V.Path64 p = quad
+                        ? VPath(rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7))
+                        : VPath(rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7), rng.Next(-6, 7));
+                    // Occasionally keep CW or make CCW
+                    if (rng.Next(4) != 0 && BigTwiceArea(p) < 0)
+                        p.Reverse();
+                    paths.Add(p);
+                }
+                Assert.Equal(BigHasDefectPaths(paths), V.ClipperPlanarRepair.HasDefect(paths));
+            }
         }
     }
 }

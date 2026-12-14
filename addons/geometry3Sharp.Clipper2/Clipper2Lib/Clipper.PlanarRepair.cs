@@ -13,7 +13,7 @@ namespace g3.Clipper2.Vendored
 {
   /// <summary>
   /// Exact integer-lattice validation and self-intersection / overlap repair for Clipper64 outputs.
-  /// Leaves valid PolyTree64 and Paths64 outputs bit-identical; repairs integer-rounding crossings,
+  /// Leaves defect-free PolyTree64 and Paths64 outputs unchanged; repairs integer-rounding crossings,
   /// vertex-pinch crossings, T-junctions, collinear overlaps, and degenerate fragments via exact
   /// iterated integer-grid snap-rounding and planar DCEL winding-number face extraction.
   /// </summary>
@@ -24,6 +24,7 @@ namespace g3.Clipper2.Vendored
     [ThreadStatic] internal static int LastRepairRounds;
     [ThreadStatic] internal static long LastOutsideFaceSweepOps;
     [ThreadStatic] internal static long LastHasDefectSweepOps;
+    [ThreadStatic] internal static long LastHasDefectEdgeSweepOps;
     // Optional per-thread repair area log (null by default -> zero overhead).
     // When non-null, appends 4 doubles per successful repair: preGridSq, postGridSq, absDeltaGridSq, signedDeltaGridSq.
     [ThreadStatic] internal static List<double>? RepairEventLog;
@@ -191,6 +192,7 @@ namespace g3.Clipper2.Vendored
       if (rings.Count == 0)
       {
         LastHasDefectSweepOps = 0;
+        LastHasDefectEdgeSweepOps = 0;
         return false;
       }
       return HasDefectInternal(rings, checkHierarchy: true);
@@ -201,6 +203,7 @@ namespace g3.Clipper2.Vendored
       if (paths.Count == 0)
       {
         LastHasDefectSweepOps = 0;
+        LastHasDefectEdgeSweepOps = 0;
         return false;
       }
       var rings = new List<RingInfo>(paths.Count);
@@ -270,6 +273,7 @@ namespace g3.Clipper2.Vendored
     private static bool HasDefectInternal(List<RingInfo> rings, bool checkHierarchy)
     {
       LastHasDefectSweepOps = 0;
+      LastHasDefectEdgeSweepOps = 0;
       int totalSegs = 0;
       for (int r = 0; r < rings.Count; ++r)
       {
@@ -330,12 +334,8 @@ namespace g3.Clipper2.Vendored
       if (HasVertexPinchDefect(segs, vertCounts))
         return true;
 
-      // Build BVH and check all segment-pair proper crossings, vertex-on-interior, and collinear overlaps
-      int[] order = new int[segs.Length];
-      for (int i = 0; i < order.Length; ++i) order[i] = i;
-      var nodes = new List<BvhNode>(segs.Length * 2);
-      BuildBvh(segs, order, 0, order.Length, nodes);
-      if (HasEdgePairDefect(segs, order, nodes))
+      // Exact O(E log E) Shamos-Hoey Y-sweep checks all crossings, vertex-on-interior T-junctions, and collinear overlaps
+      if (HasEdgePairDefect(segs))
         return true;
 
       // All boundaries are clean, simple, and non-crossing. Verify nesting & zero region overlap via exact witnesses.
@@ -426,43 +426,194 @@ namespace g3.Clipper2.Vendored
       return false;
     }
 
-    private static bool HasEdgePairDefect(Seg[] segs, int[] order, List<BvhNode> nodes)
+    private static bool HasEdgePairDefect(Seg[] segs)
     {
-      int[] stack = new int[128];
-      for (int i = 0; i < segs.Length; ++i)
-      {
-        Seg s1 = segs[i];
-        int sp = 0;
-        stack[sp++] = 0;
-        while (sp > 0)
-        {
-          BvhNode node = nodes[stack[--sp]];
-          if (node.MaxX < s1.MinX || node.MinX > s1.MaxX ||
-              node.MaxY < s1.MinY || node.MinY > s1.MaxY)
-            continue;
+      int segCount = segs.Length;
+      if (segCount < 2) return false;
 
-          if (node.RightOrCount < 0)
+      int nonHorzCount = 0;
+      int horzCount = 0;
+      for (int i = 0; i < segCount; ++i)
+      {
+        if (segs[i].A.Y != segs[i].B.Y) nonHorzCount++;
+        else horzCount++;
+      }
+
+      var sweepEdges = new SweepEdge[nonHorzCount];
+      int[] horzOrder = horzCount > 0 ? new int[horzCount] : Array.Empty<int>();
+      int ne = 0;
+      int he = 0;
+      for (int i = 0; i < segCount; ++i)
+      {
+        Seg s = segs[i];
+        if (s.A.Y != s.B.Y)
+        {
+          bool down = s.A.Y > s.B.Y;
+          sweepEdges[ne++] = new SweepEdge
           {
-            int start = node.LeftOrStart;
-            int end = start + (~node.RightOrCount);
-            for (int k = start; k < end; ++k)
+            Lo = down ? s.B : s.A,
+            Hi = down ? s.A : s.B,
+            Payload = i,
+            IsDownward = down
+          };
+        }
+        else
+        {
+          horzOrder[he++] = i;
+        }
+      }
+
+      int[] insOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      int[] delOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      for (int i = 0; i < nonHorzCount; ++i)
+      {
+        insOrder[i] = i;
+        delOrder[i] = i;
+      }
+      if (nonHorzCount > 1)
+      {
+        Array.Sort(insOrder, new SweepLoYXComparer(sweepEdges));
+        Array.Sort(delOrder, new SweepHiYXComparer(sweepEdges));
+      }
+      if (horzCount > 1)
+        Array.Sort(horzOrder, new HorzSegComparer(segs));
+
+      AvlNode[] avlNodes = nonHorzCount > 0 ? new AvlNode[nonHorzCount] : Array.Empty<AvlNode>();
+      int[] stack = new int[64];
+      bool[] leftStack = new bool[64];
+      int[] popStack = new int[64];
+      int root = -1;
+      int iIdx = 0;
+      int dIdx = 0;
+      int hIdx = 0;
+      long ops = 0;
+
+      try
+      {
+        while (dIdx < nonHorzCount || iIdx < nonHorzCount || hIdx < horzCount)
+        {
+          long nextY = long.MaxValue;
+          if (dIdx < nonHorzCount && sweepEdges[delOrder[dIdx]].Hi.Y < nextY)
+            nextY = sweepEdges[delOrder[dIdx]].Hi.Y;
+          if (iIdx < nonHorzCount && sweepEdges[insOrder[iIdx]].Lo.Y < nextY)
+            nextY = sweepEdges[insOrder[iIdx]].Lo.Y;
+          if (hIdx < horzCount && segs[horzOrder[hIdx]].MinY < nextY)
+            nextY = segs[horzOrder[hIdx]].MinY;
+
+          int dEnd = dIdx;
+          while (dEnd < nonHorzCount && sweepEdges[delOrder[dEnd]].Hi.Y == nextY)
+            dEnd++;
+          int iEnd = iIdx;
+          while (iEnd < nonHorzCount && sweepEdges[insOrder[iEnd]].Lo.Y == nextY)
+            iEnd++;
+          int hEnd = hIdx;
+          while (hEnd < horzCount && segs[horzOrder[hEnd]].MinY == nextY)
+            hEnd++;
+
+          // Step 1: Delete segments ending at nextY and test newly adjacent neighbors
+          int dStart = dIdx;
+          for (int di = dStart; di < dEnd; ++di)
+          {
+            int edgeId = delOrder[di];
+            root = AvlDeleteWithNeighbors(
+              sweepEdges, avlNodes, root, edgeId,
+              ref stack, ref leftStack, ref popStack,
+              out bool found, out int pred, out int succ, ref ops);
+            if (!found)
+              return true; // tree key mismatch implies an earlier crossing inverted active edge order
+            if (pred >= 0 && succ >= 0)
             {
-              int j = order[k];
-              if (j <= i) continue;
-              if (EdgesHaveDefect(in s1, in segs[j]))
+              ops++;
+              if (EdgesHaveDefect(in segs[sweepEdges[pred].Payload], in segs[sweepEdges[succ].Payload]))
                 return true;
             }
           }
-          else
+          dIdx = dEnd;
+
+          // Step 2: Check horizontal segments at Y == nextY before inserting edges starting at nextY.
+          // Closed pinch-free rings satisfy HasVertexPinchDefect == false, so any overlapping horizontal pair
+          // extends to maximal chains with at least one chain endpoint strictly inside an edge of the other,
+          // which is deterministically caught by the endpoint merges (2a/2b) below.
+          if (hIdx < hEnd)
           {
-            if (sp + 2 >= stack.Length)
-              Array.Resize(ref stack, stack.Length * 2);
-            stack[sp++] = node.LeftOrStart;
-            stack[sp++] = node.RightOrCount;
+            int hp;
+
+            // 2a: Horizontal vs upper endpoints ending at Y == nextY (both sorted by X)
+            hp = hIdx;
+            for (int di = dStart; di < dEnd; ++di)
+            {
+              int edgeId = delOrder[di];
+              long x = sweepEdges[edgeId].Hi.X;
+              while (hp < hEnd && segs[horzOrder[hp]].MaxX <= x)
+                hp++;
+              if (hp >= hEnd) break;
+              ops++;
+              if (segs[horzOrder[hp]].MinX < x &&
+                  EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[edgeId].Payload]))
+                return true;
+            }
+
+            // 2b: Horizontal vs lower endpoints starting at Y == nextY (both sorted by X)
+            hp = hIdx;
+            for (int ii = iIdx; ii < iEnd; ++ii)
+            {
+              int edgeId = insOrder[ii];
+              long x = sweepEdges[edgeId].Lo.X;
+              while (hp < hEnd && segs[horzOrder[hp]].MaxX <= x)
+                hp++;
+              if (hp >= hEnd) break;
+              ops++;
+              if (segs[horzOrder[hp]].MinX < x &&
+                  EdgesHaveDefect(in segs[horzOrder[hp]], in segs[sweepEdges[edgeId].Payload]))
+                return true;
+            }
+
+            // 2c: Horizontal vs active non-horizontal edges strictly spanning nextY
+            if (root >= 0)
+            {
+              for (int k = hIdx; k < hEnd; ++k)
+              {
+                int hSegIdx = horzOrder[k];
+                int cand = AvlFindFirstNotLeftOfPoint(sweepEdges, avlNodes, root, new Point64(segs[hSegIdx].MinX, nextY), ref ops);
+                if (cand >= 0)
+                {
+                  ops++;
+                  if (EdgesHaveDefect(in segs[hSegIdx], in segs[sweepEdges[cand].Payload]))
+                    return true;
+                }
+              }
+            }
+            hIdx = hEnd;
           }
+
+          // Step 3: Insert segments starting at nextY and test immediate neighbors
+          for (int ii = iIdx; ii < iEnd; ++ii)
+          {
+            int edgeId = insOrder[ii];
+            root = AvlInsertWithNeighbors(
+              sweepEdges, avlNodes, root, edgeId,
+              ref stack, ref leftStack, out int pred, out int succ, ref ops);
+            if (pred >= 0)
+            {
+              ops++;
+              if (EdgesHaveDefect(in segs[sweepEdges[edgeId].Payload], in segs[sweepEdges[pred].Payload]))
+                return true;
+            }
+            if (succ >= 0)
+            {
+              ops++;
+              if (EdgesHaveDefect(in segs[sweepEdges[edgeId].Payload], in segs[sweepEdges[succ].Payload]))
+                return true;
+            }
+          }
+          iIdx = iEnd;
         }
+        return false;
       }
-      return false;
+      finally
+      {
+        LastHasDefectEdgeSweepOps = ops;
+      }
     }
 
     private static bool EdgesHaveDefect(in Seg e1, in Seg e2)
@@ -679,6 +830,7 @@ namespace g3.Clipper2.Vendored
         sp++;
         cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
       }
+      // Defensive fallback: non-crossing active edges stay sorted by CompareActiveEdges
       if (cur < 0) return root;
       ops++;
 
@@ -699,6 +851,150 @@ namespace g3.Clipper2.Vendored
         nodes[succ].Left = curLeft;
         nodes[succ].Right = newRight;
         rep = AvlRebalance(nodes, succ);
+      }
+
+      nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0 };
+      int child = rep;
+      for (int i = sp - 1; i >= 0; --i)
+      {
+        int p = stack[i];
+        if (leftStack[i]) nodes[p].Left = child;
+        else nodes[p].Right = child;
+        child = AvlRebalance(nodes, p);
+      }
+      return child;
+    }
+
+    private static int AvlInsertWithNeighbors(
+      SweepEdge[] edges, AvlNode[] nodes, int root, int id,
+      ref int[] stack, ref bool[] leftStack, out int pred, out int succ, ref long ops)
+    {
+      pred = -1;
+      succ = -1;
+      nodes[id] = new AvlNode { Left = -1, Right = -1, Height = 1 };
+      if (root < 0)
+      {
+        ops++;
+        return id;
+      }
+
+      int sp = 0;
+      int cur = root;
+      while (cur >= 0)
+      {
+        ops++;
+        if (sp == stack.Length)
+        {
+          Array.Resize(ref stack, stack.Length * 2);
+          Array.Resize(ref leftStack, leftStack.Length * 2);
+        }
+        stack[sp] = cur;
+        bool goLeft = CompareActiveEdges(in edges[id], id, in edges[cur], cur) < 0;
+        if (goLeft)
+          succ = cur;
+        else
+          pred = cur;
+        leftStack[sp] = goLeft;
+        sp++;
+        cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+
+      int child = id;
+      for (int i = sp - 1; i >= 0; --i)
+      {
+        int p = stack[i];
+        if (leftStack[i]) nodes[p].Left = child;
+        else nodes[p].Right = child;
+        child = AvlRebalance(nodes, p);
+      }
+      return child;
+    }
+
+    private static int AvlDeleteWithNeighbors(
+      SweepEdge[] edges, AvlNode[] nodes, int root, int id,
+      ref int[] stack, ref bool[] leftStack, ref int[] popStack,
+      out bool found, out int pred, out int succ, ref long ops)
+    {
+      int ancPred = -1;
+      int ancSucc = -1;
+      int sp = 0;
+      int cur = root;
+      while (cur >= 0 && cur != id)
+      {
+        ops++;
+        if (sp == stack.Length)
+        {
+          Array.Resize(ref stack, stack.Length * 2);
+          Array.Resize(ref leftStack, leftStack.Length * 2);
+        }
+        stack[sp] = cur;
+        bool goLeft = CompareActiveEdges(in edges[id], id, in edges[cur], cur) < 0;
+        if (goLeft)
+          ancSucc = cur;
+        else
+          ancPred = cur;
+        leftStack[sp] = goLeft;
+        sp++;
+        cur = goLeft ? nodes[cur].Left : nodes[cur].Right;
+      }
+      if (cur < 0)
+      {
+        found = false;
+        pred = -1;
+        succ = -1;
+        return root;
+      }
+      found = true;
+      ops++;
+
+      int curLeft = nodes[cur].Left;
+      int curRight = nodes[cur].Right;
+      if (curLeft >= 0)
+      {
+        int p = curLeft;
+        while (nodes[p].Right >= 0)
+        {
+          ops++;
+          p = nodes[p].Right;
+        }
+        pred = p;
+      }
+      else
+      {
+        pred = ancPred;
+      }
+
+      int rep;
+      if (curLeft < 0)
+      {
+        if (curRight >= 0)
+        {
+          int s = curRight;
+          while (nodes[s].Left >= 0)
+          {
+            ops++;
+            s = nodes[s].Left;
+          }
+          succ = s;
+        }
+        else
+        {
+          succ = ancSucc;
+        }
+        rep = curRight;
+      }
+      else if (curRight < 0)
+      {
+        succ = ancSucc;
+        rep = curLeft;
+      }
+      else
+      {
+        int newRight = AvlPopMin(nodes, curRight, ref popStack, out int succNode, ref ops);
+        succ = succNode;
+        nodes[succNode].Left = curLeft;
+        nodes[succNode].Right = newRight;
+        rep = AvlRebalance(nodes, succNode);
       }
 
       nodes[cur] = new AvlNode { Left = -1, Right = -1, Height = 0 };
@@ -755,6 +1051,27 @@ namespace g3.Clipper2.Vendored
       return best;
     }
 
+    private static int AvlFindFirstNotLeftOfPoint(
+      SweepEdge[] edges, AvlNode[] nodes, int root, Point64 q, ref long ops)
+    {
+      int best = -1;
+      int cur = root;
+      while (cur >= 0)
+      {
+        ops++;
+        if (IsEdgeLeftOfPoint(in edges[cur], q))
+        {
+          cur = nodes[cur].Right;
+        }
+        else
+        {
+          best = cur;
+          cur = nodes[cur].Left;
+        }
+      }
+      return best;
+    }
+
     private sealed class SweepLoYComparer : IComparer<int>
     {
       private readonly SweepEdge[] _edges;
@@ -773,6 +1090,47 @@ namespace g3.Clipper2.Vendored
       public int Compare(int a, int b)
       {
         int c = _edges[a].Hi.Y.CompareTo(_edges[b].Hi.Y);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class SweepLoYXComparer : IComparer<int>
+    {
+      private readonly SweepEdge[] _edges;
+      public SweepLoYXComparer(SweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        int c = _edges[a].Lo.Y.CompareTo(_edges[b].Lo.Y);
+        if (c != 0) return c;
+        c = _edges[a].Lo.X.CompareTo(_edges[b].Lo.X);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class SweepHiYXComparer : IComparer<int>
+    {
+      private readonly SweepEdge[] _edges;
+      public SweepHiYXComparer(SweepEdge[] edges) { _edges = edges; }
+      public int Compare(int a, int b)
+      {
+        int c = _edges[a].Hi.Y.CompareTo(_edges[b].Hi.Y);
+        if (c != 0) return c;
+        c = _edges[a].Hi.X.CompareTo(_edges[b].Hi.X);
+        return c != 0 ? c : a.CompareTo(b);
+      }
+    }
+
+    private sealed class HorzSegComparer : IComparer<int>
+    {
+      private readonly Seg[] _segs;
+      public HorzSegComparer(Seg[] segs) { _segs = segs; }
+      public int Compare(int a, int b)
+      {
+        int c = _segs[a].MinY.CompareTo(_segs[b].MinY);
+        if (c != 0) return c;
+        c = _segs[a].MinX.CompareTo(_segs[b].MinX);
+        if (c != 0) return c;
+        c = _segs[a].MaxX.CompareTo(_segs[b].MaxX);
         return c != 0 ? c : a.CompareTo(b);
       }
     }
@@ -822,6 +1180,7 @@ namespace g3.Clipper2.Vendored
             nonHorzCount++;
         }
       }
+      // Defensive invariant: non-zero-area simple rings always have >= 2 non-horizontal edges
       if (nonHorzCount == 0)
       {
         valid = false;
@@ -856,6 +1215,7 @@ namespace g3.Clipper2.Vendored
             best = ei;
           ei++;
         }
+        // Defensive invariant: every non-horizontal ring achieves its minimum Y on a non-horizontal edge
         if (best < 0)
         {
           valid = false;
@@ -930,6 +1290,7 @@ namespace g3.Clipper2.Vendored
           else
           {
             int rp = sweepEdges[predEdge].Payload;
+            // Defensive invariant: predecessor ring has Lo.Y <= ring[r].MinY and earlier leftmost edge
             if (!processed[rp])
             {
               valid = false;
@@ -957,6 +1318,7 @@ namespace g3.Clipper2.Vendored
     private static bool HasHierarchyOrOverlapDefect(List<RingInfo> rings, bool checkHierarchy)
     {
       int m = rings.Count;
+      // Defensive invariant: a top-level single ring always has ParentIdx == -1 when collected from PolyTree64
       if (m == 1)
         return rings[0].TwiceArea.Sign < 0 || (checkHierarchy && rings[0].ParentIdx != -1);
 
@@ -1042,6 +1404,7 @@ namespace g3.Clipper2.Vendored
         }
         else
         {
+          // Defensive invariant: rings are sorted by |area| descending so strictly enclosing parent p < i
           if (p >= i)
           {
             tree.Clear();
