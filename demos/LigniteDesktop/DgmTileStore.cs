@@ -565,6 +565,10 @@ namespace LigniteDesktop
 
         /// <summary> bank m3 cut by access roads and stand planums (<see cref="GradeCorridor"/>); internal earthworks, not part of <see cref="ExcavatedM3"/> and not on the belts </summary>
         public double EarthworkCutM3 { get; private set; }
+        /// <summary> Label the callers set while they grade ("belt", "stand", "road", "ramp", "dumpshift"); the books are split by it in <see cref="EarthworkBySource"/>. </summary>
+        public string EarthworkTag { get; set; }
+        /// <summary> Cut and fill m3 by <see cref="EarthworkTag"/>: where the earthworks come from. </summary>
+        public Dictionary<string, (double cut, double fill)> EarthworkBySource { get; } = new Dictionary<string, (double cut, double fill)>();
         /// <summary> m3 filled by access roads and stand planums; the fill is taken from the nearby cuts, so cut and fill are booked as a net volume change of the terrain </summary>
         public double EarthworkFillM3 { get; private set; }
 
@@ -633,6 +637,9 @@ namespace LigniteDesktop
             }
             EarthworkCutM3 += cutM3;
             EarthworkFillM3 += fillM3;
+            var tag = EarthworkTag ?? "other";
+            EarthworkBySource.TryGetValue(tag, out var acc);
+            EarthworkBySource[tag] = (acc.cut + cutM3, acc.fill + fillM3);
             return new List<int>(touched);
         }
 

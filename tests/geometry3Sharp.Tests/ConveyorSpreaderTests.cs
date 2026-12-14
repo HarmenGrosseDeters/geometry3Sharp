@@ -1691,6 +1691,7 @@ namespace geometry3Sharp.Tests
                 new Station { Pivot = new Vector2(600f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f } };
             var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
             unit.GradeStands = false;
+            unit.MaxLookAheadReplans = 0;   // the canary tests the per-step check alone; the look-ahead would replan around the hump
             unit.SyncGround(store);
             var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
             var touched = new HashSet<int>();
@@ -1705,6 +1706,35 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.GradeViolations >= 1, $"the per-step check did not fire (hump {store.SampleHeight(600,700):F1} vs {zRoad:F1} phase {unit.Phase}, travelled {unit.TravelledM:F0} m, cross {unit.MaxCrossSlopeDeg:F1}, grade {unit.MaxCrawlerGradeDeg:F1}, pos {unit.Pos})");
             Assert.Equal(ExcavatorPhase.Blocked, unit.Phase);
             Assert.Contains("Grade invariant violated", unit.BlockedReason);
+        }
+        [Fact]
+        public void LookAhead_ReplansWhenTheGroundAheadChangedAfterPlanning_InsteadOfViolating()
+        {
+            // the plan is made with a lax limit; the limit is then tightened while the machine drives: the per-step check must see it (it does not rely on the plan)
+            double tanHill = Math.Tan(8.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 400.0 - tanHill * x);
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = b.CapacityLooseM3PerHour, MaxTravelGradeDeg = 30.0, MaxTravelCrossSlopeDeg = 30.0 };
+            var opts = Opts(); opts.Spec = spec;
+            var line = new List<Vector2> { new Vector2(600f, 400f), new Vector2(600f, 1200f) };
+            var stations = new List<Station> {
+                new Station { Pivot = new Vector2(600f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f },
+                new Station { Pivot = new Vector2(600f, 900f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f } };
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 20000 && unit.Phase != ExcavatorPhase.Advancing; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.Equal(ExcavatorPhase.Advancing, unit.Phase);
+            for (int i = 0; i < 5; ++i) unit.Step(6f, 0.05f, store, net, touched);   // the route is planned and its road built on the first steps
+            // another machine piles a spoil hump on it: the ground is no longer what the plan saw
+            double zRoad = store.SampleHeight(600f, 700f);
+            store.GradeCorridor(new List<Vector2> { new Vector2(600f, 700f) }, new List<double> { zRoad + 25.0 }, 6.0, 0.5, 0.5, out _, out _);
+            spec.MaxTravelGradeDeg = 5.0;
+            for (int i = 0; i < 400; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.True(unit.LookAheadReplans >= 1, $"the look-ahead did not replan (phase {unit.Phase}, pos {unit.Pos}, travelled {unit.TravelledM:F0} m)");
+            Assert.Equal(0, unit.GradeViolations);
         }
     }
 

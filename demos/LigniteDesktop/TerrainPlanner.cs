@@ -215,6 +215,7 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
             double cut1 = 0, fill1 = 0;
             double tanBatter = EarthworkTanBatter;
+            s.EarthworkTag = "road";
             var tt1 = s.GradeCorridor(centre, zc, roadHalfWidthM, tanBatter, tanBatter, out double c1, out double f1);
             foreach (int t in tt1) touched.Add(t);
             cut1 += c1; fill1 += f1;
@@ -317,6 +318,7 @@ namespace LigniteDesktop
             if (est > MaxRampEarthworkM3) return null;
             var touched = new HashSet<int>();
             double c1, f1, c2, f2;
+            s.EarthworkTag = "ramp";
             foreach (int t in s.GradeCorridor(centre, zc, halfWidthM, EarthworkTanBatter, EarthworkTanBatter, out c1, out f1, maxBatterM: 90.0)) touched.Add(t);
             foreach (int t in s.GradeCorridor(new List<Vector2> { to }, new List<double> { zGoal }, standRadiusM, EarthworkTanBatter, EarthworkTanBatter, out c2, out f2)) touched.Add(t);
             var route = Resample(centre, 6f);
@@ -355,6 +357,7 @@ namespace LigniteDesktop
         public static List<int> GradeBeltLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg = BeltMaxGradeDeg)
         {
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
+            s.EarthworkTag = "belt";
             var dense = Resample(new List<Vector2>(line), 15f);
             if (dense.Count < 2) return new List<int>();
             if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);

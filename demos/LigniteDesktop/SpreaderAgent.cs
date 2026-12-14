@@ -162,6 +162,7 @@ namespace LigniteDesktop
         /// </summary>
         public bool IsForwardStripReadyForShift(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
         {
+            LastShiftEarthworkM3 = 0.0;
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
             if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
             Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
@@ -221,6 +222,22 @@ namespace LigniteDesktop
         /// are graded to <see cref="BenchPlanumZ"/> (the earthwork is booked in the store). Refused (false, nothing carved) when the ground is more than
         /// <see cref="MaxPlanumDeviationM"/> away from the planum somewhere on the lines, or the earthwork estimate is above <see cref="MaxShiftEarthworkM3"/>.
         /// </summary>
+        int _dryRunPause;
+        /// <summary> Earthwork (m3, cut + fill, from the dry run) of the last successful <see cref="TryPrepareShiftPlanum"/>; the caller turns it into dozer time. </summary>
+        public double LastShiftEarthworkM3 { get; private set; }
+        /// <summary> Seconds the spreader waits for the dozers after a dump bench move (earthwork / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
+        public double DozerHoldSeconds { get; set; }
+        public double TotalDozerHoldHours { get; private set; }
+        /// <summary> Earthwork rate of the dump bench crew (m3/h): several dozers work on the spoil side in parallel (named parameter, ASSUMED 8,000; no public figure found). </summary>
+        public static double DumpBenchEarthworkRateM3PerHour { get; set; } = 8000.0;
+        /// <summary> Starts the dozer wait for the earthwork of the move just made (0 when the track was level already). </summary>
+        public void HoldForDozers()
+        {
+            double h = LastShiftEarthworkM3 / Math.Max(1.0, DumpBenchEarthworkRateM3PerHour);
+            LastShiftEarthworkM3 = 0.0;
+            if (h <= 0.0) return;
+            DozerHoldSeconds = h * 3600.0; TotalDozerHoldHours += h;
+        }
         public bool TryPrepareShiftPlanum(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM, List<int> touchedTiles)
         {
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
@@ -246,6 +263,16 @@ namespace LigniteDesktop
             }
             if (est > MaxShiftEarthworkM3) return false;
             var zs = Enumerable.Repeat(BenchPlanumZ, n).ToList();
+            if (_dryRunPause > 0) { --_dryRunPause; return false; }   // a refused dry run is not repeated every step (about an hour of 6 s steps)
+            {
+                // the profile estimate above misses batters climbing spoil ridges (it was 2 to 3 times low on real runs): price the move by a dry run on a copy of the ground
+                var dry = store.Clone();
+                dry.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cb, out double fb);
+                dry.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cc, out double fc);
+                if (cb + fb + cc + fc > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                LastShiftEarthworkM3 = cb + fb + cc + fc;
+            }
+            store.EarthworkTag = "dumpshift";
             touchedTiles.AddRange(store.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
             touchedTiles.AddRange(store.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
             return true;
@@ -254,7 +281,7 @@ namespace LigniteDesktop
         /// <summary> Largest distance (m) between the ground and the bench planum on the lines of a shifted dump bench that the dozers will still level (named parameter, assumed). </summary>
         public double MaxPlanumDeviationM { get; set; } = 20.0;
         /// <summary> Most earthwork (m3, estimated) one dump bench move may do (named parameter, ASSUMED: no public figure). Bounds the dozer work per move; with 20 m deviation and no bound the moves booked more fill than the mine excavated. </summary>
-        public double MaxShiftEarthworkM3 { get; set; } = 40_000.0;
+        public double MaxShiftEarthworkM3 { get; set; } = 400_000.0;
 
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
@@ -337,6 +364,7 @@ namespace LigniteDesktop
             touchedTiles = new List<int>();
             if (store == null || dumpBench == null) return;
             SyncPoseFromBsw(store, dumpBench);
+            if (DozerHoldSeconds > 0.0) { DozerHoldSeconds -= simDt; return; }   // the dozers are levelling the moved track: the spreader does not dump meanwhile
 
             double targetZ = EffectiveTargetZ();
             bool hasWork = PendingBankM3 > 0.01;

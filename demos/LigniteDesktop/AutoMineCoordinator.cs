@@ -66,6 +66,10 @@ namespace LigniteDesktop
         public double MaxCrossSlopeDeg { get; private set; }
         /// <summary> Steps in which the continuous check found a crawler gradient or cross slope above the spec limit plus tolerance. The invariant is: this stays 0; a violation stops the machine (<see cref="ExcavatorPhase.Blocked"/>). </summary>
         public int GradeViolations { get; private set; }
+        /// <summary> Replans because the ground ahead on the route had become too steep after planning (changed by other machines' earthworks). </summary>
+        public int LookAheadReplans { get; private set; }
+        /// <summary> How many look-ahead replans the machine may make (0 switches the look-ahead off, which the canary test does to prove the per-step check itself). </summary>
+        public int MaxLookAheadReplans { get; set; } = 40;
         public string GradeViolation { get; private set; } = "";
         /// <summary> Height range (m) of the ground under the machine's footprint when the current station started to cut (contract: at most <see cref="StandRangeLimitM"/>). </summary>
         public double LastStandRangeM { get; private set; }
@@ -162,6 +166,7 @@ namespace LigniteDesktop
         {
             if (!GradeStands) return;
             double r = Spec?.StandRadiusM ?? 26.0;
+            store.EarthworkTag = "stand";
             var t = store.GradeCorridor(new List<Vector2> { centre }, new List<double> { z }, r, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _);
             _pendingTouched.AddRange(t);
         }
@@ -298,6 +303,17 @@ namespace LigniteDesktop
                 if (_route == null && !PlanAdvance(store, st, touchedTiles)) return;
                 Vector2 goal = st.Pivot;
                 while (_route != null && _routeI < _route.Count - 1 && Vector2.Distance(Pos, _route[_routeI]) < 1.5f) ++_routeI;
+                if (_route != null && _routeIsTravel && LookAheadReplans < MaxLookAheadReplans) {
+                    // the ground ahead can have changed since the route was planned (other machines' roads, ramps, dump work): look 40 m ahead and replan instead of driving into a step
+                    var ahead = new List<Vector2> { Pos };
+                    float acc = 0f;
+                    for (int k = _routeI; k < _route.Count && acc < 40f; ++k) { acc += Vector2.Distance(ahead[ahead.Count - 1], _route[k]); ahead.Add(_route[k]); }
+                    double lim0 = Spec?.MaxTravelGradeDeg ?? 3.18;
+                    if (ahead.Count > 2 && TerrainPlanner.MaxGradeDeg(store, ahead) > lim0 + TerrainPlanner.GradeToleranceDeg) {
+                        ++LookAheadReplans; _route = null; _trail.Clear();
+                        if (!PlanAdvance(store, st, touchedTiles)) return;
+                    }
+                }
                 if (_route != null && _routeI < _route.Count) goal = _route[_routeI];
                 Vector2 diff = goal - Pos;
                 float dist = Vector2.Distance(st.Pivot, Pos);
@@ -1388,7 +1404,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     } else {
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
@@ -1405,7 +1421,7 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
-                            agent.NoteDumpBenchMoved();
+                            agent.NoteDumpBenchMoved(); agent.HoldForDozers();
                         }
                     }
                 }
