@@ -273,6 +273,10 @@ class FakeGh:
         self.refuse_ff = False
         self.state = {}       # pr number -> "closed"
         self.extra_runs = {}  # head sha -> more check runs
+        self.messages = []
+        self.pushed = []
+        self.train_pr = None
+        self.merged_train = False
 
     def pr(self, n, labels=("merge-train",), draft=False, base="master", quick="success", files=("math/Vector3d.cs",)):
         sha = f"{n:040x}"
@@ -285,10 +289,12 @@ class FakeGh:
     def get(self, path):
         if path.startswith("repos/R/pulls?"):
             return list(self.prs)
+        if path.endswith("/pulls/900"):
+            return {"merged": self.merged_train}
         if "/pulls/" in path and "/files" not in path:
             n = int(path.split("/pulls/")[1].split("?")[0])
             pr = [p for p in self.prs if p["number"] == n][0]
-            return dict(pr, state=self.state.get(n, "open"))
+            return dict(pr, state=self.state.get(n, "open"), merged=False)
         if "&page=" in path:     # (the lists are served in pages of 100, like the API)
             base, q = path.split("?")
             page = int([x for x in q.split("&") if x.startswith("page=")][0][5:])
@@ -312,25 +318,50 @@ class FakeGh:
 
     def post(self, path, fields=None):
         self.calls.append(("POST", path, fields))
-        if path.endswith("/git/refs"):
-            name = fields["ref"].split("refs/heads/")[1]
-            if name in self.refs:
-                raise mt.Gh.ApiError(422, "exists")
-            assert fields["sha"] == self.refs["master"], "the staging branch must start at master's head"
-            self.refs[name] = fields["sha"]
-        elif path.endswith("/merges"):
-            if fields["head"] in self.conflicts:
-                raise mt.Gh.ApiError(409, "conflict")
-            self.refs[fields["base"]] = ("c" + fields["head"])[:40]
+        if path.endswith("/pulls"):
+            self.train_pr = {"number": 900, "head": fields["head"], "base": fields["base"]}
+            return {"number": 900}
         return {}
 
-    def patch(self, path, fields=None):
-        self.calls.append(("PATCH", path, fields))
+    def put(self, path, fields=None):
+        self.calls.append(("PUT", path, fields))
         if self.refuse_ff:
-            raise mt.Gh.ApiError(403, "protected")
-        assert fields["force"] is False
-        self.refs[path.split("/git/refs/heads/")[1]] = fields["sha"]
-        return {}
+            raise mt.Gh.ApiError(405, "protected")
+        assert fields["merge_method"] == "merge"
+        branch = self.train_pr["head"]
+        assert fields["sha"] == self.refs[branch], "the merge must name the tested head"
+        self.refs["master"] = fields["sha"]
+        self.merged_train = True
+        return {"merged": True}
+
+
+class FakeGit:
+    """the git calls of the build against the FakeGh refs (heads are 'c'+sha, as the old fake merged)"""
+
+    def __init__(self, g):
+        self.g = g
+        self.cur = None
+
+    def exists(self, branch):
+        return branch in self.g.refs
+
+    def start(self, branch, base_sha):
+        assert base_sha == self.g.refs["master"], "the staging branch must start at master's head"
+        self.cur = branch
+        self.g.refs[branch] = base_sha
+
+    def merge(self, number, sha, message):
+        if sha in self.g.conflicts:
+            return False
+        self.g.refs[self.cur] = ("c" + sha)[:40]
+        self.g.messages.append(message)
+        return True
+
+    def head(self):
+        return self.g.refs[self.cur]
+
+    def push(self, branch):
+        self.g.pushed.append(branch)
 
 
 class MergeTrain(unittest.TestCase):
@@ -363,7 +394,7 @@ class MergeTrain(unittest.TestCase):
         a, b, c = g.pr(1), g.pr(2), g.pr(3)
         g.conflicts.add(b)
         batch, _ = mt.candidates(g, "R", 4)
-        st = mt.build(g, "R", batch)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
         self.assertEqual(st["prs"], [1, 3])
         self.assertEqual([n for n, _ in st["skipped"]], [2])
         self.assertTrue(st["branch"].startswith("train/"))
@@ -376,14 +407,16 @@ class MergeTrain(unittest.TestCase):
         g.pr(1)
         batch, _ = mt.candidates(g, "R", 4)
         now = datetime.datetime(2026, 12, 14, 12, 0, 0, tzinfo=datetime.timezone.utc)
-        mt.build(g, "R", batch, now)
-        with self.assertRaises(mt.Gh.ApiError):
-            mt.build(g, "R", batch, now)
+        mt.build(g, "R", batch, now, FakeGit(g))
+        with self.assertRaises(RuntimeError):
+            mt.build(g, "R", batch, now, FakeGit(g))
 
     def state(self, g):
         g.pr(1), g.pr(2)
         batch, _ = mt.candidates(g, "R", 4)
-        return mt.build(g, "R", batch)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
+        st["pr"] = mt.open_train_pr(g, "R", st)
+        return st
 
     def test_land_is_a_fast_forward_after_a_green_run(self):
         g = FakeGh()
@@ -392,8 +425,11 @@ class MergeTrain(unittest.TestCase):
         ok, msg = mt.land(g, "R", st)
         self.assertTrue(ok, msg)
         self.assertEqual(g.refs["master"], st["head"])
-        patch = [c for c in g.calls if c[0] == "PATCH"][0]
-        self.assertIs(patch[2]["force"], False)
+        put = [c for c in g.calls if c[0] == "PUT"][0]
+        self.assertEqual(put[2]["sha"], st["head"])       # GitHub refuses the merge if the head changed
+        self.assertEqual(put[2]["merge_method"], "merge")
+        label = [c for c in g.calls if c[1].endswith("/labels")][0]
+        self.assertEqual(label[2], {"labels[]": "full-ci"})
         self.assertEqual(len([c for c in g.calls if c[1].endswith("/comments")]), 2)
 
     def test_land_refuses_a_red_pending_or_missing_status(self):
@@ -501,9 +537,21 @@ class MergeTrain(unittest.TestCase):
         g.pr(1)
         g.prs[0]["title"] = "fix for @someone"
         batch, _ = mt.candidates(g, "R", 4)
-        mt.build(g, "R", batch)
-        msg = [c for c in g.calls if c[1].endswith("/merges")][0][2]["commit_message"]
-        self.assertNotIn("@", msg)
+        mt.build(g, "R", batch, git=FakeGit(g))
+        self.assertNotIn("@", g.messages[0])
+
+    def test_build_pushes_the_staging_branch_only_when_something_merged(self):
+        g = FakeGh()
+        a = g.pr(1)
+        g.conflicts.add(a)
+        batch, _ = mt.candidates(g, "R", 4)
+        st = mt.build(g, "R", batch, git=FakeGit(g))
+        self.assertEqual((st["prs"], g.pushed), ([], []))
+        g2 = FakeGh()
+        g2.pr(1)
+        batch, _ = mt.candidates(g2, "R", 4)
+        st = mt.build(g2, "R", batch, git=FakeGit(g2))
+        self.assertEqual(g2.pushed, [st["branch"]])
 
     def test_wait_returns_green_red_and_timeout(self):
         g = FakeGh()
@@ -515,6 +563,51 @@ class MergeTrain(unittest.TestCase):
         self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 0)
         g.statuses["x" * 40] = "failure"
         self.assertEqual(mt.wait(g, "R", "x" * 40, 300, 100, sleep, clock)[0], 1)
+
+
+class RealGit(unittest.TestCase):
+    """the Git class against real repositories on disk (an origin with refs/pull/N/head)"""
+
+    def sh(self, cwd, *args):
+        import subprocess
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_merge_skip_conflict_and_push(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            origin, work = os.path.join(d, "o.git"), os.path.join(d, "w")
+            self.sh(d, "init", "-q", "--bare", "-b", "master", origin)
+            self.sh(d, "clone", "-q", origin, work)
+            for name, text in (("a", "1\n"),):
+                open(os.path.join(work, name), "w").write(text)
+            self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", "base"); self.sh(work, "push", "-q", "origin", "HEAD:master")
+            base = self.sh(work, "rev-parse", "HEAD")
+            heads = {}
+            for n, (fname, text) in {1: ("b", "x\n"), 2: ("a", "2\n"), 3: ("a", "3\n")}.items():   # 2 and 3 both change a: conflict
+                self.sh(work, "checkout", "-q", "-B", f"f{n}", base)
+                open(os.path.join(work, fname), "w").write(text)
+                self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", f"pr{n}")
+                heads[n] = self.sh(work, "rev-parse", "HEAD")
+                self.sh(work, "push", "-q", "origin", f"HEAD:refs/pull/{n}/head")
+            self.sh(work, "checkout", "-q", "master")
+            cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                git = mt.Git()
+                self.assertFalse(git.exists("train/x"))
+                git.start("train/x", base)
+                self.assertTrue(git.merge(1, heads[1], "m1"))
+                self.assertTrue(git.merge(2, heads[2], "m2"))
+                self.assertFalse(git.merge(3, heads[3], "m3"))          # conflict: aborted, the tree is clean again
+                self.assertEqual(self.sh(work, "status", "--porcelain"), "")
+                with self.assertRaises(RuntimeError):
+                    git.merge(1, "0" * 40, "stale")                      # the PR head is not the one that was approved
+                git.push("train/x")
+                self.assertTrue(git.exists("train/x"))
+                self.assertEqual(self.sh(origin, "rev-parse", "train/x"), git.head())
+                self.assertEqual(self.sh(origin, "rev-parse", "master"), base)   # master untouched
+            finally:
+                os.chdir(cwd)
 
 
 if __name__ == "__main__":

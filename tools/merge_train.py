@@ -8,21 +8,23 @@ batch merge, Zuul speculative merge).
 
 What it does, in this order (each step is a subcommand; `run` does build, test and wait, and lands only with --land):
   plan   list the eligible PRs and the batch it would take (no change anywhere)
-  build  create the staging branch train/<UTC time> at master's head (never an existing branch), merge the PR heads into it one by one
-         with merge commits (the Merges API; a conflict skips that PR and says so), write the state file
-  test   dispatch ci.yml on the staging branch (a manual run is the full tier and posts the status `full-ci` on that head)
+  build  with plain git: create the staging branch train/<UTC time> at master's head (never an existing branch), merge the PR heads
+         into it one by one with merge commits (a conflict is aborted and skips that PR), push it (a new branch, no force), write the state file
+  test   open a pull request train/<time> -> master with the label `full-ci`: its run is the full tier and posts the status `full-ci` on the head
   wait   poll the status `full-ci` of the staging head: exit 0 green, 1 red, 2 timeout
-  land   if master is still where the staging branch started and `full-ci` is green on its head, move master to that head as a
-         FAST-FORWARD (the Git Refs API with force=false: it refuses anything else). The merge commits contain every PR head, so GitHub
-         marks the PRs merged. No force push, no branch deletion (the staging branches stay).
+  land   if master is still where the staging branch started, the staging head is unchanged, `full-ci` is green on it and every PR is still
+         eligible with the head it had at build time: merge the train PR with the normal PR merge call (method merge, `sha` = the tested head,
+         so GitHub refuses a changed head). The merge commit contains every PR head, so GitHub marks the PRs merged; the tree is the tested one.
+         No force push, no branch deletion (the staging branches stay).
+  The proxy of cloud sessions refuses the Git Refs, Merges and dispatch endpoints; git push, PRs, labels and the PR merge call are allowed.
 
 Eligible: open, ready (not draft), label `merge-train` (set after the review, the coordinator's approval), base master, the check `quick` green on the
-head, and none of the gates that a dispatch run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) and no change of what the
+head, and none of the gates that a train run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) and no change of what the
 cross-runtime determinism comparison reads (tools/ci_scope.py DETERMINISM_PATHS). Those PRs keep their own full-ci run, as before.
 A red batch: re-run with half of the PRs (`build --prs 12,15`) and the other half; the culprit is in the red half.
 
-Needs GH_TOKEN with contents:write (refs and merges), actions:write (dispatch), pull-requests and statuses:read. Whether the token may move
-master depends on the branch protection of master (an owner setting); `land` reports the refusal and changes nothing.
+Needs git push rights for new branches and a token with pull-requests:write (PR, label, merge), statuses:read. Whether the PR may be merged depends on
+the branch protection of master (an owner setting); `land` reports the refusal and changes nothing.
 
 Usage:
     python3 tools/merge_train.py plan  --repo OWNER/NAME [--max 4]
@@ -74,6 +76,45 @@ class Gh:
 
     def patch(self, path, fields=None):
         return self.call("PATCH", path, fields)
+
+    def put(self, path, fields=None):
+        return self.call("PUT", path, fields)
+
+
+class Git:
+    """the git commands of the build (a clone with origin = the repository, run in the current directory)"""
+
+    def run(self, *args, check=True):
+        p = subprocess.run(["git", *args], capture_output=True, text=True)
+        if check and p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[:300]}")
+        return p
+
+    def exists(self, branch):
+        return bool(self.run("ls-remote", "--heads", "origin", branch).stdout.strip())
+
+    def start(self, branch, base_sha):
+        self.run("fetch", "-q", "origin", BASE)
+        if self.run("rev-parse", f"origin/{BASE}").stdout.strip() != base_sha:
+            raise RuntimeError(f"origin/{BASE} is not {base_sha[:10]}: master moved during the build")
+        self.run("checkout", "-q", "-B", branch, base_sha)
+
+    def merge(self, number, sha, message):
+        """merge the PR head (fetched from refs/pull/N/head, which must be `sha`); False on a conflict"""
+        self.run("fetch", "-q", "origin", f"pull/{number}/head")
+        if self.run("rev-parse", "FETCH_HEAD").stdout.strip() != sha:
+            raise RuntimeError(f"PR #{number} head is not {sha[:10]} any more")
+        p = self.run("-c", "user.name=merge-train", "-c", "user.email=merge-train@users.noreply.github.com", "merge", "--no-ff", "-m", message, sha, check=False)
+        if p.returncode != 0:
+            self.run("merge", "--abort", check=False)
+            return False
+        return True
+
+    def head(self):
+        return self.run("rev-parse", "HEAD").stdout.strip()
+
+    def push(self, branch):
+        self.run("push", "-q", "origin", f"{branch}:refs/heads/{branch}")   # a new branch: no force, nothing is overwritten
 
 
 def paged(gh, path, key=None):
@@ -131,27 +172,37 @@ def candidates(gh, repo, limit, only=None):
     return batch, skipped
 
 
-def build(gh, repo, batch, now=None):
-    """create train/<time> at master's head and merge the PR heads into it. Returns the state dict."""
+def build(gh, repo, batch, now=None, git=None):
+    """create train/<time> at master's head with plain git, merge the PR heads, push it. Returns the state dict."""
+    git = git or Git()
     base = gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"]
     stamp = (now or datetime.datetime.now(datetime.timezone.utc)).strftime("%Y%m%d-%H%M%S")
     branch = f"train/{stamp}"
-    gh.post(f"repos/{repo}/git/refs", {"ref": f"refs/heads/{branch}", "sha": base})   # fails (422) if the name exists: nothing is overwritten
+    if git.exists(branch):
+        raise RuntimeError(f"{branch} exists: nothing is overwritten")
+    git.start(branch, base)
     merged, skipped = [], []
     for pr in batch:
-        try:
-            gh.post(f"repos/{repo}/merges", {"base": branch, "head": pr["head"]["sha"],
-                                              "commit_message": f"Merge train: PR #{pr['number']} {pr['title'].replace('@', '')}"[:200]})   # (no @name: it would notify)
+        message = f"Merge train: PR #{pr['number']} {pr['title'].replace('@', '')}"[:200]   # (no @name: it would notify)
+        if git.merge(pr["number"], pr["head"]["sha"], message):
             merged.append(pr["number"])
-        except Gh.ApiError as e:
-            skipped.append((pr["number"], "merge conflict" if e.status == 409 else str(e)))
-    head = gh.get(f"repos/{repo}/git/ref/heads/{branch}")["object"]["sha"]
+        else:
+            skipped.append((pr["number"], "merge conflict"))
+    head = git.head()
+    if merged:
+        git.push(branch)
     return {"repo": repo, "base_sha": base, "branch": branch, "head": head, "prs": merged, "skipped": skipped,
             "pr_heads": {str(p["number"]): p["head"]["sha"] for p in batch if p["number"] in merged}}
 
 
-def dispatch(gh, repo, branch):
-    gh.post(f"repos/{repo}/actions/workflows/ci.yml/dispatches", {"ref": branch})
+def open_train_pr(gh, repo, state):
+    """the pull request train/<time> -> master with the label full-ci (its run is the full tier); returns its number"""
+    body = ("Merge train: " + ", ".join(f"#{n}" for n in state["prs"]) + f" in one full run (docs/qa/ci-and-gates.md 2.20). Master was {state['base_sha'][:10]} "
+            "when the batch was built; merged only if it still is and `full-ci` is green on this head." + FOOTER)
+    pr = gh.post(f"repos/{repo}/pulls", {"title": f"Merge train {state['branch'][6:]}: " + ", ".join(f"#{n}" for n in state["prs"]),
+                                          "head": state["branch"], "base": BASE, "body": body})
+    gh.post(f"repos/{repo}/issues/{pr['number']}/labels", {"labels[]": "full-ci"})
+    return pr["number"]
 
 
 def full_ci_state(gh, repo, sha):
@@ -176,10 +227,10 @@ def wait(gh, repo, sha, timeout_s=7200, poll_s=120, sleep=time.sleep, clock=time
 
 
 def land(gh, repo, state):
-    """fast-forward master to the staging head. Returns (ok, message). Moves nothing unless master is unchanged and full-ci is green."""
+    """merge the train PR (tree = the tested staging head). Returns (ok, message). Moves nothing unless master is unchanged and full-ci is green."""
     master = gh.get(f"repos/{repo}/git/ref/heads/{BASE}")["object"]["sha"]
-    if master == state["head"]:
-        return False, f"already landed: master is the batch head {master[:10]}"
+    if state.get("pr") and gh.get(f"repos/{repo}/pulls/{state['pr']}").get("merged"):
+        return False, f"already landed: train PR #{state['pr']} is merged"
     if master != state["base_sha"]:
         return False, f"master moved ({master[:10]}, the batch started at {state['base_sha'][:10]}): build a new batch"
     head = gh.get(f"repos/{repo}/git/ref/heads/{state['branch']}")["object"]["sha"]
@@ -198,17 +249,20 @@ def land(gh, repo, state):
             bad = "head changed since the batch was built"
         if bad:
             return False, f"PR #{n} is no longer eligible ({bad}): build a new batch without it"
+    if not state.get("pr"):
+        return False, "no train pull request: run `test` first"
     try:
-        gh.patch(f"repos/{repo}/git/refs/heads/{BASE}", {"sha": head, "force": False})   # force=false: only a fast-forward is accepted
+        gh.put(f"repos/{repo}/pulls/{state['pr']}/merge", {"sha": head, "merge_method": "merge",
+                                                          "commit_title": f"Merge train {state['branch'][6:]}"})   # `sha`: GitHub refuses a changed head
     except Gh.ApiError as e:
-        return False, f"master was not moved ({e}); the branch protection may need to allow this token"
+        return False, f"master was not moved ({e}); the branch protection may need to allow this"
     for n in state["prs"]:
         try:
             gh.post(f"repos/{repo}/issues/{n}/comments", {"body": f"Merged in the merge train `{state['branch']}` with {len(state['prs'])} PR(s); "
                                                                    f"one full run covers the batch head {head[:10]}: {url}" + FOOTER})
         except Gh.ApiError:
             pass   # (best effort: the merge itself is done)
-    return True, f"master is now {head[:10]} ({len(state['prs'])} PRs)"
+    return True, f"train PR #{state['pr']} merged ({len(state['prs'])} PRs)"
 
 
 def main(argv=None):
@@ -245,8 +299,10 @@ def main(argv=None):
             return 1
     if a.cmd in ("test", "run"):
         state = load()
-        dispatch(gh, a.repo, state["branch"])
-        print(f"dispatched ci.yml on {state['branch']}")
+        state["pr"] = open_train_pr(gh, a.repo, state)
+        with open(a.state, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=1)
+        print(f"train pull request #{state['pr']} opened with the label full-ci")
     if a.cmd in ("wait", "run"):
         state = load()
         code, url = wait(gh, a.repo, state["head"], a.timeout)
