@@ -186,6 +186,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          set +e   # GitHub's bash runs with -e: a mismatch (exit 1 of crosscheck.py) must be counted and reported, not stop the loop
           # a venv: `python3 -I` ignores the user site, where a plain `pip install` puts numpy on the runner
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet numpy
@@ -209,7 +210,7 @@ jobs:
           canary sliver 'min_dihedral=0\.19'
           grep -q 'max_dihedral=270\.0' "$W/lprism.out" || echo "INVALID: canary lprism (the reflex branch: max_dihedral 270)" | tee -a "$W/report.txt"
           sed '2s/^\([^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,\)[^,]*/\199/' "$W/wedge.csv" > "$W/tampered.csv"   # column 16 (cap_faces)
-          "$PY" -I $CC "$W/wedge.stl" "$W/tampered.csv" | grep -q '^MISMATCH' || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
+          "$PY" -I $CC "$W/wedge.stl" "$W/tampered.csv" > "$W/tampered.out"; grep -q '^MISMATCH' "$W/tampered.out" || echo "INVALID: the negative control (a tampered row) was not reported" | tee -a "$W/report.txt"
           # random meshes, seeded, up to 30 with at most 60000 triangles (pure numpy loops over edges)
           { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; echo 112544; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' | python3 -c "import random,sys; l=sys.stdin.read().split(); random.Random(20261214).shuffle(l); print('\n'.join(l))" > "$W/order.txt"
           ok=0; tried=0
@@ -224,7 +225,8 @@ jobs:
             [ "$st" = "OK" ] || { echo "$id status $st (not compared)" >> "$W/report.txt"; rm -f "$f"; continue; }
             tris=$(sed -n 2p "$W/$id.csv" | cut -d, -f3)
             [ "$tris" -le 60000 ] || { rm -f "$f"; continue; }
-            res=$(timeout -k 20 600 "$PY" -I $CC "$f" "$W/$id.csv" | tr '\n' ' ')
+            res=$(timeout -k 20 600 "$PY" -I $CC "$f" "$W/$id.csv" 2>&1 | tr '\n' ' ')
+            case "$res" in *MISMATCH*) ;; *" MATCH "*) ;; *) res="$res CROSSCHECK_CRASH_OR_NO_RESULT (MISMATCH)";; esac   # a crash or timeout counts as a mismatch
             echo "$id $res" | tee -a "$W/report.txt"
             ok=$((ok+1)); rm -f "$f"
           done
