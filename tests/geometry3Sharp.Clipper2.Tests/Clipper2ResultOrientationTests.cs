@@ -90,9 +90,10 @@ namespace geometry3Sharp.Clipper2.Tests
         }
 
         /// <summary>
-        /// A clockwise boundary inside a counterclockwise one is a hole, although Clipper2's tree reports it at the top level (found by
-        /// the MeshFuzzPilot's libFuzzer run: the lobe was reoriented into an outer boundary and its area added). The signed area of the
-        /// flat paths of the same call (outers positive, holes negative) is the reference.
+        /// A complex tangled input where Clipper2 previously left a phantom duplicate opposite edge pair enclosing an
+        /// exterior concave notch as a nested clockwise hole. Planar repair cancels that zero-area pair so the notch
+        /// sits on the CCW outer boundary with the same exact area and remains excluded from all filled polygons.
+        /// (Clockwise-inside-CCW tree re-nesting is tested directly by Tree_NegativeTopLevelPath_IsAHoleOfTheSmallestPositivePathThatHoldsIt.)
         /// </summary>
         [Fact]
         public void BooleanPaths_ClockwiseBoundaryInsideACounterclockwiseOne_IsAHole()
@@ -114,9 +115,10 @@ namespace geometry3Sharp.Clipper2.Tests
                 0.12860107421690586, 0.21827584060420596, 0.19110107421690586, 0.15577584060420596, 0.19110107421690586);
             Clipper2Result r = Clipper2Polygons.BooleanPaths(ClipType.Union, new[] { a }, new[] { b });
             AssertOriented(r);
+            Oracle.CheckWellFormed(r);
             Paths64 flat = Clipper.Union(new Paths64 { r.Frame.ToPath64(a) }, new Paths64 { r.Frame.ToPath64(b) }, Clipper2Lib.FillRule.NonZero);
             Assert.Equal(flat.Sum(p => Clipper.Area(p)) / (r.Frame.Scale * r.Frame.Scale), r.Area, 9);
-            Assert.Contains(r.Polygons, g => g.Holes.Count > 0);
+            Assert.Equal(0, Oracle.ResultCount(r.Polygons, new Vector2d(0.27280413, 0.26866569)));
         }
 
         static Polygon2d Square(double x0, double y0, double x1, double y1, bool ccw) =>

@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
 * Author    :  Angus Johnson                                                   *
 * Date      :  12 December 2025                                                *
 * Website   :  https://www.angusj.com                                          *
@@ -10,6 +10,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 #if USINGZ
@@ -497,6 +498,178 @@ namespace g3.Clipper2.Vendored
     Negative
   }
 
+  /// <summary>
+  /// Two's complement 192-bit signed integer for exact integer polygon area, intersection determinants,
+  /// and geometric predicates without floating-point cancellation across both netstandard2.0 and net10.0.
+  /// </summary>
+  internal readonly struct Int192 : IComparable<Int192>, IEquatable<Int192>
+  {
+    public readonly ulong W0;
+    public readonly ulong W1;
+    public readonly long W2;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Int192(ulong w0, ulong w1, long w2)
+    {
+      W0 = w0;
+      W1 = w1;
+      W2 = w2;
+    }
+
+    public static Int192 Zero => default;
+
+    public bool IsZero => (W0 | W1 | (ulong) W2) == 0;
+
+    public int Sign => W2 < 0 ? -1 : ((W0 | W1 | (ulong) W2) == 0 ? 0 : 1);
+
+    public bool FitsUInt128 => W2 == 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static explicit operator Int192(long value)
+    {
+      return value < 0
+        ? new Int192((ulong) value, ulong.MaxValue, -1L)
+        : new Int192((ulong) value, 0UL, 0L);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Int192 Abs() => W2 < 0 ? -this : this;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Int192 ShiftLeft1()
+    {
+      return new Int192(
+        W0 << 1,
+        (W1 << 1) | (W0 >> 63),
+        unchecked((W2 << 1) | (long) (W1 >> 63)));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 operator +(Int192 a, Int192 b)
+    {
+      ulong w0 = unchecked(a.W0 + b.W0);
+      ulong c0 = w0 < a.W0 ? 1UL : 0UL;
+      ulong s1 = unchecked(a.W1 + b.W1);
+      ulong c1a = s1 < a.W1 ? 1UL : 0UL;
+      ulong w1 = unchecked(s1 + c0);
+      ulong c1 = c1a + (w1 < s1 ? 1UL : 0UL);
+      long w2 = unchecked(a.W2 + b.W2 + (long) c1);
+      return new Int192(w0, w1, w2);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 operator -(Int192 a)
+    {
+      ulong w0 = unchecked(~a.W0 + 1UL);
+      ulong c0 = w0 == 0 ? 1UL : 0UL;
+      ulong w1 = unchecked(~a.W1 + c0);
+      ulong c1 = (w1 == 0 && c0 == 1UL) ? 1UL : 0UL;
+      long w2 = unchecked(~a.W2 + (long) c1);
+      return new Int192(w0, w1, w2);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 operator -(Int192 a, Int192 b)
+    {
+      ulong w0 = unchecked(a.W0 - b.W0);
+      ulong br0 = a.W0 < b.W0 ? 1UL : 0UL;
+      ulong d1 = unchecked(a.W1 - b.W1);
+      ulong br1a = a.W1 < b.W1 ? 1UL : 0UL;
+      ulong w1 = unchecked(d1 - br0);
+      ulong br1 = br1a + (d1 < br0 ? 1UL : 0UL);
+      long w2 = unchecked(a.W2 - b.W2 - (long) br1);
+      return new Int192(w0, w1, w2);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator ==(Int192 a, Int192 b) => a.Equals(b);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator !=(Int192 a, Int192 b) => !a.Equals(b);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator <(Int192 a, Int192 b) => a.CompareTo(b) < 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator >(Int192 a, Int192 b) => a.CompareTo(b) > 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator <=(Int192 a, Int192 b) => a.CompareTo(b) <= 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool operator >=(Int192 a, Int192 b) => a.CompareTo(b) >= 0;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int CompareTo(Int192 other)
+    {
+      if (W2 != other.W2) return W2.CompareTo(other.W2);
+      if (W1 != other.W1) return W1.CompareTo(other.W1);
+      return W0.CompareTo(other.W0);
+    }
+
+    public bool Equals(Int192 other) => W0 == other.W0 && W1 == other.W1 && W2 == other.W2;
+
+    public override bool Equals(object? obj) => obj is Int192 other && Equals(other);
+
+    public override int GetHashCode()
+    {
+      unchecked
+      {
+        int h = W0.GetHashCode();
+        h = (h * 397) ^ W1.GetHashCode();
+        h = (h * 397) ^ W2.GetHashCode();
+        return h;
+      }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 MulSigned(long a, long b)
+    {
+      if (a == 0 || b == 0) return Zero;
+      ulong ua = a < 0 ? unchecked((ulong) (-a)) : (ulong) a;
+      ulong ub = b < 0 ? unchecked((ulong) (-b)) : (ulong) b;
+      InternalClipper.UInt128Struct prod = InternalClipper.MultiplyUInt64(ua, ub);
+      Int192 res = new Int192(prod.lo64, prod.hi64, 0L);
+      return (a < 0) ^ (b < 0) ? -res : res;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 MulDiffSigned(long a1, long a2, long b1, long b2)
+    {
+      if (a1 == a2 || b1 == b2) return Zero;
+      bool negA = a1 < a2;
+      ulong absA = negA ? unchecked((ulong) a2 - (ulong) a1) : unchecked((ulong) a1 - (ulong) a2);
+      bool negB = b1 < b2;
+      ulong absB = negB ? unchecked((ulong) b2 - (ulong) b1) : unchecked((ulong) b1 - (ulong) b2);
+      InternalClipper.UInt128Struct prod = InternalClipper.MultiplyUInt64(absA, absB);
+      Int192 res = new Int192(prod.lo64, prod.hi64, 0L);
+      return (negA ^ negB) ? -res : res;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Int192 CrossDiff(Point64 a1, Point64 a2, Point64 b1, Point64 b2)
+    {
+      return MulDiffSigned(a2.X, a1.X, b2.Y, b1.Y)
+           - MulDiffSigned(a2.Y, a1.Y, b2.X, b1.X);
+    }
+
+    public BigInteger ToBigInteger()
+    {
+      byte[] bytes = new byte[25];
+      WriteUInt64LE(bytes, 0, W0);
+      WriteUInt64LE(bytes, 8, W1);
+      WriteUInt64LE(bytes, 16, unchecked((ulong) W2));
+      bytes[24] = W2 < 0 ? (byte) 0xFF : (byte) 0x00;
+      return new BigInteger(bytes);
+    }
+
+    private static void WriteUInt64LE(byte[] dst, int offset, ulong v)
+    {
+      for (int i = 0; i < 8; ++i)
+        dst[offset + i] = (byte) (v >> (i * 8));
+    }
+  }
+
   internal static class InternalClipper
   {
     internal const long MaxInt64 = 9223372036854775807;
@@ -647,6 +820,236 @@ namespace g3.Clipper2.Vendored
       return (long)Math.Round(val, MidpointRounding.AwayFromZero);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int HighestBit64(ulong v)
+    {
+      int r = 0;
+      if ((v >> 32) != 0) { v >>= 32; r += 32; }
+      if ((v >> 16) != 0) { v >>= 16; r += 16; }
+      if ((v >> 8) != 0) { v >>= 8; r += 8; }
+      if ((v >> 4) != 0) { v >>= 4; r += 4; }
+      if ((v >> 2) != 0) { v >>= 2; r += 2; }
+      if ((v >> 1) != 0) { r += 1; }
+      return r;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static long RoundAddQuotRemToEven(long origin, ulong q, ulong rem, ulong den, bool neg)
+    {
+      long baseVal = neg ? unchecked(origin - (long) q) : unchecked(origin + (long) q);
+      ulong half = den >> 1;
+      int cmp = (den & 1UL) == 0
+        ? rem.CompareTo(half)
+        : (rem <= half ? -1 : 1);
+      if (cmp > 0 || (cmp == 0 && (baseVal & 1L) != 0))
+        return neg ? unchecked(baseVal - 1L) : unchecked(baseVal + 1L);
+      return baseVal;
+    }
+
+    internal static long RoundAddMulDivToEven(long origin, long a1, long a2, long b1, long b2, long d1, long d2)
+    {
+      if (a1 == a2 || b1 == b2) return origin;
+      bool neg = (a1 < a2) ^ (b1 < b2) ^ (d1 < d2);
+      ulong ua = a1 < a2 ? unchecked((ulong) a2 - (ulong) a1) : unchecked((ulong) a1 - (ulong) a2);
+      ulong ub = b1 < b2 ? unchecked((ulong) b2 - (ulong) b1) : unchecked((ulong) b1 - (ulong) b2);
+      ulong uDen = d1 < d2 ? unchecked((ulong) d2 - (ulong) d1) : unchecked((ulong) d1 - (ulong) d2);
+      const ulong MaxFilterInt = 1UL << 52;
+      if ((ua | ub | uDen) <= MaxFilterInt && origin >= -(1L << 62) && origin <= (1L << 62))
+      {
+        double q = ((double) ua * (double) ub) / (double) uDen;
+        if (q < 2251799813685248.0) // 2^51
+        {
+          double k = Math.Round(q);
+          double err = 4.4408920985006262e-16 * q; // 4 * 2^-53 * q
+          if (Math.Abs(q - k) + err < 0.49999999999999645) // 0.5 - 2^-48
+          {
+            long ki = (long) k;
+            return neg ? unchecked(origin - ki) : unchecked(origin + ki);
+          }
+        }
+      }
+      ulong maxSafeQ = neg
+        ? unchecked((ulong) origin - (ulong) long.MinValue)
+        : unchecked((ulong) long.MaxValue - (ulong) origin);
+#if NET7_0_OR_GREATER
+      UInt128 prod128 = (UInt128) ua * (UInt128) ub;
+      (UInt128 q128, UInt128 rem128) = UInt128.DivRem(prod128, (UInt128) uDen);
+      if (q128 < (UInt128) maxSafeQ)
+        return RoundAddQuotRemToEven(origin, (ulong) q128, (ulong) rem128, uDen, neg);
+#endif
+      UInt128Struct prod = MultiplyUInt64(ua, ub);
+      if (prod.hi64 == 0)
+      {
+        ulong q = prod.lo64 / uDen;
+        if (q < maxSafeQ)
+        {
+          ulong rem = prod.lo64 % uDen;
+          return RoundAddQuotRemToEven(origin, q, rem, uDen, neg);
+        }
+      }
+      else if (prod.hi64 < uDen)
+      {
+        ulong rem = prod.hi64;
+        ulong lo = prod.lo64;
+        ulong q = 0;
+        for (int i = 0; i < 64; ++i)
+        {
+          bool carryOut = (rem >> 63) != 0;
+          rem = (rem << 1) | (lo >> 63);
+          lo <<= 1;
+          q <<= 1;
+          if (carryOut || rem >= uDen)
+          {
+            rem = unchecked(rem - uDen);
+            q |= 1UL;
+          }
+        }
+        if (q < maxSafeQ)
+          return RoundAddQuotRemToEven(origin, q, rem, uDen, neg);
+      }
+      BigInteger bigNum = (BigInteger) ua * (BigInteger) ub;
+      if (neg) bigNum = -bigNum;
+      BigInteger bigDen = (BigInteger) uDen;
+      BigInteger fullNum = (BigInteger) origin * bigDen + bigNum;
+      BigInteger bigQ = BigInteger.DivRem(fullNum, bigDen, out BigInteger bigRem);
+      BigInteger twiceAbsRem = BigInteger.Abs(bigRem) << 1;
+      int cmp = twiceAbsRem.CompareTo(bigDen);
+      if (cmp > 0 || (cmp == 0 && !bigQ.IsEven))
+        bigQ += bigRem.Sign;
+      if (bigQ > long.MaxValue) return long.MaxValue;
+      if (bigQ < long.MinValue) return long.MinValue;
+      return (long) bigQ;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static long TopX(long botX, long botY, long topX, long topY, double dx, long currentY)
+    {
+      if ((currentY == topY) || (topX == botX)) return topX;
+      if (currentY == botY) return botX;
+      const long Bias = 1L << 51;
+      const ulong Mask = ~((1UL << 52) - 1UL);
+      if (((unchecked((ulong) (botX + Bias)) |
+            unchecked((ulong) (botY + Bias)) |
+            unchecked((ulong) (topX + Bias)) |
+            unchecked((ulong) (topY + Bias)) |
+            unchecked((ulong) (currentY + Bias))) & Mask) == 0UL)
+      {
+        double off = dx * (double) (currentY - botY);
+        double absOff = Math.Abs(off);
+        if (absOff < 2251799813685248.0) // 2^51
+        {
+          double k = Math.Round(off);
+          double err = 4.4408920985006262e-16 * absOff; // 4 * 2^-53 * |off|
+          if (Math.Abs(off - k) + err < 0.49999999999999645) // 0.5 - 2^-48
+            return unchecked(botX + (long) k);
+        }
+      }
+      return RoundAddMulDivToEven(botX, topX, botX, currentY, botY, topY, botY);
+    }
+
+    internal static long RoundAddMulDiv192ToEven(long origin, Int192 numPos, long endVal, long startVal, Int192 denPos)
+    {
+      if (endVal == startVal || numPos.IsZero) return origin;
+      bool neg = endVal < startVal;
+      ulong absD = neg ? unchecked((ulong) startVal - (ulong) endVal) : unchecked((ulong) endVal - (ulong) startVal);
+      if (numPos.W2 == 0 && numPos.W1 == 0 && denPos.W2 == 0 && denPos.W1 == 0)
+      {
+        ulong n0 = numPos.W0;
+        ulong d0 = denPos.W0;
+#if NET7_0_OR_GREATER
+        UInt128 prod128 = (UInt128) n0 * (UInt128) absD;
+        (UInt128 q128, UInt128 rem128) = UInt128.DivRem(prod128, (UInt128) d0);
+        if (q128 <= (UInt128) ulong.MaxValue)
+          return RoundAddQuotRemToEven(origin, (ulong) q128, (ulong) rem128, d0, neg);
+#endif
+        UInt128Struct prod = MultiplyUInt64(n0, absD);
+        if (prod.hi64 == 0)
+          return RoundAddQuotRemToEven(origin, prod.lo64 / d0, prod.lo64 % d0, d0, neg);
+        ulong rem64 = prod.hi64;
+        ulong lo64 = prod.lo64;
+        ulong q64 = 0;
+        for (int i = 0; i < 64; ++i)
+        {
+          bool carryOut = (rem64 >> 63) != 0;
+          rem64 = (rem64 << 1) | (lo64 >> 63);
+          lo64 <<= 1;
+          q64 <<= 1;
+          if (carryOut || rem64 >= d0)
+          {
+            rem64 = unchecked(rem64 - d0);
+            q64 |= 1UL;
+          }
+        }
+        return RoundAddQuotRemToEven(origin, q64, rem64, d0, neg);
+      }
+
+      int bit = HighestBit64(absD);
+      Int192 rem = Int192.Zero;
+      ulong q = 0;
+      for (int k = bit; k >= 0; --k)
+      {
+        q <<= 1;
+        rem = rem.ShiftLeft1();
+        if (((absD >> k) & 1UL) != 0)
+          rem += numPos;
+        if (rem >= denPos)
+        {
+          rem -= denPos;
+          q |= 1UL;
+          if (rem >= denPos)
+          {
+            rem -= denPos;
+            q += 1UL;
+          }
+        }
+      }
+      long baseVal = neg ? unchecked(origin - (long) q) : unchecked(origin + (long) q);
+      int cmp = rem.ShiftLeft1().CompareTo(denPos);
+      if (cmp > 0 || (cmp == 0 && (baseVal & 1L) != 0))
+        return neg ? unchecked(baseVal - 1L) : unchecked(baseVal + 1L);
+      return baseVal;
+    }
+
+    public static Int192 ExactTwiceAreaTriangle(Point64 pt1, Point64 pt2, Point64 pt3)
+    {
+      return Int192.CrossDiff(pt1, pt2, pt1, pt3);
+    }
+
+    public static Int192 ExactTwiceArea(Path64 path)
+    {
+      int n = path.Count;
+      if (n < 3) return Int192.Zero;
+      Point64 o = path[0];
+      Int192 twice = Int192.Zero;
+      for (int i = 1; i < n - 1; ++i)
+        twice += Int192.CrossDiff(o, path[i], o, path[i + 1]);
+      return twice;
+    }
+
+    internal static bool PerpendicDistFromLineSqrdGreaterThanOne(Point64 pt, Point64 line1, Point64 line2)
+    {
+      if (line1.X == line2.X && line1.Y == line2.Y) return false;
+      ulong absC = line2.X < line1.X ? unchecked((ulong) line1.X - (ulong) line2.X) : unchecked((ulong) line2.X - (ulong) line1.X);
+      ulong absD = line2.Y < line1.Y ? unchecked((ulong) line1.Y - (ulong) line2.Y) : unchecked((ulong) line2.Y - (ulong) line1.Y);
+      UInt128Struct c2 = MultiplyUInt64(absC, absC);
+      UInt128Struct d2 = MultiplyUInt64(absD, absD);
+      Int192 lenSq = new Int192(c2.lo64, c2.hi64, 0L) + new Int192(d2.lo64, d2.hi64, 0L);
+
+      Int192 absCross = Int192.CrossDiff(line1, pt, line1, line2).Abs();
+      if (absCross.W2 != 0 || absCross.W1 >= 2) return true;
+      if (absCross.W1 == 0)
+      {
+        UInt128Struct crossSq = MultiplyUInt64(absCross.W0, absCross.W0);
+        return new Int192(crossSq.lo64, crossSq.hi64, 0L) > lenSq;
+      }
+      UInt128Struct loSq = MultiplyUInt64(absCross.W0, absCross.W0);
+      ulong addMid = absCross.W0 << 1;
+      ulong mid = unchecked(loSq.hi64 + addMid);
+      ulong carry = mid < loSq.hi64 ? 1UL : 0UL;
+      long w2 = 1L + (long) (absCross.W0 >> 63) + (long) carry;
+      return new Int192(loSq.lo64, mid, w2) > lenSq;
+    }
+
     // GetLineIntersectPt - a 'true' result is non-parallel. The 'ip' will also
     // be constrained to seg1. However, it's possible that 'ip' won't be inside
     // seg2, even when 'ip' hasn't been constrained (ie 'ip' is inside seg1).
@@ -656,31 +1059,96 @@ namespace g3.Clipper2.Vendored
       Point64 seg1b, Point64 seg2a, Point64 seg2b, out Point64 ip)
     {
       // geometry3Sharp change (port of PolyClipping/Clipper2 f774daf, BSL-1.0): the segments are evaluated from their
-      // bottom end, as the sweep does, so that a shared edge rounds to the same point whichever way round it is given
+      // bottom end, as the sweep does, so that a shared edge rounds to the same point whichever way round it is given;
+      // exact 128/192-bit rational interpolation avoids floating-point cancellation on steep or nearly parallel edges.
       bool rev1 = seg1b.Y > seg1a.Y || (seg1b.Y == seg1a.Y && seg1b.X < seg1a.X);
       bool rev2 = seg2b.Y > seg2a.Y || (seg2b.Y == seg2a.Y && seg2b.X < seg2a.X);
       Point64 ln1a = rev1 ? seg1b : seg1a, ln1b = rev1 ? seg1a : seg1b;
       Point64 ln2a = rev2 ? seg2b : seg2a, ln2b = rev2 ? seg2a : seg2b;
-      double dy1 = (ln1b.Y - ln1a.Y);
-      double dx1 = (ln1b.X - ln1a.X);
-      double dy2 = (ln2b.Y - ln2a.Y);
-      double dx2 = (ln2b.X - ln2a.X);
-      double det = dy1 * dx2 - dy2 * dx1;
-      if (det == 0.0)
+      const long Bias = 1L << 51;
+      const ulong Mask = ~((1UL << 52) - 1UL);
+      if (((unchecked((ulong) (ln1a.X + Bias)) | unchecked((ulong) (ln1a.Y + Bias)) |
+            unchecked((ulong) (ln1b.X + Bias)) | unchecked((ulong) (ln1b.Y + Bias)) |
+            unchecked((ulong) (ln2a.X + Bias)) | unchecked((ulong) (ln2a.Y + Bias)) |
+            unchecked((ulong) (ln2b.X + Bias)) | unchecked((ulong) (ln2b.Y + Bias))) & Mask) == 0UL)
+      {
+        const double FourU = 4.4408920985006262e-16; // 4 * 2^-53 = 2^-51
+        double dy1 = (double) (ln1b.Y - ln1a.Y);
+        double dx1 = (double) (ln1b.X - ln1a.X);
+        double dy2 = (double) (ln2b.Y - ln2a.Y);
+        double dx2 = (double) (ln2b.X - ln2a.X);
+        double p1 = dy1 * dx2;
+        double p2 = dy2 * dx1;
+        double detD = p1 - p2;
+        double errDet = FourU * (Math.Abs(p1) + Math.Abs(p2));
+        if (Math.Abs(detD) > errDet * 1.0625)
+        {
+          double rx = (double) (ln1a.X - ln2a.X);
+          double ry = (double) (ln1a.Y - ln2a.Y);
+          double n1 = rx * dy2;
+          double n2 = ry * dx2;
+          double numTD = n1 - n2;
+          double errNum = FourU * (Math.Abs(n1) + Math.Abs(n2));
+          if (detD < 0.0) { detD = -detD; numTD = -numTD; }
+
+          double errNumPad = errNum * 1.0625;
+          double errDetPad = errDet * 1.0625;
+          if (numTD < -errNumPad)
+          {
+            ip = ln1a;
+            return true;
+          }
+          if (numTD - errNumPad > detD + errDetPad)
+          {
+            ip = ln1b;
+            return true;
+          }
+          if (numTD > errNumPad && numTD + errNumPad < detD - errDetPad)
+          {
+            double t = numTD / detD;
+            double errT = ((errNum + errDet) / (detD - errDet) + FourU) * 1.0625;
+            double ox = t * dx1;
+            double oy = t * dy1;
+            if (Math.Abs(ox) < 2251799813685248.0 && Math.Abs(oy) < 2251799813685248.0) // 2^51
+            {
+              double kx = Math.Round(ox);
+              double ky = Math.Round(oy);
+              double errX = (errT + FourU) * Math.Abs(dx1);
+              double errY = (errT + FourU) * Math.Abs(dy1);
+              if (Math.Abs(ox - kx) + errX < 0.49999999999999645 &&
+                  Math.Abs(oy - ky) + errY < 0.49999999999999645)
+              {
+                ip = new Point64(unchecked(ln1a.X + (long) kx), unchecked(ln1a.Y + (long) ky));
+                return true;
+              }
+            }
+          }
+        }
+      }
+
+      Int192 det = Int192.MulDiffSigned(ln1b.Y, ln1a.Y, ln2b.X, ln2a.X)
+                 - Int192.MulDiffSigned(ln2b.Y, ln2a.Y, ln1b.X, ln1a.X);
+      if (det.IsZero)
       {
         ip = new Point64();
         return false;
       }
 
-      double t = ((ln1a.X - ln2a.X) * dy2 - (ln1a.Y - ln2a.Y) * dx2) / det;
-      if (t <= 0.0) ip = ln1a;
-      else if (t >= 1.0) ip = ln1b;
+      Int192 numT = Int192.MulDiffSigned(ln1a.X, ln2a.X, ln2b.Y, ln2a.Y)
+                  - Int192.MulDiffSigned(ln1a.Y, ln2a.Y, ln2b.X, ln2a.X);
+      if (det.W2 < 0)
+      {
+        det = -det;
+        numT = -numT;
+      }
+
+      if (numT.W2 < 0 || numT.IsZero) ip = ln1a;
+      else if (numT >= det) ip = ln1b;
       else
       {
-        // geometry3Sharp change (port of f774daf): rounding rather than truncating toward zero keeps 'ip' within half a
-        // unit of the segment (truncation could push it off and reverse a contour); ToEven as C++'s nearbyint
-        ip.X = (long) Math.Round(ln1a.X + t * dx1, MidpointRounding.ToEven);
-        ip.Y = (long) Math.Round(ln1a.Y + t * dy1, MidpointRounding.ToEven);
+        ip = new Point64();
+        ip.X = RoundAddMulDiv192ToEven(ln1a.X, numT, ln1b.X, ln1a.X, det);
+        ip.Y = RoundAddMulDiv192ToEven(ln1a.Y, numT, ln1b.Y, ln1a.Y, det);
 #if USINGZ
         ip.Z = 0;
 #endif
@@ -718,47 +1186,89 @@ namespace g3.Clipper2.Vendored
       return true;
     }
 
-    internal static bool SegsIntersect(Point64 seg1a, 
+    internal static bool SegsIntersect(Point64 seg1a,
       Point64 seg1b, Point64 seg2a, Point64 seg2b, bool inclusive = false)
     {
-      double dy1 = (seg1b.Y - seg1a.Y);
-      double dx1 = (seg1b.X - seg1a.X);
-      double dy2 = (seg2b.Y - seg2a.Y);
-      double dx2 = (seg2b.X - seg2a.X);
-      double cp = dy1 * dx2 - dy2 * dx1;
-      if (cp == 0) return false; // ie parallel segments
+      const long Bias = 1L << 51;
+      const ulong Mask = ~((1UL << 52) - 1UL);
+      if (((unchecked((ulong) (seg1a.X + Bias)) | unchecked((ulong) (seg1a.Y + Bias)) |
+            unchecked((ulong) (seg1b.X + Bias)) | unchecked((ulong) (seg1b.Y + Bias)) |
+            unchecked((ulong) (seg2a.X + Bias)) | unchecked((ulong) (seg2a.Y + Bias)) |
+            unchecked((ulong) (seg2b.X + Bias)) | unchecked((ulong) (seg2b.Y + Bias))) & Mask) == 0UL)
+      {
+        const double FourU = 4.4408920985006262e-16; // 4 * 2^-53 = 2^-51
+        double dy1 = (double) (seg1b.Y - seg1a.Y);
+        double dx1 = (double) (seg1b.X - seg1a.X);
+        double dy2 = (double) (seg2b.Y - seg2a.Y);
+        double dx2 = (double) (seg2b.X - seg2a.X);
+        double p1 = dy1 * dx2;
+        double p2 = dy2 * dx1;
+        double cpD = p1 - p2;
+        double errCp = FourU * (Math.Abs(p1) + Math.Abs(p2)) * 1.0625;
+        if (Math.Abs(cpD) > errCp)
+        {
+          double rx = (double) (seg1a.X - seg2a.X);
+          double ry = (double) (seg1a.Y - seg2a.Y);
+          double t1 = rx * dy2;
+          double t2 = ry * dx2;
+          double tD = t1 - t2;
+          double errT = FourU * (Math.Abs(t1) + Math.Abs(t2)) * 1.0625;
+          bool flip = cpD < 0.0;
+          if (flip) { cpD = -cpD; tD = -tD; }
+          if (tD < -errT || tD - errT > cpD + errCp) return false;
+          if (tD > errT && tD + errT < cpD - errCp)
+          {
+            double u1 = rx * dy1;
+            double u2 = ry * dx1;
+            double uD = flip ? u2 - u1 : u1 - u2;
+            double errU = FourU * (Math.Abs(u1) + Math.Abs(u2)) * 1.0625;
+            if (uD < -errU || uD - errU > cpD + errCp) return false;
+            if (uD > errU && uD + errU < cpD - errCp) return true;
+          }
+        }
+      }
 
+      Int192 cp = Int192.MulDiffSigned(seg1b.Y, seg1a.Y, seg2b.X, seg2a.X)
+                - Int192.MulDiffSigned(seg2b.Y, seg2a.Y, seg1b.X, seg1a.X);
+      if (cp.IsZero) return false; // ie parallel segments
+
+      Int192 t = Int192.MulDiffSigned(seg1a.X, seg2a.X, seg2b.Y, seg2a.Y)
+               - Int192.MulDiffSigned(seg1a.Y, seg2a.Y, seg2b.X, seg2a.X);
+      int tSign = t.Sign;
+      int cpSign = cp.Sign;
       if (inclusive)
       {
         //result **includes** segments that touch at an end point
-        double t = ((seg1a.X - seg2a.X) * dy2 - (seg1a.Y - seg2a.Y) * dx2);
-        if (t == 0) return true;
-        if (t > 0)
+        if (tSign == 0) return true;
+        if (tSign > 0)
         {
-          if (cp < 0 || t > cp) return false;
+          if (cpSign < 0 || t > cp) return false;
         }
-        else if (cp > 0 || t < cp) return false; // false when t more neg. than cp
+        else if (cpSign > 0 || t < cp) return false; // false when t more neg. than cp
 
-        t = ((seg1a.X - seg2a.X) * dy1 - (seg1a.Y - seg2a.Y) * dx1);
-        if (t == 0) return true;
-        if (t > 0) return (cp > 0 && t <= cp);
-        else return (cp < 0 && t >= cp);        // true when t less neg. than cp
+        Int192 u = Int192.MulDiffSigned(seg1a.X, seg2a.X, seg1b.Y, seg1a.Y)
+                 - Int192.MulDiffSigned(seg1a.Y, seg2a.Y, seg1b.X, seg1a.X);
+        int uSign = u.Sign;
+        if (uSign == 0) return true;
+        if (uSign > 0) return (cpSign > 0 && u <= cp);
+        else return (cpSign < 0 && u >= cp);        // true when u less neg. than cp
       }
       else
       {
         //result **excludes** segments that touch at an end point
-        double t = ((seg1a.X - seg2a.X) * dy2 - (seg1a.Y - seg2a.Y) * dx2);
-        if (t == 0) return false;
-        if (t > 0)
+        if (tSign == 0) return false;
+        if (tSign > 0)
         {
-          if (cp < 0 || t >= cp) return false;
+          if (cpSign < 0 || t >= cp) return false;
         }
-        else if (cp > 0 || t <= cp) return false; // false when t more neg. than cp
+        else if (cpSign > 0 || t <= cp) return false; // false when t more neg. than cp
 
-        t = ((seg1a.X - seg2a.X) * dy1 - (seg1a.Y - seg2a.Y) * dx1);
-        if (t == 0) return false;
-        if (t > 0) return (cp > 0 && t < cp);
-        else return (cp < 0 && t > cp); // true when t less neg. than cp
+        Int192 u = Int192.MulDiffSigned(seg1a.X, seg2a.X, seg1b.Y, seg1a.Y)
+                 - Int192.MulDiffSigned(seg1a.Y, seg2a.Y, seg1b.X, seg1a.X);
+        int uSign = u.Sign;
+        if (uSign == 0) return false;
+        if (uSign > 0) return (cpSign > 0 && u < cp);
+        else return (cpSign < 0 && u > cp); // true when u less neg. than cp
       }
     }
 

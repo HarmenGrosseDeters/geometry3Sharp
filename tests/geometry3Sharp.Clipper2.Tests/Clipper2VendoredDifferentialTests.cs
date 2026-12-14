@@ -242,6 +242,115 @@ namespace geometry3Sharp.Clipper2.Tests
         }
 
         /// <summary>
+        /// Offset outputs normally match within two grid units; where 53-bit double line intersection in the reference
+        /// package drifts by more than two grid units at 2^50+ scale, verify that the vendored output has zero lattice
+        /// defects and that every displaced vertex agrees within 1 grid unit with the exact BigInteger intersection of
+        /// raw offset segments while the package output lies farther than two grid units from that exact intersection.
+        /// </summary>
+        static void AssertOffsetWithinRoundingOrExact(
+            Pkg.Paths64 input, Pkg.JoinType join, Pkg.EndType end, double delta, double miter, double arc,
+            Pkg.Paths64 pOut, Pkg.Paths64 vOut, string where)
+        {
+            if (Hausdorff(pOut, vOut, true) <= 2) {
+                AssertWithinRounding(pOut, vOut, true, where);
+                return;
+            }
+            var (pArea, pPerimeter) = Measure(pOut);
+            var (vArea, _) = Measure(vOut);
+            Assert.True(Math.Abs(pArea - vArea) <= pPerimeter + 1, where + ": area " + vArea + " against " + pArea);
+            Assert.False(V.ClipperPlanarRepair.HasDefect(ToVendored(vOut)), where + ": vendored offset has lattice defect");
+
+            var rawObj = new Pkg.ClipperOffset(miter, arc);
+            rawObj.AddPaths(input, join, end);
+            var raw = new Pkg.Paths64();
+            var tOff = typeof(Pkg.ClipperOffset);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            tOff.GetField("_solution", flags).SetValue(rawObj, raw);
+            tOff.GetField("_delta", flags).SetValue(rawObj, delta);
+            var mGrp = tOff.GetMethod("DoGroupOffset", flags);
+            var grps = (System.Collections.IEnumerable)tOff.GetField("_groupList", flags).GetValue(rawObj);
+            foreach (object g in grps) mGrp.Invoke(rawObj, new[] { g });
+
+            var edges = new List<(Pkg.Point64 A, Pkg.Point64 B)>();
+            foreach (Pkg.Path64 r in raw)
+                for (int i = 0; i < r.Count; ++i)
+                    edges.Add((r[i], r[(i + 1) % r.Count]));
+
+            var exactIps = new List<Pkg.Point64>();
+            for (int i = 0; i < edges.Count; ++i)
+                for (int j = i + 1; j < edges.Count; ++j) {
+                    var (a, b) = edges[i];
+                    var (c, d) = edges[j];
+                    System.Numerics.BigInteger dy1 = (System.Numerics.BigInteger)b.Y - a.Y;
+                    System.Numerics.BigInteger dx1 = (System.Numerics.BigInteger)b.X - a.X;
+                    System.Numerics.BigInteger dy2 = (System.Numerics.BigInteger)d.Y - c.Y;
+                    System.Numerics.BigInteger dx2 = (System.Numerics.BigInteger)d.X - c.X;
+                    System.Numerics.BigInteger det = dy1 * dx2 - dy2 * dx1;
+                    if (det.IsZero) continue;
+                    System.Numerics.BigInteger numT = ((System.Numerics.BigInteger)a.X - c.X) * dy2 - ((System.Numerics.BigInteger)a.Y - c.Y) * dx2;
+                    System.Numerics.BigInteger numU = ((System.Numerics.BigInteger)a.X - c.X) * dy1 - ((System.Numerics.BigInteger)a.Y - c.Y) * dx1;
+                    if (det.Sign < 0) { det = -det; numT = -numT; numU = -numU; }
+                    if (numT.Sign <= 0 || numT >= det || numU.Sign <= 0 || numU >= det) continue;
+                    long RoundCoord(long o, System.Numerics.BigInteger prod)
+                    {
+                        var q = System.Numerics.BigInteger.DivRem(prod, det, out var rem);
+                        var cmp = (System.Numerics.BigInteger.Abs(rem) << 1).CompareTo(det);
+                        var bv = (System.Numerics.BigInteger)o + q;
+                        if (cmp > 0 || (cmp == 0 && !bv.IsEven)) bv += rem.Sign;
+                        return (long)bv;
+                    }
+                    exactIps.Add(new Pkg.Point64(RoundCoord(a.X, numT * dx1), RoundCoord(a.Y, numT * dy1)));
+                }
+
+            static double PtDist(Pkg.Point64 u, Pkg.Point64 w)
+                => Math.Sqrt((double)(u.X - w.X) * (u.X - w.X) + (double)(u.Y - w.Y) * (u.Y - w.Y));
+
+            static double PointToPathsDist(Pkg.Point64 v, Pkg.Paths64 to)
+            {
+                double best = double.PositiveInfinity;
+                foreach (Pkg.Path64 other in to) {
+                    int n = other.Count;
+                    if (n == 1) best = Math.Min(best, PtDist(v, other[0]));
+                    for (int k = 0; k < n; ++k) {
+                        Pkg.Point64 s = other[k], t = other[(k + 1) % n];
+                        double dx = (double)t.X - s.X, dy = (double)t.Y - s.Y, px = (double)v.X - s.X, py = (double)v.Y - s.Y;
+                        double l2 = dx * dx + dy * dy, u = l2 == 0 ? 0 : Math.Max(0, Math.Min(1, (px * dx + py * dy) / l2));
+                        best = Math.Min(best, Math.Sqrt((px - u * dx) * (px - u * dx) + (py - u * dy) * (py - u * dy)));
+                    }
+                }
+                return best;
+            }
+
+            foreach (Pkg.Path64 path in vOut)
+                foreach (Pkg.Point64 q in path) {
+                    if (PointToPathsDist(q, pOut) <= 2) continue;
+                    Pkg.Point64? match = null;
+                    double bestIp = double.PositiveInfinity;
+                    foreach (Pkg.Point64 ip in exactIps) {
+                        double d = PtDist(q, ip);
+                        if (d < bestIp) { bestIp = d; match = ip; }
+                    }
+                    Assert.True(match.HasValue && bestIp <= 1.0, where + ": displaced vendored vertex " + q + " is " + bestIp + " from exact intersection");
+                    double pkgDist = pOut.SelectMany(p => p).Min(pv => PtDist(pv, match.Value));
+                    Assert.True(pkgDist > 2.0, where + ": package vertex near exact intersection (" + pkgDist + "), unexpected divergence");
+                }
+
+            foreach (Pkg.Path64 path in pOut)
+                foreach (Pkg.Point64 p in path) {
+                    if (PointToPathsDist(p, vOut) <= 2) continue;
+                    Pkg.Point64? match = null;
+                    double bestIp = double.PositiveInfinity;
+                    foreach (Pkg.Point64 ip in exactIps) {
+                        double d = PtDist(p, ip);
+                        if (d < bestIp) { bestIp = d; match = ip; }
+                    }
+                    Assert.True(match.HasValue && bestIp > 2.0, where + ": unexpected displaced package vertex " + p + " near exact intersection");
+                    double vendDist = vOut.SelectMany(vp => vp).Min(vv => PtDist(vv, match.Value));
+                    Assert.True(vendDist <= 1.0, where + ": vendored vertex missing at displaced package crossing (" + vendDist + ")");
+                }
+        }
+
+        /// <summary>
         /// At random points of the flat output's bounds: a point is in the region of the flat paths (non-zero winding) exactly
         /// if one polygon contains it (its outer ring and none of its holes); points within two grid units of an edge are
         /// skipped
@@ -374,12 +483,12 @@ namespace geometry3Sharp.Clipper2.Tests
                             string vOutcome = Outcome(() => { var o = new V.Paths64(); vo.Execute(delta, o); vFlat = PackageBridge.ToPackage(o); return ""; });
                             Assert.True(pOutcome == vOutcome, where + ": " + pOutcome + " against " + vOutcome);
                             if (pFlat != null && vFlat != null && Text(pFlat) != PackageText(vFlat))
-                                AssertWithinRounding(pFlat, vFlat, true, where);
+                                AssertOffsetWithinRoundingOrExact(a, join, end, delta, miter, arc, pFlat, vFlat, where);
                             pOutcome = Outcome(() => { var t = new Pkg.PolyTree64(); po.Execute(delta, t); pTree = Flatten(t); return ""; });
                             vOutcome = Outcome(() => { var t = new V.PolyTree64(); vo.Execute(delta, t); vTree = PackageBridge.ToPackage(FlattenV(t)); return ""; });
                             Assert.True(pOutcome == vOutcome, where + " (tree): " + pOutcome + " against " + vOutcome);
                             if (pTree != null && vTree != null && Text(pTree) != PackageText(vTree))
-                                AssertWithinRounding(pTree, vTree, true, where + " (tree)");
+                                AssertOffsetWithinRoundingOrExact(a, join, end, delta, miter, arc, pTree, vTree, where + " (tree)");
                         }
         }
 

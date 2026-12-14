@@ -1,0 +1,802 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using g3;
+using g3.Clipper2;
+
+namespace RealData2DBenchmark
+{
+    public sealed class SubcaseStats
+    {
+        public string module { get; set; }
+        public string name { get; set; }
+        public int cases { get; set; }
+        public int ok { get; set; }
+        public int empty { get; set; }
+        public int refused { get; set; }
+        public int defect { get; set; }
+        public int exception { get; set; }
+        public int timeout { get; set; }
+        public int over_20s { get; set; }
+        public double total_ms { get; set; }
+        public double max_ms { get; set; }
+        public int pow2_checked { get; set; }
+        public int pow2_failed { get; set; }
+        public int option_c_cases { get; set; }
+        public int max_input_verts { get; set; }
+        public Dictionary<string, int> refused_kinds { get; set; } = new Dictionary<string, int>();
+        public Dictionary<string, int> defect_kinds { get; set; } = new Dictionary<string, int>();
+        public Dictionary<string, int> exception_types { get; set; } = new Dictionary<string, int>();
+    }
+
+    public sealed class ModelRow
+    {
+        public string model_id { get; set; }
+        public string stratum { get; set; }
+        public string load_status { get; set; }
+        public int mesh_tris { get; set; }
+        public int mesh_verts { get; set; }
+        public int submeshes { get; set; }
+        public bool is_closed { get; set; }
+        public int slices_extracted { get; set; }
+        public int slices_nonempty { get; set; }
+        public int vertex_height_slices { get; set; }
+        public double total_ms { get; set; }
+        public bool timed_out_budget { get; set; }
+        public int total_cases { get; set; }
+        public int total_ok { get; set; }
+        public int total_empty { get; set; }
+        public int total_refused { get; set; }
+        public int total_defect { get; set; }
+        public int total_exception { get; set; }
+        public int total_timeout { get; set; }
+        public int over_20s { get; set; }
+        public int pow2_checked { get; set; }
+        public int pow2_failed { get; set; }
+        public int option_c_cases { get; set; }
+        public Dictionary<string, SubcaseStats> subcases { get; set; } = new Dictionary<string, SubcaseStats>();
+        public List<string> notable_failures { get; set; } = new List<string>();
+    }
+
+    public static class Program
+    {
+        public static int Main(string[] args)
+        {
+            if (args.Length == 0)
+            {
+                Console.Error.WriteLine("Usage: RealData2DBenchmark <canary|selftest|run> [args...]");
+                return 2;
+            }
+
+            string cmd = args[0].ToLowerInvariant();
+            switch (cmd)
+            {
+                case "canary":
+                    return Canary.RunCanary();
+                case "selftest":
+                    return Canary.RunOracleSelfTest();
+                case "run":
+                    if (args.Length < 2)
+                    {
+                        Console.Error.WriteLine("Usage: RealData2DBenchmark run <mesh_path> [model_id] [stratum] [budget_s]");
+                        return 2;
+                    }
+                    string path = args[1];
+                    string modelId = args.Length >= 3 ? args[2] : Path.GetFileNameWithoutExtension(path);
+                    string stratum = args.Length >= 4 ? args[3] : "unknown";
+                    int budgetS = args.Length >= 5 && int.TryParse(args[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bs) ? bs : 120;
+                    return RunModel(path, modelId, stratum, budgetS);
+                default:
+                    Console.Error.WriteLine($"Unknown subcommand: {cmd}");
+                    return 2;
+            }
+        }
+
+        private static double Pow2Near(double x)
+        {
+            if (!(x > 0) || !double.IsFinite(x)) return Math.ScaleB(1.0, -10);
+            int exp = (int)Math.Round(Math.Log2(x));
+            exp = Math.Clamp(exp, -80, 80);
+            return Math.ScaleB(1.0, exp);
+        }
+
+        private static int RunModel(string path, string modelId, string stratum, int budgetSeconds)
+        {
+            var totalSw = Stopwatch.StartNew();
+            var row = new ModelRow
+            {
+                model_id = modelId,
+                stratum = stratum
+            };
+
+            SubcaseStats GetStats(string module, string name)
+            {
+                string key = $"{module}:{name}";
+                if (!row.subcases.TryGetValue(key, out var s))
+                {
+                    s = new SubcaseStats { module = module, name = name };
+                    row.subcases[key] = s;
+                }
+                return s;
+            }
+
+            void IncDict(Dictionary<string, int> dict, string key)
+            {
+                if (string.IsNullOrEmpty(key)) key = "Unknown";
+                dict[key] = dict.TryGetValue(key, out int c) ? c + 1 : 1;
+            }
+
+            void NoteFailure(string text)
+            {
+                if (row.notable_failures.Count < 16)
+                    row.notable_failures.Add(text);
+            }
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(5, budgetSeconds)));
+            CancellationToken token = cts.Token;
+
+            DMesh3 mesh = Generators.LoadCompactMesh(path, out int submeshes, out string loadErr);
+            if (mesh == null)
+            {
+                row.load_status = "load_failed";
+                NoteFailure(string.IsNullOrEmpty(loadErr) ? "ReadFailed" : "ReadFailed");
+                totalSw.Stop();
+                row.total_ms = Math.Round(totalSw.Elapsed.TotalMilliseconds, 3);
+                Console.WriteLine(JsonSerializer.Serialize(row));
+                return 0;
+            }
+
+            row.load_status = "ok";
+            row.mesh_tris = mesh.TriangleCount;
+            row.mesh_verts = mesh.VertexCount;
+            row.submeshes = submeshes;
+            row.is_closed = mesh.IsClosed();
+
+            // Helper wrappers to run timed library + oracle checks cleanly
+            void RunDelaunayCase(string name, IReadOnlyList<Vector2d> pts, bool allowScaleCheck)
+            {
+                var st = GetStats("DelaunayMesh2", name);
+                st.cases++;
+                row.total_cases++;
+                st.max_input_verts = Math.Max(st.max_input_verts, pts.Count);
+                if (pts.Count >= 16384)
+                {
+                    st.option_c_cases++;
+                    row.option_c_cases++;
+                }
+
+                if (token.IsCancellationRequested)
+                {
+                    st.timeout++;
+                    row.total_timeout++;
+                    row.timed_out_budget = true;
+                    return;
+                }
+
+                var callSw = Stopwatch.StartNew();
+                Triangulation2Result res;
+                try
+                {
+                    res = new DelaunayMesh2().Compute(pts, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    callSw.Stop();
+                    st.timeout++;
+                    row.total_timeout++;
+                    row.timed_out_budget = true;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    callSw.Stop();
+                    st.exception++;
+                    row.total_exception++;
+                    IncDict(st.exception_types, ex.GetType().Name);
+                    NoteFailure($"{name}:exc:{ex.GetType().Name}");
+                    return;
+                }
+                callSw.Stop();
+                double ms = callSw.Elapsed.TotalMilliseconds;
+                st.total_ms += ms;
+                if (ms > st.max_ms) st.max_ms = ms;
+                if (ms > 20000.0) { st.over_20s++; row.over_20s++; NoteFailure($"{name}:over20s:{ms:F0}ms"); }
+
+                if (res.Status == Triangulation2Status.Failed)
+                {
+                    st.refused++;
+                    row.total_refused++;
+                    IncDict(st.refused_kinds, res.FailureKind.ToString());
+                    NoteFailure($"{name}:refused:{res.FailureKind}");
+                    return;
+                }
+
+                if (res.Status == Triangulation2Status.Empty)
+                {
+                    // Check collinearity oracle so non-collinear Empty returns are caught!
+                    if (res.Mesh != null)
+                    {
+                        var emptyRep = ExactOracles.VerifyDelaunay(pts, res.Mesh);
+                        if (!emptyRep.Ok)
+                        {
+                            st.defect++;
+                            row.total_defect++;
+                            foreach (var fk in emptyRep.FailureKinds) IncDict(st.defect_kinds, fk);
+                            NoteFailure($"{name}:defect:{string.Join(",", emptyRep.FailureKinds)}");
+                            return;
+                        }
+                    }
+                    st.empty++;
+                    row.total_empty++;
+                    return;
+                }
+
+                var rep = ExactOracles.VerifyDelaunay(pts, res.Mesh);
+                if (!rep.Ok)
+                {
+                    st.defect++;
+                    row.total_defect++;
+                    foreach (var fk in rep.FailureKinds) IncDict(st.defect_kinds, fk);
+                    NoteFailure($"{name}:defect:{string.Join(",", rep.FailureKinds)}");
+                    return;
+                }
+
+                st.ok++;
+                row.total_ok++;
+
+                if (allowScaleCheck && !token.IsCancellationRequested)
+                {
+                    foreach (double sc in new[] { Math.ScaleB(1.0, -10), Math.ScaleB(1.0, 10) })
+                    {
+                        if (token.IsCancellationRequested) break;
+                        st.pow2_checked++;
+                        row.pow2_checked++;
+                        try
+                        {
+                            var sr = new DelaunayMesh2().Compute(Generators.ScalePoints(pts, sc), token);
+                            if (sr.Status != res.Status || !ExactOracles.CheckScaleBitIdentity(res.Mesh, sr.Mesh, sc))
+                            {
+                                st.pow2_failed++;
+                                row.pow2_failed++;
+                                NoteFailure($"{name}:pow2_fail:{sc}");
+                            }
+                        }
+                        catch (OperationCanceledException) { row.timed_out_budget = true; break; }
+                        catch
+                        {
+                            st.pow2_failed++;
+                            row.pow2_failed++;
+                        }
+                    }
+                }
+            }
+
+            void RunCdtCase(
+                string moduleName,
+                string name,
+                ConstrainedMesh2Input cdtInput,
+                double snapTol,
+                double wedgeTol,
+                int? decPlaces,
+                bool hasBoundaryRings,
+                bool hadBoundaryCrossings,
+                bool checkAreaParity,
+                bool skipOriginHalfPixelCheck,
+                bool checkPow2,
+                ConstrainedMesh2Input oracleVerifyInput = null,
+                bool allowCarvedRingEdges = false)
+            {
+                var st = GetStats(moduleName, name);
+                st.cases++;
+                row.total_cases++;
+                st.max_input_verts = Math.Max(st.max_input_verts, cdtInput.Points.Count);
+                if (cdtInput.Points.Count >= 16384)
+                {
+                    st.option_c_cases++;
+                    row.option_c_cases++;
+                }
+
+                if (token.IsCancellationRequested)
+                {
+                    st.timeout++;
+                    row.total_timeout++;
+                    row.timed_out_budget = true;
+                    return;
+                }
+
+                ConstrainedDelaunayMesh2 MakeCdt() => new ConstrainedDelaunayMesh2
+                {
+                    ResolveCrossings = true,
+                    SnapTolerance = snapTol,
+                    WedgeTolerance = wedgeTol,
+                    OutputDecimalPlaces = decPlaces
+                };
+
+                var callSw = Stopwatch.StartNew();
+                ConstrainedTriangulation2Result res;
+                try
+                {
+                    res = MakeCdt().Compute(cdtInput, token);
+                }
+                catch (OperationCanceledException)
+                {
+                    callSw.Stop();
+                    st.timeout++;
+                    row.total_timeout++;
+                    row.timed_out_budget = true;
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    callSw.Stop();
+                    st.exception++;
+                    row.total_exception++;
+                    IncDict(st.exception_types, ex.GetType().Name);
+                    NoteFailure($"{name}:exc:{ex.GetType().Name}");
+                    return;
+                }
+                callSw.Stop();
+                double ms = callSw.Elapsed.TotalMilliseconds;
+                st.total_ms += ms;
+                if (ms > st.max_ms) st.max_ms = ms;
+                if (ms > 20000.0) { st.over_20s++; row.over_20s++; NoteFailure($"{name}:over20s:{ms:F0}ms"); }
+
+                if (res.Status == Triangulation2Status.Failed)
+                {
+                    st.refused++;
+                    row.total_refused++;
+                    IncDict(st.refused_kinds, res.FailureKind.ToString());
+                    NoteFailure($"{name}:refused:{res.FailureKind}");
+                    return;
+                }
+
+                if (res.Status == Triangulation2Status.Empty)
+                {
+                    st.empty++;
+                    row.total_empty++;
+                    return;
+                }
+
+                bool isSnappedOrCollapsed = snapTol > 0 || decPlaces.HasValue || wedgeTol > 0;
+                bool autoMerged = res.Diagnostics != null &&
+                    res.Diagnostics.Any(d => d.Contains("automatic tolerance", StringComparison.OrdinalIgnoreCase));
+                bool hasOverlapDiag = res.Diagnostics != null &&
+                    res.Diagnostics.Any(d => d.Contains("overlap without nesting", StringComparison.OrdinalIgnoreCase));
+                var verifyIn = oracleVerifyInput ?? cdtInput;
+                var cdtRep = ExactOracles.VerifyCdt(
+                    verifyIn, res.Mesh,
+                    hasBoundaryRings: hasBoundaryRings,
+                    isSnappedOrCollapsed: isSnappedOrCollapsed,
+                    hadBoundaryCrossings: hadBoundaryCrossings,
+                    checkAreaParity: checkAreaParity,
+                    allowApproxAreaParity: autoMerged,
+                    allowCarvedRingEdges: allowCarvedRingEdges && (hasOverlapDiag || autoMerged));
+
+                OracleReport srrRep = null;
+                if (snapTol > 0 || decPlaces.HasValue)
+                {
+                    int dp = decPlaces ?? -1;
+                    double w = dp >= 0 ? (1.0 / Math.Pow(10.0, dp)) : snapTol;
+                    srrRep = ExactOracles.VerifySnapRoundingTopology(
+                        res.Mesh, w, dp, cdtInput.Points, skipOriginHalfPixelCheck);
+                }
+
+                if (!cdtRep.Ok || (srrRep != null && !srrRep.Ok))
+                {
+                    st.defect++;
+                    row.total_defect++;
+                    foreach (var fk in cdtRep.FailureKinds) IncDict(st.defect_kinds, fk);
+                    if (srrRep != null)
+                        foreach (var fk in srrRep.FailureKinds) IncDict(st.defect_kinds, fk);
+                    var allKinds = cdtRep.FailureKinds.Union(srrRep?.FailureKinds ?? Enumerable.Empty<string>());
+                    NoteFailure($"{name}:defect:{string.Join(",", allKinds)}");
+                    return;
+                }
+
+                st.ok++;
+                row.total_ok++;
+
+                if (checkPow2 && !decPlaces.HasValue && !token.IsCancellationRequested)
+                {
+                    foreach (double sc in new[] { Math.ScaleB(1.0, -10), Math.ScaleB(1.0, 10) })
+                    {
+                        if (token.IsCancellationRequested) break;
+                        st.pow2_checked++;
+                        row.pow2_checked++;
+                        try
+                        {
+                            var cdtScaled = new ConstrainedDelaunayMesh2
+                            {
+                                ResolveCrossings = true,
+                                SnapTolerance = snapTol * sc,
+                                WedgeTolerance = wedgeTol * sc
+                            };
+                            var sr = cdtScaled.Compute(Generators.ScaleInput(cdtInput, sc), token);
+                            if (sr.Status != res.Status || !ExactOracles.CheckScaleBitIdentity(res.Mesh, sr.Mesh, sc))
+                            {
+                                st.pow2_failed++;
+                                row.pow2_failed++;
+                                NoteFailure($"{name}:pow2_fail:{sc}");
+                            }
+                        }
+                        catch (OperationCanceledException) { row.timed_out_budget = true; break; }
+                        catch
+                        {
+                            st.pow2_failed++;
+                            row.pow2_failed++;
+                        }
+                    }
+                }
+            }
+
+            Clipper2Result RunClipperCase(string name, int vertHint, Func<Clipper2Result> call, Func<double, Clipper2Result> scaleCall = null)
+            {
+                var st = GetStats("Clipper2", name);
+                st.cases++;
+                row.total_cases++;
+                st.max_input_verts = Math.Max(st.max_input_verts, vertHint);
+
+                if (token.IsCancellationRequested)
+                {
+                    st.timeout++;
+                    row.total_timeout++;
+                    row.timed_out_budget = true;
+                    return null;
+                }
+
+                var callSw = Stopwatch.StartNew();
+                Clipper2Result res;
+                try
+                {
+                    res = call();
+                }
+                catch (Exception ex)
+                {
+                    callSw.Stop();
+                    st.exception++;
+                    row.total_exception++;
+                    IncDict(st.exception_types, ex.GetType().Name);
+                    NoteFailure($"{name}:exc:{ex.GetType().Name}");
+                    return null;
+                }
+                callSw.Stop();
+                double ms = callSw.Elapsed.TotalMilliseconds;
+                st.total_ms += ms;
+                if (ms > st.max_ms) st.max_ms = ms;
+                if (ms > 20000.0) { st.over_20s++; row.over_20s++; NoteFailure($"{name}:over20s:{ms:F0}ms"); }
+
+                if (!res.Ok)
+                {
+                    st.refused++;
+                    row.total_refused++;
+                    IncDict(st.refused_kinds, res.Status.ToString());
+                    NoteFailure($"{name}:refused:{res.Status}");
+                    return res;
+                }
+
+                var rep = ExactOracles.VerifyClipper2(res.Polygons);
+                if (!rep.Ok)
+                {
+                    st.defect++;
+                    row.total_defect++;
+                    foreach (var fk in rep.FailureKinds) IncDict(st.defect_kinds, fk);
+                    NoteFailure($"{name}:defect:{string.Join(",", rep.FailureKinds)}");
+                    return res;
+                }
+
+                if (res.Polygons.Count == 0)
+                {
+                    st.empty++;
+                    row.total_empty++;
+                }
+                else
+                {
+                    st.ok++;
+                    row.total_ok++;
+                }
+
+                if (scaleCall != null && !token.IsCancellationRequested)
+                {
+                    foreach (double sc in new[] { Math.ScaleB(1.0, -10), Math.ScaleB(1.0, 10) })
+                    {
+                        if (token.IsCancellationRequested) break;
+                        st.pow2_checked++;
+                        row.pow2_checked++;
+                        try
+                        {
+                            var sr = scaleCall(sc);
+                            if (sr.Status != res.Status || !ExactOracles.CheckScaleBitIdentity(res.Polygons, sr.Polygons, sc))
+                            {
+                                st.pow2_failed++;
+                                row.pow2_failed++;
+                                NoteFailure($"{name}:pow2_fail:{sc}");
+                            }
+                        }
+                        catch
+                        {
+                            st.pow2_failed++;
+                            row.pow2_failed++;
+                        }
+                    }
+                }
+                return res;
+            }
+
+            // ------------------ Extract slices & silhouettes ------------------
+            var heights = Generators.ComputeSliceHeights(mesh, includeVertexLevel: true);
+            var slices = new List<SliceCase>(heights.Count);
+            double[] fracs = { 0.10, 0.30, 0.50, 0.70, 0.90 };
+            for (int i = 0; i < heights.Count; ++i)
+            {
+                if (token.IsCancellationRequested) { row.timed_out_budget = true; break; }
+                bool isVtx = i >= fracs.Length;
+                if (isVtx) row.vertex_height_slices++;
+                string tag = isVtx ? "vtx_med" : $"f{fracs[i]:0.00}";
+                SliceCase sc = Generators.ExtractSlice(mesh, heights[i], tag, isVtx);
+                slices.Add(sc);
+                row.slices_extracted++;
+                if (sc.RawLoops.Count > 0 || sc.OpenSegments.Count > 0)
+                    row.slices_nonempty++;
+            }
+
+            SilhouetteCase silZ = !token.IsCancellationRequested ? Generators.ExtractSilhouette(mesh, Vector3d.AxisZ, "sil_z") : null;
+            SilhouetteCase silT = !token.IsCancellationRequested ? Generators.ExtractSilhouette(mesh, new Vector3d(1, 2, 3), "sil_tilted") : null;
+
+            // ------------------ Group A: DelaunayMesh2 ------------------
+            {
+                var xyPts = new List<Vector2d>(mesh.VertexCount);
+                foreach (int vid in mesh.VertexIndices())
+                {
+                    Vector3d v = mesh.GetVertex(vid);
+                    xyPts.Add(ExactMath.CanonicalPoint(new Vector2d(v.x, v.y)));
+                }
+                if (xyPts.Count > 0)
+                    RunDelaunayCase("dt_xy", xyPts, allowScaleCheck: xyPts.Count <= 50000);
+
+                var midSlice = slices.FirstOrDefault(s => s.Tag == "f0.50") ?? slices.FirstOrDefault(s => s.RawCdtInput?.Points.Count > 0);
+                if (midSlice?.RawCdtInput != null && midSlice.RawCdtInput.Points.Count > 0)
+                    RunDelaunayCase("dt_slice_mid", midSlice.RawCdtInput.Points, allowScaleCheck: midSlice.RawCdtInput.Points.Count <= 50000);
+            }
+
+            // ------------------ Group B: Clipper2Polygons ------------------
+            SliceCase richestValidSlice = null;
+            int richestVertCount = 0;
+
+            foreach (var sc in slices)
+            {
+                if (token.IsCancellationRequested) break;
+                if (sc.RawLoops.Count == 0) continue;
+                int vcount = sc.RawLoops.Sum(l => l.VertexCount);
+                // ClipperResolveResult already executed inside ExtractSlice! Record it cleanly via RunClipperCase with precomputed/re-run?
+                // Run via RunClipperCase on the exact BooleanPaths call so timing & exceptions are strictly measured per case.
+                var clRes = RunClipperCase("clip_slice_resolve", vcount,
+                    () => Clipper2Polygons.BooleanPaths(ClipType.Union, sc.RawLoops, Array.Empty<Polygon2d>(), new Clipper2Options { FillRule = FillRule.EvenOdd }));
+                if (clRes != null && clRes.Ok && clRes.Polygons.Count > 0 && ExactOracles.VerifyClipper2(clRes.Polygons).Ok)
+                {
+                    sc.ResolvedPolygons = clRes.Polygons;
+                    sc.ClipperCdtInput = Generators.BuildInputFromGeneralPolygons(clRes.Polygons);
+                    int nVerts = clRes.Polygons.Sum(g => g.Outer.VertexCount + g.Holes.Sum(h => h.VertexCount));
+                    if (nVerts > richestVertCount)
+                    {
+                        richestVertCount = nVerts;
+                        richestValidSlice = sc;
+                    }
+                }
+            }
+
+            if (silZ != null && silZ.FrontTriangles.Count > 0)
+            {
+                RunClipperCase("clip_silhouette_z", silZ.FrontTriangles.Count * 3,
+                    () => Clipper2Polygons.BooleanPaths(ClipType.Union, silZ.FrontTriangles, Array.Empty<Polygon2d>(), new Clipper2Options { FillRule = FillRule.NonZero }));
+            }
+            if (silT != null && silT.FrontTriangles.Count > 0)
+            {
+                RunClipperCase("clip_silhouette_tilted", silT.FrontTriangles.Count * 3,
+                    () => Clipper2Polygons.BooleanPaths(ClipType.Union, silT.FrontTriangles, Array.Empty<Polygon2d>(), new Clipper2Options { FillRule = FillRule.NonZero }));
+            }
+
+            // Offsets on richest valid slice, capturing ±0.01*D Round and Miter outputs for Group C CDT
+            var offsetResultsForCdt = new List<(string tag, List<GeneralPolygon2d> polys)>();
+            if (richestValidSlice != null)
+            {
+                var polys = richestValidSlice.ResolvedPolygons;
+                double diag = Generators.BoundingBoxDiag(polys);
+                if (diag > 0)
+                {
+                    double[] fracsOff = { 0.002, -0.002, 0.01, -0.01, 0.05, -0.05 };
+                    JoinType[] joins = { JoinType.Round, JoinType.Miter, JoinType.Bevel };
+                    foreach (double fr in fracsOff)
+                    {
+                        foreach (var jt in joins)
+                        {
+                            if (token.IsCancellationRequested) break;
+                            double delta = fr * diag;
+                            bool checkPow2 = Math.Abs(Math.Abs(fr) - 0.01) < 1e-9 && (jt == JoinType.Round || jt == JoinType.Miter);
+                            var res = RunClipperCase($"clip_offset_{jt.ToString().ToLowerInvariant()}", richestVertCount,
+                                () => Clipper2Polygons.Offset(polys, delta, new Clipper2Options { JoinType = jt, MiterLimit = 4.0 }),
+                                checkPow2
+                                    ? (sc => Clipper2Polygons.Offset(Generators.ScalePolygons(polys, sc), delta * sc, new Clipper2Options { JoinType = jt, MiterLimit = 4.0 }))
+                                    : null);
+                            if (checkPow2 && res != null && res.Ok && res.Polygons.Count > 0)
+                                offsetResultsForCdt.Add(($"cdt_offset_{jt.ToString().ToLowerInvariant()}", res.Polygons));
+                        }
+                    }
+                }
+            }
+
+            // Binary Booleans between f0.30 and f0.70 (or first & last non-empty valid resolved slices)
+            var validResolved = slices.Where(s => s.ResolvedPolygons != null && s.ResolvedPolygons.Count > 0).ToList();
+            if (validResolved.Count >= 2)
+            {
+                var sA = validResolved.FirstOrDefault(s => s.Tag == "f0.30") ?? validResolved[0];
+                var sB = validResolved.FirstOrDefault(s => s.Tag == "f0.70") ?? validResolved[^1];
+                if (ReferenceEquals(sA, sB) && validResolved.Count >= 2)
+                    sB = ReferenceEquals(sA, validResolved[0]) ? validResolved[1] : validResolved[0];
+                int vhint = sA.ResolvedPolygons.Sum(g => g.Outer.VertexCount) + sB.ResolvedPolygons.Sum(g => g.Outer.VertexCount);
+                foreach (ClipType op in new[] { ClipType.Union, ClipType.Intersection, ClipType.Difference, ClipType.Xor })
+                {
+                    bool checkPow2 = op == ClipType.Difference;
+                    RunClipperCase($"clip_boolean_{op.ToString().ToLowerInvariant()}", vhint,
+                        () => Clipper2Polygons.Boolean(op, sA.ResolvedPolygons, sB.ResolvedPolygons),
+                        checkPow2
+                            ? (sc => Clipper2Polygons.Boolean(op, Generators.ScalePolygons(sA.ResolvedPolygons, sc), Generators.ScalePolygons(sB.ResolvedPolygons, sc)))
+                            : null);
+                }
+            }
+
+            // ------------------ Group C: ConstrainedDelaunayMesh2 (unsnapped) ------------------
+            SliceCase richestRawSlice = null;
+            int maxRawVerts = 0;
+
+            foreach (var sc in slices)
+            {
+                if (token.IsCancellationRequested) break;
+                if (sc.RawCdtInput == null || sc.RawCdtInput.Points.Count == 0) continue;
+                bool hasOuterRing = sc.RawCdtInput.Rings.Any(r => !r.Hole);
+                if (sc.RawCdtInput.Points.Count > maxRawVerts)
+                {
+                    maxRawVerts = sc.RawCdtInput.Points.Count;
+                    richestRawSlice = sc;
+                }
+
+                // When an unclean open-path slice also contains outer rings, open segments outside outer rings may be discarded by ring domain fill;
+                // build oracle verification view without outside Segments when both Rings and OpenSegments are present.
+                ConstrainedMesh2Input rawVerifyIn = sc.RawCdtInput;
+                if (hasOuterRing && sc.HasOpenPaths)
+                {
+                    rawVerifyIn = new ConstrainedMesh2Input();
+                    rawVerifyIn.Points.AddRange(sc.RawCdtInput.Points);
+                    rawVerifyIn.Rings.AddRange(sc.RawCdtInput.Rings);
+                }
+
+                RunCdtCase(
+                    "CDT", "cdt_slice_raw", sc.RawCdtInput,
+                    snapTol: 0, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: hasOuterRing,
+                    hadBoundaryCrossings: sc.HasRawCrossings || sc.HasOpenPaths,
+                    checkAreaParity: hasOuterRing && !sc.HasOpenPaths && !sc.HasRawCrossings,
+                    skipOriginHalfPixelCheck: false,
+                    checkPow2: false,
+                    oracleVerifyInput: rawVerifyIn,
+                    allowCarvedRingEdges: true);
+            }
+
+            foreach (var sc in slices)
+            {
+                if (token.IsCancellationRequested) break;
+                if (sc.ClipperCdtInput == null || sc.ClipperCdtInput.Points.Count == 0) continue;
+                RunCdtCase(
+                    "CDT", "cdt_slice_clipper", sc.ClipperCdtInput,
+                    snapTol: 0, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: true,
+                    hadBoundaryCrossings: false,
+                    checkAreaParity: true,
+                    skipOriginHalfPixelCheck: false,
+                    checkPow2: ReferenceEquals(sc, richestValidSlice) && sc.ClipperCdtInput.Points.Count <= 50000);
+            }
+
+            foreach (var (tag, polys) in offsetResultsForCdt)
+            {
+                if (token.IsCancellationRequested) break;
+                var offIn = Generators.BuildInputFromGeneralPolygons(polys);
+                if (offIn.Points.Count == 0) continue;
+                RunCdtCase(
+                    "CDT", tag, offIn,
+                    snapTol: 0, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: true,
+                    hadBoundaryCrossings: false,
+                    checkAreaParity: true,
+                    skipOriginHalfPixelCheck: false,
+                    checkPow2: false);
+            }
+
+            if (silZ?.EdgeCdtInput != null && silZ.EdgeCdtInput.Points.Count > 0 && silZ.EdgeCdtInput.Segments.Count > 0)
+            {
+                RunCdtCase(
+                    "CDT", "cdt_silhouette_z", silZ.EdgeCdtInput,
+                    snapTol: 0, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: false,
+                    hadBoundaryCrossings: silZ.HasEdgeCrossings,
+                    checkAreaParity: false,
+                    skipOriginHalfPixelCheck: false,
+                    checkPow2: false);
+            }
+            if (silT?.EdgeCdtInput != null && silT.EdgeCdtInput.Points.Count > 0 && silT.EdgeCdtInput.Segments.Count > 0)
+            {
+                RunCdtCase(
+                    "CDT", "cdt_silhouette_tilted", silT.EdgeCdtInput,
+                    snapTol: 0, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: false,
+                    hadBoundaryCrossings: silT.HasEdgeCrossings,
+                    checkAreaParity: false,
+                    skipOriginHalfPixelCheck: false,
+                    checkPow2: false);
+            }
+
+            // ------------------ Group D: SnapRounding2 via ConstrainedDelaunayMesh2 ------------------
+            void RunSnapSuite(string prefix, ConstrainedMesh2Input src, bool hasRings, bool hadCrossings)
+            {
+                if (src == null || src.Points.Count == 0 || (src.Segments.Count == 0 && src.Rings.Count == 0))
+                    return;
+                double diag = Generators.BoundingBoxDiag(src);
+                if (!(diag > 0)) return;
+
+                double wCoarse = Pow2Near(1e-3 * diag);
+                double wFine = Pow2Near(1e-6 * diag);
+                bool allowScale = src.Points.Count <= 30000;
+
+                RunCdtCase(
+                    "SnapRounding2", $"{prefix}_bin_coarse", src,
+                    snapTol: wCoarse, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: hasRings, hadBoundaryCrossings: hadCrossings,
+                    checkAreaParity: false, skipOriginHalfPixelCheck: false, checkPow2: allowScale);
+
+                RunCdtCase(
+                    "SnapRounding2", $"{prefix}_bin_fine", src,
+                    snapTol: wFine, wedgeTol: 0, decPlaces: null,
+                    hasBoundaryRings: hasRings, hadBoundaryCrossings: hadCrossings,
+                    checkAreaParity: false, skipOriginHalfPixelCheck: false, checkPow2: allowScale);
+
+                var normIn = Generators.NormalizeInput(src, 100.0, Vector2d.Zero, out _);
+                RunCdtCase(
+                    "SnapRounding2", $"{prefix}_dec_norm", normIn,
+                    snapTol: 0, wedgeTol: 0, decPlaces: 2,
+                    hasBoundaryRings: hasRings, hadBoundaryCrossings: true,
+                    checkAreaParity: false, skipOriginHalfPixelCheck: false, checkPow2: false);
+
+                var utmIn = Generators.NormalizeInput(src, 100.0, new Vector2d(632117.25, 5712043.5), out _);
+                RunCdtCase(
+                    "SnapRounding2", $"{prefix}_dec_utm", utmIn,
+                    snapTol: 0, wedgeTol: 0, decPlaces: 2,
+                    hasBoundaryRings: hasRings, hadBoundaryCrossings: true,
+                    checkAreaParity: false, skipOriginHalfPixelCheck: false, checkPow2: false);
+
+                RunCdtCase(
+                    "SnapRounding2", $"{prefix}_wedge", src,
+                    snapTol: wCoarse, wedgeTol: 2.0 * wCoarse, decPlaces: null,
+                    hasBoundaryRings: hasRings, hadBoundaryCrossings: hadCrossings,
+                    checkAreaParity: false, skipOriginHalfPixelCheck: true, checkPow2: false);
+            }
+
+            if (richestRawSlice?.RawCdtInput != null)
+            {
+                bool hasRings = richestRawSlice.RawCdtInput.Rings.Any(r => !r.Hole);
+                RunSnapSuite("snap_slice", richestRawSlice.RawCdtInput, hasRings, richestRawSlice.HasRawCrossings || richestRawSlice.HasOpenPaths);
+            }
+            if (silT?.EdgeCdtInput != null)
+            {
+                RunSnapSuite("snap_sil", silT.EdgeCdtInput, false, silT.HasEdgeCrossings);
+            }
+
+            totalSw.Stop();
+            row.total_ms = Math.Round(totalSw.Elapsed.TotalMilliseconds, 3);
+            Console.WriteLine(JsonSerializer.Serialize(row));
+            return 0;
+        }
+    }
+}

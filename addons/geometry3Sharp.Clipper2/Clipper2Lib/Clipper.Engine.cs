@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
 * Author    :  Angus Johnson                                                   *
 * Date      :  5 November 2025                                                 *
 * Website   :  https://www.angusj.com                                          *
@@ -501,11 +501,7 @@ namespace g3.Clipper2.Vendored
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static long TopX(Active ae, long currentY)
     {
-      if ((currentY == ae.top.Y) || (ae.top.X == ae.bot.X)) return ae.top.X;
-      if (currentY == ae.bot.Y) return ae.bot.X;
-
-      // use MidpointRounding.ToEven in order to explicitly match the nearbyint behaviour on the C++ side
-      return ae.bot.X + (long) Math.Round(ae.dx * (currentY - ae.bot.Y), MidpointRounding.ToEven);
+      return InternalClipper.TopX(ae.bot.X, ae.bot.Y, ae.top.X, ae.top.Y, ae.dx, currentY);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -684,26 +680,20 @@ namespace g3.Clipper2.Vendored
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double Area(OutPt op)
+    private static Int192 ExactTwiceArea(OutPt op)
     {
-      // https://en.wikipedia.org/wiki/Shoelace_formula
-      double area = 0.0;
-      OutPt op2 = op;
-      do
+      OutPt prev = op.next!;
+      OutPt cur = prev.next!;
+      if (cur == op) return Int192.Zero;
+      Point64 o = op.pt;
+      Int192 area = Int192.Zero;
+      while (cur != op)
       {
-        area += (double) (op2.prev.pt.Y + op2.pt.Y) *
-          (op2.prev.pt.X - op2.pt.X);
-        op2 = op2.next!;
-      } while (op2 != op);
-      return area * 0.5;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double AreaTriangle(Point64 pt1, Point64 pt2, Point64 pt3)
-    {
-      return (double) (pt3.Y + pt1.Y) * (pt3.X - pt1.X) +
-        (double) (pt1.Y + pt2.Y) * (pt1.X - pt2.X) +
-        (double) (pt2.Y + pt3.Y) * (pt2.X - pt3.X);
+        area += Int192.CrossDiff(o, prev.pt, o, cur.pt);
+        prev = cur;
+        cur = cur.next!;
+      }
+      return area;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -2947,17 +2937,18 @@ private void DoHorizontal(Active horz)
         _zCallback(prevOp.pt, splitOp.pt, splitOp.next.pt, nextNextOp.pt, ref ip);
 #endif
 
-      double area1 = Area(prevOp);
-      double absArea1 = Math.Abs(area1);
-      
-      if (absArea1 < 2)
+      Int192 twiceArea1 = ExactTwiceArea(prevOp);
+      Int192 absTwiceArea1 = twiceArea1.Abs();
+
+      // Area(op) is 0.5 * ExactTwiceArea(op), so |area1| < 2 iff |twiceArea1| < 4
+      if (absTwiceArea1 < (Int192) 4L)
       {
         outrec.pts = null;
         return;
       }
 
-      double area2 = AreaTriangle(ip, splitOp.pt, splitOp.next.pt);
-      double absArea2 = Math.Abs(area2);
+      Int192 twiceArea2 = InternalClipper.ExactTwiceAreaTriangle(ip, splitOp.pt, splitOp.next.pt);
+      Int192 absTwiceArea2 = twiceArea2.Abs();
 
       // de-link splitOp and splitOp.next from the path
       // while inserting the intersection point
@@ -2981,12 +2972,15 @@ private void DoHorizontal(Active horz)
       // the split triangle is larger than the path containing prevOp or
       // if there's more than one self=intersection.
       bool insideHole = false;
-      if (!(absArea2 > 1) ||
-          (!(absArea2 > absArea1) &&
-           ((area2 > 0) != (area1 > 0))))
+      bool gtOne2 = absTwiceArea2 > (Int192) 1L;
+      // absArea2 > absArea1 iff 2 * |twiceAreaTriangle| > |twiceArea1|
+      bool gtArea1 = absTwiceArea2.ShiftLeft1() > absTwiceArea1;
+      if (!gtOne2 ||
+          (!gtArea1 &&
+           (twiceArea2.Sign != twiceArea1.Sign)))
       {
         // geometry3Sharp change (FINDINGS item 5): see TriangleInsidePath
-        if (!(absArea2 > 1) || !TriangleInsidePath(ip, splitOp.pt, splitOp.next.pt, prevOp)) return;
+        if (!gtOne2 || !TriangleInsidePath(ip, splitOp.pt, splitOp.next.pt, prevOp)) return;
         insideHole = true;
       }
       OutRec newOutRec = NewOutRec();
@@ -3047,14 +3041,14 @@ private void DoHorizontal(Active horz)
     // then moves on as before), false if not (op2 unchanged).
     private bool TryMicroFix(ref OutPt op2)
     {
-      if (Clipper.PerpendicDistFromLineSqrd(op2.next!.next!.pt, op2.prev.pt, op2.pt) > 1) return false;
-      double before = Area(op2);
+      if (InternalClipper.PerpendicDistFromLineSqrdGreaterThanOne(op2.next!.next!.pt, op2.prev.pt, op2.pt)) return false;
+      Int192 before = ExactTwiceArea(op2);
       OutPt dup = DuplicateOp(op2, false);
       dup.pt = dup.next!.next!.next!.pt;
-      double after = Area(dup);
+      Int192 after = ExactTwiceArea(dup);
       // a ring of zero net area (eg two equal lobes of opposite orientation) has no orientation to keep: upstream's
       // behaviour (the insertion stays)
-      if (before != 0 && (after > 0) != (before > 0))
+      if (!before.IsZero && (after.Sign > 0) != (before.Sign > 0))
       {
         dup.prev.next = dup.next;
         dup.next!.prev = dup.prev;
@@ -3085,7 +3079,7 @@ private void DoHorizontal(Active horz)
           else
           {
             if (op2 == outrec.pts || op2.next == outrec.pts)
-              outrec.pts = outrec.pts.prev;
+              outrec.pts = outrec.pts!.prev;
             DoSplitOp(outrec, op2);
             if (outrec.pts == null) return;
             op2 = outrec.pts;
@@ -3338,6 +3332,9 @@ private void DoHorizontal(Active horz)
       {
         ExecuteInternal(clipType, fillRule);
         BuildPaths(solutionClosed, solutionOpen);
+        if (_succeeded && !ReverseSolution && solutionClosed.Count > 0 &&
+            ClipperPlanarRepair.HasDefect(solutionClosed))
+          ClipperPlanarRepair.RepairPaths(solutionClosed, PreserveCollinear);
       }
       catch
       {
@@ -3363,6 +3360,9 @@ private void DoHorizontal(Active horz)
       {
         ExecuteInternal(clipType, fillRule);
         BuildTree(polytree, openPaths);
+        if (_succeeded && !ReverseSolution && polytree.Count > 0 &&
+            ClipperPlanarRepair.HasDefect(polytree))
+          ClipperPlanarRepair.RepairTree(polytree, PreserveCollinear);
       }
       catch
       {
