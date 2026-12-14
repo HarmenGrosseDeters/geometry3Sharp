@@ -19,8 +19,7 @@ What it does, in this order (each step is a subcommand; `run` does build, test a
   The proxy of cloud sessions refuses the Git Refs, Merges and dispatch endpoints; git push, PRs, labels and the PR merge call are allowed.
 
 Eligible: open, ready (not draft), label `merge-train` (set after the review, the coordinator's approval), base master, the check `quick` green on the
-head, and none of the gates that a train run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) and no change of what the
-cross-runtime determinism comparison reads (tools/ci_scope.py DETERMINISM_PATHS). Those PRs keep their own full-ci run, as before.
+head, and none of the gates that a train run cannot give: no label `bugfix` (new-tests-on-base needs the PR's base) (the cross-runtime determinism comparison needs no exclusion: the train is a pull request, so it runs on the union of the changes). Those PRs keep their own full-ci run, as before.
 A red batch: re-run with half of the PRs (`build --prs 12,15`) and the other half; the culprit is in the red half.
 
 Needs git push rights for new branches and a token with pull-requests:write (PR, label, merge), statuses:read. Whether the PR may be merged depends on
@@ -40,8 +39,6 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import ci_scope  # noqa: E402
 
 LABEL = "merge-train"
 BASE = "master"
@@ -153,9 +150,6 @@ def why_not(gh, repo, pr):
     # found no library change, the train's own full run covers it)
     if not every or (ran and ran[-1].get("conclusion") != "success"):
         return "check quick is not green on the head"
-    paths = [f["filename"] for f in paged(gh, f"repos/{repo}/pulls/{pr['number']}/files")]
-    if ci_scope.scope(paths)["determinism"]:
-        return "changes what the determinism comparison reads: needs its own run on the PR"
     return None
 
 

@@ -372,13 +372,12 @@ class MergeTrain(unittest.TestCase):
         g.pr(3, draft=True)
         g.pr(4, labels=("merge-train", "bugfix"))
         g.pr(5, quick="failure")
-        g.pr(6, files=("tools/DeterminismHarness/x.cs",))
         g.pr(7, base="release")
         batch, skipped = mt.candidates(g, "R", 4)
         self.assertEqual([p["number"] for p in batch], [1])
         reasons = dict(skipped)
         self.assertNotIn(2, reasons)             # (an unlabelled PR is not listed at all)
-        for n in (3, 4, 5, 6, 7):
+        for n in (3, 4, 5, 7):
             self.assertIn(n, reasons)
         self.assertEqual(ok, batch[0]["head"]["sha"])
 
@@ -517,12 +516,11 @@ class MergeTrain(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("already landed", msg)
 
-    def test_a_determinism_path_beyond_the_first_100_files_is_found(self):
+    def test_a_pr_that_changes_determinism_paths_may_join(self):
         g = FakeGh()
-        g.pr(1, files=[f"docs/x{i}.cs" for i in range(150)] + ["tools/DeterminismHarness/x.cs"])
+        g.pr(1, files=["docs/examples/X.cs", "tools/DeterminismHarness/x.cs"])    # the train is a PR: its determinism job sees the union
         batch, skipped = mt.candidates(g, "R", 4)
-        self.assertEqual(batch, [])
-        self.assertIn("determinism", dict(skipped)[1])
+        self.assertEqual([p["number"] for p in batch], [1])
 
     def test_the_newest_quick_run_decides_and_more_than_100_runs_are_read(self):
         g = FakeGh()
