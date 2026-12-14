@@ -92,8 +92,8 @@ was read.
   orders (`MinimumDegree` & `CholeskyNestedDissection`), `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign
   sensitivity tests, and dedicated gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual escalation,
   stalled `sStepErr`, `SparseQR` fill cap `2 * MaxMatrixContributions`, failed-escalation `NaN` residual reset, and `qrStepErr`).
-  Unbundled single-gate hand mutations (`30` mutants in PR verification): `29/30` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined
-  `relTol`, `N9a`/`N9b`/`N9c` fill cap & merge check, `N13` `NaN` residual reset, `N14` canonical ordering); `M10` (`worstDx > relTol`)
+  Unbundled single-gate hand mutations (`31` mutants in PR verification): `30/31` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined
+  `relTol`, `N9a`–`N9d` fill cap initial-insert & merge checks, `N13` `NaN` residual reset, `N14` canonical ordering); `M10` (`worstDx > relTol`)
   survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
 
 ## Benchmark
