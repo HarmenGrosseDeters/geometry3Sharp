@@ -437,7 +437,7 @@ class MergeTrain(unittest.TestCase):
         self.assertEqual(g.refs["master"], "m" * 40)
 
     def test_land_refuses_a_pr_that_is_no_longer_eligible(self):
-        for what in ("closed", "draft", "bugfix", "unlabelled", "base"):
+        for what in ("closed", "draft", "bugfix", "unlabelled", "base", "pushed"):
             g = FakeGh()
             st = self.state(g)
             g.statuses[st["head"]] = "success"
@@ -450,12 +450,20 @@ class MergeTrain(unittest.TestCase):
                 pr["labels"].append({"name": "bugfix"})
             elif what == "unlabelled":
                 pr["labels"] = []
+            elif what == "pushed":
+                pr["head"]["sha"] = "f" * 40     # a new push after the batch was built and tested
             else:
                 pr["base"]["ref"] = "release"
             ok, msg = mt.land(g, "R", st)
             self.assertFalse(ok, what)
             self.assertIn("no longer eligible", msg, what)
             self.assertEqual(g.refs["master"], "m" * 40, what)
+
+    def test_a_skipped_quick_run_does_not_hide_a_green_one(self):
+        g = FakeGh()
+        sha = g.pr(1)
+        g.extra_runs[sha] = [{"id": 10**9, "name": "quick", "status": "completed", "conclusion": "skipped"}]
+        self.assertIsNone(mt.why_not(g, "R", g.prs[0]))
 
     def test_land_twice_says_already_landed(self):
         g = FakeGh()

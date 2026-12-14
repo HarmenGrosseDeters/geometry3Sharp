@@ -106,7 +106,7 @@ def why_not(gh, repo, pr):
         return "label bugfix: new-tests-on-base needs its own run on the PR"
     sha = pr["head"]["sha"]
     runs = paged(gh, f"repos/{repo}/commits/{sha}/check-runs", "check_runs")
-    quick = sorted((r for r in runs if r["name"] == "quick"), key=lambda r: r.get("id", 0))   # (the newest run of the check decides)
+    quick = sorted((r for r in runs if r["name"] == "quick" and r.get("conclusion") != "skipped"), key=lambda r: r.get("id", 0))   # (the newest run that ran decides; a label event gives a skipped run)
     if not quick or quick[-1].get("conclusion") != "success":
         return "check quick is not green on the head"
     paths = [f["filename"] for f in paged(gh, f"repos/{repo}/pulls/{pr['number']}/files")]
@@ -194,6 +194,8 @@ def land(gh, repo, state):
         names = labels(pr)
         bad = ("not open" if pr.get("state") != "open" else "draft" if pr.get("draft") else f"no label {LABEL}" if LABEL not in names
                else "label bugfix" if "bugfix" in names else f"base is {pr['base']['ref']}" if pr["base"]["ref"] != BASE else None)
+        if not bad and pr["head"]["sha"] != state.get("pr_heads", {}).get(str(n), pr["head"]["sha"]):
+            bad = "head changed since the batch was built"
         if bad:
             return False, f"PR #{n} is no longer eligible ({bad}): build a new batch without it"
     try:
