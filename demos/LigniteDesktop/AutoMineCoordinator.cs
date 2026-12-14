@@ -52,6 +52,9 @@ namespace LigniteDesktop
         /// <summary> Largest gradient (degrees, over <see cref="TerrainPlanner.GradeBaselineM"/> of travel) the crawlers have driven in this run. Contract: never above <see cref="ExcavatorSpec.MaxTravelGradeDeg"/> plus <see cref="TerrainPlanner.GradeToleranceDeg"/>. </summary>
         /// <summary> false = the dozer work under the machine is skipped (tests of the cutting geometry on prepared ground only) </summary>
         public bool GradeStands { get; set; } = true;
+        /// <summary> Haul ramps built for level changes, and the hours the machine waited for the dozers to build roads and ramps (volume / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
+        public int RampsBuilt { get; private set; }
+        public double EarthworkWaitHours { get; private set; }
         public double MaxCrawlerGradeDeg { get; private set; }
         /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
         public double CurrentGradeDeg { get; private set; }
@@ -580,6 +583,7 @@ namespace LigniteDesktop
             double standR = Spec?.StandRadiusM ?? 26.0;
             double dist = Vector2.Distance(Pos, st.Pivot);
             List<Vector2> route = null;
+            double earthM3 = 0.0;
             if (dist <= 1.0) {
                 route = new List<Vector2> { Pos, st.Pivot };
                 GradeStand(store, st.Pivot, store.SampleHeight(st.Pivot.X, st.Pivot.Y));
@@ -594,7 +598,15 @@ namespace LigniteDesktop
                     var road = TerrainPlanner.DesignAccessRoad(store, Pos, st.Pivot, limit, standR, roadHalfWidthM: Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
                     if (road != null) {
                         _pendingTouched.AddRange(road.TouchedTiles);
-                        if (road.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = road.Route; ++AccessRoadsBuilt; }
+                        if (road.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = road.Route; ++AccessRoadsBuilt; earthM3 += road.CutM3 + road.FillM3; }
+                    }
+                }
+                if (route == null && dist > 200.0) {
+                    // a level change: a graded haul ramp that follows the existing slopes and bends where it must (switchbacks)
+                    var ramp = TerrainPlanner.DesignRamp(store, Pos, st.Pivot, limit, standR, Math.Max(14.0, (Spec?.Width ?? 46.0) * 0.5 + 1.0), fromZ: Z);
+                    if (ramp != null) {
+                        _pendingTouched.AddRange(ramp.TouchedTiles);
+                        if (ramp.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg) { route = ramp.Route; ++RampsBuilt; earthM3 += ramp.CutM3 + ramp.FillM3; }
                     }
                 }
             }
@@ -604,6 +616,15 @@ namespace LigniteDesktop
                 _route = route;
                 _routeI = 0;
                 _routeIsTravel = TerrainPlanner.PathLength(route) > 3f;
+                _trail.Clear();   // the ground under old trail points may have been regraded since (dozer work): measure the new route from its own steps
+                if (earthM3 > 0.0) {
+                    // the dozers build the road or ramp first: the machine waits for the volume at the fleet's rate
+                    double hours = earthM3 / Math.Max(1.0, TerrainPlanner.EarthworkRateM3PerHour);
+                    EarthworkWaitHours += hours;
+                    _cooldown = (float)(hours * 3600.0);
+                    Phase = ExcavatorPhase.Bandruecken;
+                    return false;
+                }
                 return true;
             }
             // no route within the limit: skip this station, never drive across the terrain
@@ -1355,7 +1376,8 @@ namespace LigniteDesktop
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
-                bool stuck = agent.IsStuckForShift;
+                bool planned = agent.PlannedShiftDue(StripCapacityLooseM3(bench.LengthM));
+                bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
                     if (agent.Mode == DumpMode.Hochschuettung) {
@@ -1366,16 +1388,24 @@ namespace LigniteDesktop
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            agent.NoteDumpBenchMoved();
                         }
                     } else {
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
                         float forwardShift = agent.DumpToRight ? -24f : 24f;
-                        if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && (agent.IsShiftTrackLevel(store, bench, forwardShift) || (agent.TryPrepareShiftPlanum(store, bench, forwardShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, forwardShift)))) {
-                            net.ShiftDumpConveyor(store, sid, forwardShift);
+                        float useShift = forwardShift;
+                        bool ok = agent.IsForwardStripReadyForShift(store, bench, forwardShift)
+                            && (agent.IsShiftTrackLevel(store, bench, forwardShift) || (agent.TryPrepareShiftPlanum(store, bench, forwardShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, forwardShift)));
+                        if (!ok && stuck) {   // full and the strip ahead cannot be used: move back onto ground that can be levelled
+                            useShift = -forwardShift;
+                            ok = agent.IsShiftTrackLevel(store, bench, useShift) || (agent.TryPrepareShiftPlanum(store, bench, useShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, useShift));
+                        }
+                        if (ok) {
+                            net.ShiftDumpConveyor(store, sid, useShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            agent.NoteDumpBenchMoved();
                         }
                     }
                 }
@@ -1388,6 +1418,10 @@ namespace LigniteDesktop
         }
 
         readonly List<int> _dumpPlanumTouched = new List<int>();
+
+        /// <summary> Dump strip model: the move of the dump bench is planned from the filled volume (the owner's model: 25 m high, 60 m wide, bench long), not left to the moment the spreader is stuck. </summary>
+        public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
+        double StripCapacityLooseM3(double benchLengthM) => benchLengthM * DumpStrip.DumpHeightM * DumpStrip.DumpWidthM;
 
         /// <summary>
         /// Computes the unit direction from <paramref name="pitFloor"/> toward the steepest virgin multi-bench side

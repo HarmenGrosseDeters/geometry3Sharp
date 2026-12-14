@@ -1426,11 +1426,11 @@ namespace geometry3Sharp.Tests
             var touched = new HashSet<int>();
             var trail = new List<(Vector2 p, double z)>();
             double limit = opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg;
-            for (int i = 0; i < 9000; ++i) {
+            for (int i = 0; i < 900000; ++i) {
                 unit.Step(6f, 0.05f, store, net, touched);
                 if (trail.Count == 0 || Vector2.Distance(trail[trail.Count - 1].p, unit.Pos) > 0.25f) trail.Add((unit.Pos, store.SampleHeight(unit.Pos.X, unit.Pos.Y)));
             }
-            Assert.True(unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m, phase {unit.Phase}, {unit.BlockedReason}, blocked {unit.BlockedStations}, roads {unit.AccessRoadsBuilt})");
+            Assert.True(unit.TravelledM > 100.0, $"the machine must have moved on (station {unit.StationIndex}, {unit.TravelledM:F0} m, phase {unit.Phase}, {unit.BlockedReason}, blocked {unit.BlockedStations}, roads {unit.AccessRoadsBuilt}, dozer wait {unit.EarthworkWaitHours:F1} h)");
             Assert.True(unit.AccessRoadsBuilt > 0, "on this hillside the planner finds no route on the ground as it is; roads must be built");
             Assert.Equal(0, unit.BlockedStations);
             Assert.True(TrailGradeDeg(trail) <= limit, $"drove {TrailGradeDeg(trail):F1} deg");
@@ -1929,7 +1929,7 @@ namespace geometry3Sharp.Tests
             int done = 0;
             for (int i = 0; i < maxSteps && done < legs && u.Phase != ExcavatorPhase.Blocked; ++i) {
                 u.Step(6f, 0.05f, store, net, touched);
-                if (u.Phase != ExcavatorPhase.Advancing && u.Phase != ExcavatorPhase.Blocked) { ++done; u.SkipToStation(done % u.Stations.Count); }
+                if (u.Phase == ExcavatorPhase.Positioning || u.Phase == ExcavatorPhase.Cutting || u.Phase == ExcavatorPhase.SteppingTerrace) { ++done; u.SkipToStation(done % u.Stations.Count); }
             }
         }
 
@@ -1964,18 +1964,74 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ARelocationOverAHighWall_IsRefusedByTheRoadCap_NotBuiltAsAMillionCubicMetreRoad()
+        public void Ramp_KnownAnswer_AWallOf30Metres_IsClimbedUnderTheLimit_WithBendsAndBookedEarthwork()
         {
-            // 60 m step between two decks 800 m apart: no route within the limit, and a straight road would move far more than the cap
-            var store = MineTestTerrain.FromFunction(2, (x, y) => x < 1000 ? 200.0 : 140.0);
-            var u = TourUnit(store, new Vector2(300f, 1000f), new Vector2(1500f, 1000f));
+            // 30 m step at x = 1000 over 100 m, flat decks: a straight line needs 17 degrees; under 1:18 the ramp needs at least 30 / tan(2.5 deg) = 690 m of length
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 30.0 * Math.Clamp((x - 950.0) / 100.0, 0.0, 1.0));
+            double limit = G3Demos.Demos.ExcavatorSpec.Bagger288.MaxTravelGradeDeg;
+            var from = new System.Numerics.Vector2(400f, 1000f); var to = new System.Numerics.Vector2(1500f, 1000f);
+            Assert.Null(TerrainPlanner.DesignAccessRoad(store, from, to, limit, 26.0, 24.0));   // a straight road cannot do it within the cap or the limit
             double before = store.EarthworkCutM3 + store.EarthworkFillM3;
-            RunTour(u, store, legs: 1, maxSteps: 20000);
-            double moved = store.EarthworkCutM3 + store.EarthworkFillM3 - before;
-            Assert.Equal(ExcavatorPhase.Blocked, u.Phase);
-            Assert.Contains("No route", u.BlockedReason);
-            Assert.True(moved <= 2.0 * TerrainPlanner.MaxRoadEarthworkM3, $"{moved:F0} m3 of earthwork");
+            var ramp = TerrainPlanner.DesignRamp(store, from, to, limit, 26.0, 24.0);
+            Assert.NotNull(ramp);
+            Assert.True(ramp.MaxGradeDeg <= limit + TerrainPlanner.GradeToleranceDeg, $"ramp grade {ramp.MaxGradeDeg:F2}");
+            Assert.True(TerrainPlanner.PathLength(ramp.Route) > 690.0, "the ramp must be longer than the minimum length for the level change");
+            Assert.InRange(ramp.TargetZ, 126.0, 134.0);                                          // ends on the upper deck
+            Assert.True(Math.Abs(store.SampleHeight(to.X, to.Y) - ramp.TargetZ) < 1.0, "the stand planum is at the ramp's end height");
+            Assert.True(ramp.CutM3 + ramp.FillM3 > 0.0 && store.EarthworkCutM3 + store.EarthworkFillM3 - before > 0.0);
+            Assert.True(TerrainPlanner.MaxCrossSlopeDeg(store, ramp.Route, 46.0) <= limit + TerrainPlanner.GradeToleranceDeg + 0.5, "the ramp is level across the machine");
+        }
+
+        [Fact]
+        public void ALevelChangeRelocation_UsesARamp_WaitsForTheDozers_AndNeverBreaksTheLimit()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 30.0 * Math.Clamp((x - 950.0) / 100.0, 0.0, 1.0));
+            var u = TourUnit(store, new Vector2(400f, 1000f), new Vector2(1500f, 1000f));
+            RunTour(u, store, legs: 1, maxSteps: 300000);
             Assert.Equal(0, u.GradeViolations);
+            Assert.True(u.RampsBuilt >= 1, "a ramp must have been built");
+            Assert.True(u.EarthworkWaitHours > 0.0, "the dozer time must be charged");
+            Assert.True(u.TravelledM > 690.0, $"{u.TravelledM:F0} m");
+            Assert.True(Vector2.Distance(u.Pos, new Vector2(1500f, 1000f)) < 30f, $"ended at {u.Pos}");
+        }
+    }
+
+    public class FaceAdvanceModelTests
+    {
+        [Theory]
+        [InlineData(100_000, 15, 29_700, 2.69, 16.2, 113.0)]
+        [InlineData(100_000, 25, 49_500, 1.62, 9.7, 68.0)]
+        [InlineData(200_000, 20, 39_600, 4.04, 24.2, 170.0)]
+        [InlineData(200_000, 30, 59_400, 2.69, 16.2, 113.0)]
+        [InlineData(240_000, 20, 39_600, 4.85, 29.1, 204.0)]
+        [InlineData(240_000, 30, 59_400, 3.23, 19.4, 136.0)]
+        public void Model_ReproducesTheOwnersTable(double nominal, double h, double vol, double passes, double perDay, double perWeek)
+        {
+            var m = new FaceAdvanceModel { NominalBankM3PerDay = nominal, SliceHeightM = h };
+            Assert.Equal(vol, m.VolumePerPassM3, 6);
+            Assert.Equal(passes, m.PassesPerDay, 2);
+            Assert.Equal(perDay, m.AdvanceMPerDay, 1);
+            Assert.InRange(m.AdvanceMPerDay * 7.0, perWeek - 1.5, perWeek + 1.5);
+        }
+
+        [Fact]
+        public void Model_ReferenceCase_DumpStripFillsInAboutTwoPointFourDays()
+        {
+            var m = new FaceAdvanceModel();   // 200,000 m3/day class, 20 m, 80 %, swell 1.30, strip 330 x 25 x 60 m
+            Assert.Equal(5.9, m.HoursPerPass, 1);
+            Assert.Equal(51_480.0, m.LooseM3PerPass, 3);
+            Assert.Equal(495_000.0, m.DumpStripCapacityLooseM3, 3);
+            Assert.InRange(m.DaysToFillDumpStrip, 2.3, 2.5);
+            Assert.InRange(m.PassesToFillDumpStrip, 9.5, 10.0);
+            Assert.InRange(m.TravelKmPerDay, 1.3, 1.4);
+        }
+
+        [Fact]
+        public void PlannedDumpBenchMove_IsDueAtNinetyPercentOfTheStrip_NotOnlyWhenStuck()
+        {
+            var a = new SpreaderAgent();
+            Assert.False(a.PlannedShiftDue(500_000.0));
+            Assert.False(a.PlannedShiftDue(0.0));
         }
     }
 }

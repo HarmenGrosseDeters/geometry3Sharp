@@ -226,6 +226,104 @@ namespace LigniteDesktop
         }
 
         /// <summary>
+        /// Most earthwork (m3, estimated before carving) one haul ramp may move (named parameter, ASSUMED: no public figure found). The estimate prices every metre of the road for what the
+        /// design height differs from the ground; the search minimises length plus earthwork, so ramps follow existing slopes where they can.
+        /// </summary>
+        public static double MaxRampEarthworkM3 { get; set; } = 3_000_000.0;
+        /// <summary> Earthwork rate (m3 per hour) of the dozer fleet that builds roads and ramps (named parameter, ASSUMED: no public figure found). A machine that needs a new road waits for its volume divided by this rate. </summary>
+        public static double EarthworkRateM3PerHour { get; set; } = 2000.0;
+
+        /// <summary>
+        /// Designs and builds a graded haul ramp from <paramref name="from"/> to <paramref name="to"/> that changes level: a search over cells of 40 m, 8 headings (a turn of at most 45 degrees per
+        /// 40 m move, so the radius stays above about 50 m, the turning radius of the big machines) and design heights in steps of 0.75 m, with at most 80 % of the grade limit between cells.
+        /// Cost = length + 0.0015 per m3 of earthwork, so the road hugs existing slopes and gains length by bends (switchbacks) where the slope is too steep. Null when no ramp exists within
+        /// <see cref="MaxRampEarthworkM3"/> or the search limit. The corridor (width 2 x <paramref name="halfWidthM"/>) is graded to the design profile and the stand planum at the end.
+        /// </summary>
+        public static AccessRoad DesignRamp(DgmTileStore s, Vector2 from, Vector2 to, double maxGradeDeg, double standRadiusM, double halfWidthM, double? fromZ = null)
+        {
+            if (s == null || s.Tiles == null) return null;
+            const float cell = 40f; const double dzStep = 0.75; const double lambda = 0.0015; const int maxExpansions = 3_000_000;
+            double w = s.WidthMetres, h = s.HeightMetres, margin = 100.0 + halfWidthM;
+            if (to.X < margin || to.Y < margin || to.X > w - margin || to.Y > h - margin || from.X < margin * 0.5 || from.Y < margin * 0.5 || from.X > w - margin * 0.5 || from.Y > h - margin * 0.5) return null;
+            double tanD = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            double z0 = fromZ ?? s.SampleHeight(from.X, from.Y);
+            double zWish = s.SampleHeight(to.X, to.Y);
+            double bx0 = Math.Max(margin, Math.Min(from.X, to.X) - 1500), bx1 = Math.Min(w - margin, Math.Max(from.X, to.X) + 1500);
+            double by0 = Math.Max(margin, Math.Min(from.Y, to.Y) - 1500), by1 = Math.Min(h - margin, Math.Max(from.Y, to.Y) + 1500);
+            // the grid is anchored on the start point: the road leaves exactly where the machine stands (an offset start made a V turn at the start whose two legs overlapped)
+            bx0 = from.X - Math.Floor((from.X - bx0) / cell) * cell; by0 = from.Y - Math.Floor((from.Y - by0) / cell) * cell;
+            int nx = (int)((bx1 - bx0) / cell) + 1, ny = (int)((by1 - by0) / cell) + 1;
+            if (nx < 3 || ny < 3 || nx > 1000 || ny > 1000) return null;
+            int[] dxs = { 1, 1, 0, -1, -1, -1, 0, 1 }, dys = { 0, 1, 1, 1, 0, -1, -1, -1 };
+            const int zOff = 1024;
+            long Key(int ix, int iy, int hd, int lv) => (((long)ix * 1024 + iy) * 8 + hd) * 2048 + (lv + zOff);
+            Vector2 CellPos(int ix, int iy) => new Vector2((float)(bx0 + ix * cell), (float)(by0 + iy * cell));
+            int sx = (int)Math.Round((from.X - bx0) / cell), sy = (int)Math.Round((from.Y - by0) / cell);
+            sx = Math.Clamp(sx, 0, nx - 1); sy = Math.Clamp(sy, 0, ny - 1);
+            double Heur(int ix, int iy, int lv) { var p = CellPos(ix, iy); return Math.Max(Vector2.Distance(p, to), Math.Abs(z0 + lv * dzStep - zWish) / tanD); }
+            var g = new Dictionary<long, double>(); var parent = new Dictionary<long, long>();
+            var heap = new List<(double f, long key)>();
+            void Push((double f, long key) e) { heap.Add(e); int i = heap.Count - 1; while (i > 0) { int p = (i - 1) / 2; if (heap[p].f <= heap[i].f) break; (heap[p], heap[i]) = (heap[i], heap[p]); i = p; } }
+            (double f, long key) Pop() { var top = heap[0]; var last = heap[heap.Count - 1]; heap.RemoveAt(heap.Count - 1); if (heap.Count > 0) { heap[0] = last; int i = 0; while (true) { int l = 2 * i + 1, r = l + 1, m = i; if (l < heap.Count && heap[l].f < heap[m].f) m = l; if (r < heap.Count && heap[r].f < heap[m].f) m = r; if (m == i) break; (heap[m], heap[i]) = (heap[i], heap[m]); i = m; } } return top; }
+            for (int hd = 0; hd < 8; ++hd) { long k = Key(sx, sy, hd, 0); g[k] = 0.0; Push((Heur(sx, sy, 0), k)); }
+            long goal = -1; int expansions = 0;
+            while (heap.Count > 0 && expansions++ < maxExpansions) {
+                var (f, key) = Pop();
+                int lv = (int)(key % 2048) - zOff; long rest = key / 2048; int hd0 = (int)(rest % 8); rest /= 8; int iy = (int)(rest % 1024), ix = (int)(rest / 1024);
+                double gc = g[key];
+                if (f - Heur(ix, iy, lv) > gc + 1e-6) continue;   // stale entry
+                var pc = CellPos(ix, iy);
+                if (Vector2.Distance(pc, to) <= cell * 1.2f && Math.Abs(z0 + lv * dzStep - zWish) <= 2.0) { goal = key; break; }
+                for (int dh = -1; dh <= 1; ++dh) {
+                    int hd = (hd0 + dh + 8) % 8, jx = ix + dxs[hd], jy = iy + dys[hd];
+                    if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) continue;
+                    double d = (dxs[hd] != 0 && dys[hd] != 0) ? cell * 1.41421356 : cell;
+                    int maxL = (int)Math.Floor(tanD * d / dzStep);
+                    var pn = CellPos(jx, jy);
+                    for (int dl = -maxL; dl <= maxL; ++dl) {
+                        int lv2 = lv + dl; if (lv2 < -zOff + 1 || lv2 > zOff - 1) continue;
+                        double zd = z0 + lv2 * dzStep, dev = Math.Abs(s.SampleHeight(pn.X, pn.Y) - zd);
+                        if (dev > 60.0) continue;
+                        double cost = d + lambda * dev * (2.0 * halfWidthM + dev * EarthworkBatterHperV) * d;
+                        long k2 = Key(jx, jy, hd, lv2); double g2 = gc + cost;
+                        if (g.TryGetValue(k2, out var gOld) && gOld <= g2) continue;
+                        g[k2] = g2; parent[k2] = key; Push((g2 + Heur(jx, jy, lv2), k2));
+                    }
+                }
+            }
+            if (goal < 0) return null;
+            var cells = new List<(Vector2 p, double z)>();
+            for (long k = goal; ; ) {
+                int lv = (int)(k % 2048) - zOff; long rest = k / 2048; rest /= 8; int iy = (int)(rest % 1024), ix = (int)(rest / 1024);
+                cells.Add((CellPos(ix, iy), z0 + lv * dzStep));
+                if (!parent.TryGetValue(k, out long pk)) break;
+                k = pk;
+            }
+            cells.Reverse();
+            double zGoal = cells[cells.Count - 1].z;
+            var centre = new List<Vector2> { from }; var zc = new List<double> { z0 };
+            foreach (var c in cells) { if (Vector2.Distance(c.p, centre[centre.Count - 1]) < 1f) continue; centre.Add(c.p); zc.Add(c.z); }
+            centre.Add(to); zc.Add(zGoal);
+            // earthwork estimate from the profile (the search priced it per cell); refuse before carving anything
+            double est = 0.0;
+            for (int i = 1; i < centre.Count; ++i) {
+                float len = Vector2.Distance(centre[i - 1], centre[i]);
+                for (float t = 5f; t < len; t += 10f) {
+                    var p = Vector2.Lerp(centre[i - 1], centre[i], t / len); double zr = zc[i - 1] + (zc[i] - zc[i - 1]) * t / len;
+                    double dz = Math.Abs(s.SampleHeight(p.X, p.Y) - zr);
+                    est += dz * (2.0 * halfWidthM + dz * EarthworkBatterHperV) * 10.0;
+                }
+            }
+            if (est > MaxRampEarthworkM3) return null;
+            var touched = new HashSet<int>();
+            double c1, f1, c2, f2;
+            foreach (int t in s.GradeCorridor(centre, zc, halfWidthM, EarthworkTanBatter, EarthworkTanBatter, out c1, out f1, maxBatterM: 90.0)) touched.Add(t);
+            foreach (int t in s.GradeCorridor(new List<Vector2> { to }, new List<double> { zGoal }, standRadiusM, EarthworkTanBatter, EarthworkTanBatter, out c2, out f2)) touched.Add(t);
+            var route = Resample(centre, 6f);
+            return new AccessRoad { Route = route, TargetZ = zGoal, MaxGradeDeg = MaxGradeDeg(s, route), CutM3 = c1 + c2, FillM3 = f1 + f2, TouchedTiles = new List<int>(touched) };
+        }
+
+        /// <summary>
         /// Plans a chain of dead-straight conveyor belt flights (each flight runs straight from drive to transfer station,
         /// with transfer chutes at direction changes, max 14-18 deg ramp slope, preferring flat benches/Sohlen).
         /// </summary>

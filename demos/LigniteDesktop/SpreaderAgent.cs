@@ -82,7 +82,12 @@ namespace LigniteDesktop
         public double NoRoomSeconds { get; private set; }
         /// <summary> Seconds since the last dump that was placed completely; while it is above <see cref="StuckShiftAfterSeconds"/> the dump bench is moved even if the spreader has not finished a pass. </summary>
         public double NoRoomStreakSeconds { get; private set; }
-        public const double StuckShiftAfterSeconds = 3600.0;
+        /// <summary> Loose m3 dumped since the dump bench was last moved; the planned move is due at <see cref="PlannedShiftFraction"/> of the strip capacity (<see cref="FaceAdvanceModel.DumpStripCapacityLooseM3"/>). </summary>
+        public double LooseSinceShiftM3 { get; private set; }
+        public void NoteDumpBenchMoved() { LooseSinceShiftM3 = 0.0; }
+        public const double PlannedShiftFraction = 0.9;
+        public bool PlannedShiftDue(double stripCapacityLooseM3) => stripCapacityLooseM3 > 0 && LooseSinceShiftM3 >= PlannedShiftFraction * stripCapacityLooseM3;
+        public const double StuckShiftAfterSeconds = 900.0;
         public bool IsStuckForShift => NoRoomStreakSeconds >= StuckShiftAfterSeconds;
         public void ResetStuckStreak() { NoRoomStreakSeconds = 0.0; }
         public double DumpedBankM3 { get; private set; }
@@ -214,7 +219,7 @@ namespace LigniteDesktop
         /// <summary>
         /// Makes the shifted track level when the ground does not allow the shift as it is: the dozer work of a real dump bench move. The shifted belt line and the crawler path beside it
         /// are graded to <see cref="BenchPlanumZ"/> (the earthwork is booked in the store). Refused (false, nothing carved) when the ground is more than
-        /// <see cref="MaxPlanumDeviationM"/> away from the planum somewhere on the lines, or the earthwork estimate is above <see cref="TerrainPlanner.MaxRoadEarthworkM3"/>.
+        /// <see cref="MaxPlanumDeviationM"/> away from the planum somewhere on the lines, or the earthwork estimate is above <see cref="MaxShiftEarthworkM3"/>.
         /// </summary>
         public bool TryPrepareShiftPlanum(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM, List<int> touchedTiles)
         {
@@ -239,7 +244,7 @@ namespace LigniteDesktop
                     est += dz * (2.0 * 12.0 + dz * TerrainPlanner.EarthworkBatterHperV) * (dumpBench.LengthM / (n - 1));
                 }
             }
-            if (est > TerrainPlanner.MaxRoadEarthworkM3) return false;
+            if (est > MaxShiftEarthworkM3) return false;
             var zs = Enumerable.Repeat(BenchPlanumZ, n).ToList();
             touchedTiles.AddRange(store.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
             touchedTiles.AddRange(store.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
@@ -247,7 +252,9 @@ namespace LigniteDesktop
         }
 
         /// <summary> Largest distance (m) between the ground and the bench planum on the lines of a shifted dump bench that the dozers will still level (named parameter, assumed). </summary>
-        public double MaxPlanumDeviationM { get; set; } = 8.0;
+        public double MaxPlanumDeviationM { get; set; } = 20.0;
+        /// <summary> Most earthwork (m3, estimated) one dump bench move may do (named parameter, ASSUMED: no public figure). Bounds the dozer work per move; with 20 m deviation and no bound the moves booked more fill than the mine excavated. </summary>
+        public double MaxShiftEarthworkM3 { get; set; } = 40_000.0;
 
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
@@ -407,6 +414,7 @@ namespace LigniteDesktop
                 PlacedLooseM3 += placedLoose;
                 DumpedBankM3 += dumpedBank;
                 DumpedLooseM3 += dumpedBank * SwellFactor;
+                LooseSinceShiftM3 += dumpedBank * SwellFactor;
                 _passDumpedBankM3 += dumpedBank;
             }
         }

@@ -539,4 +539,40 @@ namespace LigniteDesktop
             }
         }
     }
+    /// <summary>
+    /// Face advance and dump bench cycle as a parameterised model (owner's calculation of 2026-12-14; NOT a source: the equipment classes are published, the rest are explicit assumptions).
+    /// Published: bucket-wheel excavator classes of 100,000, 200,000 and 240,000 m3 per day at the Rhenish mines. Assumed, with the ranges the owner gave: slice height 15 to 30 m,
+    /// utilisation 70 to 85 %, swell 1.25 to 1.35, dump strip 25 m high and 60 m wide (limited by the spreader's reach). Bench length (330 m) and the advance per pass (6 m) are the demo's own geometry.
+    /// </summary>
+    public sealed class FaceAdvanceModel
+    {
+        public double BenchLengthM { get; set; } = 330.0;
+        public double AdvancePerPassM { get; set; } = 6.0;
+        /// <summary> range 15 to 30 m </summary>
+        public double SliceHeightM { get; set; } = 20.0;
+        /// <summary> bank m3 per day: 100,000, 200,000 or 240,000 (published classes) </summary>
+        public double NominalBankM3PerDay { get; set; } = 200_000.0;
+        /// <summary> range 0.70 to 0.85 </summary>
+        public double Utilisation { get; set; } = 0.80;
+        /// <summary> range 1.25 to 1.35 (the demo's spreader and belt books use the fixed 1.25, the lower end) </summary>
+        public double Swell { get; set; } = 1.30;
+        public double DumpHeightM { get; set; } = 25.0;
+        public double DumpWidthM { get; set; } = 60.0;
+
+        public double VolumePerPassM3 => BenchLengthM * AdvancePerPassM * SliceHeightM;
+        public double BankPerMetreOfBenchM3 => AdvancePerPassM * SliceHeightM;
+        public double EffectiveBankM3PerDay => NominalBankM3PerDay * Utilisation;
+        public double PassesPerDay => EffectiveBankM3PerDay / VolumePerPassM3;
+        public double HoursPerPass => 24.0 / PassesPerDay;
+        public double AdvanceMPerDay => PassesPerDay * AdvancePerPassM;
+        /// <summary> metres driven along the bench per day (every pass drives the whole bench length once) </summary>
+        public double TravelKmPerDay => PassesPerDay * BenchLengthM / 1000.0;
+        public double LooseM3PerPass => VolumePerPassM3 * Swell;
+        public double DumpStripCapacityLooseM3 => BenchLengthM * DumpHeightM * DumpWidthM;
+        public double DaysToFillDumpStrip => DumpStripCapacityLooseM3 / (EffectiveBankM3PerDay * Swell);
+        public double PassesToFillDumpStrip => DumpStripCapacityLooseM3 / LooseM3PerPass;
+
+        /// <summary> Metres of bench driven per day that this model predicts for a machine that really delivers <paramref name="bankM3PerDay"/>, given the volume per metre the demo's own cut geometry gives. </summary>
+        public static double TravelKmPerDayFor(double bankM3PerDay, double bankM3PerMetreOfBench) => bankM3PerMetreOfBench > 0 ? bankM3PerDay / bankM3PerMetreOfBench / 1000.0 : 0.0;
+    }
 }
