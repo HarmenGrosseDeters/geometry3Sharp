@@ -29,7 +29,9 @@ static class Program
             Canary();   // the run is invalid if the canary is wrong
             if (failures > 0) { Console.WriteLine("canary FAILED: run invalid"); return 1; }
             Adversarial();
-            foreach (string path in Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal)) Tile(path, eps);
+            string[] files = Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            foreach (string path in files) Tile(path, eps);
+            Seam(files);
         } else if (mode == "speed") { Speed(); }
         else if (mode == "adversarial") { Adversarial(); }
         else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...]"); return 2; }
@@ -108,6 +110,20 @@ static class Program
         var g = new HeightGrid(z, n + 1, n + 1, 0, 0, 1);
         for (int i = 0; i <= n; ++i) { g[i, 0] = g[i, n] = g[0, i] = g[n, i] = 60; }
         Check("canary-random", g.BuildMesh(), 12, 50, 0);
+        // no data: the same terrain with a 5 x 5 block removed next to a pit and 40 single cells removed (holes are open boundary)
+        var g2 = new HeightGrid((double[])z.Clone(), n + 1, n + 1, 0, 0, 1);
+        for (int i = 0; i <= n; ++i) { g2[i, 0] = g2[i, n] = g2[0, i] = g2[n, i] = 60; }
+        for (int j = 10; j < 15; ++j) for (int i = 10; i < 15; ++i) g2[i, j] = double.NaN;
+        for (int k = 0; k < 40; ++k) g2[rnd.Next(2, n - 1), rnd.Next(2, n - 1)] = double.NaN;
+        Check("canary-holes", g2.BuildMesh(), 12, 50, 4);
+        // the tile-level checks on procedural grids: two neighbouring 120 x 120 grids (the seam), and a masked copy
+        {
+            var r2 = new Random(11);
+            double[] Smooth(int off) { var q = new double[120 * 120]; for (int j = 0; j < 120; ++j) for (int i = 0; i < 120; ++i) q[j * 120 + i] = 12 * Math.Sin((i + off) * 0.11) * Math.Cos(j * 0.13) + 2 * Math.Sin((i + off) * 0.9 + j * 0.7) + Math.Round(r2.NextDouble(), 1); return q; }
+            var ga = new HeightGrid(Smooth(0), 120, 120, 0, 0, 1); var gb = new HeightGrid(Smooth(120), 120, 120, 120, 0, 1);
+            SeamGrids(ga, gb, "procedural");
+            MaskedTile("procedural", ga);
+        }
     }
 
     // pits at x = 1, 3, 5, 7 (depths 0, -2, -1, -3) in a row of ridges 4 (between 1 and 3), 6 (3 and 5), 2 (5 and 7), rim 10: the spill order is known by hand
@@ -176,6 +192,72 @@ static class Program
         }
     }
 
+    // no-data: a real tile with masked cells (patches of 30 x 30 around the basins' region and 3000 single cells), the same checks against the oracle; a vertex with a NaN height is refused
+    static void MaskedTile(string name, HeightGrid grid)
+    {
+        var g = new HeightGrid((double[])grid.Z.Clone(), grid.NX, grid.NY, grid.X0, grid.Y0, grid.CellSize);
+        var rnd = new Random(99);
+        for (int k = 0; k < 12; ++k) { int i0 = rnd.Next(0, g.NX - 30), j0 = rnd.Next(0, g.NY - 30); for (int j = j0; j < j0 + 30; ++j) for (int i = i0; i < i0 + 30; ++i) g[i, j] = double.NaN; }
+        for (int k = 0; k < 3000; ++k) g[rnd.Next(0, g.NX), rnd.Next(0, g.NY)] = double.NaN;
+        Console.WriteLine($"  masked copy of {name}: {g.ValidNodeCount()} of {g.NX * g.NY} nodes valid (12 patches of 30 x 30 and 3000 single cells removed)");
+        Check(name + " masked(no data)", g.BuildMesh(), 6, 50, 3);
+        var bad = g.BuildMesh();
+        bad.SetVertex(bad.VertexIndices().First(), new Vector3d(0, 0, double.NaN));
+        var tb = new TerrainBasins { Terrain = bad };
+        bool refused = !tb.Compute();
+        Console.WriteLine($"  NaN height in the input mesh: {(refused ? "refused (" + tb.Status + ")" : "NOT REFUSED")}");
+        if (!refused) Fail("NaN vertex accepted");
+    }
+
+    // two east-west neighbouring tiles: the merged grid against the two separate runs. A lake that is closed in a separate run (it does not reach the tile border) must be the same
+    // vertex set in the merged run (positions matched by x, y); lakes that cross the seam are counted, and the merged lake must contain the separate one
+    static void Seam(string[] files)
+    {
+        var rx = new System.Text.RegularExpressions.Regex(@"dgm1_32_(\d+)_(\d+)_");
+        var byKey = new Dictionary<(int, int), string>();
+        foreach (string p in files) { var m = rx.Match(Path.GetFileName(p)); if (m.Success) byKey[(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value))] = p; }
+        var pair = byKey.Keys.OrderBy(k => k).Where(k => byKey.ContainsKey((k.Item1 + 1, k.Item2))).Select(k => ((int, int)?)k).FirstOrDefault();
+        if (pair == null) { Console.WriteLine("seam: no east-west neighbours among the tiles"); return; }
+        SeamGrids(HeightGridReader.ReadGeoTiffFile(byKey[pair.Value]).Grid, HeightGridReader.ReadGeoTiffFile(byKey[(pair.Value.Item1 + 1, pair.Value.Item2)]).Grid, $"{pair.Value.Item1}/{pair.Value.Item2}");
+    }
+
+    static void SeamGrids(HeightGrid A, HeightGrid B, string tag)
+    {
+        double cs = A.CellSize; int offB = (int)Math.Round((B.X0 - A.X0) / cs), offBy = (int)Math.Round((B.Y0 - A.Y0) / cs);
+        int W = Math.Max(A.NX, offB + B.NX), H = Math.Max(A.NY, offBy + B.NY);
+        var z = new double[W * H]; for (int i = 0; i < z.Length; ++i) z[i] = double.NaN;
+        for (int j = 0; j < A.NY; ++j) for (int i = 0; i < A.NX; ++i) z[j * W + i] = A[i, j];
+        for (int j = 0; j < B.NY; ++j) for (int i = 0; i < B.NX; ++i) z[(j + offBy) * W + i + offB] = B[i, j];
+        var merged = new HeightGrid(z, W, H, A.X0, A.Y0, cs);
+        var mm = merged.BuildMesh();
+        var bm = new TerrainBasins { Terrain = mm };
+        if (!bm.Compute()) { Fail("seam: merged compute " + bm.Message); return; }
+        var key = new Func<Vector3d, long>(p => ((long)Math.Round((p.x - A.X0) / cs) << 32) | (uint)Math.Round((p.y - A.Y0) / cs));
+        var mid = new Dictionary<long, int>(); foreach (int v in mm.VertexIndices()) mid[key(mm.GetVertex(v))] = v;
+        var rnd = new Random(5);
+        int closedChecked = 0, closedEqual = 0, crossing = 0, openSep = 0, tested = 0;
+        foreach (var g in new[] { A, B }) {
+            var sm = g.BuildMesh(); var sb = new TerrainBasins { Terrain = sm }; if (!sb.Compute()) { Fail("seam: separate compute"); return; }
+            var verts = sm.VertexIndices().ToList();
+            for (int t = 0; t < 150; ++t) {
+                int v = verts[rnd.Next(verts.Count)]; double zv = sm.GetVertex(v).z;
+                double level = zv + (rnd.NextDouble() * 6 + 0.5);
+                int sn = sb.NodeAtLevel(v, level); if (sn < 0) continue;
+                ++tested;
+                var sepSet = new HashSet<long>(); foreach (int u in verts) if (sb.NodeAtLevel(u, level) == sn) sepSet.Add(key(sm.GetVertex(u)));
+                int mn = bm.NodeAtLevel(mid[key(sm.GetVertex(v))], level);
+                var merSet = new HashSet<long>(); foreach (int u in mm.VertexIndices()) if (bm.NodeAtLevel(u, level) == mn) merSet.Add(key(mm.GetVertex(u)));
+                bool subset = sepSet.IsSubsetOf(merSet);
+                bool cross = merSet.Any(k => (int)(k >> 32) < A.NX) && merSet.Any(k => (int)(k >> 32) >= offB);
+                if (!subset) Fail($"seam: the lake of a separate run is not inside the merged lake (level {level:F2}, {sepSet.Count} against {merSet.Count} vertices)");
+                if (!sb.Nodes[sn].IsOpen) { ++closedChecked; if (sepSet.SetEquals(merSet)) ++closedEqual; else Fail($"seam: a lake that is closed in the tile differs in the merged run ({sepSet.Count} against {merSet.Count})"); }
+                else ++openSep;
+                if (cross) ++crossing;
+            }
+        }
+        Console.WriteLine($"  seam ({tag} + east neighbour, merged {W} x {H}): {tested} lake queries; closed in the tile: {closedChecked} (identical in the merged run: {closedEqual}); open in the tile: {openSep}; merged lakes spanning the seam: {crossing}");
+    }
+
     // ------------------------------------------------------------------ tiles
 
     static void Tile(string path, List<double> eps)
@@ -186,7 +268,7 @@ static class Program
         HeightGrid grid = res.Grid;
         Console.WriteLine($"{name}: {grid.NX} x {grid.NY}, {grid.ValidNodeCount()} valid nodes");
         Check(name + " plain", grid.BuildMesh(), 6, 50, 1);
-        if (!scalingDone) { scalingDone = true; Scaling(grid); }
+        if (!scalingDone) { scalingDone = true; Scaling(grid); MaskedTile(name, grid); }
         foreach (double e in eps) {
             var tin = new TerrainGridTin { Grid = grid, Epsilon = e };
             if (!tin.Compute()) { Fail($"{name} TIN eps {e}: {tin.Status} {tin.Message}"); continue; }
@@ -267,6 +349,29 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             decimal refVol = o.DecimalVolume(o.Component(nd.MinVertex, lv), lv);
             double rel = Math.Abs(vol - (double)refVol) / Math.Max(1e-12, Math.Abs((double)refVol));
             if (rel > 1e-9) Fail($"{label} basin {leaf}: volume {vol} against {refVol} (relative {rel:E2})");
+            // (c) levels exactly at a vertex height and one ulp below and above: the rule is inclusive of nothing at the level (z < level)
+            foreach (double lvl in new[] { nd.SpillLevel, Math.BitDecrement(nd.SpillLevel), Math.BitIncrement(nd.SpillLevel), o.Z[nd.MinVertex], Math.BitIncrement(o.Z[nd.MinVertex]) }) {
+                if (!(lvl > nd.MinHeight)) continue;
+                HashSet<int> comp = o.Component(nd.MinVertex, lvl);
+                int target = b.NodeAtLevel(nd.MinVertex, lvl), cnt = 0; bool same = target >= 0;
+                foreach (int v in mesh.VertexIndices()) {
+                    if (!(o.Z[v] < lvl)) { if (b.NodeAtLevel(v, lvl) != -1) same = false; continue; }
+                    bool inTree = b.NodeAtLevel(v, lvl) == target;
+                    if (inTree) ++cnt;
+                    if (inTree != comp.Contains(v)) { same = false; break; }
+                }
+                if (!same || cnt != comp.Count) Fail($"{label} basin {leaf} level {lvl:R} (a vertex height or one ulp off): vertex set differs (flood {comp.Count}, tree {cnt})");
+            }
+            // (e) calculus references that do not use the volume formula: dV/dh equals the area, and the volume is the integral of the area over the level (composite Simpson, 2000 intervals)
+            {
+                double a0 = nd.MinHeight, a1 = nd.SpillLevel, hmid = a0 + 0.37 * (a1 - a0), dh = 1e-5 * (a1 - a0);
+                double dv = (b.VolumeBelow(leaf, hmid + dh) - b.VolumeBelow(leaf, hmid - dh)) / (2 * dh), ar = b.AreaBelow(leaf, hmid);
+                if (Math.Abs(dv - ar) > 1e-4 * Math.Max(ar, 1e-9)) Fail($"{label} basin {leaf}: dV/dh {dv} against area {ar}");
+                int N = 2000; double hh = (hmid - a0) / N, sum = b.AreaBelow(leaf, a0) + b.AreaBelow(leaf, hmid);
+                for (int i = 1; i < N; ++i) sum += (i % 2 == 1 ? 4.0 : 2.0) * b.AreaBelow(leaf, a0 + i * hh);
+                double integral = sum * hh / 3.0, vv = b.VolumeBelow(leaf, hmid);
+                if (Math.Abs(integral - vv) > 1e-3 * Math.Max(vv, 1e-9)) Fail($"{label} basin {leaf}: integral of the area {integral} against volume {vv}");
+            }
         }
         Console.WriteLine($"    H1 {h1} level checks, H2 {h2} spill checks, H3 {pick.Count} volumes");
         // H4: the largest basin of the whole tile (by capacity, over all basins with a spill), at 5 levels between its minimum and its spill level.
