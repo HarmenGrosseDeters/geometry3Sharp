@@ -234,6 +234,13 @@ namespace LigniteDesktop
                 Tool("stop_simulation", "Stop active Auto-Mode or excavator movement.", Schema(new JsonObject())),
                 Tool("shift_dump_conveyor", "Shift the dump bench conveyor laterally (Bandruecken) by offsetM metres.",
                     Schema(new JsonObject { ["offsetM"] = new JsonObject { ["type"] = "number", ["default"] = -30 } })),
+                Tool("place_machine", "Place or relocate an excavator ('excavator') or spreader ('spreader') and its contour-aligned bench conveyor at (x, y) metres.",
+                    Schema(new JsonObject {
+                        ["kind"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "excavator", "spreader" } },
+                        ["x"] = new JsonObject { ["type"] = "number" },
+                        ["y"] = new JsonObject { ["type"] = "number" },
+                        ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "low", "high", "fan" } }
+                    }, "kind", "x", "y")),
                 Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
