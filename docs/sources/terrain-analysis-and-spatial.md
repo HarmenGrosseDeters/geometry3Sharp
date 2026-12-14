@@ -328,7 +328,7 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 
 | Part | Source |
 |---|---|
-| Classic TIFF v42 container, IFD directory, strip & tile offsets, LZW (`Compression = 5`), IEEE float sample format | Aldus / Adobe, *TIFF Revision 6.0*, 1992 |
+| Classic TIFF v42 container, IFD directory, strip & tile offsets, LZW (`Compression = 5`), IEEE float sample format | Aldus / Adobe, *TIFF Revision 6.0*, 1992 (section 13 for LZW); implemented from the specification, the LZW decoder adapted from PR #2741 |
 | Georeferencing tags (`ModelPixelScaleTag`, `ModelTiepointTag`, `ModelTransformationTag`, `GeoKeyDirectoryTag`, `GTRasterTypeGeoKey`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
 | No-data value (`GDAL_NODATA`, tag 42113: the value as ASCII text, read as a `double`; cells equal to it become no-data) | GDAL project, *GDAL GeoTIFF driver documentation*, section on the `GDAL_NODATA` TIFF tag (<https://gdal.org/en/stable/drivers/raster/gtiff.html>); the tag is a GDAL convention, not part of TIFF 6.0 or OGC GeoTIFF 1.1 |
 | Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8 / 32946`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), decoded via .NET BCL `System.IO.Compression.DeflateStream` |

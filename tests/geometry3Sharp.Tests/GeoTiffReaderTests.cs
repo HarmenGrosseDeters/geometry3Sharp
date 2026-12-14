@@ -272,7 +272,7 @@ namespace geometry3Sharp.Tests
                     }
                 }
                 WriteCode(w, codeSize);
-                // like libtiff: the last data code still defines a table entry on the decoder side, which can widen the code of EndOfInformation
+                // the last data code still defines a table entry on the decoder side, which can widen the code of EndOfInformation (TIFF 6.0 section 13: the width follows the decoder's table)
                 ++nextCode;
                 if (nextCode == 512) codeSize = 10;
                 else if (nextCode == 1024) codeSize = 11;
@@ -917,6 +917,61 @@ namespace geometry3Sharp.Tests
                 // random bytes make random floats, some of them NaN: only the status is the point here (decoding succeeded for the exact length)
                 Assert.True(r.Status == HeightGridStatus.Ok, $"n={n}: {r.Status} {r.Message}");
             }
+        }
+
+        // MSB-first packer whose code width follows the decoder's table, as the specification defines it: 9 bits, then 10, 11 and 12 once the
+        // table holds 511, 1023 and 2047 entries; every code after the first one following a Clear defines an entry
+        static byte[] PackWithTableWidths(IEnumerable<int> codes)
+        {
+            var o = new List<byte>(); long buf = 0; int n = 0, width = 9, next = 258; bool first = true;
+            foreach (int c in codes) {
+                buf = (buf << width) | (uint)c; n += width;
+                while (n >= 8) { n -= 8; o.Add((byte)((buf >> n) & 0xFF)); }
+                if (c == 256) { width = 9; next = 258; first = true; continue; }
+                if (c == 257) continue;
+                if (!first && next < 4096) {
+                    ++next;
+                    if (next == 511) width = 10; else if (next == 1023) width = 11; else if (next == 2047) width = 12;
+                }
+                first = false;
+            }
+            if (n > 0) o.Add((byte)((buf << (8 - n)) & 0xFF));
+            return o.ToArray();
+        }
+
+        [Fact]
+        public void GeoTiff_LzwFullTable_EveryEntryUpTo4095IsDefinedAndUsable()
+        {
+            // Clear, 0, then each code equal to the next free code (a run of zeros that grows by one byte per code) up to 4095, then 4095 once more, which is
+            // the only way to use entry 4095 after it was defined, then one literal 0 and EndOfInformation. Zero bytes: 1 + (2 + ... + 3839) + 3839 + 1.
+            var codes = new List<int> { 256, 0 };
+            for (int c = 258; c <= 4095; ++c) codes.Add(c);
+            codes.Add(4095); codes.Add(0); codes.Add(257);
+            long bytes = 1 + (3839L * 3840L / 2 - 1) + 3839 + 1;
+            Assert.Equal(0, bytes % 4);
+            HeightGridReadResult r = ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4), 1);
+            Assert.Equal(HeightGridStatus.Ok, r.Status);
+            Assert.Equal(0.0, r.Grid.Z[0]);
+            // one byte more or fewer is refused: the decoder produced exactly the expected run lengths
+            Assert.NotEqual(HeightGridStatus.Ok, ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4) + 1, 1).Status);
+            Assert.NotEqual(HeightGridStatus.Ok, ReadLzwChunk(PackWithTableWidths(codes), (int)(bytes / 4) - 1, 1).Status);
+        }
+
+        [Fact]
+        public void GeoTiff_LzwExpansionRatioBounds_AtTheChunkAndAtTheWholeImage()
+        {
+            // one strip of 64 bytes: the guard refuses more than 1500 * 64 + 1024 = 97024 decoded bytes, i.e. 24256 float32 values are let through and 24257 are not
+            byte[] junk = new byte[64];
+            Assert.NotEqual(HeightGridStatus.TooLarge, ReadLzwChunk(junk, 24256, 1).Status);
+            Assert.Equal(HeightGridStatus.TooLarge, ReadLzwChunk(junk, 24257, 1).Status);
+            // strips of 1 row x 24256 values, 64 bytes each: each strip is at its own bound; the whole image may exceed the sum of the bounds by 4096 bytes in all
+            // (1500 * total + 4096): four strips pass (4 * 1024 = 4096 of slack), five do not
+            HeightGridReadResult Strips(int count)
+                => GeoTiffReader.Read(BuildGeoTiff(true, 24256, count, null, bitsPerSample: 32, sampleFormat: 3, compression: 5, rowsPerStrip: 1,
+                    pixelScale: new[] { 1.0, 1.0, 0.0 }, tiepoint: new[] { 0.0, 0.0, 0.0, 0.0, 10.0, 0.0 },
+                    overrideChunks: Enumerable.Range(0, count).Select(_ => new byte[64]).ToArray()));
+            Assert.NotEqual(HeightGridStatus.TooLarge, Strips(4).Status);
+            Assert.Equal(HeightGridStatus.TooLarge, Strips(5).Status);
         }
 
         [Fact]
