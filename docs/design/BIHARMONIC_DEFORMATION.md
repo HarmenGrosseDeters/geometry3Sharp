@@ -14,12 +14,15 @@ For each connected component, with displacement `u` per vertex and `u = target -
 - `M` is diagonal, one third of each incident triangle's area per vertex (barycentric lumping). It stays positive on
   obtuse triangles, where the Voronoi mass of Meyer et al. does not, which is why it was chosen.
 - With `Q = L^T M^-1 L`, the fast path assembles `Q_ff u_f = -Q_fc u_c` and factors it once with `SparseCholesky`.
-- After the fast solve, a constant-translation probe (`|u_f - 1|`) and a one-step double-double residual refinement check
-  test forward accuracy against `max(RelativeTolerance, 1e-14)`. If `Q` overflows, Cholesky fails, or either forward check
-  fails, `BiharmonicMeshDeformer` escalates per connected component without squaring `kappa(M^-1/2 L)`:
+- After the fast solve, a constant-translation probe (`|u_f - 1|`), a one-step double-double residual refinement check,
+  and the stationarity `Residual` check test accuracy against `max(RelativeTolerance, 1e-14)` (or exact
+  `RelativeTolerance` for `Residual` down to `1e-15`). If `Q` overflows, Cholesky fails, or any check fails,
+  `BiharmonicMeshDeformer` escalates per connected component without squaring `kappa(M^-1/2 L)`:
   1. Re-assemble `L` with Knuth `TwoSum` / Dekker `TwoProduct` double-double off-diagonals and exact negative row sums.
   2. For small handle counts (`nc <= 64`, `nf * nc <= 2e6`), solve the mixed KKT Schur complement on `L_ff` (power-of-two
-     equilibrated Cholesky with double-double iterative refinement) and verify partition of unity `L_ff^-1 L_fc 1 = -1`.
+     equilibrated Cholesky with double-double iterative refinement), verify partition of unity `L_ff^-1 L_fc 1 = -1`,
+     run a full constant-1 translation probe through Schur (`axis == 3`), and bound forward displacement sensitivity
+     to `rc` uncertainty using `|S^-1| * ec` (preventing off-diagonal sign cancellation).
   3. Otherwise (or if `L_ff` is indefinite/inaccurate), solve the column-scaled least-squares problem `M^-1/2 L_f D` via
      George & Heath (1980) row-by-row Givens sparse QR with Björck (1967) CSNE double-double residual refinement and a
      constant-reproduction forward-error gate.
@@ -66,9 +69,12 @@ was read.
 - [`BiharmonicDefectTriageTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicDefectTriageTests.cs): analytic paraboloid
   canary (`u = x^2 + y^2`), CAD-like slivers failing silently or returning `LinearSolveFailed` on `master`, `nc > 64`
   `SparseQR` escalation, unsolvable `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()`
-  bit-identity on escalated paths, and `StationarityScaled` overflow fallback. Hand mutations killed: disabling the
-  constant probe, dropping exact row sums, zeroing DD refinement steps, disabling `SparseQR`, dropping the
-  forward-error gate, disabling diagonal equilibration, and disabling `Schur`.
+  bit-identity on escalated paths, and `StationarityScaled` overflow fallback.
+- [`BiharmonicSolvePathTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicSolvePathTests.cs): internal `SolvePath`
+  dispatch checks and `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign sensitivity tests.
+  Hand mutations killed: disabling the constant probe, dropping exact row sums, zeroing DD refinement steps, disabling
+  `SparseQR`, dropping the forward-error gate, disabling diagonal equilibration, disabling `Schur`, disabling Schur
+  `axis == 3` / `rc`-perturbation gates, and using signed `S^-1 (+ec)` sensitivity.
 
 ## Benchmark
 

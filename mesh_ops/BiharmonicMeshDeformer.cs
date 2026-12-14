@@ -218,7 +218,7 @@ namespace g3
         }
 
         // Pure IEEE-754 double-double (no FMA, no libm, netstandard2.0 / net48 / determinism tier-1 safe).
-        struct DD
+        internal struct DD
         {
             public double Hi, Lo;
             public DD(double hi, double lo = 0) { Hi = hi; Lo = lo; }
@@ -449,9 +449,35 @@ namespace g3
             return true;
         }
 
+        internal static bool ComputeAbsScaledInverse(double[,] L, int n, out double[,] absInv)
+        {
+            absInv = new double[n, n];
+            var tmp = new double[n];
+            var colOut = new double[n];
+            for (int col = 0; col < n; ++col) {
+                for (int i = 0; i < n; ++i) tmp[i] = 0.0;
+                for (int i = col; i < n; ++i) {
+                    double s = i == col ? 1.0 : 0.0;
+                    for (int k = col; k < i; ++k) s -= L[i, k] * tmp[k];
+                    double v = s / L[i, i];
+                    if (!MathUtil.IsFinite(v)) { absInv = null; return false; }
+                    tmp[i] = v;
+                }
+                for (int i = n - 1; i >= 0; --i) {
+                    double s = tmp[i];
+                    for (int k = i + 1; k < n; ++k) s -= L[k, i] * colOut[k];
+                    double v = s / L[i, i];
+                    if (!MathUtil.IsFinite(v)) { absInv = null; return false; }
+                    colOut[i] = v;
+                }
+                for (int i = 0; i < n; ++i) absInv[i, col] = Math.Abs(colOut[i]);
+            }
+            return true;
+        }
+
         // Un-squared solve via mixed KKT Schur complement on L_ff: avoids squaring kappa(L).
         // Used when component handle count nc <= 64 and L_ff is SPD; falls back to SparseQR otherwise.
-        static bool TrySolveComponentSchur(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
+        internal static bool TrySolveComponentSchur(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
             Dictionary<int, double>[] rowsExact, double[] mass, Vector3d[] displacement, double relTol)
         {
             int n = rowsExact.Length;
@@ -601,10 +627,12 @@ namespace g3
                 }
             }
 
+            if (!ComputeAbsScaledInverse(LS, nc, out double[,] absScaledSInv)) return false;
+
             var uf = new double[3][];
             var u0 = new DD[nf]; var du = new DD[nf];
             var rhs0 = new DD[nf]; var rhs1 = new DD[nf];
-            var rc = new DD[nc]; var rcRes = new double[nc];
+            var rc = new DD[nc]; var rcRes = new double[nc]; var lastRcResAbs = new double[nc];
             var ys = new double[nc]; var dys = new double[nc]; var ysDD = new DD[nc];
             var rowAbsSumFree = new double[nc];
             var boundCArr = new double[nc];
@@ -664,19 +692,26 @@ namespace g3
                 }
 
                 double sPrevNorm = double.PositiveInfinity, sStepErr = 0;
+                bool updatedYs = false;
                 for (int sit = 0; sit < 8; ++sit) {
                     double maxR = 0, maxY = 0;
+                    bool allSmall = true;
+                    updatedYs = false;
                     for (int i = 0; i < nc; ++i) {
                         DD sSum = new DD(0);
                         for (int j = 0; j < nc; ++j) sSum = sSum + S[i, j] * ysDD[j];
                         DD ri = rc[i] - sSum;
-                        double rScaled = ds[i] * (ri.Hi + ri.Lo);
+                        double rSigned = ri.Hi + ri.Lo;
+                        double rScaled = ds[i] * rSigned;
                         if (!MathUtil.IsFinite(rScaled)) return false;
+                        double absR = Math.Abs(rSigned);
+                        lastRcResAbs[i] = absR;
+                        if (absR > 1e-30 * boundCArr[i]) allSmall = false;
                         rcRes[i] = rScaled;
                         maxR = Math.Max(maxR, Math.Abs(ri.Hi));
                         maxY = Math.Max(maxY, Math.Abs(ysDD[i].Hi));
                     }
-                    if (maxR == 0 || (maxRcBound > 0 && maxR <= 1e-28 * maxRcBound)) { sStepErr = 0; break; }
+                    if (maxR == 0 || (maxRcBound > 0 && allSmall)) { sStepErr = 0; break; }
                     for (int i = 0; i < nc; ++i) {
                         double sum = rcRes[i];
                         for (int k = 0; k < i; ++k) sum -= LS[i, k] * dys[k];
@@ -704,11 +739,22 @@ namespace g3
                         ysDD[i] = ysDD[i] + new DD(dys[i]);
                         if (!MathUtil.IsFinite(ysDD[i].Hi)) return false;
                     }
+                    updatedYs = true;
                     sStepErr = curRel;
                     if (sStepErr <= 1e-30 || (sit > 0 && dyNorm >= 0.9 * sPrevNorm)) break;
                     sPrevNorm = dyNorm;
                 }
                 if (!MathUtil.IsFinite(sStepErr) || sStepErr > relTol) return false;
+                if (updatedYs) {
+                    for (int i = 0; i < nc; ++i) {
+                        DD sSum = new DD(0);
+                        for (int j = 0; j < nc; ++j) sSum = sSum + S[i, j] * ysDD[j];
+                        DD ri = rc[i] - sSum;
+                        double absR = Math.Abs(ri.Hi + ri.Lo);
+                        if (!MathUtil.IsFinite(absR)) return false;
+                        lastRcResAbs[i] = absR;
+                    }
+                }
 
                 for (int i = 0; i < nf; ++i) {
                     DD vf = new DD(0);
@@ -731,7 +777,7 @@ namespace g3
 
                 double maxErrRc = 0;
                 for (int c = 0; c < nc; ++c) {
-                    double ec = 1e-30 * boundCArr[c] + u0DxNorm * rowAbsSumFree[c];
+                    double ec = 1e-30 * boundCArr[c] + u0DxNorm * rowAbsSumFree[c] + lastRcResAbs[c];
                     double rs = ds[c] * ec;
                     if (!MathUtil.IsFinite(rs)) return false;
                     rcRes[c] = rs;
@@ -739,17 +785,9 @@ namespace g3
                 }
                 if (maxErrRc > 0) {
                     for (int i = 0; i < nc; ++i) {
-                        double sum = rcRes[i];
-                        for (int k = 0; k < i; ++k) sum -= LS[i, k] * dys[k];
-                        dys[i] = sum / LS[i, i];
-                    }
-                    for (int i = nc - 1; i >= 0; --i) {
-                        double sum = dys[i];
-                        for (int k = i + 1; k < nc; ++k) sum -= LS[k, i] * dys[k];
-                        dys[i] = sum / LS[i, i];
-                    }
-                    for (int i = 0; i < nc; ++i) {
-                        double val = dys[i] * ds[i];
+                        double sum = 0;
+                        for (int k = 0; k < nc; ++k) sum += absScaledSInv[i, k] * rcRes[k];
+                        double val = sum * ds[i];
                         if (!MathUtil.IsFinite(val)) return false;
                         dys[i] = val;
                     }
@@ -1233,11 +1271,12 @@ namespace g3
                     result.Residual = Stationarity(rows, mass, free, displacement);
                     if (!needEscalate && anyMoving) {
                         double escalateTol = Math.Max(Options.RelativeTolerance, 1e-14);
+                        double residualEscalateTol = Options.RelativeTolerance >= 1e-15 ? Options.RelativeTolerance : escalateTol;
                         double transErr = ConstantProbeError(rows, mass, free, fixedV, motionScale, componentRoot, chol, count);
                         double stepErr = RefinementStepError(rows, mass, free, displacement, chol, count);
                         if (!MathUtil.IsFinite(transErr) || transErr > escalateTol ||
                             !MathUtil.IsFinite(stepErr) || stepErr > escalateTol ||
-                            !MathUtil.IsFinite(result.Residual) || result.Residual > escalateTol) {
+                            !MathUtil.IsFinite(result.Residual) || result.Residual > residualEscalateTol) {
                             needEscalate = true;
                         }
                     } else if (!needEscalate && !anyMoving) {
@@ -1268,7 +1307,6 @@ namespace g3
                     }
                     if (usedSparseQR) LastSolvePath = SolvePath.EscalatedSparseQR;
                     else if (usedSchur) LastSolvePath = SolvePath.EscalatedSchur;
-                    else if (count > 0) LastSolvePath = SolvePath.FastCholesky;
                     for (int i = 0; i < n; ++i) if (free[i] >= 0 && !displacement[i].IsFinite) {
                         result.Status = Status.NonFiniteResult; return result;
                     }
