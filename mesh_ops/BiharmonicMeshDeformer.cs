@@ -1270,6 +1270,353 @@ namespace g3
             return true;
         }
 
+        sealed class KeyComparer : IComparer<int>
+        {
+            readonly int[] keys;
+            public KeyComparer(int[] keys) { this.keys = keys; }
+            public int Compare(int a, int b) { return keys[a].CompareTo(keys[b]); }
+        }
+
+        // Produces a topological canonical vertex order for the component using Hopcroft / McKay / Paige-Tarjan
+        // 1-WL partition refinement (split by fixedV, degree, and sorted neighbour hit counts), breaking ties only
+        // within equivariant cells by canonicalRank (for frame invariance whenever 1-WL yields singletons or orbits).
+        static int[] BuildTopologicalCanonicalOrder(List<int> compVerts, bool[] fixedV,
+            Dictionary<int, double>[] rowsExact, int[] canonicalRank)
+        {
+            int m = compVerts.Count;
+            if (m <= 1) return compVerts.ToArray();
+
+            int n = rowsExact.Length;
+            var globalOf = new int[m];
+            var localOf = new int[n];
+            for (int i = 0; i < n; ++i) localOf[i] = -1;
+            var tieRank = new int[m];
+            for (int i = 0; i < m; ++i) {
+                int g = compVerts[i];
+                globalOf[i] = g;
+                localOf[g] = i;
+                tieRank[i] = canonicalRank != null ? canonicalRank[g] : g;
+            }
+
+            // Build symmetrized, deduplicated undirected CSR adjacency in local [0, m) indices (retaining cot==0 edges).
+            var rawCount = new int[m];
+            for (int li = 0; li < m; ++li) {
+                foreach (var kv in rowsExact[globalOf[li]]) {
+                    int lu = localOf[kv.Key];
+                    if (lu >= 0 && lu != li) { rawCount[li]++; rawCount[lu]++; }
+                }
+            }
+            var rawPtr = new int[m + 1];
+            for (int i = 0; i < m; ++i) rawPtr[i + 1] = rawPtr[i] + rawCount[i];
+            var rawWrite = (int[])rawPtr.Clone();
+            var adjIdx = new int[rawPtr[m]];
+            for (int li = 0; li < m; ++li) {
+                foreach (var kv in rowsExact[globalOf[li]]) {
+                    int lu = localOf[kv.Key];
+                    if (lu >= 0 && lu != li) {
+                        adjIdx[rawWrite[li]++] = lu;
+                        adjIdx[rawWrite[lu]++] = li;
+                    }
+                }
+            }
+            var deg = new int[m];
+            var adjPtr = new int[m + 1];
+            var mark = new int[m];
+            for (int i = 0; i < m; ++i) mark[i] = -1;
+            int adjWrite = 0;
+            for (int li = 0; li < m; ++li) {
+                adjPtr[li] = adjWrite;
+                int end = rawPtr[li + 1];
+                for (int q = rawPtr[li]; q < end; ++q) {
+                    int u = adjIdx[q];
+                    if (mark[u] != li) {
+                        mark[u] = li;
+                        adjIdx[adjWrite++] = u;
+                    }
+                }
+                deg[li] = adjWrite - adjPtr[li];
+            }
+            adjPtr[m] = adjWrite;
+
+            var order = new int[m];
+            for (int i = 0; i < m; ++i) order[i] = i;
+            Array.Sort(order, (a, b) => {
+                int f = (fixedV[globalOf[a]] ? 1 : 0).CompareTo(fixedV[globalOf[b]] ? 1 : 0);
+                if (f != 0) return f;
+                int d = deg[a].CompareTo(deg[b]);
+                return d != 0 ? d : tieRank[a].CompareTo(tieRank[b]);
+            });
+            var inv = new int[m];
+            for (int p = 0; p < m; ++p) inv[order[p]] = p;
+
+            var cellStart = new int[m];
+            var cellSize = new int[m];
+            var cellOf = new int[m];
+            var cellSorted = new bool[m];
+            var inQueue = new bool[m];
+            var queue = new int[m];
+            int cellCount = 0, qHead = 0, qTail = 0, qCount = 0;
+
+            // Indexed binary min-heap of non-singleton cells keyed by (cellSize asc, cellStart asc).
+            var nsHeap = new int[m];
+            var nsPos = new int[m];
+            for (int i = 0; i < m; ++i) nsPos[i] = -1;
+            int nsCount = 0;
+
+            bool HeapLess(int c1, int c2)
+            {
+                int s1 = cellSize[c1], s2 = cellSize[c2];
+                return s1 != s2 ? s1 < s2 : cellStart[c1] < cellStart[c2];
+            }
+            void HeapSiftUp(int pos)
+            {
+                int item = nsHeap[pos];
+                while (pos > 0) {
+                    int par = (pos - 1) >> 1;
+                    int pc = nsHeap[par];
+                    if (!HeapLess(item, pc)) break;
+                    nsHeap[pos] = pc; nsPos[pc] = pos;
+                    pos = par;
+                }
+                nsHeap[pos] = item; nsPos[item] = pos;
+            }
+            void HeapSiftDown(int pos)
+            {
+                int item = nsHeap[pos];
+                while (true) {
+                    int l = (pos << 1) + 1;
+                    if (l >= nsCount) break;
+                    int best = l;
+                    int r = l + 1;
+                    if (r < nsCount && HeapLess(nsHeap[r], nsHeap[l])) best = r;
+                    if (!HeapLess(nsHeap[best], item)) break;
+                    int bc = nsHeap[best];
+                    nsHeap[pos] = bc; nsPos[bc] = pos;
+                    pos = best;
+                }
+                nsHeap[pos] = item; nsPos[item] = pos;
+            }
+            void HeapPush(int c)
+            {
+                nsHeap[nsCount] = c;
+                nsPos[c] = nsCount;
+                HeapSiftUp(nsCount++);
+            }
+            void HeapUpdateOrRemove(int c)
+            {
+                int pos = nsPos[c];
+                if (cellSize[c] > 1) {
+                    if (pos < 0) { HeapPush(c); }
+                    else { HeapSiftUp(pos); HeapSiftDown(nsPos[c]); }
+                } else if (pos >= 0) {
+                    int last = nsHeap[--nsCount];
+                    nsPos[c] = -1;
+                    if (pos < nsCount) {
+                        nsHeap[pos] = last; nsPos[last] = pos;
+                        HeapSiftUp(pos); HeapSiftDown(nsPos[last]);
+                    }
+                }
+            }
+            void Enqueue(int c)
+            {
+                if (!inQueue[c]) {
+                    inQueue[c] = true;
+                    queue[qTail++] = c;
+                    if (qTail == m) qTail = 0;
+                    ++qCount;
+                }
+            }
+
+            {
+                int i = 0;
+                while (i < m) {
+                    bool fx0 = fixedV[globalOf[order[i]]];
+                    int deg0 = deg[order[i]];
+                    int j = i + 1;
+                    while (j < m && fixedV[globalOf[order[j]]] == fx0 && deg[order[j]] == deg0) ++j;
+                    int cid = cellCount++;
+                    cellStart[cid] = i;
+                    cellSize[cid] = j - i;
+                    cellSorted[cid] = true; // initial order already sorted by tieRank within (fixedV, deg)
+                    for (int p = i; p < j; ++p) cellOf[order[p]] = cid;
+                    if (j - i > 1) HeapPush(cid);
+                    Enqueue(cid);
+                    i = j;
+                }
+            }
+
+            var hit = new int[m];
+            var cellTouchHead = new int[m];
+            for (int i = 0; i < m; ++i) cellTouchHead[i] = -1;
+            var cellTouchCount = new int[m];
+            var touchNext = new int[m];
+            var touchedCells = new int[m];
+            var cellStartComp = new KeyComparer(cellStart);
+            var hitComp = new KeyComparer(hit);
+            var tieComp = new KeyComparer(tieRank);
+            int initTmp = m < 128 ? m : 128;
+            var tmpVerts = new int[initTmp];
+            var subStarts = new int[initTmp + 1];
+            var subSizes = new int[initTmp + 1];
+
+            void Refine()
+            {
+                while (qCount > 0) {
+                    int s = queue[qHead++];
+                    if (qHead == m) qHead = 0;
+                    --qCount;
+                    inQueue[s] = false;
+
+                    int touchedCellCount = 0;
+                    int s0 = cellStart[s], s1 = s0 + cellSize[s];
+                    for (int p = s0; p < s1; ++p) {
+                        int u = order[p];
+                        int e0 = adjPtr[u], e1 = adjPtr[u + 1];
+                        for (int e = e0; e < e1; ++e) {
+                            int v = adjIdx[e];
+                            if (hit[v] == 0) {
+                                int cv = cellOf[v];
+                                if (cellTouchCount[cv] == 0) touchedCells[touchedCellCount++] = cv;
+                                touchNext[v] = cellTouchHead[cv];
+                                cellTouchHead[cv] = v;
+                                cellTouchCount[cv]++;
+                            }
+                            hit[v]++;
+                        }
+                    }
+
+                    if (touchedCellCount > 1)
+                        Array.Sort(touchedCells, 0, touchedCellCount, cellStartComp);
+
+                    for (int tci = 0; tci < touchedCellCount; ++tci) {
+                        int c = touchedCells[tci];
+                        int k = cellTouchCount[c];
+                        if (k > tmpVerts.Length) tmpVerts = new int[Math.Max(k, tmpVerts.Length * 2)];
+                        int tv = cellTouchHead[c];
+                        for (int ti = 0; ti < k; ++ti) {
+                            tmpVerts[ti] = tv;
+                            tv = touchNext[tv];
+                        }
+                        cellTouchHead[c] = -1;
+                        cellTouchCount[c] = 0;
+
+                        int st = cellStart[c], sz = cellSize[c];
+                        if (sz <= 1) { hit[tmpVerts[0]] = 0; continue; }
+                        if (k == sz) {
+                            int h0 = hit[tmpVerts[0]];
+                            bool allSame = true;
+                            for (int ti = 1; ti < k; ++ti) {
+                                if (hit[tmpVerts[ti]] != h0) { allSame = false; break; }
+                            }
+                            if (allSame) {
+                                for (int ti = 0; ti < k; ++ti) hit[tmpVerts[ti]] = 0;
+                                continue;
+                            }
+                        }
+
+                        // Partition cell c in-place in O(k): untouched (hit==0) at [st .. boundary-1],
+                        // touched (hit>0) moved to [boundary .. st+sz-1] and sorted by ascending hit[v].
+                        int boundary = st + sz - k;
+                        int back = st + sz - 1;
+                        for (int ti = 0; ti < k; ++ti) {
+                            int v = tmpVerts[ti];
+                            int pos = inv[v];
+                            if (pos < boundary) {
+                                while (hit[order[back]] > 0) --back;
+                                int w = order[back];
+                                order[pos] = w; inv[w] = pos;
+                                order[back] = v; inv[v] = back;
+                                --back;
+                            }
+                        }
+
+                        if (k <= 16) {
+                            for (int i = 1; i < k; ++i) {
+                                int vk = tmpVerts[i], hk = hit[vk], p = i - 1;
+                                while (p >= 0 && hit[tmpVerts[p]] > hk) { tmpVerts[p + 1] = tmpVerts[p]; --p; }
+                                tmpVerts[p + 1] = vk;
+                            }
+                        } else {
+                            Array.Sort(tmpVerts, 0, k, hitComp);
+                        }
+                        for (int ti = 0; ti < k; ++ti) {
+                            int v = tmpVerts[ti];
+                            order[boundary + ti] = v;
+                            inv[v] = boundary + ti;
+                        }
+
+                        if (k + 1 > subStarts.Length) {
+                            int nc = Math.Max(k + 1, subStarts.Length * 2);
+                            subStarts = new int[nc]; subSizes = new int[nc];
+                        }
+                        int subCount = 0;
+                        if (k < sz) {
+                            subStarts[subCount] = st;
+                            subSizes[subCount++] = sz - k;
+                        }
+                        {
+                            int p = boundary, end = st + sz;
+                            while (p < end) {
+                                int hp = hit[order[p]], q = p + 1;
+                                while (q < end && hit[order[q]] == hp) ++q;
+                                subStarts[subCount] = p;
+                                subSizes[subCount++] = q - p;
+                                p = q;
+                            }
+                        }
+
+                        int maxIdx = 0;
+                        for (int idx = 1; idx < subCount; ++idx)
+                            if (subSizes[idx] > subSizes[maxIdx]) maxIdx = idx;
+                        bool wasInQ = inQueue[c];
+                        for (int idx = 0; idx < subCount; ++idx) {
+                            int sst = subStarts[idx], ssz = subSizes[idx];
+                            int cid;
+                            if (idx == maxIdx) {
+                                cid = c;
+                                cellStart[cid] = sst; cellSize[cid] = ssz;
+                                cellSorted[cid] = ssz <= 1;
+                                HeapUpdateOrRemove(cid);
+                            } else {
+                                cid = cellCount++;
+                                cellStart[cid] = sst; cellSize[cid] = ssz;
+                                cellSorted[cid] = ssz <= 1;
+                                for (int pp = sst; pp < sst + ssz; ++pp) cellOf[order[pp]] = cid;
+                                if (ssz > 1) HeapPush(cid);
+                            }
+                            if (wasInQ || idx != maxIdx) Enqueue(cid);
+                        }
+
+                        for (int ti = 0; ti < k; ++ti) hit[tmpVerts[ti]] = 0;
+                    }
+                }
+            }
+
+            Refine();
+            while (nsCount > 0) {
+                int bestC = nsHeap[0];
+                int st = cellStart[bestC], sz = cellSize[bestC];
+                if (!cellSorted[bestC]) {
+                    Array.Sort(order, st, sz, tieComp);
+                    for (int p = st; p < st + sz; ++p) inv[order[p]] = p;
+                    cellSorted[bestC] = true;
+                }
+                int v = order[st];
+                int newC = cellCount++;
+                cellStart[newC] = st; cellSize[newC] = 1;
+                cellOf[v] = newC;
+                cellSorted[newC] = true;
+                cellStart[bestC] = st + 1; cellSize[bestC] = sz - 1;
+                HeapUpdateOrRemove(bestC);
+                Enqueue(newC);
+                Refine();
+            }
+
+            var result = new int[m];
+            for (int p = 0; p < m; ++p) result[p] = globalOf[order[p]];
+            return result;
+        }
+
         // Fallback un-squared least-squares solver: row-by-row Givens QR of M^{-1/2} L_{:,f} D
         // (George & Heath 1980) with Bjorck (1967) CSNE refinement. Handles large nc and indefinite L_ff.
         internal static QrOutcome TrySolveComponentSparseQR(List<int> compVerts, bool[] fixedV, Dictionary<int, DD>[] rowsDD,
@@ -1278,8 +1625,7 @@ namespace g3
         {
             int n = rowsExact.Length;
             int m = compVerts.Count;
-            var verts = compVerts.ToArray();
-            if (canonicalRank != null) Array.Sort(verts, (a, b) => canonicalRank[a].CompareTo(canonicalRank[b]));
+            int[] verts = BuildTopologicalCanonicalOrder(compVerts, fixedV, rowsExact, canonicalRank);
 
             var freeList = new List<int>();
             for (int t = 0; t < m; ++t) if (!fixedV[verts[t]]) freeList.Add(verts[t]);
@@ -1376,7 +1722,7 @@ namespace g3
                     if (fi >= 0) {
                         double scaled = ScaleProd(im, kv.Value.Hi, colScaleExp[fi]);
                         if (!MathUtil.IsFinite(scaled)) return QrOutcome.NumericalFailure;
-                        if (scaled != 0) { colsTmp.Add(iperm[fi]); valsTmp.Add(scaled); }
+                        colsTmp.Add(iperm[fi]); valsTmp.Add(scaled);
                     } else {
                         Vector3d dc = displacement[kv.Key];
                         cx = cx + kv.Value * dc.x;
@@ -1443,14 +1789,18 @@ namespace g3
                         if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
                         double rjj = rjV[0];
                         double cRot, sRot, rho;
-                        if (Math.Abs(wj) > Math.Abs(rjj)) {
+                        if (wj == 0.0) {
+                            if (rjj < 0.0) { cRot = -1.0; sRot = 0.0; rho = -rjj; }
+                            else { cRot = 1.0; sRot = 0.0; rho = rjj; }
+                        } else if (Math.Abs(wj) > Math.Abs(rjj)) {
                             double tau = rjj / wj, sq = Math.Sqrt(1.0 + tau * tau);
                             sRot = 1.0 / sq; cRot = sRot * tau; rho = wj * sq;
+                            if (rho < 0) { rho = -rho; cRot = -cRot; sRot = -sRot; }
                         } else {
                             double tau = wj / rjj, sq = Math.Sqrt(1.0 + tau * tau);
                             cRot = 1.0 / sq; sRot = cRot * tau; rho = rjj * sq;
+                            if (rho < 0) { rho = -rho; cRot = -cRot; sRot = -sRot; }
                         }
-                        if (rho < 0) { rho = -rho; cRot = -cRot; sRot = -sRot; }
 
                         int need = rjLen + wLen;
                         if (need > nRCols.Length) {
@@ -1468,32 +1818,27 @@ namespace g3
                             int cr = rjC[ir], cw = wCols[iw];
                             if (cr < cw) {
                                 double rv = rjV[ir++];
-                                double nr = cRot * rv, nw = -sRot * rv;
-                                if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
-                                if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
+                                nRCols[nrLen] = cr; nRVals[nrLen++] = cRot * rv;
+                                nWCols[nwLen] = cr; nWVals[nwLen++] = -sRot * rv;
                             } else if (cw < cr) {
                                 double wv = wVals[iw++];
-                                double nr = sRot * wv, nw = cRot * wv;
-                                if (nr != 0) { nRCols[nrLen] = cw; nRVals[nrLen++] = nr; }
-                                if (nw != 0) { nWCols[nwLen] = cw; nWVals[nwLen++] = nw; }
+                                nRCols[nrLen] = cw; nRVals[nrLen++] = sRot * wv;
+                                nWCols[nwLen] = cw; nWVals[nwLen++] = cRot * wv;
                             } else {
                                 double rv = rjV[ir++], wv = wVals[iw++];
-                                double nr = cRot * rv + sRot * wv, nw = -sRot * rv + cRot * wv;
-                                if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
-                                if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
+                                nRCols[nrLen] = cr; nRVals[nrLen++] = cRot * rv + sRot * wv;
+                                nWCols[nwLen] = cr; nWVals[nwLen++] = -sRot * rv + cRot * wv;
                             }
                         }
                         while (ir < rjLen) {
                             int cr = rjC[ir]; double rv = rjV[ir++];
-                            double nr = cRot * rv, nw = -sRot * rv;
-                            if (nr != 0) { nRCols[nrLen] = cr; nRVals[nrLen++] = nr; }
-                            if (nw != 0) { nWCols[nwLen] = cr; nWVals[nwLen++] = nw; }
+                            nRCols[nrLen] = cr; nRVals[nrLen++] = cRot * rv;
+                            nWCols[nwLen] = cr; nWVals[nwLen++] = -sRot * rv;
                         }
                         while (iw < wLen) {
                             int cw = wCols[iw]; double wv = wVals[iw++];
-                            double nr = sRot * wv, nw = cRot * wv;
-                            if (nr != 0) { nRCols[nrLen] = cw; nRVals[nrLen++] = nr; }
-                            if (nw != 0) { nWCols[nwLen] = cw; nWVals[nwLen++] = nw; }
+                            nRCols[nrLen] = cw; nRVals[nrLen++] = sRot * wv;
+                            nWCols[nwLen] = cw; nWVals[nwLen++] = cRot * wv;
                         }
                         curRNnz += nrLen - rjLen;
                         if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
@@ -1850,15 +2195,28 @@ namespace g3
                         bool usedSparseQR = false;
                         int compCount = activeComponents.Count;
                         var compOrder = new int[compCount];
+                        var compVertCount = new int[compCount];
+                        var compFreeCount = new int[compCount];
                         var compMinRank = new int[compCount];
                         for (int c = 0; c < compCount; ++c) {
                             compOrder[c] = c;
                             List<int> cv = activeComponents[c].Verts;
-                            int minR = canonRank[cv[0]];
-                            for (int i = 1; i < cv.Count; ++i) minR = Math.Min(minR, canonRank[cv[i]]);
+                            compVertCount[c] = cv.Count;
+                            int fc = 0, minR = canonRank[cv[0]];
+                            for (int i = 0; i < cv.Count; ++i) {
+                                int vi = cv[i];
+                                if (!fixedV[vi]) ++fc;
+                                if (canonRank[vi] < minR) minR = canonRank[vi];
+                            }
+                            compFreeCount[c] = fc;
                             compMinRank[c] = minR;
                         }
-                        Array.Sort(compOrder, (a, b) => compMinRank[a].CompareTo(compMinRank[b]));
+                        Array.Sort(compOrder, (a, b) => {
+                            int cv = compVertCount[a].CompareTo(compVertCount[b]);
+                            if (cv != 0) return cv;
+                            int cf = compFreeCount[a].CompareTo(compFreeCount[b]);
+                            return cf != 0 ? cf : compMinRank[a].CompareTo(compMinRank[b]);
+                        });
                         for (int ci = 0; ci < compCount; ++ci) {
                             var comp = activeComponents[compOrder[ci]];
                             if (motionScale[comp.Root] == 0) continue;

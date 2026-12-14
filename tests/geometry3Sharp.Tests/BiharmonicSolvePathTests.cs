@@ -711,7 +711,7 @@ namespace geometry3Sharp.Tests
         {
             // 1. Exact == work pin on procedural escalated SparseQR strip (Class 16)
             const int ny = 4;
-            const long expectedPinWork = 8294L;
+            const long expectedPinWork = 8591L;
             DMesh3 pinMesh = BuildInteriorSliverGrid(35, 25.0, 5e-4, 100.0);
             Vector3d pinShift = new Vector3d(15.0, -8.0, 20.0);
             var hPin = new Dictionary<int, Vector3d>();
@@ -726,7 +726,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dPin.LastSolvePath);
             Assert.Equal(expectedPinWork, dPin.LastQrWork);
 
-            // 2. Similarity.All() invariance of LastQrWork (bit-exact transformations yield identical work)
+            // 2. Frame invariance of LastQrWork across ALL Similarity.All() frames plus 90-deg rotation, mirror, and x/y swap
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 mT = Invariance.Transformed(pinMesh, s);
                 Vector3d shT = s.Scale * s.ApplyDirection(pinShift);
@@ -740,10 +740,28 @@ namespace geometry3Sharp.Tests
                 AssertValidDeformedOutput(mT, rT, hT);
                 AssertTranslationAccuracy(mT, rT.Mesh, shT, shT.Length * 1e-8);
                 Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dT.LastSolvePath);
-                if (s.IsExact)
-                    Assert.Equal(expectedPinWork, dT.LastQrWork);
-                else
-                    Assert.True(dT.LastQrWork > 0 && dT.LastQrWork < expectedPinWork * 2);
+                Assert.Equal(expectedPinWork, dT.LastQrWork);
+            }
+            Func<Vector3d, Vector3d>[] frameOps = {
+                p => new Vector3d(-p.y, p.x, p.z), // 90-deg Z rotation
+                p => new Vector3d(-p.x, p.y, p.z), // mirror across X
+                p => new Vector3d(p.y, p.x, p.z),  // exact x/y coordinate swap
+            };
+            foreach (var xf in frameOps) {
+                var mF = new DMesh3(pinMesh);
+                foreach (int v in pinMesh.VertexIndices()) mF.SetVertex(v, xf(pinMesh.GetVertex(v)));
+                Vector3d shF = xf(pinShift);
+                var hF = new Dictionary<int, Vector3d>();
+                for (int i = 0; i <= 35; ++i) {
+                    hF[Vid(ny, i, 0)] = mF.GetVertex(Vid(ny, i, 0)) + shF;
+                    hF[Vid(ny, i, ny)] = mF.GetVertex(Vid(ny, i, ny)) + shF;
+                }
+                var dF = new BiharmonicMeshDeformer(mF);
+                var rF = dF.Compute(hF);
+                AssertValidDeformedOutput(mF, rF, hF);
+                AssertTranslationAccuracy(mF, rF.Mesh, shF, 1e-9);
+                Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dF.LastSolvePath);
+                Assert.Equal(expectedPinWork, dF.LastQrWork);
             }
 
             // 3. Deterministic ID renumbering invariance (shifted non-compact IDs preserve exact work charge)
@@ -784,9 +802,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dg.LastSolvePath);
                 seriesWork[si] = dg.LastQrWork;
             }
-            Assert.Equal(8294L, seriesWork[0]);
-            Assert.Equal(12118L, seriesWork[1]);
-            Assert.Equal(16898L, seriesWork[2]);
+            Assert.Equal(8591L, seriesWork[0]);
+            Assert.Equal(12511L, seriesWork[1]);
+            Assert.Equal(17411L, seriesWork[2]);
             Assert.True((double)seriesWork[2] / seriesWork[0] < 3.0);
 
             // Reusing same deformer on a fast-path grid resets LastQrWork to 0
@@ -869,8 +887,8 @@ namespace geometry3Sharp.Tests
                     (Vector3d[])dispArr.Clone(), 1e-8, 10000000L, ref minusOneWork, usedWork - 1));
             Assert.Equal(usedWork, minusOneWork);
 
-            // 6. Global budget across components (not per-component): 1 component fits under MaxMatrixContributions=150k,
-            // while 2 identical components exceed maxQrWork=6_000_000 and return Status.ResourceLimit with Mesh == null.
+            // 6. Global budget across components (not per-component): 1 component fits under MaxMatrixContributions=200k
+            // (used=6,116,692 <= 8_000_000), while 2 identical components exceed maxQrWork and return Status.ResourceLimit.
             DMesh3 oneComp = BuildInteriorSliverMesh(60, 24, 1e-8);
             var hOne = new Dictionary<int, Vector3d>();
             for (int i = 0; i <= 60; ++i) {
@@ -878,12 +896,12 @@ namespace geometry3Sharp.Tests
                 hOne[Vid(24, i, 24)] = oneComp.GetVertex(Vid(24, i, 24)) + new Vector3d(1, 2, 3);
             }
             var dOne = new BiharmonicMeshDeformer(oneComp);
-            dOne.Options.MaxMatrixContributions = 150000L;
+            dOne.Options.MaxMatrixContributions = 200000L;
             var rOne = dOne.Compute(hOne);
             AssertValidDeformedOutput(oneComp, rOne, hOne);
             AssertTranslationAccuracy(oneComp, rOne.Mesh, new Vector3d(1, 2, 3), 1e-9);
             Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dOne.LastSolvePath);
-            Assert.True(dOne.LastQrWork > 0 && dOne.LastQrWork <= 150000L * BiharmonicMeshDeformer.QrWorkPerContribution);
+            Assert.True(dOne.LastQrWork > 0 && dOne.LastQrWork <= 200000L * BiharmonicMeshDeformer.QrWorkPerContribution);
 
             var twoComp = new DMesh3(oneComp);
             var hTwo = new Dictionary<int, Vector3d>(hOne);
@@ -897,12 +915,12 @@ namespace geometry3Sharp.Tests
             foreach (var kv in hOne) hTwo[map2[kv.Key]] = kv.Value;
 
             var dTwo = new BiharmonicMeshDeformer(twoComp);
-            dTwo.Options.MaxMatrixContributions = 150000L;
+            dTwo.Options.MaxMatrixContributions = 200000L;
             var rTwo = dTwo.Compute(hTwo);
             Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, rTwo.Status);
             Assert.Null(rTwo.Mesh);
             Assert.True(double.IsNaN(rTwo.Residual));
-            Assert.True(dTwo.LastQrWork > 150000L * BiharmonicMeshDeformer.QrWorkPerContribution);
+            Assert.True(dTwo.LastQrWork > 200000L * BiharmonicMeshDeformer.QrWorkPerContribution);
         }
 
         [Fact]
@@ -924,7 +942,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, d.LastQrWork);
         }
 
-        // Slow: 101k-vertex mild-sliver grid (~7.7 s alone) pinning FastCholeskyRefined without escalating to SparseQR (#2772).
+        // Slow: 101k-vertex mild-sliver grid (~6.8 s alone) pinning FastCholeskyRefined without escalating to SparseQR (#2772).
         [Fact]
         [Trait("Category", "Slow")]
         public void LargeGrid101k_MildInteriorSliver_RefinesFastUnderTimeRule()
@@ -945,7 +963,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, d.LastQrWork);
         }
 
-        // Slow: 101k-vertex severe-sliver grid (~8.5 s alone) pinning deterministic SparseQR Class B work-budget abort (#2787).
+        // Slow: 101k-vertex severe-sliver grid (~6.2 s alone) pinning deterministic SparseQR Class B work-budget abort (#2787).
         [Fact]
         [Trait("Category", "Slow")]
         public void LargeGrid101k_SevereInteriorSliver_HitsResourceLimitUnderTimeRule()
@@ -1258,6 +1276,55 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, resFail.Status);
                 Assert.Null(resFail.Mesh);
                 Assert.True(double.IsNaN(resFail.Residual));
+            }
+        }
+
+        [Fact]
+        public void SparseQR_WorkBudget_FrameInvariance_CholeskyNestedDissection()
+        {
+            const int nxB = 250, nyB = 22;
+            const long refWorkB = 23141738L;
+            DMesh3 meshB = BuildInteriorSliverMesh(nxB, nyB, 1e-8);
+            Vector3d shiftB = new Vector3d(1.0, 2.0, 3.0);
+            long qpc = BiharmonicMeshDeformer.QrWorkPerContribution;
+            long passCap = (refWorkB + qpc - 1) / qpc;
+            long failCap = (refWorkB - 1) / qpc;
+
+            // Frame invariance on CholeskyNestedDissection (nf = 5271 >= 5000): rot90, mirror, x/y swap, Similarity.Rotated
+            Matrix3d rot3B = Similarity.Rotated.Rotation;
+            Func<Vector3d, Vector3d>[] frameOpsB = {
+                p => new Vector3d(-p.y, p.x, p.z),
+                p => new Vector3d(-p.x, p.y, p.z),
+                p => new Vector3d(p.y, p.x, p.z),
+                p => rot3B * p,
+            };
+            for (int fi = 0; fi < frameOpsB.Length; ++fi) {
+                var xf = frameOpsB[fi];
+                var mF = new DMesh3(meshB);
+                foreach (int v in meshB.VertexIndices()) mF.SetVertex(v, xf(meshB.GetVertex(v)));
+                Vector3d shF = xf(shiftB);
+                var hF = new Dictionary<int, Vector3d>();
+                for (int i = 0; i <= nxB; ++i) {
+                    int v0 = Vid(nyB, i, 0), vN = Vid(nyB, i, nyB);
+                    hF[v0] = mF.GetVertex(v0) + shF;
+                    hF[vN] = mF.GetVertex(vN) + shF;
+                }
+                var dF = new BiharmonicMeshDeformer(mF);
+                dF.Options.MaxMatrixContributions = passCap;
+                var resF = dF.Compute(hF);
+                AssertValidDeformedOutput(mF, resF, hF);
+                AssertTranslationAccuracy(mF, resF.Mesh, shF, 1e-11);
+                Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, dF.LastSolvePath);
+                Assert.Equal(refWorkB, dF.LastQrWork);
+
+                if (fi < 2) {
+                    var dFFail = new BiharmonicMeshDeformer(mF);
+                    dFFail.Options.MaxMatrixContributions = failCap;
+                    var resFFail = dFFail.Compute(hF);
+                    Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, resFFail.Status);
+                    Assert.Null(resFFail.Mesh);
+                    Assert.True(double.IsNaN(resFFail.Residual));
+                }
             }
         }
 

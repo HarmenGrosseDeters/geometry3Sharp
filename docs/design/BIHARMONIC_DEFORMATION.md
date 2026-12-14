@@ -28,10 +28,10 @@ For each connected component, with displacement `u` per vertex and `u = target -
      and estimate forward displacement sensitivity to `rc` uncertainty via `sum_c (|S^-1| ec)_c * |L_ff^-1 (M_f W_c)|` (avoiding
      both `S^-1` and obtuse `L_ff^-1` sign cancellation as well as tiny-mass underflow). All forward and sensitivity checks are
      one-step error **estimates**, not proved position-error bounds.
-  3. `EscalatedSparseQR`: otherwise (or if `L_ff` is indefinite/inaccurate), sorts component vertices and `AssembleExactRowSumLaplacian` triangles in canonical `(x,y,z)` coordinate order (power-of-two span-exponent edge scaling), orders columns symbolically with `CholeskyAnalysis`, and solves `M^-1/2 L_f D` via George & Heath (1980) row-by-row Givens sparse QR (raw-array R/work buffers) with Björck (1967) CSNE refinement and deterministic `40 * MaxMatrixContributions` work budget (`LastQrWork` invariant to vertex/triangle permutations).
+  3. `EscalatedSparseQR`: otherwise (or if `L_ff` is indefinite/inaccurate), sorts `AssembleExactRowSumLaplacian` triangles in canonical `(x,y,z)` order with power-of-two span scaling, orders component vertices topologically via Hopcroft / McKay / Paige–Tarjan 1-WL refinement (`canonRank` tie-breaks on equivariant cells only), retains structural zero edges (`cot == 0`) and merge entries, orders columns symbolically with `CholeskyAnalysis`, and solves `M^-1/2 L_f D` via Givens QR + CSNE refinement under the `40 * MaxMatrixContributions` Class B budget.
 
 Sources are in [SOURCES.md](../SOURCES.md): Jacobson et al. 2011 sections 3.1 and 3.4, Pinkall and Polthier, Meyer et al.,
-Botsch and Sorkine, George and Heath 1980, Björck 1967/1996, Higham 2002, Knuth 1969, and Dekker 1971. No external code
+Botsch and Sorkine, George and Heath 1980, Björck 1967/1996, Higham 2002, Knuth 1969, Dekker 1971, McKay 1981, and Paige and Tarjan 1987. No external code
 was read.
 
 ## Behaviour
@@ -68,13 +68,15 @@ was read.
 - Terms below half an ulp of a matrix entry, and the part of `target - rest` below half an ulp of the target, are rounded
   away like in any floating-point assembly. Rejected instead as `NumericalRange` are losses that remove a whole quantity:
   a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
-- Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR` fill
-  (`2 * MaxMatrixContributions` nonzeros), and the escalated `SparseQR` Givens merge-work budget (`40 * MaxMatrixContributions`,
-  i.e. `4e8` ops by default; Class B time cap returning `Status.ResourceLimit` in ~5.2 s standalone / ~8.5 s under test harness
-  on 101k severe slivers, tracked in #2787). The solver is deterministic (no libm/FMA) and permutation-invariant on escalated
-  paths across random vertex/triangle renumberings: `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`,
-  `CholeskyAnalysis` uses deterministic `Array.Sort` plus `gParallel.ForRange` via `CholeskyNestedDissection` for `nf >= 5000`,
-  and Schur / `SparseQR` run serially on canonically coordinate-sorted components and rows.
+- Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
+  structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
+  `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).
+  `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
+  1-WL yields singletons or orbits (on contrived 1-WL-equitable non-vertex-transitive graphs, ties fall back to
+  `canonRank` while staying renumbering- and `2^k`-invariant).
+- Determinism (no libm/FMA): `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`, `CholeskyAnalysis`
+  uses `Array.Sort` plus `gParallel.ForRange` via `CholeskyNestedDissection` for `nf >= 5000`, `BuildTopologicalCanonicalOrder`
+  runs deterministic 1-WL refinement serially, and Schur / `SparseQR` solve serially on canonical components and rows.
 
 ## Tests
 
@@ -88,12 +90,12 @@ was read.
   `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()` bit-identity on escalated paths,
   `StationarityScaled` overflow fallback, non-constant sliver cancellation (`RefinementStepError`), and mild interior-sliver refinement.
 - [`BiharmonicSolvePathTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicSolvePathTests.cs): internal `SolvePath` dispatch,
-  `FastCholeskyRefined` & 101k `Slow` path/work-budget pins, permutation invariance across reversed/random vertex and triangle
-  orders (`MinimumDegree` & `CholeskyNestedDissection`), `ComputeAbsScaledInverse` / `TrySolveComponentSchur` mixed-sign
-  sensitivity tests, and dedicated gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual escalation,
-  stalled `sStepErr`, `SparseQR` fill cap `2 * MaxMatrixContributions`, failed-escalation `NaN` residual reset, and `qrStepErr`).
-  Unbundled single-gate hand mutations (`31` mutants in PR verification): `30/31` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined
-  `relTol`, `N9a`–`N9d` fill cap initial-insert & merge checks, `N13` `NaN` residual reset, `N14` canonical ordering); `M10` (`worstDx > relTol`)
+  `FastCholeskyRefined` & 101k `Slow` path/work-budget pins, permutation and frame invariance (`MinimumDegree` &
+  `CholeskyNestedDissection`, `Similarity.All()` exact `==`, 90° rotations, mirrors, `x/y` swaps), mixed-sign
+  sensitivity tests, and gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual, stalled `sStepErr`,
+  `SparseQR` fill cap, `NaN` residual reset, and `qrStepErr`).
+  Unbundled single-gate hand mutations (`32` mutants): `31/32` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined `relTol`,
+  `N9a`–`N9d` fill caps, `N13` `NaN` reset, `N14` 1-WL canonical order, `N15` structural zeros); `M10` (`worstDx > relTol`)
   survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
 
 ## Benchmark
@@ -102,8 +104,8 @@ was read.
 the left column fixed and the right column moved; clean `10k–40k` warm medians keep fast-path bits (`0.20 s` at `10k`,
 `0.48 s` at `23k` `+5.9%`, `0.87 s` at `40k` `+8.0%`); at `~100k` (`316x316`, `317x316`), `FastCholeskyRefined` runs in
 `3.39–3.51 s` warm (`+48–51%`) while cutting `Residual` ~8–9x (`~1.2–2.2e-9` max diff vs `master`). Escalated 20k `1e-8`
-slivers finish in `3.43 s` (5.25 s on `1e-6` sine bends where `master` gives error `8.61`), 101k mild slivers in `3.88 s`,
-and 101k severe slivers (`eps = 1e-8`) hit deterministic `Status.ResourceLimit` in `5.25 s` (#2787).
+slivers finish in `~2.7 s` (`~2.8 s` on `1e-6` sine bends where `master` gives error `8.61`), 101k mild slivers in `3.88 s`,
+and 101k severe slivers (`eps = 1e-8`) hit deterministic `Status.ResourceLimit` in `~5.3–5.6 s` standalone / `~6.2 s` test (#2787).
 
 ## Parked: certified accuracy
 

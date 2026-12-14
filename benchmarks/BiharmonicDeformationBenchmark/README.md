@@ -37,13 +37,13 @@ Single cold runs on planar grids with an interior sliver row (`dy = eps`): unifo
 | Grid (vertices) | Handles | Load | `eps` | `master` | PR (`#2772`) |
 |---|---:|---|---:|---|---|
 | `201 x 100` (20 100) | 402 | shift | `1e-2` | `1.29 s` `Success` (err `6.3e-8`) | `1.72 s` `Success` (`FastCholeskyRefined`, err `0.0`) |
-| `201 x 100` (20 100) | 402 | shift | `1e-8` | `0.72 s` `LinearSolveFailed` | `3.43 s` `Success` (`EscalatedSparseQR`, err `0.0`) |
+| `201 x 100` (20 100) | 402 | shift | `1e-8` | `0.72 s` `LinearSolveFailed` | `2.71 s` `Success` (`EscalatedSparseQR`, err `0.0`) |
 | `201 x 100` (20 100) | 402 | bend | `1e-4` | `1.34 s` `Success` (res `1.5e-13`, err `1.4e-3`) | `1.78 s` `Success` (`FastCholeskyRefined`, res `2.1e-16`) |
-| `201 x 100` (20 100) | 402 | bend | `1e-6` | `1.39 s` `Success` (res `4.7e-11`, err `8.61`) | `5.25 s` `Success` (`EscalatedSparseQR`, res `2.0e-16`) |
+| `201 x 100` (20 100) | 402 | bend | `1e-6` | `1.39 s` `Success` (res `4.7e-11`, err `8.61`) | `2.77 s` `Success` (`EscalatedSparseQR`, res `1.7e-16`) |
 | `401 x 253` (101 453) | 802 | shift | `1e-2` | `2.52 s` `Success` (err `9.4e-7`) | `3.88 s` `Success` (`FastCholeskyRefined`, err `0.0`) |
 | `401 x 253` (101 453) | 802 | bend | `1e-2` | `4.18 s` `Success` (res `1.7e-15`, diff `5.1e-6`) | `5.25 s` `Success` (`FastCholeskyRefined`, res `1.9e-16`) |
-| `401 x 253` (101 453) | 802 | shift | `1e-8` | `1.68 s` `LinearSolveFailed` | `5.25 s` `ResourceLimit` (see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787)) |
+| `401 x 253` (101 453) | 802 | shift | `1e-8` | `1.68 s` `LinearSolveFailed` | `5.62 s` `ResourceLimit` (see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787)) |
 | `401 x 253` (101 453) | 60 | shift | `1e-2` | `2.33 s` `Success` (err `9.9e-7`) | `3.71 s` `Success` (`FastCholeskyRefined`, err `0.0`) |
-| `401 x 253` (101 453) | 60 | shift | `1e-8` | `1.77 s` `LinearSolveFailed` | `5.20 s` `ResourceLimit` (see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787)) |
+| `401 x 253` (101 453) | 60 | shift | `1e-8` | `1.77 s` `LinearSolveFailed` | `8.14 s` `ResourceLimit` (see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787)) |
 
-The `400 000 000`-op Givens work budget (`MaxMatrixContributions * 40`) caps the escalated `SparseQR` tail below 6 s (`Status.ResourceLimit` in `~5.2–5.3 s` standalone, `~8.5 s` under test harness), permutation-invariant across vertex and triangle renumberings; see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787).
+The `400 000 000`-op Givens work budget (`MaxMatrixContributions * 40`) caps escalated `SparseQR` (`Status.ResourceLimit` in `~5.3–5.6 s` standalone for 802 handles, `~6.2 s` isolated under test harness), exact across `Similarity.All()`, 90° rotations, mirrors, `x/y` swaps, and random renumberings via 1-WL ordering and structural-zero preservation; see [#2787](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2787).

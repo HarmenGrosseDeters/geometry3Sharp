@@ -32,6 +32,7 @@ Implemented from the papers; no libigl source (MPL), CSparse, CHOLMOD, or other 
 | Corrected semi-normal equations (CSNE) refinement for sparse QR and least squares | Å. Björck, *Iterative refinement of linear least squares solutions I*, BIT 7(4), 257–278, 1967; Å. Björck, *Numerical Methods for Least Squares Problems*, SIAM, 1996 |
 | Iterative refinement and forward/backward error bounds | N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM, 2002 |
 | Error-free `TwoSum` and Dekker split `TwoProduct` (no FMA) | D. E. Knuth, *The Art of Computer Programming*, Vol. 2, Theorem B, 1969; T. J. Dekker, *A floating-point technique for extending the available precision*, Numer. Math. 18, 224–242, 1971 |
+| Topological canonical 1-WL partition refinement for frame- and permutation-invariant `SparseQR` ordering (`BuildTopologicalCanonicalOrder`) | B. D. McKay, *Practical Graph Isomorphism*, Congressus Numerantium 30, 45–87, 1981; R. Paige, R. E. Tarjan, *Three Partition Refinement Algorithms*, SIAM J. Comput. 16(6), 973–989, 1987 (implemented from papers; no code read or ported) |
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
