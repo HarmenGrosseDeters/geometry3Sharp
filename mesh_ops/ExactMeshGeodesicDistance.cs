@@ -148,11 +148,10 @@ namespace g3
 
         // both enclosures hold the exact coordinate, so their meet does too: never wider than either, the law-of-cosines range at huge and
         // tiny scales (PlaceVec squares the cross product, about L^4, which overflows earlier and underflows to y.Lo = -4.9e-324),
-        // and y >= 0 as before. A NaN bound (a failed operation) is ignored; an empty meet cannot happen for two rigorous enclosures, then the hull.
-        static ExactInterval Meet(ExactInterval a, ExactInterval b)
+        // and y >= 0 as before. An empty meet cannot happen for two rigorous enclosures; then the hull (ExactInterval holds no NaN bound: a failed
+        // operation gives the whole line, which the meet absorbs).
+        internal static ExactInterval Meet(ExactInterval a, ExactInterval b)
         {
-            if (double.IsNaN(a.Lo) || double.IsNaN(a.Hi)) return b;
-            if (double.IsNaN(b.Lo) || double.IsNaN(b.Hi)) return a;
             double lo = Math.Max(a.Lo, b.Lo), hi = Math.Min(a.Hi, b.Hi);
             return lo <= hi ? new ExactInterval(lo, hi) : new ExactInterval(Math.Min(a.Lo, b.Lo), Math.Max(a.Hi, b.Hi));
         }

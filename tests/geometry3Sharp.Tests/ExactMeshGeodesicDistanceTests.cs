@@ -1689,7 +1689,7 @@ namespace geometry3Sharp.Tests
             m.AppendVertex(new Vector3d(0.5, -1.0, 0));
             m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 0, 3);
             var g = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000 };
-            Assert.True(g.UsePlaceVec, "vector projection is the default");
+            Assert.True(g.UsePlaceVec, "vector projection (met with the law of cosines) is the default");
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, g.Compute(new[] { 0 }));
             double d2 = Math.Sqrt(0.25 + 1e-18);
             Assert.True(g.Lower[2] <= d2 && g.Upper[2] >= d2);
@@ -1697,6 +1697,27 @@ namespace geometry3Sharp.Tests
             var legacy = new ExactMeshGeodesicDistance(m) { MaxWindows = 10_000, UsePlaceVec = false };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, legacy.Compute(new[] { 0 }));
             Assert.True(g.Upper[3] - g.Lower[3] <= legacy.Upper[3] - legacy.Lower[3] + 1e-15);
+            // the improvement itself: on the sliver the default's y is far narrower than the law of cosines' (cancellation of two squares near 1)
+            var def = ExactMeshGeodesicDistance.PlaceForTests(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 1e-9, 0), 0);
+            var cos = ExactMeshGeodesicDistance.PlaceForTests(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 1e-9, 0), 2);
+            Assert.True((def.Y.Hi - def.Y.Lo) * 1e3 <= cos.Y.Hi - cos.Y.Lo, $"y width {def.Y.Hi - def.Y.Lo:E2} against the law of cosines' {cos.Y.Hi - cos.Y.Lo:E2}");
+        }
+
+        /// <summary> The meet of two enclosures: the intersection; touching inputs give a point, disjoint ones the hull; the whole line is absorbed. </summary>
+        [Fact]
+        public void Meet_IsTheIntersection_TheHullWhenDisjoint_AndAbsorbsTheWholeLine()
+        {
+            var m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(1.5, 3));
+            Assert.Equal(1.5, m.Lo); Assert.Equal(2.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1.5, 3), new ExactInterval(1, 2));
+            Assert.Equal(1.5, m.Lo); Assert.Equal(2.0, m.Hi);
+            double next = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(2.0) + 1);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(2, 3));
+            Assert.Equal(2.0, m.Lo); Assert.Equal(2.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(1, 2), new ExactInterval(next, 3));
+            Assert.Equal(1.0, m.Lo); Assert.Equal(3.0, m.Hi);
+            m = ExactMeshGeodesicDistance.Meet(new ExactInterval(double.NegativeInfinity, double.PositiveInfinity), new ExactInterval(1, 2));
+            Assert.Equal(1.0, m.Lo); Assert.Equal(2.0, m.Hi);
         }
 
         // exact check that [lo, hi] holds q = d / sqrt(s) for the exact dyadic numbers d (numerator, signed) and s (> 0): no square roots
@@ -1715,7 +1736,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The placement of the third vertex is a rigorous enclosure of the exact frame position (x = (B-A).(C-A)/L, y = |(B-A)x(C-A)|/L),
-        /// checked against exact dyadic arithmetic for random triangles, slivers, far-from-origin points and scales 2^-120..2^120, for
+        /// checked against exact dyadic arithmetic for random triangles, slivers, far-from-origin points and scales 2^-120..2^120 and (every fifth case) 2^240..2^290 and their inverses, for
         /// the default (meet), for PlaceVec alone and for the law of cosines alone; the default is never wider than the law of cosines
         /// and has y.Lo >= 0. Kills sloppy rounding, a point-valued divisor and a collapsed interval.
         /// </summary>
@@ -1726,7 +1747,7 @@ namespace geometry3Sharp.Tests
             double U(double lo, double hi) => lo + (hi - lo) * rnd.NextDouble();
             int checkedCases = 0;
             for (int i = 0; i < 1500; ++i) {
-                double sc = Math.Pow(2, rnd.Next(-120, 121));
+                double sc = Math.Pow(2, rnd.Next(-120, 121)); if (i % 5 == 4) sc = Math.Pow(2, rnd.Next(0, 2) == 0 ? rnd.Next(240, 290) : -rnd.Next(240, 290));
                 double off = rnd.Next(3) == 0 ? U(-1e3, 1e3) : 0.0;
                 var A = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
                 var Bv = new Vector3d(U(-1, 1) + off, U(-1, 1), U(-1, 1)) * sc;
@@ -1735,29 +1756,44 @@ namespace geometry3Sharp.Tests
                 double t = U(-0.5, 1.5), eps = new[] { 1.0, 1e-3, 1e-6, 1e-9 }[rnd.Next(4)];
                 Vector3d perp = AB.Cross(new Vector3d(U(-1, 1), U(-1, 1), U(-1, 1))); if (perp.LengthSquared < 1e-30 * sc * sc) continue;
                 var C = A + AB * t + perp.Normalized * (eps * AB.Length);
+                if (!CheckPlacement(A, Bv, C, $"case {i}")) continue;
+                ++checkedCases;
+            }
+            Assert.True(checkedCases > 1000, $"only {checkedCases} cases");
+        }
+
+        // the placement of C in the frame of the edge A-B against exact dyadic arithmetic (default and PlaceVec alone) and against the law of cosines; false when degenerate
+        static bool CheckPlacement(Vector3d A, Vector3d Bv, Vector3d C, string label)
+        {
                 ExactDyadic[] ab = { ExactDyadic.Of(Bv.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(Bv.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(Bv.z) - ExactDyadic.Of(A.z) };
                 ExactDyadic[] ac = { ExactDyadic.Of(C.x) - ExactDyadic.Of(A.x), ExactDyadic.Of(C.y) - ExactDyadic.Of(A.y), ExactDyadic.Of(C.z) - ExactDyadic.Of(A.z) };
                 ExactDyadic dot = ab[0] * ac[0] + ab[1] * ac[1] + ab[2] * ac[2];
                 ExactDyadic s = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
                 ExactDyadic n0 = ab[1] * ac[2] - ab[2] * ac[1], n1 = ab[2] * ac[0] - ab[0] * ac[2], n2 = ab[0] * ac[1] - ab[1] * ac[0];
                 ExactDyadic n2sum = n0 * n0 + n1 * n1 + n2 * n2;
-                if (s.Sign <= 0 || n2sum.Sign <= 0) continue;
+                if (s.Sign <= 0 || n2sum.Sign <= 0) return false;
                 var cos = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, 2);
                 foreach (int which in new[] { 0, 1 }) {
                     var r = ExactMeshGeodesicDistance.PlaceForTests(A, Bv, C, which);
-                    Assert.True(HoldsRatioSqrt(r.X, dot, s, false), $"case {i} which {which}: x {r.X.Lo:R}..{r.X.Hi:R} does not hold the exact x");
+                    Assert.True(HoldsRatioSqrt(r.X, dot, s, false), $"{label} which {which}: x {r.X.Lo:R}..{r.X.Hi:R} does not hold the exact x");
                     // y^2 = n2sum / s: y = sqrt(n2sum) / sqrt(s) - check y.Lo^2 s <= n2sum <= y.Hi^2 s
                     ExactDyadic ylo = ExactDyadic.Of(r.Y.Lo), yhi = ExactDyadic.Of(r.Y.Hi);
-                    Assert.True(r.Y.Lo <= 0 || ExactDyadic.Compare(ylo * ylo * s, n2sum) <= 0, $"case {i} which {which}: y.Lo {r.Y.Lo:R} above the exact y");
-                    Assert.True(r.Y.Hi >= 0 && ExactDyadic.Compare(yhi * yhi * s, n2sum) >= 0, $"case {i} which {which}: y.Hi {r.Y.Hi:R} below the exact y");
+                    Assert.True(r.Y.Lo <= 0 || ExactDyadic.Compare(ylo * ylo * s, n2sum) <= 0, $"{label} which {which}: y.Lo {r.Y.Lo:R} above the exact y");
+                    Assert.True(r.Y.Hi >= 0 && ExactDyadic.Compare(yhi * yhi * s, n2sum) >= 0, $"{label} which {which}: y.Hi {r.Y.Hi:R} below the exact y");
                     if (which == 0) {
-                        Assert.True(r.Y.Lo >= 0, $"case {i}: y.Lo {r.Y.Lo:R} < 0");
-                        Assert.True(r.X.Hi - r.X.Lo <= cos.X.Hi - cos.X.Lo && r.Y.Hi - r.Y.Lo <= cos.Y.Hi - cos.Y.Lo, $"case {i}: wider than the law of cosines");
+                        Assert.True(r.Y.Lo >= 0, $"{label}: y.Lo {r.Y.Lo:R} < 0");
+                        Assert.True(r.X.Hi - r.X.Lo <= cos.X.Hi - cos.X.Lo && r.Y.Hi - r.Y.Lo <= cos.Y.Hi - cos.Y.Lo, $"{label}: wider than the law of cosines");
                     }
                 }
-                ++checkedCases;
-            }
-            Assert.True(checkedCases > 1000, $"only {checkedCases} cases");
+            return true;
+        }
+
+        /// <summary> Inputs that killed hand mutants of the division (x / L.Hi, y / L.Hi): a point-valued divisor excludes the exact value when the dot product's and L's slacks are of one size. </summary>
+        [Fact]
+        public void Placement_PinnedInputs_ThatExcludeAPointValuedDivisor()
+        {
+            Assert.True(CheckPlacement(new Vector3d(0, 0, 0), new Vector3d(2.032337834142306, 0, 0), new Vector3d(0.48484632767962665, 1.585128303799145E-07, 0), "x/L.Hi killer"));
+            Assert.True(CheckPlacement(new Vector3d(0, 0, 0), new Vector3d(1.9523177809791257, 0.48473508793848336, 0.011759754639589115), new Vector3d(3.9754980020110953, 0.016309284074259592, 5.363855931361532E-08), "y/L.Hi killer"));
         }
 
         /// <summary> At huge and tiny scales the default is accepted wherever the law of cosines is (PlaceVec alone squares the cross product, about L^4, and overflowed at 2^260). </summary>
