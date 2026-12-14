@@ -1773,4 +1773,209 @@ namespace geometry3Sharp.Tests
             Assert.True(moved < 1e-6, $"the machine moved ({moved:F4}) in a step in which it was down");
         }
     }
+
+    public class DigitalTwinInterfaceTests
+    {
+        sealed class SplitQuality : ICoalQualitySource
+        {
+            public string Provenance => "test";
+            public bool TrySample(double x, double y, double z, out double cal, out double ash, out double sul) { cal = x < 1000 ? 8.0 : 12.0; ash = 10; sul = 0.5; return true; }
+        }
+
+        /// <summary> the test terrain is stored in 16 bits over its height range: volumes agree to a fraction of a percent </summary>
+        static void Near(double expected, double actual) => Assert.InRange(actual / expected, 0.999, 1.001);
+
+        static ListDepositSource FaultedDeposit() => new ListDepositSource(new[] {
+            // the throw of 10 m at x = 1000 is a step of the horizon; the grid has a vertex row there, so the step is a 50 m wide ramp in one cell row
+            DepositHorizon.FromGrid(DepositNames.SeamRoof, 0, 0, 2000, 1000, 50, (x, y) => x < 1000 ? 60.0 : 50.0),
+            DepositHorizon.FromGrid(DepositNames.SeamBase, 0, 0, 2000, 1000, 50, (x, y) => 0.0)
+        }, new[] { new DepositFault { Name = "F1", Trace = { new System.Numerics.Vector2(1000, 0), new System.Numerics.Vector2(1000, 1000) }, ThrowM = 10 } }, "synthetic test deposit");
+
+        [Fact]
+        public void PitSequencer_KnownAnswer_OnAFaultedDeposit_BooksOverburdenCoalRatioAndQuality()
+        {
+            var terrain = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var seq = PitSequencer.Plan(terrain, FaultedDeposit(), new SplitQuality(), 0, 0, 2000, 1000, 4, cellM: 25.0, machineCapacityLooseM3PerHour: 10000.0, operatingFactor: 0.5);
+            double area = 500.0 * 1000.0;
+            Near(40.0 * area, seq.Cuts[0].OverburdenBankM3);        // terrain 100, roof 60
+            Near(60.0 * area, seq.Cuts[0].CoalBankM3);              // roof 60, base 0
+            Near(50.0 * area, seq.Cuts[2].OverburdenBankM3);        // beyond the fault: roof 50, so more overburden and less coal
+            Near(50.0 * area, seq.Cuts[3].CoalBankM3);
+            Assert.InRange(seq.Cuts[3].StrippingRatio, 0.999, 1.001);
+            Assert.InRange(seq.Cuts[1].OverburdenBankM3, 40.0 * area, 50.0 * area);   // the cut with the fault ramp lies between
+            Assert.Equal(8.0, seq.Cuts[0].MeanCalorificMJPerKg, 9);
+            Assert.Equal(12.0, seq.Cuts[3].MeanCalorificMJPerKg, 9);
+            // tonnes-weighted cumulative quality: cuts 0 and 1 carry 8, cuts 2 and 3 carry 12
+            double t0 = seq.Cuts[0].CoalTonnes, t1 = seq.Cuts[1].CoalTonnes;
+            Assert.Equal(8.0, seq.Cuts[1].CumulativeMeanCalorificMJPerKg, 9);
+            Assert.True(seq.Cuts[3].CumulativeMeanCalorificMJPerKg > 8.0 && seq.Cuts[3].CumulativeMeanCalorificMJPerKg < 12.0);
+            // duration: (overburden + coal) bank m3 / (10,000 loose m3/h / 1.25 swell x 0.5) / 24
+            Assert.InRange(seq.Cuts[0].Days / ((40.0 + 60.0) * area / (10000.0 / 1.25 * 0.5) / 24.0), 0.999, 1.001);
+            Assert.Equal(seq.Cuts.Sum(c => c.CoalTonnes), seq.TotalCoalTonnes, 3);
+            Assert.False(seq.Certified);
+            Assert.Contains("NON-CERTIFIED", seq.Disclaimer);
+            Assert.Equal("synthetic test deposit", seq.DepositProvenance);
+        }
+
+        [Fact]
+        public void PitSequencer_RefusesADepositWithoutItsHorizons_AndBadAreas()
+        {
+            var terrain = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var empty = new ListDepositSource(new DepositHorizon[0]);
+            Assert.Throws<ArgumentException>(() => PitSequencer.Plan(terrain, empty, null, 0, 0, 100, 100, 2));
+            Assert.Throws<ArgumentException>(() => PitSequencer.Plan(terrain, FaultedDeposit(), null, 0, 0, 100, 100, 0));
+        }
+
+        [Fact]
+        public void DepositHorizon_FindsTheHeightOfATriangulatedSurface_AndNothingOutsideIt()
+        {
+            var h = DepositHorizon.FromGrid("h", 0, 0, 100, 100, 10, (x, y) => 5.0 + 0.1 * x);
+            Assert.True(h.TryZ(33.0, 47.0, out double z));
+            Assert.Equal(5.0 + 3.3, z, 6);
+            Assert.False(h.TryZ(150.0, 10.0, out _));
+        }
+
+        [Fact]
+        public void ProceduralDeposit_ImplementsTheSameInterface_AndAgreesWithTheLayerTableAtItsVertices()
+        {
+            var store = MineTestTerrain.TerracedPit(2);
+            IDepositSource dep = ProceduralDeposit.Create(store, 50.0);
+            Assert.Contains("synthetic", dep.Provenance);
+            var roof = dep.Horizons.First(h => h.Name == DepositNames.SeamRoof);
+            double depth = GeologySurfaces.Defs.First(d => d.Name.StartsWith("Seam roof")).DepthM;
+            foreach (var (x, y) in new[] { (500.0, 500.0), (1000.0, 1000.0), (1500.0, 350.0) }) {
+                Assert.True(roof.TryZ(x, y, out double z));
+                Assert.Equal(store.LocalHorizonZRef(x, y) - depth, z, 6);
+            }
+        }
+
+        [Fact]
+        public void BoreholeQualitySource_IsTheSameInterface_AsTheProceduralOne()
+        {
+            var bh = new List<BoreholeSample> {
+                new BoreholeSample { X = 0, Y = 0, Z = 0, CalorificMJPerKg = 9, AshPercent = 5, SulphurPercent = 0.3 },
+                new BoreholeSample { X = 100, Y = 0, Z = 0, CalorificMJPerKg = 9, AshPercent = 5, SulphurPercent = 0.3 } };
+            ICoalQualitySource q = new BoreholeQualitySource(bh);
+            Assert.True(q.TrySample(50, 10, 0, out double cal, out double ash, out double sul));
+            Assert.Equal(9.0, cal, 6); Assert.Equal(5.0, ash, 6); Assert.Equal(0.3, sul, 6);
+            Assert.False(new BoreholeQualitySource(new List<BoreholeSample>()).TrySample(0, 0, 0, out _, out _, out _));
+        }
+
+        [Fact]
+        public void BeltRouteImport_AcceptsGoodAxes_RejectsBadOnes_AndGradesOnRequest()
+        {
+            double tan = Math.Tan(10.0 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 300.0 - tan * x);
+            var routes = new ListBeltRouteSource(new[] {
+                new BeltRouteData { Name = "ok", Polyline = { new System.Numerics.Vector2(300, 500), new System.Numerics.Vector2(600, 500), new System.Numerics.Vector2(900, 500) } },
+                new BeltRouteData { Name = "one point", Polyline = { new System.Numerics.Vector2(300, 500) } },
+                new BeltRouteData { Name = "nan", Polyline = { new System.Numerics.Vector2(float.NaN, 1), new System.Numerics.Vector2(5, 5) } },
+                new BeltRouteData { Name = "outside", Polyline = { new System.Numerics.Vector2(-5, 1), new System.Numerics.Vector2(50, 50) } },
+                new BeltRouteData { Name = "gap", Polyline = { new System.Numerics.Vector2(100, 100), new System.Numerics.Vector2(900, 100) } } });
+            var rep = BeltRouteImport.Check(store, routes);
+            Assert.True(rep[0].Accepted); Assert.Equal(600.0, rep[0].LengthM, 3);
+            Assert.InRange(rep[0].GroundGradeDeg, 9.0, 11.0);
+            Assert.False(rep[1].Accepted); Assert.False(rep[2].Accepted); Assert.False(rep[3].Accepted); Assert.False(rep[4].Accepted);
+            Assert.Contains("400 m", rep[4].Reason);
+            var graded = BeltRouteImport.Check(store, new ListBeltRouteSource(new[] { new BeltRouteData { Name = "steep", Polyline = { new System.Numerics.Vector2(300, 500), new System.Numerics.Vector2(600, 500) } } }), grade: true);
+            Assert.True(graded[0].CutM3 + graded[0].FillM3 > 0.0);
+        }
+
+        [Fact]
+        public void HeadReference_ParsesTheBlackBoxFormat_AndComparesAModelAgainstIt()
+        {
+            var r = HeadReference.Parse("# source: reference run\n0,0,0,10.0\n100,0,0,9.0\n\n200,0,0,8.0\n", "unit test");
+            Assert.Equal(3, r.Points.Count);
+            var exact = r.Compare((x, y, z) => 10.0 - x / 100.0);
+            Assert.Equal(0.0, exact.rms, 9); Assert.Equal(3, exact.n);
+            var off = r.Compare((x, y, z) => 10.0 - x / 100.0 + 0.5);
+            Assert.Equal(0.5, off.rms, 9); Assert.Equal(0.5, off.max, 9);
+            Assert.Throws<FormatException>(() => HeadReference.Parse("1,2,3"));
+            Assert.Throws<FormatException>(() => HeadReference.Parse("1,2,3,NaN"));
+        }
+
+        [Fact]
+        public void SlopeBenchmark_InfiniteCohesionlessSlopeWithParallelSeepage_MatchesTheClosedForm()
+        {
+            // water table at the surface, seepage parallel to the slope: Fs = (gamma' / gamma_sat) tan(phi) / tan(beta); u at the base = gamma_w h cos^2(beta)
+            double phi = 32.0, beta = 20.0, gamma = 20.0, gw = 9.81, h = 20.0;
+            double tb = Math.Tan(beta * Math.PI / 180.0), cb = Math.Cos(beta * Math.PI / 180.0);
+            double expected = (gamma - gw) / gamma * Math.Tan(phi * Math.PI / 180.0) / tb;
+            var r = SlopeStability3D.EvaluateColumns3D(0.0, 0.0, 100.0, 60.0, 12, 8,
+                (x, y) => 80.0 - x * tb, (x, y) => 80.0 - h - x * tb, 0.0,
+                (_, _, _) => (gamma, 0.0, phi), (_, _, _) => gw * h * cb * cb, DesignSituation.Permanent_BS_P);
+            Assert.True(r.BishopConverged);
+            Assert.Equal(expected, r.HovlandFs, 2);
+            Assert.Equal(expected, r.BishopFs, 2);
+        }
+    }
+
+    public class TravelCoverageTests
+    {
+        static AutoExcavatorUnit TourUnit(DgmTileStore store, params Vector2[] pivots)
+        {
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288 };
+            var stations = pivots.Select(p => new Station { Pivot = p, Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 1.57f }).ToList();
+            var u = new AutoExcavatorUnit("e", "e", null, opts.Spec, new List<Vector2> { pivots[0], pivots[pivots.Length - 1] }, stations, opts);
+            u.SyncGround(store);
+            return u;
+        }
+
+        static void RunTour(AutoExcavatorUnit u, DgmTileStore store, int legs, int maxSteps = 120000)
+        {
+            var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
+            var touched = new HashSet<int>();
+            u.SkipToStation(1);
+            int done = 0;
+            for (int i = 0; i < maxSteps && done < legs && u.Phase != ExcavatorPhase.Blocked; ++i) {
+                u.Step(6f, 0.05f, store, net, touched);
+                if (u.Phase != ExcavatorPhase.Advancing && u.Phase != ExcavatorPhase.Blocked) { ++done; u.SkipToStation(done % u.Stations.Count); }
+            }
+        }
+
+        [Fact]
+        public void LongRelocation_OnGentleGround_CoversKilometres_WithinTheLimits_AndTheDistributionsAddUp()
+        {
+            // a 1.5 degree tilt with undulation: every leg is drivable on the ground as it is
+            double tan = Math.Tan(1.5 * Math.PI / 180.0);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 200.0 - tan * x + 3.0 * Math.Sin(x / 150.0) * Math.Cos(y / 170.0));
+            var u = TourUnit(store, new Vector2(250f, 300f), new Vector2(1750f, 350f), new Vector2(300f, 1700f), new Vector2(1700f, 1750f));
+            RunTour(u, store, legs: 6);
+            Assert.True(u.TravelledM > 5000.0, $"travelled only {u.TravelledM:F0} m");
+            Assert.Equal(0, u.GradeViolations);
+            Assert.Null(TravelCoverage.Invalid(new[] { u }, 5.0));
+            var row = TravelCoverage.Summarize(new[] { u })[0];
+            Assert.True(row.P95GradeDeg <= u.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);
+            Assert.True(row.MaxCrossDeg <= u.Spec.MaxTravelCrossSlopeDeg + TerrainPlanner.GradeToleranceDeg);
+            Assert.InRange(u.TravelGradeHistM.Sum() / u.TravelledM, 0.97, 1.001);   // every driven metre is in the gradient distribution
+            Assert.InRange(u.TravelCrossHistM.Sum() / u.TravelledM, 0.97, 1.001);
+        }
+
+        [Fact]
+        public void ARunThatDroveLessThanItsStatedMinimum_IsInvalid_NotPassed()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 150.0);
+            var u = TourUnit(store, new Vector2(500f, 500f), new Vector2(520f, 500f));
+            RunTour(u, store, legs: 1);
+            Assert.True(u.TravelledM < 100.0);
+            string reason = TravelCoverage.Invalid(new[] { u }, 1.0);
+            Assert.NotNull(reason);
+            Assert.Contains("below the stated minimum", reason);
+        }
+
+        [Fact]
+        public void ARelocationOverAHighWall_IsRefusedByTheRoadCap_NotBuiltAsAMillionCubicMetreRoad()
+        {
+            // 60 m step between two decks 800 m apart: no route within the limit, and a straight road would move far more than the cap
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x < 1000 ? 200.0 : 140.0);
+            var u = TourUnit(store, new Vector2(300f, 1000f), new Vector2(1500f, 1000f));
+            double before = store.EarthworkCutM3 + store.EarthworkFillM3;
+            RunTour(u, store, legs: 1, maxSteps: 20000);
+            double moved = store.EarthworkCutM3 + store.EarthworkFillM3 - before;
+            Assert.Equal(ExcavatorPhase.Blocked, u.Phase);
+            Assert.Contains("No route", u.BlockedReason);
+            Assert.True(moved <= 2.0 * TerrainPlanner.MaxRoadEarthworkM3, $"{moved:F0} m3 of earthwork");
+            Assert.Equal(0, u.GradeViolations);
+        }
+    }
 }

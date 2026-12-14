@@ -25,6 +25,11 @@ namespace LigniteDesktop
         /// belt corridors of one network overlap, and a flat batter of a later belt cuts into the graded line of an earlier one (measured: 1:3 gave 21 degrees on a belt graded to 16).
         /// </summary>
         public static double BeltBatterHperV { get; set; } = 2.0;
+        /// <summary>
+        /// Most earthwork (m3, estimated before carving) one access road may move; a longer or higher road is refused and the station counts as unreachable. ASSUMED (no public figure):
+        /// the demo builds a road instantly, so without a cap a relocation of kilometres would silently move tens of millions of m3 (measured: 135 million m3 of fill for 8 legs).
+        /// </summary>
+        public static double MaxRoadEarthworkM3 { get; set; } = 250_000.0;
 
         /// <summary> Steepest cross slope (degrees) of the ground across the machine's width (<paramref name="widthM"/>) along a path, sampled every 1.5 m. </summary>
         public static double MaxCrossSlopeDeg(DgmTileStore store, IReadOnlyList<Vector2> path, double widthM)
@@ -196,6 +201,15 @@ namespace LigniteDesktop
             if (Math.Abs(zWish - z1) > 40.0) return null;
             Vector2 dir = len > 1e-6 ? (to - from) / (float)len : Vector2.UnitX;
             Vector2 edge1 = len > standRadiusM + 1.0 ? to - dir * (float)standRadiusM : from;
+            // estimate the earthwork before carving anything: a road that would move more than the cap is no option (it would be built instantly, so an unlimited road hides what a real relocation costs)
+            double est = 0.0;
+            for (double d = 5.0; d < len; d += 10.0) {
+                Vector2 pt = from + dir * (float)d;
+                double zr = d <= len - standRadiusM ? z0 + (z1 - z0) * Math.Min(1.0, d / roadLen) : z1;
+                double dz = Math.Abs(s.SampleHeight(pt.X, pt.Y) - zr);
+                est += dz * (2.0 * roadHalfWidthM + dz * EarthworkBatterHperV) * 10.0;
+            }
+            if (est > MaxRoadEarthworkM3) return null;
             var centre = new List<Vector2> { from, edge1, to };
             var zc = new List<double> { z0, z1, z1 };
             var touched = new HashSet<int>();

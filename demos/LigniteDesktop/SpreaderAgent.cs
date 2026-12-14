@@ -80,6 +80,11 @@ namespace LigniteDesktop
         public bool CanAccept(double bankM3) => PendingBankM3 <= 1e-9 || PendingBankM3 + bankM3 <= BufferBankM3;
         /// <summary> Seconds in which the terrain at the discharge tip took less than was asked (the volume stays in the buffer; the spreader slews on and advances). </summary>
         public double NoRoomSeconds { get; private set; }
+        /// <summary> Seconds since the last dump that was placed completely; while it is above <see cref="StuckShiftAfterSeconds"/> the dump bench is moved even if the spreader has not finished a pass. </summary>
+        public double NoRoomStreakSeconds { get; private set; }
+        public const double StuckShiftAfterSeconds = 3600.0;
+        public bool IsStuckForShift => NoRoomStreakSeconds >= StuckShiftAfterSeconds;
+        public void ResetStuckStreak() { NoRoomStreakSeconds = 0.0; }
         public double DumpedBankM3 { get; private set; }
         public double DumpedLooseM3 { get; private set; }
         /// <summary> bank m3 this spreader received from the belts (= dumped + pending) </summary>
@@ -205,6 +210,44 @@ namespace LigniteDesktop
             }
             return true;
         }
+
+        /// <summary>
+        /// Makes the shifted track level when the ground does not allow the shift as it is: the dozer work of a real dump bench move. The shifted belt line and the crawler path beside it
+        /// are graded to <see cref="BenchPlanumZ"/> (the earthwork is booked in the store). Refused (false, nothing carved) when the ground is more than
+        /// <see cref="MaxPlanumDeviationM"/> away from the planum somewhere on the lines, or the earthwork estimate is above <see cref="TerrainPlanner.MaxRoadEarthworkM3"/>.
+        /// </summary>
+        public bool TryPrepareShiftPlanum(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM, List<int> touchedTiles)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return false;
+            if (!_hasBenchPlanum) RefreshBenchPlanum(store, dumpBench);
+            Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 shift = leftNormal * lateralShiftM;
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            var belt = new List<Vector2>(); var crawler = new List<Vector2>();
+            const int n = 13;
+            double est = 0.0, w = store.WidthMetres, h = store.HeightMetres;
+            for (int i = 0; i < n; ++i) {
+                Vector2 pb = dumpBench.SamplePointAt(dumpBench.LengthM * i / (n - 1)) + shift, pc = pb + crawlerOffset;
+                if (pb.X < 60f || pb.Y < 60f || pb.X > w - 60 || pb.Y > h - 60 || pc.X < 60f || pc.Y < 60f || pc.X > w - 60 || pc.Y > h - 60) return false;
+                belt.Add(pb); crawler.Add(pc);
+                foreach (var p in new[] { pb, pc }) {
+                    double dz = Math.Abs(store.SampleHeight(p.X, p.Y) - BenchPlanumZ);
+                    if (dz > MaxPlanumDeviationM) return false;
+                    est += dz * (2.0 * 12.0 + dz * TerrainPlanner.EarthworkBatterHperV) * (dumpBench.LengthM / (n - 1));
+                }
+            }
+            if (est > TerrainPlanner.MaxRoadEarthworkM3) return false;
+            var zs = Enumerable.Repeat(BenchPlanumZ, n).ToList();
+            touchedTiles.AddRange(store.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
+            touchedTiles.AddRange(store.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out _, out _));
+            return true;
+        }
+
+        /// <summary> Largest distance (m) between the ground and the bench planum on the lines of a shifted dump bench that the dozers will still level (named parameter, assumed). </summary>
+        public double MaxPlanumDeviationM { get; set; } = 8.0;
 
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
         {
@@ -357,7 +400,8 @@ namespace LigniteDesktop
                     PendingBankM3 += unplacedBank;
                     if (looseVol > 0.5) store.UnbookDumpRequest(unplacedBank * SwellFactor);
                     NoRoomSeconds += Math.Max(0.0, simDt);
-                }
+                    NoRoomStreakSeconds += Math.Max(0.0, simDt);
+                } else if (dumpBank > 0.0) NoRoomStreakSeconds = 0.0;
                 double dumpedBank = dumpBank - unplacedBank;
                 _dumpBudgetM3 = Math.Max(0.0, _dumpBudgetM3 + unplacedBank);
                 PlacedLooseM3 += placedLoose;

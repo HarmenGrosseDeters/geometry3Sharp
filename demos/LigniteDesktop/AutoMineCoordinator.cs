@@ -55,6 +55,11 @@ namespace LigniteDesktop
         public double MaxCrawlerGradeDeg { get; private set; }
         /// <summary> Gradient over the baseline at the latest step, and the largest cross slope across the undercarriage width (degrees) measured at every travel step. </summary>
         public double CurrentGradeDeg { get; private set; }
+        /// <summary> Metres driven per 0.5 degree class of longitudinal gradient (bin i = [0.5 i, 0.5 i + 0.5) degrees, the last bin is open) and of cross slope: the distribution over the whole path. </summary>
+        public double[] TravelGradeHistM { get; } = new double[HistBins];
+        public double[] TravelCrossHistM { get; } = new double[HistBins];
+        public const int HistBins = 24;
+        public double[] _lastStepDummy;
         public double MaxCrossSlopeDeg { get; private set; }
         /// <summary> Steps in which the continuous check found a crawler gradient or cross slope above the spec limit plus tolerance. The invariant is: this stays 0; a violation stops the machine (<see cref="ExcavatorPhase.Blocked"/>). </summary>
         public int GradeViolations { get; private set; }
@@ -530,6 +535,23 @@ namespace LigniteDesktop
                 if (g > MaxCrawlerGradeDeg) MaxCrawlerGradeDeg = g;
             }
             CurrentGradeDeg = cur;
+            _lastStepLen = stepLen;
+            TravelGradeHistM[Math.Min(HistBins - 1, (int)(cur / 0.5))] += stepLen;
+        }
+        float _lastStepLen;
+
+        /// <summary>
+        /// Sends the machine to station <paramref name="index"/> now (a relocation: it drives there like between two stations, with route planning, road building and the per-step grade check),
+        /// leaving whatever it was doing. Used for moves between distant benches and by the travel coverage scenarios.
+        /// </summary>
+        public void SkipToStation(int index)
+        {
+            if (index < 0 || index >= Stations.Count) throw new ArgumentOutOfRangeException(nameof(index));
+            StationIndex = index;
+            _route = null;
+            _terracesInitialized = false;
+            _cooldown = 0f;
+            if (Phase != ExcavatorPhase.Blocked) Phase = ExcavatorPhase.Advancing;
         }
 
         /// <summary> Runs at every travel step on the ground as it is now (not as it was when the route was planned): longitudinal gradient and cross slope against the spec limits. </summary>
@@ -538,6 +560,7 @@ namespace LigniteDesktop
             double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
             double cross = TerrainPlanner.CrossSlopeDegAt(store, Pos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
             if (cross > MaxCrossSlopeDeg) MaxCrossSlopeDeg = cross;
+            TravelCrossHistM[Math.Min(HistBins - 1, (int)(cross / 0.5))] += _lastStepLen;
             if (CurrentGradeDeg > lim + tol || cross > crossLim + tol) {
                 ++GradeViolations;
                 GradeViolation = $"gradient {CurrentGradeDeg:F2} deg (limit {lim:F2}), cross slope {cross:F2} deg (limit {crossLim:F2}) at ({Pos.X:F0}, {Pos.Y:F0})";
@@ -1332,11 +1355,13 @@ namespace LigniteDesktop
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
-                if (agent.ConsumePassWrapped()) {
+                bool stuck = agent.IsStuckForShift;
+                if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
+                if (agent.ConsumePassWrapped() || stuck) {
                     if (agent.Mode == DumpMode.Hochschuettung) {
                         // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
                         float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                        if (agent.IsShiftTrackLevel(store, bench, retreatShift) || (agent.TryPrepareShiftPlanum(store, bench, retreatShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, retreatShift))) {
                             net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
@@ -1346,7 +1371,7 @@ namespace LigniteDesktop
                         // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
                         float forwardShift = agent.DumpToRight ? -24f : 24f;
                         if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
+                            && (agent.IsShiftTrackLevel(store, bench, forwardShift) || (agent.TryPrepareShiftPlanum(store, bench, forwardShift, _dumpPlanumTouched) && agent.IsShiftTrackLevel(store, bench, forwardShift)))) {
                             net.ShiftDumpConveyor(store, sid, forwardShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
@@ -1357,8 +1382,12 @@ namespace LigniteDesktop
                 net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
             }
 
+            foreach (int t in _dumpPlanumTouched) touched.Add(t);
+            _dumpPlanumTouched.Clear();
             touchedTiles.AddRange(touched);
         }
+
+        readonly List<int> _dumpPlanumTouched = new List<int>();
 
         /// <summary>
         /// Computes the unit direction from <paramref name="pitFloor"/> toward the steepest virgin multi-bench side
@@ -1591,6 +1620,47 @@ namespace LigniteDesktop
                 cur = next;
             }
             return pts;
+        }
+    }
+}
+
+namespace LigniteDesktop
+{
+    /// <summary> Travel of one machine over a run: what the continuous grade check saw, as a validity record </summary>
+    public sealed class TravelCoverageRow
+    {
+        public string Id = "";
+        public double KmTravelled, MaxGradeDeg, MaxCrossDeg, P95GradeDeg, P95CrossDeg;
+        public int GradeViolations, BlockedStations, AccessRoads;
+        public bool Blocked;
+    }
+
+    public static class TravelCoverage
+    {
+        static double Percentile(double[] hist, double p)
+        {
+            double tot = hist.Sum(); if (tot <= 0) return 0.0;
+            double acc = 0.0;
+            for (int i = 0; i < hist.Length; ++i) { acc += hist[i]; if (acc >= p * tot) return (i + 1) * 0.5; }
+            return hist.Length * 0.5;
+        }
+
+        public static List<TravelCoverageRow> Summarize(IEnumerable<AutoExcavatorUnit> units)
+            => units.Select(u => new TravelCoverageRow {
+                Id = u.Id, KmTravelled = u.TravelledM / 1000.0, MaxGradeDeg = u.MaxCrawlerGradeDeg, MaxCrossDeg = u.MaxCrossSlopeDeg,
+                P95GradeDeg = Percentile(u.TravelGradeHistM, 0.95), P95CrossDeg = Percentile(u.TravelCrossHistM, 0.95),
+                GradeViolations = u.GradeViolations, BlockedStations = u.BlockedStations, AccessRoads = u.AccessRoadsBuilt, Blocked = u.Phase == ExcavatorPhase.Blocked
+            }).ToList();
+
+        /// <summary>
+        /// A run only counts as a check of the travel limits when every machine drove at least <paramref name="minKmPerMachine"/>: otherwise the check saw too little ground.
+        /// Returns the reason when the run is invalid, null when valid. A violation or a blocked machine is a failed run, not an invalid one.
+        /// </summary>
+        public static string Invalid(IEnumerable<AutoExcavatorUnit> units, double minKmPerMachine)
+        {
+            foreach (var r in Summarize(units))
+                if (r.KmTravelled < minKmPerMachine) return $"{r.Id} drove {r.KmTravelled:F2} km, below the stated minimum of {minKmPerMachine:F2} km: the run says nothing about the travel limits";
+            return null;
         }
     }
 }
