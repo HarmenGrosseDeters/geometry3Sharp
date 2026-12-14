@@ -10,13 +10,49 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
+    public sealed class LightweightPartDocFixture
+    {
+        public LightweightPartShowcaseExample.SolidBracketResult Solid { get; }
+        public LightweightPartShowcaseExample.InfillResult Infill { get; }
+        public LightweightPartShowcaseExample.CertifiedLodResult Lod { get; }
+        public DMesh3 SmallTpmsRef { get; }
+
+        public LightweightPartDocFixture()
+        {
+            Solid = LightweightPartShowcaseExample.BuildParametricBracket();
+            Infill = LightweightPartShowcaseExample.BuildLightweightInfill(Solid.SolidBracket, Solid.Volume);
+            Lod = LightweightPartShowcaseExample.BuildCertifiedLod(Infill.LightweightBracket);
+
+            var smallTpms = new TpmsLattice {
+                Type = TpmsType.Gyroid,
+                Style = TpmsStyle.SkeletalLow,
+                CellSize = 16.0,
+                Divisions = 6,
+                VolumeFraction = 0.36,
+                Box = new AxisAlignedBox3d(new Vector3d(0, 0, 0), new Vector3d(20, 20, 20)),
+                VerifySelfIntersections = true
+            };
+            smallTpms.Compute();
+            if (smallTpms.Status != TpmsStatus.Ok)
+                throw new InvalidOperationException("Reference TPMS patch failed.");
+            SmallTpmsRef = smallTpms.Mesh;
+        }
+    }
+
     /// <summary>
     /// Runs the examples in docs/examples (linked into this project) and checks the behaviour that
     /// docs/OPERATIONS.md and the examples' comments promise. Each example class needs a test here whose
     /// name starts with the class name, and a link from docs/OPERATIONS.md (see EveryExample_IsTestedAndLinked).
     /// </summary>
-    public class DocExamplesTests
+    public class DocExamplesTests : IClassFixture<LightweightPartDocFixture>
     {
+        readonly LightweightPartDocFixture _lightweightFixture;
+
+        public DocExamplesTests(LightweightPartDocFixture lightweightFixture)
+        {
+            _lightweightFixture = lightweightFixture;
+        }
+
         [Fact]
         public void EveryExample_IsTestedAndLinked()
         {
@@ -1676,6 +1712,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, part.ParallelVsSerialBitMismatches);
             Assert.Equal("", part.PartitionedNotCleanReason);
             Assert.True(part.PartitionedParallelMs > 0);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsBracketAndGyroidInfill()
+        {
+            var solid = _lightweightFixture.Solid;
+            Assert.Equal("", solid.CleanReason);
+            Assert.Equal(548, solid.Triangles);
+            Assert.True(solid.Volume > 45000.0);
+
+            var infill = _lightweightFixture.Infill;
+            Assert.Equal("", infill.InsetCleanReason);
+            Assert.Equal("", infill.TpmsCleanReason);
+            Assert.Equal("", infill.LightweightCleanReason);
+            Assert.InRange(infill.MassReductionPercent, 20.0, 35.0);
+            Assert.True(infill.Triangles > solid.Triangles);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_BuildsTetMeshAndQuadInterchange()
+        {
+            var solid = _lightweightFixture.Solid;
+            var tets = LightweightPartShowcaseExample.TetrahedralizeBracket(solid.SolidBracket);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
+            Assert.Equal(0, tets.InvertedTetCount);
+            Assert.True(tets.TetCount > 1000);
+            Assert.True(tets.MinDihedralDeg >= 10.0);
+            Assert.Contains("$MeshFormat", tets.Msh41Text);
+
+            var quads = LightweightPartShowcaseExample.QuadRemeshAndInterchange(solid.SolidBracket);
+            Assert.Equal(QuadRemeshStatus.Success, quads.Status);
+            Assert.True(quads.QuadFractionPct >= 75.0);
+            Assert.Equal(quads.FaceCount, quads.ObjRoundTripFaces);
+            Assert.Equal(quads.FaceCount, quads.PlyRoundTripFaces);
+            Assert.True(quads.HausdorffUpper < 1.5);
+        }
+
+        [Fact]
+        public void LightweightPartShowcaseExample_CertifiesLodWithHausdorffAndEnvelope()
+        {
+            var lod = _lightweightFixture.Lod;
+            Assert.Equal("", lod.LodCleanReason);
+            Assert.True(lod.LodTriangles < lod.SourceTriangles);
+            Assert.True(lod.ReductionRatioPct >= 30.0);
+            Assert.True(lod.HausdorffUpper <= lod.MaxDeviationSetting);
+            Assert.Equal(EnvelopeStatus.Ready, lod.EnvelopeStatus);
+            Assert.Equal(0, lod.EnvelopeOutsideTriangles);
+
+            var liveLod = LightweightPartShowcaseExample.BuildCertifiedLod(_lightweightFixture.SmallTpmsRef);
+            Assert.Equal("", liveLod.LodCleanReason);
+            Assert.True(liveLod.LodTriangles < liveLod.SourceTriangles);
+            Assert.True(liveLod.HausdorffUpper <= liveLod.MaxDeviationSetting);
+            Assert.Equal(EnvelopeStatus.Ready, liveLod.EnvelopeStatus);
+            Assert.Equal(0, liveLod.EnvelopeOutsideTriangles);
         }
     }
 }

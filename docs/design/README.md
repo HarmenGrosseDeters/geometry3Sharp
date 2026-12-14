@@ -214,3 +214,11 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
+
+---
+
+## End-to-End Showcases
+
+| Document | Topic |
+|---|---|
+| [SHOWCASE_LIGHTWEIGHT_PART.md](SHOWCASE_LIGHTWEIGHT_PART.md) | Mechanical lightweight bracket showcase: parametric `ExactMesh` CSG, `MeshMiteredOffset` + `TpmsLattice` Gyroid infill, `MeshTetrahedralization` + `Msh41`, `QuadRemesher` (`PreserveCreases`) + `PolyMeshIO`, and `Reducer` LOD certified with `MeshHausdorffDistance` and `MeshEnvelope` |

@@ -24,6 +24,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | [Analysis & Queries](guides/analysis-and-queries.md) | `DMeshAABBTree3`, `MeshBatchQueries`, 2D loose quadtrees, Hausdorff, deviation, fidelity, curvature, wall thickness, `PrimitiveFit3`, CCD |
 | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | `HeightGrid`, `TerrainGridTin`, `TerrainSlopeDesign`, `TerrainCellVolumes`, `ClothSimulationFilter`, `PointCloudNormals`, `PointCloudSurface` |
 | ["Then and Now" Tutorials](guides/tutorials/README.md) | Side-by-side 1.0.324 vs. current fork routes with compiled examples and measured differences |
+| [End-to-End Showcases](guides/showcases/README.md) | Multi-stage procedural engineering pipelines combining CSG, infill, meshing, I/O, and verification |
 
 ---
 
@@ -84,6 +85,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Certified terrain slope design | `gs.TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec`, `SlopeRamp` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainSlopeExample](examples/TerrainSlopeExample.cs) |
 | Height grids (DGM/DTM), certified TINs & cell volumes | `HeightGridReader`, `GeoTiffReader`, `gs.TerrainGridTin`, `gs.TerrainCellVolumes`, `gs.ClothSimulationFilter` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [TerrainToolsExample](examples/TerrainToolsExample.cs), [TerrainPipelineExample](examples/TerrainPipelineExample.cs) (TIN, volumes, crests, safety line) |
 | Point cloud normals & surface reconstruction | `gs.PointCloudNormals`, `gs.PointCloudSurface`, `gs.MeshAlphaWrap` | [Terrain & Point Clouds](guides/terrain-and-pointclouds.md) | [PointCloudExample](examples/PointCloudExample.cs) |
+| Mechanical lightweight part (CSG, Gyroid infill, TetMesh, QuadRemesher, certified LOD) | `ExactMesh`, `MeshMiteredOffset`, `TpmsLattice`, `MeshTetrahedralization`, `QuadRemesher`, `Reducer`, `MeshEnvelope` | [Lightweight Part Showcase](guides/showcases/lightweight-part.md) | [LightweightPartShowcaseExample](examples/LightweightPartShowcaseExample.cs) |
 
 ---
 
