@@ -24,7 +24,7 @@ static partial class Program
         var topoIn = MeshTopologySummary.Compute(mesh);
         // two target edge lengths (the second twice the first), and a refinement target t3_ (diag / 150, only for coarse inputs); three modes: "noguard" (the library default,
         // MinTriangleQuality 0.2, PreventSelfIntersections false), "guard" (PreventSelfIntersections true: option B of #2664) and "guarded" (GuardedRemesh.Run: option C,
-        // the guard only for a result with a crossing, no rerun above 25000 triangles; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
+        // the guard only for a result with a crossing, always rerun in this driver; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
         // models (by seed) "guarded" runs a second time: the same bits, and the time of the repeat (_ms2) gives a spread of the timings. A small remesh before the first
         // timed one takes the JIT out of the timing.
         // untimed warm-up on the model itself at the second target (cheap): the first remesh of a process pays for static tables, the thread pool and the JIT of the paths
@@ -77,9 +77,9 @@ static partial class Program
         }
     }
 
-    const long BudgetedRerunWork = 19416710;
+    const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
-    // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing, no rerun above 25000 result triangles)
+    // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
     static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
         timedOut = false;

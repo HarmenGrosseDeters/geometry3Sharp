@@ -25,13 +25,17 @@ namespace g3
     /// The guard costs about 5 to 8 times the time of the run without it (benchmarks/RealDataModulesThingi, remesh module); on the
     /// Thingi10K models most results are clean without it only in 57 % (default recipe, creases 30 degrees, projection), on ABC
     /// models in 99 %. The result of a rerun is the result PreventSelfIntersections gives: bit-identical to a Remesher with the guard on.
-    /// Above MaxRerunTriangles result triangles no rerun is made (the time of the guard grows faster than linearly in the
-    /// tail, 40 of 3129 Thingi10K models took more than 20 s with it): the unguarded result is kept and the status says so.
+    /// The rerun is stopped at a work budget (DefaultMaxRerunWork: exact pair tests, the same on every run; 40 of 3129 Thingi10K models took more
+    /// than 20 s with the guard always on, 2 with the budget) and the unguarded result is kept; a size limit (maxRerunTriangles) is optional.
     /// </summary>
     public static class GuardedRemesh
     {
-        /// <summary> Default of the size limit: result triangles of the unguarded run above which no guarded rerun is made. </summary>
-        public const int DefaultMaxRerunTriangles = 25000;
+        /// <summary>
+        /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
+        /// reruns on 3129 Thingi10K models at the CLI recipe (owner 2026-12-14, issue #2664): 97.5 % of the models clean, 2 in 3129 over 20 s in the
+        /// simulation, 7 of the 68 stopped reruns of the validation took 20 to 26 s. The budget is a count, not a time: the same on every run.
+        /// </summary>
+        public const long DefaultMaxRerunWork = 19416710;
 
         /// <summary>
         /// Runs <paramref name="run"/> on a Remesher that <paramref name="make"/> builds for <paramref name="mesh"/> (in place, as
@@ -41,10 +45,10 @@ namespace g3
         /// (SetTargetEdgeLength, BasicRemeshPass calls, ...). Both are called once or twice, with a mesh equal to the input each time.
         /// With a rerun, the contents of <paramref name="mesh"/> are replaced by the guarded result.
         /// </summary>
-        /// <param name="maxRerunTriangles">no rerun if the unguarded result has more triangles than this (0 or less: always rerun)</param>
-        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles = DefaultMaxRerunTriangles)
+        /// <param name="maxRerunTriangles">no rerun if the unguarded result has more triangles than this (0 or less: no size limit; the work budget DefaultMaxRerunWork applies unless the overload with maxRerunWork is used)</param>
+        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles = 0)
         {
-            return Run(mesh, make, run, maxRerunTriangles, 0, out long _);
+            return Run(mesh, make, run, maxRerunTriangles, DefaultMaxRerunWork, out long _);
         }
 
         /// <summary>

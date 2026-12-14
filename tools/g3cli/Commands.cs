@@ -785,6 +785,8 @@ namespace g3cli
             c.Params.Add(new Param("safe", ParamType.Boolean, "opt-in safe preset (Remesher.ApplySafePreset): min_quality 0.2 and Remesher.PreventSelfIntersections; " +
                 "no self-intersecting pair that the input did not have (those of the input stay), about 19x the time of the default on Thingi10K " +
                 "(docs/perf/REMESHER_PHASE2_MEASURED.md); needs min_quality 0.2") { Default = false });
+            c.Params.Add(new Param("guard_fallback", ParamType.Boolean, "without safe: if the result has a self-intersection that the input did not have, remesh the input again " +
+                "with Remesher.PreventSelfIntersections, within a work budget (GuardedRemesh, #2664); false: no check and no rerun (the result may self-intersect)") { Default = true });
             c.Params.Add(new Param("sharp_vertex_angle", ParamType.Number, "also pin vertices where the surface comes to a point (absolute " +
                 "angle deficit at least this, degrees; 0 = off), such as the apex of a cone with many slices, which is no crease and " +
                 "is rounded off otherwise (MeshConstraintUtil.PinSharpVertices, off in the library); vertices on kept boundaries and creases " +
@@ -827,21 +829,28 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'safe' sets 'min_quality' to 0.2: leave 'min_quality' at its default or give 0.2");
                 DMesh3 mesh = new DMesh3(input);
                 int pinnedSharp = 0;
-                var r = new Remesher(mesh) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality };
-                if (safe)
-                    r.ApplySafePreset();
-                if (args.Bool("project"))
-                    r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-                if (args.Bool("preserve_boundary")) {
-                    if (args.Number("crease_angle") > 0) {
-                        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, args.Number("crease_angle"));
-                    } else
-                        MeshConstraintUtil.FixAllBoundaryEdges(r);
-                }
-                if (sharpAngle > 0)
-                    pinnedSharp = MeshConstraintUtil.PinSharpVertices(r, sharpAngle);
-                if (thicknessSizing > 0)
-                    r.TargetEdgeLengthF = RemeshSizing.FromWallThickness(input, thicknessSizing);
+                var made = new List<Remesher>();
+                // (everything that depends on the mesh goes into make: GuardedRemesh builds the remesher again for the guarded rerun)
+                Func<DMesh3, Remesher> make = m => {
+                    var rr = new Remesher(m) { SmoothSpeedT = smooth, EnableSmoothing = smooth > 0, MinTriangleQuality = minQuality };
+                    if (safe)
+                        rr.ApplySafePreset();
+                    if (args.Bool("project"))
+                        rr.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                    if (args.Bool("preserve_boundary")) {
+                        if (args.Number("crease_angle") > 0) {
+                            MeshConstraintUtil.PreserveBoundaryAndFeatures(rr, args.Number("crease_angle"));
+                        } else
+                            MeshConstraintUtil.FixAllBoundaryEdges(rr);
+                    }
+                    if (sharpAngle > 0)
+                        pinnedSharp = MeshConstraintUtil.PinSharpVertices(rr, sharpAngle);
+                    if (thicknessSizing > 0)
+                        rr.TargetEdgeLengthF = RemeshSizing.FromWallThickness(input, thicknessSizing);
+                    rr.SetTargetEdgeLength(len);
+                    made.Add(rr);
+                    return rr;
+                };
                 double thickness = WallThickness(input);
                 // the edge length at the thinnest walls: the global one, or with the sizing about fraction times the wall
                 double wallEdge = thicknessSizing > 0 ? Math.Min(len, thicknessSizing * thickness) : len;
@@ -850,9 +859,24 @@ namespace g3cli
                         "(10% of the inward distances are smaller): thinner walls are folded through each other (self-intersections, " +
                         "inside-out parts); use a smaller edge length or --thickness-sizing 1" +
                         (minQuality > 0 ? ", or --min-quality 0, which keeps such walls closer to the input" : ""));
-                r.SetTargetEdgeLength(len);
-                for (int k = 0; k < iterations; ++k)
-                    r.BasicRemeshPass();
+                Action<Remesher> passes = rr => { for (int k = 0; k < iterations; ++k) rr.BasicRemeshPass(); };
+                string guardStatus;
+                if (safe) {
+                    passes(make(mesh));                     // the preset: the guard on in every operation
+                    guardStatus = "always";
+                } else if (!args.Bool("guard_fallback")) {
+                    passes(make(mesh));
+                    guardStatus = "off";
+                } else {
+                    // the guard only where the result has a crossing (GuardedRemesh, #2664): a rerun of the input with PreventSelfIntersections, within a work budget
+                    var st = GuardedRemesh.Run(mesh, make, passes, 0, GuardedRemesh.DefaultMaxRerunWork, out long _);
+                    guardStatus = st.ToString();
+                    if (st == GuardedRemeshStatus.RerunBudgetExceeded)
+                        warnings.Add("the result has self-intersections: the remesh with the self-intersection guard needed more than " + GuardedRemesh.DefaultMaxRerunWork + " exact tests and was stopped; the result is the one without the guard");
+                    else if (st == GuardedRemeshStatus.InputIntersecting)
+                        warnings.Add("the input has self-intersections and the result has some: the guard cannot remove those of the input");
+                }
+                Remesher r = guardStatus == "GuardedRerun" ? made[made.Count - 1] : made[0];     // (the remesher of the mesh that was kept)
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "remeshing removed all triangles");
                 if (r.InvertingPassesRejected > 0)
@@ -865,6 +889,7 @@ namespace g3cli
                 o["iterations"] = iterations;
                 o["min_quality"] = minQuality;
                 o["safe"] = safe;
+                o["self_intersection_guard"] = guardStatus;
                 o["self_intersections_rejected"] = r.SelfIntersectionsRejected;
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
