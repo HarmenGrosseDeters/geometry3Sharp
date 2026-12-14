@@ -24,7 +24,7 @@ namespace LigniteDesktop
 
     public sealed class PlanOptions
     {
-        public string ExcavatorPreset { get; set; } = "Bagger 288 (RWE)";
+        public string ExcavatorPreset { get; set; } = "Bagger 288";
         public MiningMethod Method { get; set; } = MiningMethod.FullBlockParallel;
         public CutKind Kind { get; set; } = CutKind.High;
         public bool FaceRight { get; set; } = true;
@@ -47,7 +47,7 @@ namespace LigniteDesktop
 
         public MiningOptions ToMiningOptions()
         {
-            var spec = ExcavatorSpec.Presets.FirstOrDefault(p => p.Name == ExcavatorPreset) ?? ExcavatorSpec.Bagger288;
+            var spec = ExcavatorSpec.FindPreset(ExcavatorPreset) ?? ExcavatorSpec.Bagger288;
             return new MiningOptions {
                 Method = Method, Kind = Kind, FaceRight = FaceRight, Slices = Math.Clamp(Slices, 1, 20), Pendel = Pendel,
                 SweepTotalDeg = Math.Clamp(SweepTotalDeg, 5f, 180f), CutDepth = Math.Clamp(CutDepth, 1f, 40f),

@@ -253,6 +253,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ExactMeshBooleanExample_WarmUpRunsEveryOperationSuccessfully()
+        {
+            Assert.True(ExactMeshBooleanExample.WarmUp());
+        }
+
+        [Fact]
         public void ExactMeshBooleanExample_NearlyCoincidentUnionIsClean()
         {
             bool clean;

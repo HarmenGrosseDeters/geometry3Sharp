@@ -215,6 +215,10 @@ def summary(paths, require_canary=False):
             mr = [r for r in rs if r.get("module") == m]
             bad = [r for r in mr if r.get("verdict") in ("refused", "defects", "exception", "timeout", "process failed", "load-failed", "not run")]
             lo, hi = wilson(len(bad), len(mr))
+            if m == "repair":
+                unchecked = sum(1 for r in mr if r.get("si_checked") is False)
+                if unchecked:
+                    print(f"\nrepair: {unchecked} inputs without the self-intersection flag in defects_in (too many triangles for the check)")
             print(f"\n{m}: {len(mr)} cases, {len(bad)} refused or failed ({100.0 * len(bad) / len(mr):.1f} %, 95 % Wilson {100 * lo:.1f} to {100 * hi:.1f} %)")
     print()
     import tempfile
