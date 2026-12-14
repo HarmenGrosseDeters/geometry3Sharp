@@ -14,7 +14,7 @@ namespace LigniteDesktop
 {
     public partial class MainWindow : Window
     {
-        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect }
+        enum Mode { Drive, Single, Path, Dump, ExcZone, DumpZone, Well, SlopeInspect, PlaceExcavator, PlaceSpreader }
 
         DgmTileStore _store;
         ExcavatorSpec _spec = ExcavatorSpec.Bagger288;
@@ -275,7 +275,57 @@ namespace LigniteDesktop
                 case Mode.SlopeInspect:
                     await InspectSlopeAtPointAsync(p, (DesignSituation)Math.Clamp(SlopeSituationCombo?.SelectedIndex ?? 1, 0, 2), showSlip: true);
                     break;
+                case Mode.PlaceExcavator:
+                    PlaceMachineAt(isSpreader: false, p);
+                    break;
+                case Mode.PlaceSpreader:
+                    PlaceMachineAt(isSpreader: true, p);
+                    break;
             }
+        }
+
+        string PlaceMachineAt(bool isSpreader, Vector2 point, DumpMode? mode = null)
+        {
+            if (_store == null) return "Load terrain first.";
+            var clamped = new Vector2(
+                Math.Clamp(point.X, 80f, (float)_store.WidthMetres - 80f),
+                Math.Clamp(point.Y, 80f, (float)_store.HeightMetres - 80f));
+            bool de = UiStrings.Current == UiLanguage.De;
+            string msg;
+            if (!isSpreader) {
+                var (benchLine, faceRight) = _auto.RelocateExcavator(_store, _conveyor, clamped, ReadOptions());
+                if (!_auto.HasMachines) {
+                    Vector2 dir = benchLine.Count >= 2 ? benchLine[benchLine.Count - 1] - benchLine[0] : Vector2.UnitX;
+                    float yaw = dir.LengthSquared() > 1f ? MathF.Atan2(dir.Y, dir.X) : 0f;
+                    Viewport.PlaceExcavator(clamped.X, clamped.Y, yaw);
+                    _marks.Clear();
+                    _marks.AddRange(benchLine);
+                    if (SideCombo != null) SideCombo.SelectedIndex = faceRight ? 0 : 1;
+                    RebuildDumpConveyor();
+                }
+                msg = de
+                    ? $"Bagger & Strossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                    : $"Excavator & bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+            } else {
+                var (dumpLine, dumpRight) = _auto.RelocateSpreader(_store, _conveyor, clamped, mode);
+                if (!_auto.HasMachines) {
+                    _dumpMarks.Clear();
+                    _dumpMarks.AddRange(dumpLine);
+                    if (DumpSideCheck != null) DumpSideCheck.IsChecked = dumpRight;
+                    if (mode.HasValue && DumpModeCombo != null) DumpModeCombo.SelectedIndex = (int)mode.Value;
+                    RebuildDumpConveyor();
+                }
+                msg = de
+                    ? $"Absetzer & Kippstrossenband auf ({clamped.X:F0}, {clamped.Y:F0}) m platziert."
+                    : $"Spreader & dump bench conveyor placed at ({clamped.X:F0}, {clamped.Y:F0}) m.";
+            }
+            UpdateMachinePoses();
+            UpdateConveyorStatus();
+            UpdateAutoStatus();
+            RefreshOverlay();
+            UpdateTelemetry();
+            Say(msg);
+            return msg;
         }
 
         async Task DriveToAsync(Vector2 target)
@@ -388,15 +438,50 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true || _auto.IsActive || _auto.HasMachines)
                 AppendConveyorAndSpreaderOverlay(rods, boxes);
             AppendWaterOverlay(rods, boxes);
-            Viewport.SetOverlay(rods, boxes);
             UpdateMachinePoses();
+
+            // Distinct palette for vertical terraces / slices (Monte Carlo & multi-slice plans)
+            Vector3[] slicePalette = {
+                new Vector3(0.15f, 0.80f, 0.96f), // Slice 0: cyan-blue
+                new Vector3(0.20f, 0.86f, 0.56f), // Slice 1: emerald
+                new Vector3(0.64f, 0.45f, 0.98f), // Slice 2: violet
+                new Vector3(0.96f, 0.66f, 0.16f), // Slice 3: amber
+                new Vector3(0.94f, 0.36f, 0.66f), // Slice 4: rose
+            };
+            var coalBenchCol = new Vector3(0.98f, 0.78f, 0.14f);
+            var activeSliceCol = new Vector3(0.98f, 0.38f, 0.14f);
+
+            void AppendSectorOutline(Vector2 piv, float axis, float lo, float hi, float rIn, float rOut, float floorZ, float topZ, Vector3 col, float radius = 0.70f)
+            {
+                const int arcSegs = 10;
+                float aStart = axis - lo, aEnd = axis + hi;
+                Vector3 prevOutTop = default, prevOutBot = default, prevInBot = default;
+                for (int s = 0; s <= arcSegs; ++s) {
+                    float a = aStart + (aEnd - aStart) * ((float)s / arcSegs);
+                    float ca = MathF.Cos(a), sa = MathF.Sin(a);
+                    var outTop = new Vector3(piv.X + ca * rOut, piv.Y + sa * rOut, topZ);
+                    var outBot = new Vector3(piv.X + ca * rOut, piv.Y + sa * rOut, floorZ);
+                    var inBot = new Vector3(piv.X + ca * rIn, piv.Y + sa * rIn, floorZ);
+                    if (s > 0) {
+                        rods.Add(new OverlayRod(prevOutTop, outTop, radius, col));
+                        rods.Add(new OverlayRod(prevOutBot, outBot, radius * 0.85f, col));
+                        rods.Add(new OverlayRod(prevInBot, inBot, radius * 0.75f, col));
+                    }
+                    if (s == 0 || s == arcSegs) {
+                        var inTop = new Vector3(piv.X + ca * rIn, piv.Y + sa * rIn, topZ);
+                        rods.Add(new OverlayRod(inBot, outBot, radius * 0.85f, col));
+                        rods.Add(new OverlayRod(inTop, outTop, radius * 0.85f, col));
+                        rods.Add(new OverlayRod(outBot, outTop, radius * 0.85f, col));
+                    }
+                    prevOutTop = outTop; prevOutBot = outBot; prevInBot = inBot;
+                }
+            }
 
             var sectors = new List<OverlaySector>();
             var volBoxes = new List<OverlayBox>();
             if (_auto.IsActive || _auto.HasMachines) {
-                var autoCol = new Vector3(0.15f, 0.80f, 0.95f);
-                var activeCol = new Vector3(0.95f, 0.35f, 0.15f);
-                foreach (var ex in _auto.Excavators) {
+                for (int exIdx = 0; exIdx < _auto.Excavators.Count; ++exIdx) {
+                    var ex = _auto.Excavators[exIdx];
                     if (ex.Stations.Count == 0) continue;
                     var o = ex.Options;
                     float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
@@ -404,27 +489,51 @@ namespace LigniteDesktop
                     float window = MathF.Max(2f, high + deep);
                     float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
                     float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
-                    // Planned bench excavation envelope across all stations + highlighted active station
-                    int step = Math.Max(1, ex.Stations.Count / 16);
+                    Vector3 benchCol = ex.IsCoalTargeted ? coalBenchCol : slicePalette[exIdx % slicePalette.Length];
+
+                    // Planned bench stations (distinct color per excavator/coal bench + crisp outer perimeter outline)
+                    int step = Math.Max(1, ex.Stations.Count / 6);
                     for (int i = 0; i < ex.Stations.Count; i += step) {
+                        if (i == ex.StationIndex) continue;
                         var st = ex.Stations[i];
                         float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
-                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB,
-                            i == ex.StationIndex ? activeCol : autoCol));
+                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, benchCol));
+                        if (i == 0 || i + step >= ex.Stations.Count)
+                            AppendSectorOutline(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, standZ + high, benchCol, 0.55f);
                     }
+
+                    // Active station: render every remaining top-down terrace slice in distinct colors + crisp 3D borders
                     var curSt = ex.Stations[Math.Clamp(ex.StationIndex, 0, ex.Stations.Count - 1)];
                     float curZ = _store.SampleHeight(ex.Pos.X, ex.Pos.Y);
-                    sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, curZ - deep, window, tanB, activeCol));
+                    var floors = ex.StationTerraceFloors;
+                    if (floors != null && floors.Count > 0) {
+                        float baseFloor = curZ - deep;
+                        for (int t = Math.Max(0, ex.TerraceIndex); t < floors.Count; ++t) {
+                            float tFloor = (float)floors[t];
+                            float tTop = t == 0 ? MathF.Max(tFloor + 2f, (float)ex.StationCrestZ) : (float)floors[t - 1];
+                            float tWin = MathF.Max(2f, tTop - tFloor);
+                            float tROut = tanB > 0.05f ? rOut + Math.Clamp((tFloor - baseFloor) / tanB, 0f, 65f) : rOut;
+                            Vector3 tCol = t == ex.TerraceIndex
+                                ? activeSliceCol
+                                : slicePalette[(t + 1) % slicePalette.Length];
+                            sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, tROut, tFloor, tWin, tanB, tCol));
+                            AppendSectorOutline(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, tROut, tFloor, tTop, tCol,
+                                t == ex.TerraceIndex ? 0.90f : 0.65f);
+                        }
+                    } else {
+                        sectors.Add(new OverlaySector(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, curZ - deep, window, tanB, activeSliceCol));
+                        AppendSectorOutline(curSt.Pivot, curSt.Axis, curSt.Lo, curSt.Hi, rIn, rOut, curZ - deep, curZ + high, activeSliceCol, 0.85f);
+                    }
                 }
 
-                // Planned dumping zones along each Absetzer Kippstrosse
+                // Planned dumping zones along each Absetzer Kippstrosse (distinct color + crisp outline)
                 foreach (var (_, _, agent, bench) in _auto.Spreaders) {
                     if (bench == null || bench.Points.Count < 2) continue;
                     var dumpCol = agent.Mode == DumpMode.Hochschuettung
                         ? new Vector3(0.25f, 0.85f, 0.35f)
                         : new Vector3(0.95f, 0.68f, 0.18f);
                     float sideSign = agent.DumpToRight ? -1f : 1f;
-                    int segs = Math.Max(4, (int)(bench.LengthM / 60.0));
+                    int segs = Math.Clamp((int)(bench.LengthM / 110.0), 2, 5);
                     for (int k = 0; k <= segs; ++k) {
                         double d = bench.LengthM * ((double)k / segs);
                         Vector2 p = bench.SamplePointAt(d);
@@ -434,28 +543,36 @@ namespace LigniteDesktop
                         float normal = hdg + sideSign * MathF.PI * 0.5f;
                         Vector2 spPos = p + new Vector2(MathF.Cos(normal), MathF.Sin(normal)) * (float)SpreaderAgent.BridgeLengthM;
                         float lift = agent.Mode == DumpMode.Hochschuettung ? 8f : -4f;
+                        float dumpFloor = _store.SampleHeight(p.X, p.Y) + lift - 10f;
                         sectors.Add(new OverlaySector(spPos, normal, agent.SlewHalfArcRad, agent.SlewHalfArcRad,
                             35f, (float)SpreaderAgent.BoomLengthM + 20f,
-                            _store.SampleHeight(p.X, p.Y) + lift - 10f, 18f, 0.45f, dumpCol));
+                            dumpFloor, 18f, 0.45f, dumpCol));
+                        if (k == 0 || k == segs)
+                            AppendSectorOutline(spPos, normal, agent.SlewHalfArcRad, agent.SlewHalfArcRad,
+                                35f, (float)SpreaderAgent.BoomLengthM + 20f, dumpFloor, dumpFloor + 18f, dumpCol, 0.60f);
                     }
                 }
             } else if (_plan.Count > 0) {
                 var o = ReadOptions();
-                var planCol = new Vector3(0.15f, 0.85f, 0.95f);
                 float high = o.Kind == CutKind.Deep ? 0 : o.HighWindow;
                 float deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
                 float window = MathF.Max(2f, high + deep);
                 float tanB = MathF.Tan(o.BatterDeg * MathF.PI / 180f);
                 float rIn = (float)MiningPlan.InnerRadius(o), rOut = (float)MiningPlan.OuterRadius(o);
-                foreach (var pass in _plan) {
-                    int step = Math.Max(1, pass.Stations.Count / 24);
+                for (int passIdx = 0; passIdx < _plan.Count; ++passIdx) {
+                    var pass = _plan[passIdx];
+                    var passCol = slicePalette[passIdx % slicePalette.Length];
+                    int step = Math.Max(1, pass.Stations.Count / 10);
                     for (int i = 0; i < pass.Stations.Count; i += step) {
                         var st = pass.Stations[i];
                         float standZ = _store.SampleHeight(st.Pivot.X, st.Pivot.Y);
-                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, planCol));
+                        sectors.Add(new OverlaySector(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, window, tanB, passCol));
+                        if (i == 0 || i + step >= pass.Stations.Count)
+                            AppendSectorOutline(st.Pivot, st.Axis, st.Lo, st.Hi, rIn, rOut, standZ - deep, standZ + high, passCol, 0.65f);
                     }
                 }
             }
+            Viewport.SetOverlay(rods, boxes);
             Viewport.SetTransparentVolumes(sectors, volBoxes);
         }
 
@@ -569,7 +686,7 @@ namespace LigniteDesktop
             double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
             double floor = standZ - deep, window = Math.Max(2.0, high + deep);
             double[] before = (double[])_store.RemovedByClass.Clone();
-            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.InnerRadius(o), MiningPlan.OuterRadius(o),
+            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
                 floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
             var all = new HashSet<int>(touched);
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
@@ -644,6 +761,8 @@ namespace LigniteDesktop
                 : ModeDumpZone.IsChecked == true ? Mode.DumpZone
                 : ModeWell.IsChecked == true ? Mode.Well
                 : ModeSlopeInspect?.IsChecked == true ? Mode.SlopeInspect
+                : ModePlaceExcavator?.IsChecked == true ? Mode.PlaceExcavator
+                : ModePlaceSpreader?.IsChecked == true ? Mode.PlaceSpreader
                 : Mode.Drive;
             if (_store != null) Say(_mode switch {
                 Mode.Drive => "Fahren: Klick ins Gelände – der Bagger fährt auf befahrbaren Wegen (Steigungsgrenze) dorthin, ohne zu schneiden.",
@@ -653,6 +772,8 @@ namespace LigniteDesktop
                 Mode.DumpZone => "Kipp-Umring setzen: Eckpunkte (mind. 3) für das gewünschte Verkippungsgebiet im Gelände anklicken.",
                 Mode.Well => "Well mode: click terrain to place a well, or drag an existing well to move it.",
                 Mode.SlopeInspect => UiStrings.Get("ModeSlopeInspect"),
+                Mode.PlaceExcavator => UiStrings.Get("ModePlaceExcavator"),
+                Mode.PlaceSpreader => UiStrings.Get("ModePlaceSpreader"),
                 _ => "Pfad: Punkte entlang der Böschung setzen, Verfahren wählen, dann „Ausführen“."
             });
         }
@@ -666,13 +787,22 @@ namespace LigniteDesktop
             if (SectionCheck.IsChecked == true && !ReferenceEquals(_sectionFor, _store)) Section_Changed(null, null);       // same for the section curtain
             if (_auto.IsActive) {
                 float realDt = sdt / MathF.Max(1f, Viewport.TimeScale);
-                _auto.Step(sdt, realDt, _store, _conveyor, out var autoTiles, ResolveCoalAssayAt);
+                // Sub-step high time-lapse frames (up to x3000) into <= 6 s chunks so crawler travel,
+                // boom slewing, belt transit, and DumpTerrace stay smooth and strictly volume-accurate.
+                int subSteps = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
+                float subDt = sdt / subSteps;
+                float subRealDt = realDt / subSteps;
+                var allAutoTiles = new HashSet<int>();
+                for (int s = 0; s < subSteps; ++s) {
+                    _auto.Step(subDt, subRealDt, _store, _conveyor, out var stepTiles, ResolveCoalAssayAt);
+                    foreach (int t in stepTiles) allAutoTiles.Add(t);
+                }
                 UpdateMachinePoses();
-                if (autoTiles.Count > 0) {
-                    Viewport.UpdateTileSlices(autoTiles);
+                if (allAutoTiles.Count > 0) {
+                    Viewport.UpdateTileSlices(allAutoTiles.ToList());
                     UpdateTelemetry();
                 }
-                _overlayTimer += sdt;
+                _overlayTimer += realDt;
                 if (_overlayTimer >= 0.12) {
                     _overlayTimer = 0;
                     RefreshOverlay();
@@ -683,20 +813,27 @@ namespace LigniteDesktop
             }
             if (_auto.FreezesBelts) return;   // after a stop the belts and spreaders stand still; the manual spreader must not take over the auto belts
             if (ConveyorEnabledCheck?.IsChecked != true || _conveyor.Segments.Count == 0) return;
+            float manualRealDt = sdt / MathF.Max(1f, Viewport.TimeScale);
+            int mSub = Math.Clamp((int)MathF.Ceiling(sdt / 6f), 1, 32);
+            float mSubDt = sdt / mSub;
+            var allDumpedTiles = new HashSet<int>();
             _conveyor.UpdateExcavatorTail(_store, new Vector2((float)Viewport.ExcX, (float)Viewport.ExcY), Viewport.ExcYaw);
-            _conveyor.Step(sdt, _spreader);
-            _spreader.Step(sdt, _store, _conveyor.DumpBenchSegment, out var dumpedTiles);
+            for (int s = 0; s < mSub; ++s) {
+                _conveyor.Step(mSubDt, _spreader);
+                _spreader.Step(mSubDt, _store, _conveyor.DumpBenchSegment, out var stepTiles);
+                foreach (int t in stepTiles) allDumpedTiles.Add(t);
+            }
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
             UpdateMachinePoses();
 
-            if (dumpedTiles.Count > 0) {
-                Viewport.UpdateTileSlices(dumpedTiles);
+            if (allDumpedTiles.Count > 0) {
+                Viewport.UpdateTileSlices(allDumpedTiles.ToList());
                 UpdateTelemetry();
             }
 
-            _overlayTimer += sdt;
+            _overlayTimer += manualRealDt;
             bool activeFlow = _conveyor.OverburdenInTransitBankM3 + _conveyor.CoalInTransitBankM3 > 0.01 || _spreader.PendingBankM3 > 0.01;
-            if ((activeFlow && _overlayTimer >= 0.08) || _overlayTimer >= 0.5) {
+            if ((activeFlow && _overlayTimer >= 0.12) || _overlayTimer >= 0.5) {
                 _overlayTimer = 0;
                 RefreshOverlay();
                 if (activeFlow) UpdateTelemetry();
@@ -811,7 +948,7 @@ namespace LigniteDesktop
             var autoExcs = new List<ExcavatorPose>(_auto.Excavators.Count);
             if (hasAutoFleet) {
                 foreach (var ex in _auto.Excavators)
-                    autoExcs.Add(new ExcavatorPose(ex.Pos, ex.Z, ex.Yaw, ex.BoomSlew, ex.BoomPitch, ex.WheelSpin));
+                    autoExcs.Add(new ExcavatorPose(ex.Pos, ex.Z, ex.Yaw, ex.BoomSlew, ex.BoomPitch, ex.WheelSpin, ex.IsCuttingNow));
             }
 
             var spreaders = new List<SpreaderPose>();
@@ -860,7 +997,7 @@ namespace LigniteDesktop
         {
             if (AutoStatusText == null || !_auto.IsActive) return;
             var parts = _auto.Excavators.Select(e =>
-                $"{e.Label}->{e.AssignedSpreaderId} ({e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)");
+                $"{e.Label}->{e.AssignedSpreaderId} (S{e.TerraceIndex + 1}/{e.TerraceCount}, {e.ExcavatedBankM3:N0} m³, {e.BeltShiftCount}x shift)");
             AutoStatusText.Text = string.Join(" · ", parts);
         }
 
@@ -960,6 +1097,7 @@ namespace LigniteDesktop
             if (_store == null || _running) return;
             float offset = DumpSideCheck.IsChecked == true ? -30f : 30f;
             _conveyor.ShiftDumpConveyor(_store, offset);
+            _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
             _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
             _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
             RefreshOverlay();
@@ -1003,6 +1141,7 @@ namespace LigniteDesktop
             if (!_init) return;
             if (AutoExcCountText != null) AutoExcCountText.Text = UiStrings.Format("AutoExcCountFmt", AutoExcCountSlider.Value);
             if (AutoSpreaderCountText != null) AutoSpreaderCountText.Text = UiStrings.Format("AutoSpreaderCountFmt", AutoSpreaderCountSlider.Value);
+            if (VolumeAlphaLabelText != null && VolumeAlphaSlider != null) VolumeAlphaLabelText.Text = UiStrings.Format("VolumeAlphaFmt", VolumeAlphaSlider.Value);
             if (SweepLabelText != null) SweepLabelText.Text = UiStrings.Format("SweepFmt", SweepSlider.Value);
             if (DepthLabelText != null) DepthLabelText.Text = UiStrings.Format("DepthFmt", DepthSlider.Value);
             if (BatterLabelText != null) BatterLabelText.Text = UiStrings.Format("BatterFmt", BatterSlider.Value);
@@ -1077,6 +1216,8 @@ namespace LigniteDesktop
             if (ModeDumpZone != null) ModeDumpZone.Content = UiStrings.Get("ModeDumpZone");
             if (ModeWell != null) ModeWell.Content = UiStrings.Get("ModeWell");
             if (ModeSlopeInspect != null) ModeSlopeInspect.Content = UiStrings.Get("ModeSlopeInspect");
+            if (ModePlaceExcavator != null) ModePlaceExcavator.Content = UiStrings.Get("ModePlaceExcavator");
+            if (ModePlaceSpreader != null) ModePlaceSpreader.Content = UiStrings.Get("ModePlaceSpreader");
 
             if (WaterExpander != null) WaterExpander.Header = UiStrings.Get("WaterExpander");
             if (WellsHeaderText != null) WellsHeaderText.Text = UiStrings.Get("WellsHeader");
@@ -1238,6 +1379,7 @@ namespace LigniteDesktop
 
         void Radius_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.MinTurnRadius = (float)RadiusSlider.Value; UpdateSliderLabels(); } }
         void Time_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init) { Viewport.TimeScale = (float)TimeSlider.Value; UpdateSliderLabels(); } }
+        void VolumeAlpha_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) { if (_init && VolumeAlphaSlider != null) { Viewport.VolumeOverlayAlpha = (float)(VolumeAlphaSlider.Value / 100.0); UpdateSliderLabels(); } }
 
         void CamOverview_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("overview");
         void CamPit_Click(object sender, RoutedEventArgs e) => Viewport.SetPreset("pit");
@@ -1551,10 +1693,28 @@ namespace LigniteDesktop
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     float offset = args["offsetM"]?.GetValue<float>() ?? -30f;
                     _conveyor.ShiftDumpConveyor(_store, offset);
+                    _spreader.RefreshBenchPlanum(_store, _conveyor.DumpBenchSegment);
                     _spreader.SyncPoseFromBsw(_store, _conveyor.DumpBenchSegment);
                     _conveyor.UpdateBswAndSpreader(_store, _spreader.BswPos, _spreader.Pos);
                     RefreshOverlay();
                     return new McpToolResult { Text = $"Shifted dump conveyor by {offset:F1} m" };
+                }
+
+                case "place_machine": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    if (args["x"] == null || args["y"] == null)
+                        return new McpToolResult { Text = "Both 'x' and 'y' coordinates (metres) are required.", IsError = true };
+                    string kind = (args["kind"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (kind != "excavator" && kind != "spreader")
+                        return new McpToolResult { Text = "Parameter 'kind' must be 'excavator' or 'spreader'.", IsError = true };
+                    float x = args["x"].GetValue<float>(), y = args["y"].GetValue<float>();
+                    DumpMode? dm = null;
+                    string ms = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (ms == "low" || ms == "tief") dm = DumpMode.Tiefschuettung;
+                    else if (ms == "high" || ms == "hoch") dm = DumpMode.Hochschuettung;
+                    else if (ms == "fan" || ms == "schwenk") dm = DumpMode.Schwenkbetrieb;
+                    string msg = PlaceMachineAt(kind == "spreader", new Vector2(x, y), dm);
+                    return new McpToolResult { Text = msg };
                 }
 
                 case "capture_viewport_png": {

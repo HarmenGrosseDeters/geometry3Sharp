@@ -122,7 +122,8 @@ namespace geometry3Sharp.Tests
             Assert.True(weak.DaysPumpsAtLimit > 100, System.Text.Json.JsonSerializer.Serialize(weak));
             Assert.True(weak.StandingWaterEndM3 > 0 && weak.WaterLevelEndZ > weak.SumpFloorZ && weak.PeakDepthOnFloorM > 0);
             Assert.True(weak.SumpPumpedM3 <= weak.SumpPumpCapacityM3PerDay * 120 + 1e-6);
-            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 12000.0))).Water;
+            // Unmodified PitTerrain() Day-30 storm + seepage inflow is ~293,000 m3/d (~12,204 m3/h); 13,000 m3/h = 312,000 m3/d clears it without hitting pump limit
+            var strong = PlanEvaluator.Evaluate(PitTerrain(), Plan(Water(0, 13000.0))).Water;
             Assert.Equal(0, strong.DaysPumpsAtLimit);
             Assert.True(strong.StandingWaterEndM3 < 1e-6);
             var w0 = Water(0); w0.Pumps.Clear(); w0.HorizonDays = 1500;
