@@ -46,6 +46,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheFinalChecksAndTheFrameArePhasesAndThePhasesAddUpToTheWhole()
         {
+            // (one untimed run first: on net48 the first Apply() jits the glue code between the timed phases, which is in the whole but in no
+            // phase and made the sum miss the tolerance by 3 ms once (#2668); the tolerance below is unchanged)
+            Assert.True(new MeshRobustRepair(Scene(3, true)).Apply());
             var repair = new MeshRobustRepair(Scene(3, true));
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
