@@ -426,7 +426,7 @@ float4 PSMain(PSIn i) : SV_TARGET
 }
 ";
 
-        // ---- real machine data (Wikipedia / RWE): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
+        // ---- real machine data (Wikipedia): crawler speed 2-10 m/min, min. turning radius 50 m and more, slewing a few degrees per second ----
         public const float DriveSpeed = 0.12f;          // m/s (about 7 m/min)
         public const float InPlaceTurnRate = 0.02f;     // rad/s turning the undercarriage on the spot
         public const float SlewRate = 0.035f;           // rad/s superstructure swing (about 2 deg/s)
