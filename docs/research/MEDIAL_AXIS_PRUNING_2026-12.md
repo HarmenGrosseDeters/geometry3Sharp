@@ -134,7 +134,7 @@ The Step 3 prototype ([`benchmarks/MedialAxisPruningSpike/`](../../benchmarks/Me
 
 | Procedural Canary ($\delta$, tris) | `RawVoronoi` Clean `N/F/B (b)` | `LengthPrune2x` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` Clean -> Noisy (`SpurB`) | `CarriedFlowExcl` `cov%` (C/N) |
 |---|---|---|---|---|
-| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `2240/1485/1 (1,0,0)` | `82 -> 99` (`17`) | `89 -> 54` (`0`) | `100.0 / 99.7%` |
+| `z3_cex_length_spike_vs_stub` (`1`, `1416`) | `2240/1485/1 (1,0,0)` | `82 -> 99` (`17`) | `89 -> 54` (`0`) | `100.0 / 99.8%` |
 | `z3_cex_lambda_rib_vs_slab_bump` (`1`, `1052`) | `1510/982/1 (1,0,0)` | `46 -> 94` (`48`) | `33 -> 27` (`0`) | `100.0 / 99.8%` |
 | `z3_cex_sat_fin_on_ball` (`1`, `2516`) | `2919/1662/1 (1,0,0)` | `28 -> 244` (`216`) | `15 -> 78` (`63`) | `100.0 / 100.0%` |
 | `z3_cex_desk_note_3d_tube` (`1`, `654`) | `3155/2109/1 (1,0,0)` | `103 -> 161` (`58`) | `185 -> 241` (`56`) | `100.0 / 97.4%` |
@@ -166,7 +166,7 @@ All 50 closed manifold Thingi10K meshes (`1,044`–`14,802` tris, fetched determ
 1. **Noise branch reduction (`>= 50%` vs `LengthPrune2x` at `<=` true-feature loss) — PASS:** `CarriedFlowExcl` achieves `71.9%` median spurious branch reduction (`94.1%` spurious leaf reduction) with lower noisy Chamfer drift (`0.53%` vs `0.55%`) and `100.00%` median coverage.
 2. **2x uniform isotropic remeshing (`<= 25%` branch-count drift) — KILL TRIGGERED (cause understood):** `CarriedFlowExcl` discrete branch count drifts `67.1%` median (`p90 233.8%`; leaves `33.3%` median), while its geometric medial Chamfer drift stays `0.53%` median (`p90 0.81%`). All 10 tested baselines exhibit high combinatorial branch drift (`RawVoronoi 34.8%`, `ThetaSMA30 51.9%`, `LambdaMA2x 61.9%`, `LengthPrune2x 82.7%`) because isotropic vertex resampling alters raw 3D Delaunay dual 2-complex sheet-rim incidence and splits/joins punctured sheet handles even when geometric ball centers barely move.
 3. **Homology & `2^k` scaling invariance — PASS:** `0.0%` Betti break rate across all 50 clean Thingi10K models and 9 canaries (`LambdaMA1x/2x` broke `70.0%/88.0%`, `ThetaSMA30/60` `92.0%/96.0%`), with bit-identical `2^k` checksums.
-4. **Runtime vs `MeshWallThickness.InscribedSphere` (`<= 3x`, `<= 20 s`) — PASS:** Median `Extract + CarriedFlowExcl` (`495.1 + 140.7 = 635.8 ms`) is `2.20x` `MWT(IS)` (`288.4 ms`); max `Extract` is `15.4 s <= 20 s` with `0` timeouts.
+4. **Runtime vs `MeshWallThickness.InscribedSphere` (`<= 3x`, `<= 20 s`) — PASS:** Sum of medians `Extract + CarriedFlowExcl` (`495.1 + 140.7 = 635.8 ms`) is `2.20x` `MWT(IS)` median (`288.4 ms`); max `Extract` is `15.4 s <= 20 s` with `0` timeouts.
 
 ### 7.2 Weakest Point & Recommendation for GX Cross-Review
 
