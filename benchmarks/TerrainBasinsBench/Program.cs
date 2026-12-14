@@ -26,9 +26,35 @@ static class Program
             Canary();   // the run is invalid if the canary is wrong
             if (failures > 0) { Console.WriteLine("canary FAILED: run invalid"); return 1; }
             foreach (string path in Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal)) Tile(path, eps);
-        } else { Console.WriteLine("usage: canary | tiles <dir> [epsilon ...]"); return 2; }
+        } else if (mode == "speed") { Speed(); }
+        else { Console.WriteLine("usage: canary | speed | tiles <dir> [epsilon ...]"); return 2; }
         Console.WriteLine(failures == 0 ? "RESULT: all hypotheses held" : "RESULT: " + failures + " mismatches");
         return failures == 0 ? 0 : 1;
+    }
+
+    // the speed rule (20 s per operation, 2 s for 10^6 vertices) on procedural terrains: a 1000 x 1000 sine grid and a staircase of 10^5 nested basins
+    static void Speed()
+    {
+        int n = 1000;
+        var m = new DMesh3();
+        for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) m.AppendVertex(new Vector3d(i, j, 20 * Math.Sin(i * 0.05) * Math.Cos(j * 0.07) + 3 * Math.Sin(i * 0.9 + j * 0.4)));
+        for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { int a = j * (n + 1) + i, b = a + 1, c = b + n + 1, d = a + n + 1; m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+        var sw = Stopwatch.StartNew();
+        var t = new TerrainBasins { Terrain = m }; bool ok = t.Compute();
+        Console.WriteLine("sine grid 10^6 vertices: Compute " + ok + " " + sw.Elapsed.TotalSeconds.ToString("F2") + " s, " + t.Nodes.Count + " nodes");
+        sw.Restart(); long acc = 0;
+        for (int v = 0; v < m.MaxVertexID; v += 10) acc += t.NodeAtLevel(v, 5.0);
+        Console.WriteLine("  10^5 NodeAtLevel: " + sw.Elapsed.TotalSeconds.ToString("F2") + " s (" + acc + ")");
+        int D = 100000, nx = 2 * D;
+        var s = new DMesh3();
+        for (int j = 0; j <= 2; ++j) for (int i = 0; i <= nx; ++i) s.AppendVertex(new Vector3d(i, j, (j != 1 || i == 0 || i == nx) ? 1e9 : ((i & 1) == 1 ? 0.0 : i / 2.0)));
+        for (int j = 0; j < 2; ++j) for (int i = 0; i < nx; ++i) { int a = j * (nx + 1) + i, b = a + 1, c = b + nx + 1, d = a + nx + 1; s.AppendTriangle(a, b, c); s.AppendTriangle(a, c, d); }
+        sw.Restart();
+        var ts = new TerrainBasins { Terrain = s }; ok = ts.Compute();
+        Console.WriteLine("staircase of " + D + " nested basins: Compute " + ok + " " + sw.Elapsed.TotalSeconds.ToString("F2") + " s");
+        sw.Restart(); acc = 0;
+        for (int i = 1; i < nx; i += 2) acc += ts.NodeAtLevel((nx + 1) + i, D / 2 + 0.5);
+        Console.WriteLine("  " + D + " NodeAtLevel: " + sw.Elapsed.TotalSeconds.ToString("F2") + " s (" + acc + ")");
     }
 
     static string Commit()
