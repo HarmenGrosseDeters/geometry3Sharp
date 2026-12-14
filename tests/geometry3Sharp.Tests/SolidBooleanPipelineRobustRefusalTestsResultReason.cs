@@ -9,14 +9,32 @@ using Xunit.Abstractions;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// SolidBooleanInputRepair.ResultReason: the MeshRobustRepair.ResultReason of the repair that was used. An unclean solidify result
-    /// (Apply() true, eg "self-intersections") is used by the pipeline; the entry names the reason, the final check reports the defects.
-    /// The unclean case is reachable only through test hooks (no alpha wrap, the contour's repair skipped).
+    /// SolidBooleanInputRepair.ResultReason: #2733 made MeshRobustRepair.Apply() return false for an unclean solidify result
+    /// (eg "self-intersections"), so SolidBooleanPipeline refuses such an input with Status OpenInput (Error naming the ResultReason,
+    /// RepairedInputs empty), while clean repairs keep ResultReason == "".
+    /// The unclean case is reachable only through test hooks (no alpha wrap or invalid wrap alpha, the contour's repair skipped).
     /// </summary>
-    public class SolidBooleanPipelineRobustRefusalTestsResultReason
+    public class SolidBooleanPipelineRobustRefusalTestsResultReason : IClassFixture<SolidBooleanPipelineRobustRefusalTestsResultReason.IdentityRefusalFixture>
     {
+        public sealed class IdentityRefusalFixture
+        {
+            public readonly SolidBooleanPipeline UncleanIdentity;
+            public readonly SolidBooleanPipeline CleanIdentity;
+            public IdentityRefusalFixture()
+            {
+                UncleanIdentity = MeshRobustRepairTests.WithUnrepairedContour(() => {
+                    var q = InFrame(Similarity.Identity, UncleanSetup);
+                    Assert.False(q.Compute());
+                    return q;
+                });
+                CleanIdentity = InFrame(Similarity.Identity, PlatesSetup);
+                Assert.True(CleanIdentity.Compute(), CleanIdentity.Error);
+            }
+        }
+
         readonly ITestOutputHelper o;
-        public SolidBooleanPipelineRobustRefusalTestsResultReason(ITestOutputHelper output) { o = output; }
+        readonly IdentityRefusalFixture fixture;
+        public SolidBooleanPipelineRobustRefusalTestsResultReason(ITestOutputHelper output, IdentityRefusalFixture fixture) { o = output; this.fixture = fixture; }
 
         const ExactMeshBoolean.Operations U = ExactMeshBoolean.Operations.Union;
 
@@ -34,7 +52,9 @@ namespace geometry3Sharp.Tests
             return plates;
         }
 
-        static void PlatesSetup(MeshRobustRepair x) { x.RepairF = m => new DMesh3(m); x.ExactResolve = false; x.SolidifyResolution = 16; }
+        // NoClusterRepair = true: test the whole-scene unclean solidify refusal directly (now that unclean solidify returns false,
+        // apply_checked_whole would otherwise enter per-cluster repair on multi-cluster inputs)
+        static void PlatesSetup(MeshRobustRepair x) { x.RepairF = m => new DMesh3(m); x.ExactResolve = false; x.SolidifyResolution = 16; x.NoClusterRepair = true; }
         static void UncleanSetup(MeshRobustRepair x) { PlatesSetup(x); x.AlphaWrapFallback = false; }
         static void WrapFailsSetup(MeshRobustRepair x) { PlatesSetup(x); x.WrapRelativeAlpha = 0; }
 
@@ -52,21 +72,19 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
-        public void UncleanSolidify_EntryNamesTheReason_AndTheResultReportsTheDefect(bool wrapFails)
+        public void UncleanSolidify_RefusedWithOpenInput_AndErrorNamesTheReason(bool wrapFails)
         {
             var p = MeshRobustRepairTests.WithUnrepairedContour(() => {
                 var q = Pipe(OpenPlates(), wrapFails ? (Action<MeshRobustRepair>)WrapFailsSetup : UncleanSetup);
-                q.Compute();
+                Assert.False(q.Compute());
                 return q;
             });
-            o.WriteLine($"wrapFails={wrapFails} Status={p.Status} Kind={p.Report.ResultKind} Clean={p.Report.Clean} NotClean='{p.Report.NotCleanReason}' vol={ResultChecks.Volume(p.Result):R} {Key(p)}");
-            Assert.Single(Entries(p));
-            Assert.Equal("MeshRobustRepair", Entries(p)[0].Method);
-            Assert.Equal("self-intersections", Entries(p)[0].ResultReason);
-            Assert.Equal(SolidBooleanResultKind.SolidWithContacts, p.Report.ResultKind);
-            Assert.False(p.Report.Clean);
-            Assert.Equal("self-intersections", p.Report.NotCleanReason);
-            Assert.Equal(0.3865972357, ResultChecks.Volume(p.Result), 6);
+            o.WriteLine($"wrapFails={wrapFails} Status={p.Status} Kind={p.Report.ResultKind} Error='{p.Error}'");
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Null(p.Result);
+            Assert.Equal(SolidBooleanResultKind.None, p.Report.ResultKind);
+            Assert.Empty(Entries(p));
+            Assert.Contains("self-intersections", p.Error);
         }
 
         [Fact]
@@ -110,17 +128,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", e.ResultReason);
         }
 
-        // one instance: the unclean setup, then (the setup changed) the clean one; the entry follows the repair of the last run
+        // one instance: the unclean setup (refused), then (the setup changed) the clean one; the entry follows the repair of the last run
         [Fact]
         public void Reuse_ComputeTwice_FollowsTheRepairOfTheRun()
         {
             var p = Pipe(OpenPlates(), UncleanSetup);
-            MeshRobustRepairTests.WithUnrepairedContour(() => p.Compute());
-            string first = Key(p);
-            Assert.Equal("self-intersections", Entries(p)[0].ResultReason);
-            MeshRobustRepairTests.WithUnrepairedContour(() => p.Compute());
-            Assert.Equal(first, Key(p));
-            Assert.Single(Entries(p));
+            Assert.False(MeshRobustRepairTests.WithUnrepairedContour(() => p.Compute()));
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            string firstError = p.Error;
+            Assert.Contains("self-intersections", firstError);
+            Assert.Empty(Entries(p));
+            Assert.False(MeshRobustRepairTests.WithUnrepairedContour(() => p.Compute()));
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Equal(firstError, p.Error);
+            Assert.Empty(Entries(p));
             p.RobustRepairSetupForTests = PlatesSetup;
             Assert.True(p.Compute(), p.Error);
             Assert.Single(Entries(p));
@@ -138,24 +159,22 @@ namespace geometry3Sharp.Tests
             return p;
         }
 
-        // the unclean case in every frame: the entry names the reason and the final check reports the defect; in the 2^k frames the entry and
-        // the volume (divided by the scale cubed) are the same bit for bit as in the identity frame
+        // the unclean case in every frame: refused with OpenInput and Error naming self-intersections; in the 2^k frames the Error is identical
         [Theory]
         [MemberData(nameof(Frames))]
         public void UncleanSolidify_Invariance(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            SolidBooleanPipeline p = MeshRobustRepairTests.WithUnrepairedContour(() => { var q = InFrame(s, UncleanSetup); q.Compute(); return q; });
-            Assert.Single(Entries(p));
-            Assert.Equal("MeshRobustRepair", Entries(p)[0].Method);
-            Assert.Equal("self-intersections", Entries(p)[0].ResultReason);
-            Assert.False(p.Report.Clean);
-            Assert.Equal("self-intersections", p.Report.NotCleanReason);
+            SolidBooleanPipeline p = MeshRobustRepairTests.WithUnrepairedContour(() => { var q = InFrame(s, UncleanSetup); Assert.False(q.Compute()); return q; });
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Null(p.Result);
+            Assert.Equal(SolidBooleanResultKind.None, p.Report.ResultKind);
+            Assert.Empty(Entries(p));
+            Assert.Contains("self-intersections", p.Error);
             if (s.IsExact) {
-                SolidBooleanPipeline r = MeshRobustRepairTests.WithUnrepairedContour(() => { var q = InFrame(Similarity.Identity, UncleanSetup); q.Compute(); return q; });
-                Assert.Equal(Key(r), Key(p));
-                Assert.Equal(BitConverter.DoubleToInt64Bits(ResultChecks.Volume(r.Result)),
-                    BitConverter.DoubleToInt64Bits(ResultChecks.Volume(p.Result) / (s.Scale * s.Scale * s.Scale)));
+                SolidBooleanPipeline r = fixture.UncleanIdentity;
+                Assert.Equal(r.Status, p.Status);
+                Assert.Equal(r.Error, p.Error);
             }
         }
 
@@ -172,8 +191,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Entries(p)[0].ResultReason);
             Assert.True(p.Report.Clean, p.Report.NotCleanReason);
             if (s.IsExact) {
-                SolidBooleanPipeline r = InFrame(Similarity.Identity, PlatesSetup);
-                Assert.True(r.Compute(), r.Error);
+                SolidBooleanPipeline r = fixture.CleanIdentity;
                 Assert.Equal(Key(r), Key(p));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(ResultChecks.Volume(r.Result)),
                     BitConverter.DoubleToInt64Bits(ResultChecks.Volume(p.Result) / (s.Scale * s.Scale * s.Scale)));
