@@ -551,6 +551,31 @@ static class Program
                     // itself is unchanged and calls the split mesh self-intersecting there)
                     if (reason == "" && (split.PinchVertices > 0 || split.PinchEdges > 0)) reason = "pinches";
                     r[op + "_clean_reason"] = reason;
+                    // (#2757) the triangles below NotCleanReason's area limit, as numbers only (no coordinates): area over the limit,
+                    // the shortest and longest edge and the shortest height over the diagonal, the number of triangles at each corner
+                    if (reason == "degenerate triangles") {
+                        try {
+                            double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength, areaEps = 1e-12 * diag * diag;
+                            var list = new List<object>();
+                            foreach (int tid in mesh.TriangleIndices()) {
+                                double area = mesh.GetTriArea(tid);
+                                if (area >= areaEps) continue;
+                                if (list.Count >= 16) { list.Add("more"); break; }
+                                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                                double l0 = (b - a).Length, l1 = (c - b).Length, l2 = (a - c).Length;
+                                double longest = Math.Max(l0, Math.Max(l1, l2)), shortest = Math.Min(l0, Math.Min(l1, l2));
+                                Index3i tri = mesh.GetTriangle(tid);
+                                Index3i nb = mesh.GetTriNeighbourTris(tid);
+                                list.Add(new Dictionary<string, object> {
+                                    ["area_over_limit"] = area / areaEps, ["shortest_edge_over_diag"] = shortest / diag, ["longest_edge_over_diag"] = longest / diag,
+                                    ["shortest_height_over_diag"] = longest > 0 ? 2 * area / longest / diag : 0.0,
+                                    ["corner_triangles"] = new[] { mesh.GetVtxTriangleCount(tri.a), mesh.GetVtxTriangleCount(tri.b), mesh.GetVtxTriangleCount(tri.c) },
+                                    ["edge_neighbours"] = (nb.a >= 0 ? 1 : 0) + (nb.b >= 0 ? 1 : 0) + (nb.c >= 0 ? 1 : 0) });
+                            }
+                            r[op + "_degenerate_tris"] = list;
+                        } catch (Exception e) { r[op + "_degenerate_tris_error"] = e.Message; }
+                    }
                     // inside-out components (#1067): what the component removal sees of them, on the evaluated (pinch-split) mesh
                     // and on the result as the method wrote it (unwelded: the library's own mesh; absent if it is not a mesh)
                     if (reason.Contains("inside-out")) {
