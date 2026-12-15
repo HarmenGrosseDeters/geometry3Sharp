@@ -1354,6 +1354,39 @@ namespace geometry3Sharp.Tests
             return (coord, store, net);
         }
 
+        /// <summary> All physical invariants hold after a run of the whole chain (design note section 16); the Hambach run of the same check is a probe, this one is the fast guard. </summary>
+        [Fact]
+        public void MineInvariants_HoldAfterARunOfTheWholeChain()
+        {
+            var (coord, store, net) = StartPit(9, 3, 2);
+            const int steps = 3000;
+            for (int i = 0; i < steps; ++i) {
+                coord.Step(6f, 0.05f, store, net, out _);
+                // I2 at the point of change: no observable state, after any step, has a belt above its limit
+                if (i % 5 == 0) Assert.Null(MineInvariants.BeltGeometry(net, store));
+            }
+            Assert.True(net.BeltRegrades == 0, string.Join(", ", net.RegradedNames));   // the repair happened inside the terrain edits, the end-of-step backstop never had work
+            Assert.True(store.ProtectedLineRepairs > 0, "the run must have changed ground under a belt, or this test shows nothing");
+            var found = MineInvariants.Check(coord, store, net, steps * 6.0 / 3600.0);
+            Assert.True(found.Count == 0, string.Join("; ", found));
+            Assert.True(coord.Excavators.Sum(e => e.ExcavatedBankM3) > 1000.0, "the run must dig, or the invariants say nothing");
+        }
+
+        /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
+        [Fact]
+        public void MineInvariants_DetectorsReportABrokenState()
+        {
+            var (coord, store, net) = StartPit(9, 3, 2);
+            for (int i = 0; i < 1500; ++i) coord.Step(6f, 0.05f, store, net, out _);
+            Assert.Null(MineInvariants.Capacity(coord, 5.0));
+            Assert.NotNull(MineInvariants.Capacity(coord, 0.001));   // hours far too small for what was dug
+            var steep = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.5 * x);   // 26.6 degrees
+            var n2 = new ConveyorNetwork();
+            var seg = new ConveyorSegment("Test", new ConveyorNode("a", ConveyorNodeKind.FaceDriveStation, new Vector2(100f, 100f), 0.0), new ConveyorNode("b", ConveyorNodeKind.Bandverteiler, new Vector2(300f, 100f), 0.0), new List<Vector2> { new Vector2(100f, 100f), new Vector2(300f, 100f) }, isShiftable: false);
+            n2.Segments.Add(seg);
+            Assert.NotNull(MineInvariants.BeltGeometry(n2, steep));
+        }
+
         /// <summary> Largest gradient (degrees) of a recorded trail, over a 6 m baseline: the same definition as the planner contract, applied to what was really driven. </summary>
         static double TrailGradeDeg(List<(Vector2 p, double z)> trail, double baseline = TerrainPlanner.GradeBaselineM)
         {
@@ -1679,7 +1712,7 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.MaxCrawlerGradeDeg <= opts.Spec.MaxTravelGradeDeg + TerrainPlanner.GradeToleranceDeg);
         }
         [Fact]
-        public void Canary_TheContinuousGradeCheck_StopsAMachineThatDrivesAboveItsLimit_AndNamesTheCause()
+        public void I1_AStepIntoGroundAboveTheLimitIsRefusedBeforeItIsTaken_AndTheCauseIsNamed()
         {
             // the plan is made with a lax limit; the limit is then tightened while the machine drives: the per-step check must see it (it does not rely on the plan)
             double tanHill = Math.Tan(8.0 * Math.PI / 180.0);
@@ -1705,9 +1738,12 @@ namespace geometry3Sharp.Tests
             store.GradeCorridor(new List<Vector2> { new Vector2(600f, 700f) }, new List<double> { zRoad + 25.0 }, 6.0, 0.5, 0.5, out _, out _);
             spec.MaxTravelGradeDeg = 5.0;
             for (int i = 0; i < 400; ++i) unit.Step(6f, 0.05f, store, net, touched);
-            Assert.True(unit.GradeViolations >= 1, $"the per-step check did not fire (hump {store.SampleHeight(600,700):F1} vs {zRoad:F1} phase {unit.Phase}, travelled {unit.TravelledM:F0} m, cross {unit.MaxCrossSlopeDeg:F1}, grade {unit.MaxCrawlerGradeDeg:F1}, pos {unit.Pos})");
+            // invariant I1 at the point of change: the step into the too steep ground is refused before it is taken, so no violation is ever booked
+            Assert.True(unit.RefusedTravelSteps >= 1, "the step was not refused"); //Assert.True(unit.GradeViolations >= 1, $"the per-step check 
+            Assert.Equal(0, unit.GradeViolations);
+            Assert.True(unit.MaxCrawlerGradeDeg <= 5.0 + TerrainPlanner.GradeToleranceDeg, $"driven grade {unit.MaxCrawlerGradeDeg:F2}");
             Assert.Equal(ExcavatorPhase.Blocked, unit.Phase);
-            Assert.Contains("Grade invariant violated", unit.BlockedReason);
+            Assert.Contains("refused", unit.BlockedReason);
         }
         [Fact]
         public void LookAhead_ReplansWhenTheGroundAheadChangedAfterPlanning_InsteadOfViolating()

@@ -386,7 +386,17 @@ namespace LigniteDesktop
 
                     float alignFactor = MathF.Max(0.25f, MathF.Cos(MathF.Min(MathF.Abs(yawDelta), MathF.PI * 0.5f)));
                     float stepLen = MathF.Min(diff.Length(), 0.12f * alignFactor * simDt);
-                    if (diff.LengthSquared() > 1e-8f) Pos += Vector2.Normalize(diff) * stepLen;
+                    if (diff.LengthSquared() > 1e-8f) {
+                        // invariant I1 at the point of change: a step that would break the grade or cross slope limit is not taken (the route is replanned, or the machine stops)
+                        Vector2 cand = Pos + Vector2.Normalize(diff) * stepLen;
+                        if (!TravelStepAllowed(store, cand, Vector2.Normalize(diff), stepLen, out string why)) {
+                            ++RefusedTravelSteps;
+                            if (LookAheadReplans < MaxLookAheadReplans) { ++LookAheadReplans; _route = null; _trail.Clear(); }
+                            else { Phase = ExcavatorPhase.Blocked; BlockedReason = "Travel step refused (invariant I1): " + why; }
+                            return;
+                        }
+                        Pos = cand;
+                    }
                     Z = store.SampleHeight(Pos.X, Pos.Y);
                     NoteTravel(stepLen);
                     CheckTravelGrade(store, Vector2.Normalize(diff));
@@ -610,6 +620,26 @@ namespace LigniteDesktop
         {
             double reach = Spec?.Reach ?? 85.0;
             return new Vector2(Pos.X + (float)(Math.Cos(worldAngle) * reach), Pos.Y + (float)(Math.Sin(worldAngle) * reach));
+        }
+
+        /// <summary> Travel steps refused before they were taken because they would have broken the grade or cross slope limit (invariant I1). </summary>
+        public int RefusedTravelSteps { get; private set; }
+
+        /// <summary> Invariant I1 before the step: the gradient over the baseline and the cross slope at the new position stay within the spec limit plus tolerance. Changes no state. </summary>
+        bool TravelStepAllowed(DgmTileStore store, Vector2 newPos, Vector2 dir, float stepLen, out string why)
+        {
+            why = "";
+            double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
+            double zNew = store.SampleHeight(newPos.X, newPos.Y), arcNew = _arc + stepLen;
+            for (int i = 0; i < _trail.Count; ++i) {
+                double ds = arcNew - _trail[i].arc;
+                if (ds < TerrainPlanner.GradeBaselineM * 0.5 || ds > TerrainPlanner.GradeBaselineM + 1e-9) continue;
+                double g = Math.Atan(Math.Abs(zNew - _trail[i].z) / ds) * 180.0 / Math.PI;
+                if (g > lim + tol) { why = $"gradient {g:F2} deg over {ds:F1} m (limit {lim:F2})"; return false; }
+            }
+            double cross = TerrainPlanner.CrossSlopeDegAt(store, newPos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
+            if (cross > crossLim + tol) { why = $"cross slope {cross:F2} deg (limit {crossLim:F2})"; return false; }
+            return true;
         }
 
         void NoteTravel(float stepLen)
@@ -1481,6 +1511,7 @@ namespace LigniteDesktop
             return inside;
         }
 
+        int _stepCounter;
         public void Step(float simDt, float realDt, DgmTileStore store, ConveyorNetwork net, out List<int> touchedTiles,
             Func<double, double, double, (double cal, double ash, double sul)?> coalAssayFn = null)
         {
@@ -1551,6 +1582,9 @@ namespace LigniteDesktop
 
             foreach (int t in _dumpPlanumTouched) touched.Add(t);
             _dumpPlanumTouched.Clear();
+            // invariant I2: ground changed under a belt (digging, dumping) is graded back before the step ends, booked as earthwork
+            if ((++_stepCounter & 63) == 0) net.MaintainBeltGrade(store);   // backstop only: the edits themselves repair belts (DgmTileStore.ProtectLine)
+            foreach (int t in net.TakeTouchedTiles()) touched.Add(t);
             touchedTiles.AddRange(touched);
         }
 

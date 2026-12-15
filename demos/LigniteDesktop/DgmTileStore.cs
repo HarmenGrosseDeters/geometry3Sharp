@@ -306,6 +306,55 @@ namespace LigniteDesktop
             return cls;
         }
 
+        // ---- invariant I2 at the point of change: belt lines are protected; a terrain edit that would leave one above the belt limit is followed by its repair inside the same call ----
+        readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
+        bool _enforcing;
+        /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
+        public int ProtectedLineRepairs { get; private set; }
+        /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
+        public void ProtectLine(IReadOnlyList<Vector2> line)
+        {
+            if (line == null) return;
+            foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
+            _protectedLines.Add(line);
+        }
+        /// <summary> True if a tile under the line (samples every 40 m, 8 m margin) is among <paramref name="tiles"/>: only then can the edit have changed the line's ground. </summary>
+        bool LineInTiles(IReadOnlyList<Vector2> line, HashSet<int> tiles)
+        {
+            if (tiles.Count == 0) return false;
+            int maxX = TilesX * TileSize - 1, maxY = TilesY * TileSize - 1;
+            for (int i = 0; i + 1 < line.Count; ++i) {
+                Vector2 a = line[i], b = line[i + 1];
+                int n = Math.Max(1, (int)(Vector2.Distance(a, b) / 40f));
+                for (int k = 0; k <= n; ++k) {
+                    Vector2 p = Vector2.Lerp(a, b, (float)k / n);
+                    for (int c = 0; c < 4; ++c) {
+                        int gx = Math.Clamp((int)(p.X + ((c & 1) == 0 ? -8 : 8)), 0, maxX), gy = Math.Clamp((int)(p.Y + ((c & 2) == 0 ? -8 : 8)), 0, maxY);
+                        if (tiles.Contains((gy / TileSize) * TilesX + gx / TileSize)) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        List<int> EnforceProtectedLines(HashSet<int> touched)
+        {
+            var res = new List<int>(touched);
+            if (_enforcing || _protectedLines.Count == 0) return res;
+            _enforcing = true;
+            try {
+                string tag = EarthworkTag;
+                double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+                foreach (var line in _protectedLines) {
+                    if (line.Count < 2 || !LineInTiles(line, touched) || TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) continue;
+                    res.AddRange(TerrainPlanner.GradeBeltLine(this, line));
+                    ++ProtectedLineRepairs;
+                }
+                EarthworkTag = tag;
+            } finally { _enforcing = false; }
+            return res.Count == touched.Count ? res : new List<int>(new HashSet<int>(res));
+        }
+
         /// <summary>
         /// Bucket-wheel sickle cut into the 1 m height field. The wheel front edge reaches <paramref name="rOut"/> from the slewing axis, the wheel body starts at
         /// <paramref name="rIn"/>. Inside the sector [axis - lo, axis + hi] everything within rOut is cut down to <paramref name="floorZ"/> (at most
@@ -379,7 +428,7 @@ namespace LigniteDesktop
                 }
             }
             ExcavatedM3 += removedM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary>
@@ -424,7 +473,7 @@ namespace LigniteDesktop
                 }
             }
             SpoilLooseM3 += placedLooseM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary> Takes back part of a dump request that the terrain could not place and the caller keeps in its buffer, so the request books count only what is finally dumped </summary>
@@ -572,7 +621,7 @@ namespace LigniteDesktop
             }
             placedLooseM3 = placed;
             SpoilLooseM3 += placed;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary> bank m3 cut by access roads and stand planums (<see cref="GradeCorridor"/>); internal earthworks, not part of <see cref="ExcavatedM3"/> and not on the belts </summary>
@@ -776,7 +825,7 @@ namespace LigniteDesktop
             }
             ExcavatedM3 += removedM3;
             SpoilLooseM3 += filledM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         /// <summary>
@@ -877,7 +926,7 @@ namespace LigniteDesktop
             ExcavatedM3 += removedM3;
             RemovedWithoutBeltM3 += removedM3;
             SpoilLooseM3 += filledM3;
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);
         }
 
         public static int? FindLargestCachedKm()

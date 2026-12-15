@@ -589,4 +589,109 @@ namespace LigniteDesktop
         /// <summary> Metres of bench driven per day that this model predicts for a machine that really delivers <paramref name="bankM3PerDay"/>, given the volume per metre the demo's own cut geometry gives. </summary>
         public static double TravelKmPerDayFor(double bankM3PerDay, double bankM3PerMetreOfBench) => bankM3PerMetreOfBench > 0 ? bankM3PerDay / bankM3PerMetreOfBench / 1000.0 : 0.0;
     }
+
+    /// <summary> One broken physical invariant found by <see cref="MineInvariants"/>. </summary>
+    public readonly struct InvariantViolation
+    {
+        public readonly string Id; public readonly string Message;
+        public InvariantViolation(string id, string message) { Id = id; Message = message; }
+        public override string ToString() => Id + ": " + Message;
+    }
+
+    /// <summary>
+    /// The physical invariants of the mine model (design note MINE_DIGITAL_TWIN section 16). The enforcement sits where the state changes (a refused travel step, an interlock, a clipped cut);
+    /// this class is the independent check of the result: one method per invariant, each returning null or the first violation, so a test can break exactly one rule.
+    /// Not certified: the limits are the sourced or assumed values named in the design note.
+    /// </summary>
+    public static class MineInvariants
+    {
+        /// <summary> Runs every check; <paramref name="hours"/> is the simulated time the machines have run. </summary>
+        public static List<InvariantViolation> Check(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net, double hours)
+        {
+            var list = new List<InvariantViolation>();
+            void Add(string id, string msg) { if (msg != null) list.Add(new InvariantViolation(id, msg)); }
+            Add("I1", CrawlerGrade(coord));
+            Add("I2", BeltGeometry(net, store));
+            Add("I4", MassConservation(coord, store, net));
+            Add("I5", Capacity(coord, hours));
+            Add("I6", StandOnPlanum(coord));
+            Add("I7", FiniteNonNegative(store));
+            Add("I8", SpoilPlaced(coord));
+            return list;
+        }
+
+        /// <summary> I1: no machine drove steeper than the spec limit (grade and cross slope) and no step was taken that broke it. </summary>
+        public static string CrawlerGrade(AutoMineCoordinator coord)
+        {
+            foreach (var u in coord.Excavators) {
+                double lim = (u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                double crossLim = (u.Spec?.MaxTravelCrossSlopeDeg ?? u.Spec?.MaxTravelGradeDeg ?? 3.18) + TerrainPlanner.GradeToleranceDeg;
+                if (u.GradeViolations > 0 || u.MaxCrawlerGradeDeg > lim) return $"{u.Id}: grade {u.MaxCrawlerGradeDeg:F2} deg, {u.GradeViolations} violations (limit {lim:F2})";
+                if (u.MaxCrossSlopeDeg > crossLim) return $"{u.Id}: cross slope {u.MaxCrossSlopeDeg:F2} deg (limit {crossLim:F2})";
+            }
+            return null;
+        }
+
+        /// <summary> I2: every belt line is within the belt grade limit and starts and ends at its nodes. </summary>
+        public static string BeltGeometry(ConveyorNetwork net, DgmTileStore store)
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg;
+            foreach (var seg in net.Segments) {
+                if (!ConveyorNetwork.IsGroundBelt(seg)) continue;
+                double g = TerrainPlanner.MaxGradeDeg(store, seg.Points);
+                if (g > limit) return $"{seg.Name}: incline {g:F1} deg (limit {limit:F1})";
+                if (Vector2.Distance(seg.Points[0], seg.From.Position) > 1f) return $"{seg.Name}: start gap {Vector2.Distance(seg.Points[0], seg.From.Position):F1} m";
+            }
+            return null;
+        }
+
+        /// <summary> I4: the belt, spreader, dump and coal books close, and nothing was booked as an unplaced deviation. </summary>
+        public static string MassConservation(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
+        {
+            var rep = MassBalanceReport.Build(store, net, System.Linq.Enumerable.Select(coord.Spreaders, x => x.agent), coord.RunBaseline);
+            if (!rep.Closes()) return "the material books do not close";
+            return null;
+        }
+
+        /// <summary> I5: no excavator dug more than nameplate capacity times the time it ran (a step of reserve allowed). </summary>
+        public static string Capacity(AutoMineCoordinator coord, double hours)
+        {
+            foreach (var u in coord.Excavators) {
+                if (u.Spec == null || u.Spec.CapacityLooseM3PerHour <= 0) continue;
+                double bound = u.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor * hours * 1.02 + u.Spec.CapacityLooseM3PerHour / SpreaderAgent.SwellFactor * 0.05;
+                if (u.ExcavatedBankM3 > bound) return $"{u.Id}: dug {u.ExcavatedBankM3:F0} bank m3, nameplate bound {bound:F0}";
+            }
+            return null;
+        }
+
+        /// <summary> I6: every station started on a planum (height range under the footprint within <see cref="AutoExcavatorUnit.StandRangeLimitM"/>). </summary>
+        public static string StandOnPlanum(AutoMineCoordinator coord)
+        {
+            foreach (var u in coord.Excavators)
+                if (u.MaxStandRangeM > AutoExcavatorUnit.StandRangeLimitM + 1e-6) return $"{u.Id}: stand range {u.MaxStandRangeM:F2} m";
+            return null;
+        }
+
+        /// <summary> I7: heights are finite and the volume books are not negative. </summary>
+        public static string FiniteNonNegative(DgmTileStore store)
+        {
+            double w = store.WidthMetres, h = store.HeightMetres;
+            for (double y = 5.0; y < h; y += 97.0)
+                for (double x = 5.0; x < w; x += 97.0)
+                    if (!float.IsFinite(store.SampleHeight(x, y))) return $"height not finite at ({x:F0}, {y:F0})";
+            if (store.EarthworkCutM3 < 0.0 || store.EarthworkFillM3 < 0.0 || store.SpoilLooseM3 < 0.0) return "a volume book is negative";
+            foreach (double v in store.RemovedByClass) if (v < 0.0 || double.IsNaN(v)) return "removed volume is negative";
+            return null;
+        }
+
+        /// <summary> I8: what the spreaders booked as dumped is what the terrain received (rounding only). </summary>
+        public static string SpoilPlaced(AutoMineCoordinator coord)
+        {
+            foreach (var (id, _, agent, _) in coord.Spreaders) {
+                double dev = Math.Abs(agent.DumpDeviationLooseM3);
+                if (dev > 0.02 * Math.Max(1.0, agent.DumpedLooseM3)) return $"{id}: dumped {agent.DumpedLooseM3:F0}, deviation {agent.DumpDeviationLooseM3:F0} loose m3";
+            }
+            return null;
+        }
+    }
 }

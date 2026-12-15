@@ -287,6 +287,28 @@ namespace LigniteDesktop
         /// <summary> Tiles changed by grading the belt lines (planums); the caller reports them to the viewport once. </summary>
         public List<int> TakeTouchedTiles() { var t = _pendingTouchedTiles.Distinct().ToList(); _pendingTouchedTiles.Clear(); return t; }
 
+        /// <summary> Belt grading repairs done because the ground under a belt changed after it was laid (invariant I2). </summary>
+        public int BeltRegrades { get; private set; }
+        /// <summary> Names of the belts repaired by <see cref="MaintainBeltGrade"/> (diagnosis: which belt line changed without a terrain edit). </summary>
+        public List<string> RegradedNames { get; } = new List<string>();
+
+        /// <summary>
+        /// Invariant I2 after a terrain change: every fixed belt whose incline on the ground as it is now is above the belt limit is graded again
+        /// (<see cref="TerrainPlanner.GradeBeltLine"/>; dozer work booked as earthwork "belt"). The shiftable bench belts are graded when they are moved.
+        /// </summary>
+        public void MaintainBeltGrade(DgmTileStore store)
+        {
+            if (store == null) return;
+            RegisterProtectedBelts(store);
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+            foreach (var seg in Segments) {
+                if (!IsGroundBelt(seg)) continue;
+                if (TerrainPlanner.MaxGradeDeg(store, seg.Points) <= limit) continue;
+                _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
+                ++BeltRegrades; RegradedNames.Add(seg.Name);
+            }
+        }
+
         /// <summary> Grades the belt line on a planum (<see cref="TerrainPlanner.GradeBeltLine"/>) and returns it. </summary>
         List<Vector2> OnPlanum(DgmTileStore store, List<Vector2> line)
         {
@@ -551,7 +573,22 @@ namespace LigniteDesktop
                     if (!TransferStations.Any(t => Vector2.DistanceSquared(t, pt) < 400f))
                         TransferStations.Add(pt);
                 }
-            }
+            }            RegisterProtectedBelts(store);
+        }
+
+        /// <summary> Registers every belt line that must stay within the belt grade limit with the store (invariant I2): all belts except the dump bench rails and the loader bridges. </summary>
+        /// <summary>
+        /// True for a belt that lies on the ground (invariant I2 grades it and keeps it within the belt limit). Not ground belts: the dump bench rails (their own height is the dump),
+        /// and the bridges that machines carry (loader bridge, BSW bridge): their incline follows the machine positions and is a separate item of the design note.
+        /// </summary>
+        public static bool IsGroundBelt(ConveyorSegment seg)
+            => seg.From != seg.To && seg.Points != null && seg.Points.Count >= 2 && !seg.Name.StartsWith("Beladegeraet") && !seg.Name.StartsWith("BSW ->");
+
+        public void RegisterProtectedBelts(DgmTileStore store)
+        {
+            if (store == null) return;
+            foreach (var seg in Segments)
+                if (IsGroundBelt(seg)) store.ProtectLine(seg.Points);
         }
 
         /// <summary>
@@ -667,7 +704,10 @@ namespace LigniteDesktop
             if (store != null) bench.To.ElevationM = store.SampleHeight(bench.Points[bench.Points.Count - 1].X, bench.Points[bench.Points.Count - 1].Y);
             var link = Segments.FirstOrDefault(s => s.From == bench.To && s.To == Bandverteiler);
             if (link != null && link.Points.Count >= 2) {
-                link.Points[0] = bench.Points[bench.Points.Count - 1];
+                // invariant I2 at the point of change: the link belt is laid again from its new end and graded, never left on the old route
+                Vector2 to = link.Points[link.Points.Count - 1];
+                var np = store != null ? OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, bench.Points[bench.Points.Count - 1], to, 15f)) : null;
+                if (np != null && np.Count >= 2) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[0] = bench.Points[bench.Points.Count - 1];
                 link.RecomputeLength();
             }
         }
@@ -698,8 +738,12 @@ namespace LigniteDesktop
             seg.RecomputeLength();
             ConveyorNode targetBsw = (!string.IsNullOrEmpty(spreaderId) && BswBySpreaderId.TryGetValue(spreaderId, out var bn)) ? bn : TripperBsw;
             var link = targetBsw != null ? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw) : null;
+            if (store != null) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
             if (link != null && link.Points.Count >= 2) {
-                link.Points[link.Points.Count - 1] = seg.Points[0];
+                // invariant I2 at the point of change: the link belt is laid again to the new bench start and graded, never left on the old route
+                Vector2 from = link.Points[0];
+                var np = store != null ? OnPlanum(store, TerrainPlanner.PlanConveyorRoute(store, from, seg.Points[0], 15f)) : null;
+                if (np != null && np.Count >= 2) { link.Points.Clear(); link.Points.AddRange(np); } else link.Points[link.Points.Count - 1] = seg.Points[0];
                 link.RecomputeLength();
             }
         }
