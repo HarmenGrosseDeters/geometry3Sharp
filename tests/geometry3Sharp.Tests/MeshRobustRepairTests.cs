@@ -1104,7 +1104,7 @@ namespace geometry3Sharp.Tests
             // contour is the result; FinishPostProcess post-processes it as Compute() does without stopping
             // (the same mesh as an independent run, the solidify is deterministic)
             Func<bool, MeshWindingNumberSolidify> run = (stop) => {
-                var s = new MeshWindingNumberSolidify(ThinPlates(6)) { GridResolution = SolidifyResolution692, Adaptive = true, StopIfSelfIntersecting = stop };
+                var s = new MeshWindingNumberSolidify(ThinPlates(6)) { GridResolution = SolidifyResolution692, Adaptive = true, StopIfSelfIntersecting = stop, RetryOnSelfIntersections = false };
                 Assert.True(WithUnrepairedContour(() => s.Compute()));
                 return s;
             };
