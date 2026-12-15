@@ -282,12 +282,22 @@ namespace LigniteDesktop
         }
 
         int _dryRunPause;
+        /// <summary> Dozer regrading of a moved track follows the ground within the crawler's grade limit (default) instead of levelling it to the old planum height (the old way, kept for comparison). </summary>
+        public bool ProfileGradedMoves { get; set; } = true;
         /// <summary> Dozers regrade the moved track: always when <see cref="DozerLevelledMoves"/> is on, and for the high dump (Hochschuettung), whose track has to be laid again on older ground behind the dump: it cannot be built by dumping. </summary>
         public bool UsesDozersForMoves => DozerLevelledMoves || Mode == DumpMode.Hochschuettung;
         /// <summary> The track of a dump bench move is usable: as it is, built by the spreader itself, or (where dozers are used) after regrading it, priced by <see cref="LastShiftEarthworkM3"/>. </summary>
         public bool MoveTrackReady(DgmTileStore store, ConveyorSegment bench, float shift, List<int> touched)
             => IsShiftTrackLevel(store, bench, shift) || IsSelfBuiltTrackReady(store, bench, shift)
-               || (UsesDozersForMoves && TryPrepareShiftPlanum(store, bench, shift, touched) && IsShiftTrackLevel(store, bench, shift));
+               || (UsesDozersForMoves && PrepareThenCheck(store, bench, shift, touched));
+
+        bool PrepareThenCheck(DgmTileStore store, ConveyorSegment bench, float shift, List<int> touched)
+        {
+            if (!TryPrepareShiftPlanum(store, bench, shift, touched)) return false;
+            bool ok = ProfileGradedMoves ? IsSelfBuiltTrackReady(store, bench, shift) : IsShiftTrackLevel(store, bench, shift);
+            if (!ok) { _dryRunPause = 600; }   // graded but still not usable (reason in SelfBuiltReason): not graded and priced again every step; the dozer time is charged with the next move
+            return ok;
+        }
         /// <summary> Earthwork (m3, cut + fill, from the dry run) of the last successful <see cref="TryPrepareShiftPlanum"/>; the caller turns it into dozer time. </summary>
         public double LastShiftEarthworkM3 { get; private set; }
         /// <summary> Seconds the spreader waits for the dozers after a dump bench move (earthwork / <see cref="TerrainPlanner.EarthworkRateM3PerHour"/>). </summary>
@@ -315,6 +325,25 @@ namespace LigniteDesktop
             Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
             var belt = new List<Vector2>(); var crawler = new List<Vector2>();
             const int n = 13;
+            if (ProfileGradedMoves) {
+                // follow the ground within the crawler's grade limit instead of levelling to the old planum: far less earthwork on rugged spoil
+                double w0 = store.WidthMetres, h0 = store.HeightMetres;
+                for (int i = 0; i < n; ++i) {
+                    Vector2 pb = dumpBench.SamplePointAt(dumpBench.LengthM * i / (n - 1)) + shift, pc = pb + crawlerOffset;
+                    if (pb.X < 60f || pb.Y < 60f || pb.X > w0 - 60 || pb.Y > h0 - 60 || pc.X < 60f || pc.Y < 60f || pc.X > w0 - 60 || pc.Y > h0 - 60) return false;
+                    belt.Add(pb); crawler.Add(pc);
+                }
+                if (_dryRunPause > 0) { --_dryRunPause; return false; }
+                var dryP = store.Clone();
+                TerrainPlanner.GradeProfileLine(dryP, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out double pcb, out double pfb);
+                TerrainPlanner.GradeProfileLine(dryP, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out double pcc, out double pfc);
+                double priceP = pcb + pfb + pcc + pfc;
+                if (priceP > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                LastShiftEarthworkM3 = priceP;
+                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out _, out _));
+                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out _, out _));
+                return true;
+            }
             double est = 0.0, w = store.WidthMetres, h = store.HeightMetres;
             for (int i = 0; i < n; ++i) {
                 Vector2 pb = dumpBench.SamplePointAt(dumpBench.LengthM * i / (n - 1)) + shift, pc = pb + crawlerOffset;

@@ -2109,5 +2109,22 @@ namespace geometry3Sharp.Tests
             Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));
             Assert.Contains("belt line roughness", sp.SelfBuiltReason);
         }
+
+        [Fact]
+        public void ProfileGrading_FollowsTheGroundWithinTheGradeLimit_AndMovesLessEarthThanLevelling()
+        {
+            double tan10 = Math.Tan(5.0 * Math.PI / 180.0);
+            var storeA = MineTestTerrain.FromFunction(2, (x, y) => 400.0 - tan10 * x);
+            var storeB = MineTestTerrain.FromFunction(2, (x, y) => 400.0 - tan10 * x);
+            var line = new List<Vector2> { new Vector2(300f, 500f), new Vector2(700f, 500f) };
+            TerrainPlanner.GradeProfileLine(storeA, line, 3.18, 8.0, "t", out double cut, out double fill);
+            Assert.True(cut + fill > 0.0);
+            Assert.True(TerrainPlanner.MaxGradeDeg(storeA, TerrainPlanner.Resample(new List<Vector2>(line), 6f)) <= 3.18 + TerrainPlanner.GradeToleranceDeg, "the graded line must keep the grade limit");
+            Assert.True(storeA.EarthworkBySource["t"].cut > 0.0);
+            // levelling the same corridor to one height (the old way) moves far more earth on a 5 deg slope
+            double zMid = storeB.SampleHeight(500f, 500f);
+            storeB.GradeCorridor(line, new List<double> { zMid, zMid }, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cutFlat, out double fillFlat);
+            Assert.True(cut + fill < 0.9 * (cutFlat + fillFlat), $"profile {cut + fill:F0} m3 against levelling {cutFlat + fillFlat:F0} m3");
+        }
     }
 }

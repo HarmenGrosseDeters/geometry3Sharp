@@ -1412,8 +1412,15 @@ namespace LigniteDesktop
                 if (agent.ConsumePassWrapped() || stuck) {
                     if (agent.Mode == DumpMode.Hochschuettung) {
                         // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
-                        float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.MoveTrackReady(store, bench, retreatShift, _dumpPlanumTouched)) {
+                        // the retreat looks for ground that needs no regrading first (24, 48, 72 m back); only when there is none, dozers regrade the first step
+                        float sgn = agent.DumpToRight ? 1f : -1f, retreatShift = 24f * sgn;
+                        bool retreatOk = false;
+                        foreach (float dist in new[] { 24f, 48f, 72f }) {
+                            float cand = dist * sgn;
+                            if (agent.IsShiftTrackLevel(store, bench, cand) || agent.IsSelfBuiltTrackReady(store, bench, cand)) { retreatShift = cand; retreatOk = true; break; }
+                        }
+                        if (!retreatOk) retreatOk = agent.MoveTrackReady(store, bench, retreatShift, _dumpPlanumTouched);
+                        if (retreatOk) {
                             net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);

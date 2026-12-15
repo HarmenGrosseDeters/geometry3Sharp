@@ -372,6 +372,28 @@ namespace LigniteDesktop
             return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
         }
 
+        /// <summary>
+        /// Grades a corridor to a profile that follows the ground within a grade limit (every 15 m, forward and backward clamped to 80 % of <paramref name="maxGradeDeg"/>): the smallest earthwork
+        /// that makes a track traversable, instead of levelling it to a fixed height. Booked under <paramref name="tag"/>; the volumes are returned.
+        /// </summary>
+        public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, out double cutM3, out double fillM3)
+        {
+            cutM3 = 0.0; fillM3 = 0.0;
+            if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
+            var dense = Resample(new List<Vector2>(line), 15f);
+            if (dense.Count < 2) return new List<int>();
+            if (Vector2.Distance(dense[dense.Count - 1], line[line.Count - 1]) > 0.5f) dense.Add(line[line.Count - 1]);
+            double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            int n = dense.Count; var z = new double[n];
+            for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
+                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
+            }
+            s.EarthworkTag = tag;
+            return s.GradeCorridor(dense, z, halfWidthM, EarthworkTanBatter, EarthworkTanBatter, out cutM3, out fillM3);
+        }
+
         static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)
         {
             if (pts.Count <= 2) return pts;
