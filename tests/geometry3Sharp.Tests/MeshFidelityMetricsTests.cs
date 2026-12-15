@@ -917,6 +917,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(full.OuterFaceRounds, again.OuterFaceRounds);
         }
 
+        [Fact]
+        public void OuterFaces_CancelIsAskedInsideARound()
+        {
+            // #2818: besides the start of a round, CancelF is asked after the judging of the round (before its removals), so a cancel costs one phase of a round,
+            // not a whole round; seen as a second poll while the round counter still shows the same round
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            DMesh3 reference = new DMesh3(box);
+            for (int l = 0; l < 15; ++l)
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 15), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
+            MeshFidelityMetrics f = null;
+            var pollsAtRound = new Dictionary<int, int>();
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                CancelF = () => { int r = f.OuterFaceRounds; pollsAtRound[r] = pollsAtRound.TryGetValue(r, out int n) ? n + 1 : 1; return false; } };
+            Assert.True(f.Compute());
+            Assert.True(f.OuterFaceRounds > 3);
+            // round 2 is polled at its start (counter 1, after round 1) and after its judging (counter 2)
+            Assert.True(pollsAtRound[1] >= 2, $"{pollsAtRound[1]} polls with one round done");
+            Assert.True(pollsAtRound[2] >= 2, $"{pollsAtRound[2]} polls with two rounds done");
+            // a cancel at the poll after the judging of round 2 stops before the removals of that round: the rounds are not more than 2
+            int seen = 0, most = 0;
+            MeshFidelityMetrics g = null;
+            g = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false,
+                CancelF = () => { most = Math.Max(most, g.OuterFaceRounds); if (g.OuterFaceRounds == 2) seen++; return g.OuterFaceRounds == 2 && seen >= 1; } };
+            Assert.False(g.Compute());
+            Assert.Equal(2, most);
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void OuterVolumeIoU_NotConverged_NaN()
