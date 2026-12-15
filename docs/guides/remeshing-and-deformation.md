@@ -235,6 +235,8 @@ Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status`
 
 `Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions and `Success` means converged at the scaled handles; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
 
+`BacktrackTrialIterations` (default 0: the trials use `MaxIterations`) limits the iterations of each trial; 20 halves the cost on real meshes (about 3.5x instead of 7x a plain solve) while the check still guarantees the returned mesh, but the returned pose is then less converged and its `Status` is `MaxIterations`.
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)

@@ -38,6 +38,15 @@ namespace g3
             public bool BacktrackToClean = false;
             /// <summary>Number of bisection steps of <see cref="BacktrackToClean"/>, 1 to 20 (resolution 2^-n of the displacement; checked only when <see cref="BacktrackToClean"/> is set). Default 6. The trials start from the default start, not from the caller's initial positions.</summary>
             public int BacktrackSteps = 6;
+            /// <summary>
+            /// Iteration limit of each trial solve of <see cref="BacktrackToClean"/> (checked only when <see cref="BacktrackToClean"/> is set): 0 uses
+            /// <see cref="MaxIterations"/> (default, the behaviour before this option), a positive value limits the trials to that many iterations. A trial only has
+            /// to give a mesh the exact check accepts, so a lower limit keeps the guarantee (every returned mesh is checked) and cuts the cost: on real data
+            /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
+            /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
+            /// is <c>MaxIterations</c> unless it converged earlier. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
+            /// </summary>
+            public int BacktrackTrialIterations = 0;
         }
         /// <summary>Verdict of the optional self-intersection check (<see cref="Settings.CheckSelfIntersections"/>).</summary>
         public enum SelfIntersectionStatus
@@ -214,7 +223,7 @@ namespace g3
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
                    Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
-                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20));
+                   (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20 && Options.BacktrackTrialIterations >= 0));
         }
 
         /// <summary>
@@ -415,7 +424,7 @@ namespace g3
                 double t = 0.5 * (lo + hi);
                 var scaled = new Dictionary<int, Vector3d>(handles.Count);
                 foreach (var h in handles) { Vector3d r = Mesh.GetVertex(h.Key); scaled[h.Key] = r + t * (h.Value - r); }
-                ResultInfo trial = SolveUnchecked(prep, scaled, null);
+                ResultInfo trial = SolveUnchecked(prep, scaled, null, Options.BacktrackTrialIterations);
                 if (trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh)) { best = trial; best.HandleFraction = t; lo = t; }
                 else hi = t;
             }
@@ -424,8 +433,9 @@ namespace g3
             return best;
         }
 
-        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions)
+        ResultInfo SolveUnchecked(Preparation prep, IReadOnlyDictionary<int, Vector3d> handles, IReadOnlyDictionary<int, Vector3d> initialPositions, int iterationLimit = 0)
         {
+            int maxIterations = iterationLimit > 0 ? iterationLimit : Options.MaxIterations;
             var result = new ResultInfo { Status = Status.InvalidInput };
             var ids = prep.Ids; int n = ids.Count; var toIndex = prep.ToIndex;
             if (handles.Count != prep.HandleIds.Count) return result;
@@ -592,7 +602,7 @@ namespace g3
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
             double energyNow;
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
-            for (int iter = 0; iter < Options.MaxIterations; ++iter) {
+            for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
                 double motion = 0;
                 for (int k = 0; k < count; ++k) {
