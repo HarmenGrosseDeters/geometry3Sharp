@@ -1,4 +1,4 @@
-﻿/*******************************************************************************
+/*******************************************************************************
 * Author    :  Angus Johnson                                                   *
 * Date      :  5 November 2025                                                 *
 * Website   :  https://www.angusj.com                                          *
@@ -361,7 +361,10 @@ namespace g3.Clipper2.Vendored
     private readonly List<IntersectNode> _intersectList;
     private readonly VertexPoolList _vertexList;
     private readonly OutRecPoolList _outrecList;
-    private readonly List<long> _scanlineList;
+    private long[] _scanlineHeap;
+    private int _scanlineCount;
+    internal long _scanlineOps;
+    internal int _scanbeamCount;
     private readonly List<HorzSegment> _horzSegList;
     private readonly HorzJoinPoolList _horzJoinList;
     private readonly OutPtPoolList _outPtPool;
@@ -387,7 +390,7 @@ namespace g3.Clipper2.Vendored
       _intersectList = new List<IntersectNode>();
       _vertexList = new VertexPoolList();
       _outrecList = new OutRecPoolList();
-      _scanlineList = new List<long>();
+      _scanlineHeap = Array.Empty<long>();
       _horzSegList = new List<HorzSegment>();
       _horzJoinList = new HorzJoinPoolList();
       _outPtPool = new OutPtPoolList();
@@ -760,7 +763,7 @@ namespace g3.Clipper2.Vendored
     protected void ClearSolutionOnly()
     {
       while (_actives != null) DeleteFromAEL(_actives);
-      _scanlineList.Clear();
+      _scanlineCount = 0;
       DisposeIntersectNodes();
       _outrecList.Clear();
       _horzSegList.Clear();
@@ -789,9 +792,32 @@ namespace g3.Clipper2.Vendored
         _isSortedMinimaList = true;
       }
 
-      _scanlineList.EnsureCapacity(_minimaList.Count);
-      for (int i = _minimaList.Count - 1; i >= 0; i--)
-        _scanlineList.Add(_minimaList[i].vertex.pt.Y);
+      // geometry3Sharp change (#2837): inline binary max-heap instead of sorted List<long>.Insert
+      // (eliminates O(N) MemmoveInternal per InsertScanline while preserving bit-identical pop order).
+      _scanlineCount = 0;
+      _scanlineOps = 0;
+      _scanbeamCount = 0;
+      int minCount = _minimaList.Count;
+      if (minCount > 0)
+      {
+        if (_scanlineHeap.Length < minCount)
+          _scanlineHeap = new long[minCount];
+        long[] heap = _scanlineHeap;
+        int cnt = 0;
+        // _minimaList is sorted descending by Y, which already satisfies the max-heap invariant.
+        long prevY = _minimaList[0].vertex.pt.Y;
+        heap[cnt++] = prevY;
+        for (int i = 1; i < minCount; i++)
+        {
+          long y = _minimaList[i].vertex.pt.Y;
+          if (y != prevY)
+          {
+            heap[cnt++] = y;
+            prevY = y;
+          }
+        }
+        _scanlineCount = cnt;
+      }
 
       _currentBotY = 0;
       _currentLocMin = 0;
@@ -803,26 +829,79 @@ namespace g3.Clipper2.Vendored
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void InsertScanline(long y)
     {
-      int index = _scanlineList.BinarySearch(y);
-      if (index >= 0) return;
-      index = ~index;
-      _scanlineList.Insert(index, y);
+      int idx = _scanlineCount;
+      long[] heap = _scanlineHeap;
+      if (idx > 0 && heap[0] == y) return;
+      if (idx == heap.Length)
+      {
+        int newCap = heap.Length == 0 ? 16 : (heap.Length <= (int.MaxValue >> 1) ? heap.Length << 1 : int.MaxValue);
+        if (newCap <= idx)
+          throw new ClipperLibException("Scanline heap capacity overflow");
+        Array.Resize(ref _scanlineHeap, newCap);
+        heap = _scanlineHeap;
+      }
+      _scanlineCount = idx + 1;
+      long ops = _scanlineOps + 1;
+      while (idx > 0)
+      {
+        int parent = (idx - 1) >> 1;
+        long pv = heap[parent];
+        if (pv >= y) break;
+        heap[idx] = pv;
+        idx = parent;
+        ops++;
+      }
+      heap[idx] = y;
+      _scanlineOps = ops;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool PopScanline(out long y)
     {
-      int cnt = _scanlineList.Count - 1;
-      if (cnt < 0)
+      int cnt = _scanlineCount;
+      if (cnt == 0)
       {
         y = 0;
         return false;
       }
 
-      y = _scanlineList[cnt];
-      _scanlineList.RemoveAt(cnt--);
-      while (cnt >= 0 && y == _scanlineList[cnt])
-        _scanlineList.RemoveAt(cnt--);
+      long[] heap = _scanlineHeap;
+      y = heap[0];
+      long ops = _scanlineOps;
+      do
+      {
+        int last = --cnt;
+        ops++;
+        if (last > 0)
+        {
+          long val = heap[last];
+          int i = 0;
+          int half = last >> 1;
+          while (i < half)
+          {
+            int child = (i << 1) + 1;
+            long cv = heap[child];
+            int right = child + 1;
+            if (right < last)
+            {
+              long rv = heap[right];
+              if (rv > cv)
+              {
+                child = right;
+                cv = rv;
+              }
+            }
+            if (val >= cv) break;
+            heap[i] = cv;
+            i = child;
+            ops++;
+          }
+          heap[i] = val;
+        }
+      } while (cnt > 0 && heap[0] == y);
+      _scanlineCount = cnt;
+      _scanlineOps = ops;
+      _scanbeamCount++;
       return true;
     }
 
