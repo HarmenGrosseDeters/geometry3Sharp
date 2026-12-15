@@ -100,10 +100,21 @@
     <Compile Include="..\..\benchmarks\BooleanComparison\Pinches.cs" Link="ThingiContact\Pinches.cs" />
     <Compile Include="..\..\benchmarks\BooleanComparison\InsideOutDiagnostics.cs" Link="ThingiContact\InsideOutDiagnostics.cs" />
   </ItemGroup>
+  <!-- the in-process A/B of Profile.cs (switch ab: side rows, alternation), run by BooleanComparisonProfileAbTests (#2529); needs System.Text.Json, so net10.0 only -->
+  <ItemGroup Condition="'$(UseNuGetG3)' != 'true' And '$(TargetFramework)' == 'net10.0'">
+    <Compile Include="..\..\benchmarks\BooleanComparison\Profile.cs" Link="ThingiContact\Profile.cs" />
+    <Compile Include="..\..\benchmarks\BooleanComparison\Nary.cs" Link="ThingiContact\Nary.cs" />
+    <Compile Include="..\..\benchmarks\BooleanComparison\BenchMesh.cs" Link="ThingiContact\BenchMesh.cs" />
+    <Compile Include="..\..\benchmarks\net48-compare\NetCompat.cs" Link="ThingiContact\NetCompat.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0'">
+    <Compile Remove="BooleanComparisonProfileAbTests.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="ThingiContactTransformTests.cs" />
     <Compile Remove="BooleanComparisonPinchesTests.cs" />
     <Compile Remove="BooleanComparisonInsideOutDiagnosticsTests.cs" />
+    <Compile Remove="BooleanComparisonProfileAbTests.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(UseNuGetG3)' == 'true'">
     <Compile Remove="BaselineHarnessTests.cs" />
