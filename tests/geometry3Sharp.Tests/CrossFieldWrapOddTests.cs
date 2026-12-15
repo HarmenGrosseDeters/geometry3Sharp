@@ -18,13 +18,13 @@ namespace geometry3Sharp.Tests
             Assert.True(cf.HalfTurnTies > 0 && cf.HalfTurnTies % 2 == 0, "ties " + cf.HalfTurnTies);
         }
 
-        public static IEnumerable<object[]> Frames() => Similarity.Names();
+        // only the frames that scale by a power of two (and keep the angles bit for bit) have an equal tie count to compare
+        public static IEnumerable<object[]> ExactFrames() { foreach (Similarity s in Similarity.All()) if (s.IsExact) yield return new object[] { s.Name }; }
 
-        [Theory, MemberData(nameof(Frames))]
+        [Theory, MemberData(nameof(ExactFrames))]
         public void BoxWithHole_TieCount_IsInvariantUnderExactSimilarities(string name)
         {
             Similarity s = Similarity.ByName(name);
-            if (!s.IsExact) return;
             DMesh3 m = CrossFieldShapes.BoxWithHole();
             Assert.Equal(CrossFieldHalfTurnTieTests.Run(m).HalfTurnTies, CrossFieldHalfTurnTieTests.Run(Invariance.Transformed(m, s)).HalfTurnTies);
         }
@@ -35,9 +35,21 @@ namespace geometry3Sharp.Tests
             DMesh3 m = CrossFieldShapes.BoxWithHole();
             int parallel = CrossFieldHalfTurnTieTests.Run(m).HalfTurnTies;
             Assert.Equal(parallel, CrossFieldHalfTurnTieTests.Run(m).HalfTurnTies);
-            gParallel.SerialOnThisThread = true;
-            try { Assert.Equal(parallel, CrossFieldHalfTurnTieTests.Run(m).HalfTurnTies); }
-            finally { gParallel.SerialOnThisThread = false; }
+            foreach (int order in new[] { 0, -1, 7 }) {
+                gParallel.SerialOnThisThread = true; gParallel.SerialOrderOnThisThread = order;
+                try { Assert.Equal(parallel, CrossFieldHalfTurnTieTests.Run(m).HalfTurnTies); }
+                finally { gParallel.SerialOnThisThread = false; gParallel.SerialOrderOnThisThread = 0; }
+            }
+        }
+
+        [Fact]
+        public void BoxWithHole_TieCount_IsResetByASecondCompute()
+        {
+            var cf = CrossFieldHalfTurnTieTests.Run(CrossFieldShapes.BoxWithHole());
+            int first = cf.HalfTurnTies;
+            Assert.True(first > 0);
+            Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            Assert.Equal(first, cf.HalfTurnTies);   // not accumulated across Compute() calls
         }
 
         [Fact]

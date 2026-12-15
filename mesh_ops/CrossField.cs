@@ -455,6 +455,8 @@ namespace gs
                     if (Math.Abs(de) == Math.PI) fTies[ti2]++;
                     sd += de;
                 }
+                // (the holonomy term sr belongs to this face alone, no partner face adds its negative, so it keeps the plain Wrap; a face on an open
+                // mesh boundary has no partner for its edge ties either, so there a tie is -pi when the raw argument is negative, deterministically)
                 fIndex[tid] = (int)Math.Round((sd + Symmetry * Wrap(sr)) / (2 * Math.PI));
                 fDir[tid] = FaceDirectionFrom(pm, ti2, t, nrm, vE_, vB, phi, mag);
             });
