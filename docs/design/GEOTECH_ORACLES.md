@@ -111,3 +111,17 @@ against the P1 numbers of section 5 (the P1 results must be reproduced bit for b
 
 Weakest points up front: P2 tets are not locking-free in the strict sense (a mixed element would be), only much less prone; the plane-strain-matched Drucker-Prager surface is still
 not Mohr-Coulomb; the stress iteration is the initial-stress method with a fixed elastic stiffness, whose iteration cap defines failure.
+
+## 7. Round 3 results: quadratic tets (`EvaluateFemSsrElastoPlasticP2`, toe-refined meshes, cell sizes in m)
+
+| ID | P1 (section 5) | P2 | Registered | Verdict |
+|---|---|---|---|---|
+| E1 vertical cut (ref 0.766) | 1.015 at 1.25 m (+32 %) | 0.847 / 0.809 / 0.779 at 2.5 / 1.25 / 0.625 m (+10.6 / +5.6 / +1.7 %) | 5 % | **pass on the finest mesh**, converging to the reference |
+| E2 beta 10, D 3 (ref 1.30) | 1.320 | 1.289 / 1.282 (-0.8 / -1.4 %) | 5 % | pass |
+| E3 beta 10, D 2 (ref 1.58) | 1.510 | 1.358 / 1.343 (-14 %) | 5 % | **FAILED, cause not understood**: converged on two meshes, insensitive to domain size (4 H to 8 H in front, 2 H to 4 H behind) and to the stall rule; P1 was nearer by locking luck. Re-check the published N for D = 2 and the depth definition before any conclusion |
+| E4 c-phi vs Bishop (1.62) | 2.67 (+65 %) | 1.586 / 1.624 / 1.579 at 2.5 / 1.25 / 0.625 m (-2.1 / +0.3 / -2.5 %) | -7 % / +15 % | pass on three meshes |
+| R1b real profile (600 m section, Bishop 1.331) | 1.586 (+19 %) | 1.381 / 1.411 on 17 / 11 m cells (+3.7 / +6.0 %) | 10 % | pass |
+
+Locking was the cause of the unsafe-side error: P1 stalls above the reference on every refinement, P2 converges. The 300 m section of section 5 had a failed oracle because the independent
+reference circle (radius 340 m) did not fit the domain; with a 600 m section the P1 error is +19 % and the P2 error +6 %. The kill rule of section 6 did not trigger (P2 within 10 % on E1 and E4).
+Not yet done: the elasto-plastic P2 solver stays **unwired** (E3 open); cost is high (8 s to 2 min for 1-10k tets), so all P2 oracles are Nightly.

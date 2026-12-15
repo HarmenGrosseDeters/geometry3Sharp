@@ -2350,6 +2350,212 @@ namespace LigniteDesktop
             return res;
         }
 
+
+        static readonly (int a, int b)[] P2Edges = { (0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3) };
+
+        /// <summary>
+        /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
+        /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
+        /// </summary>
+        public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
+            TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = true)
+        {
+            var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
+            if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
+            var sw = Stopwatch.StartNew();
+            int nt = mesh.Tets.Count;
+            // P2 nodes: the vertices, then one node per edge
+            var pos = new List<Vector3d>(mesh.Vertices);
+            var edgeNode = new Dictionary<long, int>();
+            var conn = new int[nt * 10];
+            for (int c = 0; c < nt; ++c) {
+                Index4i t = mesh.Tets[c]; int[] v = { t.a, t.b, t.c, t.d };
+                for (int k = 0; k < 4; ++k) conn[10 * c + k] = v[k];
+                for (int e = 0; e < 6; ++e) {
+                    int i = v[P2Edges[e].a], j = v[P2Edges[e].b]; int eLo = Math.Min(i, j), eHi = Math.Max(i, j); long key = ((long)eLo << 32) | (uint)eHi;
+                    if (!edgeNode.TryGetValue(key, out int id)) { id = pos.Count; edgeNode[key] = id; pos.Add(0.5 * (pos[eLo] + pos[eHi])); }
+                    conn[10 * c + 4 + e] = id;
+                }
+            }
+            int nn = pos.Count, ndof = nn * 3;
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue, z0 = double.MaxValue, zMax = double.MinValue;
+            foreach (var v in mesh.Vertices) {
+                if (v.x < x0) x0 = v.x; if (v.x > x1) x1 = v.x;
+                if (v.y < y0) y0 = v.y; if (v.y > y1) y1 = v.y;
+                if (v.z < z0) z0 = v.z; if (v.z > zMax) zMax = v.z;
+            }
+            double tolX = Math.Max(1e-9, (x1 - x0) * 0.02), tolY = Math.Max(1e-9, (y1 - y0) * 0.02), tolZ = Math.Max(1e-9, (zMax - z0) * 0.04);
+            var freeMap = new int[ndof]; int freeCount = 0;
+            for (int i = 0; i < nn; ++i) {
+                Vector3d v = pos[i];
+                bool fx = v.z <= z0 + tolZ || v.x <= x0 + tolX || v.x >= x1 - tolX;
+                bool fy = v.z <= z0 + tolZ || v.y <= y0 + tolY || v.y >= y1 - tolY;
+                bool fz = v.z <= z0 + tolZ;
+                freeMap[3 * i] = fx ? -1 : freeCount++; freeMap[3 * i + 1] = fy ? -1 : freeCount++; freeMap[3 * i + 2] = fz ? -1 : freeCount++;
+            }
+            if (freeCount == 0) { res.Error = "No free DOFs after boundary constraints."; return res; }
+
+            // 4-point rule: barycentric (a, b, b, b) and permutations, weight V/4 each
+            const double ga = 0.5854101966249685, gb = 0.1381966011250105;
+            var gl = new double[4, 4];
+            for (int g = 0; g < 4; ++g) for (int k = 0; k < 4; ++k) gl[g, k] = g == k ? ga : gb;
+            var shape = new double[4, 10];
+            for (int g = 0; g < 4; ++g) {
+                for (int k = 0; k < 4; ++k) shape[g, k] = gl[g, k] * (2.0 * gl[g, k] - 1.0);
+                for (int e = 0; e < 6; ++e) shape[g, 4 + e] = 4.0 * gl[g, P2Edges[e].a] * gl[g, P2Edges[e].b];
+            }
+            var opp = new (int i, int j, int k)[] { (1, 2, 3), (0, 2, 3), (0, 1, 3), (0, 1, 2) };
+            var vol = new double[nt]; var dN = new Vector3d[nt * 40];    // [c, g, node]
+            var lam = new double[nt]; var mu = new double[nt]; var cohe = new double[nt]; var tanPhi = new double[nt];
+            var rhsFull = new double[ndof]; var gradL = new Vector3d[4]; var pts = new Vector3d[4];
+            for (int c = 0; c < nt; ++c) {
+                for (int a = 0; a < 4; ++a) pts[a] = mesh.Vertices[conn[10 * c + a]];
+                double maxEdge = 0.0;
+                for (int a = 0; a < 4; ++a) for (int b = a + 1; b < 4; ++b) maxEdge = Math.Max(maxEdge, pts[a].Distance(pts[b]));
+                double e3 = maxEdge * maxEdge * maxEdge;
+                double v6 = (pts[1] - pts[0]).Cross(pts[2] - pts[0]).Dot(pts[3] - pts[0]) / 6.0;
+                if (e3 <= 0.0 || Math.Abs(v6) <= 1e-12 * e3) { res.DegenerateTetCount++; continue; }
+                bool ok = true;
+                for (int a = 0; a < 4; ++a) {
+                    var (i, j, k) = opp[a];
+                    Vector3d cp = (pts[j] - pts[i]).Cross(pts[k] - pts[i]);
+                    double den = cp.Dot(pts[a] - pts[i]);
+                    if (Math.Abs(den) <= 1e-12 * e3) { ok = false; break; }
+                    gradL[a] = cp / den;
+                }
+                if (!ok) { res.DegenerateTetCount++; continue; }
+                vol[c] = Math.Abs(v6);
+                var props = c < tetProps.Count ? tetProps[c] : LayerPropsForClass(1);
+                double nu = Math.Clamp(props.PoissonRatio, 0.1, 0.45), E = props.YoungsKPa;
+                mu[c] = E / (2.0 * (1.0 + nu)); lam[c] = E * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
+                cohe[c] = props.CohesionKPa; tanPhi[c] = Math.Tan(props.FrictionDeg * Math.PI / 180.0);
+                for (int g = 0; g < 4; ++g) {
+                    double wg = 0.25 * vol[c], uG = 0.0;
+                    if (nodalPorePressureKPa != null) for (int k = 0; k < 4; ++k) uG += gl[g, k] * nodalPorePressureKPa[conn[10 * c + k]];
+                    for (int k = 0; k < 4; ++k) dN[c * 40 + g * 10 + k] = (4.0 * gl[g, k] - 1.0) * gradL[k];
+                    for (int e = 0; e < 6; ++e) { int i = P2Edges[e].a, j = P2Edges[e].b; dN[c * 40 + g * 10 + 4 + e] = 4.0 * (gl[g, i] * gradL[j] + gl[g, j] * gradL[i]); }
+                    for (int a = 0; a < 10; ++a) {
+                        int node = conn[10 * c + a]; Vector3d d = dN[c * 40 + g * 10 + a];
+                        rhsFull[3 * node + 2] -= wg * props.UnitWeightKNPerM3 * shape[g, a];
+                        rhsFull[3 * node] += wg * d.x * uG; rhsFull[3 * node + 1] += wg * d.y * uG; rhsFull[3 * node + 2] += wg * d.z * uG;
+                    }
+                }
+            }
+            double rhsNorm = 0.0;
+            for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsNorm += rhsFull[d] * rhsFull[d];
+            rhsNorm = Math.Sqrt(rhsNorm);
+
+            var chol = new SparseCholesky(freeCount);
+            for (int c = 0; c < nt; ++c) {
+                if (vol[c] <= 0.0) continue;
+                for (int a = 0; a < 10; ++a)
+                    for (int b = a; b < 10; ++b) {
+                        double[] blk = new double[9];
+                        for (int g = 0; g < 4; ++g) {
+                            Vector3d da = dN[c * 40 + g * 10 + a], db = dN[c * 40 + g * 10 + b]; double dot = da.Dot(db), wg = 0.25 * vol[c];
+                            for (int p = 0; p < 3; ++p) for (int q = 0; q < 3; ++q) {
+                                double gap = p == 0 ? da.x : p == 1 ? da.y : da.z, gbq = q == 0 ? db.x : q == 1 ? db.y : db.z;
+                                double gaq = q == 0 ? da.x : q == 1 ? da.y : da.z, gbp = p == 0 ? db.x : p == 1 ? db.y : db.z;
+                                blk[3 * p + q] += wg * (lam[c] * gap * gbq + mu[c] * (gaq * gbp + (p == q ? dot : 0.0)));
+                            }
+                        }
+                        for (int p = 0; p < 3; ++p) for (int q = (a == b) ? p : 0; q < 3; ++q) {
+                            int d1 = freeMap[3 * conn[10 * c + a] + p], d2 = freeMap[3 * conn[10 * c + b] + q];
+                            if (d1 < 0 || d2 < 0) continue;
+                            chol.Add(d1, d2, blk[3 * p + q]);
+                        }
+                    }
+            }
+            if (!chol.Factorize()) { res.FactorizationFailed = true; res.Error = "FEM SSR Cholesky factorization failed (singular stiffness or degenerate elements)."; res.StrengthReductionFactor = double.NaN; return res; }
+
+            var sig = new double[nt * 24]; var disp = new double[ndof];
+            var rFree = new double[freeCount]; var dFree = new double[freeCount]; var fInt = new double[ndof]; var elemF = new double[nt * 30];
+            bool Trial(double F, out int iters, out int yielded, out double maxDisp)
+            {
+                Array.Clear(sig, 0, sig.Length); Array.Clear(disp, 0, disp.Length);
+                iters = 0; yielded = 0; maxDisp = 0.0; double rnMark = double.MaxValue;
+                var alpha = new double[nt]; var kk = new double[nt];
+                for (int c = 0; c < nt; ++c) { double tp = tanPhi[c] / F, den = Math.Sqrt(9.0 + 12.0 * tp * tp); alpha[c] = tp / den; kk[c] = 3.0 * (cohe[c] / F) / den; }
+                for (int it = 1; it <= maxIterations; ++it) {
+                    iters = it;
+                    Array.Clear(fInt, 0, ndof);
+                    System.Threading.Tasks.Parallel.For(0, nt, c => {
+                        if (vol[c] <= 0.0) return;
+                        int eo = c * 30; Array.Clear(elemF, eo, 30);
+                        for (int g = 0; g < 4; ++g) {
+                            int o = (c * 4 + g) * 6; double wg = 0.25 * vol[c];
+                            for (int a = 0; a < 10; ++a) {
+                                Vector3d d = dN[c * 40 + g * 10 + a];
+                                elemF[eo + 3 * a] += wg * (sig[o] * d.x + sig[o + 3] * d.y + sig[o + 5] * d.z);
+                                elemF[eo + 3 * a + 1] += wg * (sig[o + 3] * d.x + sig[o + 1] * d.y + sig[o + 4] * d.z);
+                                elemF[eo + 3 * a + 2] += wg * (sig[o + 5] * d.x + sig[o + 4] * d.y + sig[o + 2] * d.z);
+                            }
+                        }
+                    });
+                    for (int c = 0; c < nt; ++c) {
+                        if (vol[c] <= 0.0) continue;
+                        for (int a = 0; a < 10; ++a) { int node = conn[10 * c + a]; for (int p = 0; p < 3; ++p) fInt[3 * node + p] += elemF[c * 30 + 3 * a + p]; }
+                    }
+                    double rn = 0.0;
+                    for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) { double r = rhsFull[d] - fInt[d]; rFree[freeMap[d]] = r; rn += r * r; }
+                    if (stallRule && it > 200 && it % 100 == 0) { if (rn > 0.94 * rnMark) return false; }
+                    if (stallRule && (it == 100 || (it > 200 && it % 100 == 0))) rnMark = rn;
+                    if (it > 1 && Math.Sqrt(rn) <= residualTol * Math.Max(rhsNorm, 1e-12)) {
+                        double md = 0.0;
+                        for (int i = 0; i < nn; ++i) md = Math.Max(md, disp[3 * i] * disp[3 * i] + disp[3 * i + 1] * disp[3 * i + 1] + disp[3 * i + 2] * disp[3 * i + 2]);
+                        maxDisp = Math.Sqrt(md);
+                        return true;
+                    }
+                    chol.Solve(rFree, dFree);
+                    for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) disp[d] += dFree[freeMap[d]];
+                    int yieldedNow = 0;
+                    System.Threading.Tasks.Parallel.For(0, nt, c => {
+                        if (vol[c] <= 0.0) return;
+                        int yLocal = 0;
+                        for (int g = 0; g < 4; ++g) {
+                            int o = (c * 4 + g) * 6;
+                            double exx = 0, eyy = 0, ezz = 0, gxy = 0, gyz = 0, gzx = 0;
+                            for (int a = 0; a < 10; ++a) {
+                                Vector3d d = dN[c * 40 + g * 10 + a]; int node = conn[10 * c + a];
+                                int fx = freeMap[3 * node], fy = freeMap[3 * node + 1], fz = freeMap[3 * node + 2];
+                                double ux = fx >= 0 ? dFree[fx] : 0.0, uy = fy >= 0 ? dFree[fy] : 0.0, uz = fz >= 0 ? dFree[fz] : 0.0;
+                                exx += d.x * ux; eyy += d.y * uy; ezz += d.z * uz;
+                                gxy += d.y * ux + d.x * uy; gyz += d.z * uy + d.y * uz; gzx += d.x * uz + d.z * ux;
+                            }
+                            double tr = exx + eyy + ezz;
+                            sig[o] += lam[c] * tr + 2.0 * mu[c] * exx; sig[o + 1] += lam[c] * tr + 2.0 * mu[c] * eyy; sig[o + 2] += lam[c] * tr + 2.0 * mu[c] * ezz;
+                            sig[o + 3] += mu[c] * gxy; sig[o + 4] += mu[c] * gyz; sig[o + 5] += mu[c] * gzx;
+                            double p = (sig[o] + sig[o + 1] + sig[o + 2]) / 3.0;
+                            double s0 = sig[o] - p, s1 = sig[o + 1] - p, s2 = sig[o + 2] - p, s3 = sig[o + 3], s4 = sig[o + 4], s5 = sig[o + 5];
+                            double q = Math.Sqrt(Math.Max(0.0, 0.5 * (s0 * s0 + s1 * s1 + s2 * s2) + s3 * s3 + s4 * s4 + s5 * s5));
+                            double target = kk[c] - 3.0 * alpha[c] * p;
+                            if (q > target) {
+                                ++yLocal;
+                                if (target < 0.0 && alpha[c] > 0.0) { p = kk[c] / (3.0 * alpha[c]); sig[o] = sig[o + 1] = sig[o + 2] = p; sig[o + 3] = sig[o + 4] = sig[o + 5] = 0.0; }
+                                else { double f = Math.Max(0.0, target) / q; sig[o] = p + s0 * f; sig[o + 1] = p + s1 * f; sig[o + 2] = p + s2 * f; sig[o + 3] = s3 * f; sig[o + 4] = s4 * f; sig[o + 5] = s5 * f; }
+                            }
+                        }
+                        if (yLocal > 0) System.Threading.Interlocked.Add(ref yieldedNow, yLocal);
+                    });
+                    yielded = yieldedNow;
+                }
+                return false;
+            }
+
+            double lo = 0.2, hi = 8.0;
+            if (!Trial(lo, out int itLo, out int yLo, out double dLo)) { res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res; }
+            int lastY = yLo; double lastD = dLo; int lastIt = itLo;
+            while (hi - lo > fTol) {
+                double mid = 0.5 * (lo + hi);
+                if (Trial(mid, out int it, out int y, out double md)) { lo = mid; lastY = y; lastD = md; lastIt = it; } else hi = mid;
+            }
+            sw.Stop();
+            res.StrengthReductionFactor = lo; res.YieldedTets = lastY; res.MaxDisplacementM = lastD; res.Iterations = lastIt;
+            res.SolveMs = sw.Elapsed.TotalMilliseconds; res.Converged = true; res.Ok = true;
+            return res;
+        }
+
         static TetMesh3 BuildFocusedSlopeTetMesh(double x0, double y0, double x1, double y1, Func<double, double, double> zTopFn, double zBot, out List<GeotechLayerProps> tetProps, Func<double, double, double, GeotechLayerProps> layerLookup)
         {
             const int nx = 5, ny = 4, nz = 3;
