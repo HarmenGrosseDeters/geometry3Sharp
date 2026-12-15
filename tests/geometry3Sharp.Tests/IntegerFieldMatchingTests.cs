@@ -62,5 +62,24 @@ namespace geometry3Sharp.Tests
             // the index of a vertex is known mod 4 only (the unfolded turn wraps); the lifted sum agrees with 4 chi mod 4
             Assert.Equal(0, (((im.IndexSum - 4 * Chi(m)) % 4) + 4) % 4);
         }
+
+        [Theory, MemberData(nameof(Shapes))]
+        public void PairCones_CancelsOppositeConesAndChangesNothingElse(string name)
+        {
+            DMesh3 m = Shape(name);
+            var cf = new CrossField(m); Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            var im = new IntegerFieldMatching(m); Assert.True(im.Compute(cf));
+            int plus = 0, minus = 0; foreach (int v in m.VertexIndices()) { if (im.Index[v] == 1) ++plus; else if (im.Index[v] == -1) ++minus; }
+            double[] before = (double[])im.IndexReal.Clone(); int[] cls = (int[])im.Index.Clone(); int cones0 = im.Cones;
+            double diag = m.GetBounds().DiagonalLength;
+            int pairs = im.PairCones(10 * diag);       // every +1 / -1 pair that can be matched
+            o.WriteLine(name + ": +1 cones " + plus + ", -1 cones " + minus + ", pairs " + pairs + ", cones " + cones0 + " -> " + im.Cones);
+            Assert.Equal(Math.Min(plus, minus), pairs);
+            Assert.Equal(cones0 - 2 * pairs, im.Cones);
+            int changed = 0;
+            foreach (int v in m.VertexIndices()) if (Math.Abs(im.IndexReal[v] - before[v]) > 1e-9) { ++changed; Assert.True(Math.Abs(cls[v]) == 1, "a vertex that was not a unit cone changed"); }
+            Assert.Equal(2 * pairs, changed);
+            foreach (int e in m.EdgeIndices()) Assert.Equal(((im.PLift[e] % 4) + 4) % 4, im.Match[e]);
+        }
     }
 }

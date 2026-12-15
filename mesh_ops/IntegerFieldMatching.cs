@@ -23,6 +23,9 @@ namespace gs
         public int[] Match;
         /// <summary> per edge: the residual of the matching (radians, within +-pi/4) </summary>
         public double[] Residual;
+        /// <summary> per edge: the lifted quarter turns p in -2..2 (the direction .a to .b of GetEdgeT) </summary>
+        public int[] PLift;
+        double[] defectOf; int[] windU, windW;   // per vertex angle defect; per edge the directed edge u -> w of the winding of face GetEdgeT(e).a
         /// <summary> per vertex: the exact cone index in quarter turns before rounding (an integer where the field is integrable) </summary>
         public double[] IndexReal;
         /// <summary> per vertex: the rounded index in quarter turns </summary>
@@ -59,7 +62,7 @@ namespace gs
                 Theta[t] = AngleInFrame(r, n, d / ld);
             }
             Match = new int[maxE]; Residual = new double[maxE];
-            var turn = new double[maxE];   // p pi / 2 per edge in the direction .a to .b
+            PLift = new int[maxE]; windU = new int[maxE]; windW = new int[maxE];
             foreach (int e in m.EdgeIndices()) {
                 Index2i et = m.GetEdgeT(e);
                 if (et.b == DMesh3.InvalidID) { Match[e] = -1; continue; }
@@ -70,21 +73,19 @@ namespace gs
                 int p = (int)Math.Round(delta / (Math.PI / 2));
                 Match[e] = ((p % 4) + 4) % 4;
                 Residual[e] = delta - p * (Math.PI / 2);
-                turn[e] = p * (Math.PI / 2);
+                PLift[e] = p;
             }
-            // vertex index: crossing the edges around the vertex counter-clockwise; an edge is crossed from the face that has it as (w -> v) to the one that has (v -> w)
-            IndexReal = new double[maxV]; Index = new int[maxV]; IndexResidual = new double[maxV];
-            var sum = new double[maxV]; var angle = new double[maxV];
             foreach (int e in m.EdgeIndices()) {
                 Index2i et = m.GetEdgeT(e);
                 if (et.b == DMesh3.InvalidID) return false;   // closed meshes only
                 Index2i ev = m.GetEdgeV(e);   // (DMesh3 stores the two vertices sorted, not in the winding of a face)
-                // the directed edge u -> w as it appears in the winding of the face et.a: that face is left, counter-clockwise about w and clockwise about u
+                // the directed edge u -> w as it appears in the winding of the face et.a: that face is left counter-clockwise about w and clockwise about u
                 Index3i ta = m.GetTriangle(et.a);
                 int u = ev.a, w = ev.b;
                 for (int k = 0; k < 3; ++k) if (ta[k] == ev.b && ta[(k + 1) % 3] == ev.a) { u = ev.b; w = ev.a; }
-                sum[w] -= turn[e]; sum[u] += turn[e];
+                windU[e] = u; windW[e] = w;
             }
+            var angle = new double[maxV];
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
                 for (int k = 0; k < 3; ++k) {
@@ -93,21 +94,77 @@ namespace gs
                     angle[tv[k]] += Math.Atan2(u.Cross(w).Length, u.Dot(w));
                 }
             }
+            defectOf = new double[maxV];
+            foreach (int v in m.VertexIndices()) defectOf[v] = 2 * Math.PI - angle[v];
+            ComputeIndices();
+            return true;
+        }
+
+        /// <summary> the vertex indices from the lifted matchings PLift (call again after PLift changed) </summary>
+        public void ComputeIndices()
+        {
+            DMesh3 m = Mesh; int maxV = m.MaxVertexID;
+            IndexReal = new double[maxV]; Index = new int[maxV]; IndexResidual = new double[maxV];
+            var sum = new double[maxV];
+            foreach (int e in m.EdgeIndices()) { double turn = PLift[e] * (Math.PI / 2); sum[windU[e]] += turn; sum[windW[e]] -= turn; }
             IndexSum = 0; Cones = 0; MaxIndexResidual = 0; OverResidual = 0;
             foreach (int v in m.VertexIndices()) {
-                double defect = 2 * Math.PI - angle[v];
-                double q = (sum[v] + defect) / (Math.PI / 2);
+                double q = (sum[v] + defectOf[v]) / (Math.PI / 2);
                 IndexReal[v] = q;
                 // the unfolded turn around a vertex is only known up to whole turns (the frame angles wrap), so the index is a class mod 4: lifted to -1..2
                 int k = (int)Math.Round(q); k = (((k + 1) % 4) + 4) % 4 - 1;
-                double qm = q - Math.Round(q);
-                IndexResidual[v] = Math.Abs(qm);
+                IndexResidual[v] = Math.Abs(q - Math.Round(q));
                 Index[v] = k;
                 IndexSum += k; if (k != 0) ++Cones;
                 if (IndexResidual[v] > MaxIndexResidual) MaxIndexResidual = IndexResidual[v];
                 if (IndexResidual[v] > 1.0 / 16) ++OverResidual;
             }
-            return true;
+        }
+
+        /// <summary>
+        /// S2: cancels opposite quarter cones (class +1 with class -1) closer than radius (measured along mesh edges): greedy by distance, ties by the
+        /// ids of the two vertices; each cone is used once. A pair is cancelled by changing the matching by one quarter turn along the shortest edge path
+        /// between the two vertices, which changes the holonomy at the two ends only. Returns the number of pairs.
+        /// </summary>
+        public int PairCones(double radius)
+        {
+            DMesh3 m = Mesh;
+            var plus = new List<int>(); var minus = new HashSet<int>();
+            foreach (int v in m.VertexIndices()) { if (Index[v] == 1) plus.Add(v); else if (Index[v] == -1) minus.Add(v); }
+            var cands = new List<(double d, int a, int b, List<int> path)>();
+            foreach (int a in plus) {
+                // Dijkstra over edges within the radius
+                var dist = new Dictionary<int, double> { [a] = 0 }; var prev = new Dictionary<int, int>();
+                var pq = new SortedSet<(double d, int v)> { (0, a) };
+                while (pq.Count > 0) {
+                    var cur = pq.Min; pq.Remove(cur);
+                    if (cur.d > dist[cur.v]) continue;
+                    if (minus.Contains(cur.v)) {
+                        var path = new List<int> { cur.v }; int x = cur.v; while (x != a) { x = prev[x]; path.Add(x); } path.Reverse();
+                        cands.Add((cur.d, a, cur.v, path));
+                    }
+                    foreach (int nb in m.VtxVerticesItr(cur.v)) {
+                        double nd = cur.d + m.GetVertex(cur.v).Distance(m.GetVertex(nb));
+                        if (nd > radius) continue;
+                        if (!dist.TryGetValue(nb, out double od) || nd < od) { dist[nb] = nd; prev[nb] = cur.v; pq.Add((nd, nb)); }
+                    }
+                }
+            }
+            cands.Sort((x, y) => { int c = x.d.CompareTo(y.d); if (c != 0) return c; c = x.a.CompareTo(y.a); return c != 0 ? c : x.b.CompareTo(y.b); });
+            var used = new HashSet<int>(); int pairs = 0;
+            foreach (var c in cands) {
+                if (used.Contains(c.a) || used.Contains(c.b)) continue;
+                used.Add(c.a); used.Add(c.b); ++pairs;
+                for (int i = 0; i + 1 < c.path.Count; ++i) {
+                    int x = c.path[i], y = c.path[i + 1];
+                    int e = m.FindEdge(x, y);
+                    int sgn = windU[e] == x ? 1 : -1;       // the step x -> y runs along the winding direction (u to w) or against it
+                    PLift[e] += -sgn;                        // s * d = -1 at every step: the start loses a quarter, the end gains one, the vertices between cancel
+                    Match[e] = ((PLift[e] % 4) + 4) % 4;
+                }
+            }
+            ComputeIndices();
+            return pairs;
         }
     }
 }
