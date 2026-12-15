@@ -21,25 +21,31 @@ namespace TetCdtReference
         {
             var list = pts.ToList();
             BigIntegerBounds(list, out var lo, out var hi);
-            var span = Math.Max(1L, hi - lo) * 1000000L;
-            long c = (lo + hi) / 2;
+            System.Numerics.BigInteger span = System.Numerics.BigInteger.Max(1, hi - lo) * 1000000;
+            System.Numerics.BigInteger c = (lo + hi) / 2;
             // four far points around the box; Points[0..3] are the far points, input point i is Points[i + 4]
-            Points.Add(Pt.Int(c - span, c - span, c - span));
-            Points.Add(Pt.Int(c + 4 * span, c - span, c - span));
-            Points.Add(Pt.Int(c - span, c + 4 * span, c - span));
-            Points.Add(Pt.Int(c - span, c - span, c + 4 * span));
+            Points.Add(new Pt(c - span, c - span, c - span, 1));
+            Points.Add(new Pt(c + 4 * span, c - span, c - span, 1));
+            Points.Add(new Pt(c - span, c + 4 * span, c - span, 1));
+            Points.Add(new Pt(c - span, c - span, c + 4 * span, 1));
             Points.AddRange(list);
             cells.Add(Orient(0, 1, 2, 3));
             var ord = order ?? Enumerable.Range(0, list.Count).ToList();
             foreach (int i in ord) Insert(i + FarCount);
         }
 
-        static void BigIntegerBounds(List<Pt> l, out long lo, out long hi)
+        static void BigIntegerBounds(List<Pt> l, out System.Numerics.BigInteger lo, out System.Numerics.BigInteger hi)
         {
-            lo = long.MaxValue; hi = long.MinValue;
+            // integer bounds of the box of the points: floor and ceiling of each coordinate, exact (X / W with BigInteger division)
+            lo = default; hi = default; bool first = true;
             foreach (var p in l)
-                foreach (var v in p.ToDouble()) { lo = Math.Min(lo, (long)Math.Floor(v)); hi = Math.Max(hi, (long)Math.Ceiling(v)); }
-            if (lo > hi) { lo = 0; hi = 1; }
+                foreach (var (n, w) in new[] { (p.X, p.W), (p.Y, p.W), (p.Z, p.W) })
+                {
+                    var fl = System.Numerics.BigInteger.Divide(n - (n.Sign < 0 ? w - 1 : 0), w);   // floor for w > 0
+                    var ce = fl + (fl * w == n ? 0 : 1);
+                    if (first || fl < lo) lo = fl; if (first || ce > hi) hi = ce; first = false;
+                }
+            if (first) { lo = 0; hi = 1; }
         }
 
         int[] Orient(int a, int b, int c, int d)
@@ -109,22 +115,6 @@ namespace TetCdtReference
             u += FarCount; v += FarCount;
             foreach (var t in cells) if (Array.IndexOf(t, u) >= 0 && Array.IndexOf(t, v) >= 0) return true;
             return false;
-        }
-
-        /// <summary>Volume check: the cells fill the far tetrahedron (sum of volumes equals its volume), exact.</summary>
-        public bool CellsFillFarTetrahedron()
-        {
-            System.Numerics.BigInteger Vol6(Pt a, Pt b, Pt c, Pt d)
-            {
-                // |det| of (b-a, c-a, d-a) as a rational with denominator aw bw cw dw: numerator via the homogeneous determinant
-                var det = Pt.Det(new System.Numerics.BigInteger[,] { { a.X, a.Y, a.Z, a.W }, { b.X, b.Y, b.Z, b.W }, { c.X, c.Y, c.Z, c.W }, { d.X, d.Y, d.Z, d.W } });
-                return det;
-            }
-            // all far and input points have W = 1 in these cases when inputs are integers; a general check would need a common denominator
-            if (Points.Any(p => !p.W.IsOne)) return true;
-            var total = System.Numerics.BigInteger.Zero;
-            foreach (var t in cells) total += System.Numerics.BigInteger.Abs(Vol6(Points[t[0]], Points[t[1]], Points[t[2]], Points[t[3]]));
-            return total == System.Numerics.BigInteger.Abs(Vol6(Points[0], Points[1], Points[2], Points[3]));
         }
     }
 }

@@ -25,8 +25,12 @@ namespace TetCdtReference
     /// (a possible acute apex): there it is placed on a concentric shell, at distance 2^j from that vertex, 2^j the power of two nearest to half the
     /// length, as in Shewchuk 2002 (Terminator; read in full; papers only). Two segments meeting at the same apex then put their points at the same
     /// radii, and points on the same shell never encroach on each other's diametral balls (cos theta &gt; 1 would be needed). The distance 2^j is
-    /// realised up to a relative error below 2^-60 (an exact square root is irrational; the split point itself is exactly rational and exactly on the
-    /// segment). Reference only: no claim on the number of Steiner points.</summary>
+    /// realised up to a relative error below 2^-60 for segment lengths of at least 2^-40 (an exact square root is irrational; the split point itself is exactly
+    /// rational and exactly on the segment). "Apex" here means any input vertex with two or more segments, not only an acute one; the shell rule is the
+    /// 2D Terminator rule carried over to segments in 3D. **What is and is not argued:** points on the same shell never encroach on each other (the
+    /// necessary part); termination is NOT proven here: points on different shells, segments with both ends at such vertices (those use the midpoint),
+    /// and 3D effects beyond the segment pair are not covered. Termination is tested (200 seeded cases, the unequal-length acute pairs under the
+    /// Gabriel-only rule) and bounded by `Cap` (NotTerminated). Reference only: no claim on the number of Steiner points.</summary>
     public static class Recovery
     {
         public static Mutant Mutation = Mutant.None;
@@ -54,11 +58,16 @@ namespace TetCdtReference
         public static bool Trace;
         /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
         public static bool GabrielOnly;
-        public static int Cap = 200;   // split rounds; reference cases need a handful, an acute pair never finishes
+        public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
 
         public static RecoveryResult Run(IList<Pt> input, IList<(int u, int v)> segments)
         {
             var pts = input.ToList();
+            // the input must be a PLC as far as segments go: crossing, touching and overlapping segments have no recovery (exact test, integer points)
+            if (pts.All(p => p.W.IsOne))
+                for (int i = 0; i < segments.Count; i++)
+                    for (int j = i + 1; j < segments.Count; j++)
+                        if (SegmentsConflict(pts, segments[i], segments[j])) throw new InvalidPlc("segments " + i + " and " + j + " cross, touch or overlap");
             var chains = new List<List<int>>();
             var apex = new int[input.Count];
             foreach (var (u, v) in segments) { apex[u]++; apex[v]++; }
@@ -71,7 +80,8 @@ namespace TetCdtReference
             }
             if (Mutation == Mutant.SplitPresent)
                 for (int s = 0; s < chains.Count; s++) Split(pts, chains, segments, s, 0, 1, 2);
-            for (int iter = 0; iter < Cap; iter++)
+            int splits = 0;
+            for (;;)
             {
                 var dt = new Dt3(pts);
                 var dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList());
@@ -82,12 +92,13 @@ namespace TetCdtReference
                         if (Mutation == Mutant.SkipSplit) continue;
                         if (Accepted(pts, dt, dtRev, chains[s][k], chains[s][k + 1])) continue;
                         if (Mutation == Mutant.AcceptNonDelaunay && Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(chains[s][k], w) && dt.IsEdge(w, chains[s][k + 1]))) continue;   // mutant: a path of two edges will do
+                        if (splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
                         var (sn, sd) = ChooseSplit(pts, chains, s, k, apex);
                         Split(pts, chains, segments, s, k, sn, sd);
+                        splits++;
                         split = true;
                     }
                 if (!split) break;
-                if (iter >= Cap - 1) throw new NotTerminated("recovery cap reached");
             }
             if (Mutation == Mutant.MoveInput) pts[0] = Pt.Lerp(pts[0], Pt.Int(100, 100, 100), 1, 1000);
             return new RecoveryResult { Points = pts, Chains = chains, InputCount = input.Count };

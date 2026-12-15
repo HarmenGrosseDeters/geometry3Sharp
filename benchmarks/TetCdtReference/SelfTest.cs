@@ -13,12 +13,27 @@ namespace TetCdtReference
         public static int Run()
         {
             Predicates();
+            Conflicts();
             RandomCases();
             Cube();
             Schoenhardt();
             Mutants();
             Console.WriteLine(fails == 0 ? "SELFTEST OK" : "SELFTEST FAILED " + fails);
             return fails == 0 ? 0 : 1;
+        }
+
+        static void Conflicts()
+        {
+            var p = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(5, 0, 0), Pt.Int(2, 3, 0), Pt.Int(3, -2, 0), Pt.Int(2, 0, 0), Pt.Int(2, 0, 4), Pt.Int(9, 0, 0), Pt.Int(7, 0, 0), Pt.Int(0, 5, 0), Pt.Int(5, 5, 0), Pt.Int(5, 5, 3) };
+            bool C(int a, int b, int c, int d) { return Recovery.SegmentsConflict(p, (a, b), (c, d)); }
+            Check(!C(0, 1, 0, 2) && !C(0, 1, 1, 2), "segments sharing one endpoint do not conflict");
+            Check(C(0, 1, 2, 3) && C(0, 1, 3, 2), "crossing at parameters 2.6/5 and 3/5, neither a power of two: conflict, whichever way round the second segment is given");
+            Check(C(0, 1, 4, 5), "T-touch: a segment ending in the interior of another conflicts");
+            Check(!C(0, 1, 7, 6) && C(0, 6, 7, 1), "collinear on the x axis: [0,5] and [7,9] do not conflict, [0,9] and [5,7] do (overlap)");
+            Check(!C(0, 1, 1, 6), "collinear segments [0,5] and [5,9] touching only at their shared vertex do not conflict");
+            Check(!C(0, 1, 8, 9) && !C(0, 1, 9, 10), "a parallel separated segment and a skew one do not conflict");
+            bool thrown = false; try { Recovery.Run(p, new List<(int, int)> { (0, 1), (2, 3) }); } catch (InvalidPlc) { thrown = true; }
+            Check(thrown, "Run throws InvalidPlc for crossing segments, before any splitting");
         }
 
         static void Predicates()
@@ -29,6 +44,8 @@ namespace TetCdtReference
             Check(Pt.InSphere(o, y, x, z, new Pt(1, 1, 1, 2)) < 0, "InSphere flips with the orientation of the first four points");
             Check(Pt.Midpoint(Pt.Int(0, 0, 0), Pt.Int(1, 0, 0)).Equals(new Pt(2, 0, 0, 4)), "points are kept in reduced form");
             var big = new Pt(System.Numerics.BigInteger.Pow(10, 30) + 1, 0, 0, 3);
+            var neg = new Pt(-1, -1, -1, -2);
+            Check(neg.Equals(new Pt(1, 1, 1, 2)) && neg.W.Sign > 0 && Pt.InSphere(o, x, y, z, neg) > 0, "a point given with a negative w is normalised (-1/-2 = 1/2: centre of the unit tetrahedron's sphere, inside)");
             Check(Pt.InSphere(o, x, y, z, big) < 0 && Pt.Orient(o, x, y, big) == 0, "BigInteger coordinates (no overflow)");
         }
 
@@ -50,21 +67,14 @@ namespace TetCdtReference
             return (pts, segs);
         }
 
-        static bool ValidSet(List<Pt> pts, List<(int, int)> segs)
-        {
-            for (int i = 0; i < segs.Count; i++) for (int j = i + 1; j < segs.Count; j++) if (Recovery.SegmentsConflict(pts, segs[i], segs[j])) return false;
-            return true;
-        }
-
         // returns (cases run, cases skipped as invalid PLC, failures); cases that hit the cap are counted in `capped` and must contain an acute pair
-        static int cappedLast, cappedNoAcute;
+        static int cappedLast;
         static (int ran, int skipped, List<string> bad) Many(int count, int seed)
         {
-            var rnd = new Random(seed); int ran = 0, skipped = 0; var bad = new List<string>(); cappedLast = 0; cappedNoAcute = 0;
+            var rnd = new Random(seed); int ran = 0, skipped = 0; var bad = new List<string>(); cappedLast = 0;
             for (int c = 0; c < count; c++)
             {
                 var (pts, segs) = RandomCase(rnd);
-                if (!ValidSet(pts, segs)) { skipped++; continue; }   // crossing, touching or overlapping segments: not a PLC, decided exactly before the run
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
@@ -83,7 +93,7 @@ namespace TetCdtReference
         {
             var (ran, skipped, bad) = Many(200, 2026);
             Check(bad.Count == 0 && ran >= 100, "200 seeded random point sets with random segments: " + ran + " terminated and verified, " + skipped + " skipped (invalid PLC), " + cappedLast + " hit the cap, failures " + bad.Count + (bad.Count > 0 ? ": " + bad[0] : ""));
-            // acute pairs: the registered rule needs them to terminate (shell splitting); a 9.65 and a 2.3 degree pair at an input vertex
+            // acute pairs: the registered rule needs them to terminate (shell splitting): 8.1 and 4.9 degree pairs of unequal length at an input vertex
             foreach (var tip in new[] { Pt.Int(70, 10, 0), Pt.Int(35, 3, 0) })
             {
                 // unequal lengths 100 and about 70 (or 35) at 8.1 (or 4.9) degrees: midpoint splitting goes on forever here (the NoShell mutant must hit the cap)
@@ -97,7 +107,7 @@ namespace TetCdtReference
             // collinear grid: a line of points with a segment across it, plus off-line points
             var pts = new List<Pt>(); for (int i = 0; i < 6; i++) pts.Add(Pt.Int(i, 0, 0));
             pts.Add(Pt.Int(2, 3, 1)); pts.Add(Pt.Int(3, 1, 4)); pts.Add(Pt.Int(1, 2, 3));
-            var segs = new List<(int, int)> { (0, 5), (6, 7), (1, 8) };
+            var segs = new List<(int, int)> { (0, 5), (6, 7), (7, 8) };   // (0,5) passes through the input points 1 to 4 (no other segment ends on it: that would be a T-touch, a conflict by the definition used here)
             var res = Recovery.Run(pts, segs);
             var badg = Recovery.Verify(pts, segs, res);
             Check(badg.Count == 0 && res.Chains[0].Count >= 6, "collinear grid: the segment through 4 input points is cut at all of them, checks hold (chain " + res.Chains[0].Count + ", " + string.Join("; ", badg) + ")");
@@ -164,7 +174,14 @@ namespace TetCdtReference
 
         static void Mutants()
         {
-            // each hand mutant must be killed by at least one check of the suite above; the suite is re-run with the mutant switched on
+            // each hand mutant must be killed by at least one check of the suite above; the suite is re-run with the mutant switched on, with a low cap so
+            // that the mutants that never finish (NoShell, SplitPresent loops) are caught quickly
+            int savedCap = Recovery.Cap; Recovery.Cap = 60;
+            try { MutantsInner(); } finally { Recovery.Cap = savedCap; }
+        }
+
+        static void MutantsInner()
+        {
             foreach (Mutant m in Enum.GetValues(typeof(Mutant)))
             {
                 if (m == Mutant.None) continue;
