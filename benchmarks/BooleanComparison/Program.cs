@@ -329,6 +329,7 @@ static class Program
                 ["pair_tests"] = rr.PairTests, ["evaluations"] = rr.Evaluations, ["max_evaluations"] = rr.MaxEvaluations,
                 ["max_pair_tests"] = rr.MaxPairTests, ["pair_budget"] = rr.PairBudget, ["stopped_by_pair_tests"] = rr.StoppedByPairTests,
                 ["exact_pair_tests"] = rr.ExactPairTests,
+                ["initial_intersections"] = rr.InitialIntersections, ["initial_degenerate"] = rr.InitialDegenerate, ["initial_false_contacts"] = rr.InitialFalseContacts,
                 ["triangles_in"] = boolean.Counts.TryGetValue("pieces", out long pc) ? pc : -1,
                 // the two candidate verdicts on what the removal took (#1216): the library's (RemovedResolvable: 256 ulps and
                 // 1e-3 of the thin bound) and the one by ulps alone; and the removed components themselves (the first 50)
