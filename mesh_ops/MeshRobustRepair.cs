@@ -1701,7 +1701,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted };
+                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted, OnStage = ProbeCapture == null ? null : (Action<string, DMesh3>)((n, mm) => probe_capture("st_" + n, mm)) };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
