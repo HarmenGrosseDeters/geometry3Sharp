@@ -165,8 +165,6 @@ namespace gs
         internal const double ConvexInsetMaxToleranceFactor = 1e-2;
         // vertices of the clipped polytope this close (1e-3 d) are one vertex: the points where n nearly concurrent planes meet scatter by the input's noise, up to 4e-8 of an extent
         internal const double ConvexInsetWeldFactor = 1e-3;
-        internal const int ConvexInsetClipAttempts = 4;
-        static bool is_permutation(int n, int step) { int a = n, b = step; while (b != 0) { int t = a % b; a = b; b = t; } return a == 1; }
         // an inset is called empty only if it is empty with the planes moved by this much less, 1e-3 d or tau if that is larger (the vertices of the clipped polytope are only
         // as exact as the input's planes are concurrent); between empty and not, the general path decides
         internal const double ConvexInsetEmptyMarginFactor = 1e-3;
@@ -1863,23 +1861,6 @@ namespace gs
             double margin = Math.Max(ConvexInsetEmptyMarginFactor * dWork, tau);
 
             DMesh3 candidate = clip_inset(normals, bases, dWork, maxCoord, eps, out bool clipEmpty);
-            // (#2764: the welded vertices of the clip depend on the order of the planes; an unclean candidate is clipped again with the planes in other fixed orders, and the first clean one is taken)
-            for (int attempt = 1; attempt < ConvexInsetClipAttempts && !clipEmpty && candidate != null && candidate.TriangleCount > 0
-                && MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true) != ""; ++attempt) {
-                int np = normals.Length;
-                var n2 = new Vector3d[np];
-                var b2 = new double[np];
-                for (int i = 0; i < np; ++i) {
-                    int j = attempt == 1 ? np - 1 - i : (int)(((long)i * (2 * attempt - 1) + attempt) % np);
-                    n2[i] = normals[j];
-                    b2[i] = bases[j];
-                }
-                if (attempt >= 2 && !is_permutation(np, 2 * attempt - 1))
-                    break;
-                DMesh3 again = clip_inset(n2, b2, dWork, maxCoord, eps, out bool emptyAgain);
-                if (again != null && again.TriangleCount > 0 && !emptyAgain)
-                    candidate = again;
-            }
             if (clipEmpty) {
                 // empty: also with the planes moved by the margin less, else the boundary case is the general path's
                 clip_inset(normals, bases, dWork - margin, maxCoord, eps, out bool lessEmpty);
