@@ -56,7 +56,7 @@ namespace g3
             /// (Thingi10K, #2708) 20 iterations cost a median 3.5x a plain 50-iteration solve instead of 7.0x, with 97.8 % of the intersecting motions still
             /// clean at a fraction above 0. The accepted trial is then less converged than a full solve at the same fraction, and its <see cref="ResultInfo.Status"/>
             /// is <c>MaxIterations</c> unless it converged earlier. On the same data the converged pose at the returned fraction is itself clean in 63.7 % of the cases with 20
-            /// iterations and 79.5 % with 50 (the default), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
+            /// iterations and 79.5 % with 50 (the former default of <see cref="MaxIterations"/>, measured before the default became 200 with the energy stop), so the returned pose is certified clean but is not always the ARAP result at that fraction; the lower the limit the more so. The first solve (the requested motion) always uses <see cref="MaxIterations"/>.
             /// </summary>
             public int BacktrackTrialIterations = 0;
         }

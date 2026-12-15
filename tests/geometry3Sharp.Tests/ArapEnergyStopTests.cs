@@ -49,6 +49,8 @@ namespace geometry3Sharp.Tests
             var s = strict.Compute(h);
             var def = new ArapMeshDeformer(mesh).Compute(h);
             Assert.Equal(ArapMeshDeformer.Status.Success, def.Status);
+            Assert.True(def.Mesh.CheckValidity(eFailMode: FailMode.ReturnOnly) && def.Mesh.IsClosed(), "valid closed result (DMesh3 edges are manifold by construction)");
+            foreach (int v in def.Mesh.VertexIndices()) Assert.True(def.Mesh.GetVertex(v).IsFinite);
             Assert.True(def.Iterations <= s.Iterations, $"{def.Iterations} vs {s.Iterations}");
             Assert.True(def.Energy <= s.Energy * 1.001 && def.Energy >= s.Energy * (1 - 1e-12), $"{def.Energy} vs {s.Energy}");
         }

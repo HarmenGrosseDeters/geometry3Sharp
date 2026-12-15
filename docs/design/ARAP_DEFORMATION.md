@@ -57,7 +57,7 @@ Measured with `benchmarks/ArapDeformationBenchmark` (`<nx> <ny> <iterations> [de
 | 400x250 (100k) | rest | 143 | 33.3 s | - |
 | 400x250 (100k) | biharmonic | 116 | 26.8 s | 3.7 s |
 
-- The default limit of 50 stops at a residual of 4.2e-6 on the 100k grid (1.9e-6 on the 10k grid); its energy is within 1.8e-5 (10k: 8e-7) relative of the converged one, so the stop is cosmetic for grids. A limit of 200 or 500 reaches the tolerance (143 iterations).
+- (Measured before the default became 200 with the energy stop, 2026-12-15.) The former default limit of 50 stops at a residual of 4.2e-6 on the 100k grid (1.9e-6 on the 10k grid); its energy is within 1.8e-5 (10k: 8e-7) relative of the converged one, so the stop is cosmetic for grids. A limit of 200 or 500 reaches the tolerance (143 iterations).
 - The plain iteration (depth 0) on the 10k grid is still at a residual of 5.5e-6 after 500 iterations.
 - The warm start saves 1.2x iterations at 100k and nothing at 10k; with the biharmonic solve it is 30.5 s against 33.3 s. It is not worth a setting. Iterations grow slowly with size (89 to 143 for 10x the vertices); the time per iteration grows about 16x, which is the sparse Cholesky. The grid numbers do not call for a multigrid or hierarchical solver.
 
@@ -75,7 +75,7 @@ At 180 deg the accelerated run is at a residual of 7.9e-4 after 50 iterations (e
 Findings:
 1. The necked state is real, not an artefact of the iteration: the plain and the accelerated iteration both slide to it and the energy falls (180 deg: 0.0154 at the start of the slide to 0.0079). It is a lower ARAP energy than the straight twisted bar.
 2. At 135 deg the motion criterion stops on a plateau: depth 5 reports `Success` after 39 iterations at energy 0.01079 (mid radius 0.338), while the plain iteration continues to the necked state with energy 0.00960 (mid radius 0.116). `Success` is the fixed-point residual criterion, not a minimum, for large twists.
-3. The default of 50 iterations is tight from about a 180 deg twist (the bar is still sliding); for grids it is cosmetic (above). The biharmonic start does not help here (a linear interpolation of the displacements shears the bar): 180 deg is still at the limit after 1000 iterations, and 36 against 39 iterations at 135 deg.
+3. The former default of 50 iterations (before 2026-12-15) is tight from about a 180 deg twist (the bar is still sliding); for grids it is cosmetic (above). The biharmonic start does not help here (a linear interpolation of the displacements shears the bar): 180 deg is still at the limit after 1000 iterations, and 36 against 39 iterations at 135 deg.
 
 No default changes are proposed; they would be an owner decision.
 
@@ -108,7 +108,7 @@ On real meshes with sparse point handles (6 farthest-point handles per component
 
 A component falls back to `R_0 = I` (`r_i = q_i`, bit-identical to the previous harmonic start) when it has fewer than 3 handles, when all handle displacements agree within `max(1e-12, 64 * MathUtil.Epsilon * max(1, max|p_h|))` (pure translation, keeping rigid rotations at large translations such as `1e12 * scale` on the Procrustes path), when rest or target handles are collinear (`max perp <= 1e-6`), when the cross-covariance has rank `< 2` (`|s_2| <= 1e-6 |s_1|`), or when any intermediate leaves the finite range. All quantities are computed in the per-component normalized frame, so exact power-of-two `Similarity.All()` invariance and `Prepare`/`Solve` concurrency remain bit-identical.
 
-Measured with `dotnet run --project benchmarks/RealDataModulesThingi -c Release -- --only arap <plan.jsonl> <out.jsonl>` on the first 36 Thingi10K models (`SEED = 20261212`, `<= 60000` tris, default `MaxIterations = 50`):
+Measured with `dotnet run --project benchmarks/RealDataModulesThingi -c Release -- --only arap <plan.jsonl> <out.jsonl>` on the first 36 Thingi10K models (`SEED = 20261212`, `<= 60000` tris, `MaxIterations = 50`, the default before 2026-12-15):
 - **Rigid motion (20–60 deg + translation):** `Success` rises from `1/36` to `36/36`; `err/diag` drops from p50 `1.33e-2` (max `2.99e-1`, `28/36` above `1e-3`) to p50 `4.09e-16` (max `4.88e-15`, `0/36` above `1e-3`), and energy from p50 `9.95e-7` to p50 `1.20e-28` (max `1.31e-22`).
 - **Translation:** `36/36` `Success`, bit-identical to before.
 - **Previously converging cases:** `271300` rigid (`6.28e-8 -> 4.11e-16`) and `237630` bend (`45 -> 44` iterations, same energy `3.74069e-3`, `0` flips) both improve or match; no previously converging case regresses.
@@ -128,7 +128,7 @@ Measured on the 5 slow bend models from #2655 (`benchmarks/RealDataModulesThingi
 | 121869 | 10236 | 1000 | >1000 -> >1000 | 820 -> 11 | 1821 -> 1012 | 3.55055e-4 -> 3.54637e-4 | 3.26393e-4 -> 3.26374e-4 | 38260 -> 22055 |
 | 49208 | 12828 | 1000 | >1000 -> >1000 | 717 -> 28 | 1718 -> 1029 | 1.41630e-5 -> 1.40829e-5 | 1.12172e-5 -> 1.12163e-5 | 40027 -> 25460 |
 
-Across all 36 Thingi10K models (`benchmarks/RealDataModulesThingi`, default `MaxIterations = 50`), every previously converging case matches (`271300` rigid `Success` at `6.28e-8`, `237630` bend `Success` in `45` iters, `36/36` translations bit-identical); on non-converged bends at 50 iterations, `12` reach lower energy (`> 0.01 %`, up to `-0.76 %`) and `6` are slightly higher (`161092` `+0.348 %`, `472165` `+0.345 %`, `472183` `+0.052 %`, `118301` `+0.034 %`, `579371` `+0.018 %`, `153959` `+0.016 %`; all still `MaxIterations`).
+Across all 36 Thingi10K models (`benchmarks/RealDataModulesThingi`, `MaxIterations = 50`, the default before 2026-12-15), every previously converging case matches (`271300` rigid `Success` at `6.28e-8`, `237630` bend `Success` in `45` iters, `36/36` translations bit-identical); on non-converged bends at 50 iterations, `12` reach lower energy (`> 0.01 %`, up to `-0.76 %`) and `6` are slightly higher (`161092` `+0.348 %`, `472165` `+0.345 %`, `472183` `+0.052 %`, `118301` `+0.034 %`, `579371` `+0.018 %`, `153959` `+0.016 %`; all still `MaxIterations`).
 
 ## Energy-based stop (#2655)
 
