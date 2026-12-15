@@ -67,7 +67,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
-| [MedialAxisPruningSpike](MedialAxisPruningSpike/README.md) | Research track 3 spike: carried-volume/flow vs. length, lambda-medial axis, theta-SMA, and `MeshWallThickness.InscribedSphere` medial-axis pruning on procedural canaries and Thingi10K under noise and remeshing |
+| [MedialAxisPruningSpike](MedialAxisPruningSpike/README.md) | Research track 3 spike: carried-volume/flow vs. length, lambda-medial axis, theta-SMA, and `MeshWallThickness.InscribedSphere` medial-axis pruning on procedural canaries and Thingi10K under noise and remeshing; verdict: Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518) |
 | [SharpFeatureProbe](SharpFeatureProbe/README.md) | Measure-first probe for sharp-feature recovery in `MeshAlphaWrap` |
 | [SolidifyBenchmark](SolidifyBenchmark/README.md) | Time and result hashes for `MeshWindingNumberSolidify` |
 | [ReducerBenchmark](ReducerBenchmark/README.md) | Cost of certified deviation bounds (`Reducer.MaxDeviation`, `TriangleDeviationBounds`) and fold-over checks |

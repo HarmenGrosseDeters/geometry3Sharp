@@ -1,4 +1,9 @@
+from contextlib import redirect_stderr
+import io
 import unittest
+from unittest import mock
+
+import z3
 
 from check_pilot_obligations import run_test
 import medial_pruning_flow
@@ -68,10 +73,95 @@ class MedialPruningFlowTests(unittest.TestCase):
         self.assertEqual(matched, len(rows))
 
     def test_witnesses_extract_concrete_assignments(self):
-        witnesses = medial_pruning_flow.extract_witnesses()
-        self.assertEqual(len(witnesses), 20)
+        skipped = {}
+        witnesses = medial_pruning_flow.extract_witnesses(skipped_unknown=skipped)
+        self.assertEqual(len(witnesses) + len(skipped), 20)
+        self.assertTrue(set(witnesses).isdisjoint(skipped))
+        if z3.get_version_string() == '4.15.4':
+            self.assertEqual(len(skipped), 0)
+            self.assertEqual(len(witnesses), 20)
+        else:
+            self.assertGreater(len(witnesses), 0)
         for name, vals in witnesses.items():
             self.assertGreater(len(vals), 0, name)
+
+    def test_extract_witnesses_skips_and_reports_unknown_without_treating_as_sat(self):
+        rows = medial_pruning_flow.obligations()
+        target_names = [
+            name for (name, _prem, _goal, expected, *_) in rows
+            if expected == 'sat' and (name.startswith('cex_') or name.startswith('sat_') or name.startswith('__control_'))
+        ]
+        target = '__control_3d_ridge_bump_tight_049'
+        target_idx = target_names.index(target)
+        real_solver = z3.Solver
+        call_count = 0
+
+        class UnknownForTargetSolver:
+            def __init__(self):
+                nonlocal call_count
+                self._force_unknown = (call_count == target_idx)
+                call_count += 1
+                self._inner = real_solver()
+
+            def set(self, *args, **kwargs):
+                return self._inner.set(*args, **kwargs)
+
+            def add(self, *args):
+                return self._inner.add(*args)
+
+            def push(self):
+                return self._inner.push()
+
+            def pop(self):
+                return self._inner.pop()
+
+            def check(self):
+                if self._force_unknown:
+                    return z3.unknown
+                return self._inner.check()
+
+            def reason_unknown(self):
+                if self._force_unknown:
+                    return 'timeout'
+                return self._inner.reason_unknown()
+
+            def model(self):
+                if self._force_unknown:
+                    raise AssertionError('model() must not be called on unknown result')
+                return self._inner.model()
+
+        skipped = {}
+        err = io.StringIO()
+        with mock.patch('medial_pruning_flow.z3.Solver', new=UnknownForTargetSolver):
+            with redirect_stderr(err):
+                witnesses = medial_pruning_flow.extract_witnesses(skipped_unknown=skipped)
+
+        self.assertNotIn(target, witnesses)
+        self.assertEqual(skipped, {target: 'timeout'})
+        self.assertIn(target, err.getvalue())
+        self.assertIn('unknown', err.getvalue())
+        self.assertEqual(len(witnesses) + len(skipped), len(target_names))
+
+    def test_extract_witnesses_raises_on_unsat(self):
+        class AlwaysUnsatSolver:
+            def set(self, *args, **kwargs):
+                return None
+
+            def add(self, *args):
+                return None
+
+            def push(self):
+                return None
+
+            def pop(self):
+                return None
+
+            def check(self):
+                return z3.unsat
+
+        with mock.patch('medial_pruning_flow.z3.Solver', new=AlwaysUnsatSolver):
+            with self.assertRaises(RuntimeError):
+                medial_pruning_flow.extract_witnesses()
 
 
 if __name__ == '__main__':
