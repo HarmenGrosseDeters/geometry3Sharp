@@ -94,6 +94,8 @@ static class Program
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
+            // (stderr marker: a case that times out in the measures below has no row, and this line tells Apply() from the measures)
+            Console.Error.WriteLine("apply_done ms=" + sw.ElapsedMilliseconds + " ok=" + ok + " path=" + repair.ResultPath);
             row["apply"] = ok;
             row["path"] = repair.ResultPath.ToString();
             row["reason"] = Head(repair.ResultReason);
@@ -107,6 +109,15 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            // the alpha wrap fallback's size record (#2430: is the wrap's output far larger than the input?): triangles before the simplification, the used alpha and
+            // offset relative to the diagonal, and whether the result is the simplified wrap
+            if (repair.AlphaWrap != null) {
+                row["wrap_tris_raw"] = repair.AlphaWrapTriangles;
+                row["wrap_alpha_rel"] = repair.AlphaWrap.UsedAlpha / diag;
+                row["wrap_offset_rel"] = repair.AlphaWrap.UsedOffset / diag;
+                row["wrap_simplified"] = repair.AlphaWrapSimplified;
+                row["wrap_coarsening"] = repair.AlphaWrapCoarsening;
+            }
             DMesh3 result = repair.Mesh;
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
