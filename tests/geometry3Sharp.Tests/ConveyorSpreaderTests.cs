@@ -666,6 +666,220 @@ namespace geometry3Sharp.Tests
             Assert.Equal(DumpMode.Hochschuettung, coord.Spreaders[0].agent.Mode);
             Assert.InRange(Vector2.Distance(coord.Spreaders[0].dumpBench.Points[0], new Vector2(280f, 480f)), 0f, 5f);
         }
+
+        [Fact]
+        public void SpreaderAgent_TraversesBenchWithLocalDitch_ButStopsAtRealWall()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 150, flatZ: 40.0, tiles: 1);
+            double span = store.ZMax - store.ZMin;
+            var touched = new HashSet<int>();
+            // Local 3.2 m deep, 8 m wide drainage trench crossing the bench at x = 414..421 (1 m DGM feature)
+            for (int y = 320; y <= 460; ++y)
+                for (int x = 414; x <= 421; ++x)
+                    store.ApplyCutHeight(x, y, 36.8, span, touched, out _, book: false);
+
+            var line = new List<Vector2> { new Vector2(200f, 400f), new Vector2(700f, 400f) };
+            var bsw = new ConveyorNode("bsw", ConveyorNodeKind.TripperCarBsw, line[0], 40f);
+            var seg = new ConveyorSegment("Kippstrossenband Absetzer_1", bsw, bsw, line, isShiftable: true);
+            var agent = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = SpreaderAgent.HighDumpLiftM, DumpToRight = true };
+            agent.ResetToConveyor(store, seg);
+
+            Assert.True(agent.IsBenchTraversable(store, seg),
+                "A local 3.2 m drainage trench must not halt spreader travel along a flat bench.");
+
+            // Genuine -24 m steep bench drop-off cutting across the belt at x = 560..600 must strictly stop travel
+            for (int y = 340; y <= 460; ++y)
+                for (int x = 560; x <= 600; ++x)
+                    store.ApplyCutHeight(x, y, 16.0, span, touched, out _, book: false);
+
+            Assert.False(agent.IsBenchTraversable(store, seg),
+                "A genuine 24 m bench wall/drop-off must be rejected by IsBenchTraversable.");
+        }
+
+        [Fact]
+        public void SpreaderAgent_ComputeRetreatShiftM_ScalesWithLiftAndRepose()
+        {
+            double lowLift = SpreaderAgent.ComputeRetreatShiftM(6.0, materialClass: 1);
+            double highLift = SpreaderAgent.ComputeRetreatShiftM(14.0, materialClass: 1);
+            double clay = SpreaderAgent.ComputeRetreatShiftM(10.0, materialClass: 2);
+            double gravel = SpreaderAgent.ComputeRetreatShiftM(10.0, materialClass: 4);
+
+            Assert.InRange(lowLift, 6.0, 20.0);
+            Assert.InRange(highLift, 6.0, 20.0);
+            Assert.True(highLift > lowLift + 2.0, $"Expected higher lift to widen cone-overlap shift ({lowLift:F2} vs {highLift:F2} m).");
+            Assert.True(clay > gravel + 1.0, $"Expected flatter clay repose to widen retreat shift ({clay:F2} vs {gravel:F2} m).");
+        }
+
+        [Fact]
+        public void SpreaderAgent_PlannedTargetZ_CapsMoundHeightAcrossShifts()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 150, flatZ: 44.0, tiles: 1);
+            double span = store.ZMax - store.ZMin;
+            var touched = new HashSet<int>();
+            // Carve the initial bench + dump side (south = -Y for eastbound DumpToRight) down to 40 m,
+            // leaving a +4 m higher terrace at 44 m just behind the belt (y >= 408)
+            for (int y = 180; y <= 407; ++y)
+                for (int x = 160; x <= 740; ++x)
+                    store.ApplyCutHeight(x, y, 40.0, span, touched, out _, book: false);
+
+            var line = new List<Vector2> { new Vector2(200f, 400f), new Vector2(700f, 400f) };
+            var net = new ConveyorNetwork();
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(250f, 800f), new List<Vector2> { new Vector2(250f, 800f), new Vector2(550f, 800f) }, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", line) },
+                new Vector2(850f, 850f), new Vector2(800f, 600f), new List<bool> { true });
+
+            var bench = net.DumpBenchBySpreaderId["Absetzer_1"];
+            var agent = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = SpreaderAgent.HighDumpLiftM, DumpToRight = true };
+            agent.ResetToConveyor(store, bench);
+            double planned = agent.PlannedTargetZ;
+            Assert.InRange(planned, 49.9, 50.1);
+
+            // Shift conveyor onto the +4 m higher terrace and verify EffectiveTargetZ stays capped at PlannedTargetZ
+            net.ShiftDumpConveyor(store, "Absetzer_1", 15f);
+            agent.RefreshBenchPlanum(store, bench);
+            agent.SyncPoseFromBsw(store, bench);
+            Assert.True(agent.BenchPlanumZ > 43.0);
+            Assert.True(agent.EffectiveTargetZ() <= planned + 1e-6,
+                $"Expected EffectiveTargetZ ({agent.EffectiveTargetZ():F2} m) <= PlannedTargetZ ({planned:F2} m).");
+
+            agent.ReceiveOverburden(1, 25_000.0);
+            agent.Step(20.0, store, bench, out _, flushAll: true);
+            Vector2 tip = agent.DischargeTip;
+            double maxZ = double.NegativeInfinity;
+            for (int dy = -60; dy <= 60; dy += 2)
+                for (int dx = -60; dx <= 60; dx += 2)
+                    maxZ = Math.Max(maxZ, store.SampleHeight(Math.Clamp(tip.X + dx, 10f, 990f), Math.Clamp(tip.Y + dy, 10f, 990f)));
+            Assert.True(maxZ <= planned + 0.15, $"Mound height {maxZ:F2} m exceeded PlannedTargetZ {planned:F2} m.");
+        }
+
+        [Fact]
+        public void AutoMineCoordinator_BuildPrimaryPitMask_ExcludesRimDespiteExternalSpoilPeak()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 300, flatZ: 90.0, tiles: 1);
+            // Carve a deep pit basin around (500, 500)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 190.0, 10.0, 90.0, 1.2, out _);
+            // Raise an external spoil hill (like Sophienhoehe) to +220 m on the far corner
+            double span = store.ZMax - store.ZMin;
+            var touched = new HashSet<int>();
+            for (int y = 780; y < 980; ++y)
+                for (int x = 780; x < 980; ++x)
+                    store.ApplyCutHeight(x, y, 220.0, span, touched, out _, book: false);
+
+            var mask = AutoMineCoordinator.BuildPrimaryPitMask(store, stepM: 40f, depthThresholdM: 12f);
+            Assert.True(mask.HasPit);
+            Assert.True(mask.ContainsPit(500f, 500f), "Pit interior must be inside PrimaryPitMask.");
+            Assert.False(mask.ContainsPit(120f, 120f), "Unmined flat rim must be excluded even with a tall external spoil peak.");
+            Assert.False(mask.ContainsPit(880f, 880f), "External spoil peak must be excluded from PrimaryPitMask.");
+        }
+
+        [Fact]
+        public void ConveyorNetwork_BuildMultiTopology_KeepsLinkBeltOutsideDumpConeStrip()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 150, flatZ: 40.0, tiles: 1);
+            var net = new ConveyorNetwork();
+            var excLine = new List<Vector2> { new Vector2(720f, 250f), new Vector2(720f, 650f) };
+            var dump1 = new List<Vector2> { new Vector2(220f, 250f), new Vector2(220f, 650f) };
+            var dump2 = new List<Vector2> { new Vector2(400f, 250f), new Vector2(400f, 650f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", excLine[0], excLine, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump1), ("Absetzer_2", dump2) },
+                new Vector2(880f, 880f), new Vector2(750f, 800f), new List<bool> { true, true });
+
+            var sp2 = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = SpreaderAgent.HighDumpLiftM, DumpToRight = true };
+            var bench2 = net.DumpBenchBySpreaderId["Absetzer_2"];
+            sp2.ResetToConveyor(store, bench2);
+            Vector2 dir = Vector2.Normalize(bench2.Points[bench2.Points.Count - 1] - bench2.Points[0]);
+            Vector2 rightNormal = new Vector2(dir.Y, -dir.X);
+            double minLinkDist = double.PositiveInfinity;
+            for (double d = 20.0; d <= bench2.LengthM - 20.0; d += 25.0) {
+                Vector2 bswPt = bench2.SamplePointAt(d);
+                Vector2 tipPt = bswPt + rightNormal * (float)(SpreaderAgent.BridgeLengthM + SpreaderAgent.BoomLengthM);
+                minLinkDist = Math.Min(minLinkDist, net.DistanceToSpreaderLinkBelt("Absetzer_2", tipPt));
+            }
+            Assert.True(minLinkDist > 8.0,
+                $"Expected Absetzer_2 discharge tip outside the 8 m protected link-belt strip, got {minLinkDist:F1} m.");
+        }
+
+        [Fact]
+        public void ConveyorNetwork_LengthIndependentLoadAndRoundRobin_SharesSandWithoutCrossClassFailover()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 150, flatZ: 40.0, tiles: 1);
+            var net = new ConveyorNetwork();
+            // Place Absetzer_2 much farther from Bandverteiler than Absetzer_1 so link-belt lengths differ strongly
+            var excLine = new List<Vector2> { new Vector2(760f, 700f), new Vector2(760f, 880f) };
+            var dump1 = new List<Vector2> { new Vector2(620f, 520f), new Vector2(620f, 700f) };
+            var dump2 = new List<Vector2> { new Vector2(120f, 120f), new Vector2(120f, 300f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", excLine[0], excLine, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", dump1), ("Absetzer_2", dump2) },
+                new Vector2(880f, 880f), new Vector2(700f, 620f), new List<bool> { true, true });
+
+            var sp1 = new SpreaderAgent { BufferBankM3 = double.MaxValue };
+            var sp2 = new SpreaderAgent { BufferBankM3 = double.MaxValue };
+            sp1.ResetToConveyor(store, net.DumpBenchBySpreaderId["Absetzer_1"]);
+            sp2.ResetToConveyor(store, net.DumpBenchBySpreaderId["Absetzer_2"]);
+            SpreaderAgent Resolve(string id) => id == "Absetzer_1" ? sp1 : sp2;
+
+            // Feed sand (class 1) continuously: both spreaders must receive substantial volume despite unequal link-belt lengths
+            double fedSand = 0;
+            for (int i = 0; i < 400; ++i) {
+                if (i % 5 == 0 && net.CanAcceptCut("Bagger_1")) {
+                    net.EnqueueCut(new double[] { 0, 200, 0, 0, 0 }, "Bagger_1");
+                    fedSand += 200;
+                }
+                net.Step(10.0, Resolve);
+            }
+            // Drain all in-flight sand before testing strict clay separation
+            for (int i = 0; i < 200; ++i) net.Step(10.0, Resolve);
+            Assert.True(sp1.ReceivedBankM3 > 0.25 * fedSand, $"Absetzer_1 starved on sand: {sp1.ReceivedBankM3:F0} / {fedSand:F0}");
+            Assert.True(sp2.ReceivedBankM3 > 0.25 * fedSand, $"Absetzer_2 starved on sand despite longer link belt: {sp2.ReceivedBankM3:F0} / {fedSand:F0}");
+
+            // Strict geotechnical separation without failover: even when Absetzer_1 is full/blocked, clay (class 2) must NEVER go to Absetzer_2
+            double sp2BeforeClay = sp2.ReceivedBankM3;
+            sp1.BufferBankM3 = 10.0; // full -> CanReceive == false
+            net.EnqueueCut(new double[] { 0, 0, 150, 0, 0 }, "Bagger_1");
+            for (int i = 0; i < 200; ++i) net.Step(10.0, Resolve);
+            Assert.Equal(sp2BeforeClay, sp2.ReceivedBankM3, 6);
+            // Conservation: every enqueued bank m3 is either delivered or still in transit on the belts
+            Assert.Equal(net.TotalEnqueuedBankM3, net.OverburdenDeliveredBankM3 + net.OverburdenInTransitBankM3, 6);
+        }
+
+        [Fact]
+        public void SpreaderAgent_CoversFullBenchAndShifts_WhenHochschuettungStretchFills()
+        {
+            var store = DgmTileStore.CreateFlatForTest(-100, 150, flatZ: 40.0, tiles: 1);
+            var net = new ConveyorNetwork();
+            var line = new List<Vector2> { new Vector2(220f, 380f), new Vector2(620f, 380f) };
+            net.BuildMultiTopology(store,
+                new List<(string, Vector2, IReadOnlyList<Vector2>, bool)> { ("Bagger_1", new Vector2(250f, 820f), new List<Vector2> { new Vector2(250f, 820f), new Vector2(550f, 820f) }, true) },
+                new List<(string, IReadOnlyList<Vector2>)> { ("Absetzer_1", line) },
+                new Vector2(880f, 880f), new Vector2(800f, 700f), new List<bool> { true });
+
+            var bench = net.DumpBenchBySpreaderId["Absetzer_1"];
+            var agent = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = SpreaderAgent.HighDumpLiftM, DumpToRight = true };
+            agent.ResetToConveyor(store, bench);
+
+            int shifts = 0;
+            double planned = agent.PlannedTargetZ;
+            for (int step = 0; step < 3000; ++step) {
+                if (agent.CanReceive) agent.ReceiveOverburden(1, 200.0);
+                agent.Step(6.0, store, bench, out _);
+                if (agent.ConsumePassWrapped()) {
+                    float shift = (float)SpreaderAgent.ComputeRetreatShiftM(agent.TargetLiftM, agent.LastMaterialClass);
+                    Assert.True(agent.IsShiftTrackLevel(store, bench, shift));
+                    net.ShiftDumpConveyor(store, "Absetzer_1", shift);
+                    agent.RefreshBenchPlanum(store, bench);
+                    agent.SyncPoseFromBsw(store, bench);
+                    shifts++;
+                }
+            }
+            double usable = bench.LengthM - 2.0 * Math.Min(20.0, bench.LengthM * 0.1);
+            double spanFrac = (agent.MaxObservedBswDistM - agent.MinObservedBswDistM) / Math.Max(1.0, usable);
+            Assert.True(spanFrac >= 0.90, $"Expected spreader to cover >= 90% of its dump bench, got {spanFrac * 100.0:F1}%.");
+            Assert.True(shifts > 0, $"Expected Hochschuettung bench to shift once its stretch filled, got shifts = {shifts}.");
+            Assert.True(agent.EffectiveTargetZ() <= planned + 1e-6);
+        }
     }
 
     /// <summary> Mass balance of the mine demo: what was requested for the dump versus what the terrain actually received. </summary>
