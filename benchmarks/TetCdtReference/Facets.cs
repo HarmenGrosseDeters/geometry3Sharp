@@ -22,12 +22,12 @@ namespace TetCdtReference
 
         public sealed class Unresolved : Exception { public Unresolved(string m) : base(m) { } }
 
-        sealed class Facet
+        internal sealed class Facet
         {
             public int A, B, C; public Pt E;   // E: an integer point off the facet plane (a + normal), for the in-plane edge tests
         }
 
-        static Facet MakeFacet(IList<Pt> p, (int, int, int) t)
+        internal static Facet MakeFacet(IList<Pt> p, (int, int, int) t)
         {
             Pt a = p[t.Item1], b = p[t.Item2], c = p[t.Item3];
             if (!a.W.IsOne || !b.W.IsOne || !c.W.IsOne) throw new ArgumentException("integer input triangles only");
@@ -322,6 +322,9 @@ namespace TetCdtReference
             if (x > y) (x, y) = (y, x); if (y > z) (y, z) = (z, y); if (x > y) (x, y) = (y, x);
             return (x, y, z);
         }
+        /// <summary>Area (projected along the dominant axis of the reference triangle) of triangle (x,y,z) as a fraction.</summary>
+        internal static (BigInteger, BigInteger) AreaOf(Pt x, Pt y, Pt z, Pt ra, Pt rb, Pt rc) { return Area2(x, y, z, DominantAxis(ra, rb, rc)); }
+
         static int DominantAxis(Pt a, Pt b, Pt c)
         {
             BigInteger ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z, vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;

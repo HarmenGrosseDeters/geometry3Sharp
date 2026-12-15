@@ -64,6 +64,9 @@ namespace LigniteDesktop
         public int TerraceCount { get; private set; } = 1;
         public double ActiveTerraceFloorZ { get; private set; }
         public double ActiveTerraceTopZ { get; private set; }
+        /// <summary> highest level the wheel reaches from this station (stand + high window): every cut's top is here, so no cut runs under ground the
+        /// wheel can reach; ground above it cannot be dug from this stand (the cutter refuses a cut that would leave it overhanging) </summary>
+        public double StationReachTopZ { get; private set; }
         public double StationCrestZ { get; private set; }
         public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
         public bool IsCoalTargeted { get; set; }
@@ -309,6 +312,7 @@ namespace LigniteDesktop
             TerraceIndex = 0;
             TerraceCount = _terraceFloors.Count;
             StationCrestZ = zCrest;
+            StationReachTopZ = maxTopZ;
             ActiveTerraceTopZ = zCrest;
             ActiveTerraceFloorZ = _terraceFloors[0];
             _terracesInitialized = true;
@@ -495,7 +499,9 @@ namespace LigniteDesktop
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
 
-            double window = Math.Max(1.0, ActiveTerraceTopZ - ActiveTerraceFloorZ + 1.0);
+            // the cut reaches from the active terrace floor up to the wheel's reach top (not just to the terrace top): the slices above were cut first (top-down),
+            // so this adds only ground they left, and the cut's top never runs under ground the wheel can reach (no roof is planned; see ExactDigWorld.OverhangArea)
+            double window = Math.Max(1.0, Math.Max(StationReachTopZ, ActiveTerraceTopZ) - ActiveTerraceFloorZ);
             double rIn = MiningPlan.ClearanceRadius(_opts);
             double rOut = MiningPlan.OuterRadius(_opts);
             double tanB = Math.Tan(_opts.BatterDeg * Math.PI / 180.0);
@@ -536,9 +542,17 @@ namespace LigniteDesktop
                 float halfArc = MathF.Max(0.006f, 0.5f * (a1 - a0));
 
                 double[] before = (double[])store.RemovedByClass.Clone();
-                var cutTiles = store.CarveSector(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out double removed,
-                    maxVolumeM3: double.PositiveInfinity);
+                // ground above the wheel's reach inside this strip: the cut would leave it hanging over the cut (refused). Skip the strip like air; the face
+                // above the reach needs a machine on a higher bench (counted, shown in the dig summary)
+                double removed = 0.0;
+                List<int> cutTiles;
+                if (ExactDigWorld.CertainlyOverhangs(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc, rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB)) {
+                    store.NoteUnreachableStrip();
+                    cutTiles = new List<int>();
+                } else
+                    cutTiles = store.Carve(Pos.X, Pos.Y, midWorld, halfArc, halfArc,
+                        rIn, rTerraceOut, ActiveTerraceFloorZ, window, tanB, out removed,
+                        maxVolumeM3: double.PositiveInfinity);
 
                 foreach (int t in cutTiles) touchedTiles.Add(t);
 

@@ -191,15 +191,8 @@ namespace geometry3Sharp.Clipper2.Tests
             AssertInputs(kind, r.Frame.ToPath(a), r.Frame.ToPath(b));
             Print("subject", r.Frame.ToPath(a)); Print("clip", r.Frame.ToPath(b));
             foreach (var node in Nodes(tree)) Print("engine output", node.Polygon);
-            var zero = Nodes(tree).Where(n => TwiceArea(n.Polygon).IsZero).ToList();
-            Assert.True(zero.Count == 1, Changed);
-            double filledArea = ExactRegionArea.Area(new[] { new[] { Grid(zero[0].Polygon) } }, w => w[0] != 0);
-            Assert.True(filledArea > 0, Changed); // opposite-winding lobes: zero signed area does not mean an empty region
-            log.WriteLine($"zero-signed-area ring filled area {filledArea:R}");
-            Assert.True(!zero[0].IsHole, Changed);
-            Print("engine zero-signed-area output", zero[0].Polygon);
-            // The adapter keeps the non-collinear figure eight, as documented; converting it cannot restore orientation.
-            Assert.True(r.Polygons.Any(p => TwiceArea(r.Frame.ToPath(p.Outer)).IsZero), Changed);
+            Assert.Empty(Nodes(tree).Where(n => TwiceArea(n.Polygon).IsZero));
+            AssertCoarseRegion(r, a, b, ClipType.Xor, FillRule.EvenOdd);
             var coarse = Clipper2Polygons.BooleanPaths(ClipType.Xor, new[] { a }, new[] { b }, new Clipper2Options { FillRule = FillRule.EvenOdd, PrecisionBits = 30 });
             AssertCoarseRegion(coarse, a, b, ClipType.Xor, FillRule.EvenOdd);
         }
@@ -353,10 +346,11 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.Equal(Nodes(tree).Select(n => Canonical(n.Polygon)).OrderBy(x => x, StringComparer.Ordinal),
                 r.Polygons.SelectMany(p => new[] { p.Outer }.Concat(p.Holes)).Select(p => Canonical(r.Frame.ToPath(p))).OrderBy(x => x, StringComparer.Ordinal));
             if (structural) {
-                Assert.True(Nodes(tree).Any(n => TwiceArea(n.Polygon).IsZero), Changed);
+                Assert.DoesNotContain(Nodes(tree), n => TwiceArea(n.Polygon).IsZero);
+                AssertCoarseRegion(r, a, b, op, rule);
+                Assert.All(r.Polygons, p => Assert.True(Oracle.SignedArea(p.Outer.Vertices) > 0));
                 var coarse = Clipper2Polygons.BooleanPaths(op, new[] { a }, new[] { b }, new Clipper2Options { FillRule = rule, PrecisionBits = 30 });
                 AssertCoarseRegion(coarse, a, b, op, rule);
-                Assert.True(r.Polygons.Any(p => Oracle.SignedArea(p.Outer.Vertices) <= 0), Changed);
             } else {
                 double reference = ExactRegionArea.Area(new[] { new[] { Grid(pa) }, new[] { Grid(pb) } }, Clipper2DegenerateUnionTests.Predicate(op, rule));
                 log.WriteLine($"reference {reference:R}; engine {tree.Area():R}; adapter {r.Area * r.Frame.Scale * r.Frame.Scale:R}");

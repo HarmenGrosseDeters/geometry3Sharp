@@ -149,4 +149,27 @@ F3 compares a stripping ratio with the public ~6.2, which is a life-of-mine figu
 4. **Greedy dispatch** is a plausible order, not an optimum (no MILP, no blending target, no swing between benches), and relocation time between benches is zero.
 5. **Raster.** Volumes come from a cell grid (10 to 40 m) sampled at cell centres; the oracle agrees to 1 %, the Hambach-scale case was only run on a flat store.
 6. **Quality** is the synthetic seam model (borehole interpolation), sampled at the middle of each coal interval; not a resource estimate. The adapter `PitGeology.CoalFromBlockModel` is not covered by a test that builds the tet block model.
-7. The block model is not yet wired into `AutoMineCoordinator`: that file is in package 1's pull request. After it merges, `StartOptimized` takes `ToBenchCandidate` output; until then the design is used through the API only.
+7. (Stale since PR 2872: `StartOptimized` takes `ToBenchCandidate` output; see section 8.) The block model was not wired into `AutoMineCoordinator` before PR 2856: the design is used through the API only.
+
+## 8. Auto mode from the bench stack on real Hambach terrain (2026-12-15)
+
+**Pre-registered (before the runs).** H1: in `ExactBoolean` mode `WorldOverhangColumns()` is 0, fallback cuts 0 and every applied cut clean. H2: a `HeightGrid` control run of the same plan shows 0 exact cuts, so the probe can tell the modes apart (canary). H3: report the spreaders' heaps (rise, steepest slope) against `PitSlopeSizing.DumpFaceDeg`. Probe: `/mnt/project-files/spikes/pit-design/ZzPitAutoRealProbe.cs.txt`, log next to it.
+
+**Set-up.** 12 km Hambach block (demo loader), `PitFit.FromTerrain` design (floor -279.9 m, 11 benches, valid), 25 m cells, 3 machines, first scheduled block per machine through `PitPlanAdapter`, 2 spreaders, 130,000 steps of 2 s (72 h). Two set-ups failed first and were not counted: a 6 km window cuts the pit (fit refused), and a plain ellipse stack on the real pit (19 benches from -270 m) puts the face lines 45 to 50 m below their bench toe, in air.
+
+| | exact | height grid (control) |
+|---|---|---|
+| applied cuts | 152 exact, 0 fallback | 153 grid, 0 exact |
+| refused | 1 (bench higher than the reach) | 0 |
+| unreachable strips skipped | 164 | 164 |
+| overhang columns | **0** | not measured (grid cannot overhang) |
+| removed | 0.052 Mm3 | 0.052 Mm3 |
+| spreader dumped (bank) | 38.4 thousand m3 | 38.6 thousand m3 |
+
+H1 and H2 hold. The coordinator stops once its three blocks are done, so the run removes only 0.052 Mm3.
+
+**Spreader heaps (H3).** Cells that rose: 305 (exact) / 315 (grid); maximum rise 3.7 m, 99th percentile 3.3 m; steepest slope among risen cells 16.6 deg (10 m sampling), below the 24 deg repose and far below the stable dump face at this height (`DumpFaceDeg`, 46 deg at 5 m). **No test of tall heaps:** the heaps are 4 m, not the 30 m and more where 24 deg stops being stable (about 40 m face).
+
+**Weakest points.** Three blocks, one per machine, over 22 h of work; slope from 10 m samples is smoother than the real heap face; the grid control matches the exact run in volume to the third digit, which shows the probe sees the plan, not that exact and grid dig the same ground.
+
+**F3 (stripping ratio 10.2 against 3.1 to 9.3): cause.** The ratio is dominated by one assumed input, the seam thickness (66 m coal in the demo's layer table, anchored on the real pit floor). Estimate, not run (the layer table is constant): a thicker seam swaps overburden for coal at about 10 km2 of coal area; V Mm3 more coal gives ratio (8,926 - V) / (875 + 1.3 V). The band's upper edge (9.3) is reached at +6 m of seam, 6.2 at +about 38 m (published: about 70 m, up to 100 m). So the miss is inside the uncertainty of an assumed input; F3 stays a recorded fail, and it cannot tell a model defect from the input. Batter and berm do not explain it (38 deg: 9.92, 27 deg: 10.20). The reference 6.2 m3/t is, per the review report, the public figure; whether it is a current annual or a life-of-mine value is not verified (search found no figure), and a life-of-mine mean would be expected below the current annual value. Next step if wanted: a seam-thickness sweep once the seam table of PR 2832 is a parameter.
