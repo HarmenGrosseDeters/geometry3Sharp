@@ -1205,6 +1205,7 @@ namespace gs
                     PassThroughTestHook(Mesh);
                 if (MeshRobustRepairPassThrough.MeetsAny(Mesh, passedBoxes) && ok) {
                     // the result of the others grew into a passed part (the solidify and the wrap change the geometry by about a cell): as a whole
+                    System.Console.Error.WriteLine("pt_fallback meets_passed_part passed_tris=" + passedTriangles + " rest_tris=" + rest.TriangleCount);   // (PROBE of #2432)
                     Mesh = original;
                     reset_outputs_keeping_attempt();
                     passThroughOff = true;
@@ -1228,6 +1229,8 @@ namespace gs
                     // input is repaired as a whole as before; only if that fails too, the union is returned, reported as ScaleDisparity (or
                     // the defect reason itself if the union failed a non-degenerate check)
                     string unionReason = not_clean_reason(Mesh, CheckSelfIntersections);
+                    if (unionReason != "")
+                        System.Console.Error.WriteLine("pt_fallback union_not_clean reason=" + unionReason.Replace(' ', '_') + " passed_tris=" + passedTriangles + " rest_tris=" + rest.TriangleCount);   // (PROBE of #2432)
                     if (unionReason != "") {
                         DMesh3 union = Mesh;
                         Mesh = original;
