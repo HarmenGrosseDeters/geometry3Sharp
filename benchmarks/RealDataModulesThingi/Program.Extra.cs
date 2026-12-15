@@ -220,6 +220,14 @@ static partial class Program
                 row[name + "_edge_over_target_mean"] = MeanEdge(res) / target;
                 QualityWhere(res, name + "_qw_");
             }
+            // ablation of the quality gap (pre-registered: which single change removes the leftover slivers of the unguarded recipe?)
+            foreach (var (vn, vp, vq, vs) in new[] { ("p30", 30, 0.2, 0.5), ("q05", 10, 0.5, 0.5), ("q0", 10, 0.0, 0.5), ("s1", 10, 0.2, 1.0) }) {
+                var sw3 = Stopwatch.StartNew();
+                DMesh3 v = RemeshVariant(mesh, target, vp, vq, vs);
+                row["abl_" + vn + "_ms"] = sw3.ElapsedMilliseconds; row["abl_" + vn + "_tris"] = v.TriangleCount;
+                string vnc = MeshRobustRepair.NotCleanReason(v, true); if (vnc != "") row["abl_" + vn + "_not_clean"] = Head(vnc);
+                QualityWhere(v, "abl_" + vn + "_qw_");
+            }
         } finally {
             try { System.IO.Directory.Delete(dir, true); } catch { }
         }
@@ -228,6 +236,21 @@ static partial class Program
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
     // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
+    // Ablation variants of the unguarded recipe (same options as RemeshOnce mode 0, one thing changed): passes, MinTriangleQuality, smoothing speed
+    static DMesh3 RemeshVariant(DMesh3 input, double target, int passes, double minQuality, double smooth)
+    {
+        DMesh3 mesh = new DMesh3(input);
+        var r = new Remesher(mesh);
+        r.SmoothSpeedT = smooth;
+        r.MinTriangleQuality = minQuality;
+        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+        r.SetTargetEdgeLength(target);
+        var sw = Stopwatch.StartNew();
+        for (int k = 0; k < passes; ++k) { r.BasicRemeshPass(); if (sw.Elapsed.TotalSeconds > budgetS) break; }
+        return mesh;
+    }
+
     static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
         timedOut = false;
