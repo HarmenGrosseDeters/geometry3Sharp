@@ -274,6 +274,12 @@ class FakeGh:
         self.extra_runs = {}  # head sha -> more check runs
         self.messages = []
         self.master_reads = 0
+        self.changed = {}
+        self.fetch_master_answer = None
+        self.fetched = []
+        self.mergeable_seq = None      # a list: the answers of the train PR's `mergeable`, one per read
+        self.clean = True
+        self.mergeable = True
         self.master_moves_at_read = 0
         self.pushed = []
         self.train_pr = None
@@ -291,11 +297,12 @@ class FakeGh:
         if path.startswith("repos/R/pulls?"):
             return list(self.prs)
         if path.endswith("/pulls/900"):
-            return {"merged": self.merged_train}
+            m = self.mergeable_seq.pop(0) if self.mergeable_seq else self.mergeable
+            return {"merged": self.merged_train, "mergeable": m}
         if "/pulls/" in path and "/files" not in path:
             n = int(path.split("/pulls/")[1].split("?")[0])
             pr = [p for p in self.prs if p["number"] == n][0]
-            return dict(pr, state=self.state.get(n, "open"), merged=False)
+            return dict(pr, state=self.state.get(n, "open"), merged=False, mergeable=self.mergeable)
         if "&page=" in path:     # (the lists are served in pages of 100, like the API)
             base, q = path.split("?")
             page = int([x for x in q.split("&") if x.startswith("page=")][0][5:])
@@ -315,7 +322,7 @@ class FakeGh:
             if name == "master":
                 self.master_reads += 1
                 if self.master_moves_at_read and self.master_reads >= self.master_moves_at_read:
-                    return {"object": {"sha": "n" * 40}}
+                    return {"object": {"sha": "z" * 40}}
             return {"object": {"sha": self.refs[name]}}
         if "/statuses" in path:
             sha = path.split("/commits/")[1].split("/")[0]
@@ -365,6 +372,21 @@ class FakeGit:
 
     def head(self):
         return self.g.refs[self.cur]
+
+    def fetch_master(self):
+        return self.g.fetch_master_answer or self.g.refs["master"]
+
+    def fetch_branch(self, branch):
+        self.g.fetched.append(branch)
+
+    def changed(self, a, b):
+        return self.g.changed.get((a, b), set())
+
+    def clean_merge(self, a, b):
+        return self.g.clean
+
+    def log(self, a, b):
+        return ["abc1234 a change on master", "def5678 another one"]
 
     def push(self, branch):
         self.g.pushed.append(branch)
@@ -534,6 +556,88 @@ class MergeTrain(unittest.TestCase):
         self.assertIn("no head recorded", msg)
         self.assertFalse(g.merged_train)
 
+    def moved(self, g, st, overlap=()):
+        """master moved by another commit after the batch was built; g.changed gives the files of each side"""
+        g.statuses[st["head"]] = "success"
+        g.refs["master"] = "n" * 40
+        g.changed[(st["base_sha"], "n" * 40)] = {"docs/x.md"} | set(overlap)
+        g.changed[(st["base_sha"], st["head"])] = {"math/Vector3d.cs", "tools/y.py"}
+
+    def test_moved_master_lands_only_with_the_flag_and_lists_the_commits(self):
+        g = FakeGh()
+        st = self.state(g)
+        self.moved(g, st)
+        ok, msg = mt.land(g, "R", st, git=FakeGit(g))
+        self.assertFalse(ok)                                  # default: strict
+        ok, msg = mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+        self.assertTrue(ok, msg)
+        self.assertTrue(g.merged_train)
+        comment = [c for c in g.calls if c[1].endswith("/comments")][0][2]["body"]
+        self.assertIn("moved by 2 commit(s)", comment)
+        self.assertIn("a change on master", comment)
+
+    def test_a_lazy_mergeable_is_retried_until_github_knows(self):
+        from unittest import mock
+        g = FakeGh()
+        st = self.state(g)
+        self.moved(g, st)
+        g.mergeable_seq = [True, None, None, True]       # (the first read is the already-merged check of land)
+        with mock.patch.object(mt.time, "sleep") as sleep:
+            ok, msg = mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+        self.assertTrue(ok, msg)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_moved_master_that_moves_during_the_fetch_is_refused(self):
+        g = FakeGh()
+        st = self.state(g)
+        self.moved(g, st)
+        g.fetch_master_answer = "q" * 40         # origin/master is not the master the PR check saw
+        ok, msg = mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+        self.assertFalse(ok)
+        self.assertIn("moved again", msg)
+        self.assertFalse(g.merged_train)
+
+    def test_the_staging_branch_is_fetched_before_the_diffs(self):
+        g = FakeGh()
+        st = self.state(g)
+        self.moved(g, st)
+        mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+        self.assertEqual(g.fetched, [st["branch"]])
+
+    def test_main_passes_the_flag_to_land(self):
+        from unittest import mock
+        with mock.patch.object(mt, "land", return_value=(True, "ok")) as land, mock.patch.object(mt, "Gh"), \
+                mock.patch.object(mt, "open", mock.mock_open(read_data='{"x": 1}'), create=True):
+            mt.main(["land", "--repo", "R", "--allow-moved-master"])
+            self.assertIs(land.call_args[0][3], True)
+            mt.main(["land", "--repo", "R"])
+            self.assertIs(land.call_args[0][3], False)
+
+    def test_moved_master_is_refused_on_overlap_conflict_or_unmergeable(self):
+        for what in ("overlap", "conflict", "unmergeable", "unknown"):
+            g = FakeGh()
+            st = self.state(g)
+            self.moved(g, st, overlap=("tools/y.py",) if what == "overlap" else ())
+            g.clean = what != "conflict"
+            g.mergeable = {"unmergeable": False, "unknown": None}.get(what, True)
+            from unittest import mock
+            with mock.patch.object(mt.time, "sleep"):
+                ok, msg = mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+            self.assertFalse(ok, what)
+            self.assertIn("cannot be landed", msg, what)
+            self.assertFalse(g.merged_train, what)
+
+    def test_moved_master_that_moves_again_during_the_checks_is_refused(self):
+        g = FakeGh()
+        st = self.state(g)
+        self.moved(g, st)
+        g.master_reads = 0
+        g.master_moves_at_read = 2        # the first read sees `n` (checked against), the pre-merge read sees yet another master
+        ok, msg = mt.land(g, "R", st, allow_moved=True, git=FakeGit(g))
+        self.assertFalse(ok)
+        self.assertIn("master moved while", msg)
+        self.assertFalse(g.merged_train)
+
     def test_land_twice_says_already_landed(self):
         g = FakeGh()
         st = self.state(g)
@@ -641,6 +745,46 @@ class RealGit(unittest.TestCase):
             finally:
                 os.chdir(cwd)
 
+
+    def test_moved_master_helpers_against_real_git(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            origin, work = os.path.join(d, "o.git"), os.path.join(d, "w")
+            self.sh(d, "init", "-q", "--bare", "-b", "master", origin)
+            self.sh(d, "clone", "-q", origin, work)
+
+            def commit(path, text, branch=None):
+                with open(os.path.join(work, path), "w") as f:
+                    f.write(text)
+                self.sh(work, "add", "."); self.sh(work, "commit", "-q", "-m", f"change {path}")
+                return self.sh(work, "rev-parse", "HEAD")
+            base = commit("a", "1\n")
+            self.sh(work, "push", "-q", "origin", "HEAD:master")
+            self.sh(work, "checkout", "-q", "-b", "train", base)
+            ours = commit("b", "x\n")
+            conflicting = None
+            self.sh(work, "checkout", "-q", "-b", "other", base)
+            theirs = commit("c", "y\n")
+            self.sh(work, "push", "-q", "-f", "origin", "HEAD:master")
+            self.sh(work, "checkout", "-q", "-b", "clash", base)
+            clash = commit("b", "different\n")
+            cwd = os.getcwd()
+            os.chdir(work)
+            try:
+                git = mt.Git()
+                self.assertEqual(git.fetch_master(), theirs)
+                self.assertEqual(git.changed(base, theirs), {"c"})
+                self.assertEqual(git.changed(base, ours), {"b"})
+                self.assertTrue(git.clean_merge(theirs, ours))
+                self.assertFalse(git.clean_merge(ours, clash))                  # both add b with different content
+                self.sh(work, "checkout", "-q", "-b", "renamer", base)
+                self.sh(work, "mv", "a", "a2"); self.sh(work, "commit", "-q", "-m", "rename")
+                renamed = self.sh(work, "rev-parse", "HEAD")
+                self.assertEqual(git.changed(base, renamed), {"a", "a2"})        # a rename lists both paths: an edit of `a` on the other side overlaps
+                self.assertEqual(len(git.log(base, theirs)), 1)
+                self.assertEqual(self.sh(work, "status", "--porcelain"), "")    # the trial merge touched nothing
+            finally:
+                os.chdir(cwd)
 
     def test_the_flag_filter_runs_before_any_git_process(self):
         from unittest import mock
