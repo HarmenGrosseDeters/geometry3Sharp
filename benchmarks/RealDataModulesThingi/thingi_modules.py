@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "contour", "slice2d", "repair")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "contour", "slice2d", "repair", "alphawrap_frame")   # (repair: the scanned-sets workflow, scanned_sets.py)
 MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000}
 DEFAULT_MAX_TRIS = 60000
 

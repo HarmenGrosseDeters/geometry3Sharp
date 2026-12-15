@@ -1,0 +1,93 @@
+// Module alphawrap_frame (#2751 item 11): does MeshAlphaWrap give the same result for a model placed at UTM-sized coordinates and for the same placed vertices in a
+// local frame? One case = one clean closed Thingi10K model. P = the model scaled by a power of two to a diagonal of about 100 and placed at a UTM-like offset
+// (350000, 5650000, 350; the placement rounds, so P is the input); C = P minus an exact grid translation T (a multiple of 1024 near the offset: the subtraction is exact,
+// C is the same geometry in a local frame). Wrap(P) and Wrap(C) with the library defaults; Wrap(C) is translated back by T. Row fields: status of each, whether each is clean
+// (NotCleanReason), triangle counts, the vertex sampled symmetric distance (a lower bound of the Hausdorff distance) between Wrap(P) and Wrap(C) + T in units of the ulp at the offset magnitude ("hd_ulps"), times.
+// Defects (class -> value): status_differs, clean_differs (value 1: P not clean while C is, 2: the other way), hausdorff_gt_8ulp (value: hd_ulps).
+// The environment variable ALPHAFRAME_OFFSET_SCALE (default 1) scales the offset; 0 is the canary (P == C: Hausdorff exactly 0, everything equal).
+using System;
+using System.Diagnostics;
+using g3;
+using gs;
+
+static partial class Program
+{
+    static void AlphaFrame(DMesh3 mesh, double diag, ulong seed)
+    {
+        double offScale = 1;
+        string env = Environment.GetEnvironmentVariable("ALPHAFRAME_OFFSET_SCALE");
+        if (!string.IsNullOrEmpty(env)) offScale = double.Parse(env, ci);
+        double s = Math.Pow(2, Math.Round(Math.Log(100 / diag, 2)));
+        var bb = MeshRepairMetrics.TriangleBounds(mesh);
+        Vector3d ctr = bb.Center * s;
+        Vector3d u = new Vector3d(350000, 5650000, 350) * offScale;
+        // (the placement: scale, move the centre to the offset; the rounding of this sum is the input's own)
+        Vector3d T = new Vector3d(Math.Round(u.x / 1024) * 1024, Math.Round(u.y / 1024) * 1024, Math.Round(u.z / 1024) * 1024);
+        var P = new DMesh3(mesh, true);
+        var C = new DMesh3(mesh, true);
+        var C2 = new DMesh3(mesh, true);   // (control: a second local frame, shifted by 1024 in x and y: exact too; the wrap's own dependence on the frame without any precision loss)
+        Vector3d T2 = T + new Vector3d(1024, 1024, 0);
+        foreach (int v in mesh.VertexIndices()) {
+            Vector3d p = mesh.GetVertex(v) * s - ctr + u;
+            P.SetVertex(v, p);
+            C.SetVertex(v, p - T);
+            C2.SetVertex(v, p - T2);
+        }
+        double ulpU = Math.Pow(2, Math.Floor(Math.Log(Math.Max(1.0, Math.Max(Math.Abs(u.x), Math.Max(Math.Abs(u.y), Math.Abs(u.z)))), 2)) - 52);
+        row["scale"] = s; row["ulp_offset"] = ulpU; row["offset_scale"] = offScale;
+        if (offScale != 0) {
+            // (the local frame must be the same geometry: every vertex of C plus T is bit-identical to P's)
+            int bad = 0;
+            foreach (int v in P.VertexIndices()) { Vector3d a = P.GetVertex(v), b = C.GetVertex(v) + T, b2 = C2.GetVertex(v) + T2; if (a.x != b.x || a.y != b.y || a.z != b.z || a.x != b2.x || a.y != b2.y || a.z != b2.z) ++bad; }
+            row["frame_not_exact"] = bad;
+            if (bad > 0) { refused = "the local frame is not exact"; skipped = true; return; }
+        }
+        var swP = Stopwatch.StartNew();
+        var wp = new MeshAlphaWrap(P);
+        bool okP = wp.Compute();
+        row["wrap_p_ms"] = swP.ElapsedMilliseconds;
+        var swC = Stopwatch.StartNew();
+        var wc = new MeshAlphaWrap(C);
+        bool okC = wc.Compute();
+        row["wrap_c_ms"] = swC.ElapsedMilliseconds;
+        var wc2 = new MeshAlphaWrap(C2);
+        bool okC2 = wc2.Compute();
+        row["status_c2"] = wc2.Status.ToString();
+        row["status_p"] = wp.Status.ToString(); row["status_c"] = wc.Status.ToString();
+        row["ok_p"] = okP; row["ok_c"] = okC;
+        if (wp.Status != wc.Status || okP != okC) Defect("status_differs", 1);
+        if (!okP || !okC || wp.Result == null || wc.Result == null) { if (okP != okC || !okP) { if (okP == okC) refused = "both refused: " + wp.Status; } return; }
+        DMesh3 rp = wp.Result, rc = wc.Result;
+        foreach (int v in rc.VertexIndices()) rc.SetVertex(v, rc.GetVertex(v) + T);
+        row["tris_p"] = rp.TriangleCount; row["tris_c"] = rc.TriangleCount;
+        row["tris_ratio"] = (double)rc.TriangleCount / Math.Max(1, rp.TriangleCount);
+        row["used_alpha_p"] = wp.UsedAlpha; row["used_alpha_c"] = wc.UsedAlpha;
+        string ncP = MeshRobustRepair.NotCleanReason(rp, true), ncC = MeshRobustRepair.NotCleanReason(rc, true);
+        row["clean_p"] = ncP == ""; row["clean_c"] = ncC == "";
+        if (ncP != "") row["not_clean_p"] = Head(ncP);
+        if (ncC != "") row["not_clean_c"] = Head(ncC);
+        if ((ncP == "") != (ncC == "")) Defect("clean_differs", ncP != "" ? 1 : 2);
+        // (the distance between two results: the largest distance of a vertex of one to the surface of the other, both ways; a sample of the Hausdorff distance, a lower bound of it)
+        Func<DMesh3, DMesh3, double> dist = (A, B) => {
+            double m = 0;
+            var ta = new DMeshAABBTree3(A, true); var tb = new DMeshAABBTree3(B, true);
+            foreach (int v in B.VertexIndices()) { ta.FindNearestTriangle(B.GetVertex(v), out double d2); m = Math.Max(m, Math.Sqrt(d2)); }
+            foreach (int v in A.VertexIndices()) { tb.FindNearestTriangle(A.GetVertex(v), out double d2); m = Math.Max(m, Math.Sqrt(d2)); }
+            return m;
+        };
+        var hd = new { UpperBound = dist(rp, rc) };
+        if (okC2 && wc2.Result != null) {
+            DMesh3 rc2 = wc2.Result;
+            foreach (int v in rc2.VertexIndices()) rc2.SetVertex(v, rc2.GetVertex(v) + T2);
+            double hcc = dist(rc, rc2);
+            row["hd_control_ulps"] = hcc / ulpU; row["hd_control_over_alpha"] = hcc / Math.Max(1e-300, wp.UsedAlpha);
+            row["tris_c2"] = rc2.TriangleCount;
+            row["hd_loss_ratio"] = hd.UpperBound / Math.Max(hcc, ulpU);
+        }
+        row["hd_ulps"] = hd.UpperBound / ulpU;
+        row["hd_over_alpha"] = hd.UpperBound / Math.Max(1e-300, wp.UsedAlpha);
+        // (a frame loss shows as a distance P to C above the control distance C to C2 (both exact frames): "frame_loss" with the ratio as value; "hausdorff_gt_8ulp" is kept as the first, cruder criterion)
+        if (hd.UpperBound > 8 * ulpU) Defect("hausdorff_gt_8ulp", hd.UpperBound / ulpU);
+        if (row.ContainsKey("hd_loss_ratio") && (double)row["hd_loss_ratio"] > 2) Defect("frame_loss", (double)row["hd_loss_ratio"]);
+    }
+}
