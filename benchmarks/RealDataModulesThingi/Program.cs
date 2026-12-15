@@ -88,6 +88,32 @@ static partial class Program
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
         row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
         double[] dp = null;
+        {   // measurement of #2208 (throwaway branch): triangle shape (angles of normalized edges), and time, managed-heap peak and status at 1x, 4x and 16x the default window budget
+            int tn = 0, small1 = 0; var minAng = new List<double>();
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                Vector3d ab = b - a, ac = c - a, bc = c - b;
+                if (ab.LengthSquared == 0 || ac.LengthSquared == 0 || bc.LengthSquared == 0) { ++tn; minAng.Add(0); ++small1; continue; }
+                double m = Math.Min(Vector3d.AngleD(ab.Normalized, ac.Normalized), Math.Min(Vector3d.AngleD((-ab).Normalized, bc.Normalized), Vector3d.AngleD((-ac).Normalized, (-bc).Normalized)));
+                ++tn; minAng.Add(m); if (m < 1) ++small1;
+            }
+            minAng.Sort(); row["diag_tri_minangle_p1"] = tn > 0 ? minAng[tn / 100] : 0; row["diag_tri_minangle_min"] = tn > 0 ? minAng[0] : 0;
+            row["diag_share_below_1deg"] = tn > 0 ? (double)small1 / tn : 0;
+            row["diag_default_budget"] = 64L * mesh.VertexCount;
+            foreach (int mult in new[] { 1, 4, 16 }) {
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                long baseHeap = GC.GetTotalMemory(true), peak = baseHeap; bool stop = false;
+                var sampler = new System.Threading.Thread(() => { while (!stop) { peak = Math.Max(peak, GC.GetTotalMemory(false)); System.Threading.Thread.Sleep(5); } }) { IsBackground = true };
+                sampler.Start();
+                var swm = Stopwatch.StartNew();
+                var pb = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * mesh.VertexCount * mult };
+                var sb = pb.Compute(new[] { s });
+                swm.Stop(); stop = true; sampler.Join();
+                row["diag_x" + mult + "_status"] = sb.ToString(); row["diag_x" + mult + "_windows"] = pb.Windows; row["diag_x" + mult + "_ms"] = swm.ElapsedMilliseconds;
+                row["diag_x" + mult + "_heap_peak_mb"] = (peak - baseHeap) / 1048576.0; row["diag_x" + mult + "_alloc_gc_gen2"] = GC.CollectionCount(2);
+                pb = null;
+            }
+        }
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
             Bounds("poly", mesh, s, dp, dij, ps, 1e-6, 0, diag);
