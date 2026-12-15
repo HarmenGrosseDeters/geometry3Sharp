@@ -1487,5 +1487,32 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, store.RefusedCuts);
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
         }
+
+        [Fact]
+        public void ConveyorNetwork_Sammelband_AvoidsActiveMiningFaceAndAdvanceCorridor()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 60.0);
+            var net = new ConveyorNetwork();
+            // Straight East-West bench at y = 450, x = 350..650; faceOnRight=false -> cut face is +Y (y = 450..610),
+            // Strossenband sits on the safe back side at y = 335 (-115 m). Bandverteiler sits straight across the face at (500, 820).
+            var benchLine = new List<Vector2> { new Vector2(350f, 450f), new Vector2(650f, 450f) };
+            var dumpLine = new List<Vector2> { new Vector2(180f, 800f), new Vector2(380f, 800f) };
+            net.BuildMultiTopology(store,
+                new[] { ("Bagger_1", new Vector2(500f, 360f), (IReadOnlyList<Vector2>)benchLine, false) },
+                new[] { ("Absetzer_1", (IReadOnlyList<Vector2>)dumpLine) },
+                coalBunkerPos: new Vector2(850f, 880f),
+                bandverteilerPos: new Vector2(500f, 820f));
+
+            var sammelband = net.Segments.Single(s => s.Name.StartsWith("Sammelband"));
+            Assert.True(sammelband.Points.Count >= 3, "Expected Sammelband to route around the active cut face rather than straight across it.");
+
+            // Sample every 10 m along the Sammelband and assert it never cuts through the active mining corridor
+            for (double d = 10.0; d < sammelband.LengthM - 10.0; d += 10.0) {
+                Vector2 p = sammelband.SamplePointAt(d);
+                bool insideActiveCut = p.X >= 350f && p.X <= 650f && p.Y >= 380f && p.Y <= 585f;
+                Assert.False(insideActiveCut,
+                    $"Sammelband routed through active mining face/swing corridor at ({p.X:F0}, {p.Y:F0}).");
+            }
+        }
     }
 }

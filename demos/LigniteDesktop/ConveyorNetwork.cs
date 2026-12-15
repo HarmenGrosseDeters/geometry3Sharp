@@ -443,8 +443,37 @@ namespace LigniteDesktop
             Nodes.Add(Bandverteiler);
             Nodes.Add(CoalBunker);
 
+            // Build active-mining exclusion corridors around every excavator's swing arc, cut face, and forward
+            // advance slices so stationary Sammelbänder and Verbindungsbänder never route through a bench being mined.
+            var miningNoGoZones = new List<(Vector2 origin, Vector2 dir, Vector2 faceDir, float len)>();
+            for (int i = 0; i < excavators.Count; ++i) {
+                var (_, _, bl, faceOnRight) = excavators[i];
+                if (bl != null && bl.Count >= 2 && Vector2.Distance(bl[0], bl[bl.Count - 1]) > 10f) {
+                    Vector2 a = bl[0], b = bl[bl.Count - 1];
+                    float len = Vector2.Distance(a, b);
+                    Vector2 d = (b - a) / len;
+                    Vector2 fDir = faceOnRight ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
+                    miningNoGoZones.Add((a, d, fDir, len));
+                }
+            }
+            bool IsInActiveMiningZone(Vector2 p)
+            {
+                for (int z = 0; z < miningNoGoZones.Count; ++z) {
+                    var (origin, d, fDir, len) = miningNoGoZones[z];
+                    Vector2 rel = p - origin;
+                    float u = Vector2.Dot(rel, d);
+                    float v = Vector2.Dot(rel, fDir);
+                    // Exclude the crawler/boom sweep corridor (-95 m behind face line) through the active cut wall
+                    // and future advance slices (+160 m ahead of face line), leaving the Strossenband (-115 m) clear.
+                    if (u >= -45f && u <= len + 45f && v >= -95f && v <= 160f)
+                        return true;
+                }
+                return false;
+            }
+            Func<Vector2, bool> beltBlocked = miningNoGoZones.Count > 0 ? IsInActiveMiningZone : null;
+
             CoalSegment = new ConveyorSegment("Kohleband -> Kraftwerk", Bandverteiler, CoalBunker,
-                TerrainPlanner.PlanConveyorRoute(store, bvPos, bunkerPos, 15f), isShiftable: false, isCoalBranch: true);
+                TerrainPlanner.PlanConveyorRoute(store, bvPos, bunkerPos, 15f, beltBlocked), isShiftable: false, isCoalBranch: true);
             Segments.Add(CoalSegment);
 
             for (int i = 0; i < excavators.Count; ++i) {
@@ -480,7 +509,7 @@ namespace LigniteDesktop
                 var faceBenchSeg = new ConveyorSegment($"Strossenband ({id})", tailNode, headNode,
                     new List<Vector2> { tailPt, headPt }, isShiftable: true);
                 var faceLinkSeg = new ConveyorSegment($"Sammelband ({id})", headNode, Bandverteiler,
-                    TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f), isShiftable: false);
+                    TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f, beltBlocked), isShiftable: false);
 
                 double hopperDist = faceBenchSeg.ProjectDistance(pos);
                 Vector2 hopperPt = faceBenchSeg.SamplePointAt(hopperDist);
@@ -518,7 +547,7 @@ namespace LigniteDesktop
                 SpreaderNodesById[sid] = spNode;
 
                 var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", Bandverteiler, bsw,
-                    TerrainPlanner.PlanConveyorRoute(store, bvPos, dumpStart, 15f), isShiftable: false);
+                    TerrainPlanner.PlanConveyorRoute(store, bvPos, dumpStart, 15f, beltBlocked), isShiftable: false);
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
                     new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);
