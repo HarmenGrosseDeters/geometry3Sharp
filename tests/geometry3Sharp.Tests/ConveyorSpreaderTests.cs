@@ -1435,6 +1435,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(atLimit, steeper, 6);
         }
 
+        /// <summary> I10 with a stability function: where the model says only 27 degrees is stable for that face, a steeper cut is clamped to 27 degrees. </summary>
+        [Fact]
+        public void I10_TheStableFaceFunctionLimitsTheCut()
+        {
+            double Removed(Func<double, double, double, double, double> f, double tan)
+            {
+                var st = MineTestTerrain.TerracedPit(9);
+                st.StableFaceDegFunc = f;
+                st.CarveSector(500.0, 500.0, 0.0, 0.0, 1.0, 10.0, 60.0, st.SampleHeight(500.0, 500.0) - 6.0, 24.0, tan, out double r);
+                return r;
+            }
+            double t27 = Math.Tan(27.0 * Math.PI / 180.0);
+            double at27 = Removed(null, t27), clamped = Removed((x, y, z, h) => 27.0, Math.Tan(45.0 * Math.PI / 180.0)), free = Removed(null, Math.Tan(45.0 * Math.PI / 180.0));
+            Assert.Equal(at27, clamped, 6);
+            Assert.NotEqual(at27, free);
+        }
+
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
         [Fact]
         public void MineInvariants_DetectorsReportABrokenState()

@@ -272,7 +272,7 @@ namespace LigniteDesktop
         public double[] EstimateSectorClasses(double px, double py, double axis, double lo, double hi, double rIn, double rOut,
             double floorZ, double maxWindow, double tanBatter, double horizonJitterM = 0.0, int stride = 4)
         {
-            tanBatter = Math.Min(tanBatter, Math.Tan(MaxCutSlopeDeg * Math.PI / 180.0));   // invariant I10, as in CarveSector: the estimate matches the cut
+            tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10, as in CarveSector: the estimate matches the cut
             var cls = new double[5];
             if (Tiles == null) return cls;
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
@@ -312,6 +312,17 @@ namespace LigniteDesktop
         bool _enforcing;
         /// <summary> Steepest cut face (degrees from horizontal) a bucket-wheel cut may leave. ASSUMED limit for the demo (to be replaced by the geotech parameters), not a certified value. </summary>
         public static double MaxCutSlopeDeg { get; set; } = 65.0;
+        /// <summary>
+        /// Steepest stable face (degrees) for a cut of <c>heightM</c> whose toe is at <c>toeZ</c>, at (x, y). Null = the constant <see cref="MaxCutSlopeDeg"/> only. The demo wires the bench-face stability
+        /// of the pit design (material strengths of the demo's own layers, pore pressure ratio, target Fs) in here, so a cut can never leave a face the model itself calls unstable.
+        /// </summary>
+        public Func<double, double, double, double, double> StableFaceDegFunc { get; set; }
+        double FaceLimitTan(double x, double y, double toeZ, double heightM)
+        {
+            double deg = MaxCutSlopeDeg;
+            if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d > 0.0) deg = Math.Min(deg, d); }
+            return Math.Tan(deg * Math.PI / 180.0);
+        }
         /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
         public int ProtectedLineRepairs { get; private set; }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
@@ -380,7 +391,7 @@ namespace LigniteDesktop
         {
             removedM3 = 0;
             var touched = new HashSet<int>();
-            tanBatter = Math.Min(tanBatter, Math.Tan(MaxCutSlopeDeg * Math.PI / 180.0));   // invariant I10: no cut face steeper than the assumed limit
+            tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10: no cut face steeper than the stable limit
             if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
