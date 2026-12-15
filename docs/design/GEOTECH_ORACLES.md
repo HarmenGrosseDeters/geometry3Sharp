@@ -323,3 +323,11 @@ D = 2, domain 4H/8H, hMax 2.5: hMin 0.625: **1.5939 (+0.9 %)**, 1841 iterations 
 ### 14.6 Pre-registration (before the run): the registered E5 pair at cap 4000
 
 Run hMin 2.5 and 1.25 (hMax 2.5, D = 2, domain 4H/8H) with cap 4000, criterion B, stall off. Prediction: both values are at or above the cap-1000 values (1.5939, 1.6244); the E5 clause (finer closer to the reference or within 1 point of the coarser) is judged on this pair and on the pair 0.625 / 0.3125 of 14.5 (deviations +0.9 / +1.4 %, difference 0.5 points: met). If the registered pair also satisfies the clause, E5 is reported as met with the cap fixed; if not, it stays missed.
+
+### 14.7 Result of 14.6 (one run each, cap 4000, B, stall off) and the E5 verdict
+
+D = 2: hMin 2.5: **1.6168 (+2.3 %)**, 3129 iterations; hMin 1.25: **1.6473 (+4.3 %)**, 3582 iterations; with 14.5: 0.625: 1.5939 (+0.9 %); 0.3125: 1.6016 (+1.4 %). All four are inside the registered 5 % band against the chart value; the series is still not monotone (1.617 / 1.647 / 1.594 / 1.602, scatter about +-1.5 %, mean 1.615, +2.2 %). The E5 clause on the **registered pair (2.5 / 1.25)**: finer +4.3 % against coarser +2.3 %, 2.0 points farther, allowed 1: **still MISSED**; on the pair 0.625 / 0.3125 it is met (0.5 points). The last converged trials of the coarse pair need 3129 and 3582 of 4000 iterations, so the cap 4000 may still cut slightly: the values are lower bounds of the converged factor in the sense of 14.5. Verdict: the earlier D = 2 problem was the cap (cause understood); E5 at the registered pair stays missed by one point, with mesh scatter of about 1.5 % and a not fully removed cap effect as the remaining causes.
+
+### 14.8 Pre-registration (before the run): is the E1 finest value cap-limited too?
+
+The E1 level hMin 0.3125 converged in its last trial at 940 of 1000 iterations (13.5), so the +0.7 % may be low by the cap. Run E1 hMin 0.3125, hMax 2.5, criterion B, cap 4000, stall off. Prediction: F >= 0.7713 (a cap can only lower F) and, if the cap effect is of the size seen for D = 2 (+2 %), F between 0.7713 and 0.80; a value above 0.804 (+5 %) would mean E1 at the finest level fails the registered band and the order-1.6 convergence statement of 13.5 is void.
