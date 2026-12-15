@@ -98,6 +98,32 @@ static partial class Program
         }
         return tot == 0 ? 0 : (double)n / tot;
     }
+    // Where the low-quality triangles are (pre-registered question: are pmp's better minimum qualities explained by creases or by what the input already has?): per result the number of
+    // triangles with radius-ratio quality below 0.1, how many of them have a crease vertex (an incident edge with a dihedral angle above 30 degrees), the crease-vertex share of all triangles,
+    // and the number below 0.01
+    static void QualityWhere(DMesh3 m, string pre)
+    {
+        double cosLim = Math.Cos(30.0 * Math.PI / 180.0);
+        var crease = new bool[m.MaxVertexID];
+        foreach (int e in m.EdgeIndices()) {
+            Index2i et = m.GetEdgeT(e);
+            if (et.b == DMesh3.InvalidID || et.a == DMesh3.InvalidID) continue;
+            if (m.GetTriNormal(et.a).Dot(m.GetTriNormal(et.b)) < cosLim) { Index2i ev = m.GetEdgeV(e); crease[ev.a] = true; crease[ev.b] = true; }
+        }
+        int n = 0, low = 0, lowCrease = 0, low2 = 0, anyCrease = 0;
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tr = m.GetTriangle(t);
+            Vector3d a = m.GetVertex(tr.a), b = m.GetVertex(tr.b), c = m.GetVertex(tr.c);
+            double l0 = a.Distance(b), l1 = b.Distance(c), l2 = c.Distance(a), area = m.GetTriArea(t);
+            double d = l0 * l0 + l1 * l1 + l2 * l2;
+            double q = d > 0 ? 4 * Math.Sqrt(3) * area / d : 0;
+            bool cr = crease[tr.a] || crease[tr.b] || crease[tr.c];
+            n++; if (cr) anyCrease++;
+            if (q < 0.1) { low++; if (cr) lowCrease++; }
+            if (q < 0.01) low2++;
+        }
+        row[pre + "tris"] = n; row[pre + "low01"] = low; row[pre + "low01_crease"] = lowCrease; row[pre + "low001"] = low2; row[pre + "crease_tris"] = anyCrease;
+    }
     static bool canaryDone;
     static void RemeshCanary()
     {
@@ -128,6 +154,7 @@ static partial class Program
         RemeshCanary();
         double target = Math.Max(MeanEdge(mesh), diag / 120);
         row["target_over_diag"] = target / diag;
+        QualityWhere(mesh, "input_qw_");
         row["crease_share"] = CreaseShare(mesh, 30.0);     // (stratum key: share of triangles with an edge whose dihedral angle exceeds 30 degrees)
         var topoIn = MeshTopologySummary.Compute(mesh);
         foreach (int w in new[] { 0, 3 }) RemeshOnce(mesh, 2 * target, w, out bool _t, out GuardedRemeshStatus _s, out long _g);      // (warm-up, as in the remesh module)
@@ -191,6 +218,7 @@ static partial class Program
                 }
                 row[name + "_quality_mean"] = qn > 0 ? qSum / qn : 0; row[name + "_quality_min"] = qMin;
                 row[name + "_edge_over_target_mean"] = MeanEdge(res) / target;
+                QualityWhere(res, name + "_qw_");
             }
         } finally {
             try { System.IO.Directory.Delete(dir, true); } catch { }
