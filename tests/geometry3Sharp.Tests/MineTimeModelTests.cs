@@ -264,7 +264,9 @@ namespace geometry3Sharp.Tests
         static (AutoExcavatorUnit unit, DgmTileStore store, ConveyorNetwork net) CapLimitedUnit(MachineTimeline timeline)
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            // a 16 m face, inside the 24 m high window: the planner never digs under ground above the wheel's reach (no undercut), so a 120 m face would
+            // leave this unit skipping strips, limited by planning rather than by capacity
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 64.0, 120.0, 0.8, out _);
             var net = new ConveyorNetwork();
             var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
             var slow = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = 300 };

@@ -1,0 +1,72 @@
+# TerrainDigBenchmark
+
+Terrain cuts as a real-data class for `ExactMeshBoolean`: the lignite demo's excavator cuts (`demos/LigniteDesktop/ExactDigWorld.cs`, design note
+[LIGNITE_EXACT_DIG.md](../../docs/design/LIGNITE_EXACT_DIG.md)) on the NRW DGM1 Hambach block (licence dl-de/zero-2-0). The terrain is downloaded at run
+time by the demo's own loader (`DgmTileStore.DownloadHambach1mAsync(6)`, cached in the user's app data); no terrain is committed. Pre-registration and
+results: issue #2838.
+
+## Run
+
+```
+dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--grid]
+dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]
+```
+
+- `replay` applies a fixed cut list (cut parameters only, `cuts-hambach-6h.csv`: 419 cuts of a 6 h auto-mode run with the UI defaults, 3 excavators); `--grid` replays it in the height-grid mode.
+- `record` runs the auto mode (UI defaults) for the given simulated hours and writes the cut list it made (`cuts.csv`) and the cuts per simulated hour.
+- Both print the commit and run a canary first (flat ground, a 2 rad sector with a 45 deg batter: exact volume within 0.5 % of the analytic sweep, booking within 1 %); the run is invalid if it fails (exit 1).
+- Output: `cuts-result.csv` (per cut: status, refusal, overhang area, reason, ms, triangles, pairs, volumes, every phase) and `summary.md` (counts, per-cut quantiles, phase table, grid volume, refused cuts, skipped strips, the world-wide overhang check). Exit 3 if a cut fell back to the grid, 4 if any column of the built chunks has an overhang.
+
+Phases: `dig.*` are wall times of the cut's stages (footprint, chunks = build or resync, boolean = the parallel chunk Booleans with the seam step and the repair, seams = seam check, view = grid view and booking rays, commit); `dig.*_cpu` and `lib.*` (`ExactMeshBoolean.PhaseMilliseconds`) are summed over the chunks, so they can exceed 100 % of the wall time.
+
+## Results (4-core container, net10.0 Release)
+
+Replay of `cuts-hambach-6h.csv`, 16 m chunks, measured at commit 35f804a (the cut list of this directory):
+
+| | value |
+|---|---:|
+| cuts / exact / refused (would overhang) / fall-backs | 419 / 355 / 64 / 0 |
+| seam mismatches, overhang cells committed, overhang columns in the world | 0, 0, 0 |
+| per cut ms: mean, p50, p95, max | 47.3, 45.7, 99.9, 174.4 |
+| exact volume vs booked | 123378 m3 vs 123438 m3 (+0.05 %) |
+| grid mode, same list (`--grid`) | 144553 m3 in 419 cuts, 27245 m3 of them in the 64 cuts the exact mode refuses |
+| exact vs grid on the 355 cuts both make | 123378 m3 vs 117307 m3 (+5.2 %); per cut of at least 50 m3 (n = 259): median +0.1 %, 5 to 95 % -3.2 % to +30 % |
+
+Phases (sum over the 355 exact cuts, % of the summed cut wall time):
+
+| phase | sum s | % | p50 ms | p95 ms |
+|---|---:|---:|---:|---:|
+| dig.boolean (wall) | 14.45 | 86.0 | 40.0 | 86.5 |
+| lib.intersections (CPU) | 19.49 | 116.0 | 48.0 | 118.0 |
+| dig.repair_cpu | 14.12 | 84.0 | 34.3 | 104.8 |
+| lib.assembly | 2.24 | 13.3 | 4.0 | 21.0 |
+| lib.triangulation | 1.23 | 7.3 | 1.0 | 15.0 |
+| dig.view | 1.15 | 6.8 | 2.7 | 10.2 |
+| dig.check_cpu | 1.13 | 6.7 | 2.5 | 10.0 |
+| dig.footprint | 0.71 | 4.2 | 1.7 | 2.5 |
+| dig.seams | 0.42 | 2.5 | 1.1 | 3.0 |
+
+Per cut (p50 / p95): chunk triangles 9378 / 18624, chunks 7 / 14, changed 5 / 12, candidate pairs 1457 / 3741, intersecting pairs 376 / 908.
+The library's self-pair search over the whole chunk (`lib.intersections`) and the rounding repair over the whole chunk dominate; both scale with
+the chunk's triangles, not with the cut. Earlier, by chunk size (an older 250-cut list): 64 m 125 ms, 32 m 65 ms, 16 m 42 ms, 8 m 38 ms mean per cut.
+
+The grid replay changes the ground differently (it shaves the top `window` metres of a column even above the wheel's reach, and it makes the cuts the
+exact mode refuses), so later cuts of the list start from different ground; the per-cut tail is that divergence, the median is the like-for-like part.
+Before the no-overhang rule (older cut list, the reach band cut under ground above it) 221 of 250 cuts left a roof and the exact mode removed 22 % less
+than the grid mode.
+
+## Long run (480 simulated hours)
+
+`record --hours 480` (43809 cuts, the list is not committed: 7.7 MB) replayed with `replay <list>`, 16 m chunks, 4 cores, commit 03f2da7:
+
+| | value |
+|---|---:|
+| cuts / exact / refused (would overhang) / fall-backs | 43809 / 39223 / 4581 / 5 (3 seam mismatches, 2 chunks with crossings left) |
+| overhang cells committed, overhang columns in the world | 0, 0 |
+| per cut ms: mean, p50, p95, max | 37.5, 33.3, 81.6, 1040 |
+| exact volume vs booked | 4140747 m3 vs 4140656 m3 (-0.002 %) |
+| wall time of the replay | 1867 s (31 min) |
+
+The same list before the two-stage repair and the chunk pre-filter fix (`docs/design/LIGNITE_EXACT_DIG.md` section 3): 77 fall-backs (40 seam
+mismatches, 37 crossings). Each fall-back is visible (`DigCutRecord.FellBack`, the cut runs on the grid); the target stays 0. The replay times the
+cuts only; the recording run with the planner took 74 min.
