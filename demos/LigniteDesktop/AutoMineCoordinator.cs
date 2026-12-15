@@ -362,7 +362,7 @@ namespace LigniteDesktop
                 // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
                 if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
                     IsBlockedDownstream = true;
-                    BlockedSeconds += simDt;
+                    if (Timeline == null || _stepEffectiveSeconds > 0.0) BlockedSeconds += simDt; // a Timeline stop is booked as a stop, not also as blocked
                     if (!double.IsInfinity(capBankPerSec))
                         _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
                     break;

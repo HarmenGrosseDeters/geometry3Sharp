@@ -368,6 +368,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(reference, withHarshFlow, 6);
             // without a timeline the flow model's own layer still applies (canary: the harsh process stops the machine)
             Assert.True(Dig(null, harsh) < 0.5 * reference);
+            // availability alone (performance factor 1) also stops a machine without a timeline, so the layer is really there to be bypassed
+            var availOnly = new FlowModelOptions { Interlocks = false, UseAvailability = true, ExcavatorPerformanceFactor = 1.0, ExcavatorMtbfHours = 0.2, ExcavatorMttrHours = 1e6 };
+            Assert.True(Dig(null, availOnly) < 0.5 * reference);
+            Assert.Equal(reference, Dig(new MineTimeModel(Bare()).For("e"), availOnly), 6);
         }
     }
 }
