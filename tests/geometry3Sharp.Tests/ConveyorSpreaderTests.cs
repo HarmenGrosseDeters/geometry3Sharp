@@ -1456,6 +1456,24 @@ namespace geometry3Sharp.Tests
             else Assert.True(maxRise > 1.0, $"canary: without the protection the dump covers the line (rise {maxRise:F2} m)");
         }
 
+        /// <summary> I1 right after a replan: the trail is empty, and a steep step must still be refused (it used to pass because no trail point lay half a baseline back). </summary>
+        [Fact]
+        public void I1_AStepRightAfterAReplan_WithAnEmptyTrail_IsStillChecked()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 602.0 ? 120.0 : 100.0);   // a 20 m wall 2 m ahead of the machine
+            var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
+            var spec = new G3Demos.Demos.ExcavatorSpec { Name = b.Name, Length = b.Length, Width = b.Width, Height = b.Height, Wheel = b.Wheel, Reach = b.Reach, CapacityLooseM3PerHour = b.CapacityLooseM3PerHour, MaxTravelGradeDeg = 3.18, MaxTravelCrossSlopeDeg = 30.0 };
+            var opts = Opts(); opts.Spec = spec;
+            var line = new List<Vector2> { new Vector2(600f, 400f), new Vector2(600f, 1200f) };
+            var stations = new List<Station> { new Station { Pivot = new Vector2(600f, 500f), Axis = 0f, Lo = 0.3f, Hi = 0.3f, TravelHeading = 0f } };
+            var unit = new AutoExcavatorUnit("e", "e", null, spec, line, stations, opts);
+            unit.GradeStands = false;   // the stand grading would level the wall
+            unit.SyncGround(store);
+            Assert.False(unit.TravelStepAllowed(store, new Vector2(unit.Pos.X + 2.5f, unit.Pos.Y), new Vector2(1f, 0f), 2.5f, out string why), "the step onto the wall must be refused");
+            Assert.Contains("gradient", why);
+            Assert.True(unit.TravelStepAllowed(store, new Vector2(unit.Pos.X - 2.5f, unit.Pos.Y), new Vector2(-1f, 0f), 2.5f, out _), "level ground behind is fine");
+        }
+
         /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>
         [Fact]
         public void I2b_TheBridgeRule_RefusesAMoveThatMakesTheBridgeTooSteep_AndAllowsEverythingElse()

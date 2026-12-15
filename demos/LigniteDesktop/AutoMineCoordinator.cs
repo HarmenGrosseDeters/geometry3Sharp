@@ -656,16 +656,32 @@ namespace LigniteDesktop
         public int RefusedTravelSteps { get; private set; }
 
         /// <summary> Invariant I1 before the step: the gradient over the baseline and the cross slope at the new position stay within the spec limit plus tolerance. Changes no state. </summary>
-        bool TravelStepAllowed(DgmTileStore store, Vector2 newPos, Vector2 dir, float stepLen, out string why)
+        internal bool TravelStepAllowed(DgmTileStore store, Vector2 newPos, Vector2 dir, float stepLen, out string why)
         {
             why = "";
             double lim = Spec?.MaxTravelGradeDeg ?? 3.18, crossLim = Spec?.MaxTravelCrossSlopeDeg ?? lim, tol = TerrainPlanner.GradeToleranceDeg;
             double zNew = store.SampleHeight(newPos.X, newPos.Y), arcNew = _arc + stepLen;
-            for (int i = 0; i < _trail.Count; ++i) {
-                double ds = arcNew - _trail[i].arc;
-                if (ds < TerrainPlanner.GradeBaselineM * 0.5 || ds > TerrainPlanner.GradeBaselineM + 1e-9) continue;
-                double g = Math.Atan(Math.Abs(zNew - _trail[i].z) / ds) * 180.0 / Math.PI;
-                if (g > lim + tol) { why = $"gradient {g:F2} deg over {ds:F1} m (limit {lim:F2})"; return false; }
+            double baseline = TerrainPlanner.GradeBaselineM;
+            // the grade is measured against the trail 0.5 to 1 baseline back; right after a replan the trail is empty or short, so the machine's present position counts as its newest trail point
+            // and, when no point lies in that window, the farthest point at least a quarter baseline back is used (a steep step right after a replan is no longer unchecked)
+            double bestDs = -1.0, bestZ = 0.0; bool inWindow = false; string reason = "";
+            void Consider(double arc, double z)
+            {
+                double ds = arcNew - arc;
+                if (ds > baseline + 1e-9 || ds < baseline * 0.25) return;
+                bool win = ds >= baseline * 0.5;
+                if (win) {
+                    inWindow = true;
+                    double g = Math.Atan(Math.Abs(zNew - z) / ds) * 180.0 / Math.PI;
+                    if (g > lim + tol && reason.Length == 0) reason = $"gradient {g:F2} deg over {ds:F1} m (limit {lim:F2})";
+                } else if (ds > bestDs) { bestDs = ds; bestZ = z; }
+            }
+            for (int i = 0; i < _trail.Count; ++i) Consider(_trail[i].arc, _trail[i].z);
+            Consider(_arc, Z);
+            if (reason.Length > 0) { why = reason; return false; }
+            if (!inWindow && bestDs > 0.0) {
+                double g = Math.Atan(Math.Abs(zNew - bestZ) / bestDs) * 180.0 / Math.PI;
+                if (g > lim + tol) { why = $"gradient {g:F2} deg over {bestDs:F1} m (limit {lim:F2})"; return false; }
             }
             double cross = TerrainPlanner.CrossSlopeDegAt(store, newPos, new Vector2(-dir.Y, dir.X), Spec?.Width ?? 46.0);
             if (cross > crossLim + tol) { why = $"cross slope {cross:F2} deg (limit {crossLim:F2})"; return false; }
