@@ -100,6 +100,7 @@ static partial class Program
             minAng.Sort(); row["diag_tri_minangle_p1"] = tn > 0 ? minAng[tn / 100] : 0; row["diag_tri_minangle_min"] = tn > 0 ? minAng[0] : 0;
             row["diag_share_below_1deg"] = tn > 0 ? (double)small1 / tn : 0;
             row["diag_default_budget"] = 64L * mesh.VertexCount;
+            { var p0 = Process.GetCurrentProcess(); p0.Refresh(); row["diag_baseline_peak_ws_mb"] = p0.PeakWorkingSet64 / 1048576.0; }
             foreach (int mult in new[] { 1, 4, 16 }) {
                 GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                 long baseHeap = GC.GetTotalMemory(true), peak = baseHeap; bool stop = false;
@@ -110,7 +111,7 @@ static partial class Program
                 var sb = pb.Compute(new[] { s });
                 swm.Stop(); stop = true; sampler.Join();
                 row["diag_x" + mult + "_status"] = sb.ToString(); row["diag_x" + mult + "_windows"] = pb.Windows; row["diag_x" + mult + "_ms"] = swm.ElapsedMilliseconds;
-                row["diag_x" + mult + "_heap_peak_mb"] = (peak - baseHeap) / 1048576.0; row["diag_x" + mult + "_alloc_gc_gen2"] = GC.CollectionCount(2);
+                row["diag_x" + mult + "_heap_peak_mb"] = (peak - baseHeap) / 1048576.0; { var pr = Process.GetCurrentProcess(); pr.Refresh(); row["diag_x" + mult + "_peak_ws_mb"] = pr.PeakWorkingSet64 / 1048576.0; row["diag_x" + mult + "_ws_mb"] = pr.WorkingSet64 / 1048576.0; } row["diag_x" + mult + "_alloc_gc_gen2"] = GC.CollectionCount(2);
                 pb = null;
             }
         }
