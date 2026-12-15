@@ -191,6 +191,7 @@ namespace g3
         List<(long, long)> pendingDeltaHot;
         bool incrementalRound;
         bool[] chainChanged;
+        bool[] prevRoundCritical;
         // Shared buffers for QueryHotTreeAppend, RouteAll, and Restore; none may be called re-entrantly.
         readonly List<(long, long)> queryHits = new List<(long, long)>();
         readonly List<(long, long)> deltaHits = new List<(long, long)>();
@@ -484,8 +485,7 @@ namespace g3
                 if (critical.Count == 0) break;
                 int before = hot.Count;
                 Restore(critical);
-                if (hot.Count == before || pendingDeltaHot == null || pendingDeltaHot.Count == 0)
-                    throw new InvalidOperationException("snap rounding: a round added no hot pixel");
+                if (hot.Count == before) throw new InvalidOperationException("snap rounding: a round added no hot pixel");
             }
             Build();
         }
@@ -821,6 +821,7 @@ namespace g3
                 queryTree = latestFullTree;
                 chains = new List<List<(long, long)>>(routed.Count);
                 chainChanged = new bool[routed.Count];
+                prevRoundCritical = new bool[routed.Count];
             } else {
                 latestDeltaTree = IndexDeltaHot(pendingDeltaHot);
                 if (roundTrees.Count >= MaxRoundTrees) {
@@ -1044,9 +1045,11 @@ namespace g3
             bool incremental = incrementalRound;
             var list = new List<((long, long), int, int)>();
             // Lookup-only caches per unique undirected chain edge (never enumerated).
-            // For unchanged chains in incremental rounds (r >= 2), every edge already crossed zero pixels of H_{r-1}
-            // (any chain with a critical pixel in round r - 1 received a new hot pixel strictly inside its segment's
-            // envelope, forcing chainChanged[c] == true), so unchanged chains only need testing against latestDeltaTree.
+            // For unchanged chains in incremental rounds (r >= 2), every edge already crossed zero pixels of H_{r-1}:
+            // Restore only chooses pixels contact-met by the critical chain's segment (via Meets(..., interior: true),
+            // which implies half-open contact Meets(..., false) / MeetsContactLong), forcing chainChanged[c] == true.
+            // As a local defense-in-depth invariant, prevRoundCritical[c] also forces queryFull for every chain that had
+            // a critical entry in round r - 1 regardless of chainChanged[c].
             var edgeCacheFull = new Dictionary<((long, long), (long, long)), List<(long, long)>>();
             var edgeCacheDelta = incremental ? new Dictionary<((long, long), (long, long)), List<(long, long)>>() : null;
             bool hasDelta = incremental && latestDeltaTree.NodeCount > 0;
@@ -1058,7 +1061,7 @@ namespace g3
             for (int c = 0; c < chains.Count; ++c) {
                 var ch = chains[c];
                 if ((c & 255) == 0) cancel.ThrowIfCancellationRequested();
-                bool queryFull = !incremental || chainChanged[c];
+                bool queryFull = !incremental || chainChanged[c] || prevRoundCritical[c];
                 for (int e = 0; e + 1 < ch.Count; ++e) {
                     var p = ch[e]; var q = ch[e + 1];
                     // A 1-step pixel-adjacent edge (|dx| <= 1, |dy| <= 1) cannot cross the open interior of any third
@@ -1196,9 +1199,15 @@ namespace g3
             }
 
             bool Free((long, long) p) => !notFree.Contains(p);
+            // Incremental round invariant: every chosen pixel (from useful or wider) satisfies !hot.Contains(p) and
+            // Meets(X[sa], Y[sa], X[sb], Y[sb], p, interior: true), which implies Hobby half-open contact
+            // (Meets(..., false) / MeetsContactLong), so RouteAll in the next round must hit p on segment c and set
+            // chainChanged[c] = true. Recording prevRoundCritical[c] enforces queryFull locally in Critical() as well.
+            for (int i = 0; i < prevRoundCritical.Length; ++i) prevRoundCritical[i] = false;
             var added = new List<(long, long)>(critical.Count);
             for (int ci = 0; ci < critical.Count; ++ci) {
                 var (cp, c, e) = critical[ci];
+                prevRoundCritical[c] = true;
                 var (sa, sb) = routed[c];
                 var a = chains[c][e]; var b = chains[c][e + 1];
                 var useful = usefulAll[ci];

@@ -450,5 +450,55 @@ namespace geometry3Sharp.Tests
             });
             for (int t = 0; t < 4; ++t) Assert.Null(exceptions[t]);
         }
+
+        public static IEnumerable<object[]> Similarity2DCases()
+        {
+            foreach (var s in Similarity.All2D()) yield return new object[] { s.Name };
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity2DCases))]
+        public void MultiRound_SimilarityAll2D_MatchesFullRoundsAndPassesOracle(string name)
+        {
+            var sim = Similarity.ByName(name);
+            var baseInput = MakeLocalizedClusterPlusBackground(bgCount: 20, clusterPairs: 16, seed: 285201);
+            double baseTol = 0.0625;
+
+            var moved = new ConstrainedMesh2Input();
+            foreach (var p in baseInput.Points) {
+                var q = sim.Apply(new Vector3d(p.x, p.y, 0.0));
+                moved.Points.Add(new Vector2d(q.x, q.y));
+            }
+            foreach (var seg in baseInput.Segments) moved.Segments.Add(seg);
+            double tol = baseTol * sim.Scale;
+
+            var full = SnapRounding2.ApplyWithOptions(moved, tol, disableIncrementalForTests: true);
+            var inc = SnapRounding2.ApplyWithOptions(moved, tol, disableIncrementalForTests: false);
+            Assert.True(inc.Rounds >= 2, $"{name}: expected multi-round SRR, got Rounds={inc.Rounds}");
+            AssertSnapBitIdentical(full, inc, $"Similarity({name})");
+
+            var mi = ToOracleInput(moved, tol);
+            var output = new ConstrainedDelaunayMesh2Candidate().Run(mi);
+            Assert.Equal(Mesh2Status.Success, output.Status);
+            Assert.True(output.Triangles.Length > 0);
+            var report = Oracle.Check(mi, output, new OracleExpect { Milestone = Milestone.M2 });
+            Assert.True(report.Ok, $"{name}: {report}");
+
+            if (sim.IsExact) {
+                var baseRes = new ConstrainedDelaunayMesh2 { SnapTolerance = baseTol }.Compute(baseInput);
+                var movedRes = new ConstrainedDelaunayMesh2 { SnapTolerance = tol }.Compute(moved);
+                Assert.Equal(Triangulation2Status.Success, baseRes.Status);
+                Assert.Equal(Triangulation2Status.Success, movedRes.Status);
+                Assert.Equal(baseRes.Mesh.Vertices.Count, movedRes.Mesh.Vertices.Count);
+                Assert.Equal(baseRes.Mesh.Triangles.Count, movedRes.Mesh.Triangles.Count);
+                for (int i = 0; i < baseRes.Mesh.Vertices.Count; ++i) {
+                    var q = sim.Apply(new Vector3d(baseRes.Mesh.Vertices[i].x, baseRes.Mesh.Vertices[i].y, 0.0));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(q.x), BitConverter.DoubleToInt64Bits(movedRes.Mesh.Vertices[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(q.y), BitConverter.DoubleToInt64Bits(movedRes.Mesh.Vertices[i].y));
+                }
+                for (int i = 0; i < baseRes.Mesh.Triangles.Count; ++i)
+                    Assert.Equal(baseRes.Mesh.Triangles[i], movedRes.Mesh.Triangles[i]);
+            }
+        }
     }
 }
