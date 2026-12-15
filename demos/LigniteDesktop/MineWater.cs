@@ -2936,7 +2936,7 @@ namespace LigniteDesktop
                         double m = 0.5 * (a + b), dm = Diff(m);
                         if ((dm < 0) == (da < 0)) { a = m; da = dm; } else b = m;
                     }
-                    double F = Fa(0.5 * (a + b), out double res2);
+                    double F = Fa(0.5 * (a + b), out _);
                     return F > 0 && !double.IsNaN(F) ? F : double.NaN;
                 }
                 prevT = t; prevD = d;

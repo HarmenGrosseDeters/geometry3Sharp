@@ -1005,13 +1005,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Canary_InfiniteSlabLikeSurface_RecoversFlatBaseExactly()
+        public void Canary_PlanarSurfaceThroughTheToe_MatchesClosedForm()
         {
-            // a flat-based slab under a flat crest has no driving force: F must be undefined (no root) or huge, never a small factor
-            var p = new LimitEquilibrium.Profile { H = 10, Beta = 30 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -50 };
-            var poly = new List<(double x, double z)> { (-30, 10), (-10, 4), (0, 2), (10, 2), (20, 2), (30, 0) };
-            double F = LimitEquilibrium.Spencer(p, poly);
-            Assert.True(double.IsNaN(F) || F > 1.0);
+            // phi = 0, one planar surface from (-5, H) to the toe: F = cu L / (W sin(alpha)) (Culmann block). Exercises the force-equilibrium and the t.u terms with non-vertical base normals.
+            double beta = 30 * Math.PI / 180;
+            var p = new LimitEquilibrium.Profile { H = 10, Beta = beta, Gamma = 20, Cu = 40, Floor = -50 };
+            double xt = p.Toe, xa = -5, L = Math.Sqrt((xt - xa) * (xt - xa) + 100), sinA = 10 / L;
+            double area = 0.5 * 10 * (0 - xa);       // triangle (xa, H), (0, H), toe
+            double expected = p.Cu * L / (p.Gamma * area * sinA);
+            double F = LimitEquilibrium.Spencer(p, new List<(double x, double z)> { (xa, 10), (xt, 0) });
+            Assert.InRange(F, expected * 0.99, expected * 1.01);
         }
 
         [Fact]
