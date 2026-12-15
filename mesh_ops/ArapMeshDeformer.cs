@@ -252,6 +252,9 @@ namespace g3
         /// entries for handle vertices are accepted and ignored (handles stay exact), so the vertices of a previous result can be
         /// passed whole. Anything else is <c>InvalidInput</c>. The energy never increases from the energy of the start.
         /// </summary>
+        /// <summary>LAB ONLY (#2655 study): when set, every iteration appends (energy, timestamp).</summary>
+        [ThreadStatic] public static List<(double energy, long ticks)> LabTrace;
+
         public ResultInfo Solve(Preparation preparation, IReadOnlyDictionary<int, Vector3d> handlePositions,
                                 IReadOnlyDictionary<int, Vector3d> initialPositions = null)
         {
@@ -644,6 +647,7 @@ namespace g3
                     residual[3 * k] = step.x; residual[3 * k + 1] = step.y; residual[3 * k + 2] = step.z;
                 }
                 result.Iterations = iter + 1; result.Residual = motion; result.Energy = energyNow / restEnergy;
+                if (LabTrace != null) LabTrace.Add((energyNow / restEnergy, System.Diagnostics.Stopwatch.GetTimestamp()));
                 if (!MathUtil.IsFinite(motion)) { result.Status = Status.NonFiniteResult; return result; }
                 if (motion <= Options.RelativeTolerance) {
                     result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
