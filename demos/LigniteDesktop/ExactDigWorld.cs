@@ -69,12 +69,8 @@ namespace LigniteDesktop
         public int SeamSplits;
         /// <summary> seam vertices snapped onto a twin a few ulps away (<see cref="ExactDigWorld.SeamTwinDistance"/>), the same on both sides of the seam </summary>
         public int SeamSnaps;
-        /// <summary>
-        /// closed voids the Boolean left inside a chunk solid, touching the rest of the solid at single points only, and their total volume (m3, at most
-        /// <see cref="ExactDigWorld.PinchedVoidMaxM3"/> each): no excavator can reach such a void, so it is not cut (the material stays)
-        /// </summary>
-        public int PinchedVoids;
-        public double PinchedVoidM3;
+        /// <summary> closed shells without material (flat slivers the Boolean left touching the solid) removed from the chunk results (<see cref="ExactDigWorld.DropEmptyShells"/>) </summary>
+        public int EmptyShells;
         /// <summary> chunks rebuilt from the height grid before this cut because something else (a grid cut, a dump) changed the grid under them, cascades included </summary>
         public int ChunksResynced;
         public bool Clean => !FellBack && !Refused && Reason.Length == 0;
@@ -531,8 +527,7 @@ namespace LigniteDesktop
             var overhangArea = new double[work.Count];
             var foldArea = new double[work.Count];
             var seamSnaps = new int[work.Count];
-            var pinched = new int[work.Count];
-            var pinchedM3 = new double[work.Count];
+            var emptyShells = new int[work.Count];
             var extra = new Dictionary<long, DMesh3>();
             // 1. the Booleans. Rounding: ExactMeshBoolean's SafeRounding repairs each chunk on its own (it contracts edges of up to 1e-5 of the diagonal), so two
             // chunks could keep different vertices on their shared seam plane (seen on real terrain: one seam vertex moved 0.5 mm in one chunk). Instead the
@@ -552,7 +547,6 @@ namespace LigniteDesktop
                     // the no-overhang invariant is judged on the Boolean's own result (its exact points rounded to the nearest double): there the only downward
                     // faces are pieces of the cutter's top inside the ground, so the area is the roof's (rounding noise ~1e-13 m2). The repair may fold slivers
                     // by up to its drift (MaxDrift, millimetres): that area is logged as RepairFoldAreaM2, not taken for a roof.
-                    pinched[i] = DropPinchedVoids(op.Result, SeamTest(work[i].cx, work[i].cy), out pinchedM3[i]);
                     overhangArea[i] = OverhangArea(op.Result, _store.ZMin);
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
@@ -578,6 +572,7 @@ namespace LigniteDesktop
                 try {
                     var t0 = Stopwatch.StartNew();
                     DMesh3 res = results[i];
+                    emptyShells[i] = DropEmptyShells(res, SeamTest(work[i].cx, work[i].cy));   // (after the hook and the seam steps, before the repair)
                     string why = RepairAndCheck(res, SeamTest(work[i].cx, work[i].cy), SeamPlanes(work[i].cx, work[i].cy), _store.ZMin, out repairMs[i], out repairCounts[i, 0], out repairCounts[i, 1], out tiny[i]);
                     checkMs[i] = t0.Elapsed.TotalMilliseconds - repairMs[i];
                     if (why.Length > 0) { errors[i] = why; return; }
@@ -601,7 +596,7 @@ namespace LigniteDesktop
                 AddPhase(ph, "dig.check_cpu", checkMs[i]);
                 rec.CandidatePairs += pairCounts[i, 0]; rec.IntersectingPairs += pairCounts[i, 1];
                 rec.SeamSnaps += seamSnaps[i];
-                rec.PinchedVoids += pinched[i]; rec.PinchedVoidM3 += pinchedM3[i];
+                rec.EmptyShells += emptyShells[i];
                 rec.RepairEdits += repairCounts[i, 0]; rec.RoundingCrossings += repairCounts[i, 1];
                 if (tiny[i]) ++rec.ChunksWithTinyTriangles;
                 if (changed[i]) ++rec.ChunksChanged;
@@ -898,48 +893,59 @@ namespace LigniteDesktop
             return moved;
         }
 
-        /// <summary> largest volume (m3) of a void <see cref="DropPinchedVoids"/> removes (1 cm3) </summary>
-        public const double PinchedVoidMaxM3 = 1e-6;
-
         /// <summary> a closed component of at most this volume (m3) holds no material (a flat shell: rounding noise about a local origin is ~1e-20 m3) </summary>
         public const double EmptyShellM3 = 1e-12;
 
+        /// <summary> largest extent (m, bounding box diagonal) of an empty shell <see cref="DropEmptyShells"/> removes (seen on Hambach: 0.08 m) </summary>
+        public const double EmptyShellMaxExtentM = 1.0;
+
         /// <summary>
-        /// Removes the closed components of a chunk's Boolean result, other than the solid itself, that hold no material: flat shells (volume at most
-        /// <see cref="EmptyShellM3"/>) and voids of at most <see cref="PinchedVoidMaxM3"/>, with no face on a seam plane. Seen on Hambach, cut 24611 of the 480 h
-        /// replay: where the cutter grazes the ground next to a seam the exact result has a separate 6-triangle sliver of 2.7e-20 m3, flat once rounded (2e-20 m3 about
-        /// a local origin; -6e-9 m3 at world coordinates, which is cancellation noise and made the defect check call it inside-out), touching the solid at two
-        /// vertices; the rounding repair moved its vertices out of the chunk instead. No excavator can reach such a void, so removing its triangles fills it
-        /// (the material stays in the ground). A component with a seam face continues in the neighbour and is kept (the seam check sees both sides); a larger
-        /// one is kept and fails the check. Returns the components removed.
+        /// Removes the closed components of a chunk's Boolean result that hold no material: a separate shell of volume at most <see cref="EmptyShellM3"/> in
+        /// absolute value (summed about a local origin), at most <see cref="EmptyShellMaxExtentM"/> across, with no face on a seam plane, that touches the rest
+        /// of the solid (one of its vertices sits at the position of a vertex of another component). Seen on Hambach, cut 24611 of the 480 h replay: where the
+        /// cutter grazes the ground next to a seam the exact result has a separate 6-triangle sliver of 2.7e-20 m3 touching the solid at two vertices, flat once
+        /// rounded; at world coordinates its volume, -6e-9 m3 of cancellation noise, made the defect check call it inside-out. Removing it changes the solid by
+        /// that volume only. Anything else (a void or chip with volume, a shell that touches nothing, a large flat sheet) is left for the defect check, which
+        /// falls the cut back. The thresholds are absolute metres (no 2^k frame invariance by design: the demo works in one frame). Returns the shells removed.
         /// </summary>
-        internal static int DropPinchedVoids(DMesh3 m, Func<Vector3d, bool> onSeam, out double volumeM3)
+        internal static int DropEmptyShells(DMesh3 m, Func<Vector3d, bool> onSeam)
         {
-            volumeM3 = 0;
             var comps = new MeshConnectedComponents(m);
             comps.FindConnectedT();
             if (comps.Count < 2) return 0;
+            var compOf = new Dictionary<int, int>();   // vertex -> component
+            for (int ci = 0; ci < comps.Count; ++ci)
+                foreach (int t in comps.Components[ci].Indices) { Index3i tv = m.GetTriangle(t); compOf[tv.a] = ci; compOf[tv.b] = ci; compOf[tv.c] = ci; }
+            var byPos = new Dictionary<Vector3d, List<int>>();
+            foreach (var kv in compOf) {
+                Vector3d q = m.GetVertex(kv.Key);
+                if (!byPos.TryGetValue(q, out var l)) byPos[q] = l = new List<int>();
+                if (!l.Contains(kv.Value)) l.Add(kv.Value);
+            }
             var drop = new List<int>();
             int n = 0;
-            foreach (var c in comps.Components) {
+            for (int ci = 0; ci < comps.Count; ++ci) {
+                var c = comps.Components[ci];
                 var tris = new HashSet<int>(c.Indices);
-                bool closed = true, seamFace = false;
+                bool closed = true, seamFace = false, touches = false;
                 double vol = 0;
+                var box = AxisAlignedBox3d.Empty;
                 Vector3d o = m.GetVertex(m.GetTriangle(c.Indices[0]).a);   // (volume about a local origin: at world coordinates the terms cancel to noise)
                 foreach (int t in c.Indices) {
                     Index3i tv = m.GetTriangle(t);
                     Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), d = m.GetVertex(tv.c);
                     vol += (a - o).Dot((b - o).Cross(d - o)) / 6.0;
+                    box.Contain(a); box.Contain(b); box.Contain(d);
                     if (onSeam(a) && onSeam(b) && onSeam(d)) seamFace = true;
+                    foreach (Vector3d q in new[] { a, b, d }) if (byPos[q].Count > 1) touches = true;
                     Index3i te = m.GetTriEdges(t);
                     for (int k = 0; k < 3; ++k) {
                         Index2i et = m.GetEdgeT(te[k]);
                         if (et.b == DMesh3.InvalidID || !tris.Contains(et.a) || !tris.Contains(et.b)) closed = false;
                     }
                 }
-                if (!closed || seamFace || vol > EmptyShellM3 || -vol > PinchedVoidMaxM3) continue;
+                if (!closed || seamFace || !touches || Math.Abs(vol) > EmptyShellM3 || box.DiagonalLength > EmptyShellMaxExtentM) continue;
                 drop.AddRange(c.Indices);
-                volumeM3 += Math.Max(0.0, -vol);
                 ++n;
             }
             if (n > 0) MeshEditor.RemoveTriangles(m, drop, true);
