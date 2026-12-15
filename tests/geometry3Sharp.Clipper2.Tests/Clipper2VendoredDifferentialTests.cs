@@ -126,12 +126,14 @@ namespace geometry3Sharp.Clipper2.Tests
 
         [Theory]
         [InlineData(0)]
+        [InlineData(60)]
         [InlineData(120)]
+        [InlineData(180)]
         public void Booleans_DifferOnlyWhereTheVendoredStaysExact(int from)
         {
-            // the 240 pairs of seed 11 in two halves (each half within the test time)
+            // the 240 pairs of seed 11 in four quarters (each quarter well within the 5 s test time)
             int compared = 0, differ = 0;
-            foreach (var (a, b, _, name) in Pairs(11, 240).Skip(from).Take(120))
+            foreach (var (a, b, _, name) in Pairs(11, 240).Skip(from).Take(60))
                 foreach (Pkg.ClipType op in ClipTypes)
                     foreach (Pkg.FillRule fill in FillRules)
                         foreach (bool collinear in new[] { false, true }) {
@@ -174,7 +176,7 @@ namespace geometry3Sharp.Clipper2.Tests
                             Assert.True(Text(pTree) == Text(vTree), where);
                             Assert.True(Text(pOpen) == Text(vOpen), where);
                         }
-            Assert.Equal(120 * 4 * 4 * 2, compared);
+            Assert.Equal(60 * 4 * 4 * 2, compared);
             Assert.True(differ > 0, "the data does not exercise the vendored fixes");
         }
 
@@ -431,12 +433,17 @@ namespace geometry3Sharp.Clipper2.Tests
             Assert.True(packageWrong > 0, "the data does not exercise the fixes");   // differ counts the rounding too
         }
 
-        [Fact]
-        public void OpenPaths_DifferOnlyWithinTheRounding()
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void OpenPaths_DifferOnlyWithinTheRounding(int half)
         {
             var rand = new Random(12);
+            int idx = 0, lo = half * 60, hi = lo + 60;
             foreach (var (a, b, bits, name) in Pairs(13, 120)) {
                 var lines = new Pkg.Paths64 { RandomRing(rand, 6, 16, bits), RandomRing(rand, 3, 64, bits) };
+                if (idx < lo || idx >= hi) { ++idx; continue; }
+                ++idx;
                 foreach (Pkg.ClipType op in ClipTypes)
                     foreach (Pkg.FillRule fill in FillRules) {
                         var pc = new Pkg.Clipper64();

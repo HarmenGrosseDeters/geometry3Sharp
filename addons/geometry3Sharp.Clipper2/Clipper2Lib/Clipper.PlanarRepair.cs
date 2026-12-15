@@ -3007,6 +3007,9 @@ namespace g3.Clipper2.Vendored
         }
 
         // 2. Process proper crossings whose exact rational height == y0
+        // (Equivalent-mutant note M11: skipping this step is behavior-preserving because edges crossing at y0 share
+        // x(y0) so step 3 horizontal queries see the same x(y0), and ProcessCrossingBundleP2a re-sorts bundles by slope;
+        // kept here so active edges stay strictly ordered in y0^+ before step 3.)
         while (crossHeapCount > 0 && crossHeap[0].Pt.FloorY == y0 && crossHeap[0].Pt.RemY.IsZero)
         {
           CrossPoint topPt = crossHeap[0].Pt;
@@ -3150,6 +3153,9 @@ namespace g3.Clipper2.Vendored
         if (k < 2) continue;
         ops += k;
 
+        // (Equivalent-mutant note M13: every bundle is seeded by a proper-crossing event pushed by
+        // TryPushCrossingP2a, so hasCross is always true for valid bundles; kept as a defensive guard against
+        // emitting a hot pixel for a purely collinear bundle.)
         if (hotPixels != null)
         {
           int repA = bundleEdges[0].EdgeId;
@@ -3394,6 +3400,9 @@ namespace g3.Clipper2.Vendored
         }
 
         // 2. Process exact-height crossings at y0 so active edges remain sorted at y0
+        // (Equivalent-mutant note M11a: skipping this step is behavior-preserving because edges crossing at y0 share
+        // x(y0) so step 3 hot-pixel range lookups see the same x(y0), and ProcessCrossingBundleP2a re-sorts bundles
+        // by slope; kept here so active edges stay strictly ordered in y0^+ before step 3.)
         while (crossHeapCount > 0 && crossHeap[0].Pt.FloorY == y0 && crossHeap[0].Pt.RemY.IsZero)
         {
           CrossPoint topPt = crossHeap[0].Pt;
