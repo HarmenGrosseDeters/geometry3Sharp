@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace g3
@@ -377,7 +378,14 @@ namespace g3
             if (rec != null)
                 rec.Exact[kind] = true;
             List<(int, int)> addedPairs = diag.KeepCandidates ? new List<(int, int)>() : null;
-            var c = diag_recount(many, displacement, addedPairs);
+            // (the audit of the pair counting, #1047: the candidates of kind patch, sign +, at the rungs RepairDiagnostics.AuditRungs)
+            diagAuditSlot = kind == DiagPatch && diagClusterSign == 0 ? Array.IndexOf(RepairDiagnostics.AuditRungs, diagClusterExp) : -1;
+            RepairDiagnostics.ClusterCount c;
+            try {
+                c = diag_recount(many, displacement, addedPairs);
+            } finally {
+                diagAuditSlot = -1;
+            }
             diag.ClusterRecounted++;
             if (c.Removed > 0) diag.ClusterRecountRemovesSome++;
             // the rung tallies, and the best of all recounted candidates of the cluster
@@ -478,6 +486,9 @@ namespace g3
                 if (ExactTriangleIntersection.IsDegenerate(ref T))
                     continue;
                 Index3i ct = canonical(t);
+                // (tests only: the scope of the old pairs narrowed to the cluster's triangles, the artefact the audit is to detect)
+                if (AuditOldScopeClusterOnlyForTests && diagClusterSet != null && diagClusterSet.Contains(r) == false)
+                    continue;
                 for (int j = 0; j < diagCand.Count; ++j) {
                     int x = diagCand[j];
                     if (x == r || (removedSet.Contains(x) && x < r) || diag_overlap(oldBox[i], diagCandBox[j]) == false)
@@ -533,6 +544,7 @@ namespace g3
             c.IntBefore = oldPairs.Count;
             c.IntAfter = newPairs.Count;
             foreach (var q in oldPairs) if (newPairs.Contains(q) == false) c.Removed++;
+            List<(int, int)> audited = diagAuditSlot >= 0 ? new List<(int, int)>() : null;
             foreach (var q in newPairs)
                 if (oldPairs.Contains(q) == false) {
                     c.Added++;
@@ -542,11 +554,182 @@ namespace g3
                         c.AddedAdjacent++;
                     if (addedPairs != null)
                         addedPairs.Add(q);
+                    if (audited != null)
+                        audited.Add(q);
                 }
             if (addedPairs != null)
                 addedPairs.Sort();
+            if (audited != null) {
+                audited.Sort();
+                diagLastAudit = diag_audit(diagAuditSlot, many, removedSet, oldPairs, newPairs, audited);
+            }
             return c;
         }
+
+        // ---- the audit of the pair counting (#1047: are the pairs a candidate adds an artefact of the count?). Read only, as the recount:
+        // it tests pairs with the filter directly, by its own scan of every triangle of the mesh (no region, no cache of the recount) ----
+
+        // (the audit slot of the candidate diag_recount is counting, -1: none; the last audited candidate, for the tests)
+        int diagAuditSlot = -1;
+        RepairDiagnostics.AuditCandidate diagLastAudit;
+        /// <summary> (tests only) the recount's old pairs only at the cluster's triangles: a scope mismatch that the audit must detect </summary>
+        internal bool AuditOldScopeClusterOnlyForTests;
+        // every triangle's box at the mesh's ShapeTimestamp diagAuditStamp (by triangle id; Empty where no triangle)
+        AxisAlignedBox3d[] diagAuditBox;
+        int diagAuditStamp = -1;
+
+        // the class of a triangle of an added pair: in the cluster, not in it but at a moved vertex (removed and added again: it moves too),
+        // or neither (unmoved, outside)
+        static int diag_audit_class(int t, HashSet<int> cluster, HashSet<int> moved)
+        {
+            if (cluster != null && cluster.Contains(t)) return RepairDiagnostics.AuditCluster;
+            if (moved.Contains(t)) return RepairDiagnostics.AuditMovedNon;
+            return RepairDiagnostics.AuditUnmoved;
+        }
+
+        // the number of vertex ids two triangles share (0 to 3)
+        internal static int SharedVertexIds(Index3i a, Index3i b)
+        {
+            int n = 0;
+            for (int i = 0; i < 3; ++i)
+                if (a[i] == b.a || a[i] == b.b || a[i] == b.c)
+                    n++;
+            return n;
+        }
+
+        // the intersecting pairs with one triangle of moved (by id), by brute force over every triangle of the mesh: the positions pos gives
+        // (movedMany as it is set), the canonical ids, the same degenerate skip as the recount; not the recount's padded region or its cached
+        // candidates: a box that does not overlap (inclusive, fresh from the exact positions) is the only filter, it means no intersection
+        HashSet<(int, int)> diag_audit_brute(HashSet<int> moved, bool[] movedVertex)
+        {
+            // (every triangle of the mesh, by its fresh box at these positions; those that do not meet the box of all moved triangles
+            // cannot meet any of them)
+            var all = AxisAlignedBox3d.Empty;
+            foreach (int r in moved)
+                all.Contain(box(Mesh.GetTriangle(r)));
+            var near = new List<int>();
+            var nearBox = new List<AxisAlignedBox3d>();
+            foreach (int x in Mesh.TriangleIndices()) {
+                Index3i u = Mesh.GetTriangle(x);
+                bool xMoves = movedMany != null && (movedVertex[u.a] || movedVertex[u.b] || movedVertex[u.c]);
+                AxisAlignedBox3d bu = xMoves ? box(u) : diagAuditBox[x];
+                if (diag_overlap(all, bu)) { near.Add(x); nearBox.Add(bu); }
+            }
+            var pairs = new HashSet<(int, int)>();
+            foreach (int r in moved) {
+                Index3i t = Mesh.GetTriangle(r);
+                Triangle3d T = triangle(t);
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    continue;
+                AxisAlignedBox3d bt = box(t);
+                Index3i ct = canonical(t);
+                for (int j = 0; j < near.Count; ++j) {
+                    int x = near[j];
+                    if (x == r || diag_overlap(bt, nearBox[j]) == false)
+                        continue;
+                    Index3i u = Mesh.GetTriangle(x);
+                    Triangle3d U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, canonical(u), ref U))
+                        pairs.Add(r < x ? (r, x) : (x, r));
+                }
+            }
+            return pairs;
+        }
+
+        // the audit of one candidate: each added pair classified, the old and new pair sets of the recount against brute force
+        RepairDiagnostics.AuditCandidate diag_audit(int slot, Dictionary<int, Vector3d> many, HashSet<int> removedSet, HashSet<(int, int)> oldPairs,
+            HashSet<(int, int)> newPairs, List<(int, int)> addedPairs)
+        {
+            var a = new RepairDiagnostics.AuditCandidate();
+            // (the triangles at the moved vertices, found again from the mesh: not the recount's list)
+            var movedT = new HashSet<int>();
+            var movedVertex = new bool[Mesh.MaxVertexID];
+            foreach (int v in many.Keys) {
+                movedVertex[v] = true;
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    movedT.Add(t);
+            }
+            a.MovedSetDiffers = movedT.SetEquals(removedSet) == false;
+            if (diagAuditStamp != Mesh.ShapeTimestamp || diagAuditBox == null || diagAuditBox.Length < Mesh.MaxTriangleID) {
+                diagAuditBox = new AxisAlignedBox3d[Mesh.MaxTriangleID];
+                foreach (int t in Mesh.TriangleIndices())
+                    diagAuditBox[t] = diag_box_now(Mesh.GetTriangle(t));
+                diagAuditStamp = Mesh.ShapeTimestamp;
+            }
+            Dictionary<int, Vector3d> save = movedMany;
+            movedMany = null;
+            try {
+                // (1) - (3) at the unmoved mesh
+                foreach (var q in addedPairs) {
+                    var p = new RepairDiagnostics.AuditPair { A = q.Item1, B = q.Item2 };
+                    Index3i ta = Mesh.GetTriangle(q.Item1), tb = Mesh.GetTriangle(q.Item2);
+                    p.ClassA = diag_audit_class(q.Item1, diagClusterSet, movedT);
+                    p.ClassB = diag_audit_class(q.Item2, diagClusterSet, movedT);
+                    p.Shares = SharedVertexIds(ta, tb);
+                    Index3i ca = canonical(ta), cb = canonical(tb);
+                    p.TouchBefore = SharedVertexIds(ca, cb) > p.Shares;
+                    Triangle3d A = triangle(ta), B = triangle(tb);
+                    if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
+                        p.DegenerateBefore = true;
+                    else
+                        p.IntersectingBefore = TriangleTriangleFilter.IntersectsBeyondShared(ca, ref A, cb, ref B);
+                    // (4, within the candidate) the key is ordered, and not there twice (as (a, b) and (b, a))
+                    if (q.Item1 >= q.Item2 || newPairs.Contains((q.Item2, q.Item1)))
+                        a.KeyBad++;
+                    a.Pairs.Add(p);
+                }
+                // (6) the old pairs by brute force
+                HashSet<(int, int)> oldBrute = diag_audit_brute(movedT, movedVertex);
+                a.OldMissing = oldBrute.Count(q => oldPairs.Contains(q) == false);
+                a.OldExtra = oldPairs.Count(q => oldBrute.Contains(q) == false);
+                // ... and the new ones, at the proposed positions
+                movedMany = many;
+                HashSet<(int, int)> newBrute = diag_audit_brute(movedT, movedVertex);
+                a.NewMissing = newBrute.Count(q => newPairs.Contains(q) == false);
+                a.NewExtra = newPairs.Count(q => newBrute.Contains(q) == false);
+            } finally {
+                movedMany = save;
+            }
+            if (slot >= 0 && slot < RepairDiagnostics.AuditRungs.Length)
+                diag.AuditAdd(slot, a);
+            return a;
+        }
+
+        /// <summary>
+        /// (tests) the recount and its audit of one translation, as the stage would count it: the vertices of many to their positions, the
+        /// triangles at them removed and added again, the split by cluster. Only inside the cluster stage (AtClusterStageForTests), with the
+        /// diagnostics on; tallied at the audit slot (-1: none). Changes nothing of the repair
+        /// </summary>
+        internal RepairDiagnostics.AuditCandidate AuditMoveForTests(List<int> cluster, Dictionary<int, Vector3d> many, int slot, out RepairDiagnostics.ClusterCount count)
+        {
+            removed.Clear(); added.Clear(); addedFrom.Clear();
+            var seen = new HashSet<int>();
+            var vs = new List<int>(many.Keys);
+            vs.Sort();
+            foreach (int v in vs)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (seen.Add(t)) {
+                        removed.Add(t);
+                        added.Add(Mesh.GetTriangle(t));
+                        addedFrom.Add(removed.Count - 1);
+                    }
+            diagClusterSet = new HashSet<int>(cluster);
+            diagClusterPad = 0;
+            movedV = movedV2 = -1;
+            movedMany = null;
+            diagAuditSlot = slot < 0 ? int.MaxValue : slot;
+            try {
+                count = diag_recount(many, 0, null);
+            } finally {
+                diagAuditSlot = -1;
+                removed.Clear(); added.Clear(); addedFrom.Clear();
+            }
+            return diagLastAudit;
+        }
+        /// <summary> (tests) called at the start of the cluster stage, in place of it (the stage then does nothing) </summary>
+        internal Action<MeshRoundingRepair> AtClusterStageForTests;
 
         // the defects left at the end of Apply, each with its cause (RepairDiagnostics.Cause) and its measures
         void diag_finish(List<int> bad, List<Index2i> pairs, List<List<int>> contacts)
@@ -696,6 +879,105 @@ namespace g3
         /// and add none with a triangle outside the cluster (clean); the accepted ones
         /// </summary>
         internal readonly long[,,,] ClusterRung = new long[3, 3, ClusterRungs, RungFields];
+        // ---- the audit of the pair counting (#1047): the candidates of kind patch, sign +, at the rungs AuditRungs ----
+        /// <summary> the rungs (exponents e) the audit looks at </summary>
+        internal static readonly int[] AuditRungs = { 0, 1, 4, 8 };
+        /// <summary> the classes of a triangle of an added pair: in the cluster; not in it but at a moved vertex (it moves too); unmoved </summary>
+        internal const int AuditCluster = 0, AuditMovedNon = 1, AuditUnmoved = 2;
+
+        /// <summary> an added pair (A &lt; B, triangle ids) and what the audit found about it, at the mesh before the move </summary>
+        internal sealed class AuditPair
+        {
+            public int A, B, ClassA, ClassB;
+            /// <summary> the vertex ids the two share (0 to 3) </summary>
+            public int Shares;
+            /// <summary> intersecting before the move (the exact filter, canonical ids, no box); a triangle degenerate before (not tested);
+            /// the two share more canonical ids than vertex ids (they touch at a position two vertices share, SharedPositionsTouch) </summary>
+            public bool IntersectingBefore, DegenerateBefore, TouchBefore;
+        }
+
+        /// <summary> the audit of one candidate: its added pairs, and the recount's pair sets against brute force </summary>
+        internal sealed class AuditCandidate
+        {
+            public readonly List<AuditPair> Pairs = new List<AuditPair>();
+            /// <summary> pairs of the brute force the recount's old (new) set misses, and pairs of that set the brute force does not have </summary>
+            public int OldMissing, OldExtra, NewMissing, NewExtra;
+            /// <summary> keys not ordered or there both ways; the recount's removed triangles differ from those at the moved vertices </summary>
+            public int KeyBad;
+            public bool MovedSetDiffers;
+            public bool OldMismatch { get { return OldMissing + OldExtra > 0; } }
+            public bool NewMismatch { get { return NewMissing + NewExtra > 0; } }
+        }
+
+        /// <summary> the audit's sums of one rung over every cluster (and every round) </summary>
+        internal sealed class AuditTally
+        {
+            public long Candidates, Added, Before, DegBefore, TouchBefore, KeyBad, OldMismatch, NewMismatch, MovedSetDiffers;
+            public readonly long[] First = new long[3], Second = new long[3], Shares = new long[4];
+            /// <summary> the unordered class pairs: cc, cm, cu, mm, mu, uu </summary>
+            public readonly long[] Combo = new long[6];
+            /// <summary> the added pairs, each once (by triangle ids) </summary>
+            public readonly HashSet<(int, int)> Unique = new HashSet<(int, int)>();
+        }
+
+        internal readonly AuditTally[] Audit = { new AuditTally(), new AuditTally(), new AuditTally(), new AuditTally() };
+        /// <summary> (tests, with KeepCandidates) every audited candidate, with its slot </summary>
+        internal readonly List<(int slot, AuditCandidate audit)> AuditCandidates = new List<(int, AuditCandidate)>();
+
+        /// <summary> the index into Combo of two classes (unordered) </summary>
+        internal static int AuditCombo(int x, int y)
+        {
+            if (x > y) { int t = x; x = y; y = t; }
+            return x == 0 ? y : x == 1 ? 2 + y : 5;
+        }
+
+        internal void AuditAdd(int slot, AuditCandidate a)
+        {
+            AuditTally t = Audit[slot];
+            t.Candidates++;
+            if (a.OldMismatch) t.OldMismatch++;
+            if (a.NewMismatch) t.NewMismatch++;
+            if (a.MovedSetDiffers) t.MovedSetDiffers++;
+            t.KeyBad += a.KeyBad;
+            foreach (AuditPair p in a.Pairs) {
+                t.Added++;
+                t.Unique.Add((p.A, p.B));
+                if (p.IntersectingBefore) t.Before++;
+                if (p.DegenerateBefore) t.DegBefore++;
+                if (p.TouchBefore) t.TouchBefore++;
+                t.First[p.ClassA]++;
+                t.Second[p.ClassB]++;
+                t.Combo[AuditCombo(p.ClassA, p.ClassB)]++;
+                t.Shares[p.Shares]++;
+            }
+            if (KeepCandidates)
+                AuditCandidates.Add((slot, a));
+        }
+
+        /// <summary>
+        /// one line per audited rung: "e=E candidates=N added_pairs=A unique=U dup=A-U already_intersecting_before=B deg_before=..
+        /// first_cluster/first_movednon/first_unmoved=../../.. second_...=../../.. combo_cc/cm/cu/mm/mu/uu=.. shares0/1/2/3=.. touch_before=..
+        /// key_bad=.. moved_set_differs=.. old_mismatch=.. new_mismatch=.." (first: the smaller triangle id of the pair; unique: the pairs
+        /// over every cluster and round of the rung, each once)
+        /// </summary>
+        public IEnumerable<string> AuditLines()
+        {
+            for (int s = 0; s < AuditRungs.Length; ++s) {
+                AuditTally t = Audit[s];
+                var sb = new StringBuilder();
+                sb.Append("e=").Append(AuditRungs[s]).Append(" candidates=").Append(t.Candidates).Append(" added_pairs=").Append(t.Added)
+                    .Append(" unique=").Append(t.Unique.Count).Append(" dup=").Append(t.Added - t.Unique.Count)
+                    .Append(" already_intersecting_before=").Append(t.Before).Append(" deg_before=").Append(t.DegBefore)
+                    .Append(" first_cluster/first_movednon/first_unmoved=").Append(string.Join("/", t.First))
+                    .Append(" second_cluster/second_movednon/second_unmoved=").Append(string.Join("/", t.Second))
+                    .Append(" combo_cc/cm/cu/mm/mu/uu=").Append(string.Join("/", t.Combo))
+                    .Append(" shares0/1/2/3=").Append(string.Join("/", t.Shares)).Append(" touch_before=").Append(t.TouchBefore)
+                    .Append(" key_bad=").Append(t.KeyBad).Append(" moved_set_differs=").Append(t.MovedSetDiffers)
+                    .Append(" old_mismatch=").Append(t.OldMismatch).Append(" new_mismatch=").Append(t.NewMismatch);
+                yield return sb.ToString();
+            }
+        }
+
         /// <summary> (tests) keep one CandidateRecord per recounted candidate in Candidates, and each cluster's triangles </summary>
         internal bool KeepCandidates;
         internal readonly List<CandidateRecord> Candidates = new List<CandidateRecord>();
