@@ -1100,6 +1100,8 @@ namespace g3
             changed.Clear();
             // (diagnostics, #1047: off unless asked for; read only)
             diag = CollectDiagnostics || DiagnosticsOnThisThread ? new RepairDiagnostics() : null;
+            if (diag != null)
+                diag.KeepCandidates = CollectClusterCandidates;
             Diagnostics = diag;
             diagRec = null;
             largestDiagonal = double.NaN;
@@ -7071,11 +7073,12 @@ namespace g3
             List<List<int>> patches = cluster_patches(cluster);
             // (diagnostics, #1047: read only; the record of this cluster, its counts at the start)
             if (diag != null)
-                diag_cluster_begin(cluster, patches);
+                diag_cluster_begin(cluster, patches, pairs);
             var variants = new List<List<int>>(patches);
             if (patches.Count > 1)
                 variants.Add(cluster);
-            foreach (List<int> tris in variants) {
+            for (int vi = 0; vi < variants.Count; ++vi) {
+                List<int> tris = variants[vi];
                 int kind = tris == cluster ? DiagWhole : DiagPatch;
                 if (cluster_stage_over()) {
                     if (diag != null)
@@ -7121,6 +7124,11 @@ namespace g3
                         foreach (int v in vs)
                             moved[v] = Mesh.GetVertex(v) + d;
                         diagClusterKind = kind;
+                        diagClusterExp = step;
+                        diagClusterStep = s;
+                        diagClusterBase = ulp(largest);
+                        diagClusterSign = sign;
+                        diagClusterVariant = vi;
                         diagClusterPad = room;
                         if (try_move_many(vs, moved))
                             return true;
@@ -7145,6 +7153,10 @@ namespace g3
                     moved[v] = p - (p - c).Dot(nc) * nc;
                 }
                 diagClusterKind = DiagPlane;
+                diagClusterExp = 0;
+                diagClusterStep = diagClusterBase = double.NaN;
+                diagClusterSign = 2;
+                diagClusterVariant = -1;
                 diagClusterPad = 0;
                 if (try_move_many(all, moved))
                     return true;
