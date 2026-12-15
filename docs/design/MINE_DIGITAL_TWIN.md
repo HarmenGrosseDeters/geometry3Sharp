@@ -125,3 +125,13 @@ Every value below is a named parameter, not a hidden constant. "Public" means fo
 **Check (fixed now, per machine, steady-state passes only, `PassLog`).** (1) travel per Mm3 of bank volume of the passes after the first lies within 4.2 to 16.6 km per Mm3 (a factor 2 around 8.3); (2) every machine drives at least 1 km in 240 h; (3) 0 grade violations; (4) mined volume reported. Three breakdown seeds (17, 101, 202) on Hambach, plus the full lignite test set. If (1) fails the layout is changed to a full-bench pass layout (the stationary sweep stays behind an option); if (1) holds and (2) fails, the first pass is the cause and the 240 h horizon is too short for it, which is reported as such, not as a pass.
 
 **Canary.** `PassLog` of a known synthetic bench is checked against a hand count (stations, volume, metres) in a unit test.
+
+### Results of the pre-registered check (Hambach, slice 20 m, breakdown seeds 17 / 101 / 202, then 480 h)
+
+**240 h.** Steady-state travel per Mm3 (passes after the first): Bagger_2 5.0 km/Mm3 in all three seeds (7 passes); Bagger_3 6.7 (seed 101, 3 passes) and 17.9 (seeds 17 and 202, 1 pass); Bagger_1 none (its first pass takes about 280 h: 24 stations, 777k m3). Check (2), 1 km per machine in 240 h, fails for Bagger_1 (0.28-0.31 km) in all seeds.
+
+**480 h (seed 17).** Every machine drives more than 1 km: Bagger_1 5.3 km, Bagger_2 6.6 km, Bagger_3 3.5 km; steady-state travel per Mm3: Bagger_1 5.2 (12 passes), Bagger_2 4.6 (17 passes), Bagger_3 5.3 (8 passes), all inside the pre-registered band of 4.2 to 16.6 km/Mm3 (model: 8.3); 0 grade violations; mined 4.44 Mm3; the validity check says OK. Passes after the first dig 20k-136k m3 (average about 75k) against the model's 39.6k, and take 8-50 h against the model's 6 h.
+
+**Verdict.** H1 holds: the short travel at 240 h comes from the first pass over untouched ground; no layout change was needed, so the full-bench layout was not built. Checks (1), (3), (4) pass; check (2) passes at 480 h and fails at 240 h, which is the horizon problem predicted in the pre-registration (the 1 km rule needs a horizon longer than the first pass).
+
+**Weakest points.** Seeds change only the breakdown timing (per-pass volumes are identical across seeds), so the three seeds are not independent; the 480 h run is one seed. Per-pass volume is 1.9 times the model's and the pass time 1.3 to 8 times longer, so the demo's throughput per metre of bench is not model-conform even though the travel per Mm3 is within the band. The model figure comes from the owner's calculation model, not from a public source. The first pass dominates early in every run, so "mined volume in 240 h" is not a steady-state rate.

@@ -2143,5 +2143,31 @@ namespace geometry3Sharp.Tests
             storeB.GradeCorridor(line, new List<double> { zMid, zMid }, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cutFlat, out double fillFlat);
             Assert.True(cut + fill < 0.9 * (cutFlat + fillFlat), $"profile {cut + fill:F0} m3 against levelling {cutFlat + fillFlat:F0} m3");
         }
+
+        [Fact]
+        public void PassLog_CountsStationsMetresAndVolumeOfEachBenchPass_AgainstAHandCount()
+        {
+            // a plateau (90 m) east of x = 640 on flat ground (60 m); three stations 40 m apart along the bench, facing east
+            var store = MineTestTerrain.FromFunction(2, (x, y) => x > 640.0 ? 90.0 : 60.0);
+            var opts = new MiningOptions { Method = MiningMethod.FullBlockParallel, Kind = CutKind.High, HighWindow = 24f, DeepWindow = 8f, BatterDeg = 45f, Spec = G3Demos.Demos.ExcavatorSpec.Bagger288, FaceRight = true, CutDepth = 6f };
+            var line = new List<Vector2> { new Vector2(560f, 400f), new Vector2(560f, 520f) };
+            var stations = new List<Station>();
+            for (int i = 0; i < 3; ++i) stations.Add(new Station { Pivot = new Vector2(560f, 420f + 40f * i), Axis = 0f, Lo = 0.5f, Hi = 0.5f, TravelHeading = 1.57f });
+            var unit = new AutoExcavatorUnit("e", "e", null, opts.Spec, line, stations, opts);
+            unit.GradeStands = false;
+            unit.SyncGround(store);
+            var net = new ConveyorNetwork(); net.BuildTopology(store, new Vector2(300f, 300f), null); MineTestTerrain.OpenBuffers(net);
+            var touched = new HashSet<int>();
+            for (int i = 0; i < 400000 && unit.PassLog.Count < 2; ++i) unit.Step(6f, 0.05f, store, net, touched);
+            Assert.True(unit.PassLog.Count >= 2, $"two bench passes expected, got {unit.PassLog.Count} (station {unit.StationIndex}, phase {unit.Phase}, excavated {unit.ExcavatedBankM3:F0})");
+            // the hand count: every pass works the 3 stations; the machine drives the two 40 m hops between them (the first pass also the way to the first stand)
+            Assert.Equal(3, unit.PassLog[1].Stations);
+            Assert.InRange(unit.PassLog[1].TravelM, 70.0, 100.0);
+            Assert.True(unit.PassLog[1].BankM3 > 0.0);
+            // the log accounts for all volume dug up to the end of the last logged pass: the sum cannot exceed what the machine excavated
+            Assert.True(unit.PassLog.Sum(p => p.BankM3) <= unit.ExcavatedBankM3 + 1.0);
+            var ss = TravelCoverage.SteadyState(unit);
+            Assert.True(ss.passes >= 1 && ss.kmPerMm3 > 0.0);
+        }
     }
 }

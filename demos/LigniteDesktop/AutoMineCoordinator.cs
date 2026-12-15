@@ -38,6 +38,10 @@ namespace LigniteDesktop
         public int CompletedPasses { get; private set; }
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
+        /// <summary> One bench pass (all stations from one end of the bench to the other, ended by the step into the face): bank m3 dug, crawler metres driven, stations worked, sim hours at its end. </summary>
+        public readonly struct PassRecord { public readonly double BankM3, TravelM, EndHours; public readonly int Stations; public PassRecord(double b, double t, int n, double h) { BankM3 = b; TravelM = t; Stations = n; EndHours = h; } }
+        public List<PassRecord> PassLog { get; } = new List<PassRecord>();
+        double _passTravelStartM; int _passStations;
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
         public ExcavatorPhase Phase { get; private set; } = ExcavatorPhase.Positioning;
         public bool IsCuttingNow => Phase == ExcavatorPhase.Cutting && _activeCuttingContact;
@@ -512,6 +516,7 @@ namespace LigniteDesktop
                     Phase = ExcavatorPhase.SteppingTerrace;
                 } else {
                     // All top-down terraces finished at this station -> advance to the next station along the bench
+                    ++_passStations;
                     int nextIdx = StationIndex + _stationDir;
                     float extraDowntime = 0f;
                     if (nextIdx < 0 || nextIdx >= Stations.Count) {
@@ -520,6 +525,8 @@ namespace LigniteDesktop
                             // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
                             AdvanceSliceIntoFace(store);
                             _slicesSinceBeltShift++;
+                            PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0));
+                            _passTravelStartM = TravelledM; _passStations = 0;
                             PassCutBankM3 = 0.0;
                             int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
                             if (_slicesSinceBeltShift >= slicesPerShift) {
@@ -1727,6 +1734,14 @@ namespace LigniteDesktop
         /// A run only counts as a check of the travel limits when every machine drove at least <paramref name="minKmPerMachine"/>: otherwise the check saw too little ground.
         /// Returns the reason when the run is invalid, null when valid. A violation or a blocked machine is a failed run, not an invalid one.
         /// </summary>
+        /// <summary> Travel per Mm3 of bank volume of the passes after the first one of a machine (the first pass digs the whole sector of untouched ground). Returns passes counted; km/Mm3 is 0 when there is none. </summary>
+        public static (int passes, double kmPerMm3) SteadyState(AutoExcavatorUnit u)
+        {
+            double km = 0.0, m3 = 0.0; int n = 0;
+            for (int i = 1; i < u.PassLog.Count; ++i) { km += u.PassLog[i].TravelM / 1000.0; m3 += u.PassLog[i].BankM3; ++n; }
+            return (n, m3 > 0.0 ? km / (m3 / 1e6) : 0.0);
+        }
+
         public static string Invalid(IEnumerable<AutoExcavatorUnit> units, double minKmPerMachine)
         {
             foreach (var r in Summarize(units))
