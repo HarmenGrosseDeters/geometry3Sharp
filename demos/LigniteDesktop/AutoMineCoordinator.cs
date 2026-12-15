@@ -46,6 +46,16 @@ namespace LigniteDesktop
         public double StationCrestZ { get; private set; }
         public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
         public bool IsCoalTargeted { get; set; }
+        /// <summary> Availability schedule of this machine; null = nameplate round the clock (the default). Set by the coordinator from its <see cref="AutoMineCoordinator.TimeModel"/>. </summary>
+        public MachineTimeline Timeline { get; set; }
+        /// <summary> Simulated seconds of this machine so far (the clock the timeline is read with). </summary>
+        public double SimClockSeconds => _simClock;
+        /// <summary> Where the simulated time of this machine went: stops by reason, run-up, performance, effective. Empty without a timeline. </summary>
+        public TimeAccount TimeUse { get; } = new TimeAccount();
+        /// <summary> Why the machine is stopped right now, or None. </summary>
+        public DowntimeReason CurrentDowntime => Timeline == null ? DowntimeReason.None : Timeline.ReasonAt(_simClock);
+        double _simClock;
+        double _stepEffectiveSeconds;
 
         readonly List<double> _terraceFloors = new List<double>();
         float _slewDir = 1f;
@@ -186,6 +196,17 @@ namespace LigniteDesktop
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
 
+            // time model: the machine only digs while the timeline lets it (nameplate round the clock without one)
+            double clock0 = _simClock;
+            _simClock += Math.Max(0.0, simDt);
+            if (Timeline != null) {
+                var used = Timeline.Account(clock0, _simClock);
+                TimeUse.Add(used);
+                _stepEffectiveSeconds = used.EffectiveSeconds;
+            } else {
+                _stepEffectiveSeconds = Math.Max(0.0, simDt);
+            }
+
             _activeCuttingContact = false;
             Z = store.SampleHeight(Pos.X, Pos.Y);
 
@@ -280,7 +301,7 @@ namespace LigniteDesktop
 
             if (!double.IsInfinity(capBankPerSec)) {
                 double maxReserve = Math.Max(capBankPerSec * Math.Max(1.0, simDt) * 1.25, capBankPerSec * 15.0);
-                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0f, simDt), maxReserve);
+                _digBudgetBankM3 = Math.Min(_digBudgetBankM3 + capBankPerSec * Math.Max(0.0, _stepEffectiveSeconds), maxReserve);
             } else {
                 _digBudgetBankM3 = double.PositiveInfinity;
             }
@@ -559,6 +580,8 @@ namespace LigniteDesktop
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
+        /// <summary> Shifts, service, failures, weather and run-up of the excavators; null = all machines at nameplate round the clock (the default). Set before the run starts. </summary>
+        public MineTimeModel TimeModel { get; set; }
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
         readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
@@ -1131,6 +1154,7 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
 
             foreach (var ex in Excavators) {
+                if (TimeModel != null && ex.Timeline == null) ex.Timeline = TimeModel.For(ex.Id);
                 ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
