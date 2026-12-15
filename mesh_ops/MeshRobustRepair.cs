@@ -1863,6 +1863,7 @@ namespace gs
                 Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
                     GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
                     NestingCheck = false,       // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    RetryOnSelfIntersections = false,   // (#2665: the repair judges the contour itself and reads its own unclean reasons; unchanged here)
                     SkipFinalGapCheck = true    // (the repair does not read HiddenGapEdges / HiddenWallEdges)
                 };
                 solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
@@ -3013,7 +3014,7 @@ namespace gs
         internal bool SkipSolidifyForTests;
 
         /// <summary> ResultReason when the alpha wrap is a thin shell around the input's surface, which has a solid (volume of the reference more than twice the wrap's): holes wider than alpha that the fill did not close let the ball pass, and the wrap covers both sides of the surface. Apply() is false, the shell is in Mesh </summary>
-        public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid)";
+        public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid; a smaller WrapRelativeAlpha (a larger alpha) closes wider holes, or close the holes first, eg ConfigureRepair with MeshAutoRepair.HoleFillMode)";
         /// <summary> the shell test: the volume of the wrap is at most this many times area * offset (a wrap of both sides of a sheet has volume = area * offset: 2 * offset thick, the area counted on both sides; a solid has the volume of its size) </summary>
         internal const double ThinShellVolumeFactor = 2;
 

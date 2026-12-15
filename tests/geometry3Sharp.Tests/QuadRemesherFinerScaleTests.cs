@@ -35,6 +35,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheOptionIsOffByDefault() => Assert.False(new QuadRemesher(BoxCyl200()).RetryFinerScales);
 
+        // Slow: each row is a refused run and its finer retry (the default run, then 0.85 and 0.7 times the edge) at every power of two scale, 6 s alone (#1928)
+        [Trait("Category", "Slow")]
         [Theory, MemberData(nameof(Refused))]
         public void RefusedInput_ClosesAtAFinerScale(double rel, double scale)
         {
@@ -175,7 +177,9 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
+        // Slow: 3-6.5 s a frame alone (the quad finer-scale ladder runs the refused input at the finer scale once per frame; #1928)
         [Theory, MemberData(nameof(Frames))]
+        [Trait("Category", "Slow")]
         public void FinerRun_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
@@ -196,6 +200,8 @@ namespace geometry3Sharp.Tests
         }
 
         // reuse (Compute twice on one instance), determinism (repeated runs) and serial equals parallel
+        // Slow: the finer run twice on one instance, repeated, serial and parallel: about 9 s alone, one remesh each (#1928)
+        [Trait("Category", "Slow")]
         [Fact]
         public void FinerRun_IsReusableDeterministicAndSerialEqualsParallel()
         {

@@ -339,15 +339,15 @@ namespace geometry3Sharp.Tests
             Assert.True(sparse.RefinementLimited);
         }
 
-        // (Slow: 7-10 s for 1728 parts, the size the old per-level rule needs to refuse)
+        // (7^3 = 343 parts: the finest level keeps 51793 cells and stores 102214 nodes, the level of 2 cells keeps 13377; the ratios (kept at a coarse level to stored nodes, 0.13) are the same as at 12^3
+        // (1728 parts, 11 s), so a per-level rule of one eighth of the limit refuses here too: mutant `keptCount > capFinest / 8` fails this test)
         // scattered small parts: the pruning keeps many cells at a coarse level, but the stored nodes stay few; MaxStoredNodes = the stored nodes is allowed, one less is not
         [Fact]
-        [Trait("Category", "Slow")]
         public void ScatteredParts_MaxStoredNodesAtTheStoredNodes_Succeeds()
         {
             var m = new DMesh3();
             var ed = new MeshEditor(m);
-            for (int i = 0; i < 12; ++i) for (int j = 0; j < 12; ++j) for (int k = 0; k < 12; ++k)
+            for (int i = 0; i < 7; ++i) for (int j = 0; j < 7; ++j) for (int k = 0; k < 7; ++k)
                         ed.AppendMesh(DegenerateFamilies.Box(new Vector3d(12 * i - 0.01, 12 * j - 0.01, 12 * k - 0.01), new Vector3d(12 * i + 0.01, 12 * j + 0.01, 12 * k + 0.01)));
             MeshOffset big = Run(m, 0.05, 0.5, false);
             Assert.Equal(MeshOffset.Status.Success, big.ResultStatus);

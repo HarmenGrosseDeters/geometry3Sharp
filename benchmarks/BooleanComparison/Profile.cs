@@ -391,7 +391,7 @@ static class Profile
     static void RunRepairCase(string c, bool safe, string ab, int repeat, bool median, ref bool warmedRepair)
     {
         string path = c.Substring("repair:".Length);
-        DMesh3 input = Program.Load(path);
+        DMesh3 input = BenchMesh.Load(path);
         if (input == null) {
             Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
             return;

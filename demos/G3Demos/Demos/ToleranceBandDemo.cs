@@ -9,6 +9,7 @@ namespace G3Demos.Demos
         public string Scene = "pin";                 // pin | bolt | stack | cross | uploaded
         public string Operation = "intersection";    // union | intersection | difference
         public double Tolerance = 0.02;
+        public bool RelativeTolerance = false;       // Tolerance is a fraction of the scene's largest extent
     }
 
     /// <summary>
@@ -61,13 +62,17 @@ namespace G3Demos.Demos
 
         public static DemoResult Compute(ToleranceBandParams p, UploadedMesh uploaded = null)
         {
-            double t = Math.Max(0.005, Math.Min(0.1, p.Tolerance));
             var op = p.Operation switch {
                 "union" => ExactMeshBoolean.Operations.Union,
                 "difference" => ExactMeshBoolean.Operations.Difference,
                 _ => ExactMeshBoolean.Operations.Intersection
             };
             var (nomA, nomB, what) = Scene(p, uploaded);
+            AxisAlignedBox3d sceneBox = nomA.GetBounds(); sceneBox.Contain(nomB.GetBounds());
+            // absolute: the range of the built-in scenes; relative: a fraction of the scene's extent (any model size)
+            double t = p.RelativeTolerance
+                ? Math.Max(1e-6, DemoOptions.Length(Math.Min(0.1, p.Tolerance), true, sceneBox.MaxDim))
+                : Math.Max(0.005, Math.Min(0.1, p.Tolerance));
             var result = new DemoResult { FitKey = "tolerance-band:" + p.Scene, InputHash = Shapes.Hash(nomA, nomB) };
             var boolean = new ToleranceBandBoolean(ToleranceSolid.FromNominal(nomA, t), ToleranceSolid.FromNominal(nomB, t), op) { StrictRounding = true };
             var sw = Stopwatch.StartNew();
@@ -98,7 +103,7 @@ namespace G3Demos.Demos
                 .Check("Status / closed / finite", ok, "Success", "Result failed closed or finite checks")
                 .Add("scene", what)
                 .Add("operation", p.Operation)
-                .Add("tolerance (+/-)", MeshCheck.F(t))
+                .Add("tolerance (+/-)", MeshCheck.F(t) + (p.RelativeTolerance ? $" ({MeshCheck.F(p.Tolerance)} of the scene size)" : ""))
                 .Add("verdict", verdict, p.Operation == "intersection" ? (poss.Hi <= 0 ? RowState.Good : cert.Lo > 0 ? RowState.Bad : RowState.Warn) : RowState.Info)
                 .Add("certain volume", $"[{MeshCheck.F(cert.Lo)}, {MeshCheck.F(cert.Hi)}]")
                 .Add("possible volume", $"[{MeshCheck.F(poss.Lo)}, {MeshCheck.F(poss.Hi)}]")

@@ -28,18 +28,79 @@ namespace LigniteDesktop
         public const double DipSlopeY = 0.020;
 
         public static readonly double[] ClassDensity = { 1.8, 1.9, 2.0, 1.3, 1.8 };   // t per m3 in the bank
+        // Hauptfloez (main seam) of the demo, ASSUMED values, metres below the reference horizon (about +92 m NHN on the Hambach block). Published facts only:
+        // the main seam is about 70 m thick (Garzweiler and Frimmersdorf seams compact, Morken split off and not workable; Clostermann 2024, feasibility study for
+        // NEULAND HAMBACH), up to 100 m (de.wikipedia.org/wiki/Tagebau_Hambach, CC BY-SA), the pit floor lies about -280 m NHN with a minimum of about -325 m (DGM1) and is still
+        // in coal. The roof depth is therefore ASSUMED so that the seam (roof about -255 m NHN, base about -325 m NHN) contains the pit floor: this ties the seam to the
+        // pit it is compared with, so a stripping-ratio check against it is a plausibility check, not a validation. The 4 m parting is an assumption, the dip of the
+        // published layers (3 deg north-east) is not modelled (the horizon dip below is the older demo value).
+        public const double SeamRoofDepthM = 347.0, PartingTopDepthM = 372.0, PartingBottomDepthM = 376.0, SeamBaseDepthM = 417.0;
+        public const string SeamBasis = "assumed: main seam 70 m (published ~70 m, up to 100 m), anchored so that the real pit floor is in coal";
+
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
-            (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 405, 3), (405, 409, 2), (409, 445, 3), (445, 1e9, 1)
+            (200, 235, 1), (235, 260, 2), (260, SeamRoofDepthM, 1), (SeamRoofDepthM, PartingTopDepthM, 3), (PartingTopDepthM, PartingBottomDepthM, 2), (PartingBottomDepthM, SeamBaseDepthM, 3), (SeamBaseDepthM, 1e9, 1)
         };
 
         internal static IReadOnlyList<(double d0, double d1, int cls)> LayerTable => Layers;
+
+        /// <summary>
+        /// Optional geology model (layer tops and bases as height grids, normally imported from triangle meshes, see <see cref="GeologyModel"/>).
+        /// <c>null</c> (default) keeps the depth table <see cref="LayerTable"/> below the tilted reference horizon, so behaviour is unchanged.
+        /// </summary>
+        public GeologyModel Geology { get; set; }
+
+        /// <summary> material class (0..4) of the point: from <see cref="Geology"/> if set, else from the depth table </summary>
+        public int LayerClassAt(double x, double y, double z)
+        {
+            if (Geology != null) return Geology.ClassAt(x, y, z);
+            double depth = Math.Max(0.0, LocalHorizonZRef(x, y) - z);
+            foreach (var l in Layers)
+                if (depth >= l.d0 && depth < l.d1) return l.cls;
+            return 1;
+        }
+
+        /// <summary> number of bands of a column: layers of the geology model, or rows of the depth table </summary>
+        public int LayerBandCount => Geology != null ? Geology.Layers.Count : Layers.Length;
+
+        /// <summary> band k of the column at x, y: top and bottom elevation and class (unclipped; the bottom of a last band is far below) </summary>
+        public (double zTop, double zBot, int cls) LayerBand(int k, double x, double y)
+        {
+            if (Geology != null) return Geology.Band(k, x, y);
+            double zref = LocalHorizonZRef(x, y);
+            var l = Layers[k];
+            return (zref - l.d0, zref - l.d1, l.cls);
+        }
+
+        /// <summary> elevation of the seam roof (top of the highest coal layer) and of the seam base (bottom of the lowest coal layer) at x, y </summary>
+        public (double roofZ, double baseZ) SeamZ(double x, double y)
+        {
+            if (Geology != null) return Geology.SeamZ(x, y);
+            double zref = LocalHorizonZRef(x, y);
+            return (zref - SeamRoofDepthM, zref - SeamBaseDepthM);
+        }
+
+        /// <summary> thickness of coal (class 3) between the elevations <paramref name="zBottom"/> and <paramref name="zTop"/> in the column at x, y </summary>
+        public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
+        {
+            if (Geology != null) return Geology.CoalThicknessBetween(x, y, zTop, zBottom);
+            double zref = LocalHorizonZRef(x, y);
+            double d0 = zref - zTop, d1 = zref - zBottom;
+            return Math.Max(0.0, Math.Min(d1, PartingTopDepthM) - Math.Max(d0, SeamRoofDepthM))
+                 + Math.Max(0.0, Math.Min(d1, SeamBaseDepthM) - Math.Max(d0, PartingBottomDepthM));
+        }
 
         /// <summary>
         /// Approximated 3D geological horizon reference surface at (x, y):
         /// models the NW regional dip of the Lower Rhine Basin and an Erftsprung-style fault throw.
         /// </summary>
         public double LocalHorizonZRef(double x, double y)
+            => LocalHorizonZRefUnshifted(x, y) + GeologyHorizonShiftM;
+
+        /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
+        public double GeologyHorizonShiftM { get; set; }
+
+        double LocalHorizonZRefUnshifted(double x, double y)
         {
             double cx = WidthMetres * 0.5, cy = HeightMetres * 0.5;
             double faultT = Math.Clamp(((x - cx) * 0.7 - (y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
@@ -69,8 +130,13 @@ namespace LigniteDesktop
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
-                _zRef = ZRef
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology
             };
+            c.DigLog = new List<DigCutRecord>(DigLog);
+            c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
+            c.ExactCutMsTotal = ExactCutMsTotal; c.ExactCutMsMax = ExactCutMsMax; c.UndercutCuts = UndercutCuts; c.UndercutColumns = UndercutColumns;
+            c.RefusedCuts = RefusedCuts; c.LastRefusalReason = LastRefusalReason; c.UnreachableStrips = UnreachableStrips;
+            if (ExactWorld != null) c.ExactWorld = ExactWorld.CloneFor(c);
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
             c._shared = new bool[Tiles.Length]; Array.Fill(c._shared, true);
@@ -79,7 +145,12 @@ namespace LigniteDesktop
 
         public int TilesX { get; private set; }
 
-        public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0, int tiles = 1)
+        /// <summary>
+        /// A flat store for tests. Its dig mode is the height grid unless <paramref name="digMode"/> says otherwise: the planner, belt, water and plan tests
+        /// are not about the cut and would take minutes with exact Booleans; the exact dig has its own tests (ExactDigTests) and the real-data benchmark
+        /// (benchmarks/TerrainDigBenchmark). The demo's own stores dig exactly by default.
+        /// </summary>
+        public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0, int tiles = 1, DigMode digMode = DigMode.HeightGrid)
         {
             int n = Math.Max(1, tiles);
             ushort q = (ushort)(Math.Clamp((int)Math.Round((flatZ - zMin) / (zMax - zMin) * 32767.0), 0, 32767) << 1);
@@ -94,7 +165,8 @@ namespace LigniteDesktop
                 ZMin = zMin,
                 ZMax = zMax,
                 Tiles = arr,
-                _zRef = flatZ
+                _zRef = flatZ,
+                DigMode = digMode
             };
         }
         /// <summary>
@@ -242,6 +314,7 @@ namespace LigniteDesktop
 
         void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
+            if (Geology != null) { Geology.AccumulateClasses(x, y, zTop + 0.0, zBottom + 0.0, targetClasses ?? RemovedByClass, horizonJitterM); return; }
             double zref = LocalHorizonZRef(x, y) + horizonJitterM;
             double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the tilted 3D reference horizon, dTop <= dBot
             double[] dst = targetClasses ?? RemovedByClass;
@@ -373,6 +446,139 @@ namespace LigniteDesktop
             return new List<int>(touched);
         }
 
+
+        // ------------------------------------------------------------------ digging mode (exact Boolean or height grid)
+
+        /// <summary> how <see cref="Carve"/> edits the ground; <see cref="Clone"/> keeps it, so a what-if run digs (and refuses) as the live store does </summary>
+        public DigMode DigMode { get; set; } = DigMode.ExactBoolean;
+
+        /// <summary> the exact chunk solids (source of truth of the ground in the exact mode); created on the first exact cut </summary>
+        public ExactDigWorld ExactWorld { get; private set; }
+        /// <summary> the exact world, made now if no exact cut made it yet (tests set its hook before the first cut) </summary>
+        internal ExactDigWorld EnsureExactWorld() => ExactWorld ??= new ExactDigWorld(this);
+
+        /// <summary> one record per <see cref="Carve"/> call (cap <see cref="DigLogLimit"/>: the oldest are dropped) </summary>
+        public List<DigCutRecord> DigLog { get; private set; } = new List<DigCutRecord>();
+        public const int DigLogLimit = 5000;
+        int _digSeq;
+
+        /// <summary> running totals over all <see cref="Carve"/> calls (not capped like the log): cuts made by the Boolean, cuts made on the grid by request, and
+        /// cuts where the Boolean was refused or not clean and the grid took over (each one is a Boolean failure to look at, never a silent success) </summary>
+        public long ExactCuts { get; private set; }
+        public long GridCuts { get; private set; }
+        public long FallbackCuts { get; private set; }
+        public string LastFallbackReason { get; private set; } = "";
+        public double ExactCutMsTotal { get; private set; }
+        public double ExactCutMsMax { get; private set; }
+        /// <summary> committed exact cuts that left a cavity under a column top (must stay 0: the no-overhang check refuses such a cut first; a non-zero count
+        /// means the check missed one). Columns: the undercut 1 m2 columns summed over the cuts </summary>
+        public long UndercutCuts { get; private set; }
+        public long UndercutColumns { get; private set; }
+        /// <summary> cuts refused because their result would be physically impossible (ground left overhanging the cut; owner rule 2026-12-15: impossible states
+        /// are never applied). Nothing was changed for them and the grid did not take over. </summary>
+        public long RefusedCuts { get; private set; }
+        /// <summary> strips a planner skipped because ground above the wheel's reach stands inside them (<see cref="ExactDigWorld.CertainlyOverhangs"/>): the cut
+        /// would have been refused; the face above the reach needs a machine on a higher bench </summary>
+        public long UnreachableStrips { get; private set; }
+        public void NoteUnreachableStrip() => ++UnreachableStrips;
+        public string LastRefusalReason { get; private set; } = "";
+
+        /// <summary> one line for the UI and the logs </summary>
+        public string DigSummary()
+        {
+            string s = $"{DigMode}: {ExactCuts} exact cuts";
+            if (ExactCuts > 0) s += $" (mean {ExactCutMsTotal / ExactCuts:F0} ms, max {ExactCutMsMax:F0} ms)";
+            if (GridCuts > 0) s += $", {GridCuts} grid cuts";
+            if (RefusedCuts > 0) s += $", {RefusedCuts} cuts REFUSED (last: {LastRefusalReason})";
+            if (UnreachableStrips > 0) s += $", {UnreachableStrips} strips skipped (ground above the reach)";
+            if (UndercutCuts > 0) s += $", {UndercutCuts} cuts left an UNDERCUT ({UndercutColumns} columns; the no-overhang check missed them)";
+            if (FallbackCuts > 0) s += $", {FallbackCuts} FALL-BACKS to the grid (last: {LastFallbackReason})";
+            return s;
+        }
+        /// <summary> raised after every logged cut </summary>
+        public event Action<DigCutRecord> DigLogged;
+
+        internal ushort RawCell(int gx, int gy)
+        {
+            int tx = gx / TileSize, ty = gy / TileSize;
+            return Tiles[ty * TilesX + tx][(TileSize - 1 - (gy - ty * TileSize)) * TileSize + (gx - tx * TileSize)];
+        }
+
+        internal double CellHeight(int gx, int gy) => ZMin + (RawCell(gx, gy) >> 1) * ((ZMax - ZMin) / 32767.0);
+
+        internal void AddExcavated(double m3) { ExcavatedM3 += m3; }
+
+        /// <summary> books the material between zBottom and zTop of the 1 m2 column at (x, y) to the classes (an exact cut can remove an interval below the top) </summary>
+        internal void BookRemoved(double x, double y, double zTop, double zBottom) => AddToClasses(x, y, zTop, zBottom);
+
+        /// <summary> lowers one cell to z (quantised) if that is a real drop; sets the cut flag, books the class volumes. Returns true if written. </summary>
+        internal bool ApplyCutHeight(int gx, int gy, double z, double span, HashSet<int> touched, out double drop, bool book = true)
+        {
+            drop = 0;
+            int tx = gx / TileSize, ty = gy / TileSize, tileIdx = ty * TilesX + tx;
+            int cell = (TileSize - 1 - (gy - ty * TileSize)) * TileSize + (gx - tx * TileSize);
+            double cur = ZMin + (Tiles[tileIdx][cell] >> 1) * (span / 32767.0);
+            if (z >= cur - 1e-4) return false;
+            int q = Math.Clamp((int)Math.Round((Math.Max(z, ZMin + 1.0) - ZMin) / span * 32767.0), 0, 32767);
+            double stored = ZMin + q * (span / 32767.0);
+            if (stored >= cur) return false;
+            ushort[] tile = WritableTile(tileIdx);
+            drop = cur - stored;
+            if (book) AddToClasses(gx + 0.5, gy + 0.5, cur, stored);
+            tile[cell] = (ushort)((q << 1) | 1);
+            touched.Add(tileIdx);
+            return true;
+        }
+
+        /// <summary>
+        /// The excavator cut in the store's <see cref="DigMode"/>: an exact Boolean difference of the chunk solids with the wheel's reach envelope (default), or the
+        /// height-grid cut <see cref="CarveSector"/>. Same arguments and result as CarveSector. If the Boolean is refused or not clean, nothing of it is kept and the cut is
+        /// made on the grid (logged as a fall-back). Every call is logged in <see cref="DigLog"/>. <paramref name="maxVolumeM3"/> limits only the grid cut; the Boolean cut takes the whole envelope.
+        /// </summary>
+        public List<int> Carve(double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double maxWindow, double tanBatter, out double removedM3, double maxVolumeM3 = double.PositiveInfinity)
+        {
+            var rec = new DigCutRecord { Seq = ++_digSeq, RequestedMode = DigMode, UsedMode = DigMode.HeightGrid,
+                Px = px, Py = py, Axis = axis, Lo = lo, Hi = hi, RIn = rIn, ROut = rOut, FloorZ = floorZ, Window = maxWindow, TanBatter = tanBatter };
+            List<int> touched;
+            removedM3 = 0;
+            bool exactTried = false;
+            if (DigMode == DigMode.ExactBoolean && Tiles != null && double.IsInfinity(maxVolumeM3)) {
+                exactTried = true;
+                ExactWorld ??= new ExactDigWorld(this);
+                var set = new HashSet<int>();
+                rec.AnalyticSweepM3 = ExactDigWorld.AnalyticSweep(this, px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter);
+                if (ExactWorld.TryCut(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, rec, set, out double booked)) {
+                    removedM3 = booked;
+                    Log(rec);
+                    return new List<int>(set);
+                }
+                if (rec.Refused) { rec.UsedMode = DigMode.ExactBoolean; Log(rec); return new List<int>(); }   // impossible result: nothing applied, no grid fall-back
+                rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            touched = CarveSector(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, out removedM3, maxVolumeM3);
+            if (!exactTried) rec.Ms = sw.Elapsed.TotalMilliseconds; else rec.Ms += sw.Elapsed.TotalMilliseconds;
+            rec.UsedMode = DigMode.HeightGrid;
+            rec.GridRemovedM3 = removedM3;
+            Log(rec);
+            return touched;
+        }
+
+        void Log(DigCutRecord rec)
+        {
+            if (rec.Refused) { ++RefusedCuts; LastRefusalReason = rec.Reason; }
+            else if (rec.FellBack) { ++FallbackCuts; LastFallbackReason = rec.Reason; }
+            else if (rec.UsedMode == DigMode.ExactBoolean) {
+                ++ExactCuts; ExactCutMsTotal += rec.Ms; ExactCutMsMax = Math.Max(ExactCutMsMax, rec.Ms);
+                if (rec.OverhangCells > 0) { ++UndercutCuts; UndercutColumns += rec.OverhangCells; }
+            }
+            else ++GridCuts;
+            if (rec.FellBack) System.Diagnostics.Trace.WriteLine("LigniteDesktop: Boolean cut fell back to the grid: " + rec);
+            DigLog.Add(rec);
+            if (DigLog.Count > DigLogLimit) DigLog.RemoveRange(0, DigLog.Count - DigLogLimit);
+            DigLogged?.Invoke(rec);
+        }
+
         /// <summary>
         /// Piles <paramref name="volume"/> m3 of loose spoil as a cone (angle of repose) at the given place: what the cut took away reappears as a heap behind the machine
         /// (in reality the Verladebruecke and the belt carry it to the dump). The cells are flagged like freshly cut ground so the new material is shown.
@@ -416,6 +622,12 @@ namespace LigniteDesktop
             }
             SpoilLooseM3 += placedLooseM3;
             return new List<int>(touched);
+        }
+
+        /// <summary> Takes back part of a dump request that the terrain could not place and the caller keeps in its buffer, so the request books count only what is finally dumped </summary>
+        public void RetractSpoilRequest(double looseM3)
+        {
+            if (looseM3 > 0) SpoilRequestedLooseM3 = Math.Max(0.0, SpoilRequestedLooseM3 - looseM3);
         }
 
         /// <summary>

@@ -135,8 +135,8 @@ namespace LigniteDesktop
                 ? $"Neigung {Viewport.ExcPitch * 180 / Math.PI:F1}°  Quer {Viewport.ExcRoll * 180 / Math.PI:F1}°"
                 : $"Pitch {Viewport.ExcPitch * 180 / Math.PI:F1}°  Roll {Viewport.ExcRoll * 180 / Math.PI:F1}°";
             TelemetryText.Text = de
-                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³"
-                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³";
+                ? $"FPS: {_lastFps}\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(_store?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {_store?.DigSummary() ?? "-"}"
+                : $"FPS: {_lastFps}\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(_store?.ExcavatedM3 ?? 0):N0} m³\nDigging: {_store?.DigSummary() ?? "-"}";
             if (KpiExcavated != null) KpiExcavated.Text = $"{(_store?.ExcavatedM3 ?? 0):N0} m³";
             if (KpiCoal != null) KpiCoal.Text = $"{_conveyor.CoalDeliveredBankM3:N0} m³";
             if (KpiSpoil != null) {
@@ -222,9 +222,13 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary> the dig mode of every loaded terrain (MCP set_dig_mode); the exact Boolean is the default </summary>
+        DigMode _digMode = DigMode.ExactBoolean;
+
         void InstallStore(DgmTileStore store, string extraNote = "")
         {
             _store = store;
+            _store.DigMode = _digMode;
             _store.CaptureOriginal();   // the surface of the cut/fill difference view
             _terrainEdits.Clear();
             Viewport.SetTileStore(_store);
@@ -689,13 +693,19 @@ namespace LigniteDesktop
             double deep = o.Kind == CutKind.High ? 0 : o.DeepWindow;
             double floor = standZ - deep, window = Math.Max(2.0, high + deep);
             double[] before = (double[])_store.RemovedByClass.Clone();
-            var touched = _store.CarveSector(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
+            var touched = _store.Carve(Viewport.ExcX, Viewport.ExcY, st.Axis, st.Lo, st.Hi, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o),
                 floor, window, Math.Tan(o.BatterDeg * Math.PI / 180.0), out double removed);
             var all = new HashSet<int>(touched);
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
                 double[] delta = new double[before.Length];
                 for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
-                var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(Viewport.ExcX, Viewport.ExcY, standZ) : null;
+                // sample the coal quality where the wheel cut (volume centroid of the swept ring sector), not at the machine's stand
+                (double cal, double ash, double sul)? assay = null;
+                if (delta.Length > 3 && delta[3] > 0.01) {
+                    var (wx, wy, wz) = AutoExcavatorUnit.WheelPoint(new System.Numerics.Vector2((float)Viewport.ExcX, (float)Viewport.ExcY),
+                        st.Axis + 0.5 * (st.Hi - st.Lo), MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), floor, window);
+                    assay = ResolveCoalAssayAt(wx, wy, wz);
+                }
                 _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
             } else {
                 _store.NoteRemovedWithoutBelt(removed);
@@ -1553,6 +1563,12 @@ namespace LigniteDesktop
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
             }
+            if (name == "compare_terrain_epoch") {
+                var snapshot = await Dispatcher.InvokeAsync(() => _store?.Clone());
+                if (snapshot == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                double thr = args["thresholdM"]?.GetValue<double>() ?? 8.0, cell = args["cellM"]?.GetValue<double>() ?? 30.0, yrs = args["intervalYears"]?.GetValue<double>() ?? 10.4;
+                return new McpToolResult { Text = await EpochComparison.RunJsonAsync(snapshot, thr, cell, yrs) };
+            }
             if (name == "solve_groundwater_darcy") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
             }
@@ -1595,6 +1611,12 @@ namespace LigniteDesktop
                         autoModeActive = _auto.IsActive,
                         viewMode = Viewport.ViewMode,
                         excavatedBankM3 = _store?.ExcavatedM3 ?? 0,
+                        dig = _store == null ? null : new {
+                            mode = _store.DigMode.ToString(), exactCuts = _store.ExactCuts, gridCuts = _store.GridCuts,
+                            fallbackCuts = _store.FallbackCuts, lastFallbackReason = _store.LastFallbackReason,
+                            exactMeanMs = _store.ExactCuts > 0 ? _store.ExactCutMsTotal / _store.ExactCuts : 0, exactMaxMs = _store.ExactCutMsMax,
+                            undercutCuts = _store.UndercutCuts, undercutColumns = _store.UndercutColumns, refusedCuts = _store.RefusedCuts, lastRefusalReason = _store.LastRefusalReason, unreachableStrips = _store.UnreachableStrips
+                        },
                         coalDeliveredBankM3 = _conveyor.CoalDeliveredBankM3,
                         spoilLooseM3 = _store?.SpoilLooseM3 ?? 0,
                         massBalance = CurrentMassBalance().ToTelemetry(),
@@ -1698,6 +1720,29 @@ namespace LigniteDesktop
                     }
                     if (args["orbitDist"] != null) Viewport.OrbitDist = Math.Max(50f, args["orbitDist"].GetValue<float>());
                     return new McpToolResult { Text = "Camera updated" };
+                }
+
+                case "set_dig_mode": {
+                    string ms = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    _digMode = ms == "exact" || ms == "boolean" ? DigMode.ExactBoolean
+                        : ms == "grid" || ms == "heightgrid" ? DigMode.HeightGrid
+                        : throw new ArgumentException("mode must be 'exact' or 'grid'");
+                    if (_store != null) _store.DigMode = _digMode;
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { mode = _digMode.ToString(), summary = _store?.DigSummary() }) };
+                }
+
+                case "get_dig_log": {
+                    if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                    int last = Math.Clamp(args["last"]?.GetValue<int>() ?? 50, 1, DgmTileStore.DigLogLimit);
+                    var log = _store.DigLog;
+                    var rows = new List<object>();
+                    for (int i = Math.Max(0, log.Count - last); i < log.Count; ++i) {
+                        var r = log[i];
+                        rows.Add(new { seq = r.Seq, used = r.UsedMode.ToString(), fellBack = r.FellBack, reason = r.Reason, chunks = r.ChunksCut, ms = r.Ms,
+                            trisBefore = r.TrisBefore, trisAfter = r.TrisAfter, exactM3 = r.ExactRemovedM3, analyticM3 = r.AnalyticSweepM3, gridM3 = r.GridRemovedM3,
+                            overhangCells = r.OverhangCells, seamMismatches = r.SeamMismatches });
+                    }
+                    return new McpToolResult { Text = JsonSerializer.Serialize(new { summary = _store.DigSummary(), cuts = rows }) };
                 }
 
                 case "set_language": {

@@ -246,28 +246,27 @@ float3 PitColor(float3 wp, float3 n, bool fresh, float dz)
     else if (depth < 260.0) c = float3(0.50, 0.46, 0.40);                                             // grey-brown clay
     else if (depth < 300.0) c = float3(0.62, 0.50, 0.34);
     else if (depth < 330.0) c = float3(0.86, 0.78, 0.56);
-    else if (depth < 350.0) c = float3(0.55, 0.56, 0.58);
-    else if (depth < 380.0) c = float3(0.45, 0.34, 0.24);
-    else if (depth < 405.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez upper bench
-    else if (depth < 409.0) c = float3(0.54, 0.50, 0.44);                                            // Zwischenmittel clay/sand parting
-    else if (depth < 445.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez lower bench
+    else if (depth < 347.0) c = float3(0.55, 0.56, 0.58);
+    else if (depth < 372.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez upper bench
+    else if (depth < 376.0) c = float3(0.54, 0.50, 0.44);                                            // Zwischenmittel clay/sand parting
+    else if (depth < 417.0) c = float3(0.065, 0.060, 0.055);                                         // Hauptfloez lower bench
     else c = float3(0.74, 0.68, 0.52);                                                                 // Liegendes sand/clay below seam
     float lines = 0.94 + 0.06 * sin(depth * 2.1);
     float grain = frac(sin(dot(floor(wp.xy * 0.25), float2(12.9898, 78.233))) * 43758.5453);
     float spoilBlend = saturate((dz - 0.15) / 0.45);
     if (ViewMeta.x > 0.5 && ViewMeta.x < 1.5) {
         // Lagerstaette / Coal-seam overburden thickness mode
-        float ob = 380.0 - depth;
+        float ob = 347.0 - depth;
         float iso = abs(frac(ob / 25.0) - 0.5);
         float lineMask = smoothstep(0.03, 0.08, iso);
-        if (depth >= 380.0 && depth < 405.0 || depth >= 409.0 && depth < 445.0)
+        if (depth >= 347.0 && depth < 372.0 || depth >= 376.0 && depth < 417.0)
             c = float3(0.08, 0.08, 0.10) + float3(0.25, 0.18, 0.02) * (1.0 - lineMask); // exposed Hauptfloez
-        else if (depth >= 405.0 && depth < 409.0)
+        else if (depth >= 372.0 && depth < 376.0)
             c = float3(0.25, 0.75, 0.85);                                              // Zwischenmittel parting
-        else if (depth >= 445.0)
+        else if (depth >= 417.0)
             c = float3(0.42, 0.36, 0.30);                                              // Liegendes below seam
         else {
-            float t = saturate(ob / 380.0);
+            float t = saturate(ob / 347.0);
             float3 shallow = float3(0.95, 0.65, 0.12);
             float3 mid = float3(0.22, 0.62, 0.68);
             float3 deep = float3(0.18, 0.26, 0.48);
