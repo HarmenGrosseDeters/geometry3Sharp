@@ -5,10 +5,10 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum Mutant { None, SkipSplit, WrongParam, AcceptNonDelaunay, MoveInput, SplitPresent }
+    public enum Mutant { None, SkipSplit, WrongParam, AcceptNonDelaunay, MoveInput, SplitPresent, NoShell }
 
     public sealed class InvalidPlc : Exception { public InvalidPlc(string m) : base(m) { } }
-    /// <summary>The split loop did not finish within the cap: the known failure of midpoint splitting when two segments meet at an acute angle at an input vertex.</summary>
+    /// <summary>The split loop did not finish within the cap (midpoint splitting without shells, or a defect).</summary>
     public sealed class NotTerminated : Exception { public NotTerminated(string m) : base(m) { } }
 
     public sealed class RecoveryResult
@@ -20,9 +20,13 @@ namespace TetCdtReference
     }
 
     /// <summary>Segment recovery of the reference CDT (milestone 1): every input segment is cut at the input points that lie strictly inside it,
-    /// then every sub-segment that is not an edge of the Delaunay tetrahedralization of the current points is split at its exact midpoint,
-    /// until all are edges (or a cap is reached). Reference only: it makes no claim about the number of Steiner points or about termination
-    /// on arbitrary input (the cap reports failure). The paper's rules for the split position (Si and Gärtner) are step 2 and not read yet.</summary>
+    /// then every sub-segment that is not accepted (Gabriel edge, or an edge of the tetrahedralization in two insertion orders) is split, until all are
+    /// accepted. Split position: the exact midpoint, except for a sub-segment with exactly one end at an input vertex that carries two or more segments
+    /// (a possible acute apex): there it is placed on a concentric shell, at distance 2^j from that vertex, 2^j the power of two nearest to half the
+    /// length, as in Shewchuk 2002 (Terminator; read in full; papers only). Two segments meeting at the same apex then put their points at the same
+    /// radii, and points on the same shell never encroach on each other's diametral balls (cos theta &gt; 1 would be needed). The distance 2^j is
+    /// realised up to a relative error below 2^-60 (an exact square root is irrational; the split point itself is exactly rational and exactly on the
+    /// segment). Reference only: no claim on the number of Steiner points.</summary>
     public static class Recovery
     {
         public static Mutant Mutation = Mutant.None;
@@ -31,7 +35,7 @@ namespace TetCdtReference
         /// (a necessary, not a sufficient condition for strong Delaunay; the checks say so).</summary>
         public static bool Accepted(IList<Pt> pts, Dt3 dt, Dt3 dtRev, int u, int v)
         {
-            return IsGabriel(pts, u, v) || (dt.IsEdge(u, v) && dtRev.IsEdge(u, v));
+            return IsGabriel(pts, u, v) || (!GabrielOnly && dt.IsEdge(u, v) && dtRev.IsEdge(u, v));
         }
 
         /// <summary>Exact: no other point p with (p-u).(p-v) &lt;= 0, which is the closed diametral ball of u, v.</summary>
@@ -47,12 +51,17 @@ namespace TetCdtReference
             return true;
         }
 
-        public static int Cap = 40;   // split rounds; reference cases need a handful, an acute pair never finishes
+        public static bool Trace;
+        /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
+        public static bool GabrielOnly;
+        public static int Cap = 200;   // split rounds; reference cases need a handful, an acute pair never finishes
 
         public static RecoveryResult Run(IList<Pt> input, IList<(int u, int v)> segments)
         {
             var pts = input.ToList();
             var chains = new List<List<int>>();
+            var apex = new int[input.Count];
+            foreach (var (u, v) in segments) { apex[u]++; apex[v]++; }
             foreach (var (u, v) in segments)
             {
                 var inside = Enumerable.Range(0, input.Count).Where(i => Pt.StrictlyInsideSegment(pts[u], pts[v], pts[i])).ToList();
@@ -73,7 +82,8 @@ namespace TetCdtReference
                         if (Mutation == Mutant.SkipSplit) continue;
                         if (Accepted(pts, dt, dtRev, chains[s][k], chains[s][k + 1])) continue;
                         if (Mutation == Mutant.AcceptNonDelaunay && Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(chains[s][k], w) && dt.IsEdge(w, chains[s][k + 1]))) continue;   // mutant: a path of two edges will do
-                        Split(pts, chains, segments, s, k, 1, 2);
+                        var (sn, sd) = ChooseSplit(pts, chains, s, k, apex);
+                        Split(pts, chains, segments, s, k, sn, sd);
                         split = true;
                     }
                 if (!split) break;
@@ -83,12 +93,53 @@ namespace TetCdtReference
             return new RecoveryResult { Points = pts, Chains = chains, InputCount = input.Count };
         }
 
+        static readonly BigInteger Scale = BigInteger.Pow(2, 100);
+
+        /// <summary>The split parameter t = num/den in (0, 1) along chain[s][k] to chain[s][k+1].</summary>
+        static (BigInteger, BigInteger) ChooseSplit(List<Pt> pts, List<List<int>> chains, int s, int k, int[] apexCount)
+        {
+            int a = chains[s][k], b = chains[s][k + 1];
+            bool aApex = a < apexCount.Length && apexCount[a] >= 2, bApex = b < apexCount.Length && apexCount[b] >= 2;
+            if (Mutation == Mutant.NoShell || aApex == bApex) return (1, 2);
+            int apex = aApex ? a : b, far = aApex ? b : a;
+            // squared length as a rational, its square root to 2^-100 absolute, then t = 2^j / length measured from the apex
+            var (dx, dy, dz) = Diff(pts[apex], pts[far], out BigInteger den);   // components over den (positive)
+            BigInteger num2 = dx * dx + dy * dy + dz * dz, den2 = den * den;
+            double len = Math.Sqrt((double)num2 / (double)den2);
+            if (double.IsNaN(len) || double.IsInfinity(len) || len <= 0) return (1, 2);
+            int j = (int)Math.Round(Math.Log2(len / 2));
+            double r = Math.Pow(2, j);
+            if (r <= 0.3 * len || r >= 0.75 * len) return (1, 2);
+            BigInteger sqrtScaled = ISqrt(num2 * Scale * Scale / den2);   // length * 2^100
+            // t = r / length = (2^j * 2^100) / sqrtScaled
+            BigInteger tn = j >= 0 ? (BigInteger.One << j) * Scale : Scale / (BigInteger.One << -j);
+            if (j < 0 && !(Scale % (BigInteger.One << -j)).IsZero) return (1, 2);
+            BigInteger tNum = tn, tDen = sqrtScaled;
+            if (tNum.Sign <= 0 || tNum >= tDen) return (1, 2);
+            // the parameter is measured from the apex; the chain runs a to b
+            return aApex ? (tNum, tDen) : (tDen - tNum, tDen);
+        }
+        static (BigInteger, BigInteger, BigInteger) Diff(Pt a, Pt b, out BigInteger den)
+        {
+            den = a.W * b.W;
+            return (b.X * a.W - a.X * b.W, b.Y * a.W - a.Y * b.W, b.Z * a.W - a.Z * b.W);
+        }
+        static BigInteger ISqrt(BigInteger n)
+        {
+            if (n.Sign <= 0) return 0;
+            BigInteger x = (BigInteger)Math.Sqrt((double)n), y;
+            while (true) { y = (x + n / x) >> 1; if (BigInteger.Abs(y - x) <= 1) break; x = y; }
+            while (x * x > n) x--;
+            while ((x + 1) * (x + 1) <= n) x++;
+            return x;
+        }
+
         static int Cmp((BigInteger num, BigInteger den) a, (BigInteger num, BigInteger den) b)
         {
             return (a.num * b.den).CompareTo(b.num * a.den);
         }
 
-        static void Split(List<Pt> pts, List<List<int>> chains, IList<(int u, int v)> segs, int s, int k, int num, int den)
+        static void Split(List<Pt> pts, List<List<int>> chains, IList<(int u, int v)> segs, int s, int k, BigInteger num, BigInteger den)
         {
             Pt a = pts[chains[s][k]], b = pts[chains[s][k + 1]];
             Pt m = Pt.Lerp(a, b, num, den);
@@ -98,7 +149,38 @@ namespace TetCdtReference
                 if (t != s && Pt.StrictlyInsideSegment(pts[segs[t].u], pts[segs[t].v], m)) throw new InvalidPlc("split point lies on another segment");
             pts.Add(m);
             chains[s].Insert(k + 1, pts.Count - 1);
+            if (Trace) Console.WriteLine("split seg " + s + " sub " + k + " (" + chains[s][k] + "," + chains[s][k + 2] + ") at t=" + num + "/" + den + " -> p" + (pts.Count - 1) + " " + m);
         }
+
+        /// <summary>Exact test, integer input points (W = 1): do the two segments share any point other than a common endpoint? (crossing, touching an
+        /// interior, or collinear overlap). Such a set is not a valid PLC and has no segment recovery.</summary>
+        public static bool SegmentsConflict(IList<Pt> pts, (int u, int v) s1, (int u, int v) s2)
+        {
+            Pt a = pts[s1.u], b = pts[s1.v], c = pts[s2.u], d = pts[s2.v];
+            if (!a.W.IsOne || !b.W.IsOne || !c.W.IsOne || !d.W.IsOne) throw new ArgumentException("integer points only");
+            BigInteger[] u = { b.X - a.X, b.Y - a.Y, b.Z - a.Z }, v = { d.X - c.X, d.Y - c.Y, d.Z - c.Z }, w = { c.X - a.X, c.Y - a.Y, c.Z - a.Z };
+            BigInteger[] n = Cross(u, v);
+            BigInteger nn = Dot(n, n);
+            int shared = (s1.u == s2.u || s1.u == s2.v ? 1 : 0) + (s1.v == s2.u || s1.v == s2.v ? 1 : 0);
+            if (nn.IsZero)
+            {
+                // parallel: conflict only if collinear and overlapping beyond a shared endpoint
+                if (!Cross(w, u).All(x => x.IsZero)) return false;
+                BigInteger uu = Dot(u, u), t0 = Dot(w, u), t1 = t0 + Dot(v, u);   // c and d along a->b scaled by |u|^2
+                BigInteger lo = BigInteger.Min(t0, t1), hi = BigInteger.Max(t0, t1);
+                if (hi < 0 || lo > uu) return false;
+                if (hi == 0 || lo == uu) return shared < 1 ? true : false;   // touching at one end: a conflict unless that end is a shared vertex
+                return true;
+            }
+            if (!Dot(w, n).IsZero) return false;                // skew
+            // a + t u = c + s v  =>  t = ((c-a) x v).n / n.n, s = ((c-a) x u).n / n.n
+            BigInteger tN = Dot(Cross(w, v), n), sN = Dot(Cross(w, u), n);
+            if (tN.Sign < 0 || tN > nn || sN.Sign < 0 || sN > nn) return false;   // the lines meet outside a segment
+            bool tEnd = tN.IsZero || tN == nn, sEnd = sN.IsZero || sN == nn;
+            return !(tEnd && sEnd && shared >= 1);              // meeting at endpoints of both is fine only when they are the same vertex
+        }
+        static BigInteger[] Cross(BigInteger[] a, BigInteger[] b) { return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] }; }
+        static BigInteger Dot(BigInteger[] a, BigInteger[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
         /// <summary>True if two segments share an input vertex and meet there at an angle below 60 degrees (exact: cos^2 &gt; 1/4 with a positive dot product).
         /// Shewchuk 2002: small input angles are what makes midpoint splitting run forever; protecting spheres or shells are the cure (step 2).</summary>

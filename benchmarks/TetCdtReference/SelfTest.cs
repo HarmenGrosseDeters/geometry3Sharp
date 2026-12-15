@@ -32,6 +32,7 @@ namespace TetCdtReference
             Check(Pt.InSphere(o, x, y, z, big) < 0 && Pt.Orient(o, x, y, big) == 0, "BigInteger coordinates (no overflow)");
         }
 
+        public static (List<Pt>, List<(int, int)>) RandomCasePublic(Random rnd) { return RandomCase(rnd); }
         static (List<Pt>, List<(int, int)>) RandomCase(Random rnd)
         {
             int n = rnd.Next(6, 11);
@@ -49,6 +50,12 @@ namespace TetCdtReference
             return (pts, segs);
         }
 
+        static bool ValidSet(List<Pt> pts, List<(int, int)> segs)
+        {
+            for (int i = 0; i < segs.Count; i++) for (int j = i + 1; j < segs.Count; j++) if (Recovery.SegmentsConflict(pts, segs[i], segs[j])) return false;
+            return true;
+        }
+
         // returns (cases run, cases skipped as invalid PLC, failures); cases that hit the cap are counted in `capped` and must contain an acute pair
         static int cappedLast, cappedNoAcute;
         static (int ran, int skipped, List<string> bad) Many(int count, int seed)
@@ -57,6 +64,8 @@ namespace TetCdtReference
             for (int c = 0; c < count; c++)
             {
                 var (pts, segs) = RandomCase(rnd);
+                if (!ValidSet(pts, segs)) { skipped++; continue; }   // crossing, touching or overlapping segments: not a PLC, decided exactly before the run
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
                     var r = Recovery.Run(pts, segs);
@@ -64,7 +73,8 @@ namespace TetCdtReference
                     foreach (var b in Recovery.Verify(pts, segs, r)) bad.Add("case " + c + ": " + b);
                 }
                 catch (InvalidPlc) { skipped++; }
-                catch (NotTerminated) { cappedLast++; if (!Recovery.HasAcutePair(pts, segs)) { cappedNoAcute++; bad.Add("case " + c + ": cap reached without an acute pair"); } }
+                catch (NotTerminated) { cappedLast++; bad.Add("case " + c + ": cap reached (acute pair: " + Recovery.HasAcutePair(pts, segs) + ")"); }
+                finally { if (sw.ElapsedMilliseconds > 3000) Console.WriteLine("SLOW case " + c + ": " + sw.ElapsedMilliseconds + " ms, acute " + Recovery.HasAcutePair(pts, segs) + ", mutant " + Recovery.Mutation); }
             }
             return (ran, skipped, bad);
         }
@@ -72,13 +82,18 @@ namespace TetCdtReference
         static void RandomCases()
         {
             var (ran, skipped, bad) = Many(200, 2026);
-            Check(bad.Count == 0 && ran >= 100, "200 seeded random point sets with random segments: " + ran + " terminated and verified, " + skipped + " skipped (invalid PLC), " + cappedLast + " hit the cap (each has an acute pair), failures " + bad.Count + (bad.Count > 0 ? ": " + bad[0] : ""));
-            // known limitation, seen on purpose: two segments meeting at about 10 degrees at an input vertex make midpoint splitting run into the cap
-            var tp = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(100, 0, 0), Pt.Int(100, 17, 0), Pt.Int(0, 0, 50), Pt.Int(40, 40, 40) };
-            var ts = new List<(int, int)> { (0, 1), (0, 2) };
-            bool capped = false; try { Recovery.Run(tp, ts); } catch (NotTerminated) { capped = true; } catch (InvalidPlc) { }
-            Check(Recovery.HasAcutePair(tp, ts), "acute-pair test sees the 9.65 degree pair");
-            Console.WriteLine("INFO two segments at 9.65 degrees: midpoint splitting " + (capped ? "hits the cap (the known limitation)" : "terminates on this input (the 5 capped random cases are the evidence of the limitation)"));
+            Check(bad.Count == 0 && ran >= 100, "200 seeded random point sets with random segments: " + ran + " terminated and verified, " + skipped + " skipped (invalid PLC), " + cappedLast + " hit the cap, failures " + bad.Count + (bad.Count > 0 ? ": " + bad[0] : ""));
+            // acute pairs: the registered rule needs them to terminate (shell splitting); a 9.65 and a 2.3 degree pair at an input vertex
+            foreach (var tip in new[] { Pt.Int(70, 10, 0), Pt.Int(35, 3, 0) })
+            {
+                // unequal lengths 100 and about 70 (or 35) at 8.1 (or 4.9) degrees: midpoint splitting goes on forever here (the NoShell mutant must hit the cap)
+                var tp = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(100, 0, 0), tip, Pt.Int(0, 0, 50), Pt.Int(40, 40, 40) };
+                var ts = new List<(int, int)> { (0, 1), (0, 2) };
+                bool done = true; List<string> bd = null; int st = -1;
+                Recovery.GabrielOnly = true;
+                try { var rr = Recovery.Run(tp, ts); bd = Recovery.Verify(tp, ts, rr); st = rr.Steiner; } catch (NotTerminated) { done = false; } finally { Recovery.GabrielOnly = false; }
+                Check(Recovery.HasAcutePair(tp, ts) && done && bd.Count == 0, "two segments of unequal length at an acute input angle (tip " + tip + "): terminate, checks hold (" + (done ? st + " Steiner points" : "cap reached") + ")");
+            }
             // collinear grid: a line of points with a segment across it, plus off-line points
             var pts = new List<Pt>(); for (int i = 0; i < 6; i++) pts.Add(Pt.Int(i, 0, 0));
             pts.Add(Pt.Int(2, 3, 1)); pts.Add(Pt.Int(3, 1, 4)); pts.Add(Pt.Int(1, 2, 3));
@@ -164,6 +179,10 @@ namespace TetCdtReference
                     for (int a = 0; a < 8; a++) for (int b = a + 1; b < 8; b++) { int d = a ^ b; if (d == 1 || d == 2 || d == 4) edges.Add((a, b)); }
                     var r = Recovery.Run(pts, edges);
                     killed |= r.Steiner != 0 || Recovery.Verify(pts, edges, r).Count != 0;
+                    var tp = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(100, 0, 0), Pt.Int(70, 10, 0), Pt.Int(0, 0, 50), Pt.Int(40, 40, 40) };
+                    var ts = new List<(int, int)> { (0, 1), (0, 2) };
+                    Recovery.GabrielOnly = true;
+                    try { var rr = Recovery.Run(tp, ts); killed |= Recovery.Verify(tp, ts, rr).Count != 0; } finally { Recovery.GabrielOnly = false; }
                 }
                 catch (Exception) { killed = true; }
                 finally { Recovery.Mutation = Mutant.None; }
