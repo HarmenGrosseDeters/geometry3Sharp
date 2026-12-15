@@ -305,6 +305,33 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VerticalCutterFacesThroughASeam_LeaveOneValuePerLine()
+        {
+            // a vertical cutter face crossing the seam x = 512.5 meets it in one exact vertical line; its points (where terrain edges and other cuts cross it)
+            // round to y values a few ulps apart, which zigzags the line and can fold the sliver next to it (Hambach, cut 8677 of the 480 h replay). Seam
+            // vertices closer than SeamLineSnap in y are put on one line, the same on both sides
+            var store = RoughStore();
+            foreach (var (px, py, a, h, fl) in new[] { (490.3, 470.7, 0.62, 0.21, 48.2), (491.1, 469.9, 0.98, 0.17, 47.6), (489.7, 471.3, 0.41, 0.19, 47.9), (490.9, 470.2, 0.8, 0.25, 47.3) }) {
+                store.Carve(px, py, a, h, h, 4.0, 40.0, fl, 10.0, 0.0, out _);
+                Assert.True(store.DigLog[^1].Clean, store.DigLog[^1].ToString());
+            }
+            int lines = 0;
+            for (int cy = 29; cy <= 33; ++cy) {
+                var (verts, _) = ExactDigWorld.SeamFace(store.ExactWorld.ChunkMesh(31, cy), true, 512.5);
+                var us = new SortedSet<double>(); foreach (var (u, z) in verts) us.Add(u);
+                double prev = double.NaN;
+                foreach (double u in us) {
+                    Assert.False(u - prev < ExactDigWorld.SeamLineSnap, $"chunk (31,{cy}): seam vertices at y {prev:R} and {u:R}");
+                    prev = u;
+                }
+                lines += us.Count;
+                Assert.True(ExactDigWorld.SeamsAgree(store.ExactWorld.ChunkMesh(31, cy), store.ExactWorld.ChunkMesh(32, cy), true, 512.5, out string d), d);
+            }
+            Assert.True(lines > 0);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+
+        [Fact]
         public void VertexJustOffASeam_IsPutOnTheSeamVertex()
         {
             // a vertex 2e-7 m off the seam next to a seam vertex (Hambach) goes onto it; one 2e-6 m away and the seam vertices stay where they are
@@ -313,7 +340,12 @@ namespace geometry3Sharp.Tests
             int n = m.AppendVertex(new Vector3d(0.5 - 2e-7, 1e-7, 0)), f = m.AppendVertex(new Vector3d(0.5 - 2e-6, 1, 0)), o = m.AppendVertex(new Vector3d(-1, 0.5, 0));
             m.AppendTriangle(s0, s1, n); m.AppendTriangle(n, s1, f); m.AppendTriangle(n, f, o);
             Assert.Equal(1, ExactDigWorld.SnapNearSeam(m, q => q.x == 0.5));
-            Assert.Equal(m.GetVertex(s0), m.GetVertex(n));
+            // ... and is merged into it, so no two seam vertices share a position (two coincident edges there were a crossing the repair could not touch;
+            // Hambach, cut 8677 of the 480 h replay): the zero-area triangle goes, the others keep their shape
+            Assert.False(m.IsVertex(n));
+            Assert.Equal(new Vector3d(0.5, 0, 0), m.GetVertex(s0));
+            Assert.Equal(2, m.TriangleCount);
+            Assert.NotEqual(DMesh3.InvalidID, m.FindTriangle(s0, s1, f));
             Assert.Equal(new Vector3d(0.5 - 2e-6, 1, 0), m.GetVertex(f));
             Assert.Equal(new Vector3d(0.5, 1, 0), m.GetVertex(s1));
         }

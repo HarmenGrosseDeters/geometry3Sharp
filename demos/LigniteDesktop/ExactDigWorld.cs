@@ -769,6 +769,10 @@ namespace LigniteDesktop
         /// point (~1e-13 m). Hambach showed twins 1e-13 m (order swapped by rounding) and clusters up to 3e-7 m (a cutter floor meeting an old floor at a seam) </summary>
         public const double SeamTwinDistance = 1e-6;
 
+        /// <summary> seam vertices whose in-plane u (y on an x seam, x on a y seam) differs by less than this (m) are put on one vertical line: the rounding of
+        /// points of one exact line is a few ulps (~1e-12 m here); distinct lines of the terrain and the cutter are millimetres apart or more </summary>
+        public const double SeamLineSnap = 1e-9;
+
         /// <summary> true for a point on one of the four seam planes of chunk (cx, cy) </summary>
         Func<Vector3d, bool> SeamTest(int cx, int cy)
         {
@@ -872,7 +876,30 @@ namespace LigniteDesktop
                 m.SetVertex(v, seam[bi]);
                 ++moved;
             }
+            MergeCoincidentSeamVertices(m, onSeam);
             return moved;
+        }
+
+        /// <summary>
+        /// Collapses every edge whose two ends lie on a seam plane at the same position (a vertex snapped onto a seam vertex next to it; Hambach, cut 8677 of
+        /// the 480 h replay: the two coincident edges at it were a crossing the repair could not touch, the seam vertices being fixed). The seam keeps its
+        /// positions and its area (only zero-area triangles go), so it stays identical to the neighbour's. An edge the mesh cannot collapse stays.
+        /// Returns the collapses.
+        /// </summary>
+        internal static int MergeCoincidentSeamVertices(DMesh3 m, Func<Vector3d, bool> onSeam)
+        {
+            int n = 0;
+            for (bool again = true; again;) {
+                again = false;
+                foreach (int eid in m.EdgeIndices()) {
+                    Index2i ev = m.GetEdgeV(eid);
+                    Vector3d a = m.GetVertex(ev.a);
+                    if (a != m.GetVertex(ev.b) || !onSeam(a)) continue;
+                    int keep = Math.Min(ev.a, ev.b), remove = Math.Max(ev.a, ev.b);
+                    if (m.CollapseEdge(keep, remove, out _) == MeshResult.Ok) { ++n; again = true; break; }
+                }
+            }
+            return n;
         }
 
         /// <summary>
@@ -936,6 +963,41 @@ namespace LigniteDesktop
                         var target = xAxis ? new Vector3d(v, pts[r].u, pts[r].z) : new Vector3d(pts[r].u, v, pts[r].z);
                         if (pts[a].side == 0) { results[i].SetVertex(pts[a].vid, target); ++snaps[i]; }
                         else { otherEd ??= Other(); otherEd.SetVertex(pts[a].vid, target); if (idx.TryGetValue(kb, out int j2)) ++snaps[j2]; }
+                    }
+                    if (otherEd != null) other = otherEd;
+                    // lines: points of one exact vertical line on the seam plane (a vertical cutter face or an older cut through it) round to u values a few ulps
+                    // apart, which zigzags the line and folds the sliver next to it (Hambach, cut 8677 of the 480 h replay: 3 ulps). u values closer than
+                    // SeamLineSnap (chained, at most 4 times that in all) take one value on both sides: the most frequent, then the smallest (so an exact
+                    // sample column keeps its value)
+                    var us = new List<(double u, int side, int vid)>();
+                    foreach (var (m, side) in new[] { (results[i], 0), (other, 1) })
+                        foreach (int vid in m.VertexIndices()) {
+                            Vector3d q = m.GetVertex(vid);
+                            if ((xAxis ? q.x : q.y) != v) continue;
+                            double u = xAxis ? q.y : q.x;
+                            if (u == ca0 || u == ca1 || u == cb0 || u == cb1) continue;
+                            us.Add((u, side, vid));
+                        }
+                    us.Sort((a, b) => a.u != b.u ? a.u.CompareTo(b.u) : a.side != b.side ? a.side.CompareTo(b.side) : a.vid.CompareTo(b.vid));
+                    for (int a = 0; a < us.Count;) {
+                        int b = a + 1;
+                        while (b < us.Count && us[b].u - us[b - 1].u < SeamLineSnap && us[b].u - us[a].u < 4 * SeamLineSnap) ++b;
+                        if (us[b - 1].u != us[a].u) {
+                            double best = us[a].u; int bestN = 0;
+                            for (int c = a; c < b;) {
+                                int d = c; while (d < b && us[d].u == us[c].u) ++d;
+                                if (d - c > bestN) { bestN = d - c; best = us[c].u; }
+                                c = d;
+                            }
+                            for (int c = a; c < b; ++c) {
+                                if (us[c].u == best) continue;
+                                DMesh3 m = us[c].side == 0 ? results[i] : (otherEd ??= Other());
+                                Vector3d q = m.GetVertex(us[c].vid);
+                                m.SetVertex(us[c].vid, xAxis ? new Vector3d(q.x, best, q.z) : new Vector3d(best, q.y, q.z));
+                                if (us[c].side == 0) ++snaps[i]; else if (idx.TryGetValue(kb, out int j3)) ++snaps[j3];
+                            }
+                        }
+                        a = b;
                     }
                     if (otherEd != null) other = otherEd;
                     // vertices one side lacks: an exact split of the seam edge that holds them
