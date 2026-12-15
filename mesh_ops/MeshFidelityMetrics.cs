@@ -552,6 +552,7 @@ namespace gs
                     break;
                 OuterFaceRounds++;
                 int[] cand = left.ToArray();
+                bool cancelledInRound = false;
                 // per face: outer; a double layer (no jump at any test point); the lowest mean winding number of its points
                 bool[] outer = new bool[cand.Length], twin = new bool[cand.Length];
                 double[] mean = new double[cand.Length];
@@ -640,6 +641,11 @@ namespace gs
                         for (int i = 0; i < cand.Length; ++i) if (redo[i] && done_redo[cand[i]] != OuterFaceRounds) list.Add(i);
                         if (list.Count == 0)
                             break;
+                        // (a cancel is asked here and after the judging of the round, never inside the parallel blocks: the delegate is the caller's; #2818)
+                        if (CancelF()) {
+                            cancelledInRound = true;
+                            break;
+                        }
                         OuterFaceRedoFaces += list.Count;
                         int[] items = list.ToArray();
                         gParallel.BlockStartEnd(0, items.Length - 1, (start, end) => {
@@ -649,6 +655,8 @@ namespace gs
                         foreach (int i in items) done_redo[cand[i]] = OuterFaceRounds;
                     }
                 }
+                if (cancelledInRound || CancelF())
+                    break;      // before the removals: this round changes nothing, not converged
                 double maxMean = double.NegativeInfinity;
                 for (int i = 0; i < cand.Length; ++i)
                     if (outer[i] == false && twin[i] == false) maxMean = Math.Max(maxMean, mean[i]);

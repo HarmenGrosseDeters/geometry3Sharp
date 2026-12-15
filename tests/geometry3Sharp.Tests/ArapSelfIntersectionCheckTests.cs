@@ -28,6 +28,22 @@ namespace geometry3Sharp.Tests
             return a;
         }
 
+
+        /// <summary>A bar of 8 x 1 x 1: the left tenth is anchored, the right tenth moves by (dx, 0, dz) times the length. Unlike the cube scene the trials need many iterations (50 at the default), so an iteration limit is observable.</summary>
+        static DMesh3 Bar(out double length, double dx, double dz, out Dictionary<int, Vector3d> handles)
+        {
+            var g = new GridBox3Generator { EdgeVertices = 12 }; g.Generate(); DMesh3 a = g.MakeDMesh();
+            foreach (int v in a.VertexIndices()) { Vector3d p = a.GetVertex(v); a.SetVertex(v, new Vector3d(p.x * 8, p.y, p.z)); }
+            var box = a.GetBounds(); length = box.Width; double L = length;
+            handles = new Dictionary<int, Vector3d>();
+            foreach (int v in a.VertexIndices()) {
+                Vector3d p = a.GetVertex(v);
+                if (p.x <= box.Min.x + 0.1 * L) handles[v] = p;
+                else if (p.x >= box.Max.x - 0.1 * L) handles[v] = p + new Vector3d(dx * L, 0, dz * L);
+            }
+            return a;
+        }
+
         static Dictionary<int, Vector3d> Handles(DMesh3 mesh, double shiftX)
         {
             int na = mesh.VertexCount / 2;
@@ -206,6 +222,103 @@ namespace geometry3Sharp.Tests
                     if (s.IsExact) Assert.Equal(reference.Mesh.GetVertex(v), back);
                     else Assert.True(reference.Mesh.GetVertex(v).Distance(back) <= tol, $"{s.Name}: {reference.Mesh.GetVertex(v).Distance(back):E3}");
                 }
+            }
+        }
+
+        [Fact]
+        public void TrialIterations_ZeroAndTheFullLimitAreBitIdenticalToTheDefault()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var h);
+            var d0 = new ArapMeshDeformer(mesh); d0.Options.BacktrackToClean = true;
+            var reference = d0.Compute(h);
+            foreach (int limit in new[] { 0, d0.Options.MaxIterations }) {
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = limit;
+                var res = d.Compute(h);
+                Assert.Equal(reference.HandleFraction, res.HandleFraction);
+                Assert.Equal(reference.Status, res.Status);
+                AssertSameBits(reference.Mesh, res.Mesh);
+            }
+        }
+
+        [Fact]
+        public void TrialIterations_LimitedTrialsStayExactlyCleanAndRespectTheLimit()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var h);
+            var full = new ArapMeshDeformer(mesh).Compute(h);
+            Assert.True(full.Iterations > 20 && MeshRepairMetrics.HasSelfIntersections(full.Mesh));   // oracle: the full motion crosses and a solve needs many iterations
+            foreach (int limit in new[] { 1, 3, 20 }) {
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = limit;
+                var res = d.Compute(h);
+                Assert.True(res.HandleFraction > 0 && res.HandleFraction < 1, $"limit {limit}: fraction {res.HandleFraction}");
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(res.Mesh));   // the guarantee is the exact check, not the iteration count
+                Assert.Equal(limit, res.Iterations);
+                Assert.Equal(ArapMeshDeformer.Status.MaxIterations, res.Status);
+            }
+        }
+
+        [Fact]
+        public void TrialIterations_TheRequestedMotionStillUsesMaxIterations()
+        {
+            DMesh3 mesh = Bar(out _, -0.5, 0.3, out var h);   // no crossing: no trial, so the limit must not apply
+            var d0 = new ArapMeshDeformer(mesh); d0.Options.BacktrackToClean = true;
+            var reference = d0.Compute(h);
+            Assert.Equal(1.0, reference.HandleFraction); Assert.True(reference.Iterations > 20);
+            var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = 1;
+            var res = d.Compute(h);
+            Assert.Equal(1.0, res.HandleFraction);
+            Assert.Equal(reference.Iterations, res.Iterations);
+            AssertSameBits(reference.Mesh, res.Mesh);
+        }
+
+        [Fact]
+        public void TrialIterations_AboveMaxIterationsRaisesTheTrialBudget()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var h);
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 5; d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = 30;
+            var res = d.Compute(h);
+            Assert.InRange(res.HandleFraction, 0.01, 0.99);
+            Assert.Equal(30, res.Iterations);   // the trials replace MaxIterations (5), also upwards
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(res.Mesh));
+        }
+
+        [Fact]
+        public void TrialIterations_BacktrackStepsAreStillValidated()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            foreach (int steps in new[] { 0, 21 }) {
+                var d = new ArapMeshDeformer(mesh); d.Options.BacktrackToClean = true; d.Options.BacktrackSteps = steps; d.Options.BacktrackTrialIterations = 5;
+                Assert.Equal(ArapMeshDeformer.Status.InvalidInput, d.Compute(Handles(mesh, 0.1 * gap)).Status);
+            }
+        }
+
+        [Fact]
+        public void TrialIterations_NegativeIsInvalidOnlyWhenBacktracking()
+        {
+            DMesh3 mesh = TwoCubes(out double gap);
+            var h = Handles(mesh, 0.1 * gap);
+            var off = new ArapMeshDeformer(mesh); off.Options.BacktrackTrialIterations = -1;
+            Assert.NotEqual(ArapMeshDeformer.Status.InvalidInput, off.Compute(h).Status);
+            var on = new ArapMeshDeformer(mesh); on.Options.BacktrackToClean = true; on.Options.BacktrackTrialIterations = -1;
+            Assert.Equal(ArapMeshDeformer.Status.InvalidInput, on.Compute(h).Status);
+        }
+
+        [Fact]
+        public void TrialIterations_SimilarityAll_GivesTheSameFractionAndPowerOfTwoBitIdenticalMeshes()
+        {
+            DMesh3 mesh = Bar(out _, -0.8, 0.3, out var h);
+            var d0 = new ArapMeshDeformer(mesh); d0.Options.BacktrackToClean = true; d0.Options.BacktrackTrialIterations = 3;
+            var reference = d0.Compute(h);
+            Assert.InRange(reference.HandleFraction, 0.05, 0.99); Assert.Equal(3, reference.Iterations);
+            foreach (Similarity s in Similarity.All()) {
+                var moved = new DMesh3(mesh);
+                foreach (int v in moved.VertexIndices()) moved.SetVertex(v, s.Apply(mesh.GetVertex(v)));
+                var mapped = new Dictionary<int, Vector3d>();
+                foreach (var kv in h) mapped[kv.Key] = s.Apply(kv.Value);
+                var d = new ArapMeshDeformer(moved); d.Options.BacktrackToClean = true; d.Options.BacktrackTrialIterations = 3;
+                var res = d.Compute(mapped);
+                Assert.Equal(reference.HandleFraction, res.HandleFraction);
+                if (s.IsExact) foreach (int v in mesh.VertexIndices()) Assert.Equal(reference.Mesh.GetVertex(v), s.Inverse(res.Mesh.GetVertex(v)));
             }
         }
     }

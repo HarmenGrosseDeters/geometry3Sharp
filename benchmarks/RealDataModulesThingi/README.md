@@ -49,4 +49,6 @@ python3 -I $S summary rows.jsonl
 python3 benchmarks/RealDataModulesThingi/test_scanned_sets.py
 ```
 
-Workflow: `.github/workflows/real-data-scanned-sets.yml` (manual, GitHub-hosted; inputs `ref`, `dataset`, `modules`, `count`, `meta_shard`, `max_faces`, `shards`, `timeout_s`, `budget_s`). The Fuel download is not tested from the environment this was written in.
+Workflow: `.github/workflows/real-data-scanned-sets.yml` (manual, GitHub-hosted; inputs `ref`, `dataset`, `modules`, `count`, `meta_shard`, `max_faces`, `shards`, `timeout_s`, `budget_s`). The Fuel download works on the runners (the listing ends with a 404 past the last page).
+
+Weekly run (owner OK 2026-12-15): `real-data-scanned-sets.yml` also runs on a schedule (Sunday 03:00 UTC) with the defaults `dataset` objaverse, `modules` repair, `count` 400, `meta_shard` 000-000, `max_faces` 50000, `shards` 32 on the master commit; GSO stays manual. The sample is the same seeded 400 objects every week, the canary is required, and the report ends with `scanned_sets.py compare`: the failure-like rows, refusals, `apply_true_not_clean` and the cases over 20 s of this run against the previous successful scheduled run, and the cases that became or stopped being failure-like. Reference of the first run (#2729, run 49148805990): 18 % failure-like, of which 4.5 % refused (mostly `open part lost`) and 13.8 % over 20 s.

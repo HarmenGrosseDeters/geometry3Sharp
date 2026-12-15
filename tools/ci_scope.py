@@ -67,6 +67,10 @@ SHARED = (
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
     "benchmarks/BooleanComparison/Pinches.cs",                 # BooleanComparisonPinchesTests
     "benchmarks/BooleanComparison/InsideOutDiagnostics.cs",    # BooleanComparisonInsideOutDiagnosticsTests
+    "benchmarks/BooleanComparison/Profile.cs",                 # BooleanComparisonProfileAbTests
+    "benchmarks/BooleanComparison/Nary.cs",                    # compiled with Profile.cs
+    "benchmarks/BooleanComparison/BenchMesh.cs",               # compiled with Profile.cs
+    "benchmarks/net48-compare/NetCompat.cs",                   # compiled with Profile.cs
     "demos/G3Demos/Demos/DigChunks.cs",                         # DigChunksTests (the chunked dig engine of the tunnel digger demo)
     "demos/G3Demos/Demos/DigGame.cs",                          # DigGameTests
     "demos/G3Demos/Demos/MineGame.cs",                         # MineGameTests
