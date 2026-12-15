@@ -124,3 +124,17 @@ An independent review of the diff (a separate session that saw the code, not the
 
 Plan JSON: `timeModel` (the options) and `production` (`coalMtPerYear`, `coalDensityTPerM3`, `overburdenM3PerTonne`) are optional sections of a plan; with both, the plan's demand factor is the fit of the fleet to the plan (1 when out of reach) and the metrics carry `fleetOee`, `productionUtilisation`, `productionFeasible`. The 480 h run was repeated after the fixes at commit `98229474e` (project files, `longrun-480h-summary-after-fixes.txt`): 42 of 42 calls clean, median 5.1 ms, p95 47.7 ms, max 333.5 ms, same cut type, same weaknesses as 6.2.
 
+
+### 6.5 E1 result: window clipping explains the failed footprint check (run 2026-12-15, commit `51f1f969f`)
+
+Same method as 6.3 (GLO-30 against DGM1 2022, 30 m cells, `T = 8 m`, 10.4 years), on the 10 x 10 km DGM1 block (origin E 319000, N 5637000) with the 6 km window nested in it as the harness check.
+
+| Window | Valid cells | Gross cut (Mio m3 a) | Cut footprint (km2 a) | Mean cut depth (m) | Fill (Mio m3 a) | Implied/measured footprint, 154 | Same, 99 |
+|---|---|---|---|---|---|---|---|
+| nested 6 km | 40000/40000 | 44.7 | 0.619 | 72.2 | 119.5 | 3.44 | 2.21 |
+| 10 km | 110889/110889 | 144.0 | 2.032 | 70.9 | 148.4 | 1.07 | 0.69 |
+
+- The nested 6 km window reproduces the numbers of 6.3, so the harness is consistent.
+- The cut rate grows 3.2 times from 6 to 10 km (prediction: at least 1.5 times), and the ratio is below 2 for the 2018 reference (1.07) and for the 2022 one (0.69). **H2b holds in the 10 km window; E1 explains the 2.85 times failure of the 6 km window.** The 144 Mio m3 a gross cut is close to the 2018 total of 154.
+- **Deviation from 5c:** the 20 km window was not run, because the 10 km window already satisfies both the prediction and the kill rule (ratio at most 2). It would only tighten the statement.
+- **Weakest points:** (1) The 10 km window may still clip the pit; the cut rate was still rising at the largest window run, so 144 is a lower bound for the window, not a converged value. (2) The interval (10.4 years) is assumed, 8 to 13 years moves the ratio by at most 1.3. (3) The radar shadow of the pit in the DSM (E2) is not separated; it would make the cut too small, so it works against the agreement. (4) Footprint "implied" uses the mean cut depth of the same window, so the check is a consistency check of volume, depth and area, not an independent validation of the time model. (5) No blind counter-review of this section yet.
