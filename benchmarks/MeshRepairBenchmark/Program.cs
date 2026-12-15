@@ -221,6 +221,7 @@ class Program
                     catch (Exception ex) { r["c_exception"] = ex.GetType().Name + ": " + ex.Message; }
                     r["c_ms"] = csw.ElapsedMilliseconds;
                 }
+                lock (QuadRemesher.DiagTimes) r["q_diag_times"] = string.Join(";", QuadRemesher.DiagTimes.Select(kv => kv.Key + "=" + kv.Value.ToString("F1", System.Globalization.CultureInfo.InvariantCulture)));
                 lock (QuadRemesher.DiagStageLog) r["q_stage_log"] = string.Join(";", QuadRemesher.DiagStageLog);
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {

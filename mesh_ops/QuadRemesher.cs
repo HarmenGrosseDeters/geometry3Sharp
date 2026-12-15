@@ -306,6 +306,7 @@ namespace gs
         /// (<see cref="AlignCreasesRung"/> above 0) has deviation in the same range as a default-path result (median 0.3 against 0.8 of the target edge on the 850 Thingi10K list), with a tail above 0.5 </summary>
         public double ResultDeviation(out double rms)
         {
+            using var _dt = new DiagTimer("ResultDeviation");
             rms = -1;
             if (Result == null || Result.FaceCount == 0 || Mesh == null || !(TargetEdgeLength > 0)) return -1;
             DMesh3 rm = Result.ToDMesh3(out int[] _);
@@ -573,6 +574,7 @@ namespace gs
         /// </summary>
         internal static string OpenReason(DPolyMesh r)
         {
+            using var _dt = new DiagTimer("OpenReason");
             if (r == null) return null;
             int boundary = PolyMeshMetrics.Compute(r).BoundaryVertices;
             if (boundary > 0) return boundary + " boundary vertices";
@@ -616,6 +618,7 @@ namespace gs
         /// </summary>
         internal static double Coverage(DPolyMesh r, DMesh3 mesh, out double total)
         {
+            using var _dt = new DiagTimer("Coverage");
             total = 0;
             if (r == null) return 0;
             var mcc = new MeshConnectedComponents(mesh);
@@ -668,6 +671,7 @@ namespace gs
         /// <summary>As above; workTriangles is the largest triangle count the working copy reached, also in a run that gives up (the deterministic measure of the work done: a test bounds it, not the time).</summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits, out int workTriangles)
         {
+            using var _dt = new DiagTimer("RefinedCopy");
             splits = 0;
             workTriangles = 0;
             double max2 = maxEdge * maxEdge;
@@ -875,6 +879,7 @@ namespace gs
         /// </summary>
         internal static string RemeshedRefusal(DPolyMesh result, DMesh3 caller, string open)
         {
+            using var _dt = new DiagTimer("RemeshedRefusal");
             if (result == null || result.FaceCount == 0) return "no result";
             if (open != null) return "open: " + open;
             int euler = PolyMeshMetrics.Compute(result).EulerCharacteristic, expected = caller.VertexCount - caller.EdgeCount + caller.TriangleCount;
@@ -893,6 +898,7 @@ namespace gs
         /// </summary>
         internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
         {
+            using var _dt = new DiagTimer("RemeshedCopy");
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
@@ -927,6 +933,13 @@ namespace gs
 
         // the stages of a run on Mesh, after the checks of the settings
         // TEMPORARY diagnosis (#2809): every pipeline run (ComputeStages) of this process, with input size, target edge, seconds and status
+        internal readonly struct DiagTimer : IDisposable
+        {
+            readonly string name; readonly long t0;
+            public DiagTimer(string n) { name = n; t0 = System.Diagnostics.Stopwatch.GetTimestamp(); }
+            public void Dispose() { double sec = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) / (double)System.Diagnostics.Stopwatch.Frequency; lock (DiagTimes) { DiagTimes.TryGetValue(name, out double v); DiagTimes[name] = v + sec; } }
+        }
+        internal static readonly System.Collections.Generic.Dictionary<string, double> DiagTimes = new System.Collections.Generic.Dictionary<string, double>();
         internal static readonly System.Collections.Generic.List<string> DiagStageLog = new System.Collections.Generic.List<string>();
         QuadRemeshStatus ComputeStages()
         {
