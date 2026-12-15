@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
             double allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             double perVertex = allocated / m.VertexCount;
             Assert.True(allocated <= 300.0 * m.VertexCount + 16 * 1048576.0, $"{perVertex:F0} bytes per vertex allocated: above the budget of 300 (+ 16 MB)");
-            // the budget must be visible to the test: a leak of the budget's size is caught, a normal run uses less than 350 bytes per vertex on a quantised terrain
+            // tighter than the 16 MB allowance on a 90k-vertex mesh: a normal run measures about 270 bytes per vertex, so a doubling (about 540) fails here
             Assert.True(perVertex < 400, $"{perVertex:F0} bytes per vertex");
 #endif
         }
