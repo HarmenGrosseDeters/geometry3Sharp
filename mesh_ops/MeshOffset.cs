@@ -256,7 +256,9 @@ namespace gs
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
             UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; NonManifoldTriangles = 0; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
+            double cpuPrev = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds;
+            Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart();
+                double cpuNow = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime.TotalMilliseconds; long cb; PhaseMilliseconds.TryGetValue("cpu_" + name, out cb); PhaseMilliseconds["cpu_" + name] = cb + (long)(cpuNow - cpuPrev); cpuPrev = cpuNow; };
 
             if (Mesh == null || Mesh.TriangleCount == 0)
                 return fail(Status.InvalidInput);
