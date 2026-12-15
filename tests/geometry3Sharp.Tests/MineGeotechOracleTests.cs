@@ -234,11 +234,11 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        static double EpFactor(double H, double beta, double D, double cell, double cu, double gamma, double phiDeg = 0.0, double E = 100_000.0, double nu = 0.3)
+        static double EpFactor(double H, double beta, double D, double cell, double cu, double gamma, double phiDeg = 0.0, double E = 100_000.0, double nu = 0.3, int maxIt = 1000, bool smooth = false)
         {
             var mesh = SlopeMesh(H, beta, D, cell, out _);
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, cu, phiDeg, E, nu), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null, maxIt, smoothVolumetricStrain: smooth);
             Assert.True(r.Ok, r.Error);
             Console.WriteLine($"EP H={H} beta={beta} D={D} cell={cell} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
             return r.StrengthReductionFactor;
@@ -309,6 +309,53 @@ namespace geometry3Sharp.Tests
             Console.WriteLine($"C2 FS numeric {fsNumeric:F4} analytic {fsAnalytic:F4} unpumped {fsUnpumped:F4}");
             Assert.InRange(fsNumeric / fsAnalytic, 0.995, 1.005);
             Assert.True(fsAnalytic > fsUnpumped + 0.05, "pumping must raise the safety factor");
+        }
+
+
+        // ---------------- E4 c-phi slope: elasto-plastic FE vs an independent Bishop critical-circle search ----------------
+        // 2D simplified Bishop on a polyline ground surface, circles on a grid; written here with no code shared with the solver.
+        static double BishopCriticalFs(Func<double, double> ground, double xMin, double xMax, double zFloor, double gamma, double c, double phiDeg, double hCentre)
+        {
+            double tanPhi = Math.Tan(phiDeg * Math.PI / 180.0), best = double.MaxValue;
+            for (double xc = xMin; xc <= xMax; xc += 1.0)
+                for (double zc = hCentre * 0.8; zc <= hCentre * 3.0; zc += 1.0)
+                    for (double r = 1.0; r <= zc - zFloor; r += 0.5) {
+                        // slices where the circle is below the ground
+                        double xa = xc - r, xb = xc + r; int n = 120; double dx = (xb - xa) / n;
+                        double W = 0, drv = 0; var sl = new List<(double w, double alpha, double b)>();
+                        for (int i = 0; i < n; ++i) {
+                            double x = xa + (i + 0.5) * dx, zb = zc - Math.Sqrt(Math.Max(0.0, r * r - (x - xc) * (x - xc)));
+                            double h = ground(x) - zb;
+                            if (h <= 0) continue;
+                            double sinA = (xc - x) / r; double alpha = Math.Asin(Math.Max(-1, Math.Min(1, sinA)));
+                            sl.Add((gamma * h * dx, alpha, dx)); drv += gamma * h * dx * sinA;
+                        }
+                        if (sl.Count < 5 || drv <= 1e-9) continue;
+                        double F = 1.2;
+                        for (int it = 0; it < 50; ++it) {
+                            double num = 0;
+                            foreach (var q in sl) num += (c * q.b + q.w * tanPhi) / (Math.Cos(q.alpha) + Math.Sin(q.alpha) * tanPhi / F) ;
+                            double nf = num / drv; if (Math.Abs(nf - F) < 1e-6) { F = nf; break; } F = nf;
+                        }
+                        if (F > 0 && F < best) best = F;
+                    }
+            return best;
+        }
+
+        [Trait("Category", "Nightly")]   // 20-40 s: the Bishop grid search and the FE bisection
+        [Fact]
+        public void E4_CPhiSlope_ElastoPlasticSsr_AgreesWithIndependentBishopSearch()
+        {
+            double H = 10.0, gamma = 20.0, phi = 25.0, c = 0.05 * gamma * H, betaDeg = 26.565, D = 2.0;
+            double run = H / Math.Tan(betaDeg * Math.PI / 180.0), xCrest = 2 * H, toeZ = D * H, lz = (D + 1) * H;
+            Func<double, double> ground = x => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / run;
+            double fsBishop = BishopCriticalFs(ground, 0.0, xCrest + run + 2 * H, toeZ - D * H * 0.9, gamma, c, phi, lz);
+            double fsPlain = EpFactor(H, betaDeg, D, 2.5, c, gamma, phi), fsSmooth = EpFactor(H, betaDeg, D, 2.5, c, gamma, phi, smooth: true);
+            Console.WriteLine($"E4 Bishop {fsBishop:F3} FE plain {fsPlain:F3} ({fsPlain / fsBishop:F3}) FE nodal-volume-smoothed {fsSmooth:F3} ({fsSmooth / fsBishop:F3})");
+            // pre-registered: FE more than 7 % below LEM fails; FE above LEM is allowed. Measured: plain is 65 % ABOVE LEM (unsafe side, P1 volumetric locking inflates the mean stress), smoothed 12 % above.
+            Assert.True(fsPlain / fsBishop > 0.93 && fsSmooth / fsBishop > 0.93);
+            Assert.True(fsSmooth < fsPlain, "characterisation: the nodal volumetric smoothing must reduce the locking overestimate");
+            Assert.InRange(fsSmooth / fsBishop, 1.0, 1.25);
         }
 
         static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)

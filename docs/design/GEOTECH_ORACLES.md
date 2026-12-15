@@ -82,13 +82,17 @@ the numerics on a real profile, not the mine.
 | E2 (beta 10, D 3) | pass: 1.320 against 1.30 on the 2.5 m mesh (+1.5 %) |
 | E3 (beta 10, D 2) | pass, marginal: 1.510 against 1.58 (-4.4 %) |
 | E1 vertical cut | **FAILED at the registered 5 %**: 1.160 / 1.046 / 0.992 on 5 / 2.5 / 1.25 m cells against 0.766 (+51 / +37 / +30 %); converges from above at roughly first order, so the limit is probably still 15-25 % high |
-| E4 c-phi vs Bishop search | **not done yet** (open item) |
+| E4 c-phi vs Bishop search | registered bound (FE not more than 7 % below LEM) met, but on the **unsafe side**: Bishop 1.62, FE plain 3.10 / 2.67 (+65 %, more iterations do not help: 4000 iterations give 3.10), FE with nodal volume smoothing 1.82 (+12 %) |
 | E5 mesh convergence | done for E1 only (above); E2/E3 not on a second mesh yet |
 | C2 coupling | pass: numeric Darcy chain vs analytic Thiem chain agree (FS 1.8130 both), unpumped FS 0.68, pumped 1.81 |
 | R1 real profile | **not done yet** (open item) |
 
 Cause of E1, as far as understood: P1 tets with isochoric plastic flow lock and the toe corner is a stress singularity; both slow the convergence. A volume-averaged
 nodal strain (option `smoothVolumetricStrain`, off by default) moves E1 down (1.000 / 0.924 / 0.855) but makes E2 and E3 under-predict by 7 % and 16 %, so it is not the default and the
-cause is **not fully understood**: no mesh fine enough to separate locking from the singularity was affordable (35 s at 15k tets). The next options are quadratic tets, a mixed
+cause is **not fully understood** for the φ = 0 cases (for φ > 0, E4 shows that smoothing removes most of a large unsafe-side error, which points to locking inflating the mean stress): no mesh fine enough to separate locking from the singularity was affordable (35 s at 15k tets). The next options are quadratic tets, a mixed
 (u, p) element or a true Mohr-Coulomb return; none is built.
 The elasto-plastic cases take 3-35 s, so they are `Nightly` (reason in the tests); a 3 s coarse smoke test runs on every PR.
+
+**Consequence:** the elasto-plastic scheme is not wired into the demo UI. It over-predicts stability for frictional soil by 12-65 % (E4), which is the unsafe direction, so the
+"index" label stays on the existing value and the new solver is a tested building block only. A usable version needs a locking-free element (quadratic tets or mixed u-p) and
+then E1-E5 and R1 again.
