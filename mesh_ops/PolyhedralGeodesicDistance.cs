@@ -561,7 +561,7 @@ namespace g3
         double LowerKey(in Window w) => FMin(w, w.B0, w.B1);
 
         public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] , new long[40] };
-        public static bool DiagOn;
+        public static bool DiagOn; public static readonly System.Collections.Concurrent.ConcurrentQueue<string> DiagLog = new System.Collections.Concurrent.ConcurrentQueue<string>();
         static double DiagExt; static void DiagAdd(int k, double v) { int b = 0; if (v > 0) { double q = v / DiagExt; int ex = (int)((BitConverter.DoubleToInt64Bits(q) >> 52) & 0x7FF) - 1023; b = Math.Max(1, Math.Min(39, 20 + (int)Math.Floor(ex * 0.30103))); } System.Threading.Interlocked.Increment(ref DiagHist[k][b]); }
         void Add(ref Window win)
         {
@@ -1077,7 +1077,8 @@ namespace g3
             var cw2 = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, B0 = o0, B1 = o1, Sx = csx, Sy = csy, Sigma = w.Sigma, Xi = w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi, E = Ec, P = Pc };
             if (DiagOn && w.Xi <= xiCap && w.Xi + open + dHop + cEps + Math.Max(w.Sy, 0) + pinXi > xiCap) {
                 double[] tv = { open, dHop, pinXi, Math.Max(w.Sy, 0), cEps }; int bi = 0; for (int q = 1; q < 5; ++q) if (tv[q] > tv[bi]) bi = q;
-                System.Threading.Interlocked.Increment(ref DiagHist[8][bi]); DiagAdd(9, tv[bi]); DiagAdd(10 - 0, len);
+                System.Threading.Interlocked.Increment(ref DiagHist[8][bi]);
+                DiagLog.Enqueue(string.Format(System.Globalization.CultureInfo.InvariantCulture, "term={0} wXi={1:E2} open={2:E2} charge_pre2errU={3:E2} dHop={4:E2} pin={5:E2} Sy={6:E2} Ec={7:E2} wE={8:E2} errU={9:E2} len={10:E2} csy={11:E2} csx={12:E2} ok0={13} ok1={14} snap0={15} snap1={16} us0={17:E2} us1={18:E2} Rp={19:E2} ext={20:E2}", bi, w.Xi, open, 0.0, dHop, pinXi, w.Sy, Ec, w.E, errU, len, csy, csx, ok0, ok1, snap0, snap1, us0, us1, Rp, extent)); DiagAdd(9, tv[bi]); DiagAdd(10 - 0, len);
                 if (open >= dHop) System.Threading.Interlocked.Increment(ref DiagHist[8][10 + (open > 0.5 * len ? 1 : 0)]);
             }
             if (DiagOn) { DiagAdd(1, open); DiagAdd(2, dHop); DiagAdd(3, pinXi + Math.Max(w.Sy, 0) + cEps); DiagAdd(4, w.Xi); }
