@@ -1,0 +1,21 @@
+300431f362203896cebd7d7701d190dbae3eda48
+4
+10.0.405
+quadwild-bimdf 656286bf99887c428fe908868979f3875d1f35a7
+quadwild-bimdf submodule  12377901769280afe687eb3e98e0a02850fabc52 cmake-library (remotes/origin/LPSolverFinder-40-g1237790)
+quadwild-bimdf submodule  e01896536ddf114fe6287c18f99839768fabbd93 libs/CoMISo (remotes/origin/stable-16-ge018965)
+quadwild-bimdf submodule  9515a4170bc55880e350d9d8ee1af67b77b4147d libs/CoMISo/cmake-library (remotes/origin/add-finder/mpfr-16-g9515a41)
+quadwild-bimdf submodule  4a40a96eef1705a630ffe6d4f38ff721d2606538 libs/CoMISo/src/Base (remotes/origin/mh-symbol-vis-152-g4a40a96)
+quadwild-bimdf submodule  8d527cd1e733889c49d14ebc7a7da9294995b3ef libs/OpenMesh (OpenMesh-11.0-88-g8d527cd1)
+quadwild-bimdf submodule  3eada60fc5ecbc40e297783d43c07c69a57b2ae1 libs/OpenMesh/cmake-library (heads/master)
+quadwild-bimdf submodule  83c73fbf6333f4ad2923dc47ebc5b25c98feefab libs/blossom5-cmake (heads/main)
+quadwild-bimdf submodule  bc3b39870ecb690a623a3f49149a358b95c5781d libs/eigen (5.0.1)
+quadwild-bimdf submodule  55f93686c01528224f448c19128836e7df245f72 libs/json (v3.12.0)
+quadwild-bimdf submodule  3c6aa54c62a9b524bb9502872fa172776c1f8244 libs/lemon (heads/cgg)
+quadwild-bimdf submodule  f68e055b7dfb281489aa4b921fba65686ff4d456 libs/libigl (v2.4.0-42-gf68e055b)
+quadwild-bimdf submodule  4e96979ecb11bbfe8d9c05e8f8be1ecb992ca5fd libs/satsuma (heads/main)
+quadwild-bimdf submodule  f4f486648faac7c740535678b45b387078e26918 libs/timekeeper (heads/main)
+quadwild-bimdf submodule  5cae2abc2f9056785b0537dcbe156c40da2aea20 libs/vcglib (2025.07-3-g5cae2abc2)
+quadwild-bimdf submodule  2913b67607a2515bdc8019c582939fb32affbaa0 libs/xfield_tracer (heads/main)
+cmake version 3.31.10
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
