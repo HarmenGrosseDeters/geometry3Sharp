@@ -114,6 +114,7 @@ jobs:
           PY
       - name: Memory attribution (opt-in, fresh process before the check)
         if: env.MEMPROFILE == 'true'
+        continue-on-error: true
         shell: bash
         run: |
           set -o pipefail
@@ -127,6 +128,7 @@ jobs:
           if [ "$MEMPROFILE" = "true" ]; then
             # opt-in (#2704): the original check with phase markers (MEMTRACE) and a gcdump of the process the first time its resident set passes the threshold
             export MEMTRACE=1
+            export DOTNET_ROLL_FORWARD=Major
             dotnet tool install --global dotnet-gcdump >/dev/null 2>&1 || echo "dotnet-gcdump not installable: phase markers only"
             export PATH="$PATH:$HOME/.dotnet/tools"
             # shellcheck disable=SC2086
@@ -143,7 +145,7 @@ jobs:
               fi
               sleep 1
             done
-            wait "$pid"; code=$?
+            wait "$pid" && code=0 || code=$?
             cat basins-nrw.txt; grep -E "trace:|attribution|gcdump|perf pass" basins-nrw.txt >> memprofile-nrw.txt || true
             { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             exit "$code"
