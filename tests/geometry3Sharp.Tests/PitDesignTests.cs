@@ -1,0 +1,434 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using G3Demos.Demos;
+using LigniteDesktop;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Pit design and extraction sequence of the lignite demo (pre-registered checks: docs/design/MINE_PIT_DESIGN.md section 2).
+    /// All measurements use independent code paths (finite differences of the design surface, polar scans, a Steiner-formula volume oracle, the cell grid),
+    /// not the counters of the classes under test. Procedural terrain only; outputs are NOT CERTIFIED.
+    /// </summary>
+    public class PitDesignTests
+    {
+        const double Cx = 4000, Cy = 4000;
+        static readonly double Deg = Math.PI / 180.0;
+
+        static PitDesign Make(int benches = 4, double radius = 300, Action<PitDesignParameters> tweak = null, double cx = Cx, double cy = Cy, double floorZ = 0, PitFloor floor = null)
+        {
+            var p = new PitDesignParameters { BenchCount = benches, FloorZ = floorZ };
+            tweak?.Invoke(p);
+            return PitDesign.Create(floor ?? PitFloor.Ellipse(cx, cy, radius, radius, 360), p);
+        }
+
+        static (double area, double perimeter) PolygonAreaPerimeter(PitFloor f, double rx, double ry, int n)
+        {
+            // the polygon of PitFloor.Ellipse with n vertices
+            double a = 0, per = 0;
+            for (int i = 0; i < n; ++i) {
+                double t0 = 2 * Math.PI * i / n, t1 = 2 * Math.PI * (i + 1) / n;
+                double x0 = rx * Math.Cos(t0), y0 = ry * Math.Sin(t0), x1 = rx * Math.Cos(t1), y1 = ry * Math.Sin(t1);
+                a += x0 * y1 - x1 * y0; per += Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+            }
+            return (a / 2, per);
+        }
+
+        /// <summary> Steiner oracle: the offset of a convex polygon by d has the area A + P d + pi d^2 </summary>
+        static double ExcavationOracle(PitDesign design, double area, double perimeter, double terrainZ, Func<double, double> thicknessOf = null)
+        {
+            thicknessOf ??= stair => Math.Max(0, terrainZ - stair);
+            double v = area * thicknessOf(design.P.FloorZ);
+            const double h = 0.01;
+            for (double d = h / 2; d < 6000; d += h) {
+                double th = thicknessOf(design.StairZ(d));
+                if (th <= 0 && d > design.TopZ) break;
+                v += th * (perimeter + 2 * Math.PI * d) * h;
+            }
+            return v;
+        }
+
+        // ---------------------------------------------------------------- geometry: batters, berms, benches
+
+        [Fact]
+        public void Walls_Berms_AndBenchHeights_AreMeasuredOnTheDesignSurface()
+        {
+            var design = Make(benches: 4);
+            Assert.True(design.Valid, string.Join("; ", design.Issues));
+            double tanB = Math.Tan(design.P.BatterDeg * Deg);
+            int wallSamples = 0, wallOff = 0, bermSamples = 0, bermOff = 0;
+            for (int a = 0; a < 12; ++a) {
+                double th = a * Math.PI / 6 + 0.1;
+                double ux = Math.Cos(th), uy = Math.Sin(th);
+                for (double r = 320; r < 300 + 4 * design.CycleM + 200; r += 0.5) {
+                    // the slope along the ray, from the design surface sampled at +-0.25 m (not from StairZ)
+                    double z0 = design.DesignZ(Cx + (r - 0.25) * ux, Cy + (r - 0.25) * uy), z1 = design.DesignZ(Cx + (r + 0.25) * ux, Cy + (r + 0.25) * uy);
+                    double slopeDeg = Math.Atan2(z1 - z0, 0.5) / Deg;
+                    if (slopeDeg > 1.0) {
+                        if (slopeDeg > design.P.BatterDeg - 0.5) { ++wallSamples; if (Math.Abs(slopeDeg - design.P.BatterDeg) > 0.1) ++wallOff; }
+                        // a sample straddling a crest or toe kink lies between: not counted either way
+                    } else { ++bermSamples; if (Math.Abs(slopeDeg) > 1e-6) ++bermOff; }
+                }
+            }
+            Assert.True(wallSamples > 5000);
+            Assert.Equal(0, wallOff);
+            Assert.Equal(0, bermOff);
+            // berm width and bench height on one ray: flat runs between the walls
+            var flats = new List<(double z, double len)>();
+            double th0 = 0.7, cu = Math.Cos(th0), su = Math.Sin(th0);
+            double lastZ = double.NaN, runStart = 0;
+            for (double r = 0; r < 300 + 4 * design.CycleM + 100; r += 0.25) {
+                double z = design.DesignZ(Cx + r * cu, Cy + r * su);
+                if (double.IsNaN(lastZ) || Math.Abs(z - lastZ) > 1e-9) { if (!double.IsNaN(lastZ)) flats.Add((lastZ, r - 0.25 - runStart)); runStart = r; }
+                lastZ = z;
+            }
+            var levels = flats.Where(f => f.len > 5).ToList();
+            Assert.True(levels.Count >= 4);
+            for (int i = 1; i < levels.Count; ++i) Assert.Equal(design.P.BenchHeightM, levels[i].z - levels[i - 1].z, 6);
+            foreach (var f in levels.Skip(1).Take(3)) Assert.InRange(f.len, design.BermWidthM - 1.0, design.BermWidthM + 1.0);
+            Assert.True(design.BermWidthM >= design.StandOffM + design.P.Spec.Width / 2 + design.P.BeltClearanceM + design.P.BeltWidthM / 2 + design.P.BermEdgeClearanceM - 1e-9);
+            Assert.True(design.BermWidthM >= design.P.Spec.MinBerm);
+        }
+
+        [Fact]
+        public void Design_RefusesWhatTheMachineCannotWorkOrTheBeltCannotClimb()
+        {
+            Assert.False(Make(tweak: p => p.BermWidthM = 50).Valid);                      // below the working minimum
+            Assert.False(Make(tweak: p => p.BenchHeightM = 45).Valid);                    // above 1.8 wheel diameters
+            Assert.False(Make(radius: 100).Valid);                                        // floor too small for the stand-off and the belt
+            Assert.False(Make(tweak: p => { p.BenchHeightM = 38; p.BatterDeg = 60; p.BermWidthM = 126.4; p.BeltMaxGradeDeg = 5; }).Valid);   // slope belt steeper than the belt limit
+            Assert.True(Make().Valid);
+        }
+
+        // ---------------------------------------------------------------- ramps
+
+        [Fact]
+        public void Ramps_ClimbAtTheDesignGrade_AndTheHaulRouteReachesTheTopBerm()
+        {
+            var design = Make(benches: 4);
+            Assert.True(design.Valid, string.Join("; ", design.Issues));
+            Assert.Equal(4, design.Ramps.Count);
+            double limit = design.P.RampMaxGradeDeg;
+            foreach (var r in design.Ramps) {
+                var b = design.Benches[r.Bench - 1];
+                Assert.Equal(b.ToeZ, r.Centreline[0].Z, 9);
+                Assert.Equal(b.CrestZ, r.Centreline[^1].Z, 9);
+                Assert.Equal(design.P.RampWidthM, r.WidthM, 9);
+                Assert.True(r.WidthM >= design.P.Spec.Width);                              // the ramp takes the machine
+                // the grade of every chord, measured from the points (not from the design value)
+                for (int i = 1; i < r.Centreline.Length; ++i) {
+                    var a = r.Centreline[i - 1]; var c = r.Centreline[i];
+                    double g = Math.Atan2(c.Z - a.Z, a.PlanDistance(c)) / Deg;
+                    Assert.InRange(g, 0, limit * design.P.RampDesignFraction + 1e-6);
+                }
+                // the centreline follows the wall line: its signed distance is the wall's at that height
+                foreach (var p in r.Centreline) {
+                    double dWall = b.ToeD + (p.Z - b.ToeZ) / Math.Tan(design.P.BatterDeg * Deg);
+                    Assert.Equal(dWall, design.Floor.SignedDistance(p.X, p.Y), 5);
+                }
+            }
+            var route = design.HaulRoute();
+            Assert.Equal(design.TopZ, route[^1].Z, 9);
+            Assert.True(PitDesign.MaxGradeDeg(route) <= limit + 1e-6, $"route grade {PitDesign.MaxGradeDeg(route):F3}");
+            for (int i = 1; i < route.Count; ++i) Assert.True(route[i - 1].PlanDistance(route[i]) <= design.P.VertexSpacingM + 1e-6);
+            // the next ramp starts where the hop from the previous one ends: same ray, same height
+            for (int i = 1; i < design.Ramps.Count; ++i) {
+                Assert.Equal(design.Ramps[i - 1].EndTheta, design.Ramps[i].StartTheta, 12);
+                Assert.Equal(design.Ramps[i - 1].Centreline[^1].Z, design.Ramps[i].Centreline[0].Z, 9);
+            }
+            // a spiral: the ramps of different benches do not overlap in plan
+            Assert.True(design.Ramps.Sum(r => r.LengthM) > 4 * design.P.BenchHeightM / Math.Tan(limit * Deg) * 0.85);
+        }
+
+        [Fact]
+        public void RampEarthwork_MatchesAnIndependentRasterOfTheFootprint()
+        {
+            var design = Make(benches: 3, radius: 600);
+            foreach (var r in design.Ramps) {
+                // 2 m cells over the ramp's bounding box: a cell belongs to the ramp if the foot of the perpendicular on the nearest chord lies inside it
+                // and is at most half a width away; the ramp surface there is interpolated along the chord, the ground is the design surface
+                double minX = r.Centreline.Min(p => p.X) - 40, maxX = r.Centreline.Max(p => p.X) + 40, minY = r.Centreline.Min(p => p.Y) - 40, maxY = r.Centreline.Max(p => p.Y) + 40;
+                double cut = 0, fill = 0; const double h = 2;
+                for (double x = minX; x < maxX; x += h) for (double y = minY; y < maxY; y += h) {
+                    double best = double.MaxValue, bestZ = 0; bool inside = false;
+                    for (int i = 1; i < r.Centreline.Length; ++i) {
+                        var a = r.Centreline[i - 1]; var c = r.Centreline[i];
+                        double ex = c.X - a.X, ey = c.Y - a.Y, l2 = ex * ex + ey * ey;
+                        double t = ((x + h / 2 - a.X) * ex + (y + h / 2 - a.Y) * ey) / l2;
+                        double tc = Math.Clamp(t, 0, 1);
+                        double dx = a.X + tc * ex - (x + h / 2), dy = a.Y + tc * ey - (y + h / 2);
+                        double dist = Math.Sqrt(dx * dx + dy * dy);
+                        if (dist < best) { best = dist; bestZ = a.Z + tc * (c.Z - a.Z); inside = t > 0 && t < 1; }
+                    }
+                    if (!inside || best > r.WidthM / 2) continue;
+                    double diff = bestZ - design.DesignZ(x + h / 2, y + h / 2);
+                    if (diff > 0) fill += diff * h * h; else cut += -diff * h * h;
+                }
+                Assert.InRange(fill / r.FillM3, 0.93, 1.07);
+                Assert.InRange(cut / r.CutM3, 0.93, 1.07);
+                Assert.True(r.CutM3 > 0 && r.FillM3 > 0);
+            }
+        }
+
+        // ---------------------------------------------------------------- belts
+
+        [Fact]
+        public void Belts_AreLevelOnTheBerms_ClimbBelowTheLimit_AndMeetAtSharedNodes()
+        {
+            var design = Make(benches: 4);
+            var net = design.Belts;
+            Assert.True(net.MaxGradeDeg() <= design.P.BeltMaxGradeDeg + 1e-9, $"belt {net.MaxGradeDeg():F2} deg");
+            Assert.True(net.MaxGradeDeg() > 5);                                              // the slope belts do climb
+            Assert.Equal(5, net.Rings.Count);
+            for (int r = 0; r < net.Rings.Count; ++r) {
+                double z = design.P.FloorZ + r * design.P.BenchHeightM;
+                double d = r * design.CycleM - design.BeltOffsetM;
+                foreach (int id in net.Rings[r]) {
+                    Assert.Equal(z, net.Nodes[id].Z, 12);                                    // level
+                    Assert.Equal(d, design.Floor.SignedDistance(net.Nodes[id].X, net.Nodes[id].Y), 6);   // on the berm, at the belt offset from the wall toe
+                }
+                Assert.Equal(net.Rings[r][0], net.Rings[r][^1]);                              // a closed ring
+                if (r < 4) {
+                    // belt axis beside the machine: far enough from the stand line, inside the berm
+                    double stand = design.Benches[r].StandD, belt = design.Benches[r].BeltD;
+                    Assert.True(stand - belt >= design.P.Spec.Width / 2 + design.P.BeltClearanceM - 1e-9);
+                    Assert.True(belt >= design.Benches[r].ToeD - design.BermWidthM + design.P.BermEdgeClearanceM + design.P.BeltWidthM / 2 - 1e-9);
+                }
+            }
+            // node continuity: every segment ends in a node, every connector ends in ring nodes, no node is duplicated
+            foreach (var s in net.Segments) { Assert.InRange(s.From, 0, net.Nodes.Count - 1); Assert.InRange(s.To, 0, net.Nodes.Count - 1); }
+            var members = net.Rings.Select(r => new HashSet<int>(r)).ToList();
+            foreach (var c in net.Segments.Where(s => s.IsConnector)) {
+                Assert.Contains(c.From, members[c.ConnectorFromRing]);
+                Assert.Contains(c.To, members[c.ConnectorFromRing + 1]);
+                var pa = net.Nodes[c.From]; var pb = net.Nodes[c.To];      // a slope belt is radial: both ends on one ray from the pit centre
+                Assert.Equal(Math.Atan2(pa.Y - Cy, pa.X - Cx), Math.Atan2(pb.Y - Cy, pb.X - Cx), 9);
+            }
+            Assert.Equal(net.Nodes.Count, net.Nodes.Select(p => (p.X, p.Y, p.Z)).Distinct().Count());
+            // connected from the lowest ring to the outlet
+            var adj = new Dictionary<int, List<int>>();
+            foreach (var s in net.Segments) { if (!adj.TryGetValue(s.From, out var l)) adj[s.From] = l = new List<int>(); l.Add(s.To); }
+            var seen = new HashSet<int>(); var q = new Queue<int>(); q.Enqueue(net.Rings[0][0]); seen.Add(net.Rings[0][0]);
+            while (q.Count > 0) { int u = q.Dequeue(); if (adj.TryGetValue(u, out var l)) foreach (int v in l) if (seen.Add(v)) q.Enqueue(v); }
+            Assert.Contains(net.OutletNode, seen);
+            Assert.Equal(net.Nodes[net.OutletNode].Z, design.TopZ, 9);
+        }
+
+        // ---------------------------------------------------------------- stand planum on the berm (the T7 contract for the design)
+
+        [Fact]
+        public void StationsOnTheBerm_StandOnAPlanum_AtTheDesignStandOff()
+        {
+            var design = Make(benches: 3);
+            foreach (var bench in design.Benches) {
+                var line = design.BenchLine(bench.ToeD, 0.2, 1.4);
+                var passes = MiningPlan.Build(line, PitDesign.OptionsFor(design.P, 1));
+                Assert.NotEmpty(passes);
+                foreach (var st in passes[0].Stations) {
+                    double d = design.Floor.SignedDistance(st.Pivot.X, st.Pivot.Y);
+                    Assert.InRange(d, bench.StandD - 1.0, bench.StandD + 1.0);
+                    // height range of the design under the 40 x 40 m footprint
+                    double lo = double.MaxValue, hi = double.MinValue;
+                    for (int i = -4; i <= 4; ++i) for (int j = -4; j <= 4; ++j) {
+                        double z = design.DesignZ(st.Pivot.X + i * 5, st.Pivot.Y + j * 5);
+                        lo = Math.Min(lo, z); hi = Math.Max(hi, z);
+                    }
+                    Assert.True(hi - lo <= 1e-6, $"bench {bench.Index}: footprint range {hi - lo}");
+                    Assert.Equal(bench.ToeZ, lo, 9);
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- blocks: conservation, oracle, invariance
+
+        static PitBlockModel BuildModel(PitDesign design, Func<double, double, double> terrain, double cell = 10, double band = 60, double extent = 1300,
+            Action<double, double, double, double, double[]> classify = null, Func<double, double, double, double, PitCoalSample?> coal = null, double? cx = null, double? cy = null)
+            => PitBlockModel.Build(design, terrain, (cx ?? Cx) - extent, (cy ?? Cy) - extent, (cx ?? Cx) + extent, (cy ?? Cy) + extent, cell, band, 330, classify, coal);
+
+        [Fact]
+        public void BlockVolumes_AreConserved_AndMatchTheSteinerOracle()
+        {
+            var design = Make(benches: 4);
+            const double T = 135;                                                                   // 15 m above the top crest: the top bench takes everything above its toe
+            var model = BuildModel(design, (x, y) => T);
+            Assert.True(Math.Abs(model.ReferenceExcavationM3 - model.TotalVolumeBankM3) < 1e-9 * model.TotalVolumeBankM3);   // slabs add up to the column heights
+            Assert.True(Math.Abs(model.TotalVolumeBankM3 - model.Blocks.Sum(b => b.VolumeBankM3)) < 1e-9 * model.TotalVolumeBankM3);
+            var (a, per) = PolygonAreaPerimeter(design.Floor, 300, 300, 360);
+            double oracle = ExcavationOracle(design, a, per, T);
+            Assert.InRange(model.TotalVolumeBankM3 / oracle, 0.99, 1.01);                          // 10 m raster against an area formula
+            // every bench carries volume; the lowest benches carry the interior
+            for (int b = 1; b <= 4; ++b) Assert.True(model.Blocks.Where(k => k.Bench == b).Sum(k => k.VolumeBankM3) > 0);
+            Assert.All(model.Blocks, k => Assert.True(k.VolumeBankM3 > 0));
+        }
+
+        [Fact]
+        public void Volumes_AreInvariantUnderTranslationAndRotation()
+        {
+            const double cell = 10;
+            var a = Make(benches: 3, cx: 4000, cy: 4000);
+            var b = Make(benches: 3, cx: 5000, cy: 7000, floorZ: 500);                             // shifted by multiples of the cell and the band, datum + 500 m
+            var ma = BuildModel(a, (x, y) => 90 + 0.02 * (x - 4000), cell, 60, 1200, null, null, 4000, 4000);
+            var mb = BuildModel(b, (x, y) => 590 + 0.02 * (x - 5000), cell, 60, 1200, null, null, 5000, 7000);
+            Assert.Equal(ma.TotalVolumeBankM3, mb.TotalVolumeBankM3, 4);
+            Assert.Equal(ma.Blocks.Count, mb.Blocks.Count);
+            // rotation by 90 deg about the centre of a rotated floor: same volume (the terrain tilt is rotated with it)
+            var f0 = PitFloor.Ellipse(4000, 4000, 420, 300, 360, 0);
+            var f90 = PitFloor.Ellipse(4000, 4000, 420, 300, 360, Math.PI / 2);
+            var d0 = Make(benches: 3, floor: f0); var d90 = Make(benches: 3, floor: f90);
+            var m0 = BuildModel(d0, (x, y) => 100 + 0.02 * (x - 4000), cell, 60, 1300, null, null);
+            var m90 = BuildModel(d90, (x, y) => 100 + 0.02 * (y - 4000), cell, 60, 1300, null, null);
+            Assert.True(Math.Abs(m0.TotalVolumeBankM3 - m90.TotalVolumeBankM3) / m0.TotalVolumeBankM3 < 2e-6);
+        }
+
+        // ---------------------------------------------------------------- precedence and schedule
+
+        static (PitDesign design, PitBlockModel model) PrecedenceCase(Func<double, double, double> terrain = null)
+        {
+            var design = Make(benches: 4, radius: 260);
+            var model = BuildModel(design, terrain ?? ((x, y) => 120), cell: 20, band: 80, extent: 1200);
+            return (design, model);
+        }
+
+        [Fact]
+        public void Schedule_NeverMinesASlabBeforeTheSlabAboveIt_MeasuredOnTheCellGrid()
+        {
+            var (design, model) = PrecedenceCase();
+            var machines = new[] { new ExtractionMachine { Id = "A", RateBankM3PerHour = 4000 }, new ExtractionMachine { Id = "B", RateBankM3PerHour = 6000 }, new ExtractionMachine { Id = "C", RateBankM3PerHour = 5000 } };
+            var sched = ExtractionScheduler.Run(model, machines);
+            Assert.Equal(model.Blocks.Count, sched.Items.Count);
+            Assert.Equal(model.Blocks.Count, sched.Items.Select(i => i.Block).Distinct().Count());
+            var start = new double[model.Blocks.Count]; var end = new double[model.Blocks.Count];
+            foreach (var it in sched.Items) { start[it.Block] = it.StartH; end[it.Block] = it.EndH; }
+            // independent of the predecessor lists: column by column, the upper slab ends before the lower one starts
+            int columns = 0;
+            for (int c = 0; c < model.Nx * model.Ny; ++c)
+                for (int b = 0; b + 1 < design.Benches.Count; ++b) {
+                    int lower = model.CellBlock[b][c], upper = model.CellBlock[b + 1][c];
+                    if (lower < 0 || upper < 0) continue;
+                    ++columns;
+                    Assert.True(end[upper] <= start[lower] + 1e-9, $"column {c}: bench {b + 2} ends {end[upper]:F2} h, bench {b + 1} starts {start[lower]:F2} h");
+                }
+            Assert.True(columns > 1000);
+            // the lead: when a block of bench b starts, bench b+1 has already finished a full cycle ahead in its sector
+            foreach (var blk in model.Blocks.Where(k => k.Bench < 4)) {
+                foreach (var p in blk.Predecessors) Assert.True(end[p] <= start[blk.Id] + 1e-9);
+            }
+            // one machine at a time, no overlap
+            for (int m = 0; m < machines.Length; ++m) {
+                var mine = sched.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH).ToList();
+                for (int i = 1; i < mine.Count; ++i) Assert.True(mine[i].StartH >= mine[i - 1].EndH - 1e-9);
+            }
+            // the schedule of two runs is identical (determinism)
+            var again = ExtractionScheduler.Run(model, machines);
+            Assert.Equal(sched.Items.Select(i => (i.Block, i.Machine, i.StartH, i.EndH)), again.Items.Select(i => (i.Block, i.Machine, i.StartH, i.EndH)));
+        }
+
+        [Fact]
+        public void Schedule_OneMachineTakesVolumeOverRate_AndManyMachinesRespectTheLowerBound()
+        {
+            var (_, model) = PrecedenceCase();
+            double total = model.TotalVolumeBankM3;
+            var one = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 5000 } });
+            Assert.Equal(total / 5000, one.MakespanH, 6);
+            var three = ExtractionScheduler.Run(model, Enumerable.Range(0, 3).Select(i => new ExtractionMachine { RateBankM3PerHour = 5000 }).ToList());
+            Assert.True(three.MakespanH >= total / 15000 - 1e-9);
+            Assert.True(three.MakespanH <= one.MakespanH + 1e-9);
+            Assert.True(three.MakespanH < one.MakespanH * 0.9);                                    // the precedence graph leaves room for parallel work
+        }
+
+        [Fact]
+        public void RampConflictBlocks_AreMinedAfterTheLowerBandsOfTheirBench()
+        {
+            var (design, model) = PrecedenceCase();
+            Assert.Contains(model.Blocks, b => b.RampConflict);
+            var sched = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 5000 }, new ExtractionMachine { RateBankM3PerHour = 5000 } });
+            var start = new double[model.Blocks.Count]; var end = new double[model.Blocks.Count];
+            foreach (var it in sched.Items) { start[it.Block] = it.StartH; end[it.Block] = it.EndH; }
+            foreach (var c in model.Blocks.Where(b => b.RampConflict))
+                foreach (var o in model.Blocks.Where(b => b.Bench == c.Bench && !b.RampConflict && b.Band < c.Band))
+                    Assert.True(end[o.Id] <= start[c.Id] + 1e-9);
+        }
+
+        // ---------------------------------------------------------------- classes, stripping ratio, quality
+
+        // layers by absolute height: coal between c1 and c2 (class 3), everything else overburden (class 1)
+        static Action<double, double, double, double, double[]> SeamClassifier(double c1, double c2) => (x, y, zTop, zBot, dst) => {
+            double coal = Math.Max(0, Math.Min(zTop, c2) - Math.Max(zBot, c1));
+            dst[3] += coal; dst[1] += (zTop - zBot) - coal;
+        };
+
+        [Fact]
+        public void StrippingRatioAndCoalTonnes_MatchTheOracleOnAFlatSeam_AndPeriodsSumToTheTotals()
+        {
+            var design = Make(benches: 4, radius: 300);
+            const double T = 120, c1 = 15, c2 = 40;
+            var model = BuildModel(design, (x, y) => T, cell: 10, band: 60, classify: SeamClassifier(c1, c2),
+                coal: (x, y, zt, zb) => { double t = Math.Max(0, Math.Min(zt, c2) - Math.Max(zb, c1)); return t > 0 ? new PitCoalSample(t, 9.0 + 0.001 * (x - Cx), 4.0 + 0.002 * (y - Cy), 0.5) : (PitCoalSample?)null; });
+            var (a, per) = PolygonAreaPerimeter(design.Floor, 300, 300, 360);
+            double coalOracle = ExcavationOracle(design, a, per, T, stair => Math.Max(0, Math.Min(T, c2) - Math.Max(stair, c1)));
+            double totalOracle = ExcavationOracle(design, a, per, T);
+            double coalVol = model.Blocks.Sum(b => b.CoalBankM3), obVol = model.Blocks.Sum(b => b.OverburdenBankM3);
+            Assert.InRange(coalVol / coalOracle, 0.99, 1.01);
+            Assert.InRange((coalVol + obVol) / totalOracle, 0.99, 1.01);
+            double tonnes = model.Blocks.Sum(b => b.CoalTonnes);
+            Assert.Equal(coalVol * DgmTileStore.ClassDensity[3], tonnes, 4);
+            // independent weighted quality: re-evaluate every cell directly
+            double wc = 0, wt = 0, area = 100;
+            for (int iy = 0; iy < model.Ny; ++iy) for (int ix = 0; ix < model.Nx; ++ix) {
+                double x = model.X0 + (ix + 0.5) * model.CellM, y = model.Y0 + (iy + 0.5) * model.CellM;
+                double stair = design.StairZ(design.Floor.SignedDistance(x, y));
+                double t = Math.Max(0, Math.Min(T, c2) - Math.Max(stair, c1));
+                // benches split the column into slabs; the coal thickness over all slabs is the same sum
+                wc += (9.0 + 0.001 * (x - Cx)) * t * area * DgmTileStore.ClassDensity[3]; wt += t * area * DgmTileStore.ClassDensity[3];
+            }
+            var sched = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 5000 }, new ExtractionMachine { RateBankM3PerHour = 5000 } }, 24);
+            Assert.True(sched.Periods.Count > 3);
+            Assert.Equal(obVol, sched.Periods.Sum(p => p.OverburdenBankM3), 3);
+            Assert.Equal(coalVol, sched.Periods.Sum(p => p.CoalBankM3), 3);
+            Assert.Equal(tonnes, sched.Periods.Sum(p => p.CoalTonnes), 3);
+            double weighted = sched.Periods.Sum(p => p.CalorificMJPerKg * p.CoalTonnes) / tonnes;
+            Assert.Equal(wc / wt, weighted, 6);
+            Assert.Equal(obVol / tonnes, sched.OverallStrippingRatioM3PerT, 9);
+            // top-down: the first periods carry overburden only, coal comes later
+            Assert.Equal(0, sched.Periods[0].CoalTonnes, 9);
+            Assert.True(sched.Periods.Any(p => p.CoalTonnes > 0));
+        }
+
+        [Fact]
+        public void StoreClasses_PartitionTheVolume_AndADeepPitReachesTheCoal()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);
+            double horizon = store.LocalHorizonZRef(Cx, Cy);
+            int benches = 15;
+            var design = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = benches, FloorZ = horizon - benches * 30.0 + 30.0 });
+            Assert.True(design.Valid, string.Join("; ", design.Issues));
+            var model = PitBlockModel.Build(design, (x, y) => horizon, Cx - 2900, Cy - 2900, Cx + 2900, Cy + 2900, 40, 160, 400, PitGeology.Classifier(store));
+            var totals = model.ClassTotals();
+            Assert.Equal(model.TotalVolumeBankM3, totals.Sum(), 3);
+            Assert.Equal(totals[3] * DgmTileStore.ClassDensity[3], model.Blocks.Sum(b => b.CoalTonnes), 3);   // no assay callback: tonnes from the class volume and density
+            Assert.True(totals[3] > 0, "the pit never reaches the coal layers (depth 380-445 m below the horizon)");
+            var sched = ExtractionScheduler.Run(model, new[] { new ExtractionMachine { RateBankM3PerHour = 8000 } }, 240);
+            Assert.True(sched.OverallStrippingRatioM3PerT > 1.0 && sched.OverallStrippingRatioM3PerT < 1000.0 && !double.IsNaN(sched.OverallStrippingRatioM3PerT));
+        }
+
+        // ---------------------------------------------------------------- hand-off to the machines
+
+        [Fact]
+        public void BlockCandidates_AreStationPlansOfTheDemosOwnPlanner()
+        {
+            var (design, model) = PrecedenceCase();
+            var blk = model.Blocks.First(b => b.Bench == 2 && !b.RampConflict);
+            var cand = model.ToBenchCandidate(blk);
+            Assert.True(cand.BenchLine.Count >= 2);
+            Assert.NotEmpty(cand.Stations);
+            Assert.Equal(model.BandM / design.P.SliceDepthM, cand.Options.Slices, 0);
+            Assert.True(cand.Options.FaceRight);
+            Assert.Equal(design.P.BenchHeightM, cand.Options.HighWindow, 3);
+            // the face line lies at the block's inner band edge
+            foreach (var p in cand.BenchLine) Assert.Equal(blk.DLo, design.Floor.SignedDistance(p.X, p.Y), 1);
+        }
+    }
+}

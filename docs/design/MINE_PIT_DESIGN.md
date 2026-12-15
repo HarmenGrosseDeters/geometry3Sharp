@@ -1,0 +1,45 @@
+# Lignite mine demo: pit design and extraction sequence
+
+Status: package 4 of the realism review (2026-12-14), implemented 2026-12-15. Code: `demos/LigniteDesktop/PitDesign.cs` and `ExtractionSequence.cs`; tests: `PitDesignTests`. A generic model, not a Rhenish mine plan. **All outputs are non-certified.**
+
+Package 1 (workable ground, planner contract) and package 2 (material flow) live in their own PR and file; this package adds new files only and does not edit the coordinator. The hand-off is `PitBlockModel.ToBenchCandidate`, which returns the demo's own `BenchCandidatePlan` for `AutoMineCoordinator.StartOptimized`.
+
+## 1. What is built
+
+- **Design.** `PitDesign.Create(floor, parameters)`: a convex floor outline, `BenchCount` benches of equal height, a wall at the working batter and a flat berm of working width per bench. The design surface is a function of the signed distance to the floor outline, so the wall slope is the batter by construction (the distance field has gradient 1).
+- **Berm width** is derived from the machine: stand-off from the face (`MiningPlan.StandOff`) + half the machine width + belt clearance + half the belt width + edge clearance, and never below `ExcavatorSpec.MinBerm`. A smaller berm, a bench above `ExcavatorSpec.MaxBench`, a floor too small for the stand-off and belt, or a slope belt steeper than the belt limit is refused (`Issues`).
+- **Ramps.** One crawler ramp per bench climbs along the wall line at 90 % of the crawler limit (1:18 = 3.18 deg is the sourced limit of `MINE_DIGITAL_TWIN.md` section 5), as a spiral; the next ramp starts where the previous one ends, joined by a level hop over the berm (`HaulRoute`). Cut and fill of each ramp against the final stair are measured and reported (the fill is temporary).
+- **Belts.** One level ring per berm (plus a collector ring on the top berm), at the belt offset from the wall toe, and one straight radial slope belt between neighbouring rings. Slope belts share their end nodes with the rings (node continuity), the grade is limited to 16 deg (design value below the published 18 deg).
+- **Blocks and sequence.** `PitBlockModel.Build` splits the volume between a terrain and the design into slabs (bench), sectors and advance bands, with overburden and coal classes (the store's layer table or any callback) and coal quality (callback; `PitGeology.CoalFromBlockModel` adapts the synthetic seam block model). Precedence: the bench above leads by one cycle, a band follows its inner band, a sector follows its neighbour; blocks in the footprint of their bench's ramp wait for the lower bands of the bench.
+- **Schedule.** `ExtractionScheduler.Run` dispatches blocks greedily on machines with a given rate (the operating-time model supplies the factor), and reports per period the overburden, coal, tonnes, stripping ratio (overburden bank m3 per tonne of coal; the public Hambach figure is about 6.2) and the tonnage-weighted quality.
+
+## 2. Pre-registered checks (fixed before the code was run)
+
+Each check is a test in `PitDesignTests` and is measured from points or cells, not from the counters of the class under test.
+
+| Id | Check | Tolerance |
+|---|---|---|
+| C1 | Wall slope of the design surface sampled by finite differences along 12 rays | every wall sample within 0.1 deg of the batter; every berm sample flat |
+| C2 | Berm width and bench height on a polar scan; berm at least the machine's working minimum | width within 1 m, height exact to 1e-6 m |
+| C3 | Refusals: narrow berm, bench above the machine's maximum, small floor, steep slope belt | all four refused |
+| C4 | Ramp: every chord at most 90 % of the crawler limit; ramp ends at the berm heights; route to the top berm has at most the limit over a 6 m baseline; no gap above the vertex spacing | 1e-6 deg |
+| C5 | Ramp cut and fill against an independent 2 m raster of the footprint | 7 % |
+| C6 | Belts: slope belts at most 16 deg, rings level, ring nodes at the belt offset from the wall toe (measured with the floor's signed distance), connectors radial and on ring nodes, network connected to the outlet | 1e-6 m |
+| C7 | Stand: stations of `MiningPlan.Build` on a berm face line stand at the design stand-off on a planum | footprint height range 1e-6 m |
+| C8 | Volume: block volumes add up to the terrain-minus-design reference; analytic Steiner formula (area + perimeter x d + pi d^2) for a flat terrain | 1e-9 relative; 1 % |
+| C9 | Precedence on the cell grid: for every column the upper slab ends before the lower slab starts, independent of the predecessor lists; no machine overlap; deterministic | exact |
+| C10 | One machine: makespan = volume / rate; several: at least the lower bound, never worse | 1e-6 |
+| C11 | Stripping ratio, coal volume and tonnage-weighted quality against an oracle on a flat seam; period sums equal the totals | 1 %; 1e-3 |
+| C12 | Invariance: translation by whole cells and bands with a datum shift of 500 m; rotation by 90 deg | 1e-4 / 2e-6 relative |
+
+Hand mutants applied (each must make at least one test fail): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density. Results are in the PR.
+
+## 3. Weakest points
+
+1. **Generic, not Rhenish.** Equal benches, one batter and one berm width all around, a convex floor, no non-working end slopes (real pits are steeper where nothing is mined), no sources for berm width or working slope (see `MINE_DIGITAL_TWIN.md` section 5). The pit is plausible, not true.
+2. **Ramps are final-design haul routes.** Their construction time is not sequenced; blocks in the ramp footprint are only ordered last of their lower bands. Ramp batters are not booked.
+3. **Slope belts** run straight across the wall: the trench or embankment under them is not an earthwork item, and belt shifting is not modelled.
+4. **Greedy dispatch** is a plausible order, not an optimum (no MILP, no blending target, no swing between benches), and relocation time between benches is zero.
+5. **Raster.** Volumes come from a cell grid (10 to 40 m) sampled at cell centres; the oracle agrees to 1 %, the Hambach-scale case was only run on a flat store.
+6. **Quality** is the synthetic seam model (borehole interpolation), sampled at the middle of each coal interval; not a resource estimate. The adapter `PitGeology.CoalFromBlockModel` is not covered by a test that builds the tet block model.
+7. The block model is not yet wired into `AutoMineCoordinator`: that file is in package 1's pull request. After it merges, `StartOptimized` takes `ToBenchCandidate` output; until then the design is used through the API only.
