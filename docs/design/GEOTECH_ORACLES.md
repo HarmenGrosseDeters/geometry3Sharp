@@ -463,3 +463,23 @@ Checks (each with a prediction):
 - **E3 depth series (depth 1, 2, 3 below the toe; published 1.58, 1.30, 1.20), hMax 5, hMin 2.5 and 1.25, averaged element, cap 4000.** Prediction: all six within 5 % of the published value, no value more than 3 % below it (undershoot). Kill: any value outside 5 %, or a value below -5 %, means the option is not a candidate default.
 - **E5 (D = 2, hMax 2.5, hMin 2.5 / 1.25 / 0.625 / 0.3125).** Prediction: the pair clause (the second mesh at most one percentage point farther from the published value than the first) holds for the averaged element; kill if the values keep rising by more than 1 % per halving (not converged).
 - **Coarse undershoot (D = 2, hMin = hMax = 5 and 2.5, both elements).** Hypothesis: the 6.1 % undershoot below Spencer comes from the large far-field elements of the hMax 5 mesh (averaging over a large element softens bending-like modes). Confirmed if the undershoot at hMax = hMin = 2.5 is within -3 % of Spencer while the standard element stays at or above Spencer; refuted if it is still below -5 %. Weakest point: three meshes cannot separate far-field coarseness from toe coarseness.
+
+### 18.3 Results of the checks of 18.2 (one run each)
+
+| Case (published) | standard P2 (section 15.4) | averaged element |
+|---|---|---|
+| depth 1 (1.58), hMax 5, hMin 2.5 / 1.25 | 1.6320 (+3.3 %) / 1.6625 (+5.2 %) | 1.4568 (-7.8 %) / 1.5939 (+0.9 %) |
+| depth 2 (1.30), hMin 2.5 / 1.25 | 1.3426 (+3.3 %) / 1.3273 (+2.1 %) | 1.1826 (-9.0 %) / 1.2512 (-3.8 %) |
+| depth 3 (1.20), hMin 2.5 / 1.25 | 1.2359 (+3.0 %) both | 1.0607 (-11.6 %) / 1.1217 (-6.5 %) |
+| E5, hMax 2.5, hMin 2.5 / 1.25 / 0.625 | 1.6168 / 1.6473 / 1.5939 (+2.3 / +4.3 / +0.9 %) | 1.4492 (-8.3 %) / 1.5863 (+0.4 %) / 1.5787 (-0.1 %) |
+| hMin = hMax = 5 / 2.5 (D = 2), vs Spencer 1.5508 | 1.6473 / 1.6168 | 1.2359 (-20.3 %) / 1.4492 (-6.6 %) |
+
+**E3 prediction failed.** Registered: all six depth values within 5 % and none below -5 %. Measured: four of six are below -5 % (depth 2 at hMin 2.5, depth 3 at both meshes, depth 1 at hMin 2.5), depth 3 is -6.5 % even at hMin 1.25. The averaged element is not a candidate default for the deep cases at these resolutions; its values rise with refinement from below, the standard element's fall from above, and at hMin 1.25 the two bracket the published value for depth 2 and 3 (averaged 1.2512 / 1.1217, standard 1.3273 / 1.2359; published 1.30 / 1.20) but not for depth 1 (both above).
+
+**E5 prediction met.** The pair clause holds (distance 8.3 % then 0.4 % then 0.1 %) and the averaged element converges onto the published value from below: 1.4492, 1.5863, 1.5787 (the last step is -0.5 %). This is the only clean convergence of the D = 2 case so far; the standard element scattered (1.6168, 1.6473, 1.5939, 1.6016) with a mean about 3 % above. Since the Spencer minimum is 1.5508 (an upper bound of the LE minimum) and the published chart value 1.58 is itself a circle result, the averaged element at hMin 0.625 sitting 1.8 % above Spencer is the most plausible FE value in this document, with the caveat that the finest run took 834 s (12.8k tets).
+
+**Coarse undershoot: hypothesis refuted.** With a uniform mesh (hMin = hMax) of 2.5 the averaged element is still 6.6 % below Spencer (against -6.1 % with the coarse far field), and 20.3 % below at 5: the undershoot follows the element size at the toe (H/2: -20 %, H/4: -6.5 %, H/8: +2.8 %, H/16: +1.8 %), not the far-field coarseness. Reading: the averaged element is too soft below about H/8 elements at the toe and then converges from below; the standard element is too stiff and converges from above, so the two bracket the answer for an H/8 mesh in most cases. For practical use that means: if the averaged option is used, refine the toe to at most H/8 and never trust a single coarse value; the registered E3 verdict stands as a miss.
+
+Open: (1) E3 depth 2 and 3 on hMin 0.625 and finer for the averaged element (cost: the depth 3 run at 1.25 took 209 s; 0.625 would be about 15 to 30 minutes each); (2) whether the softness at coarse meshes is the bending softening named in section 18 or something in the stress update; no probe isolates it; (3) default decision is Harmen's and I would not recommend it on these results: the option helps D = 2 and the vertical cut, and hurts the deep E3 cases at the same mesh.
+
+Hand mutant on the B-bar block (row yy, B[4] = d.y - dy instead of d.y + dy): the patch test fails (killed); the source was restored afterwards.

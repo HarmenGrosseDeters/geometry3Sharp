@@ -647,6 +647,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void P2_VolumetricAverage_VerticalCut_LandsInTheRigorousBand_WhereTheStandardElementOvershoots()
         {
+            // Nightly: two P2 solves of 4092 tets take about 1 minute (the run is the check).
             // vertical cut (E1): exact N is between 3.64 and 3.83, F in [0.728, 0.766]; at hMin 1.25 the standard P2 element gives 0.7941 (+3.7 % over the upper bound), the averaged-volume element 0.7332
             var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 1.25, 2.5);
             var std = RunP2(mesh, 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, false);
