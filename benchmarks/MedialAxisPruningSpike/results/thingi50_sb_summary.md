@@ -1,7 +1,7 @@
 # Thingi10K 50-Model Evaluation Summary (Round 3 — Sphere-Shrinking Medial Axis)
 
 - **Canary gate:** `VALID`
-- **Verdict:** Stopped, cause understood: runtime and branch reduction miss the bars (`48.1%` at per-model matched coverage `< 50%`; `7.97x` `MeshWallThickness(IS)` `> 3x`; `0.0%` median `iso2x` drift; `89518` resolved; no pivot, no CI edit for Z3).
+- **Verdict:** stopped, cause understood: extraction dominates runtime (~98 %); branch reduction holds on noisy input (0.47 vs LP5x) but not on clean input; coverage collapse on 985343/1505021/1601406 (per [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428); `89518` resolved; re-openable lead: carried-flow pruning on noisy input, conditional on a faster medial extractor).
 - **Dataset & selection:** `50/50` closed manifold Thingi10K meshes (`1044`–`14802` tris, median `3548` tris; seed `20261214`), `delta = 0.01 * diag`, registered `1%` boundary noise (`amp = 1.0 * delta`).
 - **Remesh pairs & timeouts:** `50/50` closed `iso1x -> iso2x` pairs (`iso1x` fail=0, `iso2x` fail=0; triangle ratio median `1.97x`, p90 `2.17x`); timeouts = `0`.
 

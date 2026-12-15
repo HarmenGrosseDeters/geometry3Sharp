@@ -2,7 +2,7 @@
 
 Research benchmark evaluating carried-volume / Kirchhoff flow pruning against branch length, `lambda`-MA, `theta`-SMA, and the existing `MeshWallThickness.InscribedSphere` baseline for [MEDIAL_AXIS_PRUNING_2026-12.md](../../docs/research/MEDIAL_AXIS_PRUNING_2026-12.md) ([issue #2782](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2782)).
 
-**Verdict:** Stopped, cause understood: runtime and branch reduction miss the bars (`48.1%` at per-model matched coverage `< 50%`; `7.97x` `MeshWallThickness(IS)` `> 3x`; `0.0%` median `iso2x` drift; `89518` resolved; no pivot, no CI edit for Z3).
+**Verdict:** stopped, cause understood: extraction dominates runtime (~98 %); branch reduction holds on noisy input (0.47 vs LP5x) but not on clean input; coverage collapse on 985343/1505021/1601406 (per [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428); `89518` resolved; `0.0%` median `iso2x` drift). Re-openable lead: **carried-flow pruning on noisy input**, conditional on a faster medial extractor.
 
 ## Usage
 

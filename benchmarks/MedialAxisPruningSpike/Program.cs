@@ -1024,7 +1024,7 @@ namespace MedialAxisPruningSpike
             sb.AppendLine();
             sb.AppendLine($"- **Canary gate:** `{(canaryGateValid ? "VALID" : "INVALID")}`");
             sb.AppendLine(useShrinkingBall
-                ? "- **Verdict:** Stopped, cause understood: runtime and branch reduction miss the bars (`48.1%` at per-model matched coverage `< 50%`; `7.97x` `MeshWallThickness(IS)` `> 3x`; `0.0%` median `iso2x` drift; `89518` resolved; no pivot, no CI edit for Z3)."
+                ? "- **Verdict:** stopped, cause understood: extraction dominates runtime (~98 %); branch reduction holds on noisy input (0.47 vs LP5x) but not on clean input; coverage collapse on 985343/1505021/1601406 (per [GX counter-review](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/2786#issuecomment-7742863428); `89518` resolved; re-openable lead: carried-flow pruning on noisy input, conditional on a faster medial extractor)."
                 : "- **Verdict:** Stopped; cause partly not understood (RawVoronoi CAD curvelet drift; rb1 != sb1 incl. id 89518).");
             sb.AppendLine($"- **Dataset & selection:** `{closedCount}/{loadedCount}` closed manifold Thingi10K meshes (`{minTris:F0}`–`{maxTris:F0}` tris, median `{medTris:F0}` tris; seed `20261214`), `delta = 0.01 * diag`, registered `1%` boundary noise (`amp = 1.0 * delta`).");
             sb.AppendLine($"- **Remesh pairs & timeouts:** `{isoPairClosedCount}/{isoPairAttempted}` closed `iso1x -> iso2x` pairs (`iso1x` fail={iso1Fail}, `iso2x` fail={iso2Fail}; triangle ratio median `{medIsoRatio:F2}x`, p90 `{p90IsoRatio:F2}x`); timeouts = `{timeoutCount}`.");
