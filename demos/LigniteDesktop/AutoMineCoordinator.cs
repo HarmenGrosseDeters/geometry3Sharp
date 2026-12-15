@@ -39,7 +39,18 @@ namespace LigniteDesktop
         public int BeltShiftCount { get; private set; }
         public double PassCutBankM3 { get; private set; }
         /// <summary> One bench pass (all stations from one end of the bench to the other, ended by the step into the face): bank m3 dug, crawler metres driven, stations worked, sim hours at its end. </summary>
-        public readonly struct PassRecord { public readonly double BankM3, TravelM, EndHours; public readonly int Stations; public PassRecord(double b, double t, int n, double h) { BankM3 = b; TravelM = t; Stations = n; EndHours = h; } }
+        public readonly struct PassRecord
+        {
+            public readonly double BankM3, TravelM, EndHours; public readonly int Stations;
+            /// <summary> Where the pass time went (hours): machine down (breakdown, shift handover), belt back-pressure (inside the cutting phase), cutting (working, incl. belt waits), positioning and terrace steps, driving, belt shift and dozer waits. </summary>
+            public readonly double DownH, BeltBlockedH, CuttingH, PositioningH, DrivingH, BeltShiftWaitH;
+            public PassRecord(double b, double t, int n, double h, double down, double blocked, double cutting, double positioning, double driving, double bandruecken)
+            { BankM3 = b; TravelM = t; Stations = n; EndHours = h; DownH = down; BeltBlockedH = blocked; CuttingH = cutting; PositioningH = positioning; DrivingH = driving; BeltShiftWaitH = bandruecken; }
+        }
+        /// <summary> Seconds the machine was working in each phase (indexed by <see cref="ExcavatorPhase"/>) and down; the pass log reports the differences. </summary>
+        public double[] PhaseSeconds { get; } = new double[6];
+        public double DownSeconds { get; private set; }
+        double[] _phaseAtPassStart = new double[6]; double _downAtPassStart, _blockedAtPassStart;
         public List<PassRecord> PassLog { get; } = new List<PassRecord>();
         double _passTravelStartM; int _passStations;
         public float BandrueckenDowntimeSeconds { get; set; } = 7200f;
@@ -284,8 +295,9 @@ namespace LigniteDesktop
             if (Operating != null) {
                 workFrac = Operating.Advance(simDt);
                 perfFactor = Operating.Model.PerformanceFactor;
+                DownSeconds += simDt * (1.0 - workFrac); PhaseSeconds[(int)Phase] += simDt * workFrac;
                 if (workFrac <= 0.0) { _activeCuttingContact = false; return; }
-            }
+            } else PhaseSeconds[(int)Phase] += simDt;
             if (StationIndex >= Stations.Count) StationIndex = 0;
             Station st = Stations[StationIndex];
 
@@ -525,7 +537,13 @@ namespace LigniteDesktop
                             // Pendelbetrieb: step one exact CutDepth into the freshly cut face and reverse along the bench
                             AdvanceSliceIntoFace(store);
                             _slicesSinceBeltShift++;
-                            PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0));
+                            PassLog.Add(new PassRecord(PassCutBankM3, TravelledM - _passTravelStartM, _passStations, _simSeconds / 3600.0,
+                                (DownSeconds - _downAtPassStart) / 3600.0, (BeltBlockedSeconds - _blockedAtPassStart) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Cutting] - _phaseAtPassStart[(int)ExcavatorPhase.Cutting]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Positioning] + PhaseSeconds[(int)ExcavatorPhase.SteppingTerrace] - _phaseAtPassStart[(int)ExcavatorPhase.Positioning] - _phaseAtPassStart[(int)ExcavatorPhase.SteppingTerrace]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Advancing] - _phaseAtPassStart[(int)ExcavatorPhase.Advancing]) / 3600.0,
+                                (PhaseSeconds[(int)ExcavatorPhase.Bandruecken] - _phaseAtPassStart[(int)ExcavatorPhase.Bandruecken]) / 3600.0));
+                            Array.Copy(PhaseSeconds, _phaseAtPassStart, PhaseSeconds.Length); _downAtPassStart = DownSeconds; _blockedAtPassStart = BeltBlockedSeconds;
                             _passTravelStartM = TravelledM; _passStations = 0;
                             PassCutBankM3 = 0.0;
                             int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
@@ -1715,6 +1733,9 @@ namespace LigniteDesktop
 
     public static class TravelCoverage
     {
+        /// <summary> Standard horizon (hours) of the travel validity check: longer than the first pass over untouched ground (about 280 h for the slowest machine on the Hambach block). Decided 2026-12-15; the 1 km rule is unchanged. </summary>
+        public const double StandardHorizonHours = 480.0;
+
         static double Percentile(double[] hist, double p)
         {
             double tot = hist.Sum(); if (tot <= 0) return 0.0;
