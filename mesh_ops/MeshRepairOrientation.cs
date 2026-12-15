@@ -62,6 +62,7 @@ namespace gs
 			public double inFacing;
 		}
 		List<Component> Components = new List<Component>();
+		public string ProbeInfo() { int m = 0; foreach (var c in Components) m = System.Math.Max(m, c.triangles.Count); return "comps" + Components.Count + "_max" + m; }
 
 
 

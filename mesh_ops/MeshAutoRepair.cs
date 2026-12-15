@@ -687,6 +687,7 @@ namespace gs
         {
             MeshRepairOrientation orient = new MeshRepairOrientation(Mesh) { KeepShortSeams = CutOrientationSeams };
             orient.OrientComponents();
+            stage((bGlobal ? "orient_g_components_" : "orient_1_components_") + orient.ProbeInfo());   // (PROBE of #2431)
             if (Cancelled()) return;
             if (bGlobal)
                 orient.SolveGlobalOrientation();
