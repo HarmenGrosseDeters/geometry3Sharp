@@ -38,6 +38,7 @@ namespace g3
         {
             var c = new RepairDiagnostics.ContactRecord();
             double u = s.Ulp;
+            c.MeshTriangles = s.TriangleCount;
             for (int i = 0; i < RepairDiagnostics.ContactKs.Length; ++i) {
                 double tau = Math.Pow(2, RepairDiagnostics.ContactKs[i]) * u;
                 ContactMeasure m = s.Measure(cluster, tau, cap);
@@ -84,6 +85,8 @@ namespace g3
             int stampNow;
             /// <summary> the largest absolute coordinate of the mesh's vertices, and its ulp (the unit of tau) </summary>
             public readonly double MaxAbs, Ulp;
+            /// <summary> the number of triangles of the copy </summary>
+            public int TriangleCount { get { return order.Count; } }
             readonly AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
             // the grid: cells of size h from all.Min, each with its triangles; triangles over more than MaxCells cells in big
             readonly double h;

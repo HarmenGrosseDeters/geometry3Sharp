@@ -1053,13 +1053,15 @@ namespace g3
 
         // ---- the near-contact component of the clusters (#1047; MeshRoundingRepairContact.cs) ----
         /// <summary> the k of the relation NEAR_k: distance at most 2^k ulps of the largest absolute coordinate of the mesh </summary>
-        internal static readonly int[] ContactKs = { 0, 4, 8 };
+        internal static readonly int[] ContactKs = { -2, -1, 0, 1, 2, 3, 4, 8 };
 
         /// <summary> the measurement of one cluster, per k of ContactKs (MeshRoundingRepair.ContactMeasure), and its gap </summary>
         internal sealed class ContactRecord
         {
-            public readonly int[] Ring1 = new int[3], Closure = new int[3], Adjacent = new int[3], NonAdjacent = new int[3];
-            public readonly bool[] Capped = new bool[3];
+            public readonly int[] Ring1 = new int[ContactKs.Length], Closure = new int[ContactKs.Length], Adjacent = new int[ContactKs.Length], NonAdjacent = new int[ContactKs.Length];
+            public readonly bool[] Capped = new bool[ContactKs.Length];
+            /// <summary> the number of triangles of the mesh at the stage's entry </summary>
+            public int MeshTriangles;
             /// <summary> the distance to the nearest non-degenerate triangle outside the cluster that shares no vertex id with it, in ulps of
             /// the largest coordinate; +infinity where there is none </summary>
             public double GapUlps = double.PositiveInfinity;
@@ -1248,7 +1250,9 @@ namespace g3
                         .Append(" best_removed=").Append(a.Removed).Append(" best_added_adj=").Append(a.AddedAdjacent).Append(" best_added_in=")
                         .Append(a.AddedInside).Append(" best_folds=").Append(a.Folds);
                 // (the closure at k = 8, ContactRecord; -1 where not measured: a later round, or the measurement off)
-                sb.Append(" contact_k8_closure=").Append(r.Contact != null ? r.Contact.Closure[2] : -1);
+                sb.Append(" contact_k8_closure=").Append(r.Contact != null ? r.Contact.Closure[ContactKs.Length - 1] : -1);
+                if (r.Contact != null)
+                    sb.Append(" mesh_tris=").Append(r.Contact.MeshTriangles).Append(" closure_by_k=").Append(string.Join("/", r.Contact.Closure));
                 yield return sb.ToString();
             }
         }
