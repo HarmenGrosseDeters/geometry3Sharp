@@ -91,6 +91,8 @@ class Program
             return EmptyRestBench.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--quad-census-selftest")
             return QuadCensus.SelfTest();
+        if (args.Length > 0 && args[0] == "--quad-conepin-selftest")
+            return QuadConePin.SelfTest();
         if (args.Length > 0 && args[0] == "--replay-bench")
             return ReplayBench.Run(args.Skip(1).ToArray());
         // an unknown transform name (a typo) must not run untransformed under a wrong label: refuse before anything is read or printed
@@ -220,6 +222,11 @@ class Program
                     try { QuadCensus.Run(qr.Positions, qr.Positions == null ? 0 : qr.Positions.TargetEdgeLength, r, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_FLOW") == "1", false, qr.Result, qr.Positions == null ? 1.0 : qr.Positions.Mesh.GetBounds().DiagonalLength / mesh.GetBounds().DiagonalLength, Environment.GetEnvironmentVariable("BENCH_QUAD_CENSUS_PATCHES") == "1"); }
                     catch (Exception ex) { r["c_exception"] = ex.GetType().Name + ": " + ex.Message; }
                     r["c_ms"] = csw.ElapsedMilliseconds;
+                }
+                // BENCH_QUAD_CONEPIN=1: the cone-pin probe (#2535, pre-registered in issue comment 7721341300; QuadConePin.cs) on the quad input, rows cp_*
+                if (Environment.GetEnvironmentVariable("BENCH_QUAD_CONEPIN") == "1") {
+                    try { QuadConePin.Run(qin, r); }
+                    catch (Exception ex) { r["cp_exception"] = ex.GetType().Name + ": " + ex.Message; }
                 }
                 r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
                 if (qr.Result != null && qr.Result.FaceCount > 0) {
