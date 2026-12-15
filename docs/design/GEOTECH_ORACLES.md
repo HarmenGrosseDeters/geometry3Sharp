@@ -441,3 +441,24 @@ Weakest point: the 5 % tolerances are my choice and were not tuned beyond "E5 un
 ## 18. Pre-registration: volumetric-locking test for P2 (2026-12-15, before implementation; coordinator asked for it first)
 
 Hypothesis L: the unexplained overshoot of P2 at D = 2 (+3 to +7 % over the Spencer minimum; F rising from hMin 2.5 to 1.25) is volumetric locking of the 4-point quadratic tet under the isochoric plastic flow of phi = 0. Test: a B-bar variant (volumetric strain of the element replaced by its average over the 4 Gauss points, in the stiffness and in the internal force, so the iteration stays consistent) selected by an option, default off; same cases as section 17 (hMin 2.5 and 1.25, cap 4000, criterion B). Canary: with the option off the baselines 1.6320 and 1.6625 are reproduced bit for bit; with it on, an elastic patch test (uniform strain) must be reproduced to 1e-10. Confirmed if B-bar lowers F by at least 2 % at both meshes and at least one lands within +5 % of Spencer 1.5508 (<= 1.628); refuted if the change is below 0.5 %. If confirmed, the B-bar variant becomes a candidate default (an output change: owner decision). Weakest point: an element-average volumetric strain removes locking but also softens bending modes; a refuted result does not exclude locking in the stress recovery. Not implemented yet: the element routine needs the averaged B in the stiffness assembly and in the residual (about 100 lines in `EvaluateFemSsrElastoPlasticP2`).
+
+## 19. Pre-registration: pore pressure in the slope oracles (2026-12-15, before the runs; coordinator: needed for the groundwater coupling)
+
+Question: does the P2 solver with a nodal pore-pressure field agree with limit equilibrium on an effective-stress slope with a pore-pressure ratio, and does its sensitivity to pore pressure agree? The O3 test (infinite slope with seepage, 3D columns) already covers the columns method; nothing yet covers the FE solver's pore-pressure path against a second method on a finite slope.
+
+Reference: Bishop simplified (own code, `LimitEquilibrium.BishopCircle`, circle search shared with the moment search), c = 10 kPa, phi = 25 degrees, gamma = 20 kN/m3, slope 2:1 (26.565 degrees), H = 10 m, base 1 H below the toe, pore pressure u = ru gamma h (h = depth below the ground), ru = 0 and 0.3. FE: P2 standard element (not the averaged option), hMax 5, hMin 2.5 and 1.25, domain 4H behind and 8H in front, cap 4000, criterion B, nodal u = ru gamma (ground height - z) above the base.
+
+Canaries (the run is invalid if one fails): (a) Bishop with phi = 0 equals the moment factor of the same circle within 0.3 %; (b) Bishop F falls with ru; (c) a fixed circle (centre (5, 18), r = 22 in the profile frame) matches an independent script written separately from the C# code within 0.5 %.
+Hypotheses: H1 FE F(ru = 0) is within 8 % of the Bishop minimum (FE and LE differ by a few percent; the D = 2 case showed up to +7 % for the standard element). H2 the FE change from ru = 0 to 0.3, dF/F, is within a factor 0.7 to 1.4 of the Bishop change. Kill: H2 fails means the pore-pressure path of the FE solver is not trusted for the coupling; H1 failing alone with H2 holding is reported as the known standard-element overshoot.
+Weakest points: Bishop is circular and not rigorous; the FE solver is slab-based plane strain; a nodal ru field is the simplest water model (the real coupling uses the Darcy head); the 8 % band is wide and chosen from the E5 experience, not from theory.
+
+### 19.1 Result (one run; canaries (a) to (c) passed; the independent script is my own second coding of the same Bishop formula, with its own crossing detection)
+
+| hMin | ru | FE P2 (standard) | Bishop minimum | ratio |
+|---|---|---|---|---|
+| 2.5 | 0 | 1.5711 | 1.6197 | 0.970 |
+| 2.5 | 0.3 | 1.2359 | 1.2136 | 1.018 |
+| 1.25 | 0 | 1.6396 | 1.6197 | 1.012 |
+| 1.25 | 0.3 | 1.2131 | 1.2136 | 1.000 |
+
+Change from ru = 0 to 0.3: FE -26.0 %, Bishop -25.1 % at hMin 1.25 (ratio 1.04; hMin 2.5: 0.85). **H1 met** (within 1.2 %, band 8 %), **H2 met** (1.04, band 0.7 to 1.4). The pore-pressure path of the FE solver agrees with an independent method on a finite slope, in level and in sensitivity. Weak points: one slope and soil, one ru profile (u proportional to depth, a simplification of the Darcy head the coupling will really use), Bishop is circular and not rigorous, the independent script uses the same formula, and the values at hMin 2.5 show how much a coarse mesh moves the FE number (the ru = 0.3 case took 1853 iterations there against 566 on the fine mesh). Test: `FePorePressure_AgainstBishop_Section19` (Nightly) asserts H1 and H2 at hMin 1.25; three fast canaries run in the PR tier.
