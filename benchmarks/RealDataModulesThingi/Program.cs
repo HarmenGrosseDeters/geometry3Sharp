@@ -51,7 +51,6 @@ static partial class Program
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
-                case "remesh_ext": RemeshExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;
                 case "slice2d": Slice2d(mesh, diag, seed); break;
                 case "repair": RepairModule(mesh, diag, seed); break;
@@ -89,6 +88,72 @@ static partial class Program
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
         row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
         double[] dp = null;
+        {   // measurement of #2208 (throwaway branch): triangle shape (angles of normalized edges), and time, managed-heap peak and status at 1x, 4x and 16x the default window budget
+            int tn = 0, small1 = 0; var minAng = new List<double>();
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                Vector3d ab = b - a, ac = c - a, bc = c - b;
+                if (ab.LengthSquared == 0 || ac.LengthSquared == 0 || bc.LengthSquared == 0) { ++tn; minAng.Add(0); ++small1; continue; }
+                double m = Math.Min(Vector3d.AngleD(ab.Normalized, ac.Normalized), Math.Min(Vector3d.AngleD((-ab).Normalized, bc.Normalized), Vector3d.AngleD((-ac).Normalized, (-bc).Normalized)));
+                ++tn; minAng.Add(m); if (m < 1) ++small1;
+            }
+            minAng.Sort(); row["diag_tri_minangle_p1"] = tn > 0 ? minAng[tn / 100] : 0; row["diag_tri_minangle_min"] = tn > 0 ? minAng[0] : 0;
+            row["diag_share_below_1deg"] = tn > 0 ? (double)small1 / tn : 0;
+            {   // shape of the mesh (#2208, id 129288): aspect ratio (longest edge over the smallest height), edge length ratio, count of near-degenerate triangles and of vertices of high valence
+                var asp = new List<double>(); double emin = double.MaxValue, emax = 0; int zeroArea = 0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                    double l1 = (b - a).Length, l2 = (c - b).Length, l3 = (a - c).Length, lm = Math.Max(l1, Math.Max(l2, l3));
+                    emin = Math.Min(emin, Math.Min(l1, Math.Min(l2, l3))); emax = Math.Max(emax, lm);
+                    double area2 = (b - a).Cross(c - a).Length; if (area2 <= 0) { ++zeroArea; asp.Add(double.PositiveInfinity); continue; }
+                    asp.Add(lm * lm / area2);
+                }
+                asp.Sort(); row["diag_aspect_p50"] = asp.Count > 0 ? asp[asp.Count / 2] : 0; row["diag_aspect_p99"] = asp.Count > 0 ? asp[asp.Count * 99 / 100] : 0; row["diag_aspect_max"] = asp.Count > 0 ? asp[asp.Count - 1] : 0;
+                row["diag_edge_min_over_diag"] = emin / diag; row["diag_edge_max_over_diag"] = emax / diag; row["diag_zero_area"] = zeroArea;
+                int maxVal = 0; foreach (int vid in mesh.VertexIndices()) maxVal = Math.Max(maxVal, mesh.GetVtxEdgeCount(vid)); row["diag_max_valence"] = maxVal;
+            }
+            row["diag_default_budget"] = 64L * mesh.VertexCount;
+            { var p0 = Process.GetCurrentProcess(); p0.Refresh(); row["diag_baseline_peak_ws_mb"] = p0.PeakWorkingSet64 / 1048576.0; }
+            foreach (int mult in new[] { 4 }) {
+                PolyhedralGeodesicDistance.DiagOn = true;
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                long baseHeap = GC.GetTotalMemory(true), peak = baseHeap; bool stop = false;
+                var sampler = new System.Threading.Thread(() => { while (!stop) { peak = Math.Max(peak, GC.GetTotalMemory(false)); System.Threading.Thread.Sleep(5); } }) { IsBackground = true };
+                sampler.Start();
+                var swm = Stopwatch.StartNew();
+                var pb = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * mesh.VertexCount * mult };
+                var sb = pb.Compute(new[] { s });
+                swm.Stop(); stop = true; sampler.Join();
+                row["diag_x" + mult + "_status"] = sb.ToString(); row["diag_x" + mult + "_windows"] = pb.Windows; row["diag_x" + mult + "_ms"] = swm.ElapsedMilliseconds;
+                row["diag_x" + mult + "_heap_peak_mb"] = (peak - baseHeap) / 1048576.0; { var pr = Process.GetCurrentProcess(); pr.Refresh(); row["diag_x" + mult + "_peak_ws_mb"] = pr.PeakWorkingSet64 / 1048576.0; row["diag_x" + mult + "_ws_mb"] = pr.WorkingSet64 / 1048576.0; } row["diag_x" + mult + "_alloc_gc_gen2"] = GC.CollectionCount(2);
+                PolyhedralGeodesicDistance.DiagOn = false; for (int k = 0; k < 5; ++k) row["diag_hist" + k] = string.Join(",", PolyhedralGeodesicDistance.DiagHist[k]);
+                pb = null;
+            }
+        }
+        {   // causal intervention of #2208 (throwaway): remove the triangle of largest aspect ratio (when above 1e12) and rerun at 1x and 16x; the triangle's distance from the source
+            int worstT = -1; double worstA = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                double lm = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
+                double asp = area2 > 0 ? lm * lm / area2 : double.PositiveInfinity; if (asp > worstA) { worstA = asp; worstT = tid; }
+            }
+            if (worstT >= 0 && worstA > 1e12) {
+                var tri = mesh.GetTriangle(worstT); Vector3d cen = (mesh.GetVertex(tri.a) + mesh.GetVertex(tri.b) + mesh.GetVertex(tri.c)) / 3.0;
+                row["diag_needle_tri_dist_from_source_over_diag"] = (cen - ps).Length / diag; row["diag_needle_dij_to_corner_over_diag"] = Math.Min(dij[tri.a], Math.Min(dij[tri.b], dij[tri.c])) / diag;
+                var cut = new DMesh3(mesh); int removed = 0;
+                foreach (int tid in mesh.TriangleIndices()) {   // all triangles above 1e12
+                    var t2 = mesh.GetTriangle(tid); Vector3d a2 = mesh.GetVertex(t2.a), b2 = mesh.GetVertex(t2.b), c2 = mesh.GetVertex(t2.c);
+                    double lm2 = Math.Max((b2 - a2).Length, Math.Max((c2 - b2).Length, (a2 - c2).Length)), ar2 = (b2 - a2).Cross(c2 - a2).Length;
+                    if (ar2 <= 0 || lm2 * lm2 / ar2 > 1e12) { cut.RemoveTriangle(tid, true, false); ++removed; }
+                }
+                row["diag_cut_removed_triangles"] = removed;
+                foreach (int mult in new[] { 1, 16 }) {
+                    var pc = new PolyhedralGeodesicDistance(cut) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * cut.VertexCount * mult };
+                    var sc = pc.Compute(new[] { s }); row["diag_cut_x" + mult + "_status"] = sc.ToString(); row["diag_cut_x" + mult + "_windows"] = pc.Windows;
+                    if (sc == PolyhedralGeodesicStatus.Ok) break;
+                }
+            }
+        }
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
             Bounds("poly", mesh, s, dp, dij, ps, 1e-6, 0, diag);
