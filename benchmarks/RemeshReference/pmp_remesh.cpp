@@ -3,6 +3,8 @@
 // The recipe matches the Remesher recipe of benchmarks/RealDataModulesThingi: 10 passes, projection onto the input, creases of 30 degrees kept.
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <pmp/algorithms/features.h>
 #include <pmp/algorithms/remeshing.h>
@@ -22,7 +24,18 @@ int main(int argc, char** argv)
         pmp::detect_features(mesh, angle);
         pmp::uniform_remeshing(mesh, edge, iterations, true);
         auto t1 = std::chrono::steady_clock::now();
-        pmp::write(mesh, argv[2]);
+        // own OBJ writer with 17 significant digits: pmp::write prints coordinates with the stream's default precision, and a rounded vertex can create a crossing that
+        // the remesher did not make (the judge is exact)
+        mesh.garbage_collection();
+        std::ofstream out(argv[2]);
+        out << std::setprecision(17);
+        for (auto v : mesh.vertices()) { const auto& p = mesh.position(v); out << "v " << p[0] << " " << p[1] << " " << p[2] << "\n"; }
+        for (auto f : mesh.faces()) {
+            out << "f";
+            for (auto v : mesh.vertices(f)) out << " " << (v.idx() + 1);
+            out << "\n";
+        }
+        if (!out) { std::cerr << "write failed\n"; return 3; }
         std::cout << "pmp_ms " << std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count() << "\n";
         return 0;
     } catch (const std::exception& e) {
