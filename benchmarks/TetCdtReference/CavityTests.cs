@@ -14,7 +14,7 @@ namespace TetCdtReference
         {
             fails = 0;
             Console.WriteLine("commit " + (Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "(local run, not logged)"));
-            Known(); Controls(); Registered(); Orphans(); LargeFacet(); Cocircular(); Prism(); Mutants(); Controls2();
+            Known(); Controls(); Registered(); Orphans(); LargeFacet(); Cocircular(); Prism(); Mutants(); Controls2(); fails += Dt3Tests.Run();
             Console.WriteLine(fails == 0 ? "CAVITY SELFTEST OK" : "CAVITY SELFTEST FAILED " + fails);
             return fails;
         }

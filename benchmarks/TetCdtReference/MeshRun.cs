@@ -38,6 +38,8 @@ namespace TetCdtReference
             try { seg = Recovery.Run(pts, segs); }
             catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "segment recovery hit the split cap " + Recovery.Cap, sw.ElapsedMilliseconds, 0, bits)); return 0; }
             long segMs = sw.ElapsedMilliseconds;
+            if (Environment.GetEnvironmentVariable("G3_PROFILE") != null) { double ms(long t) { return t * 1000.0 / Stopwatch.Frequency; } Console.Error.WriteLine("profile: begin " + ms(Recovery.BeginTicks).ToString("F0") + " ms, dt builds " + Recovery.DtBuilds + " in " + ms(Recovery.DtTicks).ToString("F0") + " ms, gabriel " + ms(Recovery.GabrielTicks).ToString("F0") + " ms, splits " + ms(Recovery.SplitTicks).ToString("F0") + " ms, passes " + Recovery.Passes + ", points " + seg.Points.Count + ", max point bits " + seg.Points.Max(p => (int)(new[] { p.X, p.Y, p.Z, p.W }.Max(q => System.Numerics.BigInteger.Abs(q).GetBitLength())))); }
+
             Cavity.Result cr;
             try { cr = Cavity.Run(seg.Points, tris, segs); }
             catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "cavity stage did not terminate", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }

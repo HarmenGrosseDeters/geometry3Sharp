@@ -58,6 +58,7 @@ namespace TetCdtReference
         public static bool Trace;
         /// <summary>Accept only Gabriel edges (the classical encroachment rule): the tetrahedralization route is switched off. Used to test the split rule on the dynamics where midpoint splitting runs forever.</summary>
         public static bool GabrielOnly;
+        public static long DtTicks, GabrielTicks, SplitTicks, BeginTicks; public static int Passes, DtBuilds;   // profile counters of Fix
         public static int Cap = 200;   // splits allowed before NotTerminated; the reference cases need a handful, the midpoint rule on an acute pair never finishes
 
         /// <summary>The working state of a recovery: the points (input first, then Steiner points), the vertex chain of every input segment, and the split counter.</summary>
@@ -68,7 +69,7 @@ namespace TetCdtReference
 
         public static RecoveryResult Run(IList<Pt> input, IList<(int u, int v)> segments)
         {
-            var st = Begin(input, segments);
+            long tb = System.Diagnostics.Stopwatch.GetTimestamp(); var st = Begin(input, segments); BeginTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tb;
             Fix(st);
             return Finish(st);
         }
@@ -103,25 +104,31 @@ namespace TetCdtReference
             for (;;)
             {
                 // the tetrahedralizations are built only when a sub-segment fails the Gabriel test, and once per pass
-                Dt3 dt = null, dtRev = null;
+                Dt3 dt = null, dtRev = null; Passes++;
                 bool split = false;
                 for (int s = 0; s < chains.Count && !split; s++)
                     for (int k = 0; k + 1 < chains[s].Count && !split; k++)
                     {
                         if (Mutation == Mutant.SkipSplit) continue;
                         int u = chains[s][k], v = chains[s][k + 1];
-                        if (IsGabriel(pts, u, v)) continue;
+                        long tg = System.Diagnostics.Stopwatch.GetTimestamp(); bool gab = IsGabriel(pts, u, v); GabrielTicks += System.Diagnostics.Stopwatch.GetTimestamp() - tg;
+                        if (gab) continue;
                         if (!GabrielOnly)
                         {
-                            if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
-                            if (dt.IsEdge(u, v) && dtRev.IsEdge(u, v)) continue;
+                            if (dt == null) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); dt = new Dt3(pts); DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; DtBuilds++; }
+                            if (dt.IsEdge(u, v))
+                            {
+                                // the second insertion order only matters when the first one has the edge (the test is "edge in both orders"), so it is built lazily
+                                if (dtRev == null) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); DtTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0; DtBuilds++; }
+                                if (dtRev.IsEdge(u, v)) continue;
+                            }
                         }
                         if (Mutation == Mutant.AcceptNonDelaunay)
                         {
                             if (dt == null) { dt = new Dt3(pts); dtRev = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
                             if (Enumerable.Range(0, pts.Count).Any(w => dt.IsEdge(u, w) && dt.IsEdge(w, v))) continue;   // mutant: a path of two edges will do
                         }
-                        SplitSub(st, s, k);
+                        { long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); SplitSub(st, s, k); SplitTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t1; }
                         split = true;
                     }
                 if (!split) break;
