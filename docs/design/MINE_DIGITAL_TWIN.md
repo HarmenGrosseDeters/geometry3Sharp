@@ -117,3 +117,11 @@ Every value below is a named parameter, not a hidden constant. "Public" means fo
 **Stands.** The stand planum (a disc of the machine's stand radius, 26 m, at the machine's height) is the largest earthwork, 0.54 Mm3 cut for about 140 stands in this run, about 3.9k m3 per stand. It is booked under `stand`.
 
 **Weakest points.** One seed and one terrain block. The slice effect on volume per station was measured on Bagger_1 only. The model comparison assumes one bench pass per 39,600 m3, taken from the owner's calculation model, not from a source.
+
+## 12. Pre-registration: full-bench pass layout (2026-12-15, before the runs)
+
+**Reading of the code before any change.** The demo already works in Pendelbetrieb: at every station the machine sweeps its sector, then moves to the next station along the bench; at the end of the bench it steps one `CutDepth` (6 m) into the face and reverses (`AdvanceSliceIntoFace`). The first pass over untouched ground digs the whole sector (reach and window), later passes dig the 6 m slice. Hypothesis H1: the short travel of Bagger_1 in 240 h is the initial block (about 36k m3 per station, 24 stations), not a wrong layout; in steady state (passes after the first) the demo's travel per Mm3 is near the model's 8.3 km per Mm3.
+
+**Check (fixed now, per machine, steady-state passes only, `PassLog`).** (1) travel per Mm3 of bank volume of the passes after the first lies within 4.2 to 16.6 km per Mm3 (a factor 2 around 8.3); (2) every machine drives at least 1 km in 240 h; (3) 0 grade violations; (4) mined volume reported. Three breakdown seeds (17, 101, 202) on Hambach, plus the full lignite test set. If (1) fails the layout is changed to a full-bench pass layout (the stationary sweep stays behind an option); if (1) holds and (2) fails, the first pass is the cause and the 240 h horizon is too short for it, which is reported as such, not as a pass.
+
+**Canary.** `PassLog` of a known synthetic bench is checked against a hand count (stations, volume, metres) in a unit test.
