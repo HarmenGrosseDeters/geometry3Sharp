@@ -700,6 +700,8 @@ namespace LigniteDesktop
             }
             bench.RecomputeLength();
             if (store != null) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, bench.Points));
+            bench.From.Position = bench.Points[0];   // invariant I2: the nodes move with the belt ends, no gap
+            bench.To.Position = bench.Points[bench.Points.Count - 1];
             if (store != null) bench.From.ElevationM = store.SampleHeight(bench.Points[0].X, bench.Points[0].Y);
             if (store != null) bench.To.ElevationM = store.SampleHeight(bench.Points[bench.Points.Count - 1].X, bench.Points[bench.Points.Count - 1].Y);
             var link = Segments.FirstOrDefault(s => s.From == bench.To && s.To == Bandverteiler);

@@ -1372,6 +1372,29 @@ namespace geometry3Sharp.Tests
             Assert.True(coord.Excavators.Sum(e => e.ExcavatedBankM3) > 1000.0, "the run must dig, or the invariants say nothing");
         }
 
+        /// <summary> I2 on a bench move (found on the Hambach terrain, where the face belt's nodes stayed 36 m behind the shifted belt): the nodes follow the belt ends and no gap opens. </summary>
+        [Fact]
+        public void I2_ShiftingTheFaceBelt_KeepsItsNodesAtItsEnds_AndWithinTheBeltLimit()
+        {
+            var (coord, store, net) = StartPit(9, 3, 2);
+            net.ShiftFaceConveyor(store, null, 36f);
+            net.ShiftDumpConveyor(store, null, 36f);
+            Assert.Null(MineInvariants.BeltGeometry(net, store));
+        }
+
+        /// <summary> I7 at the point of change: negative or non-finite volumes and heights are refused by the store, so the books and the ground stay finite and non-negative. </summary>
+        [Fact]
+        public void I7_NonFiniteOrNegativeInputs_NeverReachTheBooksOrTheGround()
+        {
+            var store = MineTestTerrain.TerracedPit(9);
+            store.NoteRemovedWithoutBelt(double.NaN); store.NoteRemovedWithoutBelt(-5.0); store.NoteRemovedWithoutBelt(double.PositiveInfinity);
+            store.CarveSector(500.0, 500.0, 0.0, 0.0, 1.0, 10.0, 60.0, double.NaN, 20.0, 1.0, out _);
+            store.DumpTerrace(500.0, 500.0, double.NaN, 1000.0, 0.7, out _);
+            store.DumpTerrace(500.0, 500.0, 300.0, double.NaN, 0.7, out _);
+            store.DumpHeap(500.0, 500.0, double.NaN, 0.7, out _, out _);
+            Assert.Null(MineInvariants.FiniteNonNegative(store));
+        }
+
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
         [Fact]
         public void MineInvariants_DetectorsReportABrokenState()

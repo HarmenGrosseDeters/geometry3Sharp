@@ -365,7 +365,7 @@ namespace LigniteDesktop
         {
             removedM3 = 0;
             var touched = new HashSet<int>();
-            if (Tiles == null || maxVolumeM3 <= 0.0) return new List<int>();
+            if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
@@ -445,7 +445,7 @@ namespace LigniteDesktop
             placedLooseM3 = 0;
             if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
-            if (Tiles == null || volume < 1.0) return new List<int>();
+            if (Tiles == null || !(volume >= 1.0) || !double.IsFinite(volume) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
             heightM = Math.Pow(3.0 * volume * tanRepose * tanRepose / Math.PI, 1.0 / 3.0);
             double r = Math.Min(250.0, heightM / tanRepose);
             double span = Math.Max(1.0, ZMax - ZMin);
@@ -503,7 +503,7 @@ namespace LigniteDesktop
             placedLooseM3 = 0;
             if (volume > 0) SpoilRequestedLooseM3 += volume;
             var touched = new HashSet<int>();
-            if (Tiles == null || volume < 0.5) return new List<int>();
+            if (Tiles == null || !(volume >= 0.5) || !double.IsFinite(volume) || !double.IsFinite(targetZ) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
 
             double tanR = Math.Max(0.15, tanRepose);
             double capZ = Math.Min(ZMax, targetZ);

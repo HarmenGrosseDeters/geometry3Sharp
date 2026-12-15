@@ -679,7 +679,8 @@ namespace LigniteDesktop
             for (double y = 5.0; y < h; y += 97.0)
                 for (double x = 5.0; x < w; x += 97.0)
                     if (!float.IsFinite(store.SampleHeight(x, y))) return $"height not finite at ({x:F0}, {y:F0})";
-            if (store.EarthworkCutM3 < 0.0 || store.EarthworkFillM3 < 0.0 || store.SpoilLooseM3 < 0.0) return "a volume book is negative";
+            foreach (double v in new[] { store.EarthworkCutM3, store.EarthworkFillM3, store.SpoilLooseM3, store.RemovedWithoutBeltM3, store.ExcavatedM3 })
+                if (!double.IsFinite(v) || v < 0.0) return "a volume book is negative or not finite";
             foreach (double v in store.RemovedByClass) if (v < 0.0 || double.IsNaN(v)) return "removed volume is negative";
             return null;
         }
