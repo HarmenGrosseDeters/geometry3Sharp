@@ -237,6 +237,8 @@ Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status`
 
 `Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions and `Success` means converged at the scaled handles; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
 
+`Options.EnergyTolerance` (default 0, off) adds an energy-based stop: the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With `MaxIterations = 200`, a tolerance of 1e-6 reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the default 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
+
 ---
 
 ## Plane Cutting (`MeshPlaneCut`)
