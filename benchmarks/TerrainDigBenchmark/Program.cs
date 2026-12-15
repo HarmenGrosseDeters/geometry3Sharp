@@ -23,7 +23,8 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]]"); return 2; }
+        if (args[0] == "selftest") return SelfTest.Run();
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -40,6 +41,14 @@ static class Program
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
+        // --trace: per-machine time series every --trace-min simulated minutes (default 10), cut events, and the anomaly report (LigniteTrace.cs, AnomalyDetectors.cs)
+        bool traceOn = Array.IndexOf(args, "--trace") >= 0;
+        var trace = new Trace { IntervalS = double.Parse(Opt("--trace-min", "10"), Inv) * 60 };
+        double simT = 0;
+        if (traceOn) store.DigLogged += r => {
+            var (fc, fs) = LigniteTrace.Fins(store, r.Px, r.Py, r.ROut + 10);
+            trace.Cuts.Add(new CutEvent { T = simT, Seq = r.Seq, Px = r.Px, Py = r.Py, Refused = r.Refused, FellBack = r.FellBack, Reason = r.Reason, FinCells = fc, FinSamples = fs, ExactM3 = r.ExactRemovedM3 });
+        };
         var sw = Stopwatch.StartNew();
         if (args[0] == "replay") {
             var lines = File.ReadAllLines(args[1]);
@@ -49,6 +58,11 @@ static class Program
                 string[] f = l.Split(',');
                 double G(string k) => double.Parse(f[Array.IndexOf(hdr, k)], Inv);
                 store.Carve(G("px"), G("py"), G("axis"), G("lo"), G("hi"), G("rin"), G("rout"), G("floor"), G("window"), G("tanb"), out _);
+            }
+            string fp = Opt("--finprobe", null);   // x,y,r: list the fin cells (z, the four neighbours 4 m away) after the replayed cuts
+            if (fp != null) {
+                var q = fp.Split(',').Select(v => double.Parse(v, Inv)).ToArray();
+                LigniteTrace.DumpFins(store, q[0], q[1], q[2]);
             }
         } else if (args[0] == "record") {
             double hours = double.Parse(Opt("--hours", "6"), Inv);
@@ -62,8 +76,17 @@ static class Program
             int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
             int perHour = (int)Math.Round(3600.0 / stepDt);
             int steps = (int)(hours * perHour);
+            int traceEvery = Math.Max(1, (int)Math.Round(trace.IntervalS / stepDt));
+            if (traceOn) {
+                var fb = coord.Excavators.Select(e => LigniteTrace.Fins(store, e.Pos.X, e.Pos.Y, 90)).ToList();
+                trace.FinBaseline = (double)fb.Sum(f => f.cells) / Math.Max(1, fb.Sum(f => f.samples));
+                Console.WriteLine($"trace every {trace.IntervalS / 60:F0} min; fin control rate on the untouched terrain {100 * trace.FinBaseline:F3} %");
+                LigniteTrace.Snapshot(trace, 0, coord, store, net, true);
+            }
             for (int i = 0; i < steps; ++i) {
+                simT = (i + 1) * (double)stepDt;
                 for (int s = 0; s < subSteps; ++s) coord.Step(stepDt / subSteps, frameDt / subSteps, store, net, out _);
+                if (traceOn && (i + 1) % traceEvery == 0) LigniteTrace.Snapshot(trace, simT, coord, store, net, ((i + 1) / traceEvery) % 3 == 0);
                 bool hourly = Array.IndexOf(args, "--hourly") >= 0 && (i + 1) % perHour == 0;
                 if (hourly && Array.IndexOf(args, "--machines") >= 0) {   // spreaders (buffer, placed volume, stand) and excavators, once per simulated hour
                     double hr = (i + 1) / (double)perHour;
@@ -79,6 +102,11 @@ static class Program
             foreach (var r in all)
                 list.Append(string.Join(",", new[] { r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter }.Select(v => v.ToString("R", Inv)))).Append('\n');
             File.WriteAllText(Path.Combine(outDir, "cuts.csv"), list.ToString());
+            if (traceOn) {
+                LigniteTrace.Write(trace, outDir, hours, Commit());
+                var an = AnomalyDetectors.Run(trace);
+                Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));
+            }
             Console.WriteLine($"{all.Count} cuts in {hours} h sim = {all.Count / hours:F1} cuts per simulated hour");
         } else { Console.Error.WriteLine("unknown mode " + args[0]); return 2; }
         double wall = sw.Elapsed.TotalSeconds;
