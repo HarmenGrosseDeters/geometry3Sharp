@@ -264,11 +264,12 @@ static class Program
         if (!(cell > 0)) return;
         var sw = Stopwatch.StartNew();
         try {
-            var op = new MeshOffset(new DMesh3(input), signedDistance) { CellSize = cell, MaxGridNodes = 250000000, MaxRefinementNodes = 250000000 };
+            var op = new MeshOffset(new DMesh3(input), signedDistance) { CellSize = cell, MaxGridNodes = 250000000, MaxRefinementNodes = 250000000, MaxStoredNodes = 25000000 };   // (#2625 P2: 25M stored nodes, about 1.5 GB in the sparse phase: does the retry at the suggested cell decide where the default 10M refuses?)
             op.Compute();
             row["rt_ms"] = sw.ElapsedMilliseconds;
             row["rt_status"] = op.ResultStatus.ToString();
             row["rt_cell"] = op.UsedCellSize;
+            row["rt_sparse"] = op.UsedSparseGrid;
             if (op.Result != null) {
                 row["rt_tris"] = op.Result.TriangleCount;
                 row["rt_closed"] = op.Result.IsClosed();
