@@ -416,6 +416,7 @@ namespace LigniteDesktop
     public sealed class PitFitResult
     {
         public PitFloor Floor;
+        /// <summary> FloorZ = the contour level of the floor outline; the design floor is <see cref="DesignFloorZ"/> (use that one for PitDesignParameters.FloorZ) </summary>
         public double FloorZ, ContourLevel, MinZ, HighZ, InscribedM;
         /// <summary> height of the design floor: the contour level, or lower when a seam base is given (the design then deepens the floor to the seam base) </summary>
         public double DesignFloorZ;
@@ -520,7 +521,7 @@ namespace LigniteDesktop
                     ++inside; if (z[i + j * nx] <= level + 1.0) ++fit;
                 }
                 double designFloor = level;
-                if (seamBaseZ != null) { double sb = seamBaseZ(floor.Cx, floor.Cy); if (!double.IsNaN(sb) && sb < designFloor) designFloor = sb; }
+                if (seamBaseZ != null) { double sb = seamBaseZ(floor.Cx, floor.Cy); if (double.IsFinite(sb) && sb < designFloor) designFloor = sb; }
                 var res = new PitFitResult {
                     Floor = floor, FloorZ = level, DesignFloorZ = designFloor, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
                     BenchCount = Math.Max(1, (int)Math.Ceiling((maxZ - designFloor) / p.BenchHeightM)),

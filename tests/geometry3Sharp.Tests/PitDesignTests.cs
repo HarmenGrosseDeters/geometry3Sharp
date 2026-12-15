@@ -471,6 +471,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
+        {
+            var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);
+            double deepest = DgmTileStore.LayerTable.Where(l => l.cls == 3 && l.d1 < 1e8).Max(l => l.d1);
+            var f = PitGeology.SeamBaseZ(store);
+            foreach (var (x, y) in new[] { (Cx, Cy), (Cx + 700, Cy - 500) }) Assert.Equal(store.LocalHorizonZRef(x, y) - deepest, f(x, y), 9);
+        }
+
+        [Fact]
         public void BenchHeightAboveTheWheelsReach_IsADesignIssue()
         {
             var spec = ExcavatorSpec.Bagger288;
@@ -494,6 +503,8 @@ namespace geometry3Sharp.Tests
             Assert.True(deep.UncappedBenchCount >= plain.UncappedBenchCount + 2);                    // 70 m = 3 more 30 m benches, counted from the deeper floor
             var high = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ + 70);
             Assert.Equal(plain.FloorZ, high.DesignFloorZ, 9);                                        // a seam base above the contour never raises the floor
+            var inf = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NegativeInfinity);
+            Assert.Equal(plain.FloorZ, inf.DesignFloorZ, 9);                                         // a non-finite seam base is ignored
             var nan = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN);
             Assert.Equal(plain.FloorZ, nan.DesignFloorZ, 9);
         }
