@@ -83,12 +83,13 @@ namespace gs
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
         /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost (#1831). Use a smaller CellSize / a larger GridResolution
         /// </summary>
-        /// <summary> ResultReason when the contour self-intersects at the cell size and at half of it (#2665): a wall thinner than about a cell; Result is null </summary>
-        public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
         public const string EmptyResult = "result empty: input thinner than the cell size";
 
+        /// <summary> ResultReason when the result self-intersects at the cell size and at half of it (#2665): a wall thinner than about a cell; Result is null </summary>
+        public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
+
         /// <summary>
-        /// "" or NestingAmbiguous or EmptyResult after the last Compute(): the reason of a refusal because of the nesting of the input, or of an empty result of an input with volume; the other failures (see Compute()) leave it empty
+        /// "" or NestingAmbiguous, EmptyResult or SelfIntersectingResult after the last Compute(): the reason of a refusal because of the nesting of the input, of an empty result of an input with volume, or of a result that self-intersects at the cell and at half of it (#2665); the other failures (see Compute()) leave it empty
         /// </summary>
         public string ResultReason { get; private set; } = "";
 
@@ -282,7 +283,7 @@ namespace gs
         /// <returns>
         /// false if the input is empty, CellSize is NaN or infinite, the cell size is not positive, the grid (or
         /// octree depth) would be too large for the cell size, the nesting of the input is ambiguous (MinVolumeIoU, ResultReason
-        /// NestingAmbiguous), or the computation was cancelled, with Result null
+        /// NestingAmbiguous), the result self-intersects at the cell and at half of it (SelfIntersectingResult, #2665), or the computation was cancelled, with Result null
         /// (also after an earlier success); true otherwise.
         /// </returns>
         public bool Compute()
@@ -293,6 +294,7 @@ namespace gs
             // scales within [2^-100, 2^100] too (below an extent of about 2^-25, and at coordinates of 2^72 to 2^98: F4 of
             // RepairCampaignFindings). A 2^k scale then gives the unit-scale result times 2^k (QA 2.0 T1 finding R32, F4). The
             // exception is a mesh that cannot be scaled exactly (a tiny extent far from the origin, subnormal coordinates): it runs as it is
+            cancelSeen = false;      // (a cancel of an earlier Compute() must not stay: the scaled-copy branch below polls this instance's latch from the inner one, which resets only its own)
             double s = MeshRepairMetrics.unit_scale_for_mesh(Mesh, true, 0, 0);
             finishScale = 1;
             if (s == 1 || Mesh.TriangleCount == 0 || MathUtil.IsFinite(CellSize) == false)
@@ -416,6 +418,7 @@ namespace gs
                 }
             }
             phase_timer.Restart();
+            double baseCell = cellSize;      // (ContourRefined moves cellSize to the finest cell: the retry halves this one)
             bool knownFree = false;
             DMesh3 contour;
             if (Adaptive && Method == Methods.DualContouring) {
@@ -480,7 +483,7 @@ namespace gs
                         return false;
                     }
                     // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
-                    retryDepth = 1; retryCell = cellSize / 2;
+                    retryDepth = 1; retryCell = baseCell / 2;
                     bool again;
                     try { again = compute_unit(); }
                     finally { retryDepth = 0; retryCell = 0; }

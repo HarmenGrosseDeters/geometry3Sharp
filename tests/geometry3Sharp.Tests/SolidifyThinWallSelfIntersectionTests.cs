@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reuse_ComputeTwiceOnOneInstance_GivesTheSame()
+        public void Reuse_ComputeTwiceOnOneInstance_GivesTheSame_AndNothingSticks()
         {
             var s = new MeshWindingNumberSolidify(Scene(86)) { GridResolution = 64 };
             Assert.True(s.Compute());
@@ -111,11 +111,35 @@ namespace geometry3Sharp.Tests
             Assert.True(s.Compute());
             Assert.True(s.RetriedOnSelfIntersections);
             Assert.Equal("", Invariance.Difference(first, s.Result));
-            // a refusal and then the same instance on a clean scene: the flag and the reason do not stick
+            // a refusal twice, then the same instance with the retry switched off: the old result, the flag and the reason do not stick
             var t = new MeshWindingNumberSolidify(Scene(4)) { GridResolution = 64 };
             Assert.False(t.Compute());
             Assert.False(t.Compute());
             Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, t.ResultReason);
+            Assert.Null(t.Result);
+            t.RetryOnSelfIntersections = false;
+            Assert.True(t.Compute());
+            Assert.False(t.RetriedOnSelfIntersections);
+            Assert.Equal("", t.ResultReason);
+            Assert.NotNull(t.Result);
+        }
+
+        [Fact]
+        public void Cancel_InsideTheRuns_IsACancelNotARefusal()
+        {
+            // cancel at a growing number of polls: whichever attempt it falls into, the result is null, the reason is empty (a cancel is not a refusal), and the next run is whole
+            foreach (int budget in new[] { 1, 10, 100, 1000 }) {
+                int n = 0;
+                var s = new MeshWindingNumberSolidify(Scene(86)) { GridResolution = 64, CancelF = () => ++n > budget };
+                bool ok = s.Compute();
+                if (!ok) {
+                    Assert.Null(s.Result);
+                    Assert.NotEqual(MeshWindingNumberSolidify.SelfIntersectingResult, s.ResultReason);
+                }
+                s.CancelF = () => false;
+                Assert.True(s.Compute());
+                Assert.True(s.RetriedOnSelfIntersections);
+            }
         }
 
         [Fact]
@@ -124,6 +148,8 @@ namespace geometry3Sharp.Tests
             var s = new MeshWindingNumberSolidify(Scene(86)) { GridResolution = 64, StopIfSelfIntersecting = true };
             Assert.True(s.Compute());
             Assert.False(s.RetriedOnSelfIntersections);
+            Assert.True(s.StoppedOnSelfIntersections);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(s.Result));      // the raw contour, as before
         }
     }
 }
