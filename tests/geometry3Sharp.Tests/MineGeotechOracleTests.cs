@@ -476,11 +476,11 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        static double EpGraded(double H, double beta, double D, double hMin, double hMax, double c, double gamma, double phiDeg, bool p2, double behindH = 2, double frontH = 4, bool stall = true)
+        static double EpGraded(double H, double beta, double D, double hMin, double hMax, double c, double gamma, double phiDeg, bool p2, double behindH = 2, double frontH = 4, bool stall = true, double fTol = 0.01)
         {
             var mesh = SlopeMeshGraded(H, beta, D, hMin, hMax, behindH, frontH);
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, phiDeg, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-3, 0.01, stall) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            var r = p2 ? SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 1000, 1e-3, fTol, stall) : SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
             Assert.True(r.Ok, r.Error);
             Console.WriteLine($"GRADED{(p2 ? "-P2" : "-P1")} beta={beta} phi={phiDeg} hMin={hMin} hMax={hMax} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
             return r.StrengthReductionFactor;
@@ -514,6 +514,28 @@ namespace geometry3Sharp.Tests
             Assert.True(f25 > f125 && f125 > f0625);
             Assert.InRange(f0625 / fsRef, 0.95, 1.05);          // E1 registered 5 %
             Assert.True(p1 / fsRef > 1.2, "P1 at the same mesh stays far above the reference: locking, not the toe singularity");
+        }
+
+        // Section 12 follow-up: candidate causes of the E1 excess at the registered H/8 mesh. Run with G3_E1_PROBE=1 (several minutes), results go into the doc.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E1_FollowUp_CandidateCauses_AtRegisteredResolution()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "1") return;
+            double fsRef = 3.83 * 40.0 / (20.0 * 10.0);
+            var res = new List<string>();
+            void Run(string name, double depth, double hMax, double behind, double front, double fTol)
+            {
+                double f = EpGraded(10.0, 90.0, depth, 1.25, hMax, 40.0, 20.0, 0.0, true, behind, front, true, fTol);
+                res.Add($"{name}: F={f:F4} ({(f / fsRef - 1) * 100:+0.0;-0.0} %)");
+            }
+            Run("baseline D3 2H/4H hMax5 tol0.01", 3.0, 5.0, 2, 4, 0.01);
+            Run("K1a depth 3H below toe", 4.0, 5.0, 2, 4, 0.01);
+            Run("K1b domain 4H/8H", 3.0, 5.0, 4, 8, 0.01);
+            Run("K1c depth 4 + 4H/8H", 4.0, 5.0, 4, 8, 0.01);
+            Run("K2 tol 0.0025", 3.0, 5.0, 2, 4, 0.0025);
+            Run("K3 hMax 2.5", 3.0, 2.5, 2, 4, 0.01);
+            foreach (var r in res) Console.WriteLine("E1PROBE " + r);
         }
 
         [Trait("Category", "Nightly")]

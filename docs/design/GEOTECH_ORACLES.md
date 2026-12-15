@@ -207,3 +207,15 @@ Today `PitColor` in `demos/LigniteDesktop/Dx11Viewport.cs` (HLSL string, about l
 Everything else (accessors, sections, surfaces, strata) is already model-driven and tested.
 
 **Owner decision (Harmen, 2026-12-15):** E1 (+5.6 % at the registered H/8 against 5 %) and the E5 clause (D = 2) are accepted as documented limits, still MISSED at the registered terms. Open follow-ups: an H/8 mesh that meets E1 without leaving the registered series (for example a finer toe grading at the same cell count), and a re-derivation of the E5 clause for deep cases with the 4H/8H domain.
+
+## 12. Follow-up on E1 and E5 (pre-registration, 2026-12-15; Harmen: keep working on them)
+
+Goal, judged against the registered terms: E1 within 5 % at the registered resolution H/8 (hMin 1.25 m, hMax 5 m, vertical cut, phi = 0, reference 0.766), and the E5 clause for deep cases, without leaving the registered mesh series. Baseline: 0.809 (+5.6 %) with the default domain (2H behind, 4H in front, firm base 2H below the toe) and the bisection tolerance 0.01.
+
+Candidate causes of the E1 excess, each with a run at hMin 1.25 (the other settings as baseline), written before the runs:
+- **K1 domain too small** for the vertical cut: a finite domain can only raise F. Runs: depth below toe 3H; behind 4H and front 8H; both. Expected if true: F falls toward 0.766. A larger domain is justified a priori (it removes a boundary effect, not a discretisation effect), so a pass this way counts, with the domain stated.
+- **K2 bisection bias**: the solver returns the last converged factor `lo`, so the numeric limit lies in [lo, lo + 0.01]; with tolerance 0.01 the reported value can be up to 1.3 % low, which would make the true excess larger, not smaller. Run: tolerance 0.0025. Expected: F up by at most 0.01.
+- **K3 grading**: hMax 5 m leaves coarse elements next to the refined toe zone. Run: hMax 2.5 m (same hMin). A finer hMax changes the mesh definition, so a pass only through this change is reported as such, not as a pass of the registered mesh.
+- **K4 toe singularity of the corner**: not testable alone; considered only if K1-K3 leave more than 5 %.
+
+Stop rule: if no variant of K1-K3 gives at most +5 % at hMin 1.25, report "stopped, cause not understood" and continue with element quality (aspect ratios in the toe zone) and the stall rule off. For E5 (deep cases): rerun D = 2 (published) on the 2.5 / 1.25 / 0.625 series with the larger domain from K1 and report whether "finer not farther than coarser + 1 point" holds; if it fails again, the clause is MISSED and stays so. Canary: the baseline run must reproduce 0.809 before any variant counts. Everything is reported in section 12 results below, including failures.
