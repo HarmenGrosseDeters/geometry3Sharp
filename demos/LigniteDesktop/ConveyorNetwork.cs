@@ -715,7 +715,7 @@ namespace LigniteDesktop
                         _ => keys[Math.Min(1, n - 1)]
                     };
                 } else {
-                    // three or more: each class group owns a block of spreaders (1/4 clay, 1/4 topsoil, the rest sand/gravel, the largest share) and the
+                    // three or more: each class group owns a block of spreaders: clay and topsoil get max(1, n/4) spreaders each (one each for up to 7 spreaders, so 6 spreaders give 1 clay, 4 sand/gravel, 1 topsoil), the rest take sand/gravel and the
                     // least loaded spreader of the block takes the packet, so a fleet of equal machines is used evenly
                     int edge = Math.Max(1, n / 4);
                     int lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;

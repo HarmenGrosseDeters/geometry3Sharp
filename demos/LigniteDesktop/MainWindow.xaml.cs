@@ -1559,6 +1559,12 @@ namespace LigniteDesktop
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
             }
+            if (name == "compare_terrain_epoch") {
+                var snapshot = await Dispatcher.InvokeAsync(() => _store?.Clone());
+                if (snapshot == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                double thr = args["thresholdM"]?.GetValue<double>() ?? 8.0, cell = args["cellM"]?.GetValue<double>() ?? 30.0, yrs = args["intervalYears"]?.GetValue<double>() ?? 10.4;
+                return new McpToolResult { Text = await EpochComparison.RunJsonAsync(snapshot, thr, cell, yrs) };
+            }
             if (name == "solve_groundwater_darcy") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));
             }
