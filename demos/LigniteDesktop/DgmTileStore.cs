@@ -45,6 +45,40 @@ namespace LigniteDesktop
         internal static IReadOnlyList<(double d0, double d1, int cls)> LayerTable => Layers;
 
         /// <summary>
+        /// Optional geology model (layer tops and bases as height grids, normally imported from triangle meshes, see <see cref="GeologyModel"/>).
+        /// <c>null</c> (default) keeps the depth table <see cref="LayerTable"/> below the tilted reference horizon, so behaviour is unchanged.
+        /// </summary>
+        public GeologyModel Geology { get; set; }
+
+        /// <summary> material class (0..4) of the point: from <see cref="Geology"/> if set, else from the depth table </summary>
+        public int LayerClassAt(double x, double y, double z)
+        {
+            if (Geology != null) return Geology.ClassAt(x, y, z);
+            double depth = Math.Max(0.0, LocalHorizonZRef(x, y) - z);
+            foreach (var l in Layers)
+                if (depth >= l.d0 && depth < l.d1) return l.cls;
+            return 1;
+        }
+
+        /// <summary> elevation of the seam roof (top of the highest coal layer) and of the seam base (bottom of the lowest coal layer) at x, y </summary>
+        public (double roofZ, double baseZ) SeamZ(double x, double y)
+        {
+            if (Geology != null) return Geology.SeamZ(x, y);
+            double zref = LocalHorizonZRef(x, y);
+            return (zref - SeamRoofDepthM, zref - SeamBaseDepthM);
+        }
+
+        /// <summary> thickness of coal (class 3) between the elevations <paramref name="zBottom"/> and <paramref name="zTop"/> in the column at x, y </summary>
+        public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
+        {
+            if (Geology != null) return Geology.CoalThicknessBetween(x, y, zTop, zBottom);
+            double zref = LocalHorizonZRef(x, y);
+            double d0 = zref - zTop, d1 = zref - zBottom;
+            return Math.Max(0.0, Math.Min(d1, PartingTopDepthM) - Math.Max(d0, SeamRoofDepthM))
+                 + Math.Max(0.0, Math.Min(d1, SeamBaseDepthM) - Math.Max(d0, PartingBottomDepthM));
+        }
+
+        /// <summary>
         /// Approximated 3D geological horizon reference surface at (x, y):
         /// models the NW regional dip of the Lower Rhine Basin and an Erftsprung-style fault throw.
         /// </summary>
@@ -78,7 +112,7 @@ namespace LigniteDesktop
                 OriginEasting = OriginEasting, OriginNorthing = OriginNorthing, Summary = Summary,
                 ExcavatedM3 = ExcavatedM3, RemovedWithoutBeltM3 = RemovedWithoutBeltM3, SpoilLooseM3 = SpoilLooseM3, SpoilRequestedLooseM3 = SpoilRequestedLooseM3,
                 Tiles = (ushort[][])Tiles.Clone(),
-                _zRef = ZRef
+                _zRef = ZRef, Geology = Geology
             };
             Array.Copy(RemovedByClass, c.RemovedByClass, RemovedByClass.Length);
             _shared = new bool[Tiles.Length]; Array.Fill(_shared, true);
@@ -251,6 +285,7 @@ namespace LigniteDesktop
 
         void AddToClasses(double x, double y, double zTop, double zBottom, double[] targetClasses = null, double horizonJitterM = 0.0)
         {
+            if (Geology != null) { Geology.AccumulateClasses(x, y, zTop + 0.0, zBottom + 0.0, targetClasses ?? RemovedByClass, horizonJitterM); return; }
             double zref = LocalHorizonZRef(x, y) + horizonJitterM;
             double dTop = zref - zTop, dBot = zref - zBottom;   // depth below the tilted 3D reference horizon, dTop <= dBot
             double[] dst = targetClasses ?? RemovedByClass;

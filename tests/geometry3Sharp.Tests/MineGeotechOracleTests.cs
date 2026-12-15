@@ -1,6 +1,7 @@
 #if NET10_0_OR_GREATER   // the LigniteDesktop sources are linked into the net10.0 test build only (MineWaterTests.cs is removed from net48 in the csproj)
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using g3;
 using LigniteDesktop;
@@ -636,6 +637,129 @@ namespace geometry3Sharp.Tests
             double zr = store.LocalHorizonZRef(bx, by), roof = zr - DgmTileStore.SeamRoofDepthM, baseZ = zr - DgmTileStore.SeamBaseDepthM;
             Console.WriteLine($"pit minimum {zMin:F1} m NHN at ({bx:F0},{by:F0}); assumed seam {roof:F1} .. {baseZ:F1} m NHN (ZRef {store.ZRef:F1})");
             Assert.InRange(zMin, baseZ, roof);
+        }
+    }
+
+    /// <summary> Geology data interface (docs/design/GEOTECH_ORACLES.md section 10): default behaviour unchanged, assumed model equals the depth table, mesh round trip and import. Meshes are written to a temp dir, none is committed. </summary>
+    public class GeologyInterfaceTests
+    {
+        static DgmTileStore Store() => DgmTileStore.CreateFlatForTest(tiles: 2);
+
+        [Fact]
+        public void DefaultStore_HasNoGeology_AndAccessorsEqualTheDepthTable()
+        {
+            var st = Store();
+            Assert.Null(st.Geology);
+            foreach (var (x, y, z) in new[] { (300.0, 400.0, -100.0), (900.0, 700.0, -300.0), (1200.0, 200.0, -350.0) }) {
+                double zr = st.LocalHorizonZRef(x, y);
+                var sz = st.SeamZ(x, y);
+                Assert.Equal(zr - DgmTileStore.SeamRoofDepthM, sz.roofZ, 9);
+                Assert.Equal(zr - DgmTileStore.SeamBaseDepthM, sz.baseZ, 9);
+                Assert.Equal(66.0, st.CoalThicknessBetween(x, y, zr, zr - 1000), 9);
+                double depth = Math.Max(0, zr - z); int expect = 1;
+                foreach (var l in DgmTileStore.LayerTable) if (depth >= l.d0 && depth < l.d1) { expect = l.cls; break; }
+                Assert.Equal(expect, st.LayerClassAt(x, y, z));
+            }
+        }
+
+        [Fact]
+        public void AssumedModel_MatchesTheDepthTable_AwayFromTheFaultRamp()
+        {
+            var st = Store();
+            var m = GeologyModel.BuildAssumed(st);
+            Assert.Contains(m.Layers, l => l.Name.Contains("Garzweiler")); Assert.Contains(m.Layers, l => l.Name.Contains("Frimmersdorf")); Assert.Contains(m.Layers, l => l.Name.Contains("Zwischenmittel"));
+            int checkedPts = 0;
+            for (double x = 100; x < st.WidthMetres - 100; x += 230)
+                for (double y = 100; y < st.HeightMetres - 100; y += 230) {
+                    double t = ((x - st.WidthMetres * 0.5) * 0.7 - (y - st.HeightMetres * 0.5) * 0.7 - 1200.0) / 300.0;
+                    if (t > -0.3 && t < 1.3) continue;   // bilinear sampling of the 50 m grid smooths the 300 m ramp slightly
+                    double zr = st.LocalHorizonZRef(x, y);
+                    var sz = m.SeamZ(x, y);
+                    Assert.Equal(zr - DgmTileStore.SeamRoofDepthM, sz.roofZ, 2); Assert.Equal(zr - DgmTileStore.SeamBaseDepthM, sz.baseZ, 2);
+                    Assert.Equal(66.0, m.CoalThicknessBetween(x, y, zr + 50, zr - 1000), 2);
+                    var a = new double[5]; var b = new double[5];
+                    m.AccumulateClasses(x, y, zr + 10, zr - 500, a);
+                    st.Geology = null; st.AccumulateClasses(x, y, zr + 10, zr - 500, b);
+                    for (int c = 0; c < 5; ++c) Assert.Equal(b[c], a[c], 2);
+                    for (double z = zr - 5; z > zr - 480; z -= 37) Assert.Equal(st.LayerClassAt(x, y, z), m.ClassAt(x, y, z));
+                    ++checkedPts;
+                }
+            Assert.True(checkedPts > 6);
+        }
+
+        [Fact]
+        public void ExportedMeshes_ImportBack_ToTheSameModel_AndFeedTheStore()
+        {
+            var st = Store();
+            var m = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { FoldAmplitudeM = 8, SecondFaultThrowM = 15 });
+            string dir = Path.Combine(Path.GetTempPath(), "g3geo_" + Guid.NewGuid().ToString("N"));
+            try {
+                string manifest = m.ExportMeshes(dir);
+                var back = GeologyModel.FromManifest(manifest, st.WidthMetres, st.HeightMetres, out string err, out var report);
+                Assert.True(back != null, err);
+                Assert.Equal(m.Layers.Count, back.Layers.Count);
+                Assert.All(report, r => Assert.Contains("100.0 %", r));
+                for (int i = 0; i < m.Layers.Count; ++i) {
+                    Assert.Equal(m.Layers[i].Cls, back.Layers[i].Cls);
+                    Assert.Equal(m.Layers[i].Base == null, back.Layers[i].Base == null);
+                    for (double x = 70; x < st.WidthMetres; x += 333) for (double y = 70; y < st.HeightMetres; y += 333)
+                        Assert.Equal(m.Layers[i].Top.Sample(x, y), back.Layers[i].Top.Sample(x, y), 2);
+                }
+                st.Geology = back;
+                Assert.Same(back, st.Clone().Geology);
+                var sz = st.SeamZ(500, 500);
+                Assert.InRange(sz.roofZ - sz.baseZ, 69.9, 70.1);
+                // a second fault with 15 m throw moves the seam by 15 m across its ramp
+                var plain = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { SecondFaultThrowM = 0 });
+                var faulted = GeologyModel.BuildAssumed(st, new GeologyModel.AssumedOptions { SecondFaultThrowM = 15 });
+                double cx = st.WidthMetres * 0.5, cy = st.HeightMetres * 0.5;
+                double far = Math.Min(st.WidthMetres, st.HeightMetres) * 0.45;
+                Assert.Equal(15.0, plain.SeamZ(cx + far, cy + far).roofZ - faulted.SeamZ(cx + far, cy + far).roofZ, 2);
+                Assert.Equal(0.0, plain.SeamZ(cx - far, cy - far).roofZ - faulted.SeamZ(cx - far, cy - far).roofZ, 2);
+            }
+            finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        }
+
+        [Fact]
+        public void Import_ClosedSolid_PartialCoverage_AndBadInput()
+        {
+            var st = Store();
+            string dir = Path.Combine(Path.GetTempPath(), "g3geo_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try {
+                double w = st.WidthMetres, h = st.HeightMetres;
+                // closed slab (a coal block 30 m thick, z -200..-170) covering the middle of the window only
+                var slab = new TrivialBox3Generator { Box = new Box3d(new Vector3d(w * 0.5, h * 0.5, -185), new Vector3d(w * 0.25, h * 0.25, 15.0)) }.Generate().MakeDMesh();
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(Path.Combine(dir, "coal.obj"), slab, WriteOptions.Defaults).code);
+                var cover = new DMesh3();   // a flat sheet at z=0 covering the whole window as the roof of the sand layer
+                int a = cover.AppendVertex(new Vector3d(-10, -10, 0)), b = cover.AppendVertex(new Vector3d(w + 10, -10, 0)), c = cover.AppendVertex(new Vector3d(w + 10, h + 10, 0)), d = cover.AppendVertex(new Vector3d(-10, h + 10, 0));
+                cover.AppendTriangle(a, b, c); cover.AppendTriangle(a, c, d);
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(Path.Combine(dir, "cover.obj"), cover, WriteOptions.Defaults).code);
+                File.WriteAllText(Path.Combine(dir, "manifest.json"),
+                    "{\"basis\":\"test\",\"cellSizeM\":50,\"layers\":[{\"name\":\"coal\",\"class\":3,\"solid\":\"coal.obj\"},{\"name\":\"sand\",\"class\":1,\"top\":\"cover.obj\"}]}");
+                var m = GeologyModel.FromManifest(Path.Combine(dir, "manifest.json"), w, h, out string err, out var rep);
+                Assert.True(m != null, err);
+                Assert.Contains(rep, r => r.StartsWith("coal.obj") && r.Contains("rest filled"));
+                Assert.Equal(3, m.ClassAt(w * 0.5, h * 0.5, -180));      // inside the slab: first layer wins
+                Assert.Equal(1, m.ClassAt(w * 0.5, h * 0.5, -100));      // sand above the slab
+                Assert.Equal(0, m.ClassAt(w * 0.5, h * 0.5, 5));         // above the column top
+                Assert.Equal(30.0, m.CoalThicknessBetween(w * 0.5, h * 0.5, 0, -400), 1);
+                var acc = new double[5]; m.AccumulateClasses(w * 0.5, h * 0.5, 10, -400, acc);   // overlap: coal wins inside the slab, sand elsewhere, nothing counted twice
+                Assert.Equal(10.0, acc[4], 6); Assert.Equal(30.0, acc[3], 1); Assert.Equal(370.0, acc[1], 1); Assert.Equal(410.0, acc.Sum(), 6);
+                // a gap between two layers counts as class 1
+                var gap = new GeologyModel(); var g1 = new GeoGrid(0, 0, 50, 3, 3); var g2 = new GeoGrid(0, 0, 50, 3, 3); var g3b = new GeoGrid(0, 0, 50, 3, 3);
+                Array.Fill(g1.Z, 0f); Array.Fill(g2.Z, -10f); Array.Fill(g3b.Z, -30f);
+                gap.Layers.Add(new GeoLayer { Name = "a", Cls = 2, Top = g1, Base = g2 }); gap.Layers.Add(new GeoLayer { Name = "b", Cls = 3, Top = g3b });
+                var acc2 = new double[5]; gap.AccumulateClasses(50, 50, 0, -60, acc2);
+                Assert.Equal(10.0, acc2[2], 9); Assert.Equal(20.0, acc2[1], 9); Assert.Equal(30.0, acc2[3], 9);
+                // outside the slab the model extends the nearest slab values (documented fill), not a hole
+                Assert.True(m.CoalThicknessBetween(10, 10, 0, -400) > 29.0);
+                File.WriteAllText(Path.Combine(dir, "bad.json"), "{\"layers\":[{\"name\":\"x\",\"class\":9,\"top\":\"cover.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "bad.json"), w, h, out string e2, out _)); Assert.Contains("class", e2);
+                File.WriteAllText(Path.Combine(dir, "missing.json"), "{\"layers\":[{\"name\":\"x\",\"class\":1,\"top\":\"nope.obj\"}]}");
+                Assert.Null(GeologyModel.FromManifest(Path.Combine(dir, "missing.json"), w, h, out string e3, out _)); Assert.NotNull(e3);
+            }
+            finally { Directory.Delete(dir, true); }
         }
     }
 }

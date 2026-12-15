@@ -157,3 +157,27 @@ published D = 2: 1.609 / 1.640 on 2.5 / 1.25 m cells against 1.58 (+1.8 / +3.8 %
 Registered E5 clause ("finer not farther than coarser plus 1 point") is not met for D = 2 (the factor rises 1.9 % with refinement, still inside 5 %); noted, not hidden. The P1 numbers of section 5 for E2/E3 are void.
 The domain-extent hypothesis (H4) was added after seeing the data, not pre-registered; it is supported by the three-size probe.
 **Status of the P2 solver:** E1, E2, E3, D = 4, E4 and R1b all within their registered tolerances (E5 clause aside). Remaining before wiring it into the UI: speed (8 s to 2 min per case), the Mohr-Coulomb vs matched Drucker-Prager question for fully 3D cases, and a real 3D reference.
+
+## 10. Geology as a data interface (mesh import is the primary path)
+
+No open seam elevation table exists for the Hambach area (section 8), so the demo runs on an ASSUMED geology. The code does not depend on that: the geology is a `GeologyModel` (`demos/LigniteDesktop/GeologySurfaces.cs`) that can be built from triangle meshes, and the assumed model is generated into the same representation. Better data later means replacing files, not code.
+
+**Representation.** A list of layers, each with a material class (0..4, class 3 = coal), a top and an optional base (none = down to the floor). Tops and bases are `GeoGrid`s (regular grid, 50 m cell by default, bilinear sampling). Query API on `DgmTileStore`: `LayerClassAt(x, y, z)`, `SeamZ(x, y)`, `CoalThicknessBetween(x, y, zTop, zBottom)`; the removed-volume accounting (`AccumulateClasses`) uses the same model. The first layer in the list wins where layers overlap; gaps count as class 1, above the column top counts as class 0 (point query) or 4 (volume accounting, as before).
+
+**Import.** `GeologyModel.FromManifest(path, width, height, out error, out report)` reads `manifest.json` and the meshes next to it (OBJ, STL, PLY via the library readers):
+
+```json
+{ "basis": "free text", "cellSizeM": 50,
+  "layers": [ { "name": "Seam A", "class": 3, "top": "seamA_roof.obj", "base": "seamA_floor.obj" },
+              { "name": "Clay lens", "class": 2, "solid": "lens.obj" } ] }
+```
+
+Coordinates are the demo's local frame (x east, y north, z m NHN). A `top` surface is ray-cast vertically onto the grid nodes (highest hit); a closed `solid` gives top = highest and base = lowest z per node (no overhangs). A fault is part of the surfaces: a throw is a step in the mesh, so no separate fault object is needed. The report lists the coverage of each mesh; nodes a mesh does not cover are filled from the nearest covered neighbours (documented, flagged "rest filled" in the report), a base above its top is clamped to zero thickness (reported), a mesh that cannot be read or covers nothing fails the import with a message. Boreholes and gridded rasters are not read (secondary, not needed for the mesh data the owner expects).
+
+**Assumed model.** `GeologyModel.BuildAssumed(store, options)` builds the demo's depth table below the tilted, faulted reference horizon as layers, with the upper coal layer named "Seam Garzweiler (assumed)", the clay parting "Zwischenmittel (assumed)" and the lower coal layer "Seam Frimmersdorf (assumed)" (public facts: the Garzweiler and Frimmersdorf seams are compact at Hambach, Morken is split off and not workable and is therefore not modelled; Clostermann 2024). Options, default off: a gentle fold (amplitude, wavelength) and a second linear fault with a vertical throw. `ExportMeshes(dir)` writes the layers as one OBJ surface per horizon plus a manifest: the file form of the assumed model, used by the round-trip test. No mesh file is committed; the tests write them to a temp directory.
+
+**Default behaviour.** `DgmTileStore.Geology` is null by default and every accessor then uses the old depth table, bit-identical to before (tested). Consumers that now go through the accessors: removed-volume classes, the three permeability/layer-class sites of the water module, coal per bench in the mine plan, the slice optimiser coal proximity, the synthetic boreholes of the tet block model.
+
+**Limits (not yet model-driven).** The GPU shader bands, `TerrainPlanner.BuildStratumBoundaries` and the geology section meshes of `GeologySurfaces.Defs` still use the depth table; with a custom model loaded they would show the table, not the model. The fault barrier of the water module keeps its analytic position. These are follow-ups, not silently handled.
+
+**Tests** (`GeologyInterfaceTests`): default store equals the table; the assumed model equals the table away from the fault ramp (bilinear sampling smooths the 300 m ramp slightly); export then import reproduces the layer grids within 0.01 m and feeds the store, clone keeps the model; a second fault of 15 m shifts the seam by 15 m on one side only; closed solid, partial coverage fill, overlap and gap accounting, bad class and missing file. Hand mutant killed: swapped barycentric weights in the ray cast. A second mutant (dropped gap remainder) survived the first test version, which exposed a double counting of overlapping layers in the class accounting; fixed by slicing at all layer boundaries, and the overlap and gap assertions now cover it.

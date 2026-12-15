@@ -1075,10 +1075,7 @@ namespace LigniteDesktop
             for (int c = 0; c < mesh.Tets.Count; ++c) {
                 Index4i t = mesh.Tets[c];
                 Vector3d cent = 0.25 * (mesh.Vertices[t.a] + mesh.Vertices[t.b] + mesh.Vertices[t.c] + mesh.Vertices[t.d]);
-                double depth = Math.Max(0.0, store.LocalHorizonZRef(cent.x, cent.y) - cent.z);
-                int cls = 1;
-                foreach (var l in DgmTileStore.LayerTable)
-                    if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
+                int cls = store.LayerClassAt(cent.x, cent.y, cent.z);
                 tetK[c] = PermeabilityForClass(cls, opts);
             }
 
@@ -1284,10 +1281,7 @@ namespace LigniteDesktop
             for (int c = 0; c < mesh.Tets.Count; ++c) {
                 Index4i t = mesh.Tets[c];
                 Vector3d cent = 0.25 * (mesh.Vertices[t.a] + mesh.Vertices[t.b] + mesh.Vertices[t.c] + mesh.Vertices[t.d]);
-                double depth = Math.Max(0.0, store.LocalHorizonZRef(cent.x, cent.y) - cent.z);
-                int cls = 1;
-                foreach (var l in DgmTileStore.LayerTable)
-                    if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
+                int cls = store.LayerClassAt(cent.x, cent.y, cent.z);
                 double kVal = PermeabilityForClass(cls, opts);
                 if (opts.UseFaultBarrier) {
                     double faultT = Math.Clamp(((cent.x - cx) * 0.7 - (cent.y - cy) * 0.7 - 1200.0) / 300.0, 0.0, 1.0);
@@ -1684,11 +1678,7 @@ namespace LigniteDesktop
         public static int SampleLayerClassAt(DgmTileStore store, double x, double y, double z)
         {
             if (store == null) return 1;
-            double depth = Math.Max(0.0, store.LocalHorizonZRef(x, y) - z);
-            int cls = 1;
-            foreach (var l in DgmTileStore.LayerTable)
-                if (depth >= l.d0 && depth < l.d1) { cls = l.cls; break; }
-            return cls;
+            return store.LayerClassAt(x, y, z);
         }
 
         public static string LayerDisplayName(int cls) => cls switch {
