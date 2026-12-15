@@ -60,6 +60,18 @@ namespace LigniteDesktop
             return 1;
         }
 
+        /// <summary> number of bands of a column: layers of the geology model, or rows of the depth table </summary>
+        public int LayerBandCount => Geology != null ? Geology.Layers.Count : Layers.Length;
+
+        /// <summary> band k of the column at x, y: top and bottom elevation and class (unclipped; the bottom of a last band is far below) </summary>
+        public (double zTop, double zBot, int cls) LayerBand(int k, double x, double y)
+        {
+            if (Geology != null) return Geology.Band(k, x, y);
+            double zref = LocalHorizonZRef(x, y);
+            var l = Layers[k];
+            return (zref - l.d0, zref - l.d1, l.cls);
+        }
+
         /// <summary> elevation of the seam roof (top of the highest coal layer) and of the seam base (bottom of the lowest coal layer) at x, y </summary>
         public (double roofZ, double baseZ) SeamZ(double x, double y)
         {

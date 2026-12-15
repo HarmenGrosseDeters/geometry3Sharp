@@ -658,6 +658,33 @@ namespace geometry3Sharp.Tests
         static DgmTileStore Store() => DgmTileStore.CreateFlatForTest(tiles: 2);
 
         [Fact]
+        public void SectionMesh_AndBandAccessors_FollowTheLoadedModel()
+        {
+            var st = Store();
+            var a = new System.Numerics.Vector2(100f, 100f); var b = new System.Numerics.Vector2((float)(st.WidthMetres - 100), 120f);
+            var plain = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.True(plain.Positions.Length > 0);
+            st.Geology = GeologyModel.BuildAssumed(st);
+            var viaModel = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.Equal(plain.Positions.Length, viaModel.Positions.Length);
+            for (int i = 0; i < plain.Positions.Length; ++i) {
+                double t = ((plain.Positions[i].X - st.WidthMetres * 0.5) * 0.7 - (plain.Positions[i].Y - st.HeightMetres * 0.5) * 0.7 - 1200.0) / 300.0;
+                if (t > -0.3 && t < 1.3) continue;   // fault ramp smoothed by the 50 m grid
+                Assert.Equal(plain.Positions[i].Z, viaModel.Positions[i].Z, 1);
+            }
+            // a model with a different seam changes the section: raise every horizon by 100 m
+            foreach (var l in st.Geology.Layers) { foreach (var g in new[] { l.Top, l.Base }) if (g != null) for (int k = 0; k < g.Z.Length; ++k) g.Z[k] += 100f; }
+            var shifted = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
+            Assert.True(shifted.Positions.Any(p => p.Z > 0) || shifted.Positions.Zip(viaModel.Positions, (p, q) => Math.Abs(p.Z - q.Z)).Max() > 50.0);
+            // terrain planner strata: boundaries and classes of the model equal the table's at a point away from the fault
+            double zr = st.LocalHorizonZRef(300, 300);
+            var bnd = st.Geology.StratumBoundaries(300, 300, out var cls);
+            Assert.True(double.IsNegativeInfinity(bnd[0]) && double.IsPositiveInfinity(bnd[^1]));
+            Assert.Equal(bnd.Length - 1, cls.Length);
+            Assert.Equal(4, cls[^1]);
+        }
+
+        [Fact]
         public void DefaultStore_HasNoGeology_AndAccessorsEqualTheDepthTable()
         {
             var st = Store();

@@ -63,15 +63,16 @@ namespace LigniteDesktop
             int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
             var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
             double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
-            int bands = DgmTileStore.LayerTable.Count;
+            int bands = store.LayerBandCount;
             for (int i = 0; i <= n; ++i) {
                 float t = (float)i / n;
                 double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
                 double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
                 // every column holds every layer (a band the terrain has cut away has zero height), so band k always lies next to band k
-                foreach (var l in DgmTileStore.LayerTable) {
-                    double zTopL = Math.Min(zref - l.d0, zt);
-                    double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                for (int k = 0; k < bands; ++k) {
+                    var l = store.LayerBand(k, x, y);
+                    double zTopL = Math.Min(l.zTop, zt);
+                    double zBotL = Math.Min(zTopL, Math.Max(l.zBot, zref - maxDepthM));
                     pos.Add(new Vector3((float)x, (float)y, (float)zTopL)); col.Add(ClassColor(l.cls));
                     pos.Add(new Vector3((float)x, (float)y, (float)zBotL)); col.Add(ClassColor(l.cls));
                 }
@@ -102,7 +103,12 @@ namespace LigniteDesktop
                     double y = h * j / (ny - 1);
                     for (int i = 0; i < nx; ++i) {
                         double x = w * i / (nx - 1);
-                        pos.Add(new Vector3((float)x, (float)y, (float)(store.LocalHorizonZRef(x, y) - d.DepthM)));
+                        double zS = store.LocalHorizonZRef(x, y) - d.DepthM;
+                        if (store.Geology != null) {   // seam roof and base follow the loaded model; the other surfaces keep the depth table
+                            if (d.DepthM == DgmTileStore.SeamRoofDepthM) zS = store.Geology.SeamZ(x, y).roofZ;
+                            else if (d.DepthM == DgmTileStore.SeamBaseDepthM) zS = store.Geology.SeamZ(x, y).baseZ;
+                        }
+                        pos.Add(new Vector3((float)x, (float)y, (float)zS));
                         col.Add(d.Color);
                     }
                 }
@@ -137,14 +143,15 @@ namespace LigniteDesktop
                 int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
                 var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
                 double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
-                int bands = DgmTileStore.LayerTable.Count;
+                int bands = store.LayerBandCount;
                 for (int i = 0; i <= n; ++i) {
                     float t = (float)i / n;
                     double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
                     double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
-                    foreach (var l in DgmTileStore.LayerTable) {
-                        double zTopL = Math.Min(zref - l.d0, zt);
-                        double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                    for (int kb = 0; kb < bands; ++kb) {
+                        var l = store.LayerBand(kb, x, y);
+                        double zTopL = Math.Min(l.zTop, zt);
+                        double zBotL = Math.Min(zTopL, Math.Max(l.zBot, zref - maxDepthM));
                         Vector3 cTop = ClassColor(l.cls), cBot = cTop;
                         if (l.cls == 3 && zTopL > zBotL + 1e-3) {
                             if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zTopL),
@@ -1010,6 +1017,30 @@ namespace LigniteDesktop
             foreach (var l in Layers)
                 if (z <= l.Top.Sample(x, y) && z > BaseOf(l, x, y)) return l.Cls;
             return 1;
+        }
+
+        /// <summary> top, bottom and class of layer k at x, y </summary>
+        public (double zTop, double zBot, int cls) Band(int k, double x, double y)
+        {
+            var l = Layers[k];
+            return (l.Top.Sample(x, y), BaseOf(l, x, y), l.Cls);
+        }
+
+        /// <summary> strata of the column at x, y as the terrain planner wants them: ascending boundaries (first -inf, last +inf) and the class of each band between them; above the column top class 4, gaps class 1 </summary>
+        public double[] StratumBoundaries(double x, double y, out int[] bandClass)
+        {
+            var cuts = new SortedSet<double>();
+            foreach (var l in Layers) { cuts.Add(l.Top.Sample(x, y)); cuts.Add(BaseOf(l, x, y)); }
+            var b = new List<double> { double.NegativeInfinity }; b.AddRange(cuts); b.Add(double.PositiveInfinity);
+            double top = ColumnTop(x, y);
+            var cls = new int[b.Count - 1];
+            for (int i = 0; i < cls.Length; ++i) {
+                double lo = b[i], hi = b[i + 1];
+                double mid = double.IsNegativeInfinity(lo) ? hi - 1.0 : double.IsPositiveInfinity(hi) ? lo + 1.0 : 0.5 * (lo + hi);
+                cls[i] = mid > top ? 4 : ClassAt(x, y, mid);
+            }
+            bandClass = cls;
+            return b.ToArray();
         }
 
         public (double roofZ, double baseZ) SeamZ(double x, double y)
