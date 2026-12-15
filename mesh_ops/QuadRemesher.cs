@@ -926,7 +926,16 @@ namespace gs
         }
 
         // the stages of a run on Mesh, after the checks of the settings
+        // TEMPORARY diagnosis (#2809): every pipeline run (ComputeStages) of this process, with input size, target edge, seconds and status
+        internal static readonly System.Collections.Generic.List<string> DiagStageLog = new System.Collections.Generic.List<string>();
         QuadRemeshStatus ComputeStages()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            QuadRemeshStatus st = ComputeStagesCore();
+            lock (DiagStageLog) DiagStageLog.Add((Mesh == null ? 0 : Mesh.TriangleCount) + "," + TargetEdgeLength.ToString("G4", System.Globalization.CultureInfo.InvariantCulture) + "," + sw.Elapsed.TotalSeconds.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + "," + st);
+            return st;
+        }
+        QuadRemeshStatus ComputeStagesCore()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             CrossField cf = Field;
