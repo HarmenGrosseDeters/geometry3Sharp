@@ -53,6 +53,12 @@ static partial class Program
         var wc2 = new MeshAlphaWrap(C2);
         bool okC2 = wc2.Compute();
         row["status_c2"] = wc2.Status.ToString();
+        // (canary on every case: the same input twice gives the same bits; if not, the distances below mean nothing)
+        var wc3 = new MeshAlphaWrap(C);
+        bool okC3 = wc3.Compute();
+        bool detSame = okC3 == okC && wc3.Status == wc.Status && (!okC || SamePositions(wc.Result, wc3.Result) && wc.Result.TriangleCount == wc3.Result.TriangleCount);
+        row["canary_deterministic"] = detSame;
+        if (!detSame) Defect("canary_not_deterministic", 1);
         row["status_p"] = wp.Status.ToString(); row["status_c"] = wc.Status.ToString();
         row["ok_p"] = okP; row["ok_c"] = okC;
         if (wp.Status != wc.Status || okP != okC) Defect("status_differs", 1);
@@ -87,7 +93,7 @@ static partial class Program
         row["hd_ulps"] = hd.UpperBound / ulpU;
         row["hd_over_alpha"] = hd.UpperBound / Math.Max(1e-300, wp.UsedAlpha);
         // (a frame loss shows as a distance P to C above the control distance C to C2 (both exact frames): "frame_loss" with the ratio as value; "hausdorff_gt_8ulp" is kept as the first, cruder criterion)
-        if (hd.UpperBound > 8 * ulpU) Defect("hausdorff_gt_8ulp", hd.UpperBound / ulpU);
+        row["hd_gt_8ulp"] = hd.UpperBound > 8 * ulpU;   // (a number only, since the pre-registration amendment: the criterion is the ratio to the control)
         if (row.ContainsKey("hd_loss_ratio") && (double)row["hd_loss_ratio"] > 2) Defect("frame_loss", (double)row["hd_loss_ratio"]);
     }
 }
