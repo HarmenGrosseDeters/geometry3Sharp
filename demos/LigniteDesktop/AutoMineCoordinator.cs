@@ -47,6 +47,32 @@ namespace LigniteDesktop
         public IReadOnlyList<double> StationTerraceFloors => _terraceFloors;
         public bool IsCoalTargeted { get; set; }
 
+        /// <summary> up/down process of this machine, null while the flow model is not configured or availability is off </summary>
+        public MachineAvailability Availability { get; private set; }
+        /// <summary> share of the published peak capacity reached while up and not blocked; 1 = nameplate </summary>
+        public double PerformanceFactor { get; private set; } = 1.0;
+        /// <summary> true while the machine is not allowed to dig because the belts in front of it are full (interlock) </summary>
+        public bool IsBlockedDownstream { get; private set; }
+        /// <summary> true while the machine is stopped (failure or maintenance) </summary>
+        public bool IsDown => Availability != null && !Availability.IsUp;
+        public double BlockedSeconds { get; private set; }
+        public double DownSeconds => Availability?.DownSeconds ?? 0.0;
+        bool _interlocks;
+        bool _flowConfigured;
+        public bool FlowConfigured => _flowConfigured;
+
+        /// <summary> Applies the flow settings (interlock, availability, performance factor) to this machine; done once per machine by the coordinator </summary>
+        public void ConfigureFlow(FlowModelOptions o)
+        {
+            o ??= FlowModelOptions.Nameplate;
+            _flowConfigured = true;
+            _interlocks = o.Interlocks;
+            PerformanceFactor = Math.Clamp(o.ExcavatorPerformanceFactor, 0.05, 1.0);
+            Availability = o.UseAvailability
+                ? new MachineAvailability(o.ExcavatorMtbfHours, o.ExcavatorMttrHours, MachineAvailability.SeedFromId(Id) ^ (o.Seed * 0x2545F4914F6CDD1DUL))
+                : null;
+        }
+
         readonly List<double> _terraceFloors = new List<double>();
         float _slewDir = 1f;
         int _stationDir = 1;
@@ -189,8 +215,12 @@ namespace LigniteDesktop
             _activeCuttingContact = false;
             Z = store.SampleHeight(Pos.X, Pos.Y);
 
+            // 0. Failure or maintenance stop: the machine stands still (no travel, no cutting); the belts keep running and empty out
+            if (Availability != null && simDt > 0f && !Availability.Advance(simDt)) { IsBlockedDownstream = false; return; }
+
             // 1. Bandruecken downtime: wheel stopped, boom parked clear of the slope
             if (Phase == ExcavatorPhase.Bandruecken || _cooldown > 0f) {
+                IsBlockedDownstream = false;
                 Phase = ExcavatorPhase.Bandruecken;
                 float parkPitch = ComputeBoomPitchForTerrace(Spec, Z, Z + 4.0);
                 BoomPitch = MoveToward(BoomPitch, parkPitch, 0.045f * simDt);
@@ -274,7 +304,7 @@ namespace LigniteDesktop
             BoomPitch = MoveToward(BoomPitch, targetPitch, 0.045f * simDt);
 
             double capBankPerSec = Spec != null && Spec.CapacityLooseM3PerHour > 0
-                ? Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
+                ? PerformanceFactor * Spec.CapacityLooseM3PerHour / (SpreaderAgent.SwellFactor * 3600.0)
                 : double.PositiveInfinity;
             _lastCapBankPerSec = capBankPerSec;
 
@@ -305,7 +335,16 @@ namespace LigniteDesktop
             float airBudgetRad = MathF.Max(stripRad, 0.022f * simDt);
             int maxStrips = 32;
 
+            IsBlockedDownstream = false;
             while (maxStrips-- > 0 && (_digBudgetBankM3 > 0.0 || double.IsInfinity(_digBudgetBankM3))) {
+                // Interlock: the belt chain in front of the hopper is full, so digging stops until it has room again
+                if (_interlocks && net != null && !net.CanAcceptCut(Id)) {
+                    IsBlockedDownstream = true;
+                    BlockedSeconds += simDt;
+                    if (!double.IsInfinity(capBankPerSec))
+                        _digBudgetBankM3 = Math.Min(_digBudgetBankM3, capBankPerSec * 2.0); // no hoarding of dig capacity while waiting
+                    break;
+                }
                 bool reachedEnd = (_slewDir > 0 && _cutFrontSlew >= hi - 1e-4f) || (_slewDir < 0 && _cutFrontSlew <= lo + 1e-4f);
                 if (reachedEnd) break;
 
@@ -335,8 +374,9 @@ namespace LigniteDesktop
                     PassCutBankM3 += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
+                    // coal quality is sampled where the wheel cuts (centroid of the removed ring sector), not at the machine's stand
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
-                        ? coalAssayFn(Pos.X, Pos.Y, Z)
+                        ? WheelAssay(coalAssayFn, Pos, midWorld, rIn, rTerraceOut, ActiveTerraceFloorZ, window)
                         : null;
                     net?.EnqueueCut(delta, Id, AssignedSpreaderId,
                         assay?.cal, assay?.ash, assay?.sul);
@@ -411,6 +451,25 @@ namespace LigniteDesktop
                 }
             }
             Z = store.SampleHeight(Pos.X, Pos.Y);
+        }
+
+        /// <summary>
+        /// Samples <paramref name="assayFn"/> at the volume centroid of the ring sector the bucket wheel just cut: radius (2/3)(rOut^3 - rIn^3)/(rOut^2 - rIn^2)
+        /// from the stand along <paramref name="worldAngle"/>, half way up the cut window.
+        /// </summary>
+        public static (double cal, double ash, double sul)? WheelAssay(Func<double, double, double, (double cal, double ash, double sul)?> assayFn,
+            Vector2 stand, float worldAngle, double rIn, double rOut, double floorZ, double window)
+        {
+            var (x, y, z) = WheelPoint(stand, worldAngle, rIn, rOut, floorZ, window);
+            return assayFn(x, y, z);
+        }
+
+        /// <summary> Volume centroid of a ring sector cut by the wheel: the point where the coal quality of the cut is sampled </summary>
+        public static (double x, double y, double z) WheelPoint(Vector2 stand, double worldAngle, double rIn, double rOut, double floorZ, double window)
+        {
+            double r2 = rOut * rOut - rIn * rIn;
+            double r = r2 > 1e-9 ? (2.0 / 3.0) * (rOut * rOut * rOut - rIn * rIn * rIn) / r2 : 0.5 * (rIn + rOut);
+            return (stand.X + r * Math.Cos(worldAngle), stand.Y + r * Math.Sin(worldAngle), floorZ + 0.5 * window);
         }
 
         static float MoveToward(float current, float target, float maxDelta)
@@ -556,12 +615,17 @@ namespace LigniteDesktop
 
     public sealed class AutoMineCoordinator
     {
+        /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
+        public const int MaxExcavators = 8;
+        /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
+        public const int MaxSpreaders = 6;
         public bool IsActive { get; private set; }
         public bool HasMachines => Excavators.Count > 0 || Spreaders.Count > 0;
         public List<AutoExcavatorUnit> Excavators { get; } = new List<AutoExcavatorUnit>();
         public List<(string id, string label, SpreaderAgent agent, ConveyorSegment dumpBench)> Spreaders { get; } = new List<(string, string, SpreaderAgent, ConveyorSegment)>();
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
         readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
+        readonly HashSet<SpreaderAgent> _spreaderFlowApplied = new HashSet<SpreaderAgent>();
 
         public int GetSpreaderShiftCount(string spreaderId) =>
             !string.IsNullOrEmpty(spreaderId) && _spreaderShiftCountById.TryGetValue(spreaderId, out int c) ? c : 0;
@@ -573,6 +637,9 @@ namespace LigniteDesktop
 
         /// <summary> Terrain counters at the start of the current run; the mass balance of a run is measured against it. </summary>
         public MassBalanceBaseline RunBaseline { get; private set; }
+
+        /// <summary> Material-flow settings (interlocks, availability, performance factor); applied to each machine on its first step. Default: causal model with assumed values. </summary>
+        public FlowModelOptions Flow { get; set; } = new FlowModelOptions();
 
         void BeginRun(DgmTileStore store, ConveyorNetwork net)
         {
@@ -587,6 +654,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            _spreaderFlowApplied.Clear();
         }
 
         /// <summary>
@@ -703,7 +771,7 @@ namespace LigniteDesktop
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
 
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
             var pitMask = BuildPrimaryPitMask(store);
             Vector2 pitFloor = pitMask.PitFloor;
             const float step = 120f;
@@ -824,8 +892,8 @@ namespace LigniteDesktop
             _spreaderShiftCountById.Clear();
             if (store == null || store.Tiles == null) return "Load terrain first.";
 
-            excavatorCount = Math.Clamp(excavatorCount, 1, 4);
-            spreaderCount = Math.Clamp(spreaderCount, 1, 3);
+            excavatorCount = Math.Clamp(excavatorCount, 1, MaxExcavators);
+            spreaderCount = Math.Clamp(spreaderCount, 1, MaxSpreaders);
 
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);
@@ -1131,6 +1199,7 @@ namespace LigniteDesktop
             var touched = new HashSet<int>();
 
             foreach (var ex in Excavators) {
+                if (!ex.FlowConfigured) ex.ConfigureFlow(Flow);
                 ex.Step(simDt, realDt, store, net, touched, coalAssayFn);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
@@ -1138,6 +1207,12 @@ namespace LigniteDesktop
             net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
             foreach (var (sid, _, agent, bench) in Spreaders) {
+                if (!_spreaderFlowApplied.Contains(agent)) {
+                    _spreaderFlowApplied.Add(agent);
+                    agent.Availability = Flow.UseAvailability
+                        ? new MachineAvailability(Flow.SpreaderMtbfHours, Flow.SpreaderMttrHours, MachineAvailability.SeedFromId(sid) ^ (Flow.Seed * 0x2545F4914F6CDD1DUL) ^ 0xABCDEFUL)
+                        : null;
+                }
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
                 if (agent.ConsumePassWrapped()) {
