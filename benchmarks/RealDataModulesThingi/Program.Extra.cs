@@ -220,13 +220,17 @@ static partial class Program
                 row[name + "_edge_over_target_mean"] = MeanEdge(res) / target;
                 QualityWhere(res, name + "_qw_");
             }
-            // ablation of the quality gap (pre-registered: which single change removes the leftover slivers of the unguarded recipe?)
-            foreach (var (vn, vp, vq, vs) in new[] { ("p30", 30, 0.2, 0.5), ("q05", 10, 0.5, 0.5), ("q0", 10, 0.0, 0.5), ("s1", 10, 0.2, 1.0) }) {
-                var sw3 = Stopwatch.StartNew();
-                DMesh3 v = RemeshVariant(mesh, target, vp, vq, vs);
-                row["abl_" + vn + "_ms"] = sw3.ElapsedMilliseconds; row["abl_" + vn + "_tris"] = v.TriangleCount;
-                string vnc = MeshRobustRepair.NotCleanReason(v, true); if (vnc != "") row["abl_" + vn + "_not_clean"] = Head(vnc);
-                QualityWhere(v, "abl_" + vn + "_qw_");
+            // pass-count sweep of the guarded recipe (pre-registered: do 15/20/30 passes or a convergence stop reach pmp's sliver count with the guard clean, and at what time?), at the target and at 1.5x
+            foreach (double scale in new[] { 1.0, 1.5 }) {
+                double tg = target * scale; string sp = scale == 1.0 ? "" : "x15";
+                foreach (int passes in new[] { 10, 15, 20, 30, -1 }) {
+                    string vn = "sw" + sp + "_" + (passes < 0 ? "conv" : passes.ToString());
+                    var sw3 = Stopwatch.StartNew();
+                    DMesh3 v = GuardedSweep(mesh, tg, passes, out GuardedRemeshStatus vst, out int passesRun);
+                    row[vn + "_ms"] = sw3.ElapsedMilliseconds; row[vn + "_tris"] = v.TriangleCount; row[vn + "_status"] = vst.ToString(); row[vn + "_passes"] = passesRun;
+                    string vnc = MeshRobustRepair.NotCleanReason(v, true); if (vnc != "") row[vn + "_not_clean"] = Head(vnc);
+                    QualityWhere(v, vn + "_qw_");
+                }
             }
         } finally {
             try { System.IO.Directory.Delete(dir, true); } catch { }
@@ -236,6 +240,45 @@ static partial class Program
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
     // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
+    // GuardedRemesh (the work budget of the default) with passes passes, or with passes < 0 until the number of triangles below quality 0.05 has not fallen for two passes (at most 40)
+    static DMesh3 GuardedSweep(DMesh3 input, double target, int passes, out GuardedRemeshStatus status, out int passesRun)
+    {
+        var sw = Stopwatch.StartNew();
+        int run = 0;
+        Func<DMesh3, Remesher> make = m => {
+            var r = new Remesher(m);
+            r.SmoothSpeedT = 0.5;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(target);
+            return r;
+        };
+        Action<Remesher> doRun = r => {
+            run = 0;
+            int best = int.MaxValue, stale = 0;
+            int max = passes < 0 ? 40 : passes;
+            for (int k = 0; k < max; ++k) {
+                r.BasicRemeshPass(); run++;
+                if (sw.Elapsed.TotalSeconds > budgetS) break;
+                if (passes < 0) {
+                    int low = 0;
+                    foreach (int t in r.Mesh.TriangleIndices()) {
+                        Index3i tr = r.Mesh.GetTriangle(t);
+                        Vector3d a = r.Mesh.GetVertex(tr.a), b = r.Mesh.GetVertex(tr.b), c = r.Mesh.GetVertex(tr.c);
+                        double d = a.DistanceSquared(b) + b.DistanceSquared(c) + c.DistanceSquared(a);
+                        if (d > 0 && 4 * Math.Sqrt(3) * r.Mesh.GetTriArea(t) / d < 0.05) low++; else if (d <= 0) low++;
+                    }
+                    if (low < best) { best = low; stale = 0; } else if (++stale >= 2) break;
+                    if (low == 0) break;
+                }
+            }
+        };
+        DMesh3 mesh = new DMesh3(input);
+        status = GuardedRemesh.Run(mesh, make, doRun, 0, BudgetedRerunWork, out long gw);
+        passesRun = run;
+        return mesh;
+    }
+
     // Ablation variants of the unguarded recipe (same options as RemeshOnce mode 0, one thing changed): passes, MinTriangleQuality, smoothing speed
     static DMesh3 RemeshVariant(DMesh3 input, double target, int passes, double minQuality, double smooth)
     {
