@@ -692,6 +692,8 @@ namespace geometry3Sharp.Tests
             Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);
             Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamBaseDepthM)) < 0.5);
             int iRoof = Array.FindIndex(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);   // ascending boundaries: band k spans b[k]..b[k+1], so the coal band below the roof is iRoof - 1
+            var pt = st.Geology.PartingZ(300, 300);
+            Assert.Equal(zr0 - DgmTileStore.PartingTopDepthM, pt.top, 1); Assert.Equal(zr0 - DgmTileStore.PartingBottomDepthM, pt.bottom, 1);
             Assert.Equal(3, tc[iRoof - 1]); Assert.NotEqual(3, tc[iRoof]);
         }
 

@@ -107,6 +107,9 @@ namespace LigniteDesktop
                         if (store.Geology != null) {   // seam roof and base follow the loaded model; the other surfaces keep the depth table
                             if (d.DepthM == DgmTileStore.SeamRoofDepthM) zS = store.Geology.SeamZ(x, y).roofZ;
                             else if (d.DepthM == DgmTileStore.SeamBaseDepthM) zS = store.Geology.SeamZ(x, y).baseZ;
+                            else if (d.DepthM == DgmTileStore.PartingTopDepthM) { var pz = store.Geology.PartingZ(x, y); if (!double.IsNaN(pz.top)) zS = pz.top; }
+                            else if (d.DepthM == DgmTileStore.PartingBottomDepthM) { var pz = store.Geology.PartingZ(x, y); if (!double.IsNaN(pz.bottom)) zS = pz.bottom; }
+                            else if (d.DepthM == 12.0 && store.Geology.Layers[0].Base != null) zS = store.Geology.Layers[0].Base.Sample(x, y);
                         }
                         pos.Add(new Vector3((float)x, (float)y, (float)zS));
                         col.Add(d.Color);
@@ -1041,6 +1044,15 @@ namespace LigniteDesktop
             }
             bandClass = cls;
             return b.ToArray();
+        }
+
+        /// <summary> top and bottom of the first non-coal layer that lies between two coal layers (the parting), NaN if there is none </summary>
+        public (double top, double bottom) PartingZ(double x, double y)
+        {
+            int first = Layers.FindIndex(l => l.Cls == 3), last = Layers.FindLastIndex(l => l.Cls == 3);
+            for (int i = first + 1; first >= 0 && i < last; ++i)
+                if (Layers[i].Cls != 3) return (Layers[i].Top.Sample(x, y), BaseOf(Layers[i], x, y));
+            return (double.NaN, double.NaN);
         }
 
         public (double roofZ, double baseZ) SeamZ(double x, double y)
