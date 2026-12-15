@@ -90,6 +90,7 @@ static class Program
             return 0;
         }
         try {
+            MeshRobustRepair.ProbeCapture = (n, m3) => { if (!Captured.Exists(k => k.Key == n)) Captured.Add(new KeyValuePair<string, DMesh3>(n, new DMesh3(m3))); };
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
@@ -137,6 +138,7 @@ static class Program
     static readonly Stopwatch measureClock = Stopwatch.StartNew();
     static void Mark(string stage) { Console.Error.WriteLine("measure_stage " + stage + " t_ms=" + measureClock.ElapsedMilliseconds); }
 
+    static readonly List<KeyValuePair<string, DMesh3>> Captured = new List<KeyValuePair<string, DMesh3>>();   // (PROBE of #2602)
     static void Measure(Dictionary<string, object> row, DMesh3 mesh0, DMesh3 result, double diag, double budget)
     {
         measureClock.Restart();
@@ -220,12 +222,7 @@ static class Program
         
         }
         FarStats("", result);
-        {   // the repair stage alone (no exact resolve): is the far surface made there?
-            var r2 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = true, ExactResolve = false };
-            bool ok2 = r2.Apply();
-            row["noexact_ok"] = ok2; row["noexact_path"] = r2.ResultPath.ToString(); row["noexact_tris"] = r2.Mesh?.TriangleCount ?? 0;
-            if (ok2 && r2.Mesh != null && r2.Mesh.TriangleCount > 0) FarStats("noexact_", r2.Mesh);
-        }
+        foreach (var kv in Captured) FarStats(kv.Key + "_", kv.Value);
         // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
         // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
         Mark("wn_matrix");
