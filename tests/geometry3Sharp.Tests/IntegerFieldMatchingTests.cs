@@ -96,5 +96,20 @@ namespace geometry3Sharp.Tests
             o.WriteLine(name + ": ok " + ok + " " + sm.Failure + " cones " + im.Cones + " seam edges " + sm.SeamEdgeCount + " classes " + sm.Classes + " flipped faces " + sm.FlippedFaces + "/" + m.TriangleCount + " flipped area " + sm.FlippedAreaShare.ToString("P3") + " max seam residual " + sm.MaxSeamResidual.ToString("E1"));
             Assert.True(ok);
         }
+
+        [Fact]
+        public void SeamlessMap_Sphere_IsFoldFree_AndTheOtherRotationSenseFolds()
+        {
+            DMesh3 m = Shape("sphere");
+            var cf = new CrossField(m); Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            var im = new IntegerFieldMatching(m); Assert.True(im.Compute(cf));
+            double sumEdge = 0; foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); sumEdge += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
+            double h = 2 * sumEdge / m.EdgeCount;
+            var good = new SeamlessMapSolve(im, h); Assert.True(good.Compute());
+            Assert.Equal(0, good.FlippedFaces);
+            var bad = new SeamlessMapSolve(im, h) { RotationSenseForTest = -1 }; Assert.True(bad.Compute());
+            o.WriteLine("mutant: flipped faces " + bad.FlippedFaces + " area " + bad.FlippedAreaShare.ToString("P2") + " energy-free seam residual " + bad.MaxSeamResidual.ToString("E1"));
+            Assert.True(bad.FlippedAreaShare > 0.01, "the mutant must fold at least 1 % of the area, got " + bad.FlippedAreaShare);
+        }
     }
 }

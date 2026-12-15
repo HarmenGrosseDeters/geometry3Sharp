@@ -17,6 +17,8 @@ namespace gs
     {
         public readonly DMesh3 Mesh; readonly IntegerFieldMatching im; readonly double h;
         public double Penalty = 1e6;
+        /// <summary> (tests) -1 flips the rotation sense of the seam transitions: a hand mutant that must fold the map </summary>
+        internal int RotationSenseForTest = 1;
         public string Failure;
         public int Classes, SeamEdgeCount;
         public double[] CornerU, CornerV;       // per corner 3 t + k
@@ -102,7 +104,7 @@ namespace gs
                 for (int s = 0; s < 2; ++s) {
                     int v = s == 0 ? ev.a : ev.b;
                     int A = X(ClassOfCorner[cornerOf(t2, v)]), B = X(ClassOfCorner[cornerOf(t1, v)]), C = T(i);
-                    AddPenalty(chol, A, B, C, -rho, Penalty);
+                    AddPenalty(chol, A, B, C, -rho * RotationSenseForTest, Penalty);
                 }
             }
             // gauge: the first class at the origin
@@ -118,7 +120,7 @@ namespace gs
                 int rho = im.PLift[e] + Psi[et.a] - Psi[et.b];
                 for (int s = 0; s < 2; ++s) {
                     int v = s == 0 ? ev.a : ev.b; int c1 = cornerOf(et.a, v), c2 = cornerOf(et.b, v);
-                    Rot(-rho, CornerU[c1], CornerV[c1], out double rx, out double ry);
+                    Rot(-rho * RotationSenseForTest, CornerU[c1], CornerV[c1], out double rx, out double ry);
                     double ex = CornerU[c2] - rx - x[T(i)], ey = CornerV[c2] - ry - x[T(i) + 1];
                     MaxSeamResidual = Math.Max(MaxSeamResidual, Math.Max(Math.Abs(ex), Math.Abs(ey)));
                 }
