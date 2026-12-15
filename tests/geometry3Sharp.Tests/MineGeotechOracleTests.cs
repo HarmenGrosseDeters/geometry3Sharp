@@ -195,6 +195,122 @@ namespace geometry3Sharp.Tests
             Assert.InRange(res.StrengthReductionFactor / fsRef, 0.6, 1.6);
         }
 
+
+        // ---------------- E1-E3 elasto-plastic strength reduction, undrained slopes ----------------
+        // Slope of height H, angle beta, depth ratio D (rigid base at D*H below the toe), 2 H behind the crest and 4 H in front of the toe; plane strain by y rollers.
+        static TetMesh3 SlopeMesh(double H, double betaDeg, double D, double cell, out double lx)
+        {
+            double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0);
+            lx = 2 * H + run + 4 * H; double lz = (D + 1.0) * H;
+            int nx = (int)Math.Round(lx / cell), nz = (int)Math.Round(lz / cell);
+            var box = BuildBoxStatic(nx, 2, nz, lx, 2.0 * cell, lz);
+            var mesh = new TetMesh3(); var remap = new Dictionary<int, int>();
+            int Map(int v) { if (!remap.TryGetValue(v, out int m)) { m = mesh.Vertices.Count; remap[v] = m; mesh.Vertices.Add(box.Vertices[v]); } return m; }
+            double xCrest = 2 * H, toeZ = D * H;
+            foreach (var t in box.Tets) {
+                Vector3d a = box.Vertices[t.a], b = box.Vertices[t.b], c = box.Vertices[t.c], d = box.Vertices[t.d];
+                double cx = 0.25 * (a.x + b.x + c.x + d.x), cz = 0.25 * (a.z + b.z + c.z + d.z);
+                double ground = cx <= xCrest ? lz : cx >= xCrest + run ? toeZ : lz - (cx - xCrest) * H / Math.Max(run, 1e-9);
+                if (cz > ground) continue;
+                mesh.Tets.Add(new Index4i(Map(t.a), Map(t.b), Map(t.c), Map(t.d)));
+            }
+            return mesh;
+        }
+
+        static TetMesh3 BuildBoxStatic(int nx, int ny, int nz, double lx, double ly, double lz)
+        {
+            var mesh = new TetMesh3();
+            int Id(int i, int j, int k) => (k * (ny + 1) + j) * (nx + 1) + i;
+            for (int k = 0; k <= nz; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i)
+                mesh.Vertices.Add(new Vector3d(lx * i / nx, ly * j / ny, lz * k / nz));
+            int[,] perms = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+            for (int k = 0; k < nz; ++k) for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) for (int p = 0; p < 6; ++p) {
+                int[] cur = { i, j, k }; var v = new int[4]; v[0] = Id(i, j, k);
+                for (int s = 0; s < 3; ++s) { cur[perms[p, s]] += 1; v[s + 1] = Id(cur[0], cur[1], cur[2]); }
+                int vc = v[2], vd = v[3];
+                if ((mesh.Vertices[v[1]] - mesh.Vertices[v[0]]).Cross(mesh.Vertices[vc] - mesh.Vertices[v[0]]).Dot(mesh.Vertices[vd] - mesh.Vertices[v[0]]) < 0) { vc = v[3]; vd = v[2]; }
+                mesh.Tets.Add(new Index4i(v[0], v[1], vc, vd));
+            }
+            return mesh;
+        }
+
+        static double EpFactor(double H, double beta, double D, double cell, double cu, double gamma, double phiDeg = 0.0, double E = 100_000.0, double nu = 0.3)
+        {
+            var mesh = SlopeMesh(H, beta, D, cell, out _);
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, cu, phiDeg, E, nu), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlastic(mesh, props, null);
+            Assert.True(r.Ok, r.Error);
+            Console.WriteLine($"EP H={H} beta={beta} D={D} cell={cell} tets={mesh.Tets.Count}: F={r.StrengthReductionFactor:F3} iters={r.Iterations} {r.SolveMs:F0} ms");
+            return r.StrengthReductionFactor;
+        }
+
+        [Fact]
+        public void E_ElastoPlasticSsr_CoarseSmoke_UndrainedSlope10Deg()
+        {
+            // cheap member of E2 (cell 5 m, about 1 s): the coarse mesh is only required to land in a wide band; the registered 5 % is checked by the Nightly test
+            double fsRef = 6.5 * 40.0 / (20.0 * 10.0);
+            double f = EpFactor(10.0, 10.0, 3.0, 5.0, 40.0, 20.0);
+            Assert.InRange(f / fsRef, 0.8, 1.35);
+        }
+
+        // Nightly: each case runs 400-1000 stress iterations per bisection step on 5-15k tets (10-35 s); the registered 5 % needs the cell sizes below.
+        [Trait("Category", "Nightly")]
+        [Theory]
+        [InlineData(10.0, 3.0, 6.5)]     // E2
+        [InlineData(10.0, 2.0, 7.9)]     // E3
+        public void E_UndrainedSlopes_ElastoPlasticSsr_MatchesPublishedStabilityNumbers(double beta, double D, double N)
+        {
+            double H = 10.0, cu = 40.0, gamma = 20.0;
+            double fsRef = N * cu / (gamma * H);
+            Assert.InRange(EpFactor(H, beta, D, 2.5, cu, gamma) / fsRef, 0.95, 1.05);
+        }
+
+        // E1 vertical cut: REGISTERED 5 % IS NOT MET. Measured (cell 5 / 2.5 / 1.25 m): 1.160 / 1.046 / 0.992 against 0.766 (+51 / +37 / +30 %), first-order convergence
+        // from above (P1 tets, corner singularity at the toe). The test pins the characterisation (monotone, finest mesh within +35 %) so a regression shows; the oracle stays failed in the doc.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void E1_VerticalCut_ElastoPlasticSsr_ConvergesFromAboveButMissesTheRegisteredTolerance()
+        {
+            double fsRef = 3.83 * 40.0 / (20.0 * 10.0);
+            double f5 = EpFactor(10.0, 90.0, 3.0, 5.0, 40.0, 20.0), f25 = EpFactor(10.0, 90.0, 3.0, 2.5, 40.0, 20.0), f125 = EpFactor(10.0, 90.0, 3.0, 1.25, 40.0, 20.0);
+            Assert.True(f5 > f25 && f25 > f125 && f125 > fsRef);
+            Assert.InRange(f125 / fsRef, 1.0, 1.35);
+            Assert.True(f25 / fsRef > 1.05, "if this fails the solver now meets the registered E1 tolerance on the 2.5 m mesh: update the doc and test");
+        }
+
+
+        // ---------------- C2 coupling: pumping -> Darcy head -> pore pressure -> factor of safety ----------------
+        [Fact]
+        public void C2_PumpingDrawdown_RaisesTheFactorOfSafety_AndTheNumericChainMatchesTheAnalyticThiemChain()
+        {
+            double K = 1e-4, b = 20.0, T = K * b, rw = 0.5, R = 3000.0, hR = 30.0, hw = 10.0;
+            var rm = BuildRadial(rw, R, 48, 24, 1, b);
+            var mesh = rm.Mesh; int nv = mesh.Vertices.Count;
+            var tetK = Enumerable.Repeat(K, mesh.Tets.Count).ToArray();
+            var dn = new List<int>(); var dh = new List<double>();
+            for (int k = 0; k <= 1; ++k) for (int j = 0; j < rm.NTheta; ++j) { dn.Add(rm.Id(0, j, k)); dh.Add(hw); dn.Add(rm.Id(rm.Nr, j, k)); dh.Add(hR); }
+            double[] h = DarcyGroundwater.SolveSteadyDarcy(mesh, tetK, dn, dh, new double[nv], null, null, 1, 0.05, out _, out _, out _, out bool conv);
+            Assert.True(conv);
+
+            double HeadNumeric(double r) {   // log-linear between ring nodes on the theta = 0 ray
+                int i = 0; while (i < rm.Nr - 1 && rm.Radii[i + 1] < r) ++i;
+                double w = Math.Log(r / rm.Radii[i]) / Math.Log(rm.Radii[i + 1] / rm.Radii[i]);
+                return (1 - w) * h[rm.Id(i, 0, 0)] + w * h[rm.Id(i + 1, 0, 0)];
+            }
+            double HeadThiem(double r) => hw + (hR - hw) * Math.Log(r / rw) / Math.Log(R / rw);
+
+            double beta = 15.0 * Math.PI / 180.0, tanB = Math.Tan(beta), gamma = 19.0, hv = 6.0;
+            double Fs(Func<double, double> head) => SlopeStability3D.EvaluateColumns3D(20, -40, 80, 40, 120, 16,
+                (x, y) => 36.0 - (x - 20) * tanB, (x, y) => 36.0 - (x - 20) * tanB - hv, 0.0,
+                (_, _, _) => (gamma, 0.0, 30.0),
+                (x, y, zb) => 9.81 * Math.Max(0.0, head(Math.Sqrt(x * x + y * y)) - zb), DesignSituation.Transient_BS_T).BishopFs;
+
+            double fsNumeric = Fs(HeadNumeric), fsAnalytic = Fs(HeadThiem), fsUnpumped = Fs(_ => hR);
+            Console.WriteLine($"C2 FS numeric {fsNumeric:F4} analytic {fsAnalytic:F4} unpumped {fsUnpumped:F4}");
+            Assert.InRange(fsNumeric / fsAnalytic, 0.995, 1.005);
+            Assert.True(fsAnalytic > fsUnpumped + 0.05, "pumping must raise the safety factor");
+        }
+
         static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
         {
             var mesh = new TetMesh3();
