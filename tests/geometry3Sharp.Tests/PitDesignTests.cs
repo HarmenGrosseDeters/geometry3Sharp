@@ -96,10 +96,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Design_RefusesWhatTheMachineCannotWorkOrTheBeltCannotClimb()
         {
-            Assert.False(Make(tweak: p => p.BermWidthM = 50).Valid);                      // below the working minimum
-            Assert.False(Make(tweak: p => p.BenchHeightM = 45).Valid);                    // above 1.8 wheel diameters
-            Assert.False(Make(radius: 100).Valid);                                        // floor too small for the stand-off and the belt
-            Assert.False(Make(tweak: p => { p.BenchHeightM = 38; p.BatterDeg = 60; p.BermWidthM = 126.4; p.BeltMaxGradeDeg = 5; }).Valid);   // slope belt steeper than the belt limit
+            Assert.Contains(Make(tweak: p => p.BermWidthM = 50).Issues, i => i.Contains("below the working minimum"));
+            Assert.Contains(Make(tweak: p => p.BenchHeightM = 45).Issues, i => i.Contains("maximum bench"));
+            Assert.Contains(Make(radius: 100).Issues, i => i.Contains("floor is too small"));
+            Assert.Contains(Make(tweak: p => { p.BenchHeightM = 38; p.BatterDeg = 60; p.BermWidthM = 126.4; p.BeltMaxGradeDeg = 5; }).Issues, i => i.Contains("slope belt"));
+            Assert.Throws<ArgumentException>(() => new PitFloor(new List<(double, double)> { (0, 0), (10, 0), (1, 1), (0, 10) }, 3, 3));   // not convex
             Assert.True(Make().Valid);
         }
 
@@ -316,6 +317,16 @@ namespace geometry3Sharp.Tests
             foreach (var blk in model.Blocks.Where(k => k.Bench < 4)) {
                 foreach (var p in blk.Predecessors) Assert.True(end[p] <= start[blk.Id] + 1e-9);
             }
+            // the lead: the predecessor in the bench above lies one cycle (in bands) ahead, or at the last band of that sector
+            int lead = (int)Math.Ceiling(design.CycleM / model.BandM);
+            Assert.True(lead >= 2);
+            foreach (var blk in model.Blocks.Where(k => k.Bench < 4)) {
+                var above = blk.Predecessors.Select(i => model.Blocks[i]).Where(a => a.Bench == blk.Bench + 1 && a.Sector == blk.Sector).ToList();
+                if (above.Count == 0) continue;
+                var bands = model.Blocks.Where(a => a.Bench == blk.Bench + 1 && a.Sector == blk.Sector).Select(a => a.Band).ToList();
+                int want = bands.Where(bd => bd <= Math.Min(bands.Max(), blk.Band + lead)).Max();
+                Assert.Equal(want, above.Single().Band);
+            }
             // one machine at a time, no overlap
             for (int m = 0; m < machines.Length; ++m) {
                 var mine = sched.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH).ToList();
@@ -424,11 +435,20 @@ namespace geometry3Sharp.Tests
             var cand = model.ToBenchCandidate(blk);
             Assert.True(cand.BenchLine.Count >= 2);
             Assert.NotEmpty(cand.Stations);
-            Assert.Equal(model.BandM / design.P.SliceDepthM, cand.Options.Slices, 0);
+            Assert.Equal((int)Math.Round(model.BandM / design.P.SliceDepthM), cand.Options.Slices);
             Assert.True(cand.Options.FaceRight);
             Assert.Equal(design.P.BenchHeightM, cand.Options.HighWindow, 3);
             // the face line lies at the block's inner band edge
             foreach (var p in cand.BenchLine) Assert.Equal(blk.DLo, design.Floor.SignedDistance(p.X, p.Y), 1);
+            // every block gives a usable candidate or none at all (the innermost bands lie below the floor's deepest point)
+            int usable = 0;
+            foreach (var any in model.Blocks) {
+                var c = model.ToBenchCandidate(any);
+                if (c == null) continue;
+                ++usable;
+                Assert.True(c.BenchLine.Count >= 2 && c.Stations.Count > 0, $"block {any.Id} bench {any.Bench} band {any.Band}");
+            }
+            Assert.True(usable > model.Blocks.Count / 2);
         }
     }
 }

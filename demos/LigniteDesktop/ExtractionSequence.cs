@@ -115,7 +115,7 @@ namespace LigniteDesktop
                         }
                         if (coalSample != null) {
                             var cs = coalSample(x, y, hi, lo);
-                            if (cs.HasValue && cs.Value.ThicknessM > 0) {
+                            if (cs.HasValue && cs.Value.ThicknessM > 0) {   // with a sample but no classifier the coal volume stays 0: pass both
                                 double tonnes = cs.Value.ThicknessM * area * DgmTileStore.ClassDensity[3];
                                 blk.CoalTonnes += tonnes;
                                 blk.CalMJPerKgTimesT += cs.Value.CalorificMJPerKg * tonnes;
@@ -174,7 +174,8 @@ namespace LigniteDesktop
         static bool ArcsOverlap(double lo, double hi, double s, double e)
         {
             if (e - s >= 2 * Math.PI) return true;
-            for (int k = -2; k <= 2; ++k) {
+            int k0 = (int)Math.Floor((lo - e) / (2 * Math.PI)), k1 = (int)Math.Ceiling((hi - s) / (2 * Math.PI));
+            for (int k = k0; k <= k1; ++k) {
                 double a = s + k * 2 * Math.PI, b = e + k * 2 * Math.PI;
                 if (hi > a && lo < b) return true;
             }
@@ -185,14 +186,19 @@ namespace LigniteDesktop
 
         /// <summary>
         /// The block as a bench candidate of the demo (<see cref="AutoMineCoordinator.StartOptimized"/> takes a list of these): the face line at the block's
-        /// inner band edge over its sector, one pass per slice of the band.
+        /// inner band edge over its sector, one pass per slice of the band. Null if the block has no reachable face line.
         /// </summary>
         public BenchCandidatePlan ToBenchCandidate(PitBlock b)
         {
-            var line = Design.BenchLine(b.DLo, b.ThetaLo, b.ThetaHi);
+            // the innermost bands reach below the floor's deepest point, where no face line exists: start the line 1 m inside the reachable level set
+            double sd0 = Design.Floor.SignedDistance(Design.Floor.Cx, Design.Floor.Cy);
+            double d = Math.Max(b.DLo, sd0 + 1.0);
+            if (d >= b.DHi) return null;
+            var line = Design.BenchLine(d, b.ThetaLo, b.ThetaHi);
+            if (line.Count < 2) return null;
             int slices = Math.Max(1, (int)Math.Round(BandM / Design.P.SliceDepthM));
             var opts = PitDesign.OptionsFor(Design.P, slices);
-            var passes = line.Count >= 2 ? MiningPlan.Build(line, opts) : new List<MiningPass>();
+            var passes = MiningPlan.Build(line, opts);
             var stations = new List<Station>();
             foreach (var p in passes) stations.AddRange(p.Stations);
             return new BenchCandidatePlan {
@@ -268,7 +274,8 @@ namespace LigniteDesktop
                 }
                 if (best < 0) throw new InvalidOperationException("the precedence graph has a cycle");
                 double start = Math.Max(t, bestReady);
-                double dur = blocks[best].VolumeBankM3 / Math.Max(1e-9, machines[m].RateBankM3PerHour);
+                if (!(machines[m].RateBankM3PerHour > 0)) throw new ArgumentException("machine rates must be positive");
+                double dur = blocks[best].VolumeBankM3 / machines[m].RateBankM3PerHour;
                 end[best] = start + dur; assigned[best] = true; --left;
                 free[m] = end[best]; lastBench[m] = blocks[best].Bench;
                 sched.MachineBusyH[m] += dur;

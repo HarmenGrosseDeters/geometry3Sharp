@@ -31,6 +31,10 @@ namespace LigniteDesktop
             for (int i = 0; i < ccw.Count; ++i) { _x[i] = ccw[i].X; _y[i] = ccw[i].Y; }
             for (int i = 0; i < _x.Length; ++i) { int j = (i + 1) % _x.Length; area2 += _x[i] * _y[j] - _x[j] * _y[i]; }
             if (!(area2 > 0)) throw new ArgumentException("the floor polygon must be counter-clockwise");
+            for (int i = 0; i < _x.Length; ++i) {
+                int j = (i + 1) % _x.Length, k = (i + 2) % _x.Length;
+                if ((_x[j] - _x[i]) * (_y[k] - _y[j]) - (_y[j] - _y[i]) * (_x[k] - _x[j]) < -1e-9) throw new ArgumentException("the floor polygon must be convex");
+            }
             Cx = cx; Cy = cy;
             double m = 0;
             for (int i = 0; i < _x.Length; ++i) m = Math.Max(m, Math.Sqrt((_x[i] - cx) * (_x[i] - cx) + (_y[i] - cy) * (_y[i] - cy)));
@@ -286,13 +290,14 @@ namespace LigniteDesktop
                     while (true) {
                         q = PointAt(theta + hiA, dNew, zNew);
                         if (!q.HasValue) { Issues.Add($"ramp {b.Index}: path leaves the design"); return; }
-                        if (prev.PlanDistance(q.Value) >= target || hiA > 1.0) break;
+                        if (prev.PlanDistance(q.Value) >= target) break;
+                        if (hiA > 1.0) { Issues.Add($"ramp {b.Index}: no point at the design grade within one radian of the last point"); return; }
                         loA = hiA; hiA *= 2;
                     }
                     for (int it = 0; it < 60; ++it) {
                         double mid = 0.5 * (loA + hiA);
                         var qm = PointAt(theta + mid, dNew, zNew);
-                        if (!qm.HasValue) break;
+                        if (!qm.HasValue) { Issues.Add($"ramp {b.Index}: path leaves the design"); return; }
                         if (prev.PlanDistance(qm.Value) < target) loA = mid; else hiA = mid;
                     }
                     q = PointAt(theta + hiA, dNew, zNew);
@@ -301,6 +306,7 @@ namespace LigniteDesktop
                     prev = q.Value;
                     pts.Add(prev);
                 }
+                if (z < b.CrestZ - 1e-9) { Issues.Add($"ramp {b.Index}: did not reach the crest height"); return; }
                 var ramp = new PitRamp {
                     Bench = b.Index, Centreline = pts.ToArray(), WidthM = P.RampWidthM,
                     DesignGradeDeg = Math.Atan(g) * 180.0 / Math.PI, StartTheta = theta0, EndTheta = theta, LengthM = length

@@ -32,9 +32,24 @@ Each check is a test in `PitDesignTests` and is measured from points or cells, n
 | C11 | Stripping ratio, coal volume and tonnage-weighted quality against an oracle on a flat seam; period sums equal the totals | 1 %; 1e-3 |
 | C12 | Invariance: translation by whole cells and bands with a datum shift of 500 m; rotation by 90 deg | 1e-4 / 2e-6 relative |
 
-Hand mutants applied (each must make at least one test fail): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density. Results are in the PR.
+Hand mutants applied (each must make at least one test fail): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density, no lead of the bench above. All 13 are killed (two survived first and got new assertions).
 
-## 3. Weakest points
+## 3. Run on real Hambach terrain (2026-12-15)
+
+The demo's own loader (`DgmTileStore.DownloadHambach1mAsync(6)`, 6 x 6 km DGM1, nothing committed) with a 350 m floor, 30 m benches (19 benches down to the pit's lowest point), 25 m cells, 120 m bands, 3 machines at 5,000 bank m3/h. Probe: `spikes/pit-design/ZzPitRealProbe.cs.txt` in the project files.
+
+| Check | Result on real terrain |
+|---|---|
+| C1-C7 (design only, terrain independent) | hold; belt maximum 10.3 deg, haul route maximum 2.86 deg |
+| C8 conservation | holds (block volumes = terrain minus design, 3e-16); the Steiner oracle needs a flat terrain, so it does not apply |
+| C9 column precedence | 0 violations in 3,405 columns (design at the pit floor) and 0 in 81,742 (window centre) |
+| C11 class partition | holds (8e-16); stripping ratio 7.6 m3/t at the pit floor (public figure about 6.2) |
+| C12 invariance | not run on real terrain |
+| Fit to the real pit | **fails**: the design is not fitted to the existing pit. The real pit is about 2.9 km in radius, so a 350 m floor with 165 m cycles mostly cuts surface the pit has already removed, and at the pit centre the design reaches outside the 6 km window |
+
+The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is not the real one. A realistic run needs a floor outline and bench levels fitted to the existing pit (next step).
+
+## 4. Weakest points
 
 1. **Generic, not Rhenish.** Equal benches, one batter and one berm width all around, a convex floor, no non-working end slopes (real pits are steeper where nothing is mined), no sources for berm width or working slope (see `MINE_DIGITAL_TWIN.md` section 5). The pit is plausible, not true.
 2. **Ramps are final-design haul routes.** Their construction time is not sequenced; blocks in the ramp footprint are only ordered last of their lower bands. Ramp batters are not booked.
