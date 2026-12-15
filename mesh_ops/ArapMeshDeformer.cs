@@ -25,7 +25,7 @@ namespace g3
             /// Must be 0 or finite and positive.
             /// </summary>
             public double EnergyTolerance = 0;
-            /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0.</summary>
+            /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
             public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;

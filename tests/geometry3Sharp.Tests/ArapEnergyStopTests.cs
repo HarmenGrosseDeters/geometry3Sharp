@@ -105,6 +105,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void On_ResultIsFiniteAndClosedAndARigidMotionStopsWithSuccess()
+        {
+            DMesh3 mesh = Bar(out var h, 7);
+            var d = new ArapMeshDeformer(mesh); d.Options.MaxIterations = 400; d.Options.EnergyTolerance = 1e-5;
+            var res = d.Compute(h);
+            Assert.Equal(ArapMeshDeformer.Status.Success, res.Status);
+            Assert.True(res.Mesh.IsClosed()); Assert.Equal(mesh.VertexCount, res.Mesh.VertexCount); Assert.Equal(mesh.TriangleCount, res.Mesh.TriangleCount);
+            foreach (int v in res.Mesh.VertexIndices()) Assert.True(res.Mesh.GetVertex(v).IsFinite);
+            // a rigid motion of all the handles of one end rotated as a whole: the energy is (about) 0, the relative test must still end the solve with Success
+            var rigid = new Dictionary<int, Vector3d>(); var rot = Quaterniond.AxisAngleD(Vector3d.AxisY, 20); var box = mesh.GetBounds();
+            foreach (int v in mesh.VertexIndices()) { Vector3d p = mesh.GetVertex(v); if (p.x <= box.Min.x + 0.1 * box.Width || p.x >= box.Max.x - 0.1 * box.Width) rigid[v] = rot * p; }
+            var d2 = new ArapMeshDeformer(mesh); d2.Options.MaxIterations = 400; d2.Options.EnergyTolerance = 1e-5;
+            var rr = d2.Compute(rigid);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rr.Status);
+            foreach (int v in rr.Mesh.VertexIndices()) Assert.True(rr.Mesh.GetVertex(v).IsFinite);
+        }
+
+        [Fact]
         public void InvalidValues_AreInvalidInput_AndOnlyWhenTheStopIsOn()
         {
             DMesh3 mesh = Bar(out var h);
