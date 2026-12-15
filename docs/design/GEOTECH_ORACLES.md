@@ -125,3 +125,15 @@ not Mohr-Coulomb; the stress iteration is the initial-stress method with a fixed
 Locking was the cause of the unsafe-side error: P1 stalls above the reference on every refinement, P2 converges. The 300 m section of section 5 had a failed oracle because the independent
 reference circle (radius 340 m) did not fit the domain; with a 600 m section the P1 error is +19 % and the P2 error +6 %. The kill rule of section 6 did not trigger (P2 within 10 % on E1 and E4).
 Not yet done: the elasto-plastic P2 solver stays **unwired** (E3 open); cost is high (8 s to 2 min for 1-10k tets), so all P2 oracles are Nightly.
+
+## 8. Assumed seam table (lignite demo)
+
+`DgmTileStore.SeamRoofDepthM / PartingTopDepthM / PartingBottomDepthM / SeamBaseDepthM` (347 / 372 / 376 / 417 m below the reference horizon) are the single source of the Hauptfloez
+in the layer table, the shader, the slice optimizer, the plan model and the tet block model. **Assumed**, labelled so in code (`SeamBasis`), the UI section and here.
+Facts used (facts only, no table or figure copied): the main seam is about 70 m thick, Garzweiler and Frimmersdorf seams compact and Morken split off and not workable (Clostermann 2024,
+planning and mining-law feasibility study for NEULAND HAMBACH, no licence stated); seams up to 100 m (de.wikipedia.org, Tagebau Hambach, CC BY-SA); the pit floor about -280 m NHN with a
+minimum of about -325 m (DGM1) and still in coal. No open table of seam elevations was found (Geologischer Dienst NRW FGRW 29 is metadata only and flagged non-open; ModGeb3D holds model outlines only).
+The 4 m parting is an assumption, and the published 3 deg north-east dip is not modelled (the horizon dip is the older demo value).
+**Circularity:** the roof is chosen so that the real pit floor lies in coal, so a stripping-ratio or coal-volume check against this seam is a plausibility check, not a validation.
+`AssumedSeamTableTests` checks the table and, with `G3_REAL_TERRAIN=1`, that the pit minimum of the loaded block lies inside the seam (here: minimum -251 m NHN at the window edge, seam -206 .. -276 m NHN
+at that point; the window cuts the pit off, so this block does not reach the -325 m minimum).

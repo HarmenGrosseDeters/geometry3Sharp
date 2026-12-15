@@ -318,7 +318,7 @@ namespace geometry3Sharp.Tests
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 80.0);
             var boreholes = SeamBlockModelBuilder.GenerateSyntheticBoreholes(
                 0.0, 0.0, store.WidthMetres, store.HeightMetres,
-                (x, y) => (store.LocalHorizonZRef(x, y) - 380.0, store.LocalHorizonZRef(x, y) - 445.0),
+                (x, y) => (store.LocalHorizonZRef(x, y) - DgmTileStore.SeamRoofDepthM, store.LocalHorizonZRef(x, y) - DgmTileStore.SeamBaseDepthM),
                 12, seed: 42);
             var model = new SeamTetBlockModel { Seed = 42, Status = SeamBlockModelStatus.Ok };
             model.Boreholes.AddRange(boreholes);

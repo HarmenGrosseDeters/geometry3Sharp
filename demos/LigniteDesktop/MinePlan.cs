@@ -397,7 +397,7 @@ namespace LigniteDesktop
                     double x = (i + 0.5) * (w / gn);
                     double zSurf = store.SampleHeight(x, y);
                     double zRef = store.LocalHorizonZRef(x, y);
-                    double zSeamBase = zRef - 445.0;
+                    double zSeamBase = zRef - DgmTileStore.SeamBaseDepthM;
                     double dd = SampleDrawdown(x, y, totalDays);
                     ddSum += dd;
                     if (dd > maxDd) maxDd = dd;
@@ -412,8 +412,8 @@ namespace LigniteDesktop
                             double zTop = zSurf - p * dzStep;
                             double zBot = zTop - dzStep;
                             double d0 = zRef - zTop, d1 = zRef - zBot;
-                            double coalH = Math.Max(0.0, Math.Min(d1, 405.0) - Math.Max(d0, 380.0))
-                                         + Math.Max(0.0, Math.Min(d1, 445.0) - Math.Max(d0, 409.0));
+                            double coalH = Math.Max(0.0, Math.Min(d1, DgmTileStore.PartingTopDepthM) - Math.Max(d0, DgmTileStore.SeamRoofDepthM))
+                                         + Math.Max(0.0, Math.Min(d1, DgmTileStore.SeamBaseDepthM) - Math.Max(d0, DgmTileStore.PartingBottomDepthM));
                             double obH = Math.Max(0.0, dzStep - coalH);
                             obPerSlice[p] += obH * cellArea;
                             coalPerSlice[p] += coalH * cellArea;

@@ -30,17 +30,17 @@ namespace LigniteDesktop
     /// (Zwischenmittel) and the base of the Quaternary cover. Depths are those of the demo's layer table (<c>DgmTileStore.Layers</c>), which approximates the
     /// Lower Rhine lignite succession; they are not surveyed Hambach horizons. Published anchors: Quaternary gravel and sand 10-12 m, Tertiary sands about
     /// 300 m with clay layers, one main seam about 60-70 m thick (steinkern.de excursion report on the Hambach pit), lowest point 411 m below the rim
-    /// (de.wikipedia.org/wiki/Tagebau_Hambach). The seam roof at 380 m, the 4 m parting and the sub-layer sequence are assumptions of this demo. The surfaces follow the regional dip and the Erftsprung-style throw of
+    /// (de.wikipedia.org/wiki/Tagebau_Hambach). The seam roof depth (anchored so that the real pit floor lies in coal, see DgmTileStore.SeamRoofDepthM), the 4 m parting and the sub-layer sequence are assumptions of this demo. The surfaces follow the regional dip and the Erftsprung-style throw of
     /// <see cref="DgmTileStore.LocalHorizonZRef"/>, so the throw of the fault shows as a step.
     /// </summary>
     public static class GeologySurfaces
     {
         public static readonly GeoSurfaceDef[] Defs = {
             new GeoSurfaceDef { Name = "Base of the Quaternary (overburden cover)", DepthM = 12.0,  Color = new Vector3(0.55f, 0.75f, 0.30f), Basis = "published: Quaternary 10-12 m" },
-            new GeoSurfaceDef { Name = "Seam roof (main seam top)",          DepthM = 380.0, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = "assumed (published: Tertiary sands about 300 m, pit 411 m deep)" },
-            new GeoSurfaceDef { Name = "Parting top",                 DepthM = 405.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Parting bottom",                DepthM = 409.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = 445.0, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = "assumed (published: seam about 60-70 m thick, 65 m here)" },
+            new GeoSurfaceDef { Name = "Seam roof (main seam top)",          DepthM = DgmTileStore.SeamRoofDepthM, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = DgmTileStore.SeamBasis },
+            new GeoSurfaceDef { Name = "Parting top",                 DepthM = DgmTileStore.PartingTopDepthM, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Parting bottom",                DepthM = DgmTileStore.PartingBottomDepthM, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = DgmTileStore.SeamBaseDepthM, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = DgmTileStore.SeamBasis },
         };
 
         static Vector3 ClassColor(int cls) => cls switch {
@@ -843,7 +843,7 @@ namespace LigniteDesktop
 
             model.Boreholes.AddRange(GenerateSyntheticBoreholes(0.0, 0.0, w, h, (x, y) => {
                 double zref = store.LocalHorizonZRef(x, y);
-                return (zref - 380.0, zref - 445.0);
+                return (zref - DgmTileStore.SeamRoofDepthM, zref - DgmTileStore.SeamBaseDepthM);
             }, boreholeCount, seed));
 
             double zAirTop = Math.Max(store.ZMax, store.ZRef) + 200.0;
@@ -864,8 +864,8 @@ namespace LigniteDesktop
             DMesh3 pitVoid = BuildPrismMesh(0.0, 0.0, w, h, MinPitZ, (_, _) => zAirTop, pitN, pitN, minThickness: 1.0);
 
             var benches = new (string name, double dTop, double dBot)[] {
-                ("UpperSeam(380-405m)", 380.0, 405.0),
-                ("LowerSeam(409-445m)", 409.0, 445.0)
+                ("UpperSeam(assumed)", DgmTileStore.SeamRoofDepthM, DgmTileStore.PartingTopDepthM),
+                ("LowerSeam(assumed)", DgmTileStore.PartingBottomDepthM, DgmTileStore.SeamBaseDepthM)
             };
 
             double span = Math.Max(w, h);

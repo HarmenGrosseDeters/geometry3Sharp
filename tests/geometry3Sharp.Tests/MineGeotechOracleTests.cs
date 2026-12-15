@@ -597,5 +597,37 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
     }
+
+    /// <summary> The assumed Hauptfloez table (DgmTileStore.Seam*DepthM): consistency, and the anchor "the real pit floor is in coal" on the real DGM1 block (G3_REAL_TERRAIN=1) </summary>
+    public class AssumedSeamTableTests
+    {
+        [Fact]
+        public void SeamTable_IsOrdered_70mThick_AndMatchesTheLayerTable()
+        {
+            Assert.True(DgmTileStore.SeamRoofDepthM < DgmTileStore.PartingTopDepthM && DgmTileStore.PartingTopDepthM < DgmTileStore.PartingBottomDepthM && DgmTileStore.PartingBottomDepthM < DgmTileStore.SeamBaseDepthM);
+            Assert.Equal(70.0, DgmTileStore.SeamBaseDepthM - DgmTileStore.SeamRoofDepthM, 9);
+            double coal = 0, clayInSeam = 0;
+            foreach (var l in DgmTileStore.LayerTable) {
+                double a = Math.Max(l.d0, DgmTileStore.SeamRoofDepthM), b = Math.Min(l.d1, DgmTileStore.SeamBaseDepthM);
+                if (b > a) { if (l.cls == 3) coal += b - a; else clayInSeam += b - a; }
+            }
+            Assert.Equal(66.0, coal, 9); Assert.Equal(4.0, clayInSeam, 9);
+            Assert.Contains("assumed", DgmTileStore.SeamBasis);
+        }
+
+        [Fact]
+        public void SeamTable_RealPitFloor_LiesInsideTheAssumedSeam()
+        {
+            if (Environment.GetEnvironmentVariable("G3_REAL_TERRAIN") != "1") return;   // needs the NRW download
+            var store = DgmTileStore.DownloadHambach1mAsync(6).GetAwaiter().GetResult();
+            double zMin = double.MaxValue, bx = 0, by = 0;
+            for (double x = 100; x < store.WidthMetres - 100; x += 20) for (double y = 100; y < store.HeightMetres - 100; y += 20) {
+                double z = store.SampleHeight(x, y); if (z < zMin) { zMin = z; bx = x; by = y; }
+            }
+            double zr = store.LocalHorizonZRef(bx, by), roof = zr - DgmTileStore.SeamRoofDepthM, baseZ = zr - DgmTileStore.SeamBaseDepthM;
+            Console.WriteLine($"pit minimum {zMin:F1} m NHN at ({bx:F0},{by:F0}); assumed seam {roof:F1} .. {baseZ:F1} m NHN (ZRef {store.ZRef:F1})");
+            Assert.InRange(zMin, baseZ, roof);
+        }
+    }
 }
 #endif

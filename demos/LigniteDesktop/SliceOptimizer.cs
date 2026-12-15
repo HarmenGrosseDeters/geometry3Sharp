@@ -65,8 +65,8 @@ namespace LigniteDesktop
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
                     if (!hasExcZone && (slopeDeg < 16f || slopeDeg > 68f)) continue;
                     double depth = store.LocalHorizonZRef(x, y) - z;
-                    // Proximity to Hauptfloez (380..445 m)
-                    float coalProx = MathF.Exp(-MathF.Pow(((float)depth - 400f) / 140f, 2f));
+                    // Proximity to Hauptfloez (assumed seam, DgmTileStore.SeamRoofDepthM..SeamBaseDepthM)
+                    float coalProx = MathF.Exp(-MathF.Pow(((float)depth - (float)(0.5 * (DgmTileStore.SeamRoofDepthM + DgmTileStore.SeamBaseDepthM))) / 140f, 2f));
                     seeds.Add((p, z, coalProx, slopeDeg));
                 }
             }

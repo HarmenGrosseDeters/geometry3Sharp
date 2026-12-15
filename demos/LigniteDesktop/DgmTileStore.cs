@@ -28,9 +28,18 @@ namespace LigniteDesktop
         public const double DipSlopeY = 0.020;
 
         public static readonly double[] ClassDensity = { 1.8, 1.9, 2.0, 1.3, 1.8 };   // t per m3 in the bank
+        // Hauptfloez (main seam) of the demo, ASSUMED values, metres below the reference horizon (about +92 m NHN on the Hambach block). Published facts only:
+        // the main seam is about 70 m thick (Garzweiler and Frimmersdorf seams compact, Morken split off and not workable; Clostermann 2024, feasibility study for
+        // NEULAND HAMBACH), up to 100 m (de.wikipedia.org/wiki/Tagebau_Hambach, CC BY-SA), the pit floor lies about -280 m NHN with a minimum of about -325 m (DGM1) and is still
+        // in coal. The roof depth is therefore ASSUMED so that the seam (roof about -255 m NHN, base about -325 m NHN) contains the pit floor: this ties the seam to the
+        // pit it is compared with, so a stripping-ratio check against it is a plausibility check, not a validation. The 4 m parting is an assumption, the dip of the
+        // published layers (3 deg north-east) is not modelled (the horizon dip below is the older demo value).
+        public const double SeamRoofDepthM = 347.0, PartingTopDepthM = 372.0, PartingBottomDepthM = 376.0, SeamBaseDepthM = 417.0;
+        public const string SeamBasis = "assumed: main seam 70 m (published ~70 m, up to 100 m), anchored so that the real pit floor is in coal";
+
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),
-            (200, 235, 1), (235, 260, 2), (260, 380, 1), (380, 405, 3), (405, 409, 2), (409, 445, 3), (445, 1e9, 1)
+            (200, 235, 1), (235, 260, 2), (260, SeamRoofDepthM, 1), (SeamRoofDepthM, PartingTopDepthM, 3), (PartingTopDepthM, PartingBottomDepthM, 2), (PartingBottomDepthM, SeamBaseDepthM, 3), (SeamBaseDepthM, 1e9, 1)
         };
 
         internal static IReadOnlyList<(double d0, double d1, int cls)> LayerTable => Layers;
