@@ -83,6 +83,21 @@ static partial class Program
     // NotCleanReason, topology change, Hausdorff distance to the input, triangles, time. The pmp tool gets the input as OBJ in a temporary directory that is deleted after.
     // Canary (once per process, written on the first row of each shard): a procedural unit sphere remeshed to edge 0.15 by our two modes must be clean, have about 4 pi / (sqrt(3)/4 * 0.15^2) = 1290
     // triangles (accepted: 0.6x to 1.6x) and stay within a quarter edge of the sphere; canary_ok false means the harness, not the remesher, is suspect
+    static double CreaseShare(DMesh3 m, double degrees)
+    {
+        double cosLim = Math.Cos(degrees * Math.PI / 180.0);
+        int n = 0, tot = 0;
+        foreach (int t in m.TriangleIndices()) {
+            tot++;
+            Vector3d nt = m.GetTriNormal(t);
+            Index3i te = m.GetTriNeighbourTris(t);
+            for (int k = 0; k < 3; ++k) {
+                int o = te[k];
+                if (o >= 0 && o != DMesh3.InvalidID && nt.Dot(m.GetTriNormal(o)) < cosLim) { n++; break; }
+            }
+        }
+        return tot == 0 ? 0 : (double)n / tot;
+    }
     static bool canaryDone;
     static void RemeshCanary()
     {
@@ -113,6 +128,7 @@ static partial class Program
         RemeshCanary();
         double target = Math.Max(MeanEdge(mesh), diag / 120);
         row["target_over_diag"] = target / diag;
+        row["crease_share"] = CreaseShare(mesh, 30.0);     // (stratum key: share of triangles with an edge whose dihedral angle exceeds 30 degrees)
         var topoIn = MeshTopologySummary.Compute(mesh);
         foreach (int w in new[] { 0, 3 }) RemeshOnce(mesh, 2 * target, w, out bool _t, out GuardedRemeshStatus _s, out long _g);      // (warm-up, as in the remesh module)
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pmpref_" + Guid.NewGuid().ToString("N"));
