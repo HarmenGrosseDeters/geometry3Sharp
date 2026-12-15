@@ -1045,8 +1045,21 @@ namespace geometry3Sharp.Tests
             double xt = p.Toe, xa = -5, L = Math.Sqrt((xt - xa) * (xt - xa) + 100), sinA = 10 / L;
             double area = 0.5 * 10 * (0 - xa);       // triangle (xa, H), (0, H), toe
             double expected = p.Cu * L / (p.Gamma * area * sinA);
-            double F = LimitEquilibrium.Spencer(p, new List<(double x, double z)> { (xa, 10), (xt, 0) });
+            double F = LimitEquilibrium.Spencer(p, new List<(double x, double z)> { (xa, 10), (xt, 0) }, 200, double.MaxValue, false);   // equations only: a rigid block has thin end slices with base tension, which the admissibility check (used in the searches) would reject
             Assert.InRange(F, expected * 0.99, expected * 1.01);
+        }
+
+        [Fact]
+        public void VerticalCut_PolylineSearch_NeverGoesBelowTheRigorousLowerBound()
+        {
+            // Rigorous lower bound of the undrained vertical cut: N = 3.64 -> F = 0.728 (H = 10, gamma 20, cu 40). A valid mechanism cannot give less; an inadmissible Spencer root (tension) did (0.33).
+            var p = new LimitEquilibrium.Profile { H = 10, Beta = 89.9 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -30 };
+            double Fc = LimitEquilibrium.MinimiseCircular(p, out var best);
+            Assert.NotNull(best);
+            double Fn = LimitEquilibrium.MinimiseNonCircular(p, best, 20, 2.75);
+            Console.WriteLine($"SPENCER16 vertical cut circular {Fc:F4} non-circular {Fn:F4}");
+            Assert.True(Fn >= 0.728 * 0.97, $"non-circular {Fn} is below the rigorous lower bound");
+            // 1e9 = no admissible mechanism found from this start (the circle start itself carries tension between slices): reported, not hidden
         }
 
         [Fact]

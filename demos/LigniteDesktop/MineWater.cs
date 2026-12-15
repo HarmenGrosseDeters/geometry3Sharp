@@ -2875,7 +2875,7 @@ namespace LigniteDesktop
         }
 
         /// <summary> Spencer factor of safety for the slip polyline (x increasing). NaN when the surface is not admissible (above the ground, no root in theta). </summary>
-        internal static double Spencer(Profile p, IReadOnlyList<(double x, double z)> poly, int slices = 200, double maxBaseSlope = double.MaxValue)
+        internal static double Spencer(Profile p, IReadOnlyList<(double x, double z)> poly, int slices = 200, double maxBaseSlope = double.MaxValue, bool requireAdmissible = true)
         {
             double xa = poly[0].x, xb = poly[poly.Count - 1].x;
             if (!(xb > xa)) return double.NaN;
@@ -2922,6 +2922,21 @@ namespace LigniteDesktop
                 Fm = m0 + m1 / Ff;                                // moment residual at that F (zero at the Spencer solution)
                 return gmin > 0.05 ? Ff : double.NaN;
             }
+            // Admissibility of a Spencer solution: interslice normal forces compressive (E >= 0) and base normal forces positive (R >= 0). Without it a free polyline search finds
+            // "mechanisms" below the rigorous lower bound (vertical cut: 0.33 against 0.728).
+            bool Admissible(double th, double F)
+            {
+                double ux = 1, uz = Math.Tan(th), E = 0, eMax = 0, minE = 0, negR = 0, sumW = 0;
+                for (int i = 0; i < slices; i++)
+                {
+                    double g = tx[i] * ux + tz[i] * uz, nx = -tz[i], nz = tx[i], hh = nx * ux + nz * uz;
+                    double dE = (Wt[i] * tz[i] + p.Cu * L[i] / F) / g;       // E_i - E_(i+1)
+                    double R = Wt[i] * nz - dE * hh;
+                    sumW += Wt[i]; if (R < 0) negR -= R;   // thin end slices of a rigid-block-like surface have a little base tension: tolerated up to 5 % of the weight
+                    E -= dE; eMax = Math.Max(eMax, Math.Abs(E)); minE = Math.Min(minE, E);
+                }
+                return negR <= 0.05 * sumW && minE >= -0.05 * Math.Max(eMax, 1e-9);
+            }
             double lo = -0.7, hi = 0.7;
             double Diff(double th) { double ff = Fa(th, out double res); return double.IsNaN(ff) || ff <= 0 ? double.NaN : res; }
             const int Scan = 28;
@@ -2937,8 +2952,9 @@ namespace LigniteDesktop
                         double m = 0.5 * (a + b), dm = Diff(m);
                         if ((dm < 0) == (da < 0)) { a = m; da = dm; } else b = m;
                     }
-                    double F = Fa(0.5 * (a + b), out _);
-                    return F > 0 && !double.IsNaN(F) ? F : double.NaN;
+                    double thR = 0.5 * (a + b);
+                    double F = Fa(thR, out _);
+                    if (F > 0 && !double.IsNaN(F) && (!requireAdmissible || Admissible(thR, F))) return F;   // an inadmissible root (tension between slices, base in tension) is not a mechanism: look for the next root
                 }
                 prevT = t; prevD = d;
             }
