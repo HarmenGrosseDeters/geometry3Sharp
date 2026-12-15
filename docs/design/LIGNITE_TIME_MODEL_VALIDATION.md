@@ -61,6 +61,15 @@ Real mines run to a production plan, not to nameplate. Direction from the coordi
 - **Kill rule.** `U > 1` for any case means the model's capability is too low for a year the mine actually ran, and the default factors are wrong. `U < 0.2` means the model has far more capacity than the mine uses and the fleet or the factors are wrong.
 - **Weakest points.** The stripping ratio drifts with the pit (the 2022 value is a wind-down year); coal density is assumed; the fleet of a given year is not known to me; and `U` is again a residual of everything the model assumes, now named and an input.
 
+## 5c. Explaining the failed footprint check (pre-registered 2026-12-15, before the larger windows were computed)
+
+H2b failed by a factor 2.85 in the 6 x 6 km window with no explanation. Candidate causes and the test of each; the first is the one I think is likely and is the first to run.
+
+- **E1, window clipping.** The window cuts the pit, while the model volume is a whole-mine figure. Test: the same epoch difference on the 10 x 10 km and 20 x 20 km DGM1 blocks around the same centre (the demo loader supports both), same `T = 8 m`, 30 m cells, 10.4 years. Reference volume of the model side: the 2018 plan volume (154 Mio m3 a year, section 5b) and, as a second reading, the 2022 one (99). **Prediction:** the gross cut rate grows by at least a factor 1.5 from the 6 km to the 20 km window, and the implied footprint (reference volume over the mean cut depth of the cut cells of that window) is within a factor 2 of the measured footprint of the 20 km window for the 2018 reference. **Kill rule:** a ratio above 2 at 20 km rejects E1 (the pit may still reach beyond 20 km on a side; the nested 6 km window of the same run must then equal the earlier 6 km numbers, otherwise the harness is wrong).
+- **E2, the surface model: vegetation, pit radar shadow, resolution.** Not explanatory for the footprint by itself if the cut rate does not move with `T` (measured: 43.4 to 45.7 Mio m3 a year for `T` of 4 to 16 m). A shadowed pit floor would make the older surface too high and the cut too small, but that cannot be separated here without a second old surface; stated, not tested.
+- **E3, the dates.** The interval is 10.4 years by assumption; 8 to 13 years changes the ratio by at most 1.3 and cannot explain a factor above 2. Not run.
+- **Weak points.** E1 passing does not validate availability or the fleet; it only removes the clipped window from the suspects. If the cut rate of the 20 km window exceeds the 2018 total moved by more than a factor 1.5, the DSM bias (E2) or a larger real production in 2012 to 2017 is the remaining reading.
+
 ## 6. Results
 
 ### 6.1 V1: annual totals (run 2026-12-15, `MineTimeModelValidationTests`)
