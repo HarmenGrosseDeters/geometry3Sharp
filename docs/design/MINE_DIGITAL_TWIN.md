@@ -185,3 +185,10 @@ A 30 m high plateau, one bench of three stations (80 m between the outer station
 **What is left.** On Hambach a later pass digs about 75k m3 over a 358 m bench, equal to a face of about 35 m height for a 6 m step, while the window is 20 m. No synthetic case reproduces this. Candidates not yet tested: ground higher than the window above the stand level that the batter plane still cuts, terraces below the stand, and benches where the stations are not on one line. The next measurement is the cut height per pass on the Hambach tiles (volume / (cut depth x bench length)) against the ground height above the stand along the face.
 
 **Weakest points.** One synthetic geometry (a straight bench, a flat floor); single passes scatter by a factor 4, so the mean of five passes carries a wide error; the pre-registered band was chosen before the run and not tuned afterwards.
+
+## 15. Where the Hambach pass volume comes from (terrace split)
+
+Probe: 150 h, seed 17, slice 20 m, Hambach block, volume of each pass split by terrace index (`PassTerraceLog`).
+Bagger_2 passes (k m3, terrace 0 / 1): 226/94 (first pass), 20/0, 61/4, 84/13. Terraces 2-4 stay at 0.
+Reading: the volume beyond the model figure (39.6k) sits on terrace 0, the top cut; it varies 20-226k per pass with the ground above the stand, not with a fixed face height. Terrace 1 adds at most 13k.
+Weak point: one machine, 4 passes, 150 h (Bagger_1 and Bagger_3 logged no complete pass, run invalid by the 1 km rule); this shows where the excess is, not why the top terrace is that thick. Not yet tested: whether the batter plane lets terrace 0 cut ground well above the window. No clip is built on this evidence.

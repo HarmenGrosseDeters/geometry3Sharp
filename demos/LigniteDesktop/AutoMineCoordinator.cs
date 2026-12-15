@@ -49,6 +49,9 @@ namespace LigniteDesktop
         }
         /// <summary> Seconds the machine was working in each phase (indexed by <see cref="ExcavatorPhase"/>) and down; the pass log reports the differences. </summary>
         public double[] PhaseSeconds { get; } = new double[6];
+        /// <summary> Bank m3 dug since the pass started, by terrace index of the station (0 = top terrace); the pass log keeps the split of every pass in <see cref="PassTerraceLog"/>. </summary>
+        double[] _passTerraceM3 = new double[8];
+        public List<double[]> PassTerraceLog { get; } = new List<double[]>();
         public double DownSeconds { get; private set; }
         double[] _phaseAtPassStart = new double[6]; double _downAtPassStart, _blockedAtPassStart;
         public List<PassRecord> PassLog { get; } = new List<PassRecord>();
@@ -479,6 +482,7 @@ namespace LigniteDesktop
 
                     ExcavatedBankM3 += removed;
                     PassCutBankM3 += removed;
+                    _passTerraceM3[Math.Min(7, TerraceIndex)] += removed;
                     double[] delta = new double[before.Length];
                     for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, store.RemovedByClass[i] - before[i]);
                     var assay = (delta.Length > 3 && delta[3] > 0.01 && coalAssayFn != null)
@@ -545,6 +549,7 @@ namespace LigniteDesktop
                                 (PhaseSeconds[(int)ExcavatorPhase.Bandruecken] - _phaseAtPassStart[(int)ExcavatorPhase.Bandruecken]) / 3600.0));
                             Array.Copy(PhaseSeconds, _phaseAtPassStart, PhaseSeconds.Length); _downAtPassStart = DownSeconds; _blockedAtPassStart = BeltBlockedSeconds;
                             _passTravelStartM = TravelledM; _passStations = 0;
+                            PassTerraceLog.Add(_passTerraceM3); _passTerraceM3 = new double[8];
                             PassCutBankM3 = 0.0;
                             int slicesPerShift = Math.Clamp((int)MathF.Ceiling(8f / MathF.Max(2f, _opts.CutDepth)), 2, 3);
                             if (_slicesSinceBeltShift >= slicesPerShift) {
