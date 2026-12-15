@@ -451,6 +451,53 @@ namespace geometry3Sharp.Tests
             Assert.True(usable > model.Blocks.Count / 2);
         }
 
+        [Fact]
+        public void PlanAdapter_GivesOneCandidatePerMachine_FromTheirFirstScheduledBlocks()
+        {
+            var (design, model) = PrecedenceCase();
+            var machines = Enumerable.Range(0, 3).Select(i => new ExtractionMachine { RateBankM3PerHour = 4000 }).ToList();
+            var sched = ExtractionScheduler.Run(model, machines, 240);
+            var opt = PitPlanAdapter.ToOptimizationResult(model, sched, 3);
+            Assert.InRange(opt.SelectedBenches.Count, 1, 3);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.CoalBankM3), opt.CoalBankM3, 6);
+            Assert.Equal(opt.SelectedBenches.Sum(c => c.OverburdenBankM3), opt.OverburdenBankM3, 6);
+            // every candidate is the candidate of the first block its machine starts
+            for (int m = 0; m < 3; ++m) {
+                var first = sched.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH).Select(i => model.ToBenchCandidate(model.Blocks[i.Block])).FirstOrDefault(c => c != null);
+                if (first == null) continue;
+                Assert.Contains(opt.SelectedBenches, c => c.BenchLine[0] == first.BenchLine[0] && c.BenchLine[^1] == first.BenchLine[^1]);
+            }
+            Assert.Equal(0, PitPlanAdapter.ToOptimizationResult(model, sched, 0).SelectedBenches.Count);
+        }
+
+        [Fact]
+        public void BenchHeightAboveTheWheelsReach_IsADesignIssue()
+        {
+            var spec = ExcavatorSpec.Bagger288;
+            var ok = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach - 1 });
+            Assert.DoesNotContain(ok.Issues, i => i.Contains("reach"));
+            var bad = PitDesign.Create(PitFloor.Ellipse(Cx, Cy, 300, 300, 120), new PitDesignParameters { BenchCount = 2, FloorZ = 0, BenchHeightM = spec.Reach + 2 });
+            Assert.False(bad.Valid);
+            Assert.Contains(bad.Issues, i => i.Contains("reach"));
+        }
+
+        [Fact]
+        public void Fit_DeepensTheDesignFloorToTheSeamBase_AndOnlyThenAndNeverRaisesIt()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            var plain = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p);
+            Assert.Equal(plain.FloorZ, plain.DesignFloorZ, 9);                                       // no seam: the floor stays at the contour level
+            var deep = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ - 70);
+            Assert.Equal(plain.FloorZ, deep.FloorZ, 9);                                              // the contour (the floor outline) is unchanged
+            Assert.Equal(plain.FloorZ - 70, deep.DesignFloorZ, 9);
+            Assert.True(deep.UncappedBenchCount >= plain.UncappedBenchCount + 2);                    // 70 m = 3 more 30 m benches, counted from the deeper floor
+            var high = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => plain.FloorZ + 70);
+            Assert.Equal(plain.FloorZ, high.DesignFloorZ, 9);                                        // a seam base above the contour never raises the floor
+            var nan = PitFit.FromTerrain((x, y) => Bowl(x, y), 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => double.NaN);
+            Assert.Equal(plain.FloorZ, nan.DesignFloorZ, 9);
+        }
+
         // ---------------------------------------------------------------- fit to a terrain
 
         static double Bowl(double x, double y, double cx = 3000, double cy = 3000, double dz = 0) => -100 + dz + 0.0004 * ((x - cx) * (x - cx) + (y - cy) * (y - cy));

@@ -205,6 +205,7 @@ namespace LigniteDesktop
         void Build()
         {
             if (P.BenchCount < 1) Issues.Add("BenchCount must be at least 1");
+            if (P.BenchHeightM > P.Spec.Reach + 1e-9) Issues.Add($"bench height {P.BenchHeightM:F1} m exceeds the wheel's reach {P.Spec.Reach:F0} m");
             if (P.BenchHeightM > P.Spec.MaxBench + 1e-9) Issues.Add($"bench height {P.BenchHeightM:F1} m exceeds the machine's maximum bench {P.Spec.MaxBench:F1} m");
             if (P.BatterDeg <= 5 || P.BatterDeg >= 80) Issues.Add("batter angle out of range");
             TanBatter = Math.Tan(P.BatterDeg * Math.PI / 180.0);
@@ -416,6 +417,8 @@ namespace LigniteDesktop
     {
         public PitFloor Floor;
         public double FloorZ, ContourLevel, MinZ, HighZ, InscribedM;
+        /// <summary> height of the design floor: the contour level, or lower when a seam base is given (the design then deepens the floor to the seam base) </summary>
+        public double DesignFloorZ;
         public int BenchCount;
         /// <summary> share of the floor polygon (grid samples) where the terrain is at most 1 m above the floor level </summary>
         public double FloorFitShare;
@@ -462,7 +465,7 @@ namespace LigniteDesktop
         /// Finds the deepest cell of the window, floods the terrain at or below a rising level from it, and takes the convex hull of the flooded cells as the floor,
         /// at the first level where the largest inscribed circle holds the machine's stand-off and belt (belt offset + 60 m).
         /// </summary>
-        public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9)
+        public static PitFitResult FromTerrain(Func<double, double, double> terrain, double x0, double y0, double x1, double y1, double cellM, PitDesignParameters p, double minFitShare = 0.9, double minWindowShare = 0.9, Func<double, double, double> seamBaseZ = null)
         {
             p ??= new PitDesignParameters();
             int nx = (int)Math.Floor((x1 - x0) / cellM), ny = (int)Math.Floor((y1 - y0) / cellM);
@@ -516,9 +519,11 @@ namespace LigniteDesktop
                     if (floor.SignedDistance(qx, qy) >= 0) continue;
                     ++inside; if (z[i + j * nx] <= level + 1.0) ++fit;
                 }
+                double designFloor = level;
+                if (seamBaseZ != null) { double sb = seamBaseZ(floor.Cx, floor.Cy); if (!double.IsNaN(sb) && sb < designFloor) designFloor = sb; }
                 var res = new PitFitResult {
-                    Floor = floor, FloorZ = level, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
-                    BenchCount = Math.Max(1, (int)Math.Ceiling((maxZ - level) / p.BenchHeightM)),
+                    Floor = floor, FloorZ = level, DesignFloorZ = designFloor, ContourLevel = level, MinZ = minZ, HighZ = maxZ, InscribedM = bd,
+                    BenchCount = Math.Max(1, (int)Math.Ceiling((maxZ - designFloor) / p.BenchHeightM)),
                     FloorFitShare = inside > 0 ? (double)fit / inside : 0, ReachesWindowEdge = edge
                 };
                 // the hull of a non-convex contour overshoots: take the first level whose hull fits, else the best one seen
