@@ -1,0 +1,90 @@
+# Lignite mine demo: pit design and extraction sequence
+
+Status: package 4 of the realism review (2026-12-14), implemented 2026-12-15. Code: `demos/LigniteDesktop/PitDesign.cs` and `ExtractionSequence.cs`; tests: `PitDesignTests`. A generic model, not a Rhenish mine plan. **All outputs are non-certified.**
+
+Package 1 (workable ground, planner contract) and package 2 (material flow) live in their own PR and file; this package adds new files only and does not edit the coordinator. The hand-off is `PitBlockModel.ToBenchCandidate`, which returns the demo's own `BenchCandidatePlan` for `AutoMineCoordinator.StartOptimized`.
+
+## 1. What is built
+
+- **Design.** `PitDesign.Create(floor, parameters)`: a convex floor outline, `BenchCount` benches of equal height, a wall at the working batter and a flat berm of working width per bench. The design surface is a function of the signed distance to the floor outline, so the wall slope is the batter by construction (the distance field has gradient 1).
+- **Berm width** is derived from the machine: stand-off from the face (`MiningPlan.StandOff`) + half the machine width + belt clearance + half the belt width + edge clearance, and never below `ExcavatorSpec.MinBerm`. A smaller berm, a bench above `ExcavatorSpec.MaxBench`, a floor too small for the stand-off and belt, or a slope belt steeper than the belt limit is refused (`Issues`).
+- **Ramps.** One crawler ramp per bench climbs along the wall line at 90 % of the crawler limit (1:18 = 3.18 deg is the sourced limit of `MINE_DIGITAL_TWIN.md` section 5), as a spiral; the next ramp starts where the previous one ends, joined by a level hop over the berm (`HaulRoute`). Cut and fill of each ramp against the final stair are measured and reported (the fill is temporary).
+- **Belts.** One level ring per berm (plus a collector ring on the top berm), at the belt offset from the wall toe, and one straight radial slope belt between neighbouring rings. Slope belts share their end nodes with the rings (node continuity), the grade is limited to 16 deg (design value below the published 18 deg).
+- **Blocks and sequence.** `PitBlockModel.Build` splits the volume between a terrain and the design into slabs (bench), sectors and advance bands, with overburden and coal classes (the store's layer table or any callback) and coal quality (callback; `PitGeology.CoalFromBlockModel` adapts the synthetic seam block model). Precedence: the bench above leads by one cycle, a band follows its inner band, a sector follows its neighbour; blocks in the footprint of their bench's ramp wait for the lower bands of the bench.
+- **Schedule.** `ExtractionScheduler.Run` dispatches blocks greedily on machines with a given rate (the operating-time model supplies the factor), and reports per period the overburden, coal, tonnes, stripping ratio (overburden bank m3 per tonne of coal; the public Hambach figure is about 6.2) and the tonnage-weighted quality.
+
+## 2. Pre-registered checks (fixed before the code was run)
+
+Each check is a test in `PitDesignTests` and is measured from points or cells, not from the counters of the class under test.
+
+| Id | Check | Tolerance |
+|---|---|---|
+| C1 | Wall slope of the design surface sampled by finite differences along 12 rays | every wall sample within 0.1 deg of the batter; every berm sample flat |
+| C2 | Berm width and bench height on a polar scan; berm at least the machine's working minimum | width within 1 m, height exact to 1e-6 m |
+| C3 | Refusals: narrow berm, bench above the machine's maximum, small floor, steep slope belt | all four refused |
+| C4 | Ramp: every chord at most 90 % of the crawler limit; ramp ends at the berm heights; route to the top berm has at most the limit over a 6 m baseline; no gap above the vertex spacing | 1e-6 deg |
+| C5 | Ramp cut and fill against an independent 2 m raster of the footprint | 7 % |
+| C6 | Belts: slope belts at most 16 deg, rings level, ring nodes at the belt offset from the wall toe (measured with the floor's signed distance), connectors radial and on ring nodes, network connected to the outlet | 1e-6 m |
+| C7 | Stand: stations of `MiningPlan.Build` on a berm face line stand at the design stand-off on a planum | footprint height range 1e-6 m |
+| C8 | Volume: block volumes add up to the terrain-minus-design reference; analytic Steiner formula (area + perimeter x d + pi d^2) for a flat terrain | 1e-9 relative; 1 % |
+| C9 | Precedence on the cell grid: for every column the upper slab ends before the lower slab starts, independent of the predecessor lists; no machine overlap; deterministic | exact |
+| C10 | One machine: makespan = volume / rate; several: at least the lower bound, never worse | 1e-6 |
+| C11 | Stripping ratio, coal volume and tonnage-weighted quality against an oracle on a flat seam; period sums equal the totals | 1 %; 1e-3 |
+| C12 | Invariance: translation by whole cells and bands with a datum shift of 500 m; rotation by 90 deg | 1e-4 / 2e-6 relative |
+
+Hand mutants applied (each must make at least one test fail; design and sequence): wall 10 % steeper, berm 20 m narrower, ramp above the limit, belt ring at the wrong height, no bench-above predecessor, top bench clipped at the crest, connector not radial, scheduler ignoring predecessor ends, ramp conflict ignored, ramp cut counted as fill, belt offset without half the machine width, wrong coal density, no lead of the bench above. For `PitFit`: no bench cap, no fit-share requirement, no machine-room requirement, no pole search. All 17 are killed (four survived first and got new assertions or a new test).
+
+## 3. Run on real Hambach terrain (2026-12-15)
+
+The demo's own loader (`DgmTileStore.DownloadHambach1mAsync(6)`, 6 x 6 km DGM1, nothing committed) with a 350 m floor, 30 m benches (19 benches down to the pit's lowest point), 25 m cells, 120 m bands, 3 machines at 5,000 bank m3/h. Probe: `spikes/pit-design/ZzPitRealProbe.cs.txt` in the project files.
+
+| Check | Result on real terrain |
+|---|---|
+| C1-C7 (design only, terrain independent) | hold; belt maximum 10.3 deg, haul route maximum 2.86 deg |
+| C8 conservation | holds (block volumes = terrain minus design, 3e-16); the Steiner oracle needs a flat terrain, so it does not apply |
+| C9 column precedence | 0 violations in 3,405 columns (design at the pit floor) and 0 in 81,742 (window centre) |
+| C11 class partition | holds (8e-16); stripping ratio 7.6 m3/t at the pit floor (public figure about 6.2) |
+| C12 invariance | not run on real terrain |
+| Fit to the real pit | **fails**: the design is not fitted to the existing pit. The real pit is about 2.9 km in radius, so a 350 m floor with 165 m cycles mostly cuts surface the pit has already removed, and at the pit centre the design reaches outside the 6 km window |
+
+The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is not the real one. A realistic run needs a floor outline and bench levels fitted to the existing pit (next step).
+
+## 4. Fit to the existing pit (pre-registered 2026-12-15, before the fitted runs)
+
+**Method.** `PitFit` derives the design from the DGM: the floor outline is the convex hull of the existing pit's contour at the lowest level where the contour's inscribed circle is at least the belt offset + 60 m (the machine needs room) and the hull fits (at least 90 % of it at or below the level; the hull of a non-convex contour overshoots); the floor height is that level; benches run up to the highest terrain. The design then widens the pit outward from that contour, so the mined volume is the advance from the present face (everything the real pit has not yet removed above the stair).
+
+**Checks, fixed now.**
+
+| Id | Check | Pass rule |
+|---|---|---|
+| F1 | Floor fit: share of the floor polygon's area where the terrain is at most 1 m above the floor level | at least 90 % |
+| F2 | Window: share of the design's plan area (to the top crest) that lies inside the DGM window | at least 90 %, otherwise the run is reported as clipped and not accepted |
+| F3 | Stripping ratio (overburden bank m3 per tonne of coal, with the demo's assumed layer table) against the public Hambach figure of about 6.2 (Wikipedia, "Hambach surface mine": 6.2 m3 of overburden per tonne of coal) | within 50 % (3.1 to 9.3). A pass is not a validation: the layer table is assumed, not Rhenish data |
+| F4 | C8, C9, C11 as before on the fitted design | exact as in section 3 |
+| F5 | C12 on real terrain: terrain and design shifted by whole cells and 500 m in height; terrain and design rotated by 90 deg about the window centre | volume within 1e-6 relative; block count equal for the shift |
+
+A failed check is reported as failed with its cause, not redefined. `PitFitResult.Ok` is false, with the reason in `Note`, when no floor fits, the hull is poor, the window cuts the pit or the design leaves the window.
+
+### Results of the fitted runs (Hambach DGM1, demo loader)
+
+The 6 km window cannot hold the pit (its deepest point lies 50 m from the east edge): F1 passes (95 %), F2 fails (54 %), the run is not accepted. A 12 km block (same loader, cached in four minutes) holds it. Fit with 25 m cells: floor level -280 m (pit minimum -325 m), inscribed radius 279 m, 13 hull vertices, 20 benches capped to 13 so that the design stays in the window, 3 machines at 5,000 bank m3/h.
+
+| Check | Result |
+|---|---|
+| F1 floor fit | 90.0 % (pass, marginal; the hull of a non-convex contour overshoots, the fit raised the level from -295 to -280 m to get there) |
+| F2 window | 90.3 % (pass only after capping the benches; uncapped 78.6 %: fail). F1 and F2 sit at 90 % because the fit picks the first level or bench count that reaches it, so they are selection-biased and not independent checks |
+| F3 stripping ratio | **fails**: no coal is mined (overburden 236 Mm3, coal 0.0), so there is no ratio |
+| F4 | pass: conservation 2.5e-16, class partition 3.8e-16, 0 precedence violations in 9,397 columns |
+| F5 | pass: shift by whole cells plus 500 m, volume equal to 1e-15 and the same 371 blocks; rotation by 90 deg, 8e-16 |
+
+**Cause of the F3 failure (understood).** The demo's layer table puts the coal 380-445 m below the tilted horizon, which is at z -353 to -288 m at the pit. The fitted floor is at -280 m, so the advance never reaches the assumed seam: 0 of 3,862 samples along rays have terrain above and design below any coal level. The real pit bottom (-325 m) is already inside that seam. A ratio against the public 6.2 needs a seam that the demo ties to real data, or a floor below the seam, which the machine-room rule of the fit does not allow on this contour. The advance volume itself (236 Mm3) is an overburden-only wedge and says nothing about the life-of-mine ratio.
+
+## 5. Weakest points
+
+1. **Generic, not Rhenish.** Equal benches, one batter and one berm width all around, a convex floor, no non-working end slopes (real pits are steeper where nothing is mined), no sources for berm width or working slope (see `MINE_DIGITAL_TWIN.md` section 5). The pit is plausible, not true.
+2. **Ramps are final-design haul routes.** Their construction time is not sequenced; blocks in the ramp footprint are only ordered last of their lower bands. Ramp batters are not booked.
+3. **Slope belts** run straight across the wall: the trench or embankment under them is not an earthwork item, and belt shifting is not modelled.
+4. **Greedy dispatch** is a plausible order, not an optimum (no MILP, no blending target, no swing between benches), and relocation time between benches is zero.
+5. **Raster.** Volumes come from a cell grid (10 to 40 m) sampled at cell centres; the oracle agrees to 1 %, the Hambach-scale case was only run on a flat store.
+6. **Quality** is the synthetic seam model (borehole interpolation), sampled at the middle of each coal interval; not a resource estimate. The adapter `PitGeology.CoalFromBlockModel` is not covered by a test that builds the tet block model.
+7. The block model is not yet wired into `AutoMineCoordinator`: that file is in package 1's pull request. After it merges, `StartOptimized` takes `ToBenchCandidate` output; until then the design is used through the API only.
