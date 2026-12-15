@@ -80,6 +80,21 @@ static partial class Program
         while (t == s && n > 1) t = rng.Below(n);
         double meanEdge = MeanEdge(mesh);
         row["mean_edge_over_diag"] = meanEdge / diag;
+        {   // census of #2208 (throwaway branch): triangle shape statistics only, then return (no distances are computed)
+            var asp = new List<double>(); double emin = double.MaxValue, emax = 0; int zeroArea = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                double l1 = (b - a).Length, l2 = (c - b).Length, l3 = (a - c).Length, lm = Math.Max(l1, Math.Max(l2, l3));
+                emin = Math.Min(emin, Math.Min(l1, Math.Min(l2, l3))); emax = Math.Max(emax, lm);
+                double area2 = (b - a).Cross(c - a).Length; if (area2 <= 0) { ++zeroArea; asp.Add(double.PositiveInfinity); continue; }
+                asp.Add(lm * lm / area2);
+            }
+            asp.Sort(); int na = asp.Count;
+            row["diag_aspect_p50"] = na > 0 ? asp[na / 2] : 0; row["diag_aspect_p99"] = na > 0 ? asp[na * 99 / 100] : 0; row["diag_aspect_max"] = na > 0 ? asp[na - 1] : 0;
+            row["diag_aspect_count_above_1e8"] = asp.Count(x => x > 1e8); row["diag_aspect_count_above_1e12"] = asp.Count(x => x > 1e12);
+            row["diag_edge_min_over_diag"] = emin / diag; row["diag_zero_area"] = zeroArea;
+            return;
+        }
         double[] dij = Dijkstra(mesh, s);
         Vector3d ps = mesh.GetVertex(s);
 
