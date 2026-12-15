@@ -364,10 +364,11 @@ namespace LigniteDesktop
             double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
             int n = dense.Count;
             var z = new double[n];
-            for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
+            var pinned = new bool[n];
+            for (int i = 0; i < n; ++i) { z[i] = s.SampleHeight(dense[i].X, dense[i].Y); if (s.StandLevelAt(dense[i].X, dense[i].Y, out double sz)) { z[i] = sz; pinned[i] = true; } }   // a belt crosses a level stand at its level (I6)
             for (int pass = 0; pass < 2; ++pass) {
-                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
-                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
+                for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
+                for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); if (!pinned[i]) z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
             }
             return s.GradeCorridor(dense, z, 6.0, 1.0 / BeltBatterHperV, 1.0 / BeltBatterHperV, out _, out _, maxBatterM: 40.0);
         }

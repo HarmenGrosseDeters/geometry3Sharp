@@ -364,6 +364,21 @@ namespace LigniteDesktop
         }
 
         // ---- invariant I2 at the point of change: belt lines are protected; a terrain edit that would leave one above the belt limit is followed by its repair inside the same call ----
+        // Level stands under standing machines (invariant I6): a belt that crosses a stand runs level through it (GradeBeltLine pins its profile to the stand level inside the disc).
+        // Its corridor and batters then leave the level ground as it is, because the belt is at the same height as the ground there.
+        readonly Dictionary<string, (Vector2 c, double r, double z)> _standDiscs = new Dictionary<string, (Vector2 c, double r, double z)>();
+        /// <summary> the machine <paramref name="owner"/> stands level on this disc until it registers another; belt grading leaves the disc alone </summary>
+        public const double StandPinMarginM = 17.0;
+        public void SetStandDisc(string owner, Vector2 centre, double radiusM) { if (owner != null) _standDiscs[owner] = (centre, radiusM + StandPinMarginM, SampleHeight(centre.X, centre.Y)); }   // a belt vertex spacing (15 m) beyond the footprint and the 26 m stand planum: the belt must stay level out to the first vertex beyond the rim, or its profile pulls the ground at the rim down
+        public void ClearStandDisc(string owner) { if (owner != null) _standDiscs.Remove(owner); }
+        bool InStandDisc(double x, double y) => StandLevelAt(x, y, out _);
+        /// <summary> true where a machine stands on a level stand; <paramref name="z"/> is the level of that stand (a belt crossing it runs at this height) </summary>
+        public bool StandLevelAt(double x, double y, out double z)
+        {
+            foreach (var d in _standDiscs.Values) { double dx = x - d.c.X, dy = y - d.c.Y; if (dx * dx + dy * dy <= d.r * d.r) { z = d.z; return true; } }
+            z = 0.0; return false;
+        }
+
         readonly List<IReadOnlyList<Vector2>> _protectedLines = new List<IReadOnlyList<Vector2>>();
         bool _enforcing;
         /// <summary> Steepest cut face (degrees from horizontal) a bucket-wheel cut may leave. ASSUMED limit for the demo (to be replaced by the geotech parameters), not a certified value. </summary>

@@ -260,7 +260,9 @@ namespace LigniteDesktop
         {
             // I6 at arrival: the stand was graded when the move was planned, but other machines (spreaders, dozer work, another excavator's cut) may have changed the ground under the pivot since.
             // The dozers level it again before the machine cuts; the work is booked as stand earthwork.
-            if (GradeStands && FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5) > StandRangeLimitM) {
+            if (GradeStands) store.SetStandDisc(Id, Pos, (Spec?.Width ?? 46.0) * 0.5);   // from now on belt grading keeps its hands off the ground under the machine (I6)
+            double rangeBefore = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);
+            if (GradeStands && rangeBefore > StandRangeLimitM) {
                 GradeStand(store, Pos, store.SampleHeight(Pos.X, Pos.Y));
                 ++StandRegrades;
                 LastRegradeAfterM = FootprintRangeM(store, Pos, (Spec?.Width ?? 46.0) * 0.5);

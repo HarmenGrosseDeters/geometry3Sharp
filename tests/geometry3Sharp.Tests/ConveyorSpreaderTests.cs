@@ -1396,6 +1396,25 @@ namespace geometry3Sharp.Tests
             Assert.Null(MineInvariants.FiniteNonNegative(store));
         }
 
+        /// <summary> I6 against the belt: the belt's grading corridor and its batters must not tilt the level ground under a machine that stands on it. </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void I6_BeltGradingDoesNotTiltTheStandUnderAMachine(bool standRegistered)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.12 * x);   // a steady slope of about 7 degrees across the stand
+            var centre = new Vector2(500f, 500f);
+            store.EarthworkTag = "stand";
+            store.GradeCorridor(new List<Vector2> { centre }, new List<double> { 106.0 }, 26.0, 0.5, 0.5, out _, out _);
+            Assert.True(AutoExcavatorUnit.FootprintRangeM(store, centre, 23.0) < 0.05, "the stand must start level");
+            if (standRegistered) store.SetStandDisc("M", centre, 23.0);
+            // a belt that crosses the stand, and its grading with batters
+            TerrainPlanner.GradeBeltLine(store, new List<Vector2> { new Vector2(380f, 520f), new Vector2(620f, 520f) });
+            double range = AutoExcavatorUnit.FootprintRangeM(store, centre, 23.0);
+            if (standRegistered) Assert.True(range <= AutoExcavatorUnit.StandRangeLimitM, $"the belt grading tilted the stand: range {range:F2} m");
+            else Assert.True(range > AutoExcavatorUnit.StandRangeLimitM, $"canary: without the protection the belt grading must tilt the stand (range {range:F2} m)");
+        }
+
         /// <summary> I2b at the point of change: where the ground beside the bench rises so that the bridge to the spreader would exceed the belt limit, the spreader does not drive on. </summary>
         [Fact]
         public void I2b_TheSpreaderDoesNotDriveWhereItsBridgeWouldBeTooSteep()
