@@ -30,6 +30,8 @@
 //   env BOOLCMP_REPAIR_DIAG=1|2              the rounding's diagnostics (#1047): a `diag ...` line per case, op and side after its first run
 //                                            (2: also a `diag_defect ...` line per defect left); results and hashes are unchanged; on
 //                                            for that run only (the later timed runs are without it)
+//                                            Where the cluster stage ran (--cluster-move): one `diag_cluster_summary ...` line (the
+//                                            RepairDiagnostics.ClusterRejects table) and one `diag_cluster ...` line per cluster (first 40)
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -333,6 +335,12 @@ static class Profile
         }
         Console.WriteLine(head + " remaining=" + rounding.RemainingDegenerate + "," + rounding.RemainingIntersections + "," + rounding.RemainingFalseContacts + " " + d.Summary()
             + (rounding.ClusterStageRuns > 0 ? " cluster_moves=" + rounding.ClusterMoves + " cluster_proposals=" + rounding.ClusterProposals : ""));
+        // (the cluster stage, #1047 H3: why its candidates were rejected; numbers only, the first 40 clusters)
+        if (rounding.ClusterStageRuns > 0) {
+            Console.WriteLine("diag_cluster_summary case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + d.ClusterSummary());
+            foreach (string line in d.ClusterLines(40))
+                Console.WriteLine("diag_cluster case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
+        }
         if (perDefect)
             foreach (string line in d.Lines())
                 Console.WriteLine("diag_defect case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);

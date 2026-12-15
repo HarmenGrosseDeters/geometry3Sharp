@@ -6909,12 +6909,20 @@ namespace g3
             ClusterStageRuns++;
             clusterEvaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)ClusterStageEvaluationsPerDefect * (pairs.Count + bad.Count));
             clusterPairTestsEnd = pairBudget - (pairBudget >> 4);
+            // (diagnostics, #1047: read only)
+            if (diag != null)
+                diag_cluster_stage(pairs, bad);
             for (int round = 0; round < ClusterRounds && (pairs.Count > 0 || bad.Count > 0) && cluster_stage_over() == false; ++round) {
                 int before = ClusterMoves;
-                foreach (List<int> cluster in stuck_clusters(pairs, bad)) {
-                    if (cluster_stage_over())
+                diagClusterRound = round;
+                List<List<int>> clusters = stuck_clusters(pairs, bad);
+                for (int ci = 0; ci < clusters.Count; ++ci) {
+                    if (cluster_stage_over()) {
+                        if (diag != null)
+                            diag.ClustersNotTried += clusters.Count - ci;
                         break;
-                    try_cluster(cluster, pairs);
+                    }
+                    try_cluster(clusters[ci], pairs);
                 }
                 if (ClusterMoves == before)
                     break;
@@ -6963,6 +6971,8 @@ namespace g3
             foreach (List<int> l in byRoot.Values)
                 if (l.Count <= ClusterMaxTriangles)
                     result.Add(l);
+                else if (diag != null)
+                    diag.ClustersTooLarge++;
             return result;
         }
 
@@ -7059,36 +7069,59 @@ namespace g3
         bool try_cluster(List<int> cluster, List<Index2i> pairs)
         {
             List<List<int>> patches = cluster_patches(cluster);
+            // (diagnostics, #1047: read only; the record of this cluster, its counts at the start)
+            if (diag != null)
+                diag_cluster_begin(cluster, patches);
             var variants = new List<List<int>>(patches);
             if (patches.Count > 1)
                 variants.Add(cluster);
             foreach (List<int> tris in variants) {
-                if (cluster_stage_over())
+                int kind = tris == cluster ? DiagWhole : DiagPatch;
+                if (cluster_stage_over()) {
+                    if (diag != null)
+                        diag.ClustersCut++;
                     return false;
+                }
                 List<int> vs = cluster_vertices(tris);
-                if (vs.Count == 0)
+                if (vs.Count == 0) {
+                    if (diag != null)
+                        diag_cluster_refused(kind, DiagRefused);
                     continue;
+                }
                 List<int> across = tris == cluster ? null : partners_of(tris, pairs);
                 Vector3d n = cluster_normal(across != null && across.Count > 0 ? across : tris);
-                if (n == Vector3d.Zero)
+                if (n == Vector3d.Zero) {
+                    if (diag != null)
+                        diag_cluster_refused(kind, DiagNoNormal);
                     continue;
+                }
                 double room = double.PositiveInfinity, largest = 0;
                 foreach (int v in vs) {
                     room = Math.Min(room, room_at(v));
                     Vector3d p = Mesh.GetVertex(v);
                     largest = Math.Max(largest, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
                 }
-                if (!(room > 0) || !(largest > 0))
+                if (!(room > 0) || !(largest > 0)) {
+                    if (diag != null)
+                        diag_cluster_refused(kind, DiagNoRoom);
                     continue;
+                }
                 double s = ulp(largest);
+                if (diag != null && !(s <= room))
+                    diag_cluster_refused(kind, DiagNoRoom);
                 for (int step = 0; step < ClusterLadderSteps && s <= room; ++step, s *= 2)
                     for (int sign = 0; sign < 2; ++sign) {
-                        if (cluster_stage_over())
+                        if (cluster_stage_over()) {
+                            if (diag != null)
+                                diag.ClustersCut++;
                             return false;
+                        }
                         Vector3d d = (sign == 0 ? s : -s) * n;
                         var moved = new Dictionary<int, Vector3d>();
                         foreach (int v in vs)
                             moved[v] = Mesh.GetVertex(v) + d;
+                        diagClusterKind = kind;
+                        diagClusterPad = room;
                         if (try_move_many(vs, moved))
                             return true;
                     }
@@ -7096,6 +7129,11 @@ namespace g3
             // the whole cluster onto one plane: through the centroid of its movable vertices, along its mean normal
             List<int> all = cluster_vertices(cluster);
             Vector3d nc = cluster_normal(cluster);
+            if (diag != null) {
+                if (all.Count == 0) diag_cluster_refused(DiagPlane, DiagRefused);
+                else if (nc == Vector3d.Zero) diag_cluster_refused(DiagPlane, DiagNoNormal);
+                else if (cluster_stage_over()) diag.ClustersCut++;
+            }
             if (all.Count > 0 && nc != Vector3d.Zero && cluster_stage_over() == false) {
                 Vector3d c = Vector3d.Zero;
                 foreach (int v in all)
@@ -7106,6 +7144,8 @@ namespace g3
                     Vector3d p = Mesh.GetVertex(v);
                     moved[v] = p - (p - c).Dot(nc) * nc;
                 }
+                diagClusterKind = DiagPlane;
+                diagClusterPad = 0;
                 if (try_move_many(all, moved))
                     return true;
             }
@@ -7115,6 +7155,19 @@ namespace g3
         // move the vertices vs (ascending) to their positions in moved as one edit (as try_move_pair for many): the triangles at them
         // removed and added again with their corners in their order, accepted by improves
         internal bool try_move_many(List<int> vs, Dictionary<int, Vector3d> moved)
+        {
+            // (diagnostics, #1047: the kind of the cluster candidate, taken here; -1 for every other caller)
+            diagKindNow = diagClusterKind;
+            diagClusterKind = -1;
+            diagEvaluated = false;
+            bool ok = try_move_many_core(vs, moved);
+            if (diag != null && diagKindNow >= 0 && diagEvaluated == false)
+                diag_cluster_refused(diagKindNow, DiagRefused);
+            diagKindNow = -1;
+            return ok;
+        }
+
+        bool try_move_many_core(List<int> vs, Dictionary<int, Vector3d> moved)
         {
             if (stopped)
                 return false;
@@ -7160,6 +7213,10 @@ namespace g3
                 movedMany = null;
                 useStarFilter = sf; useHubBatch = hb; useHubIndex = hi; useAddedStar = ast;
             }
+            // (diagnostics, #1047: read only, after the decision, before the edit is made)
+            diagEvaluated = true;
+            if (diag != null && diagKindNow >= 0)
+                diag_cluster_outcome(diagKindNow, ok, many, displacement);
             if (ok == false)
                 return false;
             foreach (int v in changedVs)

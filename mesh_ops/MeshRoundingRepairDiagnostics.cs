@@ -202,6 +202,282 @@ namespace g3
 
         void diag_room_of(RepairDiagnostics.Entry e, int v) { diag_set_room(e, diag_room(v)); }
 
+        // ---- the cluster stage (spike, #1047 H3): why its candidates were rejected. Read only: nothing here writes a field that a
+        // decision, an effort counter or the mesh reads; the recount below tests pairs with the filter directly (no counter of intersects)
+        // and finds its candidates by its own scan of the triangles' boxes (no query of the repair's trees) ----
+
+        // the kinds of candidate (RepairDiagnostics.ClusterKindNames) and the reasons (ClusterReasonNames)
+        const int DiagPatch = 0, DiagWhole = 1, DiagPlane = 2;
+        const int DiagAccepted = 0, DiagNewDefect = 1, DiagNoGain = 2, DiagDrift = 3, DiagLimit = 4, DiagTouch = 5, DiagRefused = 6,
+            DiagNoRoom = 7, DiagNoNormal = 8;
+        // the kind of the candidate try_cluster hands to try_move_many (-1: none), the one try_move_many is evaluating, whether it reached
+        // improves, the round of the stage, the room of the ladder (the padding of the recount's region)
+        int diagClusterKind = -1, diagKindNow = -1, diagClusterRound;
+        bool diagEvaluated;
+        double diagClusterPad;
+        RepairDiagnostics.ClusterRecord diagCluster;
+        /// <summary> (tests) a cluster proposal still in place (movedMany): none after Apply, and none after a recount </summary>
+        internal bool ClusterProposalLeftOpen { get { return movedMany != null; } }
+        // the recount's candidates: every triangle whose box (inclusive) meets diagCandRegion, at the mesh's ShapeTimestamp diagCandStamp
+        readonly List<int> diagCand = new List<int>();
+        readonly List<AxisAlignedBox3d> diagCandBox = new List<AxisAlignedBox3d>();
+        AxisAlignedBox3d diagCandRegion = AxisAlignedBox3d.Empty;
+        int diagCandStamp = -1;
+
+        static bool diag_overlap(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
+        }
+
+        AxisAlignedBox3d diag_box_now(Index3i t)
+        {
+            var b = new AxisAlignedBox3d(Mesh.GetVertex(t.a));
+            b.Contain(Mesh.GetVertex(t.b)); b.Contain(Mesh.GetVertex(t.c));
+            return b;
+        }
+
+        // the stage starts: the defects it starts with
+        void diag_cluster_stage(List<Index2i> pairs, List<int> bad)
+        {
+            diag.ClusterStageEntryPairs = pairs.Count;
+            diag.ClusterStageEntryDegenerate = bad.Count;
+            diagCandStamp = -1;
+            diagCluster = null;
+        }
+
+        // a cluster's record at the start of its try: its triangles, patches, the vertices the whole-cluster move moves, the corners that
+        // may not move, the near-parallel layers, the largest dihedral between cluster triangles that share an edge, and the other triangles
+        // at the moved vertices
+        void diag_cluster_begin(List<int> cluster, List<List<int>> patches)
+        {
+            var rec = new RepairDiagnostics.ClusterRecord { Round = diagClusterRound, Triangles = cluster.Count, Patches = patches.Count };
+            diagCluster = rec;
+            diag.Clusters.Add(rec);
+            List<int> all = cluster_vertices(cluster);
+            rec.MovedVertices = all.Count;
+            var corners = new SortedSet<int>();
+            double largest = 0;
+            foreach (int t in cluster) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    corners.Add(tv[k]);
+                    largest = Math.Max(largest, Mesh.GetVertex(tv[k]).MaxAbs);
+                }
+            }
+            foreach (int v in corners)
+                if (cluster_movable(v) == false)
+                    rec.FixedVertices++;
+            // the layers: the triangles' centroids along the mean normal, sorted, a new layer where the gap is above 64 ulps
+            Vector3d n = cluster_normal(cluster);
+            if (n != Vector3d.Zero) {
+                var off = new List<double>();
+                foreach (int t in cluster) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    off.Add(n.Dot((Mesh.GetVertex(tv.a) + Mesh.GetVertex(tv.b) + Mesh.GetVertex(tv.c)) / 3));
+                }
+                off.Sort();
+                double tol = 64 * ulp(largest);
+                rec.Layers = 1;
+                for (int i = 1; i < off.Count; ++i)
+                    if (off[i] - off[i - 1] > tol)
+                        rec.Layers++;
+            }
+            // the dihedral: the angle between the normals of two cluster triangles across a shared edge, in degrees (0: flat)
+            var inCluster = new HashSet<int>(cluster);
+            rec.MaxDihedral = -1;
+            foreach (int t in cluster) {
+                Index3i nb = Mesh.GetTriNeighbourTris(t);
+                for (int k = 0; k < 3; ++k) {
+                    int u = nb[k];
+                    if (u <= t || inCluster.Contains(u) == false)
+                        continue;
+                    Vector3d a = diag_cross(t), b = diag_cross(u);
+                    if (a == Vector3d.Zero || b == Vector3d.Zero)
+                        continue;
+                    double angle = Math.Atan2(a.Cross(b).Length, a.Dot(b)) * 180 / Math.PI;
+                    rec.MaxDihedral = Math.Max(rec.MaxDihedral, angle);
+                }
+            }
+            var adjacent = new HashSet<int>();
+            foreach (int v in all)
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (inCluster.Contains(t) == false)
+                        adjacent.Add(t);
+            rec.AdjacentTriangles = adjacent.Count;
+        }
+
+        Vector3d diag_cross(int t)
+        {
+            Index3i tv = Mesh.GetTriangle(t);
+            Vector3d a = Mesh.GetVertex(tv.a);
+            return (Mesh.GetVertex(tv.b) - a).Cross(Mesh.GetVertex(tv.c) - a);
+        }
+
+        // a variant or a candidate of the kind that never reached improves (reason: refused, no room, no normal)
+        void diag_cluster_refused(int kind, int reason)
+        {
+            diag.ClusterRejects[kind, reason]++;
+            if (diagCluster != null)
+                diagCluster.Reasons[kind, reason]++;
+        }
+
+        // the outcome of a candidate that reached improves (accepted, or rejectedBy), and for one that got past the drift, the limit and
+        // SharedPositionsTouch, the full recount of its defects before and after
+        void diag_cluster_outcome(int kind, bool accepted, Dictionary<int, Vector3d> many, double displacement)
+        {
+            RepairDiagnostics.ClusterRecord rec = diagCluster;
+            int reason;
+            if (accepted) reason = DiagAccepted;
+            else if (rejectedBy == RejectDrift) reason = DiagDrift;
+            else if (rejectedBy == RejectLimit) reason = DiagLimit;
+            else if (rejectedBy == RejectNewDefect && cluster_touches(many)) reason = DiagTouch;
+            else if (rejectedBy == RejectNewDefect) reason = DiagNewDefect;
+            else reason = DiagNoGain;
+            diag.ClusterRejects[kind, reason]++;
+            if (rec != null) {
+                rec.Reasons[kind, reason]++;
+                rec.Proposals[kind]++;
+            }
+            if (reason != DiagAccepted && reason != DiagNewDefect && reason != DiagNoGain)
+                return;
+            if (rec != null)
+                rec.Exact[kind] = true;
+            var c = diag_recount(many, displacement);
+            diag.ClusterRecounted++;
+            if (c.Removed > 0) diag.ClusterRecountRemovesSome++;
+            if (accepted) {
+                if (!(c.After < c.Before)) diag.ClusterAcceptedRecountNotBetter++;
+                return;
+            }
+            if (c.Folds == 0 && c.After <= c.Before && c.Removed > 0) diag.ClusterRecountNoWorseRejected++;
+            if (reason == DiagNewDefect)
+                diag.ClusterNewDefect[kind, c.Folds > 0 ? 0 : c.DegAfter > c.DegBefore ? 1 : 2]++;
+            // the least bad rejected candidate of the cluster: no fold first, then the smallest change of the count, then the most removed
+            if (rec != null && (rec.Best == null || c.BetterThan(rec.Best))) {
+                c.Kind = kind;
+                double largest = 0;
+                foreach (KeyValuePair<int, Vector3d> e in many)
+                    largest = Math.Max(largest, Mesh.GetVertex(e.Key).MaxAbs);
+                c.StepUlps = largest > 0 ? displacement / ulp(largest) : double.NaN;
+                rec.Best = c;
+            }
+        }
+
+        // the defects at the triangles of the candidate (removed, at the current positions; added, at many's): degenerate triangles, and the
+        // intersecting pairs with one of them in it (each once), by the ids of their triangles (a moved triangle keeps its id); the folds
+        // as improves finds them. The exact answers of the filter, the same as intersects gives, without its counters
+        RepairDiagnostics.ClusterCount diag_recount(Dictionary<int, Vector3d> many, double displacement)
+        {
+            var c = new RepairDiagnostics.ClusterCount();
+            // the region: the old and the new boxes of the triangles, padded by the ladder's room
+            var region = AxisAlignedBox3d.Empty;
+            var oldBox = new AxisAlignedBox3d[removed.Count];
+            for (int i = 0; i < removed.Count; ++i) {
+                oldBox[i] = diag_box_now(Mesh.GetTriangle(removed[i]));
+                region.Contain(oldBox[i]);
+            }
+            var newBox = new AxisAlignedBox3d[added.Count];
+            var newT = new Triangle3d[added.Count];
+            movedMany = many;
+            try {
+                for (int i = 0; i < added.Count; ++i) {
+                    newBox[i] = box(added[i]);
+                    newT[i] = triangle(added[i]);
+                    region.Contain(newBox[i]);
+                }
+            } finally {
+                movedMany = null;
+            }
+            if (diagCandStamp != Mesh.ShapeTimestamp || diagCandRegion.Contains(region) == false) {
+                var grown = region;
+                if (diagClusterPad > 0 && diagClusterPad < double.PositiveInfinity)
+                    grown.Expand(diagClusterPad);
+                diagCandRegion = grown;
+                diagCandStamp = Mesh.ShapeTimestamp;
+                diagCand.Clear(); diagCandBox.Clear();
+                foreach (int t in Mesh.TriangleIndices()) {
+                    AxisAlignedBox3d b = diag_box_now(Mesh.GetTriangle(t));
+                    if (diag_overlap(b, grown)) { diagCand.Add(t); diagCandBox.Add(b); }
+                }
+            }
+            var removedSet = new HashSet<int>(removed);
+            var oldPairs = new HashSet<(int, int)>();
+            var oldCross = new Vector3d[removed.Count];
+            Vector3d crossSum = Vector3d.Zero;
+            for (int i = 0; i < removed.Count; ++i) {
+                int r = removed[i];
+                Index3i t = Mesh.GetTriangle(r);
+                Triangle3d T = triangle(t);
+                oldCross[i] = (T.V1 - T.V0).Cross(T.V2 - T.V0);
+                if (is_bad(t)) c.DegBefore++;
+                double longest = Math.Max(T.V0.Distance(T.V1), Math.Max(T.V1.Distance(T.V2), T.V2.Distance(T.V0)));
+                double own = many_displacement(t, many);
+                if (oldCross[i].Length < 2 * OrientedArea * sizeArea_of(t.a) || oldCross[i].Length <= 2 * own * longest)
+                    oldCross[i] = Vector3d.Zero;
+                else
+                    crossSum += oldCross[i];
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    continue;
+                Index3i ct = canonical(t);
+                for (int j = 0; j < diagCand.Count; ++j) {
+                    int x = diagCand[j];
+                    if (x == r || (removedSet.Contains(x) && x < r) || diag_overlap(oldBox[i], diagCandBox[j]) == false)
+                        continue;
+                    Index3i u = Mesh.GetTriangle(x);
+                    Triangle3d U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, canonical(u), ref U))
+                        oldPairs.Add(r < x ? (r, x) : (x, r));
+                }
+            }
+            var newPairs = new HashSet<(int, int)>();
+            movedMany = many;
+            try {
+                var degen = new bool[added.Count];
+                var cn = new Index3i[added.Count];
+                for (int i = 0; i < added.Count; ++i) {
+                    Vector3d cross = (newT[i].V1 - newT[i].V0).Cross(newT[i].V2 - newT[i].V0);
+                    Vector3d reference = addedFrom[i] >= 0 ? oldCross[addedFrom[i]] : crossSum;
+                    if (cross.Dot(reference) <= 0 && reference != Vector3d.Zero)
+                        c.Folds++;
+                    if (is_bad(added[i])) c.DegAfter++;
+                    degen[i] = ExactTriangleIntersection.IsDegenerate(ref newT[i]);
+                    cn[i] = canonical(added[i]);
+                }
+                for (int i = 0; i < added.Count; ++i) {
+                    if (degen[i])
+                        continue;
+                    int id = removed[addedFrom[i]];
+                    for (int j = 0; j < diagCand.Count; ++j) {
+                        int x = diagCand[j];
+                        if (removedSet.Contains(x) || diag_overlap(newBox[i], diagCandBox[j]) == false)
+                            continue;
+                        Index3i u = Mesh.GetTriangle(x);
+                        Triangle3d U = triangle(u);
+                        if (ExactTriangleIntersection.IsDegenerate(ref U))
+                            continue;
+                        if (TriangleTriangleFilter.IntersectsBeyondShared(cn[i], ref newT[i], canonical(u), ref U))
+                            newPairs.Add(id < x ? (id, x) : (x, id));
+                    }
+                    for (int k = i + 1; k < added.Count; ++k) {
+                        if (degen[k] || diag_overlap(newBox[i], newBox[k]) == false)
+                            continue;
+                        int idk = removed[addedFrom[k]];
+                        if (TriangleTriangleFilter.IntersectsBeyondShared(cn[i], ref newT[i], cn[k], ref newT[k]))
+                            newPairs.Add(id < idk ? (id, idk) : (idk, id));
+                    }
+                }
+            } finally {
+                movedMany = null;
+            }
+            c.IntBefore = oldPairs.Count;
+            c.IntAfter = newPairs.Count;
+            foreach (var q in oldPairs) if (newPairs.Contains(q) == false) c.Removed++;
+            foreach (var q in newPairs) if (oldPairs.Contains(q) == false) c.Added++;
+            return c;
+        }
+
         // the defects left at the end of Apply, each with its cause (RepairDiagnostics.Cause) and its measures
         void diag_finish(List<int> bad, List<Index2i> pairs, List<List<int>> contacts)
         {
@@ -309,6 +585,115 @@ namespace g3
         /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent (a summary: the
         /// triangles it left are those with DefectRecord.UnsearchedRounds) </summary>
         public long JointBudgetStops;
+
+        // ---- the cluster stage (spike, #1047 H3; recorded only where it ran) ----
+        internal static readonly string[] ClusterKindNames = { "patch", "whole", "plane" };
+        internal static readonly string[] ClusterReasonNames = { "acc", "nd", "ng", "drift", "lim", "touch", "ref", "room", "nonorm" };
+        internal static readonly string[] ClusterNewDefectNames = { "ndf", "ndd", "ndi" };
+        /// <summary>
+        /// per kind of candidate (patch: one patch translated; whole: the whole cluster translated; plane: the whole cluster projected onto
+        /// its plane) and reason: accepted; rejected by improves because it adds a defect (new_defect), removes none (no_gain), is beyond the
+        /// drift bound (drift) or met the effort limit (limit); SharedPositionsTouch, a moved vertex onto another vertex's position (touch,
+        /// within improves, an evaluation); never evaluated: the candidate refused by try_move_many or a variant with no movable vertex
+        /// (fixed, boundary, bowtie, two components: refused), a variant with no room for the first rung (no_room), or no normal (no_normal).
+        /// The first five and touch count candidates that reached improves (their sum is ClusterProposals); the last three count variants
+        /// or candidates that did not
+        /// </summary>
+        internal readonly long[,] ClusterRejects = new long[3, 9];
+        // (the short names of the lines: acc accepted, nd new_defect, ng no_gain, drift, lim limit, touch, ref refused, room no_room, nonorm
+        // no_normal; ndf, ndd, ndi: the new_defect rejections by a fold, a degenerate triangle, an intersection)
+        /// <summary> the new_defect rejections by the defect the recount finds: a fold, more degenerate triangles, else more intersections </summary>
+        internal readonly long[,] ClusterNewDefect = new long[3, 3];
+        /// <summary> the defects at the stage's start; clusters above ClusterMaxTriangles (per round); clusters the budget left untried or cut </summary>
+        public int ClusterStageEntryPairs, ClusterStageEntryDegenerate, ClustersTooLarge, ClustersNotTried, ClustersCut;
+        /// <summary> candidates recounted (those that got past drift, limit and touch); of them, those that remove a pair; rejected ones that
+        /// fold nothing, remove a pair and leave no more defects (count before at most after); accepted ones the recount does not find better </summary>
+        public long ClusterRecounted, ClusterRecountRemovesSome, ClusterRecountNoWorseRejected, ClusterAcceptedRecountNotBetter;
+        /// <summary> one record per cluster try, in the order of the stage </summary>
+        public readonly List<ClusterRecord> Clusters = new List<ClusterRecord>();
+
+        /// <summary> the defects at a candidate's triangles, before and after (ids of the triangles; a moved triangle keeps its id) </summary>
+        internal sealed class ClusterCount
+        {
+            public int IntBefore, IntAfter, DegBefore, DegAfter, Removed, Added, Folds, Kind = -1;
+            public double StepUlps = double.NaN;
+            public int Before { get { return IntBefore + DegBefore; } }
+            public int After { get { return IntAfter + DegAfter; } }
+            // (less bad: no fold first, then the smaller change of the count, then the more pairs removed)
+            internal bool BetterThan(ClusterCount o)
+            {
+                if ((Folds > 0) != (o.Folds > 0)) return Folds == 0;
+                if (After - Before != o.After - o.Before) return After - Before < o.After - o.Before;
+                return Removed > o.Removed;
+            }
+        }
+
+        /// <summary> a cluster the stage tried (numbers only) </summary>
+        internal sealed class ClusterRecord
+        {
+            public int Round, Triangles, Patches, MovedVertices, FixedVertices, Layers, AdjacentTriangles;
+            /// <summary> degrees between the normals of cluster triangles across a shared edge; -1 where none share an edge </summary>
+            public double MaxDihedral;
+            public readonly int[] Proposals = new int[3];
+            public readonly bool[] Exact = new bool[3];
+            public readonly int[,] Reasons = new int[3, 9];
+            /// <summary> the least bad rejected candidate that got as far as the recount, or null </summary>
+            public ClusterCount Best;
+        }
+
+        /// <summary> one line: the stage's counts and the table of ClusterRejects (kind:reason=count, zeros left out) </summary>
+        public string ClusterSummary()
+        {
+            var sb = new StringBuilder();
+            sb.Append("entry_pairs=").Append(ClusterStageEntryPairs).Append(" entry_deg=").Append(ClusterStageEntryDegenerate)
+                .Append(" clusters=").Append(Clusters.Count).Append(" too_large=").Append(ClustersTooLarge).Append(" not_tried=").Append(ClustersNotTried)
+                .Append(" cut=").Append(ClustersCut).Append(" recounted=").Append(ClusterRecounted).Append(" removes_some=").Append(ClusterRecountRemovesSome)
+                .Append(" no_worse_rejected=").Append(ClusterRecountNoWorseRejected).Append(" accepted_not_better=").Append(ClusterAcceptedRecountNotBetter);
+            for (int k = 0; k < 3; ++k) {
+                sb.Append(' ').Append(ClusterKindNames[k]).Append('(');
+                bool first = true;
+                for (int r = 0; r < 9; ++r)
+                    if (ClusterRejects[k, r] != 0) {
+                        sb.Append(first ? "" : " ").Append(ClusterReasonNames[r]).Append('=').Append(ClusterRejects[k, r]);
+                        first = false;
+                    }
+                for (int r = 0; r < 3; ++r)
+                    if (ClusterNewDefect[k, r] != 0) {
+                        sb.Append(first ? "" : " ").Append(ClusterNewDefectNames[r]).Append('=').Append(ClusterNewDefect[k, r]);
+                        first = false;
+                    }
+                sb.Append(')');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary> one line per cluster try, the first max of them (numbers only) </summary>
+        public IEnumerable<string> ClusterLines(int max)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            for (int i = 0; i < Clusters.Count && i < max; ++i) {
+                ClusterRecord r = Clusters[i];
+                var sb = new StringBuilder();
+                sb.Append("i=").Append(i).Append(" round=").Append(r.Round).Append(" tris=").Append(r.Triangles).Append(" patches=").Append(r.Patches)
+                    .Append(" moved=").Append(r.MovedVertices).Append(" fixed=").Append(r.FixedVertices).Append(" layers=").Append(r.Layers)
+                    .Append(" max_dihedral=").Append(r.MaxDihedral.ToString("G4", inv)).Append(" adjacent=").Append(r.AdjacentTriangles);
+                for (int k = 0; k < 3; ++k) {
+                    sb.Append(' ').Append(ClusterKindNames[k]).Append("(n=").Append(r.Proposals[k]).Append(" exact=").Append(r.Exact[k] ? 1 : 0);
+                    for (int q = 0; q < 9; ++q)
+                        if (r.Reasons[k, q] != 0)
+                            sb.Append(' ').Append(ClusterReasonNames[q]).Append('=').Append(r.Reasons[k, q]);
+                    sb.Append(')');
+                }
+                ClusterCount b = r.Best;
+                if (b == null)
+                    sb.Append(" best=-");
+                else
+                    sb.Append(" best=").Append(ClusterKindNames[b.Kind]).Append(" int=").Append(b.IntBefore).Append('>').Append(b.IntAfter)
+                        .Append(" deg=").Append(b.DegBefore).Append('>').Append(b.DegAfter).Append(" removed=").Append(b.Removed)
+                        .Append(" added=").Append(b.Added).Append(" folds=").Append(b.Folds).Append(" step_ulps=").Append(b.StepUlps.ToString("G4", inv));
+                yield return sb.ToString();
+            }
+        }
 
         internal DefectRecord Degenerate((int, int, int) k) { return get(Degenerates, k); }
         internal DefectRecord Pair((int, int, int, int, int, int) k) { return get(Pairs, k); }

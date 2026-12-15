@@ -22,6 +22,8 @@ namespace geometry3Sharp.Tests
         static readonly Dictionary<string, string> MasterFingerprints = new Dictionary<string, string> {
             ["pyramid on slab"] = "9E404CECA785A57FDC0CEDF7",
             ["pyramid on sheet"] = "7DCE4E031D471CA07B4A576B",
+            ["hub pyramid on slab"] = "BD556AF039BCD7029095DF21",
+            ["tet inside pyramid on sheet"] = "89AF1749A449E9A08B90C605",
             ["pyramid on sheet, shared positions"] = "7DCE4E031D471CA07B4A576B",
             ["cluster one round"] = "FDEB4166C0400A033E56AD38",
             ["collinear"] = "4AD48A9B7B76428E43F882E4",
@@ -374,6 +376,128 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair r = Script(m, new List<Edit> { Many((lo, outward(lo, 1.5)), (hi, outward(hi, 0.1))) }, 0.05);
             Assert.Equal(new[] { false }, r.ScriptAccepted);
             Assert.Equal("", Invariance.Difference(start, m));
+        }
+
+        // ---- the evaluation of a move of many vertices: hubs, canonical ids, pending boxes ----
+        // (The orientation rule of improves with each triangle's own displacement, many_displacement, has no killing input when the larger
+        // displacement of the move is used instead: a triangle whose corners each move at most a turns over (its projection onto its old
+        // plane passes through collinear corners) only if a >= h / 2, h its smallest height, i.e. |cross| <= 2 a longest, which the rule
+        // already exempts. A larger displacement exempts more triangles, none of which can turn over: equivalent for a move of vertices)
+
+        [Fact]
+        public void HubPyramidOnSlab_CenterIsAHubAndMoves_ClusterMoveClears_CheckModeSame()
+        {
+            DMesh3 input = ClusterMoveFixtures.HubPyramidOnSlab(out int slabVertices, out int[] centerApex);
+            Assert.True(input.GetVtxEdgeCount(centerApex[0]) >= MeshRepairMetrics.DefaultHubDegree);
+            Assert.True(input.GetVtxEdgeCount(centerApex[1]) >= MeshRepairMetrics.DefaultHubDegree);
+            MeshRoundingRepair off = Repair("hub pyramid on slab", out DMesh3 mOff, cluster: false);
+            Assert.Equal(20, off.RemainingIntersections);
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(mOff));
+            MeshRoundingRepair on = Repair("hub pyramid on slab", out DMesh3 mOn, cluster: true);
+            Assert.True(on.IsClean);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mOn));
+            Assert.True(mOn.IsClosed() && mOn.CheckValidity(eFailMode: FailMode.ReturnOnly) && Invariance.AllFinite(mOn));
+            Assert.True(on.ClusterMoves >= 1);
+            Assert.True(on.MaxDrift <= on.MaxLength);
+            // the stages before it as without it; the cluster move took the hub (the bottom's center) along
+            Assert.Equal(off.Moves + on.ClusterMoves, on.Moves);
+            Assert.Equal(off.Flips, on.Flips);
+            Assert.NotEqual(input.GetVertex(centerApex[0]), mOn.GetVertex(centerApex[0]));
+            for (int v = 0; v < slabVertices; ++v)
+                Assert.Equal(input.GetVertex(v), mOn.GetVertex(v));
+            // check mode (the near queries, the partner lists, the star pairs and the hub queries against scans): the same
+            MeshRoundingRepair check = Repair("hub pyramid on slab", out DMesh3 mCheck, cluster: true, check: true);
+            Assert.Equal(ClusterMoveFixtures.Print(mOn), ClusterMoveFixtures.Print(mCheck));
+            Assert.Equal(Decisions(on), Decisions(check));
+        }
+
+        [Fact]
+        public void HubPyramidOnSlab_ClusterEvaluations_UseNoHubFastPath()
+        {
+            // the star filter, the hub index, the hub batch and the added star know a moved hub only as movedV / movedV2: off for the
+            // evaluation of a cluster move, which tests every box neighbour. The stage adds none of their work to what the repair does
+            // without it (the stages before it are the same)
+            MeshRoundingRepair off = Repair("hub pyramid on slab", out _, cluster: false);
+            MeshRoundingRepair on = Repair("hub pyramid on slab", out _, cluster: true);
+            Assert.True(on.ClusterProposals > 0 && on.ClusterMoves > 0);
+            Assert.True(off.HubIndexQueries > 0, "the hub index is used before the stage");
+            Assert.Equal(off.HubIndexQueries, on.HubIndexQueries);
+            Assert.Equal(off.HubBatchEvaluations, on.HubBatchEvaluations);
+            Assert.Equal(off.HubBatchQueries, on.HubBatchQueries);
+            Assert.Equal(off.StarSkippedPairs, on.StarSkippedPairs);
+            Assert.Equal(off.StarSkippedAddedPairs, on.StarSkippedAddedPairs);
+            Assert.Equal(off.ScanUnits, on.ScanUnits);
+        }
+
+        [Fact]
+        public void TetInsidePyramid_LiftCrossesTheTetAtTheSharedPosition_CheckModeSame()
+        {
+            // SharedPositionsTouch: the pyramid's rim vertex r and the hard-fixed tetrahedron's vertex t0 (r < t0) share one position. The cluster
+            // move lifts the pyramid off the sheet; its bottom then crosses the tetrahedron near that position. r has moved: t0's canonical id is
+            // t0 (not r), so the crossings are counted, and the partner lists after the move are those of a pair search (check mode)
+            MeshRoundingRepair off = Repair("tet inside pyramid on sheet", out DMesh3 mOff, cluster: false);
+            DMesh3 input = ClusterMoveFixtures.PyramidOnSheetTetInside(out int t0, out int[] centerApex);
+            Assert.Equal(17, off.RemainingIntersections);
+            MeshRoundingRepair on = Repair("tet inside pyramid on sheet", out DMesh3 mOn, cluster: true);
+            Assert.True(on.ClusterMoves >= 1);
+            Assert.True(on.RemainingIntersections < off.RemainingIntersections, $"{on.RemainingIntersections} vs {off.RemainingIntersections}");
+            Assert.Equal(0, on.RemainingDegenerate);
+            Assert.True(on.MaxDrift <= on.MaxLength);
+            int rim = centerApex[1] + 1;
+            Assert.Equal(input.GetVertex(t0), input.GetVertex(rim));
+            Assert.NotEqual(input.GetVertex(rim), mOn.GetVertex(rim));
+            for (int v = t0; v < input.MaxVertexID; ++v)
+                Assert.Equal(input.GetVertex(v), mOn.GetVertex(v));
+            MeshRoundingRepair check = Repair("tet inside pyramid on sheet", out DMesh3 mCheck, cluster: true, check: true);
+            Assert.Equal(ClusterMoveFixtures.Print(mOn), ClusterMoveFixtures.Print(mCheck));
+            Assert.Equal(Decisions(on), Decisions(check));
+        }
+
+        // what the repair decided (not the counters of check mode's own tests)
+        static string Decisions(MeshRoundingRepair r)
+        {
+            return string.Join(" ", new object[] { r.RemainingDegenerate, r.RemainingIntersections, r.Moves, r.Flips, r.Collapses, r.ClusterMoves,
+                r.ClusterProposals, r.Evaluations, BitConverter.DoubleToInt64Bits(r.MaxDrift), r.IsClean });
+        }
+
+        static Dictionary<int, Vector3d> Shifted(DMesh3 m, List<int> vs, Vector3d d)
+        {
+            var r = new Dictionary<int, Vector3d>();
+            foreach (int v in vs) r[v] = m.GetVertex(v) + d;
+            return r;
+        }
+
+        // the moves of TwoTetsInSlab: Q lifted, P lifted (accepted; P's triangles are then pending in near's dirty tree), optionally a proposal
+        // that moves P sideways (rejected), then Q moved out of the slab across P's upper part; the decisions
+        static List<bool> TwoTetsSequence(bool sideways, out DMesh3 m, out MeshRoundingRepair r)
+        {
+            m = ClusterMoveFixtures.TwoTetsInSlab(out int n, out List<int> P, out List<int> Q);
+            r = new MeshRoundingRepair(m) { MaxPasses = 0, MaxDisplacement = 1, FixedHard = true, FixedVertexF = v => v < n };
+            r.Apply();
+            var ok = new List<bool>();
+            ok.Add(r.try_move_many(Q, Shifted(m, Q, new Vector3d(0, 0, 0.297))));
+            ok.Add(r.try_move_many(P, Shifted(m, P, new Vector3d(0, 0, 0.1))));
+            if (sideways)
+                ok.Add(r.try_move_many(P, Shifted(m, P, new Vector3d(1.2, 0, 0))));
+            ok.Add(r.try_move_many(Q, new Dictionary<int, Vector3d> {
+                [Q[0]] = new Vector3d(1.0, 0.5, 1.05), [Q[1]] = new Vector3d(0.8, 0.2, 1.4), [Q[2]] = new Vector3d(1.25, 0.25, 1.4), [Q[3]] = new Vector3d(1.0, 0.9, 1.4) }));
+            return ok;
+        }
+
+        [Fact]
+        public void MoveMany_PendingBoxesOfARejectedProposal_AreNotKept()
+        {
+            // a rejected proposal that moved P sideways queried near while P's triangles were pending (changed since the dirty tree was built):
+            // their boxes are those of the mesh, not of that proposal. The next proposal moves Q out of the slab (3 pairs fewer) across P's upper
+            // part (7 pairs more): rejected, as without the sideways proposal before it. (With P's boxes kept at the sideways position, near
+            // misses P and the move is accepted with 7 new intersections)
+            List<bool> plain = TwoTetsSequence(false, out DMesh3 m0, out MeshRoundingRepair r0);
+            Assert.Equal(new[] { true, true, false }, plain);
+            List<bool> after = TwoTetsSequence(true, out DMesh3 m1, out MeshRoundingRepair r1);
+            Assert.Equal(new[] { true, true, false, false }, after);
+            Assert.True(r1.PendingBoxRefreshes > 0);
+            Assert.Equal("", Invariance.Difference(m0, m1));
+            Assert.Equal(22, MeshRepairMetrics.SelfIntersectionPairs(m1).Count);
         }
 
         // ---- invariance, reuse, determinism ----
