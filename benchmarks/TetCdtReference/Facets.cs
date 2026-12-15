@@ -1,0 +1,266 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+
+namespace TetCdtReference
+{
+    public enum FMutant { None, Skip, Centroid, NoSegCheck, OffPlaneBlind, TieAlwaysEncroached }
+
+    /// <summary>Facet recovery of the reference CDT (milestone 2; pre-registration: issue 2736, "Step 1, milestone 2"): the classical conforming-Delaunay
+    /// route (Shewchuk 2002, Terminator/Pyramid facet rule, papers only). Per input triangle the points that lie in the closed triangle are
+    /// collected (input points, Steiner points of the segments, Steiner points of earlier facet steps). Every triple of them with an empty open circumcircle
+    /// is a triangle of some 2D Delaunay triangulation of the facet; it is "encroached" when a point outside the facet lies strictly inside its
+    /// circumball (centre in the facet plane), or exactly on it unless the triple is a face of the tetrahedralization in both insertion orders (the tie rule of
+    /// milestone 1; the registration said "in or on the closed ball", which would split every cube face, see the PR text). An encroached triple makes
+    /// its exact rational circumcentre a new point, unless the centre lies outside the facet or strictly inside the open diametral ball of some
+    /// sub-segment (a point on a sub-segment counts): then that sub-segment is split instead (the shell rule of milestone 1). Segment recovery is re-run after every
+    /// insertion. Termination is NOT proven (the classical proof needs input angles of at least 90 degrees between facets and a quality bound); the loop is bounded by Recovery.Cap.</summary>
+    public static class Facets
+    {
+        public static FMutant Mutation = FMutant.None;
+
+        public sealed class Unresolved : Exception { public Unresolved(string m) : base(m) { } }
+
+        sealed class Facet
+        {
+            public int A, B, C; public Pt E;   // E: an integer point off the facet plane (a + normal), for the in-plane edge tests
+        }
+
+        static Facet MakeFacet(IList<Pt> p, (int, int, int) t)
+        {
+            Pt a = p[t.Item1], b = p[t.Item2], c = p[t.Item3];
+            if (!a.W.IsOne || !b.W.IsOne || !c.W.IsOne) throw new ArgumentException("integer input triangles only");
+            BigInteger ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z, vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+            BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+            if (nx.IsZero && ny.IsZero && nz.IsZero) throw new InvalidPlc("degenerate input triangle");
+            return new Facet { A = t.Item1, B = t.Item2, C = t.Item3, E = new Pt(a.X + nx, a.Y + ny, a.Z + nz, 1) };
+        }
+
+        /// <summary>Position of q relative to the closed triangle: 2 = strictly inside, 1 = in the relative boundary, 0 = not in the closed triangle or not in its plane.</summary>
+        public static int Locate(IList<Pt> p, Pt a, Pt b, Pt c, Pt e, Pt q)
+        {
+            if (Pt.Orient(a, b, c, q) != 0) return 0;
+            // side of the other vertex w.r.t. the plane through an edge perpendicular to the facet gives the inside
+            int s1 = Pt.Orient(a, b, e, q) * Math.Sign(Pt.Orient(a, b, e, c));
+            int s2 = Pt.Orient(b, c, e, q) * Math.Sign(Pt.Orient(b, c, e, a));
+            int s3 = Pt.Orient(c, a, e, q) * Math.Sign(Pt.Orient(c, a, e, b));
+            if (s1 < 0 || s2 < 0 || s3 < 0) return 0;
+            return s1 > 0 && s2 > 0 && s3 > 0 ? 2 : 1;
+        }
+
+        /// <summary>The exact circumcentre of a non-degenerate triangle (in its plane).</summary>
+        public static Pt Circumcentre(Pt a, Pt b, Pt c)
+        {
+            var (bx, by, bz, d1) = Sub(a, b);     // components of b - a over d1 = a.W * b.W
+            var (cx, cy, cz, d2) = Sub(a, c);
+            BigInteger s = d1 * d2;
+            BigInteger ux = bx * d2, uy = by * d2, uz = bz * d2, vx = cx * d1, vy = cy * d1, vz = cz * d1;   // (b-a) * s and (c-a) * s
+            BigInteger[] u = { ux, uy, uz }, v = { vx, vy, vz };
+            var n = Cross(u, v);
+            BigInteger nn = Dot(n, n);
+            if (nn.IsZero) throw new ArgumentException("degenerate triangle");
+            // offset = (|v|^2 (u x v) x u + |u|^2 v x (u x v)) / (2 |u x v|^2), in the units of u and v
+            var t1 = Cross(n, u); var t2 = Cross(v, n);
+            BigInteger vv = Dot(v, v), uu = Dot(u, u);
+            BigInteger[] num = { vv * t1[0] + uu * t2[0], vv * t1[1] + uu * t2[1], vv * t1[2] + uu * t2[2] };
+            BigInteger den = 2 * nn * s;   // offset / s in real units
+            return new Pt(a.X * den + num[0] * a.W, a.Y * den + num[1] * a.W, a.Z * den + num[2] * a.W, a.W * den);
+        }
+        static (BigInteger, BigInteger, BigInteger, BigInteger) Sub(Pt a, Pt b)
+        {
+            return (b.X * a.W - a.X * b.W, b.Y * a.W - a.Y * b.W, b.Z * a.W - a.Z * b.W, a.W * b.W);
+        }
+        static BigInteger[] Cross(BigInteger[] a, BigInteger[] b) { return new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] }; }
+        static BigInteger Dot(BigInteger[] a, BigInteger[] b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+        /// <summary>Sign of |p - c|^2 - |a - c|^2 (negative: p strictly inside the ball with centre c through a).</summary>
+        public static int BallSign(Pt c, Pt a, Pt p)
+        {
+            var (px, py, pz, dp) = Sub(c, p); var (ax, ay, az, da) = Sub(c, a);
+            BigInteger lp = px * px + py * py + pz * pz, la = ax * ax + ay * ay + az * az;
+            return (lp * da * da).CompareTo(la * dp * dp);
+        }
+
+        /// <summary>Is the point strictly inside the open diametral ball of u, v (exact: (p-u).(p-v) &lt; 0)?</summary>
+        static bool InDiametral(Pt u, Pt v, Pt p)
+        {
+            var (ax, ay, az, _) = Sub(p, u); var (bx, by, bz, _) = Sub(p, v);
+            return (ax * bx + ay * by + az * bz).Sign < 0;
+        }
+
+        public static FacetResult Run(IList<Pt> input, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris)
+        {
+            var st = Recovery.Begin(input, segs);
+            var facets = tris.Select(t => MakeFacet(input, t)).ToList();
+            // every triangle edge must be an input segment (the caller gives a PLC); checked here, not assumed
+            foreach (var f in facets)
+                foreach (var (x, y) in new[] { (f.A, f.B), (f.B, f.C), (f.C, f.A) })
+                    if (!segs.Any(s => (s.u == x && s.v == y) || (s.u == y && s.v == x))) throw new InvalidPlc("a triangle edge is not an input segment");
+            for (;;)
+            {
+                Recovery.Fix(st);
+                if (!Step(st, facets)) break;
+            }
+            var r = Recovery.Finish(st);
+            return new FacetResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount };
+        }
+
+        /// <summary>One facet step: finds the first encroached triple (facets and triples in index order) and acts on it. Returns false when none is encroached.</summary>
+        static bool Step(Recovery.State st, List<Facet> facets)
+        {
+            if (Mutation == FMutant.Skip) return false;
+            var pts = st.Pts;
+            Dt3 d1 = null, d2 = null;
+            foreach (var f in facets)
+            {
+                Pt a = pts[f.A], b = pts[f.B], c = pts[f.C];
+                var members = Enumerable.Range(0, pts.Count).Where(i => Locate(pts, a, b, c, f.E, pts[i]) > 0).ToList();
+                var isMember = new HashSet<int>(members);
+                for (int x = 0; x < members.Count; x++)
+                    for (int y = x + 1; y < members.Count; y++)
+                        for (int z = y + 1; z < members.Count; z++)
+                        {
+                            int i = members[x], j = members[y], k = members[z];
+                                            if (Collinear(pts[i], pts[j], pts[k])) continue;
+                            Pt cc = Circumcentre(pts[i], pts[j], pts[k]);
+                            // an empty open circle among the facet points: a triangle of some 2D Delaunay triangulation
+                            bool empty = true;
+                            foreach (int m in members) if (m != i && m != j && m != k && BallSign(cc, pts[i], pts[m]) < 0) { empty = false; break; }
+                            if (!empty) continue;
+                            bool strict = false, tie = false;
+                            for (int q = 0; q < pts.Count && !strict; q++)
+                            {
+                                if (q == i || q == j || q == k || isMember.Contains(q)) continue;
+                                if (Mutation == FMutant.OffPlaneBlind) continue;
+                                int sg = BallSign(cc, pts[i], pts[q]);
+                                if (sg < 0) strict = true; else if (sg == 0) tie = true;
+                            }
+                            bool encroached = strict;
+                            if (!encroached && tie)
+                            {
+                                if (Mutation == FMutant.TieAlwaysEncroached) encroached = true;
+                                else
+                                {
+                                    if (d1 == null) { d1 = new Dt3(pts); d2 = new Dt3(pts, Enumerable.Range(0, pts.Count).Reverse().ToList()); }
+                                    encroached = !(d1.IsFace(i, j, k) && d2.IsFace(i, j, k));
+                                }
+                            }
+                            if (!encroached) continue;
+                            Act(st, f, i, j, k);
+                            return true;
+                        }
+            }
+            return false;
+        }
+
+        static bool Collinear(Pt a, Pt b, Pt c)
+        {
+            var (bx, by, bz, d1) = Sub(a, b); var (cx, cy, cz, d2) = Sub(a, c);
+            BigInteger[] u = { bx * d2, by * d2, bz * d2 }, v = { cx * d1, cy * d1, cz * d1 };
+            var n = Cross(u, v);
+            return n[0].IsZero && n[1].IsZero && n[2].IsZero;
+        }
+
+        static void Act(Recovery.State st, Facet f, int i, int j, int k)
+        {
+            var pts = st.Pts;
+            Pt centre;
+            if (Mutation == FMutant.Centroid)
+                centre = new Pt(pts[i].X * pts[j].W * pts[k].W + pts[j].X * pts[i].W * pts[k].W + pts[k].X * pts[i].W * pts[j].W,
+                                pts[i].Y * pts[j].W * pts[k].W + pts[j].Y * pts[i].W * pts[k].W + pts[k].Y * pts[i].W * pts[j].W,
+                                pts[i].Z * pts[j].W * pts[k].W + pts[j].Z * pts[i].W * pts[k].W + pts[k].Z * pts[i].W * pts[j].W,
+                                3 * pts[i].W * pts[j].W * pts[k].W);
+            else centre = Circumcentre(pts[i], pts[j], pts[k]);
+            bool inside = Locate(pts, pts[f.A], pts[f.B], pts[f.C], f.E, centre) == 2;
+            if (!inside || Mutation != FMutant.NoSegCheck)
+            {
+                // a sub-segment (of any input segment) that the centre encroaches is split instead; prefer the facet's own boundary when the centre is outside
+                for (int s = 0; s < st.Chains.Count; s++)
+                    for (int m = 0; m + 1 < st.Chains[s].Count; m++)
+                        if (InDiametral(pts[st.Chains[s][m]], pts[st.Chains[s][m + 1]], centre)) { Recovery.SplitSub(st, s, m); return; }
+                // an obtuse sub-triangle: its apex is strictly inside the open diametral ball of its longest edge, a sub-segment that the milestone 1 rule may
+                // have accepted as a tetrahedralization edge although it is not a Gabriel edge; the lemma of the facet rule needs that encroachment, so it is split here
+                if (!inside)
+                    for (int s = 0; s < st.Chains.Count; s++)
+                        for (int m = 0; m + 1 < st.Chains[s].Count; m++)
+                        {
+                            Pt u = pts[st.Chains[s][m]], v = pts[st.Chains[s][m + 1]];
+                            for (int q = 0; q < pts.Count; q++)
+                                if (q != st.Chains[s][m] && q != st.Chains[s][m + 1] && InDiametral(u, v, pts[q])) { Recovery.SplitSub(st, s, m); return; }
+                        }
+                if (!inside) throw new Unresolved("circumcentre " + centre + " of (" + pts[i] + ", " + pts[j] + ", " + pts[k] + ") is outside facet (" + pts[f.A] + ", " + pts[f.B] + ", " + pts[f.C] + ") and encroaches no sub-segment; chains " + string.Join(" ", st.Chains.Select(ch => "[" + string.Join(",", ch) + "]")) + " points " + pts.Count);
+            }
+            if (st.Splits >= Recovery.Cap) throw new NotTerminated("recovery cap reached after " + Recovery.Cap + " splits");
+            if (pts.Contains(centre)) throw new Unresolved("circumcentre coincides with an existing point");
+            pts.Add(centre);
+            st.Splits++;
+            if (Recovery.Trace) Console.WriteLine("facet point p" + (pts.Count - 1) + " " + centre);
+        }
+
+        public sealed class FacetResult
+        {
+            public List<Pt> Points; public List<List<int>> Chains; public int InputCount;
+            public int Steiner { get { return Points.Count - InputCount; } }
+        }
+
+        // ---- verification ---------------------------------------------------------------------------------------------------------------
+
+        /// <summary>Exact check: input points unmoved, segment checks of milestone 1, and per input triangle, in each of two insertion orders, the faces of the
+        /// tetrahedralization whose three vertices lie in the closed triangle cover it: their areas (exact rationals, projected along the dominant normal axis) add
+        /// up to the area of the triangle. Faces of one tetrahedralization have disjoint interiors, so equal area means a cover. Returns the failures.</summary>
+        public static List<string> Verify(IList<Pt> input, IList<(int u, int v)> segs, IList<(int a, int b, int c)> tris, FacetResult r)
+        {
+            var bad = Recovery.Verify(input, segs, new RecoveryResult { Points = r.Points, Chains = r.Chains, InputCount = r.InputCount });
+            var orders = new List<IList<int>> { null, Enumerable.Range(0, r.Points.Count).Reverse().ToList() };
+            var dts = orders.Select(o => new Dt3(r.Points, o)).ToList();
+            for (int t = 0; t < tris.Count; t++)
+            {
+                var f = MakeFacet(input, tris[t]);
+                Pt a = r.Points[f.A], b = r.Points[f.B], c = r.Points[f.C];
+                var mem = new HashSet<int>(Enumerable.Range(0, r.Points.Count).Where(i => Locate(r.Points, a, b, c, f.E, r.Points[i]) > 0));
+                int axis = DominantAxis(a, b, c);
+                var total = Area2(a, b, c, axis);
+                for (int o = 0; o < dts.Count; o++)
+                {
+                    var sum = (BigInteger.Zero, BigInteger.One);
+                    var seen = new HashSet<(int, int, int)>();
+                    foreach (var cell in dts[o].Cells)
+                        foreach (var fc in new[] { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } })
+                        {
+                            int x = cell[fc[0]] - 4, y = cell[fc[1]] - 4, z = cell[fc[2]] - 4;
+                            if (x < 0 || y < 0 || z < 0 || !mem.Contains(x) || !mem.Contains(y) || !mem.Contains(z)) continue;
+                            var key = Sorted(x, y, z);
+                            if (!seen.Add(key)) continue;
+                            sum = Add(sum, Area2(r.Points[x], r.Points[y], r.Points[z], axis));
+                        }
+                    if (Cmp(sum, total) != 0) bad.Add("triangle " + t + ", order " + o + ": the faces inside it cover area " + sum.Item1 + "/" + sum.Item2 + " of " + total.Item1 + "/" + total.Item2);
+                }
+            }
+            return bad;
+        }
+        static (int, int, int) Sorted(int x, int y, int z)
+        {
+            if (x > y) (x, y) = (y, x); if (y > z) (y, z) = (z, y); if (x > y) (x, y) = (y, x);
+            return (x, y, z);
+        }
+        static int DominantAxis(Pt a, Pt b, Pt c)
+        {
+            BigInteger ux = b.X - a.X, uy = b.Y - a.Y, uz = b.Z - a.Z, vx = c.X - a.X, vy = c.Y - a.Y, vz = c.Z - a.Z;
+            var n = new[] { BigInteger.Abs(uy * vz - uz * vy), BigInteger.Abs(uz * vx - ux * vz), BigInteger.Abs(ux * vy - uy * vx) };
+            return n[0] >= n[1] && n[0] >= n[2] ? 0 : n[1] >= n[2] ? 1 : 2;
+        }
+        /// <summary>Twice the projected area (drop the coordinate `axis`), exact, as a fraction with positive denominator.</summary>
+        static (BigInteger, BigInteger) Area2(Pt a, Pt b, Pt c, int axis)
+        {
+            Func<Pt, (BigInteger, BigInteger)> pr = p => axis == 0 ? (p.Y, p.Z) : axis == 1 ? (p.Z, p.X) : (p.X, p.Y);
+            var (ay, az) = pr(a); var (by, bz) = pr(b); var (cy, cz) = pr(c);
+            // det [[ay az aw],[by bz bw],[cy cz cw]] / (aw bw cw)
+            BigInteger det = ay * (bz * c.W - b.W * cz) - az * (by * c.W - b.W * cy) + a.W * (by * cz - bz * cy);
+            BigInteger den = a.W * b.W * c.W;
+            return (BigInteger.Abs(det), den);
+        }
+        static (BigInteger, BigInteger) Add((BigInteger, BigInteger) x, (BigInteger, BigInteger) y) { return (x.Item1 * y.Item2 + y.Item1 * x.Item2, x.Item2 * y.Item2); }
+        static int Cmp((BigInteger, BigInteger) x, (BigInteger, BigInteger) y) { return (x.Item1 * y.Item2).CompareTo(y.Item1 * x.Item2); }
+    }
+}

@@ -7,6 +7,8 @@ namespace TetCdtReference
         static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == "selftest") { if (args.Length > 1) Recovery.Cap = int.Parse(args[1]); return SelfTest.Run(); }
+            if (args.Length > 0 && args[0] == "facets") { Recovery.Cap = args.Length > 1 ? int.Parse(args[1]) : 150; Recovery.Trace = Environment.GetEnvironmentVariable("TRACE") != null; return FacetTests.Run(args.Length > 2 ? args[2] : null) == 0 ? 0 : 1; }
+            if (args.Length > 2 && args[0] == "facetstats") { FacetTests.Stats(int.Parse(args[1]), int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : 0); return 0; }
             if (args.Length > 1 && args[0] == "case")
             {
                 var rnd = new Random(2026); int want = int.Parse(args[1]);
@@ -28,7 +30,7 @@ namespace TetCdtReference
                 catch (NotTerminated) { Console.WriteLine("cap " + Recovery.Cap + " reached in " + sw.ElapsedMilliseconds + " ms"); }
                 return 0;
             }
-            Console.Error.WriteLine("usage: TetCdtReference selftest   (milestone 1: segment recovery on constructed inputs; docs/design/TET_CDT_DESIGN.md section 9)");
+            Console.Error.WriteLine("usage: TetCdtReference selftest | facets [cap] [section]   (milestones 1 and 2: segment and facet recovery on constructed inputs; docs/design/TET_CDT_DESIGN.md section 9)");
             return 2;
         }
     }
