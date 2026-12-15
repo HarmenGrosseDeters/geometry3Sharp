@@ -15,6 +15,24 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TerrainBasinsTests
     {
+        /// <summary> memory budget (#2704, owner 2026-12-15): Compute allocates at most 300 bytes per vertex (plus 16 MB) on top of the input; measured about 250 to 275 </summary>
+        [Fact]
+        public void Compute_AllocatesWithinThePerVertexBudget()
+        {
+#if !NETFRAMEWORK
+            DMesh3 m = GridMesh(300, 300, (i, j) => Math.Floor((20 * Math.Sin(i * 0.05) * Math.Cos(j * 0.07) + 3 * Math.Sin(i * 0.9 + j * 0.4)) * 2) / 2);
+            new TerrainBasins { Terrain = m }.Compute();   // warm-up: JIT and static data
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var tb = new TerrainBasins { Terrain = m };
+            Assert.True(tb.Compute(), tb.Message);
+            double allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            double perVertex = allocated / m.VertexCount;
+            Assert.True(allocated <= 300.0 * m.VertexCount + 16 * 1048576.0, $"{perVertex:F0} bytes per vertex allocated: above the budget of 300 (+ 16 MB)");
+            // the budget must be visible to the test: a leak of the budget's size is caught, a normal run uses less than 350 bytes per vertex on a quantised terrain
+            Assert.True(perVertex < 400, $"{perVertex:F0} bytes per vertex");
+#endif
+        }
+
         // ------------------------------------------------------------------ terrains
 
         /// <summary> a grid of (nx + 1) x (ny + 1) nodes at integer positions with z = f(i, j); the diagonal alternates </summary>
