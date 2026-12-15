@@ -695,7 +695,13 @@ namespace LigniteDesktop
             if (ConveyorEnabledCheck?.IsChecked == true && removed > 0.1) {
                 double[] delta = new double[before.Length];
                 for (int i = 0; i < delta.Length; ++i) delta[i] = Math.Max(0.0, _store.RemovedByClass[i] - before[i]);
-                var assay = (delta.Length > 3 && delta[3] > 0.01) ? ResolveCoalAssayAt(Viewport.ExcX, Viewport.ExcY, standZ) : null;
+                // sample the coal quality where the wheel cut (volume centroid of the swept ring sector), not at the machine's stand
+                (double cal, double ash, double sul)? assay = null;
+                if (delta.Length > 3 && delta[3] > 0.01) {
+                    var (wx, wy, wz) = AutoExcavatorUnit.WheelPoint(new System.Numerics.Vector2((float)Viewport.ExcX, (float)Viewport.ExcY),
+                        st.Axis + 0.5 * (st.Hi - st.Lo), MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), floor, window);
+                    assay = ResolveCoalAssayAt(wx, wy, wz);
+                }
                 _conveyor.EnqueueCut(delta, null, null, assay?.cal, assay?.ash, assay?.sul);
             } else {
                 _store.NoteRemovedWithoutBelt(removed);
@@ -1552,6 +1558,12 @@ namespace LigniteDesktop
             if (name == "evaluate_plan") {
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
+            }
+            if (name == "compare_terrain_epoch") {
+                var snapshot = await Dispatcher.InvokeAsync(() => _store?.Clone());
+                if (snapshot == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+                double thr = args["thresholdM"]?.GetValue<double>() ?? 8.0, cell = args["cellM"]?.GetValue<double>() ?? 30.0, yrs = args["intervalYears"]?.GetValue<double>() ?? 10.4;
+                return new McpToolResult { Text = await EpochComparison.RunJsonAsync(snapshot, thr, cell, yrs) };
             }
             if (name == "solve_groundwater_darcy") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDarcyMcpToolAsync(args));

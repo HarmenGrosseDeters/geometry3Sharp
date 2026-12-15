@@ -300,6 +300,23 @@ too much, so the first step measures the window count on procedural terrain and 
 - The approximate MMP of Surazhsky et al.: "bounded error" per its abstract; the form of the bound is to be checked in
   the paper (section 3.5).
 
+### 4.4 Real-data heat regimes (Thingi10K run 48859052803, #2750)
+
+Triage of 2,942 clean closed Thingi10K models in `benchmarks/RealDataModulesThingi` (`geodesic`, 60 s per-model budget;
+32 timeouts were 100 % in `ExactMeshGeodesicDistance`, #2659; `MeshGeodesicDistance` finished 2,910 / 2,910 with 0
+solver/determinism defects) and a stratified 37-model `HeatIntrinsicAB` probe (10 worst `above_dijkstra`, 10 worst
+`below_euclid`, 10 worst `rel_p50`, 5 typical defects, 5 `ok` deduplicated to 37 unique models) grouped the heat
+method's deviations into three regimes:
+
+| Regime | Cause | Observed behaviour | Remedy / choice |
+|---|---|---|---|
+| Smooth nearly uniform | Discretization + cut locus | `p50 < 2 %` (unit sphere `ev=32` `p50 1.4 %`, `max 3.5 %`) | Default `MeshGeodesicDistance` |
+| Graded / needle CAD (`maxE >> meanE`) | `t = meanEdge^2` under-diffuses coarse triangles | Severe `heat_below_euclid` (`0.22..0.52 * diag`) | Opt-in `IntrinsicRefine = true` (`31–37 % -> 0.6–3.4 %` on needle CAD; `22 -> 11 / 37` below Euclid; ~2.2x total time) or `PolyhedralGeodesicDistance` |
+| Thin walls, coils, creases, high genus | Fixed-step PDE averages across features | `5–40 %` error (`heat_above_dijkstra` on e.g. coiled cube) | `PolyhedralGeodesicDistance` for metric bounds; heat stays uncertified |
+
+Test coverage: [`HeatGeodesicTriageTests.cs`](../../tests/geometry3Sharp.Tests/HeatGeodesicTriageTests.cs) (unit sphere
+analytic canary, procedural graded CAD bar with `IntrinsicRefine`, and smooth thin torus vs `PolyhedralGeodesicDistance`).
+
 ## 5. Options
 
 | # | Option | Gives | Proven | Cost | Tier |

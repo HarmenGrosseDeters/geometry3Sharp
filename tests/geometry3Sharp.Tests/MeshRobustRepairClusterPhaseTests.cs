@@ -112,25 +112,31 @@ namespace geometry3Sharp.Tests
             Assert.False(rr.PhaseMilliseconds.ContainsKey("clusters"));
         }
 
-        [Fact]
-        public void ClusterRepair_SimilarityInvariance_RecordsClustersPhase()
-        {
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
+
+        // the scene and the reference run (frame identity) once for all rows (#1928: one test ran the reference and every frame, 9 s alone; a row is about 1 s)
+        static readonly Lazy<(DMesh3 scene, MeshRobustRepair reference)> Reference = new Lazy<(DMesh3, MeshRobustRepair)>(() => {
             DMesh3 scene = MeshRobustRepairFarPartSolidifyTests.SphereAndCube(150);
             var refRr = new MeshRobustRepair(new DMesh3(scene)) { RepairF = x => new DMesh3(x), ExactResolve = false };
             Assert.True(refRr.Apply());
             Assert.Equal(2, refRr.ClusterCount);
             Assert.True(refRr.PhaseMilliseconds.ContainsKey("clusters"));
+            return (scene, refRr);
+        });
 
-            foreach (Similarity sim in Similarity.All()) {
-                var rr = new MeshRobustRepair(Invariance.Transformed(scene, sim)) { RepairF = x => new DMesh3(x), ExactResolve = false };
-                bool ok = rr.Apply();
-                Assert.True(ok, $"{sim.Name}: {rr.ResultReason}");
-                Assert.Equal(2, rr.ClusterCount);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh));
-                Assert.True(rr.PhaseMilliseconds.ContainsKey("clusters"), sim.Name);
-                if (sim.IsExact)
-                    Assert.Equal("", Invariance.Difference(refRr.Mesh, Invariance.MappedBack(rr.Mesh, sim)));
-            }
+        [Theory, MemberData(nameof(Frames))]
+        public void ClusterRepair_SimilarityInvariance_RecordsClustersPhase(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            var (scene, refRr) = Reference.Value;
+            var rr = new MeshRobustRepair(Invariance.Transformed(scene, sim)) { RepairF = x => new DMesh3(x), ExactResolve = false };
+            bool ok = rr.Apply();
+            Assert.True(ok, $"{sim.Name}: {rr.ResultReason}");
+            Assert.Equal(2, rr.ClusterCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh));
+            Assert.True(rr.PhaseMilliseconds.ContainsKey("clusters"), sim.Name);
+            if (sim.IsExact)
+                Assert.Equal("", Invariance.Difference(refRr.Mesh, Invariance.MappedBack(rr.Mesh, sim)));
         }
     }
 }

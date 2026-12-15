@@ -548,8 +548,10 @@ namespace LigniteDesktop
                 diagnostics.Add($"{tag} ExactMeshBoolean skipped: empty input solid.");
                 return null;
             }
-            var op = new ExactMeshBoolean(seamSolid, pitSolid, ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
-            bool ok = op.Compute();
+            // BooleanHealthLog.Current (null in normal runs) records the call: status, reason if not clean, time, triangles, volumes
+            var done = BooleanHealthLog.Run(BooleanHealthLog.Current, "seam-block", "pit-void", seamSolid, pitSolid, ExactMeshBoolean.Operations.Difference, double.NaN,
+                out var op, out _);
+            bool ok = done != null;
             sw.Stop();
             elapsedMs = sw.Elapsed.TotalMilliseconds;
             clean = op.RoundingClean;

@@ -39,6 +39,52 @@ namespace geometry3Sharp.Tests
             Simulation = new PlanSimulation { StepS = 2f, Steps = 600 }
         };
 
+        static MineTimeModelOptions HalfRate() => new MineTimeModelOptions {
+            PerformanceFactor = 0.5, ShiftChangeMinutes = 0, ServiceHours = 0, OverhaulDays = 0, MtbfHours = 0, MttrHours = 0, WeatherEventsPerYear = 0, RampUpMinutes = 0, ColdStart = false };
+
+        [Fact]
+        public void Plan_WithTimeModelAndProduction_RoundTripsAndValidates()
+        {
+            var p = SmallPlan();
+            p.TimeModel = new MineTimeModelOptions { Seed = 9, MtbfHours = 33 };
+            p.Production = ProductionPlan.Hambach2022();
+            var q = MinePlan.FromJson(p.ToJson());
+            Assert.Equal(p.ToJson(), q.ToJson());
+            Assert.Equal(9, q.TimeModel.Seed); Assert.Equal(25.0, q.Production.CoalMtPerYear);
+            Assert.Throws<InvalidDataException>(() => MinePlan.FromJson("{\"timeModel\": {\"performanceFactor\": 0}}"));
+            Assert.Throws<InvalidDataException>(() => MinePlan.FromJson("{\"production\": {\"coalMtPerYear\": 5}}"));
+        }
+
+        [Fact]
+        public void Evaluate_WithAHalfRateTimeModel_MovesAboutHalfAndReportsTheOee()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var plain = PlanEvaluator.Evaluate(store, SmallPlan());
+            var timed = SmallPlan(); timed.TimeModel = HalfRate();
+            var m = PlanEvaluator.Evaluate(store, timed);
+            Assert.Equal(0.5, m.FleetOee, 9);
+            Assert.True(plain.ExcavatedBankM3 > 0);
+            Assert.True(m.ExcavatedBankM3 < plain.ExcavatedBankM3, $"{m.ExcavatedBankM3} vs {plain.ExcavatedBankM3}");
+            Assert.Equal(0.0, plain.FleetOee);
+        }
+
+        [Fact]
+        public void Evaluate_WithAProductionPlan_ReportsUtilisationAndFeasibility()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            var p = SmallPlan(); p.TimeModel = HalfRate(); p.Production = new ProductionPlan { CoalMtPerYear = 1.0, CoalDensityTPerM3 = 1.3, OverburdenM3PerTonne = 1.0 };
+            var small = PlanEvaluator.Evaluate(store, p);
+            Assert.True(small.ProductionFeasible);
+            Assert.InRange(small.ProductionUtilisation, 0.001, 0.2);
+            Assert.True(small.FleetOee < 0.5, $"{small.FleetOee}");   // the demand factor lowers the effective share below the half-rate performance
+            p.Production = new ProductionPlan { CoalMtPerYear = 100.0, OverburdenM3PerTonne = 5.0 };
+            var big = PlanEvaluator.Evaluate(store, p);
+            Assert.False(big.ProductionFeasible); Assert.True(big.ProductionUtilisation > 1.0);
+            Assert.Equal(0.5, big.FleetOee, 9);   // out of reach: full demand
+        }
+
         [Fact]
         public void Plan_RoundTripsThroughJson()
         {
