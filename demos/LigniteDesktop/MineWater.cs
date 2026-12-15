@@ -2353,7 +2353,7 @@ namespace LigniteDesktop
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = true)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = true, double failureDisplacementFactor = 0.0)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
@@ -2469,6 +2469,7 @@ namespace LigniteDesktop
             {
                 Array.Clear(sig, 0, sig.Length); Array.Clear(disp, 0, disp.Length);
                 iters = 0; yielded = 0; maxDisp = 0.0; double rnMark = double.MaxValue;
+                double sEl = 0.0; var sHist = new List<double>();   // criterion B (docs section 14), only used when failureDisplacementFactor > 0
                 var alpha = new double[nt]; var kk = new double[nt];
                 for (int c = 0; c < nt; ++c) { double tp = tanPhi[c] / F, den = Math.Sqrt(9.0 + 12.0 * tp * tp); alpha[c] = tp / den; kk[c] = 3.0 * (cohe[c] / F) / den; }
                 for (int it = 1; it <= maxIterations; ++it) {
@@ -2503,6 +2504,23 @@ namespace LigniteDesktop
                     }
                     chol.Solve(rFree, dFree);
                     for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) disp[d] += dFree[freeMap[d]];
+                    if (failureDisplacementFactor > 0.0) {
+                        double sm2 = 0.0;
+                        for (int i2 = 0; i2 < nn; ++i2) sm2 = Math.Max(sm2, disp[3 * i2] * disp[3 * i2] + disp[3 * i2 + 1] * disp[3 * i2 + 1] + disp[3 * i2 + 2] * disp[3 * i2 + 2]);
+                        double sm = Math.Sqrt(sm2);
+                        if (it == 1) sEl = sm;
+                        if (it % 50 == 0) {
+                            sHist.Add(sm); int n = sHist.Count;
+                            if (n >= 3) {
+                                double e1 = sHist[n - 1] - sHist[n - 2], e0 = sHist[n - 2] - sHist[n - 3];
+                                if (e1 > 0.0 && e0 > 0.0) {
+                                    double rho = e1 / e0;
+                                    if (rho >= 1.0) return false;                                  // increments do not decay: plastic flow
+                                    if (sm + e1 * rho / (1.0 - rho) > failureDisplacementFactor * sEl) return false;   // extrapolated displacement beyond X times the elastic one
+                                }
+                            }
+                        }
+                    }
                     int yieldedNow = 0;
                     System.Threading.Tasks.Parallel.For(0, nt, c => {
                         if (vol[c] <= 0.0) return;

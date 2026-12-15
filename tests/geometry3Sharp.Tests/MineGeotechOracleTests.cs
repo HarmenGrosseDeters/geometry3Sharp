@@ -555,10 +555,10 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true)
+        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0)
         {
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX);
             Assert.True(r.Ok, r.Error);
             return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);
         }
@@ -575,6 +575,14 @@ namespace geometry3Sharp.Tests
                 foreach (var (name, mi, rt, st) in new[] { ("base cap1000 res1e-3", 1000, 1e-3, true), ("cap500", 500, 1e-3, true), ("cap4000", 4000, 1e-3, true), ("res1e-4", 1000, 1e-4, true), ("stall off", 1000, 1e-3, false) }) {
                     var r = RunP2(mesh, 20.0, 40.0, mi, rt, 0.01, st);
                     Console.WriteLine($"E1PROBE3a {name}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            } else if (part == "e") {   // section 14: criterion B
+                var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 1.25, 2.5);
+                var old = RunP2(mesh, 20.0, 40.0);
+                Console.WriteLine($"E1PROBE3e canary old criterion: F={old.f:F4} ({(old.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={old.iters}");
+                foreach (var (x, cap, stall) in new[] { (20.0, 1000, true), (50.0, 1000, true), (200.0, 1000, true), (50.0, 4000, true), (50.0, 1000, false), (50.0, 4000, false) }) {
+                    var r = RunP2(mesh, 20.0, 40.0, cap, 1e-3, 0.01, stall, x);
+                    Console.WriteLine($"E1PROBE3e B X={x} cap={cap} stall={stall}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms");
                 }
             } else if (part == "d") {
                 var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, 0.3125, 2.5, 4, 8), 20.0, 40.0);
