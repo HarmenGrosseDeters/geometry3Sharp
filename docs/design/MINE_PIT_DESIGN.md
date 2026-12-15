@@ -79,7 +79,19 @@ The 6 km window cannot hold the pit (its deepest point lies 50 m from the east e
 
 **Cause of the F3 failure (understood).** The demo's layer table puts the coal 380-445 m below the tilted horizon, which is at z -353 to -288 m at the pit. The fitted floor is at -280 m, so the advance never reaches the assumed seam: 0 of 3,862 samples along rays have terrain above and design below any coal level. The real pit bottom (-325 m) is already inside that seam. A ratio against the public 6.2 needs a seam that the demo ties to real data, or a floor below the seam, which the machine-room rule of the fit does not allow on this contour. The advance volume itself (236 Mm3) is an overburden-only wedge and says nothing about the life-of-mine ratio.
 
-## 5. Weakest points
+## 5. Follow-up: the floor reaches the seam base (pre-registered 2026-12-15, before the run)
+
+**Defect.** The fit placed the floor at the lowest contour level that holds a machine (-280 m on the Hambach block). The assumed seam lies at z -325 to -255 m at the pit centre, so the floor sat inside the seam and the advance wedge exposed almost no coal (F3: 0.8 Mt against 235 Mm3 of overburden). A design whose floor stays above the seam base does not mine the seam, so this is a design defect, not only a failed check.
+
+**Change.** The floor outline stays the contour hull; the design floor height becomes the seam base at the floor centre (`PitFit.FromTerrain` takes the seam base height; `DesignFloorZ`), so the design deepens the floor to the seam base and mines the coal above it. F1 still measures the contour level. The seam base comes from the store's layer table (`PitGeology.SeamBaseZ`), the single source of the demo.
+
+**Pre-registered check.** F3': with this design, the stripping ratio (overburden bank m3 per tonne of coal) of the whole design volume, on the 12 km Hambach block with 25 m cells, against the public figure of about 6.2 (Wikipedia, Hambach surface mine): pass if within 3.1 to 9.3. F1, F2, F4 and F5 must keep passing. Expected before the run, from the geometry alone: floor area 1 to 2 km2 x about 45 m seam x 1.3 t/m3 gives tens of Mt of coal against about 240 Mm3, a ratio of a few m3/t, so a pass is plausible. A pass is only a plausibility check: the seam roof of the demo's table is anchored so that the real pit floor lies in coal, and a ratio of a wedge plus a deepening is not the life-of-mine ratio.
+
+## 6. Hand-off to the machines
+
+`PitPlanAdapter.ToOptimizationResult` turns the schedule's first block per machine into an `OptimizationResult` that `AutoMineCoordinator.StartOptimized` takes unchanged (no edit of the coordinator, which package 1 still changes). The design refuses a bench height above the wheel's reach and above `ExcavatorSpec.MaxBench`; the wall batter is below 80 deg, so the design surface has no overhang (the no-undercut invariant I3 of `MINE_DIGITAL_TWIN.md` is enforced in the dig operation by package 1, not here).
+
+## 7. Weakest points
 
 1. **Generic, not Rhenish.** Equal benches, one batter and one berm width all around, a convex floor, no non-working end slopes (real pits are steeper where nothing is mined), no sources for berm width or working slope (see `MINE_DIGITAL_TWIN.md` section 5). The pit is plausible, not true.
 2. **Ramps are final-design haul routes.** Their construction time is not sequenced; blocks in the ramp footprint are only ordered last of their lower bands. Ramp batters are not booked.
