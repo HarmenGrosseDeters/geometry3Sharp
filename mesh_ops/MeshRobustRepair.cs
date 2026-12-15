@@ -1185,6 +1185,11 @@ namespace gs
             DMesh3 original = Mesh;
             int passedTriangles = passed.TriangleCount;
             bool ok;
+            {   // (PROBE of #2432) input-side predicate: smallest passed triangle area relative to the squared diagonal of the whole input
+                double d = MeshRepairMetrics.TriangleBounds(original).DiagonalLength, mn = double.MaxValue;
+                foreach (int t in passed.TriangleIndices()) mn = Math.Min(mn, passed.GetTriArea(t));
+                System.Console.Error.WriteLine("pt_pred ratio=" + (mn / (d * d)).ToString("R", System.Globalization.CultureInfo.InvariantCulture) + " passed_tris=" + passedTriangles + " rest_tris=" + rest.TriangleCount);
+            }
             if (rest.TriangleCount == 0) {
                 // every part is clean: nothing to repair
                 wholePassedThrough = true;

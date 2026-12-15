@@ -99,6 +99,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             pf = re.findall(r"pt_fallback (\S+)(?: reason=(\S+))? passed_tris=(\d+) rest_tris=(\d+)", p.stderr or "")
             if got and pf:
                 got[0]["pt_fallback"] = [" ".join(x for x in y if x) for y in pf]
+            pp = re.findall(r"pt_pred ratio=(\S+) passed_tris=(\d+) rest_tris=(\d+)", p.stderr or "")
+            if got and pp:
+                got[0]["pt_pred"] = [" ".join(y) for y in pp]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
         except subprocess.TimeoutExpired as e:
