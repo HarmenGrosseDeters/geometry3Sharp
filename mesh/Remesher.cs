@@ -1709,20 +1709,26 @@ namespace g3 {
         // with Orient2d alone; then an exact shortcut for the common case of neighbours that share one vertex s: if the
         // other two corners of one triangle lie strictly on the same side of the other's plane, it meets that plane only
         // at s, so the pair meets only at s
+        /// <summary>TEMPORARY profile (#2229): pair tests by [shared vertices 0..3][0 filter, 1 plane shortcut, 2 exact]</summary>
+        public static long[,] PairStats = new long[4, 3];
         internal static bool pair_intersects(Index3i ia, ref Triangle3d A, Index3i ib, ref Triangle3d B)
         {
-            // (neighbours on a curved surface: the plane sides in Orient3d's filter decide most of them first)
-            int filtered = TriangleTriangleFilter.BeyondSharedNeighbours(ia, ref A, ib, ref B);
-            if (filtered != TriangleTriangleFilter.Undecided)
-                return filtered == TriangleTriangleFilter.Intersecting;
             int nShared = 0, sa = -1, sb = -1;
             for (int i = 0; i < 3; ++i)
                 for (int j = 0; j < 3; ++j)
                     if (ia[i] == ib[j]) { nShared++; sa = i; sb = j; }
-            if (nShared == 1) {
-                if (beyond_plane(ref A, sa, B[(sb + 1) % 3], B[(sb + 2) % 3]) || beyond_plane(ref B, sb, A[(sa + 1) % 3], A[(sa + 2) % 3]))
-                    return false;
+            int filtered = TriangleTriangleFilter.BeyondSharedNeighbours(ia, ref A, ib, ref B);
+            if (filtered != TriangleTriangleFilter.Undecided) {
+                System.Threading.Interlocked.Increment(ref PairStats[nShared, 0]);
+                return filtered == TriangleTriangleFilter.Intersecting;
             }
+            if (nShared == 1) {
+                if (beyond_plane(ref A, sa, B[(sb + 1) % 3], B[(sb + 2) % 3]) || beyond_plane(ref B, sb, A[(sa + 1) % 3], A[(sa + 2) % 3])) {
+                    System.Threading.Interlocked.Increment(ref PairStats[nShared, 1]);
+                    return false;
+                }
+            }
+            System.Threading.Interlocked.Increment(ref PairStats[nShared, 2]);
             return ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B);
         }
 
