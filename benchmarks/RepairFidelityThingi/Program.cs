@@ -186,7 +186,8 @@ static class Program
             }
             row["far_area_share_" + (fr == 1e-3 ? "1e3" : "1e2")] = area > 0 ? far / area : 0.0;
         }
-        {   // (PROBE of #2602, not for merge) what the far result triangles (centroid farther than 1e-3 of the diagonal) are: vertex distances, shape, clusters
+        void FarStats(string pre, DMesh3 result) {
+   // (PROBE of #2602, not for merge) what the far result triangles (centroid farther than 1e-3 of the diagonal) are: vertex distances, shape, clusters
             double cut = 1e-3 * diag, cut2 = cut * cut;
             var far = new List<int>();
             double maxVd = 0, sumA = 0, maxEdge = 0; int vertsNear = 0, vertsTotal = 0, flip = 0;
@@ -212,10 +213,18 @@ static class Program
                 csizes.Add(n);
             }
             csizes.Sort((x, y) => y - x);
-            row["far_tris"] = far.Count; row["far_area_abs_rel"] = sumA / (diag * diag); row["far_vert_max_dist_rel"] = maxVd / diag;
-            row["far_vert_on_input_share"] = vertsTotal > 0 ? (double)vertsNear / vertsTotal : 0.0; row["far_max_edge_rel"] = maxEdge / diag;
-            row["far_normal_opposed"] = flip; row["far_clusters"] = csizes.Count; row["far_cluster_sizes"] = csizes.GetRange(0, Math.Min(8, csizes.Count));
-            row["far_in_parts_total"] = comps.Count;
+            row[pre + "far_tris"] = far.Count; row[pre + "far_area_abs_rel"] = sumA / (diag * diag); row[pre + "far_vert_max_dist_rel"] = maxVd / diag;
+            row[pre + "far_vert_on_input_share"] = vertsTotal > 0 ? (double)vertsNear / vertsTotal : 0.0; row[pre + "far_max_edge_rel"] = maxEdge / diag;
+            row[pre + "far_normal_opposed"] = flip; row[pre + "far_clusters"] = csizes.Count; row[pre + "far_cluster_sizes"] = csizes.GetRange(0, Math.Min(8, csizes.Count));
+            row[pre + "far_in_parts_total"] = comps.Count;
+        
+        }
+        FarStats("", result);
+        {   // the repair stage alone (no exact resolve): is the far surface made there?
+            var r2 = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = true, ExactResolve = false };
+            bool ok2 = r2.Apply();
+            row["noexact_ok"] = ok2; row["noexact_path"] = r2.ResultPath.ToString(); row["noexact_tris"] = r2.Mesh?.TriangleCount ?? 0;
+            if (ok2 && r2.Mesh != null && r2.Mesh.TriangleCount > 0) FarStats("noexact_", r2.Mesh);
         }
         // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
         // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
