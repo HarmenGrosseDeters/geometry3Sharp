@@ -664,6 +664,7 @@ namespace LigniteDesktop
         readonly Dictionary<string, SpreaderAgent> _spreaderById = new Dictionary<string, SpreaderAgent>();
         readonly Dictionary<string, int> _spreaderShiftCountById = new Dictionary<string, int>();
         readonly HashSet<SpreaderAgent> _spreaderFlowApplied = new HashSet<SpreaderAgent>();
+        PrimaryPitMask _pitMask;
 
         public int GetSpreaderShiftCount(string spreaderId) =>
             !string.IsNullOrEmpty(spreaderId) && _spreaderShiftCountById.TryGetValue(spreaderId, out int c) ? c : 0;
@@ -693,6 +694,7 @@ namespace LigniteDesktop
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
             _spreaderFlowApplied.Clear();
+            _pitMask = null;
         }
 
         /// <summary>
@@ -723,9 +725,18 @@ namespace LigniteDesktop
                 }
             }
             var pitFloor = new Vector2((minIx + 0.5f) * cellSize, (minIy + 0.5f) * cellSize);
-            double pitRelief = Math.Max(0.0, store.ZRef - minZ);
-            double adaptiveDrop = Math.Clamp(pitRelief * 0.22, depthThresholdM, 85.0);
-            double cutoff = store.ZRef - adaptiveDrop;
+            // Estimate surrounding natural farmland rim from the 35th percentile of border elevations so external
+            // spoil hills (e.g., Sophienhoehe at +185..290 m) do not inflate the basin cutoff and admit unmined
+            // rim farmland (+80..95 m) into the mined pit basin mask.
+            var borderElevs = new List<float>(2 * (nx + ny));
+            for (int ix = 0; ix < nx; ++ix) { borderElevs.Add(elev[ix, 0]); borderElevs.Add(elev[ix, ny - 1]); }
+            for (int iy = 1; iy < ny - 1; ++iy) { borderElevs.Add(elev[0, iy]); borderElevs.Add(elev[nx - 1, iy]); }
+            borderElevs.Sort();
+            double rimBorderZ = borderElevs.Count > 0 ? borderElevs[(int)(borderElevs.Count * 0.35)] : store.ZRef;
+            double rimRef = Math.Min(store.ZRef, rimBorderZ);
+            double pitRelief = Math.Max(0.0, rimRef - minZ);
+            double adaptiveDrop = Math.Clamp(pitRelief * 0.14, depthThresholdM, 30.0);
+            double cutoff = rimRef - adaptiveDrop;
             var inPit = new bool[nx, ny];
             var inPitOrRim = new bool[nx, ny];
             var dist = new int[nx, ny];
@@ -882,7 +893,7 @@ namespace LigniteDesktop
             Vector2 bunkerPos = new Vector2(
                 Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
                 Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
-            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
+            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot, chosenDumps.Select(d => d.dumpRight).ToList());
 
             for (int j = 0; j < spreaderCount; ++j) {
                 string sid = $"Absetzer_{j + 1}";
@@ -936,6 +947,7 @@ namespace LigniteDesktop
 
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);
+            _pitMask = pitMask;
             const float step = 80f;
             float margin = 350f;
             var benchCandidates = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
@@ -953,7 +965,8 @@ namespace LigniteDesktop
                     float slopeDeg = MathF.Atan(grad.Length()) * 180f / MathF.PI;
                     if (slopeDeg >= 20f && slopeDeg <= 68f && z < store.ZRef - 8f)
                         benchCandidates.Add((new Vector2(x, y), z, slopeDeg, grad));
-                    else if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > minZ + 10f)
+                    else if (slopeDeg <= 7.5f && z < store.ZRef - 30f && z > minZ + 10f
+                             && (!pitMask.HasPit || pitMask.ContainsPit(x, y)))
                         dumpCandidates.Add((new Vector2(x, y), z, slopeDeg));
                 }
             }
@@ -1068,7 +1081,9 @@ namespace LigniteDesktop
                     Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.75f) + lateralPivotDir * (220f * (j - 0.5f));
                     seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
                     var scored = new List<(float score, Vector2 pos)>();
+                    Func<Vector2, bool> inPitBasin = pitMask.HasPit ? (Func<Vector2, bool>)(p => pitMask.ContainsPit(p.X, p.Y)) : null;
                     foreach (var d in filteredDumps) {
+                        if (pitMask.HasPit && !pitMask.ContainsPit(d.pos.X, d.pos.Y)) continue;
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < minBenchDumpSep)) continue;
                         if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(600f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
@@ -1081,35 +1096,54 @@ namespace LigniteDesktop
 
                         float score;
                         if (recult) {
-                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
-                            score = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
+                            // Keep recultivation (Hochschuettung) strictly inside the mined Innenkippe basin (never skewed by
+                            // external spoil peaks like Sophienhoehe inflating store.ZRef), preferring upper flat terraces.
+                            if (d.z < minZ + 40f || MathF.Abs(dropTowardPit) > 25f) continue;
+                            score = oppBonus + (d.z - minZ) * 0.12f - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.2f - MathF.Abs(distPit - 900f) * 0.04f;
                         } else {
                             if (dropTowardPit < 8f) continue;
-                            score = oppBonus + MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
+                            score = oppBonus + MathF.Min(dropTowardPit, 60f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
                         }
                         scored.Add((score, d.pos));
                     }
 
-                    // the dump room each of the best-scored candidates really has (fill below the dump height within the boom's reach along the whole bench):
-                    // a bench with no room below it fills in minutes, and then the belt interlock stops every excavator feeding it (Hambach 10 km block:
-                    // a low-dump bench on the pit floor took 1,670 m3 in all). The best-scored candidate with enough room wins; if none has enough, the roomiest.
+                    // Measure actual dump room (PR #2890), full-bench traversability, and retreat-shift feasibility
+                    // strictly inside the mined pit basin so spreaders cover their entire bench and shift cleanly.
                     List<Vector2> straightLine = null;
                     bool dumpRight = false;
                     double bestRoom = -1;
+                    int bestTier = -1;
                     bool bestEnough = false;
-                    var tries = scored.OrderByDescending(c => c.score).Select(c => c.pos).Take(DumpCandidatesMeasured).ToList();
+                    var tries = scored.OrderByDescending(c => c.score).Select(c => c.pos).Take(DumpCandidatesMeasured * 2).ToList();
                     if (tries.Count == 0) tries.Add(seed);
                     foreach (var cand in tries) {
-                        var line = BuildLevelDumpBenchLine(store, cand, 440f);
+                        var line = BuildLevelDumpBenchLine(store, cand, 440f, inAllowedArea: inPitBasin);
                         Vector2 segDir = line[1] - line[0];
-                        Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                        float lineLen = segDir.Length();
+                        Vector2 rightSide = lineLen > 1f ? new Vector2(segDir.Y / lineLen, -segDir.X / lineLen) : Vector2.UnitX;
                         Vector2 midDump = 0.5f * (line[0] + line[1]);
                         bool right = ChooseLevelDumpSide(store, midDump, rightSide, recult);
                         double room = DumpRoomM3(store, line, right, recult);
-                        bool enough = room >= MinDumpRoomM3;
-                        // candidates come in score order: keep the first with enough room; until one is found keep the roomiest
+
+                        var probeNode = new ConveyorNode("probe_bsw", ConveyorNodeKind.TripperCarBsw, line[0], store.SampleHeight(line[0].X, line[0].Y));
+                        var probeSeg = new ConveyorSegment("probe_dump", probeNode, probeNode, line, isShiftable: true);
+                        var probeAgent = new SpreaderAgent {
+                            Mode = recult ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung,
+                            TargetLiftM = recult ? 10.0 : 0.0,
+                            DumpToRight = right
+                        };
+                        bool traversable = lineLen >= 180f && probeAgent.IsBenchTraversable(store, probeSeg);
+                        float shiftProbe = (float)SpreaderAgent.ComputeRetreatShiftM(recult ? 10.0 : 12.0, recult ? 0 : 1);
+                        float signedRetreat = right ? shiftProbe : -shiftProbe;
+                        bool canShift = !recult || (probeAgent.IsShiftTrackLevel(store, probeSeg, signedRetreat)
+                            && IsShiftedBenchInPitBasin(probeSeg, signedRetreat));
+
+                        bool enough = room >= MinDumpRoomM3 && traversable && canShift;
+                        int tier = (traversable ? 2 : 0) + (canShift ? 1 : 0);
                         if (bestEnough) break;
-                        if (enough || room > bestRoom) { straightLine = line; dumpRight = right; bestRoom = room; bestEnough = enough; }
+                        if (enough || tier > bestTier || (tier == bestTier && room > bestRoom)) {
+                            straightLine = line; dumpRight = right; bestRoom = room; bestTier = tier; bestEnough = enough;
+                        }
                     }
                     DumpRoomAtStartM3.Add(bestRoom);
                     chosenDumps.Add((straightLine, recult, dumpRight));
@@ -1130,7 +1164,7 @@ namespace LigniteDesktop
             Vector2 bunkerPos = new Vector2(
                 Math.Clamp(rimPivot.X + outDir.X * 240f, 120f, (float)store.WidthMetres - 120f),
                 Math.Clamp(rimPivot.Y + outDir.Y * 240f, 120f, (float)store.HeightMetres - 120f));
-            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot);
+            net.BuildMultiTopology(store, excInputs, spInputs, bunkerPos, rimPivot, chosenDumps.Select(d => d.dumpRight).ToList());
 
             // 3. Create spreaders oriented along their contour-matched Kippstrosse
             for (int j = 0; j < spreaderCount; ++j) {
@@ -1273,21 +1307,40 @@ namespace LigniteDesktop
                 agent.Step(simDt, store, bench, out var dt);
                 foreach (int t in dt) touched.Add(t);
                 if (agent.ConsumePassWrapped()) {
+                    float shiftStepM = (float)SpreaderAgent.ComputeRetreatShiftM(
+                        agent.Mode == DumpMode.Hochschuettung ? agent.TargetLiftM : 12.0,
+                        agent.LastMaterialClass);
                     if (agent.Mode == DumpMode.Hochschuettung) {
-                        // Hochschuettung: retreat only if the shifted track & crawler path stay strictly level (never climb a bench wall)
-                        float retreatShift = agent.DumpToRight ? 24f : -24f;
-                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)) {
+                        // Hochschuettung: retreat by the cone-overlap shift only while track, crawler path, pit-basin
+                        // containment, and protected-belt clearance all hold (never climb a wall, leave the pit, bury a belt,
+                        // or raise mounds above the planned dump height).
+                        float retreatShift = agent.DumpToRight ? shiftStepM : -shiftStepM;
+                        if (agent.IsShiftTrackLevel(store, bench, retreatShift)
+                            && IsShiftedBenchInPitBasin(bench, retreatShift)
+                            && IsShiftedDumpConeClearOfProtectedBelts(net, bench, agent, sid, retreatShift)) {
                             net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
                         }
                     } else {
-                        // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
-                        float forwardShift = agent.DumpToRight ? -24f : 24f;
+                        // Tiefschuettung: advance the Kippstrossenband forward onto the newly filled flush terrace once
+                        // ready & level; if stalled and forward advance is not yet supported, retreat laterally if clear.
+                        float forwardShift = agent.DumpToRight ? -shiftStepM : shiftStepM;
+                        float retreatShift = -forwardShift;
                         if (agent.IsForwardStripReadyForShift(store, bench, forwardShift)
-                            && agent.IsShiftTrackLevel(store, bench, forwardShift)) {
+                            && agent.IsShiftTrackLevel(store, bench, forwardShift)
+                            && IsShiftedBenchInPitBasin(bench, forwardShift)
+                            && IsShiftedDumpConeClearOfProtectedBelts(net, bench, agent, sid, forwardShift)) {
                             net.ShiftDumpConveyor(store, sid, forwardShift);
+                            agent.RefreshBenchPlanum(store, bench);
+                            agent.SyncPoseFromBsw(store, bench);
+                            _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                        } else if (agent.LastPassStalled
+                            && agent.IsShiftTrackLevel(store, bench, retreatShift)
+                            && IsShiftedBenchInPitBasin(bench, retreatShift)
+                            && IsShiftedDumpConeClearOfProtectedBelts(net, bench, agent, sid, retreatShift)) {
+                            net.ShiftDumpConveyor(store, sid, retreatShift);
                             agent.RefreshBenchPlanum(store, bench);
                             agent.SyncPoseFromBsw(store, bench);
                             _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
@@ -1430,7 +1483,8 @@ namespace LigniteDesktop
             Vector2 seed,
             float desiredLenM = 440f,
             float maxHeightDevM = 3.5f,
-            float maxSlopeDeg = 7.0f)
+            float maxSlopeDeg = 7.0f,
+            Func<Vector2, bool> inAllowedArea = null)
         {
             float w = (float)(store?.WidthMetres ?? 10000);
             float h = (float)(store?.HeightMetres ?? 10000);
@@ -1455,6 +1509,7 @@ namespace LigniteDesktop
                         for (float d = stepM; d <= halfMax; d += stepM) {
                             Vector2 p = s + dir * (sign * d);
                             if (p.X < 70f || p.Y < 70f || p.X > w - 70f || p.Y > h - 70f) break;
+                            if (inAllowedArea != null && !inAllowedArea(p)) break;
                             float z = store.SampleHeight(p.X, p.Y);
                             if (MathF.Abs(z - seedZ) > hTol) break;
                             if (store.Gradient(p.X, p.Y, 10.0) > maxTan) break;
@@ -1487,6 +1542,46 @@ namespace LigniteDesktop
                 return new List<Vector2> { s - dir * 40f, s + dir * 40f };
             }
             return new List<Vector2> { res.a, res.b };
+        }
+
+        bool IsShiftedBenchInPitBasin(ConveyorSegment bench, float lateralShiftM)
+        {
+            if (_pitMask == null || !_pitMask.HasPit || bench == null || bench.Points.Count < 2) return true;
+            Vector2 dir = bench.Points[bench.Points.Count - 1] - bench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 shift = new Vector2(-dir.Y, dir.X) * lateralShiftM;
+            for (int i = 0; i < 5; ++i) {
+                Vector2 p = bench.SamplePointAt(bench.LengthM * i / 4.0) + shift;
+                if (!_pitMask.ContainsPit(p.X, p.Y)) return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Ensures a shifted spreader's discharge tip sweep stays outside the 8 m protected conveyor strip
+        /// (with a 12 m margin to protected stationary belts and other benches) so dumping never buries a belt.
+        /// </summary>
+        static bool IsShiftedDumpConeClearOfProtectedBelts(
+            ConveyorNetwork net, ConveyorSegment bench, SpreaderAgent agent, string spreaderId, float lateralShiftM)
+        {
+            if (net == null || bench == null || bench.Points.Count < 2 || agent == null) return true;
+            Vector2 dir = bench.Points[bench.Points.Count - 1] - bench.Points[0];
+            if (dir.LengthSquared() < 1f) return false;
+            dir = Vector2.Normalize(dir);
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 shift = leftNormal * lateralShiftM;
+            float sideSign = agent.DumpToRight ? -1f : 1f;
+            Vector2 dumpDir = leftNormal * sideSign;
+            double minClearanceM = 12.0; // > 8 m protected belt strip (PR 2796)
+            for (int i = 0; i < 5; ++i) {
+                Vector2 bsw = bench.SamplePointAt(bench.LengthM * i / 4.0) + shift;
+                Vector2 spPos = bsw + dumpDir * (float)SpreaderAgent.BridgeLengthM;
+                Vector2 tip = spPos + dumpDir * (float)SpreaderAgent.BoomLengthM;
+                if (net.MinDistanceToProtectedBelts(tip, spreaderId) < minClearanceM)
+                    return false;
+            }
+            return true;
         }
 
         /// <summary> loose m3 of fill room a dump bench must offer to be chosen before a better-scored one without it (about two weeks of one spreader's share) </summary>

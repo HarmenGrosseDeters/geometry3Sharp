@@ -84,6 +84,33 @@ namespace LigniteDesktop
         public double DumpDeviationLooseM3 => DumpedLooseM3 - PlacedLooseM3;
         bool _passWrapped;
         double _passDumpedBankM3;
+        double _passMinDistM = double.MaxValue;
+        double _passMaxDistM = double.MinValue;
+        /// <summary> Fraction [0, 1] of the dump bench's usable length covered during the last completed pass. </summary>
+        public double LastPassCoverageFraction { get; private set; }
+        /// <summary> True when the last pass wrapped because the bench had no remaining room (stalled end reversals). </summary>
+        public bool LastPassStalled { get; private set; }
+        /// <summary> Cumulative min/max BSW distance (m) reached along the current dump bench since reset. </summary>
+        public double MinObservedBswDistM { get; private set; } = double.MaxValue;
+        public double MaxObservedBswDistM { get; private set; } = double.MinValue;
+        /// <summary> Planned target dump height (m) locked when the spreader was initialised on its bench. </summary>
+        public double PlannedTargetZ { get; private set; }
+        bool _hasPlannedTargetZ;
+
+        /// <summary>
+        /// Lateral Bandruecken shift distance (m) derived from the repose-slope overlap of adjacent dump passes:
+        /// two cones of lift <paramref name="liftM"/> and slope tan(repose) spaced by delta intersect at height
+        /// <c>h - 0.5 * delta * tan(repose)</c>. Using <c>0.60 * h / tan(repose)</c> keeps the overlap saddle at
+        /// >= 70% of lift height (before flat-top rounding), merging consecutive passes into a continuous terrace
+        /// without parallel stripes.
+        /// </summary>
+        public static double ComputeRetreatShiftM(double liftM, int materialClass)
+        {
+            double h = Math.Clamp(Math.Abs(liftM), 3.0, 22.0);
+            double tanR = Math.Tan(ReposeAngleForClass(materialClass) * Math.PI / 180.0);
+            double skirtM = h / Math.Max(0.15, tanR);
+            return Math.Clamp(0.60 * skirtM, 6.0, 20.0);
+        }
 
         /// <summary>
         /// Size of the receiving buffer of the spreader (BSW bridge hopper plus discharge boom load) in bank m3. When <see cref="PendingBankM3"/> reaches it the
@@ -124,15 +151,26 @@ namespace LigniteDesktop
             PlacedLooseM3 = 0;
             _passWrapped = false;
             _passDumpedBankM3 = 0;
+            _passMinDistM = double.MaxValue;
+            _passMaxDistM = double.MinValue;
+            LastPassCoverageFraction = 0.0;
+            LastPassStalled = false;
             ReturnedLooseM3 = 0; StalledSeconds = 0; _failedCooldownS = 0; _endReversalsWithoutDump = 0; _failedAttemptsHere = 0;
             double minD = dumpBench != null ? Math.Min(40.0, dumpBench.LengthM * 0.2) : 40.0;
             BswDistanceM = minD;
             _targetBswDistM = minD;
+            _passMinDistM = minD;
+            _passMaxDistM = minD;
+            MinObservedBswDistM = minD;
+            MaxObservedBswDistM = minD;
             TravelDirection = 1;
             State = SpreaderState.Idle;
             BoomSlew = 0f;
             SlewDirection = 1;
+            _hasPlannedTargetZ = false;
             RefreshBenchPlanum(store, dumpBench);
+            PlannedTargetZ = EffectiveTargetZ();
+            _hasPlannedTargetZ = true;
             SyncPoseFromBsw(store, dumpBench);
         }
 
@@ -156,9 +194,14 @@ namespace LigniteDesktop
             _hasBenchPlanum = true;
         }
 
-        public double EffectiveTargetZ() => Mode == DumpMode.Hochschuettung
-            ? BenchPlanumZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 22.0)
-            : BenchPlanumZ + Math.Clamp(TargetLiftM, -18.0, 0.0);
+        public double EffectiveTargetZ()
+        {
+            double z = Mode == DumpMode.Hochschuettung
+                ? BenchPlanumZ + Math.Clamp(Math.Abs(TargetLiftM), 3.0, 22.0)
+                : BenchPlanumZ + Math.Clamp(TargetLiftM, -18.0, 0.0);
+            // Keep dumped mounds at or below the initial planned dump height even after lateral bench shifts.
+            return _hasPlannedTargetZ ? Math.Min(z, PlannedTargetZ) : z;
+        }
 
         /// <summary>
         /// Checks whether the newly filled terrace strip ahead of <paramref name="dumpBench"/> has risen close enough
@@ -171,8 +214,12 @@ namespace LigniteDesktop
             Vector2 dir = dumpBench.Points[dumpBench.Points.Count - 1] - dumpBench.Points[0];
             if (dir.LengthSquared() < 1f) return false;
             dir = Vector2.Normalize(dir);
-            Vector2 normal = new Vector2(-dir.Y, dir.X) * lateralShiftM;
-            double reqZ = EffectiveTargetZ() - 3.5;
+            Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
+            Vector2 normal = leftNormal * lateralShiftM;
+            float sideSign = DumpToRight ? -1f : 1f;
+            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
+            double reqBeltZ = EffectiveTargetZ() - 4.0;
+            double reqSpZ = EffectiveTargetZ() - 8.0;
             int ready = 0;
             const int probes = 7;
             for (int i = 0; i < probes; ++i) {
@@ -180,7 +227,11 @@ namespace LigniteDesktop
                 double z = store.SampleHeight(
                     Math.Clamp(p.X, 10.0, store.WidthMetres - 10.0),
                     Math.Clamp(p.Y, 10.0, store.HeightMetres - 10.0));
-                if (z >= reqZ) ready++;
+                Vector2 pSp = p + crawlerOffset;
+                double zSp = store.SampleHeight(
+                    Math.Clamp(pSp.X, 10.0, store.WidthMetres - 10.0),
+                    Math.Clamp(pSp.Y, 10.0, store.HeightMetres - 10.0));
+                if (z >= reqBeltZ && zSp >= reqSpZ) ready++;
             }
             return ready >= 5;
         }
@@ -188,6 +239,7 @@ namespace LigniteDesktop
         /// <summary>
         /// Checks whether shifting <paramref name="dumpBench"/> laterally by <paramref name="lateralShiftM"/> keeps both
         /// the Kippstrossenband and the spreader crawler track on level traversable ground (no climbing/descending bench slopes).
+        /// Tolerates up to 2 local 1 m DGM ditch/berm probes out of 9 while strictly rejecting bench walls.
         /// </summary>
         public bool IsShiftTrackLevel(DgmTileStore store, ConveyorSegment dumpBench, float lateralShiftM)
         {
@@ -202,22 +254,56 @@ namespace LigniteDesktop
             Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
             double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
             const int probes = 9;
+            int softViolations = 0;
             for (int i = 0; i < probes; ++i) {
                 Vector2 pBelt = dumpBench.SamplePointAt(dumpBench.LengthM * i / (probes - 1)) + shift;
                 if (pBelt.X < 60f || pBelt.Y < 60f || pBelt.X > store.WidthMetres - 60.0 || pBelt.Y > store.HeightMetres - 60.0)
                     return false;
                 double zBelt = store.SampleHeight(pBelt.X, pBelt.Y);
-                if (Math.Abs(zBelt - BenchPlanumZ) > 4.5) return false;
-                if (store.Gradient(pBelt.X, pBelt.Y, 10.0) > maxTan) return false;
+                double beltDz = Math.Abs(zBelt - BenchPlanumZ);
+                if (beltDz > 9.0) return false; // hard wall / cliff rejection
+                bool beltSoftBad = beltDz > 4.5 || store.Gradient(pBelt.X, pBelt.Y, 10.0) > maxTan;
 
+                bool spSoftBad = false;
                 Vector2 pSp = pBelt + crawlerOffset;
                 if (pSp.X >= 30f && pSp.Y >= 30f && pSp.X <= store.WidthMetres - 30.0 && pSp.Y <= store.HeightMetres - 30.0) {
                     double zSp = store.SampleHeight(pSp.X, pSp.Y);
-                    if (Math.Abs(zSp - BenchPlanumZ) > 6.0) return false;
-                    if (store.Gradient(pSp.X, pSp.Y, 10.0) > maxTan * 1.25) return false;
+                    double spDz = Math.Abs(zSp - BenchPlanumZ);
+                    if (spDz > 11.0) return false; // hard wall / drop-off rejection
+                    spSoftBad = spDz > 6.5 || store.Gradient(pSp.X, pSp.Y, 10.0) > maxTan * 1.35;
+                }
+                if (beltSoftBad || spSoftBad) {
+                    if (++softViolations > 2) return false;
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Verifies that the BSW rail and spreader crawler corridor are traversable along the full usable span
+        /// of <paramref name="dumpBench"/> without hitting an impassable mid-bench wall or drop-off.
+        /// </summary>
+        public bool IsBenchTraversable(DgmTileStore store, ConveyorSegment dumpBench)
+        {
+            if (store == null || dumpBench == null || dumpBench.Points.Count < 2 || dumpBench.LengthM < 60.0) return false;
+            RefreshBenchPlanum(store, dumpBench);
+            double margin = Math.Min(20.0, dumpBench.LengthM * 0.1);
+            double minD = margin;
+            double maxD = Math.Max(minD + 20.0, dumpBench.LengthM - margin);
+            double savedDist = BswDistanceM;
+            try {
+                for (double d = minD; d < maxD; d += 15.0) {
+                    BswDistanceM = d;
+                    SyncPoseFromBsw(store, dumpBench);
+                    double nextD = Math.Min(maxD, d + 15.0);
+                    if (!IsBeltPointTraversable(store, dumpBench, nextD))
+                        return false;
+                }
+                return true;
+            } finally {
+                BswDistanceM = savedDist;
+                SyncPoseFromBsw(store, dumpBench);
+            }
         }
 
         bool IsBeltPointTraversable(DgmTileStore store, ConveyorSegment dumpBench, double candidateDistM)
@@ -225,33 +311,36 @@ namespace LigniteDesktop
             if (store == null || dumpBench == null || dumpBench.Points.Count < 2) return true;
             double delta = candidateDistM - BswDistanceM;
             if (Math.Abs(delta) < 1e-4) return true;
-            // Probe over a real crawler-track lookahead (8 m) so tiny 1 m DGM bumps never stall the spreader,
-            // while true steep walls/drop-offs along the Kippstrossenband are strictly blocked.
+            // Probe over an undercarriage-scale 20 m span (matching the BSW / spreader crawler bridge footprint)
+            // so 1 m drainage ditches, cable ramps, or local spoil-skirt toes on real NRW DGM1 benches do not
+            // trap the spreader mid-bench, while genuine bench walls and cliffs (> 7.5 m / 10 deg on BSW rail,
+            // or > 11 m / 22 deg on crawler track) strictly stop and reverse travel.
             double lookSign = Math.Sign(delta);
-            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(8.0, Math.Abs(delta)), 0.0, dumpBench.LengthM);
+            double lookD = Math.Clamp(BswDistanceM + lookSign * Math.Max(20.0, Math.Abs(delta)), 0.0, dumpBench.LengthM);
             double lookDist = Math.Max(1.0, Math.Abs(lookD - BswDistanceM));
 
             Vector2 candBsw = dumpBench.SamplePointAt(lookD);
             double bx = Math.Clamp(candBsw.X, 20.0, store.WidthMetres - 20.0);
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
-            double maxBswTan = Math.Tan((MaxCrawlerSlopeDeg + 1.5) * Math.PI / 180.0);
+            double maxBswTan = Math.Tan(10.0 * Math.PI / 180.0);
 
-            bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.15;
-            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan && movingAwayFromPlanum)
+            bool movingAwayFromPlanum = Math.Abs(candBswZ - BenchPlanumZ) > Math.Abs(BswZ - BenchPlanumZ) + 0.25;
+            if (Math.Abs(candBswZ - BswZ) / lookDist > maxBswTan && Math.Abs(candBswZ - BenchPlanumZ) > Math.Max(Math.Abs(BswZ - BenchPlanumZ) + 0.5, 4.5))
                 return false;
-            if (Math.Abs(candBswZ - BenchPlanumZ) > 6.0 && movingAwayFromPlanum)
+            if (Math.Abs(candBswZ - BenchPlanumZ) > 7.5 && movingAwayFromPlanum)
                 return false;
 
-            // Check relative grade along the spreader's own crawler path (allows Tiefschuettung edge offset without stalling!)
+            // Spreader crawlers sit BridgeLengthM (45 m) on the dump side near the crest or dump skirt:
+            // reject genuine steep bench walls / cliffs without halting on the spreader's own repose skirt.
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
             Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
             double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
             double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
             double candSpZ = store.SampleHeight(sx, sy);
-            double maxSpTan = Math.Tan(11.5 * Math.PI / 180.0);
-            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Abs(Z - BenchPlanumZ) + 0.5)
+            double maxSpTan = Math.Tan(22.0 * Math.PI / 180.0);
+            if (Math.Abs(candSpZ - Z) / lookDist > maxSpTan && Math.Abs(candSpZ - BenchPlanumZ) > Math.Max(Math.Abs(Z - BenchPlanumZ) + 1.5, 11.0))
                 return false;
             return true;
         }
@@ -325,12 +414,19 @@ namespace LigniteDesktop
                         TravelDirection = -TravelDirection;
                         _targetBswDistM = BswDistanceM;
                         State = SpreaderState.DumpingSlew;
+                        if (StalledPassComplete()) {
+                            RecordPassWrap(dumpBench, stalled: true);
+                        }
                     } else if (Math.Abs(rem) <= maxStep) {
                         BswDistanceM = _targetBswDistM;
                         State = SpreaderState.DumpingSlew;
                     } else {
                         BswDistanceM = candDist;
                     }
+                    if (BswDistanceM < _passMinDistM) _passMinDistM = BswDistanceM;
+                    if (BswDistanceM > _passMaxDistM) _passMaxDistM = BswDistanceM;
+                    if (BswDistanceM < MinObservedBswDistM) MinObservedBswDistM = BswDistanceM;
+                    if (BswDistanceM > MaxObservedBswDistM) MaxObservedBswDistM = BswDistanceM;
                     SyncPoseFromBsw(store, dumpBench);
                 } else {
                     Vector2 curTip = DischargeTip;
@@ -387,8 +483,12 @@ namespace LigniteDesktop
                 _passDumpedBankM3 += dumpBank - returnedBank;
                 if (!flushAll && placedLoose < 0.5 * looseVol) {
                     _lastFailedTip = tip;
-                    _failedCooldownS = 600.0;
+                    _failedCooldownS = 180.0;
                     ++_failedAttemptsHere;
+                    // If this spot has no remaining fill room, immediately advance along the Kippstrosse to open void
+                    // instead of burning hours stalled over an already-full terrace.
+                    if (_failedAttemptsHere >= 2 && State != SpreaderState.AdvancingAlongBelt)
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM * 1.5);
                 } else if (placedLoose > 1.0) {
                     _failedAttemptsHere = 0;
                     _endReversalsWithoutDump = 0;
@@ -408,27 +508,41 @@ namespace LigniteDesktop
             return true;
         }
 
+        void RecordPassWrap(ConveyorSegment dumpBench, bool stalled)
+        {
+            double margin = dumpBench != null ? Math.Min(20.0, dumpBench.LengthM * 0.1) : 0.0;
+            double usable = dumpBench != null ? Math.Max(1.0, dumpBench.LengthM - 2.0 * margin) : 1.0;
+            double covered = _passMaxDistM >= _passMinDistM ? (_passMaxDistM - _passMinDistM) : 0.0;
+            LastPassCoverageFraction = Math.Clamp(covered / usable, 0.0, 1.0);
+            LastPassStalled = stalled;
+            _passWrapped = true;
+            _passDumpedBankM3 = 0.0;
+            _passMinDistM = BswDistanceM;
+            _passMaxDistM = BswDistanceM;
+        }
+
         void ScheduleSmoothAdvance(ConveyorSegment dumpBench, double stepM)
         {
             if (dumpBench == null || dumpBench.LengthM <= 40.0) return;
             double margin = Math.Min(20.0, dumpBench.LengthM * 0.1);
             double minD = margin;
             double maxD = Math.Max(minD, dumpBench.LengthM - margin);
+            double usable = Math.Max(1.0, maxD - minD);
             double nextD = BswDistanceM + TravelDirection * stepM;
+            double coveredFrac = _passMaxDistM >= _passMinDistM ? Math.Clamp((_passMaxDistM - _passMinDistM) / usable, 0.0, 1.0) : 0.0;
+            double passThresholdBank = Mode == DumpMode.Hochschuettung ? 14_000.0 : 25_000.0;
 
             if (nextD >= maxD) {
                 _targetBswDistM = maxD;
                 TravelDirection = -1;
-                if (_passDumpedBankM3 >= 25_000.0 || StalledPassComplete()) {
-                    _passWrapped = true;
-                    _passDumpedBankM3 = 0.0;
+                if ((_passDumpedBankM3 >= passThresholdBank && coveredFrac >= 0.70) || StalledPassComplete()) {
+                    RecordPassWrap(dumpBench, stalled: _passDumpedBankM3 < passThresholdBank);
                 }
             } else if (nextD <= minD) {
                 _targetBswDistM = minD;
                 TravelDirection = 1;
-                if (_passDumpedBankM3 >= 25_000.0 || StalledPassComplete()) {
-                    _passWrapped = true;
-                    _passDumpedBankM3 = 0.0;
+                if ((_passDumpedBankM3 >= passThresholdBank && coveredFrac >= 0.70) || StalledPassComplete()) {
+                    RecordPassWrap(dumpBench, stalled: _passDumpedBankM3 < passThresholdBank);
                 }
             } else {
                 _targetBswDistM = nextD;

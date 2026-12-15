@@ -401,7 +401,8 @@ namespace LigniteDesktop
             IReadOnlyList<(string id, Vector2 pos, IReadOnlyList<Vector2> benchLine, bool faceOnRight)> excavators,
             IReadOnlyList<(string id, IReadOnlyList<Vector2> dumpLine)> spreaders,
             Vector2? coalBunkerPos = null,
-            Vector2? bandverteilerPos = null)
+            Vector2? bandverteilerPos = null,
+            IReadOnlyList<bool> spreaderDumpToRight = null)
         {
             // a rebuild drops what was still on the old belts; book it so the balance does not show it as an unexplained residual
             DiscardedOnRebuildBankM3 += OverburdenInTransitBankM3 + CoalInTransitBankM3;
@@ -441,8 +442,37 @@ namespace LigniteDesktop
             Nodes.Add(Bandverteiler);
             Nodes.Add(CoalBunker);
 
+            // Exclude spreader dump-cone corridors (+25..+205 m on the dump side of each Kippstrosse) so
+            // stationary Verbindungsbaender, Sammelbaender, and Kohlebaender stay outside the 8 m protected strip.
+            var dumpNoGoZones = new List<(Vector2 origin, Vector2 dir, Vector2 dumpDir, float len)>();
+            if (spreaderDumpToRight != null) {
+                for (int j = 0; j < spreaders.Count && j < spreaderDumpToRight.Count; ++j) {
+                    var (_, dl) = spreaders[j];
+                    if (dl != null && dl.Count >= 2 && Vector2.Distance(dl[0], dl[dl.Count - 1]) > 10f) {
+                        Vector2 a = ClampPt(dl[0]), b = ClampPt(dl[dl.Count - 1]);
+                        float len = Vector2.Distance(a, b);
+                        Vector2 d = (b - a) / len;
+                        Vector2 dDir = spreaderDumpToRight[j] ? new Vector2(d.Y, -d.X) : new Vector2(-d.Y, d.X);
+                        dumpNoGoZones.Add((a, d, dDir, len));
+                    }
+                }
+            }
+            bool IsInDumpNoGoZone(Vector2 p)
+            {
+                for (int z = 0; z < dumpNoGoZones.Count; ++z) {
+                    var (origin, d, dDir, len) = dumpNoGoZones[z];
+                    Vector2 rel = p - origin;
+                    float u = Vector2.Dot(rel, d);
+                    float v = Vector2.Dot(rel, dDir);
+                    if (u >= -35f && u <= len + 35f && v >= 25f && v <= 205f)
+                        return true;
+                }
+                return false;
+            }
+            Func<Vector2, bool> beltBlocked = dumpNoGoZones.Count > 0 ? IsInDumpNoGoZone : null;
+
             CoalSegment = new ConveyorSegment("Kohleband -> Kraftwerk", Bandverteiler, CoalBunker,
-                TerrainPlanner.PlanConveyorRoute(store, bvPos, bunkerPos, 15f), isShiftable: false, isCoalBranch: true);
+                TerrainPlanner.PlanConveyorRoute(store, bvPos, bunkerPos, 15f, beltBlocked), isShiftable: false, isCoalBranch: true);
             Segments.Add(CoalSegment);
 
             for (int i = 0; i < excavators.Count; ++i) {
@@ -478,7 +508,7 @@ namespace LigniteDesktop
                 var faceBenchSeg = new ConveyorSegment($"Strossenband ({id})", tailNode, headNode,
                     new List<Vector2> { tailPt, headPt }, isShiftable: true);
                 var faceLinkSeg = new ConveyorSegment($"Sammelband ({id})", headNode, Bandverteiler,
-                    TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f), isShiftable: false);
+                    TerrainPlanner.PlanConveyorRoute(store, headPt, bvPos, 15f, beltBlocked), isShiftable: false);
 
                 double hopperDist = faceBenchSeg.ProjectDistance(pos);
                 Vector2 hopperPt = faceBenchSeg.SamplePointAt(hopperDist);
@@ -516,7 +546,7 @@ namespace LigniteDesktop
                 SpreaderNodesById[sid] = spNode;
 
                 var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", Bandverteiler, bsw,
-                    TerrainPlanner.PlanConveyorRoute(store, bvPos, dumpStart, 15f), isShiftable: false);
+                    TerrainPlanner.PlanConveyorRoute(store, bvPos, dumpStart, 15f, beltBlocked), isShiftable: false);
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, pts, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode,
                     new List<Vector2> { bsw.Position, spNode.Position }, isShiftable: false);
@@ -698,19 +728,17 @@ namespace LigniteDesktop
         /// Next belt after the Bandverteiler for this packet (coal to the bunker belt, overburden to a Kippstrossenband by class or target), null when
         /// the packet is not at a distributor.
         /// </summary>
-        ConveyorSegment ResolveAtBandverteiler(BeltPacket pkt)
+        int _stepRotation;
+
+        ConveyorSegment ResolveAtBandverteiler(BeltPacket pkt, Func<string, SpreaderAgent> resolveSpreader = null)
         {
             if (pkt.MaterialClass == 3) return CoalSegment;
             ConveyorSegment next = null;
             if (BswBySpreaderId.Count > 1) {
-                // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe, sand/gravel (1,4) -> Stuetzkoerper, loess/topsoil (0) -> recultivation.
+                // Selective geotechnical routing (PR #2890, no cross-class failover): clay/silt (2) -> deep Vorkippe,
+                // sand/gravel (1,4) -> Stuetzkoerper (shared across both spreaders in a 2-spreader fleet), loess/topsoil (0) -> recultivation.
                 var keys = BswBySpreaderId.Keys.ToList();
                 int n = keys.Count;
-                // Each class group owns a block [lo, hi) of spreaders and the least loaded spreader of the block takes the packet, so a fleet of
-                // equal machines is used evenly. Three or more: clay and topsoil get max(1, n/4) spreaders each (one each for up to 7 spreaders, so
-                // 6 spreaders give 1 clay, 4 sand/gravel, 1 topsoil), the rest take sand/gravel. Two spreaders: clay stays on the first and topsoil
-                // on the last, and sand/gravel, the bulk support material that may go to either, is shared by both; with a fixed spreader for
-                // sand/gravel that one machine took nearly all the overburden and capped the whole fleet at its nameplate.
                 int lo, hi;
                 if (n < 3) {
                     lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - 1 : 0;
@@ -722,8 +750,12 @@ namespace LigniteDesktop
                 }
                 string chosenSid = keys[lo];
                 double best = double.MaxValue;
+                bool isSharedTwoSpreaderBulk = n == 2 && hi - lo > 1;
                 for (int k = lo; k < hi && hi - lo > 1; ++k) {
-                    double load = SpreaderBeltLoadBankM3(keys[k]);
+                    double load = SpreaderBeltLoadBankM3(keys[k], resolveSpreader);
+                    // Reserve modest headroom on Absetzer_1 (sole clay receiver) when Absetzer_2 has open buffer
+                    // so clay excavators are not starved by bulk sand/gravel while still sharing evenly under load.
+                    if (isSharedTwoSpreaderBulk && k == 0) load += 120.0;
                     if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
                 }
                 if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
@@ -734,15 +766,73 @@ namespace LigniteDesktop
             return next ?? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To.Kind == ConveyorNodeKind.TripperCarBsw);
         }
 
-        /// <summary> Bank m3 on the belts into and out of this spreader's BSW (link belt queue and load, bridge); grows when the spreader falls behind </summary>
-        internal double SpreaderBeltLoadBankM3(string spreaderId)
+        /// <summary>
+        /// Length-independent congestion score (bank m3) of the chain feeding this spreader's BSW: queue + spreader
+        /// pending + normalized in-flight belt utilization (50 m3 full-scale). Using normalized utilization instead of
+        /// raw in-flight load avoids permanently starving whichever spreader has the longer link belt.
+        /// </summary>
+        internal double SpreaderBeltLoadBankM3(string spreaderId, Func<string, SpreaderAgent> resolveSpreader = null)
         {
             if (!BswBySpreaderId.TryGetValue(spreaderId, out var bsw)) return double.MaxValue;
             double load = 0;
-            foreach (var sg in Segments)
-                if (sg.To == bsw || (sg.From == bsw && sg.From != sg.To))
-                    load += sg.QueueBankM3 + sg.LoadBankM3;
-            return load;
+            bool blocked = false;
+            foreach (var sg in Segments) {
+                if (sg.To == bsw || (sg.From == bsw && sg.From != sg.To)) {
+                    if (sg.IsBufferFull) blocked = true;
+                    load += sg.QueueBankM3 + 50.0 * (sg.LoadBankM3 / Math.Max(1.0, sg.MaxLoadBankM3));
+                }
+            }
+            var sp = resolveSpreader?.Invoke(spreaderId);
+            if (sp != null) {
+                load += sp.PendingBankM3;
+                if (!sp.CanReceive) blocked = true;
+            }
+            return blocked ? load + 10_000.0 : load;
+        }
+
+        /// <summary> Minimum 2D distance (m) from <paramref name="pt"/> to a polyline segment. </summary>
+        public static double DistanceToSegment(ConveyorSegment seg, Vector2 pt)
+        {
+            if (seg == null || seg.Points == null || seg.Points.Count == 0) return double.PositiveInfinity;
+            if (seg.Points.Count == 1) return Vector2.Distance(pt, seg.Points[0]);
+            double bestSq = double.PositiveInfinity;
+            for (int i = 1; i < seg.Points.Count; ++i) {
+                Vector2 a = seg.Points[i - 1], b = seg.Points[i];
+                Vector2 ab = b - a;
+                float lenSq = ab.LengthSquared();
+                float t = lenSq > 1e-8f ? Math.Clamp(Vector2.Dot(pt - a, ab) / lenSq, 0f, 1f) : 0f;
+                Vector2 proj = a + ab * t;
+                double dSq = Vector2.DistanceSquared(pt, proj);
+                if (dSq < bestSq) bestSq = dSq;
+            }
+            return Math.Sqrt(bestSq);
+        }
+
+        /// <summary> Minimum 2D distance (m) from <paramref name="pt"/> to any protected stationary conveyor belt (link, collector, coal) or other spreader's bench. </summary>
+        public double MinDistanceToProtectedBelts(Vector2 pt, string excludeSpreaderId = null)
+        {
+            double best = double.PositiveInfinity;
+            foreach (var seg in Segments) {
+                if (seg == null || seg.Points.Count < 2) continue;
+                bool isProtectedStationary = !seg.IsShiftable
+                    && seg.From != seg.To
+                    && seg.To.Kind != ConveyorNodeKind.Spreader;
+                bool isOtherBench = seg.IsShiftable
+                    && (string.IsNullOrEmpty(excludeSpreaderId) || !seg.Name.Contains(excludeSpreaderId, StringComparison.Ordinal));
+                if (!isProtectedStationary && !isOtherBench) continue;
+                double d = DistanceToSegment(seg, pt);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        /// <summary> Minimum 2D distance (m) from <paramref name="pt"/> to the link belt feeding <paramref name="spreaderId"/>. </summary>
+        public double DistanceToSpreaderLinkBelt(string spreaderId, Vector2 pt)
+        {
+            if (string.IsNullOrEmpty(spreaderId) || !BswBySpreaderId.TryGetValue(spreaderId, out var bsw))
+                return double.PositiveInfinity;
+            var link = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == bsw);
+            return DistanceToSegment(link, pt);
         }
 
         /// <summary>
@@ -766,7 +856,10 @@ namespace LigniteDesktop
             if (simDt <= 0 || Segments.Count == 0) return;
             var arrivals = new List<(ConveyorSegment seg, BeltPacket pkt)>();
 
-            foreach (var seg in Segments) {
+            int segCount = Segments.Count;
+            int rot = _stepRotation++;
+            for (int si = 0; si < segCount; ++si) {
+                var seg = Segments[(rot + si) % segCount];
                 // DumpBenchSegment is a rail for the BSW rather than a directional transfer edge
                 if (seg.From == seg.To) continue;
                 seg.Admit(simDt);
@@ -792,7 +885,7 @@ namespace LigniteDesktop
                         accepted = next == null || !next.IsBufferFull;
                         break;
                     case ConveyorNodeKind.Bandverteiler:
-                        next = ResolveAtBandverteiler(pkt);
+                        next = ResolveAtBandverteiler(pkt, resolveSpreader);
                         accepted = next == null || !next.IsBufferFull;
                         break;
                     case ConveyorNodeKind.CoalBunker:

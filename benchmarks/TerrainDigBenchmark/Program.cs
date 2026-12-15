@@ -4,7 +4,7 @@
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
-//     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --machines: with machine states
+//     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --machines: with machine states; --trace: track full spreader bench coverage, mound height vs planned target, shifts, link-belt distance, and excavator belt-blocked share
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -23,7 +23,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace]"); return 2; }
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -57,24 +57,73 @@ static class Program
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
             Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
+            bool trace = Array.IndexOf(args, "--trace") >= 0;
+            bool showMachines = Array.IndexOf(args, "--machines") >= 0 || trace;
             float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
             float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
             int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
             int perHour = (int)Math.Round(3600.0 / stepDt);
             int steps = (int)(hours * perHour);
+            var spBufFullSec = new Dictionary<string, double>();
+            var spMinPosLinkDist = new Dictionary<string, double>();
+            var spMinTipLinkDist = new Dictionary<string, double>();
+            var spMaxMoundZ = new Dictionary<string, double>();
+            var spPrevPlaced = new Dictionary<string, double>();
+            foreach (var sp in coord.Spreaders) {
+                spBufFullSec[sp.id] = 0.0;
+                spMinPosLinkDist[sp.id] = double.PositiveInfinity;
+                spMinTipLinkDist[sp.id] = double.PositiveInfinity;
+                spMaxMoundZ[sp.id] = double.NegativeInfinity;
+                spPrevPlaced[sp.id] = 0.0;
+            }
             for (int i = 0; i < steps; ++i) {
-                for (int s = 0; s < subSteps; ++s) coord.Step(stepDt / subSteps, frameDt / subSteps, store, net, out _);
-                bool hourly = Array.IndexOf(args, "--hourly") >= 0 && (i + 1) % perHour == 0;
-                if (hourly && Array.IndexOf(args, "--machines") >= 0) {   // spreaders (buffer, placed volume, stand) and excavators, once per simulated hour
-                    double hr = (i + 1) / (double)perHour;
-                    foreach (var sp in coord.Spreaders)
-                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
-                    foreach (var e in coord.Excavators)
-                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                for (int s = 0; s < subSteps; ++s) {
+                    float subDt = stepDt / subSteps;
+                    coord.Step(subDt, frameDt / subSteps, store, net, out _);
+                    foreach (var sp in coord.Spreaders) {
+                        if (!sp.agent.CanReceive) spBufFullSec[sp.id] += subDt;
+                        double dPos = net.DistanceToSpreaderLinkBelt(sp.id, sp.agent.Pos);
+                        double dTip = net.DistanceToSpreaderLinkBelt(sp.id, sp.agent.DischargeTip);
+                        if (dPos < spMinPosLinkDist[sp.id]) spMinPosLinkDist[sp.id] = dPos;
+                        if (dTip < spMinTipLinkDist[sp.id]) spMinTipLinkDist[sp.id] = dTip;
+                        if (sp.agent.PlacedLooseM3 > spPrevPlaced[sp.id] + 0.5) {
+                            spPrevPlaced[sp.id] = sp.agent.PlacedLooseM3;
+                            var tip = sp.agent.DischargeTip;
+                            double tz = store.SampleHeight(Math.Clamp(tip.X, 10.0, store.WidthMetres - 10.0), Math.Clamp(tip.Y, 10.0, store.HeightMetres - 10.0));
+                            if (tz > spMaxMoundZ[sp.id]) spMaxMoundZ[sp.id] = tz;
+                        }
+                    }
                 }
-                if ((i + 1) % (24 * perHour) == 0 || hourly)   // every 24 simulated hours
+                bool hourly = Array.IndexOf(args, "--hourly") >= 0 && (i + 1) % perHour == 0;
+                bool daily = (i + 1) % (24 * perHour) == 0;
+                if ((hourly || (trace && daily)) && showMachines) {
+                    double hr = (i + 1) / (double)perHour;
+                    foreach (var sp in coord.Spreaders) {
+                        double len = Math.Max(1.0, sp.dumpBench.LengthM);
+                        double margin = Math.Min(20.0, len * 0.1);
+                        double usable = Math.Max(1.0, len - 2.0 * margin);
+                        double covPct = 100.0 * Math.Clamp((sp.agent.MaxObservedBswDistM - sp.agent.MinObservedBswDistM) / usable, 0.0, 1.0);
+                        double moundZ = double.IsNegativeInfinity(spMaxMoundZ[sp.id]) ? sp.agent.BenchPlanumZ : spMaxMoundZ[sp.id];
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, bufFull {spBufFullSec[sp.id] / 3600.0:F2} h, placed {sp.agent.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sp.id)}, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, z {sp.agent.Z:F1} m, mound {moundZ:F1}/{sp.agent.PlannedTargetZ:F1} m, span {sp.agent.MinObservedBswDistM:F0}..{sp.agent.MaxObservedBswDistM:F0}/{len:F0} m ({covPct:F0}%), linkDist min pos {spMinPosLinkDist[sp.id]:F1} m / tip {spMinTipLinkDist[sp.id]:F1} m"));
+                    }
+                    foreach (var e in coord.Excavators)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id}->{e.AssignedSpreaderId} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked {e.BlockedSeconds / 3600.0:F2} h ({100.0 * e.BlockedSeconds / Math.Max(1.0, hr * 3600.0):F1}%), down {e.DownSeconds / 3600.0:F2} h, dug {e.ExcavatedBankM3:F0} m3"));
+                }
+                if (daily || hourly)   // every 24 simulated hours
                     Console.WriteLine(FormattableString.Invariant($"  {(i + 1) / (double)perHour:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
             }
+            Console.WriteLine("--- Machine summary ---");
+            foreach (var sp in coord.Spreaders) {
+                double len = Math.Max(1.0, sp.dumpBench.LengthM);
+                double margin = Math.Min(20.0, len * 0.1);
+                double usable = Math.Max(1.0, len - 2.0 * margin);
+                double covPct = 100.0 * Math.Clamp((sp.agent.MaxObservedBswDistM - sp.agent.MinObservedBswDistM) / usable, 0.0, 1.0);
+                double moundZ = double.IsNegativeInfinity(spMaxMoundZ[sp.id]) ? sp.agent.BenchPlanumZ : spMaxMoundZ[sp.id];
+                double excessM = moundZ - sp.agent.PlannedTargetZ;
+                Console.WriteLine(FormattableString.Invariant($"  Spreader {sp.id} ({sp.agent.Mode}): planum {sp.agent.BenchPlanumZ:F1} m, z {sp.agent.Z:F1} m, plannedTargetZ {sp.agent.PlannedTargetZ:F1} m, maxMoundZ {moundZ:F1} m (excess {excessM:+0.00;-0.00;0.00} m), placed {sp.agent.PlacedLooseM3:F0} m3 loose, shifts {coord.GetSpreaderShiftCount(sp.id)}, span {sp.agent.MinObservedBswDistM:F0}..{sp.agent.MaxObservedBswDistM:F0}/{len:F0} m ({covPct:F1}%), buffer-full {spBufFullSec[sp.id] / 3600.0:F2} h, linkDist min pos {spMinPosLinkDist[sp.id]:F1} m / tip {spMinTipLinkDist[sp.id]:F1} m"));
+            }
+            foreach (var e in coord.Excavators)
+                Console.WriteLine(FormattableString.Invariant($"  Excavator {e.Id} (assigned {e.AssignedSpreaderId}; clay->Absetzer_1, topsoil->Absetzer_2, sand/gravel shared): dug {e.ExcavatedBankM3:F0} m3, belt-blocked {e.BlockedSeconds / 3600.0:F2} h ({100.0 * e.BlockedSeconds / Math.Max(1.0, hours * 3600.0):F1}%), down {e.DownSeconds / 3600.0:F2} h"));
             var list = new StringBuilder("px,py,axis,lo,hi,rin,rout,floor,window,tanb\n");
             foreach (var r in all)
                 list.Append(string.Join(",", new[] { r.Px, r.Py, r.Axis, r.Lo, r.Hi, r.RIn, r.ROut, r.FloorZ, r.Window, r.TanBatter }.Select(v => v.ToString("R", Inv)))).Append('\n');

@@ -114,24 +114,28 @@ namespace LigniteDesktop
         /// Plans a chain of dead-straight conveyor belt flights (each flight runs straight from drive to transfer station,
         /// with transfer chutes at direction changes, max 14-18 deg ramp slope, preferring flat benches/Sohlen).
         /// </summary>
-        public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 16f)
+        public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 16f, Func<Vector2, bool> blocked = null)
         {
             if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
                 return new List<Vector2> { from, to };
 
             foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
                 double tanMax = Math.Tan(deg * Math.PI / 180.0);
-                var path = SearchCoarse(s, from, to, tanMax, 40f);
+                var path = SearchCoarse(s, from, to, tanMax, 40f, blocked);
                 if (path != null) {
                     path.Insert(0, from);
                     path.Add(to);
-                    return SimplifyToStraightFlights(s, path, tanMax, 45f);
+                    return SimplifyToStraightFlights(s, path, tanMax, 45f, blocked);
                 }
+            }
+            if (blocked != null) {
+                // Retry without exclusion zone only if no feasible corridor exists around it
+                return PlanConveyorRoute(s, from, to, maxSlopeDeg, blocked: null);
             }
             return new List<Vector2> { from, to };
         }
 
-        static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM)
+        static List<Vector2> SimplifyToStraightFlights(DgmTileStore s, List<Vector2> pts, double tanMax, float tolM, Func<Vector2, bool> blocked = null)
         {
             if (pts.Count <= 2) return pts;
             var res = new List<Vector2> { pts[0] };
@@ -139,7 +143,7 @@ namespace LigniteDesktop
             while (i < pts.Count - 1) {
                 int far = pts.Count - 1;
                 while (far > i + 1) {
-                    if (FlightValid(s, pts, i, far, tanMax, tolM)) break;
+                    if (FlightValid(s, pts, i, far, tanMax, tolM, blocked)) break;
                     far--;
                 }
                 res.Add(pts[far]);
@@ -148,7 +152,7 @@ namespace LigniteDesktop
             return res;
         }
 
-        static bool FlightValid(DgmTileStore s, List<Vector2> pts, int aIdx, int bIdx, double tanMax, float tolM)
+        static bool FlightValid(DgmTileStore s, List<Vector2> pts, int aIdx, int bIdx, double tanMax, float tolM, Func<Vector2, bool> blocked = null)
         {
             Vector2 a = pts[aIdx], b = pts[bIdx];
             float len = Vector2.Distance(a, b);
@@ -164,6 +168,7 @@ namespace LigniteDesktop
             float stepLen = len / steps;
             for (int k = 1; k <= steps; ++k) {
                 Vector2 p = Vector2.Lerp(a, b, (float)k / steps);
+                if (blocked != null && k < steps && blocked(p)) return false;
                 float z = s.SampleHeight(p.X, p.Y);
                 if (Math.Abs(z - prevZ) / stepLen > tanMax * 1.15) return false;
                 prevZ = z;
@@ -171,7 +176,7 @@ namespace LigniteDesktop
             return true;
         }
 
-        static List<Vector2> SearchCoarse(DgmTileStore s, Vector2 a, Vector2 b, double tanMax, float cell)
+        static List<Vector2> SearchCoarse(DgmTileStore s, Vector2 a, Vector2 b, double tanMax, float cell, Func<Vector2, bool> blocked = null)
         {
             float margin = 2500f;
             float minX = Math.Max(0f, Math.Min(a.X, b.X) - margin), maxX = Math.Min((float)s.WidthMetres - 1, Math.Max(a.X, b.X) + margin);
@@ -181,10 +186,18 @@ namespace LigniteDesktop
             System.Threading.Tasks.Parallel.For(0, ny, j => {
                 for (int i = 0; i < nx; ++i) h[j * nx + i] = s.SampleHeight(minX + i * cell, minY + j * cell);
             });
+            bool[] isBlocked = null;
+            if (blocked != null) {
+                isBlocked = new bool[nx * ny];
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i)
+                        isBlocked[j * nx + i] = blocked(new Vector2(minX + i * cell, minY + j * cell));
+            }
             int Idx(int i, int j) => j * nx + i;
             int si = Math.Clamp((int)Math.Round((a.X - minX) / cell), 0, nx - 1), sj = Math.Clamp((int)Math.Round((a.Y - minY) / cell), 0, ny - 1);
             int gi = Math.Clamp((int)Math.Round((b.X - minX) / cell), 0, nx - 1), gj = Math.Clamp((int)Math.Round((b.Y - minY) / cell), 0, ny - 1);
             int start = Idx(si, sj), goal = Idx(gi, gj);
+            if (isBlocked != null) { isBlocked[start] = false; isBlocked[goal] = false; }
 
             var g = new float[nx * ny];
             Array.Fill(g, float.MaxValue);
@@ -210,7 +223,7 @@ namespace LigniteDesktop
                     int ni = ci + di[k], nj = cj + dj[k];
                     if (ni < 0 || nj < 0 || ni >= nx || nj >= ny) continue;
                     int n = Idx(ni, nj);
-                    if (closed[n]) continue;
+                    if (closed[n] || (isBlocked != null && isBlocked[n])) continue;
                     float dist = cell * (k < 4 ? 1f : 1.4142f);
                     double slope = Math.Abs(h[n] - h[cur]) / dist;
                     if (slope > tanMax) continue;
