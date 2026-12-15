@@ -136,7 +136,7 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     for line in p.stdout.splitlines():
         if line.startswith("quality "):
             print(line[:400], flush=True)
-        elif line.startswith("diag ") or line.startswith("diag_defect "):
+        elif line.startswith("diag"):
             print(line[:700], flush=True)
     return p.stdout, time.time() - t0
 

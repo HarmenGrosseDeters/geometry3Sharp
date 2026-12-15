@@ -187,6 +187,8 @@ static class Profile
                     times.Add(ms);
                     if (repairDiag > 0 && r == 0)
                         PrintRepairDiag(c, run.Key, ab == null ? null : (sd == 0 ? "A" : "B"), boolean.Rounding, repairDiag > 1);
+                    if (repairDiag > 1 && r == 0)
+                        PrintStuckPairs(c, run.Key, boolean.Rounding);
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
@@ -264,6 +266,50 @@ static class Profile
 
     // the `diag ...` line of the rounding's diagnostics (RepairDiagnostics.Summary) next to the JSON line of the case, with the
     // remaining counts it must add up to; perDefect: one `diag_defect ...` line per defect left
+    // (#1047) numbers-only characterisation of the intersecting pairs the repair left: the angle between the two triangle planes, the largest distance of
+    // the corners of one triangle from the plane of the other (over the ulp of the largest coordinate and over the mesh diagonal), and the size of the
+    // connected group of stuck triangles (pairs and shared vertices). No coordinates are printed.
+    static void PrintStuckPairs(string c, string op, MeshRoundingRepair rr)
+    {
+        RepairDiagnostics d = rr?.Diagnostics;
+        DMesh3 m = rr?.Mesh;
+        if (d == null || m == null)
+            return;
+        AxisAlignedBox3d box = m.GetBounds();
+        double diag = box.Diagonal.Length;
+        double mx = Math.Max(Math.Max(Math.Abs(box.Min.x), Math.Abs(box.Max.x)), Math.Max(Math.Max(Math.Abs(box.Min.y), Math.Abs(box.Max.y)), Math.Max(Math.Abs(box.Min.z), Math.Abs(box.Max.z))));
+        double ulp = Math.BitIncrement(mx) - mx;
+        var pairs = d.Remaining.Where(e => e.Kind == RepairDiagnostics.DefectKind.Intersection && e.T1 >= 0 && m.IsTriangle(e.T0) && m.IsTriangle(e.T1)).ToList();
+        var parent = new Dictionary<int, int>();
+        Func<int, int> find = null;
+        find = x => { if (!parent.ContainsKey(x)) parent[x] = x; return parent[x] == x ? x : (parent[x] = find(parent[x])); };
+        var byVertex = new Dictionary<int, int>();
+        foreach (var e in pairs) {
+            parent[find(e.T0)] = find(e.T1);
+            foreach (int t in new[] { e.T0, e.T1 }) {
+                Index3i tv = m.GetTriangle(t);
+                foreach (int v in new[] { tv.a, tv.b, tv.c }) {
+                    int o;
+                    if (byVertex.TryGetValue(v, out o)) parent[find(t)] = find(o); else byVertex[v] = t;
+                }
+            }
+        }
+        var size = new Dictionary<int, int>();
+        foreach (int t in parent.Keys.ToList()) { int rt = find(t); size[rt] = size.ContainsKey(rt) ? size[rt] + 1 : 1; }
+        var sizes = size.Values.OrderBy(x => x).ToList();
+        Console.WriteLine("diag_groups case=" + System.IO.Path.GetFileName(c) + " op=" + op + " stuck_pairs=" + pairs.Count + " groups=" + sizes.Count + " group_sizes_triangles(min/median/max)=" + (sizes.Count > 0 ? sizes[0] + "/" + sizes[sizes.Count / 2] + "/" + sizes[sizes.Count - 1] : "-") + " ulp=" + ulp.ToString("G3", System.Globalization.CultureInfo.InvariantCulture));
+        foreach (var e in pairs) {
+            Triangle3d a = new Triangle3d(), b = new Triangle3d(); m.GetTriVertices(e.T0, ref a.V0, ref a.V1, ref a.V2); m.GetTriVertices(e.T1, ref b.V0, ref b.V1, ref b.V2);
+            Vector3d na = a.Normal, nb = b.Normal;
+            double ang = Math.Acos(Math.Min(1.0, Math.Abs(na.Dot(nb)))) * 180.0 / Math.PI;
+            double dab = 0, dba = 0;
+            for (int i = 0; i < 3; ++i) { dab = Math.Max(dab, Math.Abs((b[i] - a.V0).Dot(na))); dba = Math.Max(dba, Math.Abs((a[i] - b.V0).Dot(nb))); }
+            double dminSide = Math.Min(dab, dba);
+            Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture, "diag_pair case={0} op={1} cause={2} angle_deg={3:G3} dist_over_ulp={4:G3} dist_over_diag={5:G3} group_triangles={6}",
+                System.IO.Path.GetFileName(c), op, RepairDiagnostics.CauseNames[(int)e.Cause], ang, dminSide / ulp, dminSide / diag, size[find(e.T0)]));
+        }
+    }
+
     static void PrintRepairDiag(string c, string op, string side, MeshRoundingRepair rounding, bool perDefect)
     {
         string head = "diag case=" + c + " op=" + op + (side != null ? " side=" + side : "");
