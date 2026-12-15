@@ -31,3 +31,7 @@ vertices or input triangles the DT build could not take; such meshes are left ou
 id list and the selftest output and exits 1 when the canary, an expected id or `SELFTEST OK` is missing.
 
 The STL is read with the identical-vertex weld only (`Program.ReadExact`), so the exact PLC criterion sees the file's own vertices. The census runs no repair; the repaired arm belongs to step 1. Shard time budget: after `G3_CENSUS_BUDGET_S` (default 19800 s) the remaining ids get `NOT_REACHED` rows and the summary calls the run invalid.
+
+## TetGen black-box comparison
+
+`.github/workflows/tet-tetgen-blackbox.yml` (manual) runs the TetGen binary of the runner's package manager as a black box (no source read, nothing kept) on the 100 models of `compare/blackbox-ids.txt` (PLC-valid, closed, at most 60000 triangles in the step 0 census; seeded random choice) with `-p` and `-pY`: success, time and Steiner points per model, a unit cube canary (0 Steiner points) and model 112544 (TetGen is reported to fail there). The numbers are the reference for the step 1 reference CDT; owner approval 2026-12-13.

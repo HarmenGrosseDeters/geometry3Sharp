@@ -16,8 +16,28 @@ static class Program
     static bool scalingDone;
     static void Fail(string msg) { ++failures; Console.WriteLine("  MISMATCH: " + msg); }
 
+    // ---- MEMTRACE=1: phase markers and a sampler of the whole process (#2704); each phase change prints the peak working set seen during the phase that ended
+    static volatile string phase = "start";
+    static double phasePeakWs, phasePeakHeap; static bool tracing;
+    static readonly object traceLock = new object();
+    static void StartTrace()
+    {
+        tracing = true;
+        var t = new System.Threading.Thread(() => { var p = Process.GetCurrentProcess(); while (true) { p.Refresh(); double w = p.WorkingSet64 / 1048576.0, h = GC.GetTotalMemory(false) / 1048576.0; lock (traceLock) { if (w > phasePeakWs) phasePeakWs = w; if (h > phasePeakHeap) phasePeakHeap = h; } System.Threading.Thread.Sleep(5); } }) { IsBackground = true };
+        t.Start();
+    }
+    static void Phase(string next, bool forceGc = false)
+    {
+        if (!tracing) { phase = next; return; }
+        double pw, ph; lock (traceLock) { pw = phasePeakWs; ph = phasePeakHeap; phasePeakWs = 0; phasePeakHeap = 0; }
+        string live = forceGc ? $"  live managed after a full GC {LiveMb():F0} MB" : "";
+        Console.WriteLine($"  trace: phase \"{phase}\" ended: peak working set during it {pw:F0} MB, peak managed heap {ph:F0} MB; " + Mem("now").Trim() + live);
+        phase = next;
+    }
+
     static int Main(string[] args)
     {
+        if (Environment.GetEnvironmentVariable("MEMTRACE") == "1") StartTrace();
         Console.WriteLine("commit: " + Commit());
         try { Process.GetCurrentProcess().ProcessorAffinity = (IntPtr)1; Console.WriteLine("pinned to one core (affinity mask 1); processors visible to the runtime: " + Environment.ProcessorCount); }
         catch (Exception e) { Console.WriteLine("core pinning not possible: " + e.GetType().Name); }
@@ -26,17 +46,97 @@ static class Program
         else if (mode == "tiles" && args.Length > 1) {
             var eps = args.Skip(2).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture)).ToList();
             if (eps.Count == 0) { eps.Add(0.1); eps.Add(0.5); }
+            Phase("canary");
             Canary();   // the run is invalid if the canary is wrong
             if (failures > 0) { Console.WriteLine("canary FAILED: run invalid"); return 1; }
+            Phase("adversarial", true);
             Adversarial();
             string[] files = Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal).ToArray();
-            foreach (string path in files) Tile(path, eps);
+            Phase("perf pass", true);
+            PerfPass(files, eps);
+            foreach (string path in files) { Phase("tile " + Path.GetFileName(path), true); Tile(path, eps); }
+            Phase("seam", true);
             Seam(files);
+            Phase("end", true);
+        } else if (mode == "memprofile" && args.Length > 1) {
+            var eps = args.Skip(2).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            MemProfile(Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal).ToArray(), eps);
         } else if (mode == "speed") { Speed(); }
         else if (mode == "adversarial") { Adversarial(); }
-        else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...]"); return 2; }
+        else if (mode == "rimflat") { RimFlat(); }
+        else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...] | memprofile <dir> [epsilon ...]"); return 2; }
         Console.WriteLine(failures == 0 ? "RESULT: all hypotheses held" : "RESULT: " + failures + " mismatches");
         return failures == 0 ? 0 : 1;
+    }
+
+
+    // ---- memory attribution (#2704): where do the working set and the peak come from? A fresh process (no canary, no oracle, no earlier cases), phase by phase:
+    // working set, live managed bytes (after a full blocking GC), the GC's heap size and committed bytes, fragmentation; the peak of Compute sampled every 2 ms with the heap size at that moment.
+    // Attribution: live managed bytes before Compute = input (grid + mesh); peak heap size - that = what Compute allocates and keeps at its peak; working set - heap committed = runtime, native and code.
+    static string Mem(string phase)
+    {
+        var pr = Process.GetCurrentProcess(); pr.Refresh();
+        var gi = GC.GetGCMemoryInfo(GCKind.Any);
+        return $"  mem {phase,-44} ws {pr.WorkingSet64 / 1048576.0,7:F0} MB  private {pr.PrivateMemorySize64 / 1048576.0,7:F0}  managed heap {GC.GetTotalMemory(false) / 1048576.0,7:F0}  gc committed {gi.TotalCommittedBytes / 1048576.0,7:F0}  fragmented {gi.FragmentedBytes / 1048576.0,6:F0}  gcs {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}";
+    }
+    static double LiveMb() { GC.Collect(2, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); GC.Collect(2, GCCollectionMode.Forced, true, true); return GC.GetTotalMemory(true) / 1048576.0; }
+
+    static void MemProfile(string[] files, List<double> eps)
+    {
+        if (eps.Count == 0) { eps.Add(0.1); eps.Add(0.5); }
+        Console.WriteLine("memprofile: fresh process, GC mode " + (System.Runtime.GCSettings.IsServerGC ? "server" : "workstation") + (System.Runtime.GCSettings.LatencyMode.ToString() is var lm ? ", latency " + lm : ""));
+        Console.WriteLine(Mem("process start"));
+        // canary of the probe: 300 MB of live arrays must show as about +300 MB in the live managed bytes and in the working set
+        double l0 = LiveMb(); var pr0 = Process.GetCurrentProcess(); pr0.Refresh(); double w0 = pr0.WorkingSet64 / 1048576.0;
+        var ballast = new double[300 * 1024 * 1024 / 8]; for (int i = 0; i < ballast.Length; i += 512) ballast[i] = i;
+        double l1 = LiveMb(); pr0.Refresh(); double w1 = pr0.WorkingSet64 / 1048576.0;
+        Console.WriteLine($"  probe canary: +300 MB array -> live managed +{l1 - l0:F0} MB, working set +{w1 - w0:F0} MB (must both be 300 +/- 30)");
+        if (Math.Abs(l1 - l0 - 300) > 30 || Math.Abs(w1 - w0 - 300) > 30) Fail("probe canary: the measurement does not see a known 300 MB allocation");
+        GC.KeepAlive(ballast); ballast = null; LiveMb();
+        Console.WriteLine(Mem("after the canary ballast was released"));
+        Phase("memprofile tiles");
+        int tileNo = 0;
+        foreach (string path in files.Take(2)) {
+            string tn = Path.GetFileName(path); ++tileNo;
+            var res = HeightGridReader.ReadGeoTiffFile(path); if (res.Status != HeightGridStatus.Ok) { Console.WriteLine("  " + tn + ": not read"); continue; }
+            Console.WriteLine(Mem(tn + " grid read"));
+            var meshes = new List<(string, DMesh3)>();
+            meshes.Add(("plain", res.Grid.BuildMesh())); Console.WriteLine(Mem(tn + " plain mesh built"));
+            foreach (double e in eps) { var tin = new TerrainGridTin { Grid = res.Grid, Epsilon = e }; if (tin.Compute()) { meshes.Add(("tin eps " + e, tin.Result)); Console.WriteLine(Mem(tn + " tin " + e + " built")); } }
+            foreach (var (nm, m) in meshes) {
+                double live = LiveMb();
+                var proc = Process.GetCurrentProcess(); proc.Refresh();
+                double wsBefore = proc.WorkingSet64 / 1048576.0;
+                Console.WriteLine(Mem(tn + " " + nm + " before Compute (full GC)") + $"  live managed {live:F0} MB");
+                long allocBefore = GC.GetTotalAllocatedBytes(true);
+                double peakWs = wsBefore, peakHeap = GC.GetTotalMemory(false) / 1048576.0; bool stop = false;
+                var sampler = new System.Threading.Thread(() => { var p2 = Process.GetCurrentProcess(); while (!stop) { p2.Refresh(); double w = p2.WorkingSet64 / 1048576.0, h = GC.GetTotalMemory(false) / 1048576.0; if (w > peakWs) peakWs = w; if (h > peakHeap) peakHeap = h; System.Threading.Thread.Sleep(2); } });
+                sampler.Start();
+                var b = new TerrainBasins { Terrain = m }; bool ok = b.Compute();
+                stop = true; sampler.Join();
+                double alloc = (GC.GetTotalAllocatedBytes(true) - allocBefore) / 1048576.0;
+                Console.WriteLine(Mem(tn + " " + nm + " after Compute (result alive)"));
+                double liveAfter = LiveMb();
+                Console.WriteLine($"  attribution {tn} {nm} ({m.VertexCount} vertices, compute {(ok ? "ok" : "FAILED")}): input live managed {live:F0} MB; library: allocated {alloc:F0} MB in total, live result {liveAfter - live:F0} MB, peak managed heap {peakHeap:F0} MB = input + {peakHeap - live:F0} MB (Compute at its peak, including garbage not yet collected); peak working set {peakWs:F0} MB = start-of-run {wsBefore:F0} + {peakWs - wsBefore:F0} MB growth during Compute; working set at start of run minus live managed = {wsBefore - live:F0} MB (GC slack, runtime, code)");
+                b = null; GC.KeepAlive(b);
+            }
+            meshes.Clear(); res = default;
+            LiveMb(); Console.WriteLine(Mem(tn + " everything released, full GC"));
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true); Console.WriteLine(Mem(tn + " after an aggressive (decommitting) GC"));
+        }
+        // the largest procedural case: a 2000 x 2000 grid (4,004,001 vertices) of a sine terrain with a quantised plateau layer (flat units everywhere), as in the speed rule
+        {
+            int n = 2000; var m = new DMesh3();
+            for (int j = 0; j <= n; ++j) for (int i = 0; i <= n; ++i) m.AppendVertex(new Vector3d(i, j, Math.Floor((20 * Math.Sin(i * 0.05) * Math.Cos(j * 0.07) + 3 * Math.Sin(i * 0.9 + j * 0.4)) * 2) / 2));
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { int a = j * (n + 1) + i, b2 = a + 1, c = b2 + n + 1, d = a + n + 1; m.AppendTriangle(a, b2, c); m.AppendTriangle(a, c, d); }
+            double live = LiveMb(); var pr = Process.GetCurrentProcess(); pr.Refresh(); double ws0 = pr.WorkingSet64 / 1048576.0;
+            long a0 = GC.GetTotalAllocatedBytes(true); double peakWs = ws0, peakHeap = 0; bool stop = false;
+            var smp = new System.Threading.Thread(() => { var p2 = Process.GetCurrentProcess(); while (!stop) { p2.Refresh(); peakWs = Math.Max(peakWs, p2.WorkingSet64 / 1048576.0); peakHeap = Math.Max(peakHeap, GC.GetTotalMemory(false) / 1048576.0); System.Threading.Thread.Sleep(2); } }); smp.Start();
+            var sw = Stopwatch.StartNew(); var tb = new TerrainBasins { Terrain = m }; bool ok = tb.Compute(); double sec = sw.Elapsed.TotalSeconds; stop = true; smp.Join();
+            Console.WriteLine($"  attribution 2000 x 2000 quantised sine ({m.VertexCount} vertices, compute {(ok ? "ok" : "FAILED")} in {sec:F2} s, {tb.LeafCount} basins): input live managed {live:F0} MB; library allocated {(GC.GetTotalAllocatedBytes(true) - a0) / 1048576.0:F0} MB, peak managed heap {peakHeap:F0} MB = input + {peakHeap - live:F0} MB; peak working set {peakWs:F0} MB (start {ws0:F0} MB)");
+            GC.KeepAlive(tb); GC.KeepAlive(m);
+        }
+        Phase("memprofile end", true);
     }
 
     // the speed rule (20 s per operation, 2 s for 10^6 vertices) on procedural terrains: a 1000 x 1000 sine grid and a staircase of 10^5 nested basins
@@ -66,12 +166,13 @@ static class Program
 
     static string Commit()
     {
-        string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
-        if (!string.IsNullOrEmpty(sha)) return sha;
+        // the checked-out commit first (GITHUB_SHA is the commit of the dispatched workflow ref, which is not the `ref` input of a manual run)
         try {
             var p = Process.Start(new ProcessStartInfo("git", "rev-parse HEAD") { RedirectStandardOutput = true, UseShellExecute = false });
-            string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return o;
-        } catch { return "unknown"; }
+            string o = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); if (o.Length >= 40) return o;
+        } catch { }
+        string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
+        return string.IsNullOrEmpty(sha) ? "unknown" : sha + " (GITHUB_SHA, not verified against the checkout)";
     }
 
     // ------------------------------------------------------------------ canary
@@ -101,6 +202,8 @@ static class Program
             if (Math.Abs(conn - (double)pl) > 1e-9 * (double)pl) Fail("bowl: connected volume differs from plane volume");
         }
         Terraces();
+        RimFlat(true);
+        { double w = 0, ow = 0; var pg = new double[300 * 300]; for (int i = 0; i < pg.Length; ++i) pg[i] = Math.Sin(i % 300 * 0.05) * 10 + Math.Cos(i / 300 * 0.07) * 8; PerfOne("procedural 300 x 300", new HeightGrid(pg, 300, 300, 0, 0, 1).BuildMesh(), ref w, ref ow); }
 
         Console.WriteLine("canary: random rimmed terrain against the brute-force oracle");
         var rnd = new Random(7);
@@ -124,6 +227,18 @@ static class Program
             SeamGrids(ga, gb, "procedural");
             MaskedTile("procedural", ga);
         }
+    }
+
+    // a pit whose rim contains a flat {a, b} at height 5 where a (lower vertex id) has no lower neighbour and b touches the pit: the real spill is 10 (the walls), a merge with the rim flat is no spill
+    static void RimFlat(bool asCanary = false)
+    {
+        double[] zs = { 10, 9, 5, 5, 0, 8, 10 };
+        var m = new DMesh3();
+        for (int j = 0; j <= 2; ++j) for (int i = 0; i <= 6; ++i) m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
+        for (int j = 0; j < 2; ++j) for (int i = 0; i < 6; ++i) { int a = j * 7 + i, bb = a + 1, c = bb + 7, d = a + 7; m.AppendTriangle(a, bb, c); m.AppendTriangle(a, c, d); }
+        var b = new TerrainBasins { Terrain = m }; b.Compute();
+        foreach (var n in b.Nodes.Where(n => n.IsLeaf && !n.IsOutside)) Console.WriteLine($"  rim-shelf canary: leaf v{n.MinVertex} min {n.MinHeight} spill actual {n.SpillLevel} (expected 10), leaves {b.LeafCount} (expected 1)");
+        if (asCanary && (b.LeafCount != 1 || b.Nodes.Single(n => n.IsLeaf && !n.IsOutside).SpillLevel != 10.0)) Fail("rim-shelf canary: the pit must spill at 10 and be the only leaf");
     }
 
     // pits at x = 1, 3, 5, 7 (depths 0, -2, -1, -3) in a row of ridges 4 (between 1 and 3), 6 (3 and 5), 2 (5 and 7), rim 10: the spill order is known by hand
@@ -192,6 +307,26 @@ static class Program
         }
     }
 
+    // the two basins that the first tie-free run found wrong (old library: spill vertex on a shelf), re-checked by location (the minimum vertex, world coordinates)
+    static void KnownShelfBasins(string tile, DMesh3 mesh)
+    {
+        // x and y were printed rounded to whole metres (F0): the vertex is looked up within half a metre and by its exact height
+        var known = new Dictionary<string, (double x, double y, double minZ, double oldSpill)> {
+            ["dgm1_32_324_5643_1_nw_2022.tif"] = (324156, 5643294, 107.56999969482422, 108.88999938964844),
+            ["dgm1_32_325_5643_1_nw_2022.tif"] = (325880, 5643334, -20.979999542236328, -19.59000015258789),
+        };
+        if (!known.TryGetValue(tile, out var k)) return;
+        int v = mesh.VertexIndices().FirstOrDefault(u => { var p = mesh.GetVertex(u); return Math.Abs(p.x - k.x) <= 0.5 && Math.Abs(p.y - k.y) <= 0.5 && p.z == k.minZ; }, -1);
+        if (v < 0) { Fail($"known shelf basin at ({k.x}, {k.y}) in {tile}: no vertex within 0.5 m with height {k.minZ:R}"); return; }
+        var b = new TerrainBasins { Terrain = mesh }; b.Compute();
+        var o = new Oracle(mesh);
+        int leaf = b.NodeAtLevel(v, mesh.GetVertex(v).z + 1e-6);
+        TerrainBasinNode nd = b.Nodes[leaf];
+        double truth = o.SpillLevelFlatAware(nd.MinVertex);
+        Console.WriteLine($"    known shelf basin at ({k.x:F0}, {k.y:F0}) in {tile}: spill now {nd.SpillLevel:R}, tie-free oracle {truth:R}, old library {k.oldSpill:R}");
+        if (nd.MinVertex != v || nd.SpillLevel != truth) Fail($"known shelf basin at ({k.x}, {k.y}): spill {nd.SpillLevel} against the tie-free oracle {truth} (min vertex ok: {nd.MinVertex == v})");
+    }
+
     // no-data: a real tile with masked cells (patches of 30 x 30 around the basins' region and 3000 single cells), the same checks against the oracle; a vertex with a NaN height is refused
     static void MaskedTile(string name, HeightGrid grid)
     {
@@ -207,6 +342,40 @@ static class Program
         bool refused = !tb.Compute();
         Console.WriteLine($"  NaN height in the input mesh: {(refused ? "refused (" + tb.Status + ")" : "NOT REFUSED")}");
         if (!refused) Fail("NaN vertex accepted");
+    }
+
+    static void PerfOne(string label, DMesh3 m, ref double worst, ref double ownWorst)
+    {
+        GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+        double baseWs = Process.GetCurrentProcess().WorkingSet64 / 1048576.0;   // grid + mesh (+ garbage of earlier cases, collected above) loaded, before the call
+        long allocBefore = GC.GetTotalAllocatedBytes(true);
+        double peakSample = baseWs; bool stop = false;
+        var sampler = new System.Threading.Thread(() => { var pr = Process.GetCurrentProcess(); while (!stop) { pr.Refresh(); peakSample = Math.Max(peakSample, pr.WorkingSet64 / 1048576.0); System.Threading.Thread.Sleep(2); } });
+        sampler.Start();
+        var b = new TerrainBasins { Terrain = m }; b.Compute();
+        { var pr = Process.GetCurrentProcess(); pr.Refresh(); peakSample = Math.Max(peakSample, pr.WorkingSet64 / 1048576.0); }
+        stop = true; sampler.Join();
+        double allocMb = (GC.GetTotalAllocatedBytes(true) - allocBefore) / 1048576.0;
+        double own = peakSample - baseWs;
+        if (own > ownWorst) ownWorst = own;
+        double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0; worst = Math.Max(worst, peak);
+        Console.WriteLine($"  perf pass {label}: {m.VertexCount} vertices, TerrainBasins' own working-set growth during Compute {own:F0} MB (sampled every 2 ms; baseline {baseWs:F0} MB), allocated {allocMb:F0} MB, process peak working set {peak:F0} MB");
+        if (allocMb > 500.0) Fail($"{label}: Compute allocated {allocMb:F0} MB, above the 500 MB rule");
+    }
+
+    // a clean memory figure: before any oracle exists, Compute on every tile and variant, process peak working set after each (grid, mesh and TerrainBasins only)
+    static void PerfPass(string[] files, List<double> eps)
+    {
+        double worst = 0, ownWorst = 0;
+        string label0(string p, string v) => Path.GetFileName(p) + " " + v;
+        foreach (string path in files) {
+            var res = HeightGridReader.ReadGeoTiffFile(path); if (res.Status != HeightGridStatus.Ok) continue;
+            var meshes = new List<(string, DMesh3)> { ("plain", res.Grid.BuildMesh()) };
+            foreach (double e in eps) { var tin = new TerrainGridTin { Grid = res.Grid, Epsilon = e }; if (tin.Compute()) meshes.Add(("tin eps " + e, tin.Result)); }
+            foreach (var (nm, m) in meshes) PerfOne(Path.GetFileName(path) + " " + nm, m, ref worst, ref ownWorst);
+        }
+        Console.WriteLine($"  perf pass: worst process peak working set {worst:F0} MB (input grid + mesh + TerrainBasins, no oracle); worst working-set growth of TerrainBasins' own Compute {ownWorst:F0} MB. The 500 MB rule is judged on the library's own figures (growth and allocated bytes), the process peak is reported beside it.");
+        if (ownWorst > 500.0) Fail($"TerrainBasins' own working-set growth {ownWorst:F0} MB exceeds the 500 MB rule");
     }
 
     // two east-west neighbouring tiles: the merged grid against the two separate runs. A lake that is closed in a separate run (it does not reach the tile border) must be the same
@@ -239,9 +408,13 @@ static class Program
         foreach (var g in new[] { A, B }) {
             var sm = g.BuildMesh(); var sb = new TerrainBasins { Terrain = sm }; if (!sb.Compute()) { Fail("seam: separate compute"); return; }
             var verts = sm.VertexIndices().ToList();
-            for (int t = 0; t < 150; ++t) {
-                int v = verts[rnd.Next(verts.Count)]; double zv = sm.GetVertex(v).z;
-                double level = zv + (rnd.NextDouble() * 6 + 0.5);
+            // samples: leaves with a real spill, at half and at 0.999 of the way to the spill (closed lakes of the tile), 60 random ones and up to 60 whose minimum lies within 80 columns of the tile's east or west edge
+            var leavesAll = sb.Nodes.Where(x => x.IsLeaf && !x.IsOutside && !double.IsInfinity(x.SpillLevel) && x.SpillLevel > x.MinHeight).ToList();
+            double xmin = verts.Min(u => sm.GetVertex(u).x), xmax = verts.Max(u => sm.GetVertex(u).x);
+            var nearEdge = leavesAll.Where(x => { double px = sm.GetVertex(x.MinVertex).x; return px - xmin < 80 || xmax - px < 80; }).OrderBy(_ => rnd.Next()).Take(60);
+            var plan = leavesAll.OrderBy(_ => rnd.Next()).Take(60).Select(x => (x, 0.5)).Concat(nearEdge.Select(x => (x, 0.999))).Concat(leavesAll.OrderBy(_ => rnd.Next()).Take(40).Select(x => (x, 1.3))).ToList();   // the last 40: above the spill, where lakes merge and open ones reach the seam
+            foreach (var (leafNode, frac) in plan) {
+                int v = leafNode.MinVertex; double level = leafNode.MinHeight + frac * (leafNode.SpillLevel - leafNode.MinHeight);
                 int sn = sb.NodeAtLevel(v, level); if (sn < 0) continue;
                 ++tested;
                 var sepSet = new HashSet<long>(); foreach (int u in verts) if (sb.NodeAtLevel(u, level) == sn) sepSet.Add(key(sm.GetVertex(u)));
@@ -267,7 +440,9 @@ static class Program
         if (res.Status != HeightGridStatus.Ok) { Fail(name + ": read " + res.Status + " " + res.Message); return; }
         HeightGrid grid = res.Grid;
         Console.WriteLine($"{name}: {grid.NX} x {grid.NY}, {grid.ValidNodeCount()} valid nodes");
-        Check(name + " plain", grid.BuildMesh(), 6, 50, 1);
+        var plainMesh = grid.BuildMesh();
+        Check(name + " plain", plainMesh, 6, 50, 1);
+        KnownShelfBasins(name, plainMesh);
         if (!scalingDone) { scalingDone = true; Scaling(grid); MaskedTile(name, grid); }
         foreach (double e in eps) {
             var tin = new TerrainGridTin { Grid = grid, Epsilon = e };
@@ -292,10 +467,10 @@ static class Program
         double secPerM = med / Math.Max(1e-9, nv / 1e6);
         double mb = (mem1 - mem0) / 1048576.0;
         double peak = Process.GetCurrentProcess().PeakWorkingSet64 / 1048576.0;
-        Console.WriteLine($"  {label}: {nv} vertices, {b.LeafCount} basins, median of 5 {med:F2} s (min {times[0]:F2}, max {times[4]:F2}; {secPerM:F2} s per 10^6 vertices), heap delta {mb:F0} MB, process peak working set so far {peak:F0} MB");
+        Console.WriteLine($"  {label}: {nv} vertices, {b.LeafCount} basins, median of 5 {med:F2} s (min {times[0]:F2}, max {times[4]:F2}; {secPerM:F2} s per 10^6 vertices), heap delta {mb:F0} MB, process peak working set so far {peak:F0} MB (includes oracle structures of earlier cases: informational)");
         if (nv >= 100000 && secPerM > 2.0) Fail(   // small meshes measure JIT time, not the algorithm
 $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)");
-        if (mb > 500.0 || peak > 2000.0) Fail($"{label}: {mb:F0} MB heap delta / {peak:F0} MB peak working set exceeds the memory kill rule");
+        if (mb > 500.0) Fail($"{label}: {mb:F0} MB heap delta exceeds the 500 MB kill rule");   // the peak working set is process-wide and includes the oracle: informational only (see PerfPass for a clean figure)
         // plateau census: the share of vertices with an equal-height neighbour (ties are real on a quantised DGM)
         {
             long ties = 0, nvx = 0; var zz = new Dictionary<int, double>();
@@ -304,7 +479,9 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             Console.WriteLine($"    plateau census: {100.0 * ties / Math.Max(1, nvx):F1} % of vertices have an equal-height neighbour");
         }
 
+        Phase(phase.Split('|')[0] + "|" + label + " before the oracle", tracing);
         var o = new Oracle(mesh);
+        Phase(phase.Split('|')[0] + "|" + label + " oracle built (library compute, plateau census and warm-up before it)", tracing);
         var rnd = new Random(1234 + seed);
         var leaves = b.Nodes.Where(x => x.IsLeaf && !x.IsOutside).Select(x => x.Id).ToList();
         // basins with a real spill (not draining at once), a deterministic sample
@@ -316,16 +493,22 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
         chosen.AddRange(eligible.Except(chosen).OrderBy(_ => rnd.Next()).Take(Math.Max(0, basinsToCheck - chosen.Count)));
         var pick = chosen;
         Console.WriteLine($"    sample: {pick.Count} of {eligible.Count} eligible basins ({100.0 * pick.Count / Math.Max(1, eligible.Count):F3} %): 2 largest by capacity, 2 deepest, rest random (seed {1234 + seed}); ids {string.Join(",", pick)}");
-        var oAlt = new Oracle(mesh, true);   // the same oracle with the reverse tie rule (equal heights ordered by descending vertex id)
         int h1 = 0, h2 = 0;
         foreach (int leaf in pick) {
             TerrainBasinNode nd = b.Nodes[leaf];
             // H2: spill vertex and level from the minimax search
             int sv = o.SpillVertexOfMinimum(nd.MinVertex);
-            if (sv != nd.SpillVertex || (sv >= 0 && o.Z[sv] != nd.SpillLevel)) Fail($"{label} basin {leaf}: spill vertex {nd.SpillVertex} level {nd.SpillLevel} against minimax {sv}");
-            // the spill level does not depend on the tie rule: the oracle with the opposite tie order must give the same level
-            int svAlt = oAlt.SpillVertexOfMinimum(oAlt.MinimumNear(nd.MinVertex));
-            if (svAlt >= 0 && sv >= 0 && oAlt.Z[svAlt] != o.Z[sv]) Fail($"{label} basin {leaf}: spill level differs between the tie rules ({o.Z[sv]} against {oAlt.Z[svAlt]})");
+            // (the pos-order minimax vertex is only comparable on strictly ordered heights; equal heights are judged by the tie-free oracle below)
+            if (sv >= 0 && o.Z[sv] > nd.SpillLevel) Fail($"{label} basin {leaf}: the pos-order minimax level {o.Z[sv]} is above the library spill level {nd.SpillLevel} (the library may be higher on flats, never lower)");
+            // the spill level must not depend on the tie rule: a second oracle that never orders vertices of equal height (a flat of equal height is one unit; the level is the minimax height to another minimum flat or the boundary)
+            double flatLevel = o.SpillLevelFlatAware(nd.MinVertex);
+            if (flatLevel != nd.SpillLevel) {
+                Fail($"{label} basin {leaf}: spill level {nd.SpillLevel} against the tie-free oracle {flatLevel}");
+                Console.WriteLine("    DIAG min vertex   " + o.Describe(nd.MinVertex));
+                Console.WriteLine("    DIAG library spill vertex " + o.Describe(nd.SpillVertex) + $"; pos-order oracle spill vertex {o.Describe(sv)}");
+                var tf = o.SpillVertexFlatAware(nd.MinVertex);
+                Console.WriteLine("    DIAG tie-free oracle vertex " + o.Describe(tf));
+            }
             ++h2;
             // H1: the vertex set at levels between the minimum and the spill level
             for (int k = 1; k <= levelsPerBasin; ++k) {
@@ -452,6 +635,59 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             var seen = new HashSet<int> { v }; var q = new Queue<int>(); q.Enqueue(v); int best = v;
             while (q.Count > 0) { int x = q.Dequeue(); if (pos[x] < pos[best]) best = x; foreach (int u in adj[x]) if (Z[u] == Z[v] && seen.Add(u)) q.Enqueue(u); }
             return best;
+        }
+
+        int[] flatId; bool[] flatExit;
+        void LabelFlats()
+        {
+            if (flatId != null) return;
+            flatId = new int[Z.Length]; for (int i = 0; i < flatId.Length; ++i) flatId[i] = -1;
+            var exits = new List<bool>(); int id = 0;
+            for (int v = 0; v < Z.Length; ++v) {
+                if (adj[v].Count == 0 || flatId[v] >= 0) continue;
+                bool exit = false; var q = new Queue<int>(); q.Enqueue(v); flatId[v] = id;
+                while (q.Count > 0) { int x = q.Dequeue(); foreach (int u in adj[x]) { if (Z[u] < Z[x]) exit = true; else if (Z[u] == Z[x] && flatId[u] < 0) { flatId[u] = id; q.Enqueue(u); } } }
+                exits.Add(exit); ++id;
+            }
+            flatExit = exits.ToArray();
+        }
+
+        public string Describe(int v)
+        {
+            if (v < 0) return "(none)";
+            LabelFlats();
+            int fs = 0; for (int u = 0; u < Z.Length; ++u) if (flatId[u] == flatId[v]) ++fs;
+            int lower = 0, equal = 0, higher = 0; foreach (int u in adj[v]) { if (Z[u] < Z[v]) ++lower; else if (Z[u] == Z[v]) ++equal; else ++higher; }
+            return $"v{v} ({X[v]:F0},{Y[v]:F0}) z={Z[v]:R} boundary={boundary[v]} flatSize={fs} flatHasExit={flatExit[flatId[v]]} neighbours lower/equal/higher={lower}/{equal}/{higher}";
+        }
+
+        public int SpillVertexFlatAware(int m)
+        {
+            LabelFlats();
+            int f = flatId[m];
+            var best = new Dictionary<int, double>(); var pq = new PriorityQueue<int, double>(); var done = new HashSet<int>();
+            for (int v = 0; v < Z.Length; ++v) if (flatId[v] == f) { best[v] = Z[v]; pq.Enqueue(v, Z[v]); }
+            while (pq.TryDequeue(out int x, out double key)) {
+                if (!done.Add(x)) continue;
+                if (flatId[x] != f && (boundary[x] || !flatExit[flatId[x]])) return x;
+                foreach (int u in adj[x]) { double k = Math.Max(key, Z[u]); if (!best.TryGetValue(u, out double old) || k < old) { best[u] = k; pq.Enqueue(u, k); } }
+            }
+            return -1;
+        }
+
+        /// <summary> the spill level of the minimum flat of vertex m without any tie rule: minimax height from the flat to the boundary or to another flat without a lower neighbour </summary>
+        public double SpillLevelFlatAware(int m)
+        {
+            LabelFlats();
+            int f = flatId[m];
+            var best = new Dictionary<int, double>(); var pq = new PriorityQueue<int, double>(); var done = new HashSet<int>();
+            for (int v = 0; v < Z.Length; ++v) if (flatId[v] == f) { best[v] = Z[v]; pq.Enqueue(v, Z[v]); if (boundary[v]) return Z[m]; }
+            while (pq.TryDequeue(out int x, out double key)) {
+                if (!done.Add(x)) continue;
+                if (flatId[x] != f && (boundary[x] || (!flatExit[flatId[x]] && true))) return key;
+                foreach (int u in adj[x]) { double k = Math.Max(key, Z[u]); if (!best.TryGetValue(u, out double old) || k < old) { best[u] = k; pq.Enqueue(u, k); } }
+            }
+            return double.PositiveInfinity;
         }
 
         bool IsLocalMin(int v) { foreach (int u in adj[v]) if (pos[u] < pos[v]) return false; return true; }

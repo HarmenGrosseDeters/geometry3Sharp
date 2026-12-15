@@ -77,6 +77,80 @@ static partial class Program
         }
     }
 
+    // ---------------------------------------------------------------- remesh_ext (#2229)
+    // The pmp-library isotropic remesher (black box, benchmarks/RemeshReference/pmp_remesh.cpp, the executable named by PMP_REMESH) and our Remesher (default recipe
+    // "noguard", and GuardedRemesh with the work budget "budgeted") on the same model at the same target edge length (the first target of the remesh module). Per result:
+    // NotCleanReason, topology change, Hausdorff distance to the input, triangles, time. The pmp tool gets the input as OBJ in a temporary directory that is deleted after.
+    static void RemeshExt(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        string tool = Environment.GetEnvironmentVariable("PMP_REMESH");
+        if (string.IsNullOrEmpty(tool) || !System.IO.File.Exists(tool)) { refused = "PMP_REMESH not set"; skipped = true; return; }
+        double target = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target / diag;
+        var topoIn = MeshTopologySummary.Compute(mesh);
+        foreach (int w in new[] { 0, 3 }) RemeshOnce(mesh, 2 * target, w, out bool _t, out GuardedRemeshStatus _s, out long _g);      // (warm-up, as in the remesh module)
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "pmpref_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dir);
+        try {
+            string inFile = System.IO.Path.Combine(dir, "in.obj"), outFile = System.IO.Path.Combine(dir, "out.obj");
+            StandardMeshWriter.WriteMesh(inFile, mesh, WriteOptions.Defaults);
+            var results = new List<(string, DMesh3)>();
+            // (the order rotates with the seed so that no tool is always the first of its process)
+            string[] order = (seed % 2 == 0) ? new[] { "pmp", "noguard", "budgeted" } : new[] { "noguard", "budgeted", "pmp" };
+            row["order"] = string.Join(",", order);
+            foreach (string name in order) {
+                DMesh3 res = null;
+                var sw = Stopwatch.StartNew();
+                if (name == "pmp") {
+                    var psi = new ProcessStartInfo(tool, $"\"{inFile}\" \"{outFile}\" {target.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} 10 30") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+                    using (var proc = Process.Start(psi)) {
+                        // (both streams are read asynchronously: a full pipe would block the tool, and a blocked tool is a false timeout)
+                        var so = new System.Text.StringBuilder(); var se = new System.Text.StringBuilder();
+                        proc.OutputDataReceived += (o, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
+                        proc.ErrorDataReceived += (o, e) => { if (e.Data != null) lock (se) se.AppendLine(e.Data); };
+                        proc.BeginOutputReadLine(); proc.BeginErrorReadLine();
+                        if (!proc.WaitForExit((int)(budgetS * 1000))) { try { proc.Kill(true); } catch { } row["pmp_timeout"] = true; Defect("pmp_timeout", 1); continue; }
+                        proc.WaitForExit();     // (flushes the async readers)
+                        row["pmp_ms"] = sw.ElapsedMilliseconds;     // (the whole process: read, remesh, write, start-up; the comparison uses pmp_tool_ms)
+                        string outText; lock (so) outText = so.ToString();
+                        foreach (string line in outText.Split('\n')) if (line.StartsWith("pmp_ms ")) row["pmp_tool_ms"] = long.Parse(line.Substring(7).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+                        if (proc.ExitCode != 0) { row["pmp_exit"] = proc.ExitCode; Defect("pmp_failed", 1); continue; }
+                    }
+                    res = Load(outFile);
+                    if (res == null || res.TriangleCount == 0) { Defect("pmp_unreadable", 1); continue; }
+                    res = Compact(res);
+                } else {
+                    res = RemeshOnce(mesh, target, name == "noguard" ? 0 : 3, out bool to, out GuardedRemeshStatus st, out long gw);
+                    row[name + "_ms"] = sw.ElapsedMilliseconds;
+                    if (name == "budgeted") row["budgeted_status"] = st.ToString();
+                    if (to) { row[name + "_timeout"] = true; continue; }
+                }
+                row[name + "_tris"] = res.TriangleCount;
+                string nc = MeshRobustRepair.NotCleanReason(res, true);
+                if (nc != "") row[name + "_not_clean"] = Head(nc);
+                var ch = MeshTopologySummary.Compare(topoIn, MeshTopologySummary.Compute(res));
+                if (ch != MeshTopologySummary.Changes.None) row[name + "_topology"] = ch.ToString();
+                var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
+                hd.Compute();
+                if (hd.Converged || hd.UpperBound > 0) row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
+                // (minimum and mean triangle quality: MeshRefinerBase.TriangleQuality is not public, use the radius ratio via the edge lengths)
+                double qSum = 0, qMin = 1; int qn = 0;
+                foreach (int t in res.TriangleIndices()) {
+                    Index3i tr = res.GetTriangle(t);
+                    Vector3d a = res.GetVertex(tr.a), b = res.GetVertex(tr.b), c = res.GetVertex(tr.c);
+                    double l0 = a.Distance(b), l1 = b.Distance(c), l2 = c.Distance(a), area = res.GetTriArea(t);
+                    double q = (l0 * l0 + l1 * l1 + l2 * l2) > 0 ? 4 * Math.Sqrt(3) * area / (l0 * l0 + l1 * l1 + l2 * l2) : 0;
+                    qSum += q; qMin = Math.Min(qMin, q); qn++;
+                }
+                row[name + "_quality_mean"] = qn > 0 ? qSum / qn : 0; row[name + "_quality_min"] = qMin;
+                row[name + "_edge_over_target_mean"] = MeanEdge(res) / target;
+            }
+        } finally {
+            try { System.IO.Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
     // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)

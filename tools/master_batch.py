@@ -42,7 +42,7 @@ TESTED = ("success", "failure")
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
 REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
-NEWER = ("tier-rule", "net11")
+NEWER = ("tier-rule", "net11", "linux-tools")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
 
@@ -75,10 +75,7 @@ def decide(head, runs, jobs_of, diff, run_id=None, branch="master"):
     (then the run tests everything). runs: the completed ci.yml runs of the branch, newest first (dicts with id, head_sha, head_branch);
     jobs_of(run) -> its jobs; diff(a, b) -> the changed paths between two commits, or None if git cannot tell"""
     last, last_jobs = None, []
-    # (a run of a merge train's staging branch `train/...` (tools/merge_train.py) tested a head that master was then fast-forwarded to: it counts
-    # as the tested run of that head)
-    for run in [r for r in runs if r.get("id") != run_id and (r.get("head_branch") == branch or str(r.get("head_branch", "")).startswith("train/"))
-                and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
+    for run in [r for r in runs if r.get("id") != run_id and r.get("head_branch") == branch and r.get("event", "push") in MASTER_EVENTS][:MAX_RUNS]:
         try:
             jobs = jobs_of(run)
             if tested(jobs):
@@ -126,10 +123,6 @@ def main(argv):
     run_id = int(arg("--run-id", "0") or 0)
     try:
         runs = gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?branch={branch}&status=completed&per_page={MAX_RUNS}")["workflow_runs"]
-        # the manual runs of the merge train's staging branches (head_branch train/...), newest first among the master runs
-        runs += [r for r in gh_json(f"repos/{repo}/actions/workflows/ci.yml/runs?event=workflow_dispatch&status=completed&per_page={MAX_RUNS}")["workflow_runs"]
-                 if str(r.get("head_branch", "")).startswith("train/")]
-        runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
     except Exception as e:  # (no list: the full run is the safe answer)
         print(f"listing the runs failed: {e}", file=sys.stderr)
         runs = []

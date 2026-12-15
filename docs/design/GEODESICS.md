@@ -724,7 +724,7 @@ platform and 2^k scalings give the same bits away from overflow and the subnorma
   single-threaded: it allocates a mesh with a small `MaxWindows`, checks `WindowLimit` and NaN arrays,
   `Windows <= MaxWindows + 2 x max valence` (one step creates at most two children or one emission), and the allocated bytes
   (`GC.GetAllocatedBytesForCurrentThread` before and after) against the bound. The default of 64 windows per vertex (770 MB
-  at 10^5 vertices by the bound above) must be enough for the target
+  at 10^5 vertices by the bound above) was raised to 256 after #2208's census (3 GB at 10^5 vertices by the same bound, reached only by runs that need it); it must be enough for the target
   families, which the benchmark checks: the oracle with A7' creates 47-52 windows per vertex at 101 x 101 and the number grows
   with the grid width, the class with merging should stay below it (A.7). An addition to the API only (`dotnet pack`).
 

@@ -144,8 +144,9 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 a = Strip(1e-7, 9, 5, true), b = Invariance.Transformed(a, s);
-            var ga = new PolyhedralGeodesicDistance(a); Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
-            var gb = new PolyhedralGeodesicDistance(b);
+            // (the budget of 64 per vertex, the former default: the case needs the run to end in WindowLimit, and the default is 256 since #2208's census)
+            var ga = new PolyhedralGeodesicDistance(a) { MaxWindows = 64L * a.VertexCount }; Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, ga.Compute(new[] { 0 }));
+            var gb = new PolyhedralGeodesicDistance(b) { MaxWindows = 64L * b.VertexCount };
             PolyhedralGeodesicStatus st = gb.Compute(new[] { 0 });
             // (scaled by 1e-3 and moved to UTM, the strip's height 2e-10 lies below the rounding unit 9e-10 of its coordinates: it collapses)
             if (s == Similarity.RotatedUtmMillimetre) { Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, st); return; }
