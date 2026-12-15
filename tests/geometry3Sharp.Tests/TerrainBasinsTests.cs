@@ -15,6 +15,24 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TerrainBasinsTests
     {
+        /// <summary> memory budget (#2704, owner 2026-12-15): Compute allocates at most 300 bytes per vertex (plus 16 MB) on top of the input; measured about 250 to 275 </summary>
+        [Fact]
+        public void Compute_AllocatesWithinThePerVertexBudget()
+        {
+#if !NETFRAMEWORK
+            DMesh3 m = GridMesh(300, 300, (i, j) => Math.Floor((20 * Math.Sin(i * 0.05) * Math.Cos(j * 0.07) + 3 * Math.Sin(i * 0.9 + j * 0.4)) * 2) / 2);
+            new TerrainBasins { Terrain = m }.Compute();   // warm-up: JIT and static data
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var tb = new TerrainBasins { Terrain = m };
+            Assert.True(tb.Compute(), tb.Message);
+            double allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            double perVertex = allocated / m.VertexCount;
+            Assert.True(allocated <= 300.0 * m.VertexCount + 16 * 1048576.0, $"{perVertex:F0} bytes per vertex allocated: above the budget of 300 (+ 16 MB)");
+            // tighter than the 16 MB allowance on a 90k-vertex mesh: a normal run measures about 270 bytes per vertex, so a doubling (about 540) fails here
+            Assert.True(perVertex < 400, $"{perVertex:F0} bytes per vertex");
+#endif
+        }
+
         // ------------------------------------------------------------------ terrains
 
         /// <summary> a grid of (nx + 1) x (ny + 1) nodes at integer positions with z = f(i, j); the diagonal alternates </summary>
@@ -137,8 +155,25 @@ namespace geometry3Sharp.Tests
                 for (int i = 0; i < Order.Length; ++i) Pos[Order[i]] = i;
             }
 
-            /// <summary> a local minimum: every neighbour is higher in the order (height, id) </summary>
-            public bool IsLocalMin(int v) => Adj[v].All(u => Pos[u] > Pos[v]);
+            int[] flatId; int[] flatRep; bool[] flatExit, flatBoundary;
+            void LabelFlats()
+            {
+                if (flatId != null) return;
+                flatId = new int[V]; flatRep = new int[V];
+                for (int i = 0; i < V; ++i) flatId[i] = -1;
+                var exits = new List<bool>(); var bnds = new List<bool>(); var reps = new List<int>();
+                foreach (int v0 in Order) {   // in the order: the first vertex of a flat is its representative
+                    if (flatId[v0] >= 0) continue;
+                    int id = exits.Count; bool ex = false, bd = false; var q = new Queue<int>(); q.Enqueue(v0); flatId[v0] = id;
+                    while (q.Count > 0) { int x = q.Dequeue(); if (Boundary[x]) bd = true; foreach (int u in Adj[x]) { if (Z[u] < Z[x]) ex = true; else if (Z[u] == Z[x] && flatId[u] < 0) { flatId[u] = id; q.Enqueue(u); } } }
+                    exits.Add(ex); bnds.Add(bd); reps.Add(v0);
+                }
+                flatExit = exits.ToArray(); flatBoundary = bnds.ToArray();
+                foreach (int v in Order) flatRep[v] = reps[flatId[v]];
+            }
+
+            /// <summary> a minimum: the representative (lowest in the order) of a flat of equal height without a lower neighbour; a flat is one unit, whatever the vertex ids </summary>
+            public bool IsLocalMin(int v) { LabelFlats(); return flatRep[v] == v && !flatExit[flatId[v]]; }
 
             /// <summary> the vertices connected to `start` through vertices with z &lt; level </summary>
             public HashSet<int> Component(int start, double level)
@@ -168,11 +203,16 @@ namespace geometry3Sharp.Tests
             /// <summary> the vertex at which the depression of the local minimum m first connects to another local minimum or to the boundary </summary>
             public int SpillVertexOfMinimum(int m)
             {
-                bool Drains(int v) => Boundary[v];
-                if (Drains(m)) return m;
+                LabelFlats();
+                if (flatBoundary[flatId[m]]) return m;
                 for (int count = Pos[m] + 1; count <= Order.Length; ++count) {
-                    HashSet<int> comp = Prefix(m, count);
-                    foreach (int v in comp) if (v != m && (IsLocalMin(v) || Drains(v))) return Order[count - 1];
+                    // flats are added as a whole when their representative is reached
+                    var comp = new HashSet<int> { m }; var q = new Queue<int>(); q.Enqueue(m);
+                    while (q.Count > 0) {
+                        int v = q.Dequeue();
+                        foreach (int u in Adj[v]) if (Pos[flatRep[u]] < count && comp.Add(u)) q.Enqueue(u);
+                    }
+                    foreach (int v in comp) if (flatId[v] != flatId[m] && (!flatExit[flatId[v]] || flatBoundary[flatId[v]])) return Order[count - 1];
                 }
                 return -1;
             }
@@ -370,26 +410,106 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void FlatFloor_HasOneBasinAndZeroDepthLeaves_AndTheVertexIdsBreakTheTies()
+        public void FlatFloor_IsOneUnit_OneLeaf_WhateverTheVertexIds()
         {
-            // a 5 x 5 floor at height 0 inside a rim at 10: the floor vertices are level with their neighbours; ties go by vertex id
+            // a 5 x 5 floor at height 0 inside a rim at 10: the floor is a flat of equal height, one depression, whatever the vertex ids are
             Func<int, int, double> floor = (i, j) => (i >= 2 && i <= 6 && j >= 2 && j <= 6) ? 0.0 : 10.0;
-            var m = ShuffledGrid(8, 8, (i, j) => (i == 0 || j == 0 || i == 8 || j == 8) ? 10.0 : floor(i, j), 3);
+            foreach (int seed in new[] { 3, 4, 5 }) {
+                var m = ShuffledGrid(8, 8, (i, j) => (i == 0 || j == 0 || i == 8 || j == 8) ? 10.0 : floor(i, j), seed);
+                var b = Run(m);
+                var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
+                Assert.Single(leaves);
+                // the lake of the floor stands from 0 and spills at the rim, where the flat of the rim is a plateau at 10 that reaches the boundary
+                int lake = b.NodeAtLevel(leaves[0].MinVertex, 5.0);
+                Assert.Equal(leaves[0].Id, lake);
+                var o = new Oracle(m);
+                var comp = o.Component(leaves[0].MinVertex, 5.0);
+                Assert.Equal(25, comp.Count);
+                Assert.Equal(o.Measure(new[] { comp }, 5.0).volume, b.VolumeBelow(lake, 5.0), 9);
+                Assert.Equal(10.0, leaves[0].SpillLevel);
+            }
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")]   // two 10^6-vertex terrains: the run time of the flat case is compared with the same terrain without a flat
+        public void LargePlateauWithManyPits_RunsInLinearTime()
+        {
+            // an egg crate: a plateau at height 1 with an isolated pit every third node. The plateau is one flat that touches ~1.1e5 lakes (333 x 333 pits); a quadratic list search would cost
+            // about 5x the run time of the same terrain with the plateau tilted a little (no flat)
+            const int n = 1000;
+            DMesh3 Crate(bool flat) => GridMesh(n, n, (i, j) => (i == 0 || j == 0 || i == n || j == n) ? 5.0 : ((i % 3 == 1 && j % 3 == 1) ? 0.0 : (flat ? 1.0 : 1.0 + 1e-3 * (((i * 7 + j * 13) % 17) + 1))));
+            var warm = Run(GridMesh(60, 60, (i, j) => ((i % 3 == 1 && j % 3 == 1) ? 0.0 : 1.0)));
+            var mFlat = Crate(true); var mRough = Crate(false);
+            var sw = System.Diagnostics.Stopwatch.StartNew(); var bf = Run(mFlat); double tFlat = sw.Elapsed.TotalSeconds;
+            sw.Restart(); var br = Run(mRough); double tRough = sw.Elapsed.TotalSeconds;
+            Assert.Equal(333 * 333, bf.Nodes.Count(x => x.IsLeaf && !x.IsOutside && x.MinHeight == 0.0));
+            Assert.True(tFlat < 3.0 * tRough + 0.5, $"flat {tFlat:F2} s against rough {tRough:F2} s");
+        }
+
+        [Fact]
+        public void SpillVertexOnAFlatSaddle_IsTheLowestVertexOfTheFlatInTheOrder()
+        {
+            // two pits, a ridge of two vertices at height 5 between them (a flat saddle), rims of 10; the saddle vertex is the ridge vertex with the lower id, in either id order
+            double[] zs = { 10, 0, 5, 5, 0, 10 };
+            foreach (bool reverseIds in new[] { false, true }) {
+                var m = new DMesh3();
+                var id = new int[3, 6];
+                for (int j = 0; j <= 2; ++j) {
+                    var cols = Enumerable.Range(0, 6).ToList(); if (reverseIds && j == 1) cols.Reverse();
+                    foreach (int i in cols) id[j, i] = m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
+                }
+                for (int j = 0; j < 2; ++j) for (int i = 0; i < 5; ++i) { m.AppendTriangle(id[j, i], id[j, i + 1], id[j + 1, i + 1]); m.AppendTriangle(id[j, i], id[j + 1, i + 1], id[j + 1, i]); }
+                var b = Run(m);
+                int expect = Math.Min(id[1, 2], id[1, 3]);
+                var pits = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
+                Assert.Equal(2, pits.Count);
+                foreach (var p in pits) { Assert.Equal(5.0, p.SpillLevel); Assert.Equal(expect, p.SpillVertex); Assert.Equal(expect, b.Nodes[p.Parent].SaddleVertex); }
+            }
+        }
+
+        [Fact]
+        public void EqualHeightPair_IsOneFlat_WhicheverEdgeOfTheTriangleConnectsIt()
+        {
+            // one triangle, two corners at equal height: the flat is that edge (a, b), (b, c) or (c, a), and it is one leaf, never two
+            foreach (double[] z in new[] { new[] { 1.0, 1.0, 5.0 }, new[] { 5.0, 1.0, 1.0 }, new[] { 1.0, 5.0, 1.0 } }) {
+                var m = new DMesh3();
+                m.AppendVertex(new Vector3d(0, 0, z[0])); m.AppendVertex(new Vector3d(1, 0, z[1])); m.AppendVertex(new Vector3d(0, 1, z[2]));
+                m.AppendTriangle(0, 1, 2);
+                var b = Run(m);
+                Assert.Equal(1, b.LeafCount);
+            }
+        }
+
+        [Fact]
+        public void FlatThatTouchesTheBoundaryAtAnyMember_DrainsAtOnce()
+        {
+            // a floor at 0 on the rows 3 to 5 from column 5 to the east edge: its lowest vertex id is interior, a later member lies on the boundary
+            var m = GridMesh(8, 8, (i, j) => (i == 0 || j == 0 || j == 8) ? 10.0 : ((i >= 5 && j >= 3 && j <= 5) ? 0.0 : 10.0));
             var b = Run(m);
-            var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
-            Assert.True(leaves.Count > 1, "the shuffled ids give several local minima of the order on the floor");
-            // every floor leaf meets its neighbours at height 0 (depth 0); the lake they form there is an inner node that stands from 0 to the rim at 10
-            Assert.All(leaves, l => Assert.Equal(0.0, l.SpillLevel));
-            int lake = b.NodeAtLevel(leaves[0].MinVertex, 5.0);
-            Assert.False(b.Nodes[lake].IsLeaf);
-            Assert.Equal(0.0, b.Nodes[lake].Level);
-            Assert.Equal(10.0, b.Nodes[lake].SpillLevel);
-            Assert.All(leaves, l => Assert.Equal(lake, b.NodeAtLevel(l.MinVertex, 5.0)));
-            var deep = new List<TerrainBasinNode> { b.Nodes[lake] };
-            var o = new Oracle(m);
-            var comp = o.Component(leaves[0].MinVertex, 5.0);
-            Assert.Equal(25, comp.Count);
-            Assert.Equal(o.Measure(new[] { comp }, 5.0).volume, b.VolumeBelow(lake, 5.0), 9);
+            var leaf = b.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
+            Assert.False(m.IsBoundaryVertex(leaf.MinVertex));
+            Assert.Equal(0.0, leaf.SpillLevel);
+            Assert.True(b.Nodes[leaf.Parent].IsOpen);
+        }
+
+        [Fact]
+        public void RimShelf_IsNotASpill_TheLakeSpillsOverTheWalls()
+        {
+            // z = 10, 9, 5, 5, 0, 8, 10 along the middle row between rims of 10: the shelf {5, 5} touches the pit and is a dead end (walls 9 and 8 behind it);
+            // the lowest vertex of the shelf has no lower neighbour, but it is no depression of its own. Vertex by vertex it used to look like a depth-0 leaf
+            // that the pit "spills into" at 5; the pit really overflows at 10 (the boundary), whatever the vertex ids on the shelf are.
+            double[] zs = { 10, 9, 5, 5, 0, 8, 10 };
+            foreach (var (flip, rot) in new[] { (false, 0), (true, 0), (false, 1), (true, 1), (false, 2), (true, 2) }) {   // rot: the corner order of every triangle is rotated, so each edge kind connects the flat in some run
+                var m = new DMesh3();
+                for (int j = 0; j <= 2; ++j) for (int i = 0; i <= 6; ++i) m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[flip ? 6 - i : i] : 10.0));
+                void Tri(int p, int q, int r) { var c = new[] { p, q, r }; m.AppendTriangle(c[rot % 3], c[(rot + 1) % 3], c[(rot + 2) % 3]); }
+                for (int j = 0; j < 2; ++j) for (int i = 0; i < 6; ++i) { int a = j * 7 + i, bb = a + 1, c = bb + 7, d = a + 7; Tri(a, bb, c); Tri(a, c, d); }
+                var b = Run(m);
+                var leaf = b.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
+                Assert.Equal(10.0, leaf.SpillLevel);
+                Assert.Single(b.Nodes.Where(n => n.IsLeaf && !n.IsOutside));
+                Assert.True(b.TryLevelForVolume(leaf.Id, b.Capacity(leaf.Id) * 0.99, out double lvl) && lvl > 8.0);
+            }
         }
 
         [Fact]
@@ -414,8 +534,8 @@ namespace geometry3Sharp.Tests
             var b1 = Run(closed); var b2 = Run(holed);
             var pit1 = b1.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
             var pit2 = b2.Nodes.Single(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0);
-            Assert.Equal(20.0, pit1.SpillLevel);
-            Assert.False(b1.Nodes[pit1.Parent].IsOpen);
+            Assert.Equal(100.0, pit1.SpillLevel);      // the floor at 20 is a flat shelf around the pit: the water spills only over the rim at 100
+            Assert.True(b1.Nodes[pit1.Parent].IsOpen);
             Assert.Equal(0.0, pit2.SpillLevel);        // the pit vertex lies on the border of the hole: it drains at its own height
             Assert.True(b2.Nodes[pit2.Parent].IsOpen);
         }

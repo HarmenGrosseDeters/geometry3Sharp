@@ -32,6 +32,33 @@ class Plan(unittest.TestCase):
         self.assertEqual(set().union(*parts), whole)
         self.assertEqual(sum(len(p) for p in parts), len(whole))
 
+class TimeoutRow(unittest.TestCase):
+    # a case that times out has no row from the tool: the driver writes one and adds what the tool's stderr markers say (#2818)
+    def run_timeout(self, stderr):
+        import subprocess
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            cases, out = os.path.join(d, "c.jsonl"), os.path.join(d, "r.jsonl")
+            with open(cases, "w") as f:
+                f.write(json.dumps({"case": "1-on", "id": "1", "mode": "on", "tris": 10}) + "\n")
+            with open(os.path.join(d, "1.stl"), "w") as f:
+                f.write("x")
+            def boom(*a, **k):
+                raise subprocess.TimeoutExpired(a[0], 1, stderr=stderr)
+            with mock.patch.object(t.subprocess, "run", boom), mock.patch.object(t, "mesh_path", lambda dd, k: os.path.join(dd, "1.stl")):
+                t.run(cases, d, out, 1, 10, "tool")
+            return t.load_rows([out])[0]
+
+    def test_marker_after_apply_and_last_measure_stage(self):
+        r = self.run_timeout(b"apply_done ms=37769 ok=True path=ExactResolve\nmeasure_stage start t_ms=0\nmeasure_stage fidelity_metrics t_ms=1234\n")
+        self.assertEqual((r["verdict"], r["apply_done"], r["apply_done_ms"]), ("timeout", True, 37769))
+        self.assertEqual((r["last_measure_stage"], r["last_measure_stage_ms"]), ("fidelity_metrics", 1234))
+
+    def test_no_marker_means_apply_did_not_finish(self):
+        r = self.run_timeout(None)
+        self.assertEqual((r["verdict"], r["apply_done"]), ("timeout", False))
+        self.assertNotIn("last_measure_stage", r)
+
 class Summary(unittest.TestCase):
     def rows(self):
         base = {"verdict": "clean", "path": "ExactResolve", "tris_in": 100, "tris_out": 120, "apply_ms": 5, "fm_ok": True, "hd_ok": True}

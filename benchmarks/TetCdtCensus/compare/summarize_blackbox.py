@@ -21,9 +21,19 @@ for var in ("p", "pY"):
         p("- seconds (OK only): median %.2f, p90 %.2f, max %.2f" % (statistics.median(secs), q(secs, .9), secs[-1]))
         p("- Steiner points (output points - input vertices): median %d, p90 %d, max %d; models with 0: %d" % (statistics.median(stv), q(stv, .9), stv[-1], sum(1 for x in stv if x == 0)))
     p("")
+msgs = {}
+for r in rows:
+    if len(r) > 9 and r[2] == "FAIL" and r[0] not in ("cube", "112544"): msgs.setdefault((r[1], r[9][:160]), []).append(r[0])
+if msgs:
+    p("### TetGen messages of failed runs (verbose rerun)"); p("")
+    for (var, m), ids in sorted(msgs.items(), key=lambda kv: -len(kv[1])): p("- -%s, %d models: `%s`" % (var, len(ids), m))
+    p("")
 c = [r for r in rows if r[0] == "cube"]
 for r in c:
-    if r[2] != "OK" or r[7] != "0": bad.append("cube canary %s: %s" % (r[1], r))
+    # -p (Steiner points on the boundary allowed) must give 0 Steiner points on the cube; -pY is recorded only: run 49442700865 showed TetGen -pY adds 1 point
+    # on the cube (assumption "0 for both options" was wrong), so asserting it would make the run invalid for a harmless reason
+    if r[1] == "p" and (r[2] != "OK" or r[7] != "0"): bad.append("cube canary %s: %s" % (r[1], r))
+    if r[1] == "pY": p("Cube with -pY (recorded, not asserted): status %s, Steiner points %s" % (r[2], r[7])); p("")
 if not c: bad.append("no cube canary row")
 k = [r for r in rows if r[0] == "112544"]
 p("Known-result case 112544 (the design note says TetGen fails on it; the paper's Fig. 13): " + (", ".join("%s %s" % (r[1], r[2]) for r in k) or "no row"))

@@ -133,12 +133,19 @@ static class Program
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
+    // (stderr markers: a case that times out has no row, and the last marker names the stage it hung in; see #2818)
+    static readonly Stopwatch measureClock = Stopwatch.StartNew();
+    static void Mark(string stage) { Console.Error.WriteLine("measure_stage " + stage + " t_ms=" + measureClock.ElapsedMilliseconds); }
+
     static void Measure(Dictionary<string, object> row, DMesh3 mesh0, DMesh3 result, double diag, double budget)
     {
+        measureClock.Restart();
+        Mark("start");
         // the reference: an input whose triangles disagree in orientation along some edges has no winding number solid (patches of opposite orientation make the
         // winding number non-integer and the signed volume a sum of both signs); the repair reads it as the one consistent orientation of the surface (up to the
         // global sign, and a closed orientable component has just two), so that is the reference here (OrientComponents, then outward by the signed volume).
         // Without such edges the input itself is the reference
+        Mark("orientation");
         int inconsistent = MeshRepairMetrics.InconsistentlyOrientedEdges(mesh0);
         row["inconsistent_edges_in"] = inconsistent;
         DMesh3 mesh = mesh0;
@@ -150,6 +157,7 @@ static class Program
                 mesh.ReverseOrientation(false);
             row["ref_oriented"] = true;
         }
+        Mark("parts");
         // diagnostics: what kind of input is this (open edges, parts, inside-out parts) and how much of the result lies away from the input's surface
         row["open_edges_in"] = CountBoundaryEdges(mesh);
         row["open_edges_out"] = CountBoundaryEdges(result);
@@ -165,6 +173,7 @@ static class Program
         row["inside_out_parts_out"] = partVols.FindAll(v => v < 0).Count;
         if (partVols.Count <= 8) row["part_vols_out"] = partVols;
         row["inside_out_parts_in"] = negParts;
+        Mark("far_area");
         var tree = new DMeshAABBTree3(mesh, true);
         foreach (double fr in new[] { 1e-3, 1e-2 }) {
             double area = 0, far = 0, d2cut = fr * diag * fr * diag;
@@ -179,6 +188,7 @@ static class Program
         }
         // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
         // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
+        Mark("wn_matrix");
         if (mesh.TriangleCount <= 300000) {
             var inTree = tree; var outTree = new DMeshAABBTree3(result, true);
             var box = MeshRepairMetrics.TriangleBounds(mesh);
@@ -193,6 +203,7 @@ static class Program
         row["signed_vol_in"] = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
         row["signed_vol_out"] = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex).x;
 
+        Mark("fidelity_metrics");
         // sampled measures (MeshFidelityMetrics) against the input
         var fm = new MeshFidelityMetrics(mesh, result) {   // (the volume measures orient the reference themselves)
             SurfaceSamples = 20000, VolumeSamples = 100000, Curvature = false, OuterSurface = true,
@@ -215,6 +226,7 @@ static class Program
             row["outer_recall_001"] = fm.OuterRecall != null ? fm.OuterRecall[0] : double.NaN;
         } else row["fm_timeout"] = true;
 
+        Mark("hausdorff");
         // certified one-sided Hausdorff distance result -> input
         var hd = new MeshHausdorffDistance(result, mesh) { Symmetric = false, RelativeTolerance = 1e-6, MaxSubdivisions = 2000000, CancelF = Deadline(budget) };
         var sw3 = Stopwatch.StartNew();

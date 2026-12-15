@@ -546,6 +546,10 @@ namespace gs
             double[] stored = null; byte[] evaluated = null; List<int> lastRemoved = null;
             int[] done_redo = OuterFaceIncremental ? new int[reference.MaxTriangleID] : null;
             while (left.Count > 0 && OuterFaceRounds < MaxOuterFaceRounds) {
+                // (a cancel stops the classification before the next round, not converged: a round costs a tree build and 8 winding numbers per face left, and on a
+                // heavily self-intersecting reference of 424k faces the rounds took more than 14 minutes in which CancelF was never asked, #2818)
+                if (CancelF())
+                    break;
                 OuterFaceRounds++;
                 int[] cand = left.ToArray();
                 // per face: outer; a double layer (no jump at any test point); the lowest mean winding number of its points

@@ -19,6 +19,7 @@ namespace G3Demos.Demos
         public bool QualityPass = false;      // optional worst-first RemeshQualityPass after remeshing
         public double ReduceFraction = 0.25;  // simplify mode: target fraction of input triangles
         public double MaxDeviationRel = 0.005;// simplify mode: MaxDeviation / diagonal (0 = off)
+        public bool PairCoincidentVertices = false; // simplify mode: collapse across seams of a soup (Reducer.PairCoincidentVertices; then the deviation bound is one-sided)
         public int ScaleExp = 0;
         public bool CheckScaleInvariance = false;
     }
@@ -93,11 +94,12 @@ namespace G3Demos.Demos
             try {
                 if (p.Mode == "simplify") {
                     var reducer = new Reducer(mesh) {
-                        PreventSelfIntersections = p.SafePreset
+                        PreventSelfIntersections = p.SafePreset,
+                        PairCoincidentVertices = p.PairCoincidentVertices
                     };
                     if (p.MaxDeviationRel > 0) {
                         reducer.MaxDeviation = p.MaxDeviationRel * diag;
-                        reducer.MaxDeviationTwoSided = true;
+                        reducer.MaxDeviationTwoSided = !p.PairCoincidentVertices;   // the library does not combine pairing with the two-sided bound
                     }
                     int target = Math.Max(4, (int)Math.Round(input.TriangleCount * p.ReduceFraction));
                     reducer.ReduceToTriangleCount(target);
@@ -179,6 +181,10 @@ namespace G3Demos.Demos
             var g = new StatusGroup(p.Mode == "simplify" ? "Reducer (certified simplification)" : "Remesher");
             if (run.Exception != null)
                 g.Add("exception", run.Exception, RowState.Bad);
+            if (p.Mode == "simplify" && p.PairCoincidentVertices)
+                g.Add("PairCoincidentVertices", "on: coincident vertices of a soup collapse together" + (p.MaxDeviationRel > 0 ? "; MaxDeviation is then one-sided (not combined with MaxDeviationTwoSided)" : ""), RowState.Info);
+            else if (p.Mode == "simplify" && input.GetBounds().MaxDim > 0 && input.IsClosed() == false && input.BoundaryEdgeIndices().Count() > input.TriangleCount)
+                g.Add("hint", "many boundary edges: an unwelded soup cannot collapse across its seams; switch on PairCoincidentVertices", RowState.Warn);
             if (run.Remesher != null) {
                 Remesher rm = run.Remesher;
                 g.Add("settings", $"PreventNormalFlips={rm.PreventNormalFlips}, MinTriangleQuality={rm.MinTriangleQuality}, PreventSelfIntersections={rm.PreventSelfIntersections}");

@@ -86,6 +86,8 @@ namespace G3Demos.Demos
                     g.Add("WrapStatus", tet.WrapStatus.ToString(), RowState.Bad);
                 if (tet.Error != null)
                     g.Add("Error", tet.Error, RowState.Bad);
+                if (tet.Status == MeshTetrahedralization.TetStatus.PointLimitReached)
+                    g.Add("Option", "the cap MaxSteinerPoints (library default 2,000,000) was reached: use a larger TargetEdgeLength; Result is still a valid tet mesh", RowState.Warn);
             }
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);

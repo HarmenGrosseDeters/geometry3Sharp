@@ -17,6 +17,16 @@ namespace g3
         {
             public int MaxIterations = 50;
             public double RelativeTolerance = 1e-8;
+            /// <summary>
+            /// Opt-in energy-based stop (#2655; 0 = off, the default, and then the iteration is bit for bit the one without this option): the iteration also ends with
+            /// <c>Success</c> when the energy fell by at most this fraction of the current energy over the last <see cref="EnergyWindow"/> iterations. The motion
+            /// test <see cref="RelativeTolerance"/> is strict (1e-8 of the extent), so on hard motions a solve runs to <c>MaxIterations</c> long after the energy
+            /// has stopped changing visibly; this stop ends such solves early so that a larger <see cref="MaxIterations"/> can be afforded.
+            /// Must be 0 or finite and positive.
+            /// </summary>
+            public double EnergyTolerance = 0;
+            /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
+            public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
             public int AccelerationDepth = 5;
             /// <summary>
@@ -224,6 +234,7 @@ namespace g3
             return Mesh != null && Options != null && Mesh.VertexCount > 0 &&
                    Options.MaxIterations > 0 && Options.AccelerationDepth >= 0 && Options.AccelerationDepth <= 32 &&
                    Options.RelativeTolerance > 0 && MathUtil.IsFinite(Options.RelativeTolerance) &&
+                   (Options.EnergyTolerance == 0 || (Options.EnergyTolerance > 0 && MathUtil.IsFinite(Options.EnergyTolerance) && Options.EnergyWindow >= 1 && Options.EnergyWindow <= 100)) &&
                    (!Options.BacktrackToClean || (Options.BacktrackSteps >= 1 && Options.BacktrackSteps <= 20 && Options.BacktrackTrialIterations >= 0));
         }
 
@@ -601,7 +612,7 @@ namespace g3
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
             double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
-            double energyNow;
+            double energyNow; double[] energyHistory = null;
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
             for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
@@ -618,6 +629,17 @@ namespace g3
                     result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
                     result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                     return result;
+                }
+                if (Options.EnergyTolerance > 0) {
+                    // energy history: energyHistory[iter % window] holds the energy `window` iterations ago when read before it is overwritten
+                    int w = Options.EnergyWindow; if (energyHistory == null) energyHistory = new double[w];
+                    bool stalled = iter >= w && energyHistory[iter % w] - energyNow <= Options.EnergyTolerance * energyNow;
+                    energyHistory[iter % w] = energyNow;
+                    if (stalled) {
+                        result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
+                        result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
+                        return result;
+                    }
                 }
                 bool residualGrew = false;
                 if (depth > 0) {
