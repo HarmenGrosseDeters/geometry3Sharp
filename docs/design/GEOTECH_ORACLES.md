@@ -96,3 +96,18 @@ The elasto-plastic cases take 3-35 s, so they are `Nightly` (reason in the tests
 **Consequence:** the elasto-plastic scheme is not wired into the demo UI. It over-predicts stability for frictional soil by 12-65 % (E4), which is the unsafe direction, so the
 "index" label stays on the existing value and the new solver is a tested building block only. A usable version needs a locking-free element (quadratic tets or mixed u-p) and
 then E1-E5 and R1 again.
+
+## 6. Round 3 pre-registration: quadratic tets (written before the P2 solver was run)
+
+Decision (coordinator, 2026-12-15): replace the locking P1 element in the elasto-plastic strength reduction by quadratic tets (P2, 10 nodes, 4-point Gauss rule) built from
+the same tet mesh. Same oracles as sections 1 and 4, same tolerances: E1 (5 %), E2 (5 %), E3 (5 %), E4 (not more than 7 % below Bishop; **new: also not more than 15 % above**,
+because section 5 showed that "above is allowed" hides the unsafe direction), R1b (10 %). The solver stays unwired until all of them are met.
+
+Mesh-convergence series (pre-registered question: is the remaining error locking or the toe singularity?): vertical cut and c-phi slope on cells H/2, H/4, H/8 (H = 10 m), P1 and P2.
+Reading rule: if the P2 error shrinks with the mesh at a rate of at least 1 and the P1 error does not follow it, locking was the cause; if P2 stalls at the same offset on all meshes the
+cause is not the element and the yield surface or the failure rule is next; if the full mesh is too expensive, refine only in a box around the toe (the series then says so).
+Kill rule: if P2 on H/8 (or the toe-refined mesh) is still more than 10 % above the reference on E1 or E4, report "stopped, cause not understood" and re-check the probe
+against the P1 numbers of section 5 (the P1 results must be reproduced bit for bit by the unchanged P1 path) before anything is concluded.
+
+Weakest points up front: P2 tets are not locking-free in the strict sense (a mixed element would be), only much less prone; the plane-strain-matched Drucker-Prager surface is still
+not Mohr-Coulomb; the stress iteration is the initial-stress method with a fixed elastic stiffness, whose iteration cap defines failure.
