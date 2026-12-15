@@ -318,7 +318,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCall()
+        public void McpBridgeServer_HandlesInitializeToolsListAndCall() => SyncAsync.Run(McpBridgeServer_HandlesInitializeToolsListAndCallAsync);
+        async System.Threading.Tasks.Task McpBridgeServer_HandlesInitializeToolsListAndCallAsync()
         {
             using var mcp = new McpBridgeServer((name, args) =>
                 System.Threading.Tasks.Task.FromResult(new McpToolResult { Text = $"called:{name}" }), port: 0);

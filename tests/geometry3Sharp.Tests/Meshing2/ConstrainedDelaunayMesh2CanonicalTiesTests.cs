@@ -627,7 +627,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task InputPermutation_Reuse_AndConcurrency_AreInvariantAndDeterministic()
+        public void InputPermutation_Reuse_AndConcurrency_AreInvariantAndDeterministic()
         {
             var baseInput = MakeGridWithCrossings(24);
             var mesher = new ConstrainedDelaunayMesh2();
@@ -662,10 +662,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MemoryCompactionHash.Of(baseline), MemoryCompactionHash.Of(reusedBase));
 
             // Concurrent runs are bit-identical.
+            // (blocking on the tasks, not `async Task`: the continuation of an async test queues behind the synchronous tests on xunit's synchronization context, 26 s beside the quad tests for 0.5 s of work, #2752)
             var dcInput = MakeGridInRing(130);
             ulong expectedDcHash = MemoryCompactionHash.Of(new ConstrainedDelaunayMesh2().Compute(dcInput));
-            var hashes = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
-                MemoryCompactionHash.Of(new ConstrainedDelaunayMesh2 { MaxThreads = 2 }.Compute(dcInput)))));
+            var hashes = Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+                MemoryCompactionHash.Of(new ConstrainedDelaunayMesh2 { MaxThreads = 2 }.Compute(dcInput))))).GetAwaiter().GetResult();
             foreach (var h in hashes) Assert.Equal(expectedDcHash, h);
         }
 
