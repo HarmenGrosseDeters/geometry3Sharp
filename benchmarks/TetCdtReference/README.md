@@ -1,0 +1,5 @@
+# TetCdtReference
+
+Step 1 of the P4(c) study (exact input-conforming CDT; `docs/design/TET_CDT_DESIGN.md` section 9, issue 2736). Reference code only: exact rational points (BigInteger, homogeneous), own `Orient` and `InSphere`, a brute-force Bowyer-Watson Delaunay tetrahedralization, and milestone 1, segment recovery. Independent of the library's predicates and of `Delaunay3`. Slow by design; no claim about speed.
+
+`dotnet run -c Release -- selftest` runs the milestone 1 checks registered on #2736 (property checks on 200 seeded random cases, the cube with its 12 edges and all 64 face-diagonal patterns, the twisted prism, five hand mutants). A sub-segment is accepted when it is a Gabriel edge (exact, no other point in or on its diametral ball) or an edge of the tetrahedralization built in two insertion orders; the verification re-checks both, so a Gabriel edge missing from the tetrahedralization points at a defect in `Dt3`. Known limit: midpoint splitting does not terminate when two segments meet at an acute input angle (the cap is reported as `NotTerminated`; each capped random case must contain such a pair).
