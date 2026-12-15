@@ -618,12 +618,26 @@ namespace gs
         // the point of the offset surface on the grid edge from a (F > 0) to b (F < 0), by bracketed regula falsi with the
         // Illinois rule on F = d - side * u (u the unsigned distance; side is constant along the edge, see Compute), and the
         // outward normal of the offset solid there: side times the unit vector from the nearest input point
+        // PROBE (#2724, not for merge): counters of the contour and band phases
+        public static long ProbeHermiteCalls, ProbeFieldQueries, ProbeFieldTicks, ProbeBandEvals, ProbeBandQueries, ProbeBandTicks;
+        [LongKeyDefaultHash("probe: FNV hashes, not pair keys")] public static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, byte> ProbeEdges = new System.Collections.Concurrent.ConcurrentDictionary<ulong, byte>();
+        static ulong ProbeKey(Vector3d a, Vector3d b)
+        {
+            ulong h = 1469598103934665603UL;
+            foreach (double v in new[] { a.x, a.y, a.z, b.x, b.y, b.z }) { h ^= (ulong)BitConverter.DoubleToInt64Bits(v); h *= 1099511628211UL; }
+            return h;
+        }
         static bool hermite(DMeshAABBTree3 tree, double d, double side, Vector3d a, Vector3d b, out Vector3d point, out Vector3d normal)
         {
+            System.Threading.Interlocked.Increment(ref ProbeHermiteCalls);
+            ProbeEdges.TryAdd(ProbeKey(a, b), 0);
             DMesh3 mesh = tree.Mesh;
             Func<Vector3d, double> field = (x) => {
                 double dsq;
+                long t0p = System.Diagnostics.Stopwatch.GetTimestamp();
                 tree.FindNearestTriangle(x, out dsq);
+                System.Threading.Interlocked.Add(ref ProbeFieldTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0p);
+                System.Threading.Interlocked.Increment(ref ProbeFieldQueries);
                 return d - side * Math.Sqrt(dsq);
             };
             double t0 = 0, t1 = 1, f0 = field(a), f1 = field(b);
@@ -848,6 +862,7 @@ namespace gs
             Vector3d l0, Vector3d l1, Vector3d l2, double d, double tol, int depth, SignWitness parent, int tighten, out bool ok)
         {
             BandEvaluationsForTests++;
+            System.Threading.Interlocked.Increment(ref ProbeBandEvals);
             // any finite point serves as the centre: the rounded barycentric centroid (falling back to box_of midpoints if non-finite)
             Vector3d p0 = l0.x * v0 + l0.y * v1 + l0.z * v2;
             Vector3d p1 = l1.x * v0 + l1.y * v1 + l1.z * v2;
@@ -928,7 +943,10 @@ namespace gs
             out double sLo, out double sHi, out double uLoOut, out int signOut)
         {
             double dsq;
+            long t0p = System.Diagnostics.Stopwatch.GetTimestamp();
             int tid = tree.FindNearestTriangle(c, out dsq);
+            System.Threading.Interlocked.Add(ref ProbeBandTicks, System.Diagnostics.Stopwatch.GetTimestamp() - t0p);
+            System.Threading.Interlocked.Increment(ref ProbeBandQueries);
             if (tid == DMesh3.InvalidID) { sLo = double.NegativeInfinity; sHi = double.PositiveInfinity; uLoOut = 0; signOut = 0; return; }
             double uHi = triangle_upper(st.Mesh, tid, c);
             st.C = c;

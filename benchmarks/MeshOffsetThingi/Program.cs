@@ -107,9 +107,16 @@ static class Program
     static MeshOffset RunOffset(DMesh3 input, double signedDistance, Dictionary<string, object> row, string p)
     {
         var sw = Stopwatch.StartNew();
-        var op = new MeshOffset(new DMesh3(input), signedDistance);
+        var op = new MeshOffset(new DMesh3(input), signedDistance) { MaxStoredNodes = p == "" ? 25000000 : 10000000 };
         if (bandTolOverD > 0 && p == "") op.BandTolerance = bandTolOverD * Math.Abs(signedDistance);
+        MeshOffset.ProbeHermiteCalls = MeshOffset.ProbeFieldQueries = MeshOffset.ProbeFieldTicks = MeshOffset.ProbeBandEvals = MeshOffset.ProbeBandQueries = MeshOffset.ProbeBandTicks = 0; MeshOffset.ProbeEdges.Clear();
         bool ok = op.Compute();
+        if (p == "") {
+            row["pr_hermite_calls"] = MeshOffset.ProbeHermiteCalls; row["pr_distinct_edges"] = MeshOffset.ProbeEdges.Count;
+            row["pr_field_queries"] = MeshOffset.ProbeFieldQueries; row["pr_field_s_cpu"] = MeshOffset.ProbeFieldTicks / (double)System.Diagnostics.Stopwatch.Frequency;
+            row["pr_band_evals"] = MeshOffset.ProbeBandEvals; row["pr_band_queries"] = MeshOffset.ProbeBandQueries; row["pr_band_s_cpu"] = MeshOffset.ProbeBandTicks / (double)System.Diagnostics.Stopwatch.Frequency;
+            row["pr_cores"] = Environment.ProcessorCount;
+        }
         row[p + "ms"] = sw.ElapsedMilliseconds;
         var st = op.ResultStatus;
         row[p + "status"] = st.ToString();
