@@ -669,9 +669,20 @@ namespace geometry3Sharp.Tests
             if (cs == "e3")
                 for (int k = 1; k <= 3; k++) foreach (double h in hs)
                 {
+                    double failX = double.Parse(Environment.GetEnvironmentVariable("G3_S18_FAILX") ?? "50", System.Globalization.CultureInfo.InvariantCulture);
+                    bool avg = Environment.GetEnvironmentVariable("G3_S18_STD") != "1";
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, failX, 1, 0.3, avg);
+                    Console.WriteLine($"S182 e3 depth {k} hMin {h} {(avg ? "averaged" : "standard")} failX {failX}: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            else if (cs == "e3one")
+            {
+                int k = int.Parse(Environment.GetEnvironmentVariable("G3_S18_DEPTH") ?? "2");
+                foreach (double h in hs)
+                {
                     var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
                     Console.WriteLine($"S182 e3 depth {k} hMin {h} averaged: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
+            }
             else if (cs == "e5")
                 foreach (double h in hs)
                 {
