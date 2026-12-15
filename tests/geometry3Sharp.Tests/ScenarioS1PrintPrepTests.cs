@@ -225,10 +225,12 @@ namespace geometry3Sharp.Tests
         }
 
         // one row per Boolean of the chain (the three serial runs in one test took 5.2 s alone, #1928)
+        // Slow: the shell row takes 5.6 s alone (a serial and a parallel Boolean of the print-prep shell, #1928)
         [Theory]
         [InlineData("shell")]
         [InlineData("part")]
         [InlineData("union")]
+        [Trait("Category", "Slow")]
         public void Booleans_SerialEqualsParallel(string step)
         {
             Chain c = Identity.Value;

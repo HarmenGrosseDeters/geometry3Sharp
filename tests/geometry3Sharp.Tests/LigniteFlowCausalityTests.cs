@@ -249,7 +249,9 @@ namespace geometry3Sharp.Tests
             return (peakQueued, over, store.ExcavatedM3, rep, coord.Excavators.Count(e => e.BlockedSeconds > 0));
         }
 
+        // Slow: 6.7 s alone (the whole dig-and-convey simulation with the interlock on, #1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void Interlock_BoundsTheQueues_AndTheBooksClose()
         {
             var causal = Run(new FlowModelOptions { UseAvailability = false }, 6.0);
