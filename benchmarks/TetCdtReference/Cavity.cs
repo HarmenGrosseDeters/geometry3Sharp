@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, KeepLid, PresentByTriangles, DropInterior }
+    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, KeepLid, PresentByTriangles, DropInterior, NoConflictCells }
 
     /// <summary>Milestone 3 of step 1 (pre-registration: issue 2736, "Step 1, milestone 3"): facet recovery by the cavity route. Starting from the Delaunay
     /// tetrahedralization of the segment-recovered points (Dt3, four far points as vertices), every input triangle that is not a face of the tetrahedralization is
@@ -73,6 +73,16 @@ namespace TetCdtReference
             // cells crossed by the facet
             var crossed = new List<int>();
             for (int ci = 0; ci < res.Cells.Count; ci++) if (Crosses(P, res.Cells[ci], f, a, b, c) && Mutation != CMutant.NoRemove) crossed.Add(ci);
+            // N1: a face in the facet's plane that is not a triangle of the 2D triangulation (the 3D tie-break chose the other diagonal of a cocircular quad) conflicts with the lid: its two cells join the cavity
+            if (Mutation != CMutant.NoConflictCells)
+            {
+                var lidKeys = new HashSet<(int, int, int)>(tri2.Select(t => Key(t.Item1, t.Item2, t.Item3)));
+                var mset = new HashSet<int>(mem);
+                var conflict = new HashSet<(int, int, int)>(faces.Where(k => mset.Contains(k.Item1) && mset.Contains(k.Item2) && mset.Contains(k.Item3) && !lidKeys.Contains(k)));
+                if (conflict.Count > 0)
+                    for (int ci = 0; ci < res.Cells.Count; ci++)
+                        if (!crossed.Contains(ci) && CellFaces(res.Cells[ci]).Any(fc => conflict.Contains(Key(fc.Item1, fc.Item2, fc.Item3)))) crossed.Add(ci);
+            }
             if (crossed.Count == 0) return Why("no crossed cell");
             var removed = new HashSet<int>(crossed);
             // boundary faces of the cavity, oriented into the cavity (the fourth vertex of the removed cell is on the positive side)

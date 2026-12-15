@@ -14,7 +14,7 @@ namespace TetCdtReference
         {
             fails = 0;
             Console.WriteLine("commit " + (Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "(local run, not logged)"));
-            Known(); Controls(); Registered(); Orphans(); LargeFacet(); Prism(); Mutants(); Controls2();
+            Known(); Controls(); Registered(); Orphans(); LargeFacet(); Cocircular(); Prism(); Mutants(); Controls2();
             Console.WriteLine(fails == 0 ? "CAVITY SELFTEST OK" : "CAVITY SELFTEST FAILED " + fails);
             return fails;
         }
@@ -127,6 +127,32 @@ namespace TetCdtReference
             Check(fail == 0, "300 seeded facets pierced by 2 to 5 free edges: all recover and verify, no point lost (" + ok + " ok, " + rec + " needed the cavity route, " + fail + " failed" + (reasons.Count > 0 ? ": " + string.Join(", ", reasons.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")");
         }
 
+        static void Cocircular() { var (fail, cases, why) = CocircularRun(); Check(fail == 0, "cocircular in-plane rectangle, piercing free edges, both 2D tie-breaks (" + cases + " cases): all recover and verify (" + fail + " failed" + (why.Count > 0 ? ": " + string.Join(", ", why.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")"); }
+
+        static (int, int, Dictionary<string, int>) CocircularRun()
+        {
+            // review N1: in-plane points on a rectangle (cocircular), a piercing free edge, both 2D tie-breaks; a partially present facet whose 3D diagonal differs from the 2D one must still recover
+            var rnd = new Random(11); int fail = 0, cases = 0; var why = new Dictionary<string, int>();
+            foreach (bool nonStrict in new[] { false, true })
+                for (int c = 0; c < 300; c++)
+                {
+                    int x0 = rnd.Next(-60, -5), x1 = rnd.Next(5, 60), y0 = rnd.Next(-40, -5), y1 = rnd.Next(5, 50);
+                    var pp = new List<Pt> { Pt.Int(-200, -200, 0), Pt.Int(200, -200, 0), Pt.Int(0, 300, 0), Pt.Int(x0, y0, 0), Pt.Int(x1, y0, 0), Pt.Int(x1, y1, 0), Pt.Int(x0, y1, 0) };
+                    int k = rnd.Next(1, 4); var used = new HashSet<(int, int)>();
+                    while (used.Count < k) used.Add((rnd.Next(x0 + 1, x1), rnd.Next(y0 + 1, y1)));
+                    foreach (var (x, y) in used) { pp.Add(Pt.Int(x, y, rnd.Next(1, 6))); pp.Add(Pt.Int(x, y, -rnd.Next(1, 6))); }
+                    Cavity.TwoDNonStrict = nonStrict; cases++;
+                    try
+                    {
+                        var (cr, seg, bad) = Go(pp, new List<(int, int)> { (0, 1), (1, 2), (2, 0) }, new List<(int, int, int)> { (0, 1, 2) });
+                        if (cr.Failed.Count != 0 || bad.Count != 0) { fail++; foreach (var r in cr.FailReasons.Concat(bad)) { why.TryGetValue(r, out int n); why[r] = n + 1; } }
+                    }
+                    catch (NotTerminated) { fail++; }
+                    finally { Cavity.TwoDNonStrict = false; }
+                }
+            return (fail, cases, why);
+        }
+
         static void LargeFacet()
         {
             // review N2: a large facet with an in-plane point near an edge, pierced by one free edge (the fixed super triangle of scale 1000 failed here)
@@ -204,6 +230,7 @@ namespace TetCdtReference
                     if (cr2.Failed.Count > 0 || bad2.Count > 0) { killed = true; why += " plc-case-12"; }
                     var (po, so, to) = OrphanInput(); var (cro, sego, bado) = Go(po, so, to);
                     if (cro.Failed.Count > 0 || bado.Count > 0) { killed = true; why += " orphan"; }
+                    if (m == CMutant.NoConflictCells && CocircularRun().Item1 > 0) { killed = true; why += " cocircular"; }
                     if (m == CMutant.PresentByTriangles)
                     {
                         Cavity.TwoDNonStrict = true;
