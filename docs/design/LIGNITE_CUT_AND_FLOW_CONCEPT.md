@@ -1,0 +1,138 @@
+# Lignite demo: undercuts and full belts by construction (concept)
+
+Status: concept for the owner's decision, no code. Thread "Design a better undercut and belt-full concept", 2026-12-15. A **NON-CERTIFIED** demo model; the option names and numbers below are assumptions unless a source or a measurement is given.
+
+Code references are to the test branch `claude/lignite-2883-with-dump-room` at 6a9e3e8 (the build the 240 h trace ran on). The spreader and pullback code is being changed in the owner's local lane right now; this note does not touch it and its options start after those PRs.
+
+## 1. Problem and baseline
+
+Both problems are handled **after** they arise today:
+
+- **Undercuts.** The planner picks a strip (ring sector) and a cutter from the terrace floor to the reach top. If the grid samples show ground above the reach, the outer radius is pulled back by bisection and 3 m (`ResolveSafeReachWithoutOverhang`); if the exact result still has a roof, the cut is refused, pulled back 5 m and tried once more (`AutoExcavatorUnit.Step`). What is pulled back stays as a nose or fin; what is refused is not dug.
+- **Full belts.** A strip is one lump of up to about 1,100 bank m3 (trimmed from up to 6,000), dropped at once into a face-belt queue whose buffer is 250 bank m3 (`ConveyorSegment.DefaultBufferBankM3`). The spreader buffer is 400 bank m3. The excavator freezes while its face-belt queue is full (`ConveyorNetwork.CanAcceptCut`). A spreader shifts only after a pass of 25,000 bank m3 or a stalled pass, and only if the shifted track is level within 4.5 m (`IsShiftTrackLevel`).
+
+Baseline (PR 2893 trace, 240 h, UI-matched headless run on the 10 km Hambach block, report in the project files `reports/lignite-trace-2026-12-15/`):
+
+| Metric | Baseline 6a9e3e8, 240 h |
+|---|---|
+| Refused cuts (overhang) | 1,575 of 10,810 (15 %); 181 of 212 refusals in the 24 h run are below 1e-3 m2 |
+| Strips skipped (ground above reach) | 1,097, mostly after 145 h (up to 42 per hour) |
+| Face fins (detector) | 108 hits on all three excavators |
+| Belt-blocked share | Bagger_1 0 %, Bagger_2 48 % (115 h), Bagger_3 29 % (69 h) |
+| Spreader stalled | Absetzer_2 90 h, Absetzer_1 32 h; buffers full 54 h and 27 h equivalent |
+| Spreader shifts | 0 for both spreaders in 240 h |
+| Dump mounds | up to 16.7 m above the ring |
+| Mined volume per day | 308k falling to 187k bank m3 (sum about 2.59 Mm3) |
+| Mass balance | closes, 0 m3 unbooked |
+
+**What the numbers say.** The belt is not the bottleneck: the spreaders are. Both spreaders stall for 32 h and 90 h because they never shift and keep dumping on their first stand (mounds of 16.7 m). The full belt in front of Bagger_2 and Bagger_3 is the backlog of a sink that has stopped. A rate controller at the excavator alone would turn "blocked 48 %" into "digs at half rate" and would not move one more cubic metre. Any option must therefore fix the sink (dump planning) first; the lump size is the second-order cause.
+
+**Undercut cause.** The planner chooses the cut first and checks reach afterwards, on 1 m grid samples, while the exact solid has ground between the samples. The cutter top is a plane at floor + window; any ground a millimetre above that plane inside the footprint becomes a roof and a refusal. The bench height is not guaranteed to be at most the reach, because the stations are placed on the existing terrain, not on a bench design (the pit design package found the same: the designed stair does not fit the existing pit, `MINE_PIT_DESIGN.md` section 5.1).
+
+## 2. Prior art (public sources only)
+
+| Source | What it shows | Use here |
+|---|---|---|
+| Bucket-wheel textbooks: Rasper, *Der Schaufelradbagger als Gewinnungsgerät* (1973); Durst and Vogt, *Bucket Wheel Excavator* (1988). Not re-read in this session; general content. | Block (terrace) cutting: a block is planned per stand and cut top-down in slices; slice height is a fraction of the wheel diameter; the highest slice is bounded by the machine's cutting height. | Plan blocks and slices from the bench design, not strip by strip from the terrain. |
+| Che and Chen, "Determination and Analysis of the Theoretical Production of a Bucket Wheel Excavator", *Archives of Mining Sciences* 59(1), 2014, 283-291 | Slice height 8.5 m with a 17 m wheel on a Rhenish-type excavator (about half the diameter); a slewing speed law for constant output instead of the 1/cos rule. | Slice height = 0.5 wheel diameter (the demo already uses this); output is set by slewing speed. |
+| EP 0412399 B1 (priority 1989, granted 1994), "dug volume control for a bucket wheel excavator" | Slewing speed and boom height are controlled from the wheel drive current and the weight and volume of the dug material. | The dig rate is a controlled continuous quantity, not a sequence of lumps. |
+| Vendor application note: laser volume-flow scanner (SICK Bulkscan LMS511) on the boom belt of a bucket-wheel excavator in a Rhenish lignite mine | The measured volume flow on the first belt varies the slewing speed and so the output; peak loads are avoided. | Backpressure acts through the slewing speed, as a rate. |
+| US 5,857,274 (Krupp Fördertechnik, 1999) | Short-term surge storage at a transfer point by stopping or creeping belts while the wheel keeps digging. | Small surge stores at transfer points are real; they absorb seconds to minutes, not the stop of a spreader. |
+| Michalakopoulos, Roumpos, Panagiotou, "ARENA simulation of continuous lignite excavation systems" (year not shown on the page read) | Discrete-event model of 7 excavators and 16 km of belts; continuous flow approximated by discrete bucket loads; the study target is the bottleneck probability at a junction. | Discrete-event with small packets is the standard model; it reports bottlenecks, it does not prevent them. |
+| "Discrete-Event Simulation of Continuous Mining Systems in Multi-layer Lignite Deposits", Springer, Mine Planning and Equipment Selection proceedings (2014/15) | Same model class for multi-seam lignite (only the title and abstract page were reachable). | As above. |
+| Rate-based simulation libraries (Arena Flow process panel, AnyLogic Fluid Library), general knowledge | Mixed discrete-continuous models: tanks with capacity, pipelines with rate limits, rates solved from downstream capacity each step. | The pattern for option C's flow network. |
+
+Two things follow. Real operations plan the cut geometry (blocks and slices) before digging and control the output continuously through the slewing speed with belt-load feedback. Mine simulations of continuous systems are mostly discrete-event with small packets and measure blocking as an output; a model where full belts cannot arise needs the rates to be limited by the downstream state, which is what the fluid libraries do.
+
+## 3. Options
+
+All three keep the exact Boolean digging, the mass balance and the invariant layer (I1-I10, PR 2796). They differ in how much is planned before the state change.
+
+### Option A: reactive, tightened (keep the structure)
+
+**What changes.** (1) Admission instead of freeze: a strip starts only if the free room downstream (face-belt buffer + spreader buffer) is at least its estimated volume; the strip size follows the free room. (2) The exact reach pre-check: before the Boolean, the highest point of the chunk meshes inside the strip footprint (exact, from the chunk vertices and the footprint boundary crossings) is compared to the reach top, replacing the 1 m grid test. (3) Spreader shift on time: shift when the pass is done or the room at the current stand falls below one hour of inflow, with a level check over the boom's reach instead of the 4.5 m band.
+
+**What it removes.** Grid-grazing refusals (the 181 of 212 below 1e-3 m2) and lumps larger than the free room.
+
+**What it leaves.** Fins and noses from pullback, refusals of real roofs, bench height above reach (still found per strip), and the spreader still has no plan of where its room is.
+
+**Cost.** One Sonnet session, one PR, about one day.
+
+### Option B: planned cut blocks (geometry by construction), lump flow kept
+
+**What changes.**
+
+1. **Block plan per stand.** From the bench design (`PitDesign`, `PitBlockModel` slabs) each stand gets a block: the ring sector the wheel reaches from that stand, between two radial planes, split into slices of height at most 0.5 wheel diameter from the reach top down to the bench floor. Neighbouring blocks share their radial planes and stands share their advance planes, so the blocks tile the bench: a fin between two blocks cannot exist.
+2. **Column cutter.** Each slice is cut with a cutter whose top lies above the highest point of the world (`max chunk MaxZ + 1 m`), whose sides are vertical (radial planes, inner clearance cylinder) and whose outer face leans back at the batter. A solid minus such a cutter has no downward-facing face from the cutter, so the overhang refusal cannot fire (section 5 of `LIGNITE_EXACT_DIG.md` stays as the invariant backstop, expected count 0).
+3. **Reach is a plan constraint, checked once, exactly.** Before a block is assigned, the highest ground inside its footprint (exact, from the chunk meshes) must be at most the reach top + δ, where δ is the wheel's own height above its nominal reach (assumed 0.5 m, to be sourced). A block above it is not attempted: the plan assigns its upper part to a stand on a higher bench or marks it unreachable for the current machine set, and the UI shows the plan coverage. Bench height <= reach becomes a property of the plan, checked before the machine moves.
+
+**Flow.** Lumps stay, with option A's admission rule.
+
+**What it removes.** Refusals, pullback, noses, fins and strips skipped mid-run (they become plan-time decisions with a visible cause).
+
+**What it leaves.** The lump flow and its freeze, and the spreader still has no plan of its room. On Hambach, part of the face may honestly be unreachable with three machines; output may fall until the plan adds a stand on a higher bench (see weak points).
+
+**Cost.** Two to three Sonnet sessions, two PRs (block plan + cutter; UI coverage view), one Opus review of the cutter argument and the exact reach check.
+
+### Option C (recommended): planned cut blocks + flow-rate network + dump plan
+
+Option B's geometry, plus a material flow in which a full belt and a stuck spreader cannot arise.
+
+1. **Rates, not lumps.** Every belt has a capacity (bank m3/s) and a small surge store (transfer chute, assumed 1 to 2 minutes of belt capacity). Each flow sub-step the allowed rates are solved from the sinks back to the sources: a node accepts at most its outflow plus its free store per step, never more than its capacity. A Bandverteiler splits by the receiving spreaders' acceptance. The excavator's dig rate is `min(nameplate x performance factor, allowed inflow of its face belt)`, applied as slewing speed, as on the real machine (EP 0412399, the volume-flow control above). A belt above capacity or a store above its size cannot occur; the only hard stops are breakdowns (`MachineAvailability`) and a chain whose sink accepts nothing.
+2. **The Boolean as the swept volume.** A slice is cut in strips sized to about one minute at nameplate (about 170 bank m3 at 10,000 m3/h). The strip's Boolean is applied when the wheel starts it; its material is held in a bounded "in the wheel" store and released onto the face belt at the dig rate. The mass balance gets this term; it is at most one strip per excavator. The next strip starts only when the store is empty.
+3. **Dump plan with reserved room.** Each spreader gets a dump design (high dump and deep dump target surfaces from the dump bench and the repose angle) split into dump blocks along its track. The room of a block is the volume between the current ground and the target surface (measured, as `DumpRoomM3` does today). The spreader fills blocks in a planned order and shifts its track when the blocks it reaches from the current stand are full: the shift is planned from the room, not triggered by a failure. The dispatcher looks ahead: when the remaining reachable room divided by the inflow falls below the shift time plus a margin, the shift is scheduled and the Bandverteiler sends the flow to the other spreader during it. No dump surface rises above its target, so the 16.7 m mounds cannot form.
+4. **Admission at the plan level.** An excavator starts a block only if the dump plan has room reserved for its loose volume (bank x swell). Running out of room is then a plan-time event ("dump design full") with a cause, not a frozen machine.
+
+**What it removes.** Everything option B removes, plus full belts, freezes, the spreader's never-shift state and the mounds. "Blocked" is replaced by "rate-limited", which is a cause the UI can show (which sink limits which excavator).
+
+**Cost.** Four to six Sonnet sessions in three PRs (B's block plan and cutter; flow network; dump plan and dispatcher), an Opus review of the cutter argument and the flow solver's bounds, and two 240 h runs per PR.
+
+## 4. Comparison
+
+| | A reactive, tightened | B planned blocks | C blocks + flow + dump plan |
+|---|---|---|---|
+| Overhang refusals | fewer (grid grazing gone) | 0 by construction (backstop only) | 0 by construction |
+| Fins and noses | stay | gone (blocks tile the bench) | gone |
+| Bench above reach | found per strip during the run | found at plan time, shown | found at plan time, shown |
+| Full belt, frozen excavator | fewer | fewer | cannot arise (rate limit) |
+| Spreader never shifts, mounds | better trigger, no plan | as A | planned shifts, target surface |
+| Throughput | small gain | may fall where the plan finds the face unreachable | bounded by the real sink capacity, which is the honest number |
+| Cost | 1 session | 2 to 3 sessions | 4 to 6 sessions |
+
+## 5. Recommendation
+
+Option C, built in the order B (geometry), then the dump plan, then the rate network. Long-term reason: the owner's rule says an impossible state is never applied; A keeps checking after choosing and will keep finding new edge cases (the 15 % refusals came from exactly that pattern), while C makes the impossible states unreachable by the way the plan and the flow are built. The order puts the larger measured cause first: the spreaders stall 32 h and 90 h, so the dump plan moves more volume than any change at the excavator. Short-term argument for A: it is cheap and lowers the counts quickly, but it does not remove a class.
+
+## 6. Verification (pre-registered before any code)
+
+Runs: the UI-matched headless recorder (`TerrainDigBenchmark record --ui --hourly --machines --trace`, 10 km Hambach block, Auto defaults, 3 excavators, 2 spreaders), 24 h per push and 240 h before ready, each logging the commit and the canary result. Baseline: section 1 (6a9e3e8). Anomaly detectors: PR 2893. Invariants: I1-I10 of PR 2796 run in every recorded step.
+
+| Id | Check | Pass rule (C; B only the geometry rows) |
+|---|---|---|
+| V1 | Overhang refusals and `WorldOverhangColumns` | 0 refusals in 240 h (the backstop stays armed); 0 overhang columns |
+| V2 | Face fins | 0 hits of the face-fin detector, or each remaining hit explained as a block edge on the plan |
+| V3 | Plan coverage | every block above reach is reported at plan time; 0 strips skipped during the run |
+| V4 | Belt and store bounds | every belt flow at most its capacity and every store at most its size at every sub-step (asserted, not sampled) |
+| V5 | Spreaders | each spreader shifts at least once per its planned room; no dump surface above its target + 0.5 m; mound detector quiet |
+| V6 | Throughput | mined volume over 240 h at least 90 % of the baseline's 2.59 Mm3, or the shortfall named by a sink (dump design full, plan coverage) |
+| V7 | Mass balance | closes to the existing tolerance, with the new "in the wheel" term at most one strip per excavator |
+| V8 | Determinism | same commit, same seed: identical trace; the per-step check does not change the trace |
+
+**Kill rules.** Option C stops ("stopped, cause understood" or "not understood", per the project rule) if V6 fails with no sink named, or if the 240 h wall time exceeds twice the baseline's 27 minutes. Option B stops if the block plan cannot cover at least 80 % of the baseline's dug volume on Hambach with the default stands and no higher-bench stand helps.
+
+**Canaries.** (1) Geometry: a procedural tall face 10 m above the reach must be rejected at plan time and dug 0 m3; the 6a9e3e8 build on the same seed must show its known refusals (the detector sees the defect). (2) Flow: a spreader with zero room must drive its excavators' rate to 0 with V4 holding; a scratch patch that lets one belt run 10 % over capacity must fire V4. (3) Dump: the 52534b5 build (spreader on the pit floor at -205 m) must still fire the no-fill-room detector. (4) Mass balance: the vanishing-spoil scratch patch must fire the books detector.
+
+**Blind counter-review.** A separate session gets the traces and the pass table, not this note's conclusion, and argues against the verdict.
+
+## 7. Weak points and their status
+
+| Weak point | Status |
+|---|---|
+| Why the spreaders never shift is not diagnosed. Hypotheses: the 4.5 m level band fails on the rim or on the own mounds (Absetzer_2 stands on the plateau); the forward strip never reaches 5 of 7 probes at target - 3.5 m because dumping builds cones, not a flush terrace. | Open; observe-only so far. Step 0 of the dump plan: confirm on the 240 h trace which test fails. The owner's lane is changing the spreader code now. |
+| The reach tolerance δ (wheel height above the nominal reach) is assumed at 0.5 m. | Open; needs a source or a geometry argument from the wheel radius. |
+| On Hambach, the existing faces may be higher than the default stands reach, so option B may honestly dig less until the plan adds stands on higher benches. | Open; V6 and the kill rule measure it. The pit design package's fit to the existing pit is the related open item. |
+| The "in the wheel" store shows the ground cut up to one minute before the material reaches the belt. | Accepted as a bounded lag (one strip per excavator, in the mass balance); the alternative, Booleans per sub-step, costs more Booleans. |
+| One strip per minute raises the Boolean count by about 4x over today's 300 to 1,100 m3 strips (37 ms each at 16 m chunks). | Estimated 240 h headless time about 1.5x to 2x; the kill rule bounds it. |
+| Surge store sizes, belt capacities and the dump target surfaces are assumptions, not published values. | Same status as `LIGNITE_MATERIAL_FLOW.md`; the time-model package calibrates throughput on public annual totals. |
+| Prior art is the public literature above; the two textbooks were not re-read in this session, and the Springer and ARENA papers were read as abstracts only. | Open; read before the flow solver design is frozen. |
+| One terrain, one seed, one build per canary. | Accepted for the demo; a second seed is part of V8. |
