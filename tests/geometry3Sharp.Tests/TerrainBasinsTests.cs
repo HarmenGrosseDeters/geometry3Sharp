@@ -429,6 +429,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SpillVertexOnAFlatSaddle_IsTheLowestVertexOfTheFlatInTheOrder()
+        {
+            // two pits, a ridge of two vertices at height 5 between them (a flat saddle), rims of 10; the saddle vertex is the ridge vertex with the lower id, in either id order
+            double[] zs = { 10, 0, 5, 5, 0, 10 };
+            foreach (bool reverseIds in new[] { false, true }) {
+                var m = new DMesh3();
+                var id = new int[3, 6];
+                for (int j = 0; j <= 2; ++j) {
+                    var cols = Enumerable.Range(0, 6).ToList(); if (reverseIds && j == 1) cols.Reverse();
+                    foreach (int i in cols) id[j, i] = m.AppendVertex(new Vector3d(i, j, j == 1 ? zs[i] : 10.0));
+                }
+                for (int j = 0; j < 2; ++j) for (int i = 0; i < 5; ++i) { m.AppendTriangle(id[j, i], id[j, i + 1], id[j + 1, i + 1]); m.AppendTriangle(id[j, i], id[j + 1, i + 1], id[j + 1, i]); }
+                var b = Run(m);
+                int expect = Math.Min(id[1, 2], id[1, 3]);
+                var pits = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
+                Assert.Equal(2, pits.Count);
+                foreach (var p in pits) { Assert.Equal(5.0, p.SpillLevel); Assert.Equal(expect, p.SpillVertex); Assert.Equal(expect, b.Nodes[p.Parent].SaddleVertex); }
+            }
+        }
+
+        [Fact]
         public void EqualHeightPair_IsOneFlat_WhicheverEdgeOfTheTriangleConnectsIt()
         {
             // one triangle, two corners at equal height: the flat is that edge (a, b), (b, c) or (c, a), and it is one leaf, never two
