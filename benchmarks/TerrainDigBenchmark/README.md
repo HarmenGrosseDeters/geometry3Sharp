@@ -54,3 +54,19 @@ The grid replay changes the ground differently (it shaves the top `window` metre
 exact mode refuses), so later cuts of the list start from different ground; the per-cut tail is that divergence, the median is the like-for-like part.
 Before the no-overhang rule (older cut list, the reach band cut under ground above it) 221 of 250 cuts left a roof and the exact mode removed 22 % less
 than the grid mode.
+
+## Long run (480 simulated hours)
+
+`record --hours 480` (43809 cuts, the list is not committed: 7.7 MB) replayed with `replay <list>`, 16 m chunks, 4 cores, commit 03f2da7:
+
+| | value |
+|---|---:|
+| cuts / exact / refused (would overhang) / fall-backs | 43809 / 39223 / 4581 / 5 (3 seam mismatches, 2 chunks with crossings left) |
+| overhang cells committed, overhang columns in the world | 0, 0 |
+| per cut ms: mean, p50, p95, max | 37.5, 33.3, 81.6, 1040 |
+| exact volume vs booked | 4140747 m3 vs 4140656 m3 (-0.002 %) |
+| wall time of the replay | 1867 s (31 min) |
+
+The same list before the two-stage repair and the chunk pre-filter fix (`docs/design/LIGNITE_EXACT_DIG.md` section 3): 77 fall-backs (40 seam
+mismatches, 37 crossings). Each fall-back is visible (`DigCutRecord.FellBack`, the cut runs on the grid); the target stays 0. The replay times the
+cuts only; the recording run with the planner took 74 min.
