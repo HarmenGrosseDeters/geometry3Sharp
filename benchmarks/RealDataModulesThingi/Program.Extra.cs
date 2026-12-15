@@ -97,7 +97,9 @@ static partial class Program
             StandardMeshWriter.WriteMesh(inFile, mesh, WriteOptions.Defaults);
             var results = new List<(string, DMesh3)>();
             // (the order rotates with the seed so that no tool is always the first of its process)
-            string[] order = (seed % 2 == 0) ? new[] { "pmp", "noguard", "budgeted" } : new[] { "noguard", "budgeted", "pmp" };
+            // (all 6 permutations over the seed; each mode is timed 3 times and the minimum is reported as <mode>_min_ms, which removes most of the first-in-process cost)
+            string[][] perms = { new[] { "pmp", "noguard", "budgeted" }, new[] { "pmp", "budgeted", "noguard" }, new[] { "noguard", "pmp", "budgeted" }, new[] { "noguard", "budgeted", "pmp" }, new[] { "budgeted", "pmp", "noguard" }, new[] { "budgeted", "noguard", "pmp" } };
+            string[] order = perms[(int)(seed % 6)];
             row["order"] = string.Join(",", order);
             foreach (string name in order) {
                 DMesh3 res = null;
@@ -125,6 +127,9 @@ static partial class Program
                     row[name + "_ms"] = sw.ElapsedMilliseconds;
                     if (name == "budgeted") row["budgeted_status"] = st.ToString();
                     if (to) { row[name + "_timeout"] = true; continue; }
+                    long best = sw.ElapsedMilliseconds;
+                    for (int rep = 0; rep < 2; ++rep) { var sw2 = Stopwatch.StartNew(); RemeshOnce(mesh, target, name == "noguard" ? 0 : 3, out bool _to2, out GuardedRemeshStatus _st2, out long _gw2); best = Math.Min(best, sw2.ElapsedMilliseconds); }
+                    row[name + "_min_ms"] = best;
                 }
                 row[name + "_tris"] = res.TriangleCount;
                 string nc = MeshRobustRepair.NotCleanReason(res, true);
