@@ -342,9 +342,18 @@ namespace LigniteDesktop
         static List<(int x, int y)> Footprint(double px, double py, double a0, double total, double r0, double rB, int maxX, int maxY, double m = 1.5)
         {
             var l = new List<(int, int)>();
-            int x0 = Math.Max(0, (int)Math.Floor(px - rB - m - 1)), x1 = Math.Min(maxX, (int)Math.Ceiling(px + rB + m));
-            int y0 = Math.Max(0, (int)Math.Floor(py - rB - m - 1)), y1 = Math.Min(maxY, (int)Math.Ceiling(py + rB + m));
             bool full = total >= 2 * Math.PI - 1e-9;
+            // the box of the sector (its arc ends at r0 and rB and the axis directions inside the arc), grown by the margin; the whole disk if full
+            double bx0 = px - rB, bx1 = px + rB, by0 = py - rB, by1 = py + rB;
+            if (!full) {
+                bx0 = by0 = double.MaxValue; bx1 = by1 = double.MinValue;
+                void Add(double ang, double r) { double x = px + r * Math.Cos(ang), y = py + r * Math.Sin(ang); bx0 = Math.Min(bx0, x); bx1 = Math.Max(bx1, x); by0 = Math.Min(by0, y); by1 = Math.Max(by1, y); }
+                double rr0 = Math.Max(0.0, r0 - Math.Abs(m));
+                foreach (double r in new[] { rr0, rB }) { Add(a0, r); Add(a0 + total, r); }
+                for (int k = (int)Math.Ceiling(a0 / (0.5 * Math.PI)); k * 0.5 * Math.PI <= a0 + total; ++k) Add(k * 0.5 * Math.PI, rB);
+            }
+            int x0 = Math.Max(0, (int)Math.Floor(bx0 - m - 1)), x1 = Math.Min(maxX, (int)Math.Ceiling(bx1 + m));
+            int y0 = Math.Max(0, (int)Math.Floor(by0 - m - 1)), y1 = Math.Min(maxY, (int)Math.Ceiling(by1 + m));
             double mid = a0 + 0.5 * total;
             for (int y = y0; y <= y1; ++y)
                 for (int x = x0; x <= x1; ++x) {

@@ -438,7 +438,9 @@ namespace geometry3Sharp.Tests
         public void AutoBandruecken_ShiftsFaceConveyorAndBenchAfterFullPass()
         {
             var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
-            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -40.0, 120.0, 0.8, out _);
+            // a 10 m deep pit: the face above the stand is within the 12 m high window (a cut under a higher face would leave ground overhanging and is
+            // refused, owner rule 2026-12-15; the unit would then skip every strip)
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, 70.0, 120.0, 0.8, out _);
             var net = new ConveyorNetwork();
             var b = G3Demos.Demos.ExcavatorSpec.Bagger288;
             var fastTestSpec = new G3Demos.Demos.ExcavatorSpec {

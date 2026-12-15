@@ -84,7 +84,12 @@ namespace LigniteDesktop
 
         public int TilesX { get; private set; }
 
-        public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0, int tiles = 1)
+        /// <summary>
+        /// A flat store for tests. Its dig mode is the height grid unless <paramref name="digMode"/> says otherwise: the planner, belt, water and plan tests
+        /// are not about the cut and would take minutes with exact Booleans; the exact dig has its own tests (ExactDigTests) and the real-data benchmark
+        /// (benchmarks/TerrainDigBenchmark). The demo's own stores dig exactly by default.
+        /// </summary>
+        public static DgmTileStore CreateFlatForTest(double zMin = -300.0, double zMax = 150.0, double flatZ = 50.0, int tiles = 1, DigMode digMode = DigMode.HeightGrid)
         {
             int n = Math.Max(1, tiles);
             ushort q = (ushort)(Math.Clamp((int)Math.Round((flatZ - zMin) / (zMax - zMin) * 32767.0), 0, 32767) << 1);
@@ -99,7 +104,8 @@ namespace LigniteDesktop
                 ZMin = zMin,
                 ZMax = zMax,
                 Tiles = arr,
-                _zRef = flatZ
+                _zRef = flatZ,
+                DigMode = digMode
             };
         }
         /// <summary>

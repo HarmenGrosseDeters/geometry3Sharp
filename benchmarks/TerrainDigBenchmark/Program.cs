@@ -85,7 +85,7 @@ static class Program
     /// <summary> flat ground at 50 m, a 2 rad sector of the ring 0.5..30 m with a 45 deg batter to 40 m, floor 30 m: exact volume against the analytic sweep </summary>
     static bool Canary()
     {
-        var flat = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+        var flat = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
         flat.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, 1.0, out double booked);
         var r = flat.DigLog[^1];
         double rel = Math.Abs(r.ExactRemovedM3 / r.AnalyticSweepM3 - 1.0);

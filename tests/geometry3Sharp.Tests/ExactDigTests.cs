@@ -35,7 +35,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FlatCut_ExactVolumeMatchesAnalyticSweep_AndGridFollows()
         {
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             var touched = store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 60.0, 30.0, 40.0, 1.0, out double removed);
             var rec = store.DigLog[^1];
             _out.WriteLine(rec.ToString());
@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CutAcrossChunkSeams_SeamsAreIdentical_AndSecondCutUsesTheSolid()
         {
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             // 64 m chunks: a cut centred at the corner of four chunks (x = y = 512)
             store.Carve(512.0, 512.0, 0.0, Math.PI, Math.PI, 0.0, 45.0, 35.0, 30.0, 1.2, out _);   // r_in 0.5: cutter vertices exactly on the seam planes x, y = 512.5
             var r1 = store.DigLog[^1];
@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
         public void SeamCheck_DetectsAChunkCutByADifferentCutter()
         {
             // mutant of the seam contract: the right chunk is cut by a cutter 1 micrometre off; the seam faces must then disagree
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             var w = new ExactDigWorld(store);
             DMesh3 a = w.ChunkMesh(0, 0), b = w.ChunkMesh(1, 0);
             double seam = ExactDigWorld.ChunkCells + 0.5;
@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
         /// <summary> rough ground near a seam: 50 m minus a smooth wave of up to 0.6 m (lowered cell by cell) </summary>
         static DgmTileStore RoughStore()
         {
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             double span = store.ZMax - store.ZMin;
             var touched = new HashSet<int>();
             for (int y = 400; y < 600; ++y)
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             // a stand sweeping strips on one floor, three passes 6 m apart (like the planner's pendulum): the 25th cut's cutter crosses a micrometre bump of
             // one chunk next to a seam but only touches the old floor of the neighbour, so the Boolean imprints a seam vertex on one side only. It lies exactly
             // on the neighbour's seam edge; the exact split there makes both seams identical (before: "seam mismatch").
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             double span = store.ZMax - store.ZMin;
             var touched = new HashSet<int>();
             for (int y = 400; y < 640; ++y)
@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
         {
             // a non-Boolean edit (here a height-grid cut) inside one chunk rebuilds it from the grid; its cut neighbour keeps an exact seam that no longer
             // matches, so the neighbour must be rebuilt too, or the next exact cut across that seam would find (and reject) a mismatch
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             int c = ExactDigWorld.ChunkCells;
             double seam = 32 * c + 0.5;
             double row = 18 * c + 12.3;                                                             // a narrow cut along this row crosses the seam x = 32 c + 0.5
@@ -254,7 +254,7 @@ namespace geometry3Sharp.Tests
         {
             // the chunk right of the seam has ground 1 cm above the cutter floor, the left one 1 m: both must be cut, or the left seam face loses a band
             // the right one keeps (a chunk may be skipped only where no material can be above the floor, the grid's rounding included)
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 51, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 51, tiles: 1, digMode: DigMode.ExactBoolean);
             double span = store.ZMax - store.ZMin;
             var touched = new HashSet<int>();
             for (int y = 400; y < 640; ++y)
@@ -273,7 +273,7 @@ namespace geometry3Sharp.Tests
         {
             // owner rule 2026-12-15: a digital simulation never applies a physically impossible state. A reach band 10..30 under ground at 50 would leave a
             // 20 m slab floating over a cave: the cut is refused whole, with no grid fall-back.
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             double h0 = store.CellHeight(500, 500);
             var cls0 = (double[])store.RemovedByClass.Clone();
             var tiles = store.Carve(500, 500, 0.0, Math.PI, Math.PI, 0.0, 30.0, 10.0, 20.0, 0.0, out double removed);
@@ -311,7 +311,7 @@ namespace geometry3Sharp.Tests
         {
             // ground rising 0.5 m per metre in x (a 27 deg slope), 55 m at the centre, 58 m at the uphill rim of a 6 m disc; a band 50..55 would undercut the
             // uphill half
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 60, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 60, tiles: 1, digMode: DigMode.ExactBoolean);
             var touched = new HashSet<int>();
             for (int y = 450; y < 550; ++y)
                 for (int x = 450; x < 550; ++x)
@@ -337,7 +337,7 @@ namespace geometry3Sharp.Tests
         public void OverhangChecks_SeeACaveUnderGround()
         {
             // the state checks the invariant list reuses: a closed cave inside a chunk (a reversed box 10 m under ground) is a roof over empty space
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             store.Carve(500, 500, 0.0, Math.PI, Math.PI, 0.0, 10.0, 45.0, 10.0, 0.0, out _);
             var w = store.ExactWorld;
             Assert.Equal(0, w.WorldOverhangColumns());
@@ -354,7 +354,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void HeightGridMode_StillWorks_AndLogs()
         {
-            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1);
+            var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             store.DigMode = DigMode.HeightGrid;
             store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 60.0, 30.0, 40.0, 1.0, out double removed);
             Assert.True(removed > 1000);
