@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
                     var r = store.DigLog[^1];
                     ++cuts;
                     if (!r.Clean || r.SeamMismatches > 0) { ++fails; _out.WriteLine(r.ToString() + " " + r.Reason); }
-                    Assert.True(r.ExactRemovedM3 > 0 || r.FellBack);
+                    Assert.True(r.ExactRemovedM3 > 0, r.ToString());
                 }
             Assert.Equal(0, fails);
         }
@@ -235,6 +235,52 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.SeamMismatches);
             Assert.True(r.ChunksChanged >= 2, $"{r.ChunksChanged} chunks changed");
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+
+        static void RoughCuts(DgmTileStore store)
+        {
+            store.Carve(480.3, 470.1, 1.2, 0.25, 0.25, 5.0, 60.0, 48.0, 10.0, 1.0, out _);
+            store.Carve(482.7, 468.9, 1.5, 0.2, 0.3, 5.0, 60.0, 47.5, 10.0, 1.0, out _);
+            store.Carve(476.2, 474.4, 0.9, 0.3, 0.2, 5.0, 55.0, 48.5, 10.0, 0.8, out _);
+        }
+
+        [Fact]
+        public void SameCuts_GiveBitIdenticalChunks()
+        {
+            // determinism: the chunk Booleans and repairs run in parallel; two runs of the same cuts give the same chunk meshes bit for bit
+            var a = RoughStore(); var b = RoughStore();
+            RoughCuts(a); RoughCuts(b);
+            Assert.All(a.DigLog, r => Assert.True(r.Clean, r.ToString()));
+            int compared = 0;
+            for (int cy = 27; cy <= 36; ++cy)
+                for (int cx = 27; cx <= 36; ++cx) {
+                    DMesh3 ma = a.ExactWorld.ChunkMesh(cx, cy), mb = b.ExactWorld.ChunkMesh(cx, cy);
+                    Assert.Equal(ma.VertexCount, mb.VertexCount);
+                    Assert.Equal(ma.TriangleCount, mb.TriangleCount);
+                    foreach (int v in ma.VertexIndices()) Assert.Equal(ma.GetVertex(v), mb.GetVertex(v));
+                    foreach (int tid in ma.TriangleIndices()) Assert.Equal(ma.GetTriangle(tid), mb.GetTriangle(tid));
+                    ++compared;
+                }
+            Assert.Equal(100, compared);
+        }
+
+        [Fact]
+        public void CutsInAClone_LeaveTheLiveWorldAsItWas()
+        {
+            // a what-if run digs in a clone that shares the live store's chunks: the live chunks must not change (no rebuild from the grid, same meshes)
+            var live = RoughStore();
+            live.Carve(480.3, 470.1, 1.2, 0.25, 0.25, 5.0, 60.0, 48.0, 10.0, 1.0, out _);
+            Assert.True(live.DigLog[^1].Clean, live.DigLog[^1].ToString());
+            var before = new Dictionary<(int, int), DMesh3>();
+            for (int cy = 27; cy <= 36; ++cy)
+                for (int cx = 27; cx <= 36; ++cx) before[(cx, cy)] = live.ExactWorld.ChunkMesh(cx, cy);
+            long resynced = live.ExactWorld.ResyncedChunks;
+            var copy = live.Clone();
+            copy.Carve(482.7, 468.9, 1.5, 0.2, 0.3, 5.0, 60.0, 47.5, 10.0, 1.0, out _);
+            copy.Carve(476.2, 474.4, 0.9, 0.3, 0.2, 5.0, 55.0, 48.5, 10.0, 0.8, out _);
+            Assert.All(copy.DigLog, r => Assert.True(r.Clean, r.ToString()));
+            foreach (var kv in before) Assert.Same(kv.Value, live.ExactWorld.ChunkMesh(kv.Key.Item1, kv.Key.Item2));
+            Assert.Equal(resynced, live.ExactWorld.ResyncedChunks);
         }
 
         [Fact]
@@ -341,6 +387,9 @@ namespace geometry3Sharp.Tests
                 for (int x = 450; x < 550; ++x)
                     store.ApplyCutHeight(x, y, Math.Min(60.0, 50.0 + 0.5 * (x + 0.5 - 490.5)), store.ZMax - store.ZMin, touched, out _, book: false);
             double g = store.CellHeight(500, 500);
+            // the planner's cheap pre-check sees the same: ground at grid samples above the top inside the cut, none when the top is above the ground
+            Assert.True(ExactDigWorld.CertainlyOverhangs(store, 500, 500, 0.0, Math.PI, Math.PI, 0.0, 6.0, g - 5.0, 5.0, 0.0));
+            Assert.False(ExactDigWorld.CertainlyOverhangs(store, 500, 500, 0.0, Math.PI, Math.PI, 0.0, 6.0, g - 5.0, 9.0, 0.0));
             store.Carve(500, 500, 0.0, Math.PI, Math.PI, 0.0, 6.0, g - 5.0, 5.0, 0.0, out double removed);
             var rec = store.DigLog[^1];
             _out.WriteLine(rec.ToString());

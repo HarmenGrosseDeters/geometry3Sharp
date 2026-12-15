@@ -98,6 +98,15 @@ namespace LigniteDesktop
             public DMeshAABBTree3 Tree;
             public ulong Hash;
             public int OverhangCells;
+            /// <summary> highest vertex z of <see cref="Mesh"/>, set when the chunk is made (a chunk is never changed afterwards: what-if clones share it) </summary>
+            public double MaxZ;
+        }
+
+        static double MaxZOf(DMesh3 m)
+        {
+            double z = double.NegativeInfinity;
+            foreach (int v in m.VertexIndices()) z = Math.Max(z, m.GetVertex(v).z);
+            return z;
         }
 
         DgmTileStore _store;
@@ -172,7 +181,7 @@ namespace LigniteDesktop
                 m.AppendTriangle(top[nx, j], bot[nx, j], bot[nx, j + 1]);
                 m.AppendTriangle(top[nx, j], bot[nx, j + 1], top[nx, j + 1]);
             }
-            return new Chunk { Mesh = m, Hash = HashCells(x0, x1, y0, y1) };
+            return new Chunk { Mesh = m, Hash = HashCells(x0, x1, y0, y1), MaxZ = MaxZOf(m) };
         }
 
         /// <summary> chunks rebuilt from the grid because the grid changed under them or under a neighbour (see <see cref="Get"/>), since the world was made </summary>
@@ -464,7 +473,7 @@ namespace LigniteDesktop
             {
                 long k = Key(cx, cy);
                 if (!meshAbove.TryGetValue(k, out bool b))
-                    meshAbove[k] = b = _chunks.TryGetValue(k, out Chunk ch) && ch.Mesh.CachedBounds.Max.z > floor;
+                    meshAbove[k] = b = _chunks.TryGetValue(k, out Chunk ch) && ch.MaxZ > floor;
                 return b;
             }
             foreach (var (x, y) in foot) {
@@ -490,6 +499,12 @@ namespace LigniteDesktop
             long resyncBefore = ResyncedChunks;
             var chunks = new Chunk[work.Count];
             for (int i = 0; i < work.Count; ++i) Get(work[i].cx, work[i].cy);
+            // the existing neighbours too: the seam steps below read them, and a resync there (the grid changed under one) could cascade into a chunk of
+            // this cut after its snapshot
+            int maxCx0 = (MaxSampleX - 1) / ChunkCells, maxCy0 = (MaxSampleY - 1) / ChunkCells;
+            for (int i = 0; i < work.Count; ++i)
+                foreach (var (bx, by) in new[] { (work[i].cx + 1, work[i].cy), (work[i].cx - 1, work[i].cy), (work[i].cx, work[i].cy + 1), (work[i].cx, work[i].cy - 1) })
+                    if (bx >= 0 && by >= 0 && bx <= maxCx0 && by <= maxCy0 && _chunks.ContainsKey(Key(bx, by))) Get(bx, by);
             for (int i = 0; i < work.Count; ++i) chunks[i] = _chunks[Key(work[i].cx, work[i].cy)];   // (a later Get can have resynced an earlier one)
             rec.ChunksResynced = (int)(ResyncedChunks - resyncBefore);
             Lap("dig.chunks");
@@ -514,7 +529,8 @@ namespace LigniteDesktop
             // result is the nearest double of every exact point; the seams are then made identical (2.) and repaired with the seam fixed (3.).
             Parallel.For(0, work.Count, i => {
                 try {
-                    var op = new ExactMeshBoolean(chunks[i].Mesh, cutter, ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
+                    // (each Boolean gets its own copy of the cutter: the parallel operations share no input that one of them could write a cache into)
+                    var op = new ExactMeshBoolean(chunks[i].Mesh, new DMesh3(cutter), ExactMeshBoolean.Operations.Difference) { SafeRounding = false };
                     bool ok = op.Compute();
                     libPhases[i] = op.PhaseMilliseconds;
                     op.Counts.TryGetValue("candidate_pairs", out pairCounts[i, 0]);
@@ -555,10 +571,11 @@ namespace LigniteDesktop
                     after[i] = SignedVolume(res);
                 } catch (Exception e) { errors[i] = "exception " + e.GetType().Name + ": " + e.Message; }
             });
+            string extraError = null;
             foreach (var kv in extra) {   // neighbours outside the cut that got a snap or a split: the same repair and check
                 int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
                 string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
-                if (why.Length > 0) errors[0] ??= $"neighbour chunk ({ecx},{ecy}): {why}";
+                if (why.Length > 0) extraError ??= $"neighbour chunk ({ecx},{ecy}) outside the cut: {why}";
             }
             for (int i = 0; i < work.Count; ++i) {
                 if (libPhases[i] != null)
@@ -586,6 +603,7 @@ namespace LigniteDesktop
             }
             for (int i = 0; i < work.Count; ++i)
                 if (errors[i] != null) { Dump(rec, cutter, work, chunks); rec.Reason = $"chunk ({work[i].cx},{work[i].cy}): {errors[i]}"; rec.Ms = sw.Elapsed.TotalMilliseconds; return false; }
+            if (extraError != null) { Dump(rec, cutter, work, chunks); rec.Reason = extraError; rec.Ms = sw.Elapsed.TotalMilliseconds; return false; }
 
             // seams between two cut chunks must agree (never commit a crack: the cut is rejected and logged like a refused Boolean)
             rec.SeamMismatches = CountSeamMismatches(work, results, changed, extra);
@@ -680,13 +698,17 @@ namespace LigniteDesktop
             for (int i = 0; i < work.Count; ++i) {
                 tris0 += chunks[i].Mesh.TriangleCount; tris1 += results[i].TriangleCount;
                 Range(work[i].cx, work[i].cy, out int x0, out int x1, out int y0, out int y1);
-                if (!changed[i]) { chunks[i].Hash = HashCells(x0, x1, y0, y1); continue; }   // (a neighbour's write on the shared column changes no height here, see ApplyCutHeight)
+                if (!changed[i]) {   // (a neighbour's write on the shared column changes no height here, see ApplyCutHeight); a new object: clones share chunks
+                    var o = chunks[i];
+                    _chunks[Key(work[i].cx, work[i].cy)] = new Chunk { Mesh = o.Mesh, Tree = o.Tree, Hash = HashCells(x0, x1, y0, y1), OverhangCells = o.OverhangCells, MaxZ = o.MaxZ };
+                    continue;
+                }
                 exact += before[i] - after[i];
-                _chunks[Key(work[i].cx, work[i].cy)] = new Chunk { Mesh = results[i], Tree = trees[i], Hash = HashCells(x0, x1, y0, y1), OverhangCells = overhangCnt[i] };
+                _chunks[Key(work[i].cx, work[i].cy)] = new Chunk { Mesh = results[i], Tree = trees[i], Hash = HashCells(x0, x1, y0, y1), OverhangCells = overhangCnt[i], MaxZ = MaxZOf(results[i]) };
             }
             foreach (var kv in extra) {   // neighbours outside the cut whose seam got a split vertex (same solid, grid unchanged)
                 var old = _chunks[kv.Key];
-                _chunks[kv.Key] = new Chunk { Mesh = kv.Value, Tree = null, Hash = old.Hash, OverhangCells = old.OverhangCells };
+                _chunks[kv.Key] = new Chunk { Mesh = kv.Value, Tree = null, Hash = old.Hash, OverhangCells = old.OverhangCells, MaxZ = MaxZOf(kv.Value) };
             }
             Lap("dig.commit");
             rec.UsedMode = DigMode.ExactBoolean;

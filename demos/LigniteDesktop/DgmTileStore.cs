@@ -449,7 +449,7 @@ namespace LigniteDesktop
 
         // ------------------------------------------------------------------ digging mode (exact Boolean or height grid)
 
-        /// <summary> how <see cref="Carve"/> edits the ground; a plan-evaluation clone may switch to the faster <see cref="LigniteDesktop.DigMode.HeightGrid"/> </summary>
+        /// <summary> how <see cref="Carve"/> edits the ground; <see cref="Clone"/> keeps it, so a what-if run digs (and refuses) as the live store does </summary>
         public DigMode DigMode { get; set; } = DigMode.ExactBoolean;
 
         /// <summary> the exact chunk solids (source of truth of the ground in the exact mode); created on the first exact cut </summary>
