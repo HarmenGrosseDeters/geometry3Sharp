@@ -15,7 +15,7 @@ namespace g3
         /// </summary>
         internal bool CollectContact = true;
         /// <summary> (diagnostics) the most triangles the closure of a cluster counts (the BFS stops beyond it: capped) </summary>
-        internal int ContactCap = 2000;
+        internal int ContactCap = int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_CONTACT_CAP"), out var cc0) && cc0 > 0 ? cc0 : 2000;
         // the positions at the stage's entry (null: no measurement)
         ContactSnapshot diagContactSnap;
 

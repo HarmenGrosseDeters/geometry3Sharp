@@ -124,7 +124,7 @@ def run_profile(dll, extra, common, cases, ops, repeat, timeout):
     cmd = ["dotnet", dll, "profile", "--repeat", str(repeat), "--ops", ops] + shlex.split(common) + shlex.split(extra) + cases
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, BOOLCMP_REPAIR_DIAG="2"))
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, BOOLCMP_REPAIR_DIAG="2", BOOLCMP_CONTACT_CAP="200000"))
     except subprocess.TimeoutExpired:
         sys.stderr.write("profile timed out after %d s\n" % timeout)
         raise SystemExit(2)
