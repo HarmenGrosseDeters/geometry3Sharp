@@ -93,6 +93,19 @@ static class Program
                 : !Invariance.AllFinite(res) ? "non-finite"
                 : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
             if (!string.IsNullOrEmpty(notClean)) { row["not_clean"] = Head(notClean); Emit(row, "not-clean"); return 0; }
+            // #2740: the distance of every result vertex to the input, in units of d: the minimum and the count in the band the 0.9 d verification does not see
+            // (0.9 d <= dist < 1 - 1e-5 of d); DoubleSided rim vertices are exempt in the verifier up to 1.1 d from open edges, so that mode is only reported
+            {
+                var vtree = new DMeshAABBTree3(mesh, autoBuild: true);
+                double vmin = double.MaxValue; int band = 0, below = 0, nv = 0;
+                foreach (int vid in res.VertexIndices()) {
+                    vtree.FindNearestTriangle(res.GetVertex(vid), out double dsq);
+                    double r = Math.Sqrt(dsq) / d; ++nv;
+                    if (r < vmin) vmin = r;
+                    if (r < 0.9) ++below; else if (r < 1 - 1e-5) ++band;
+                }
+                row["min_vertex_dist_over_d"] = vmin; row["vertices_in_band"] = band; row["vertices_below_0_9"] = below; row["result_vertices"] = nv;
+            }
             var rep = MiteredOffsetOracle.CheckSampledContainment(mesh, res, mode, d, miter);
             row["samples"] = rep.SamplesChecked;
             row["surface_samples"] = rep.SurfaceSamplesChecked;
