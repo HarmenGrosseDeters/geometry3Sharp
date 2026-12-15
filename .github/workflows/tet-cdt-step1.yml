@@ -27,6 +27,9 @@ on:
       split_cap:
         description: 'Cap on the splits of segment recovery (100 to 1000000)'
         default: '20000'
+      only_shard:
+        description: 'Pilot: run only this shard number (0 to shards-1); empty runs all shards. The summary then expects only the ids of that shard'
+        default: ''
 
 permissions:
   contents: read
@@ -39,6 +42,7 @@ env:
   TIMEOUT_S: ${{ inputs.timeout_s || '600' }}
   MAX_VERTS: ${{ inputs.max_verts || '400' }}
   SPLIT_CAP: ${{ inputs.split_cap || '20000' }}
+  ONLY_SHARD: ${{ inputs.only_shard || '' }}
 
 # One group per run: dispatches never replace each other.
 concurrency:
@@ -92,7 +96,13 @@ jobs:
                   raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
               return int(v)
           n = num("SHARDS", 1, 6); num("TIMEOUT_S", 30, 1200); num("MAX_VERTS", 50, 5000); num("SPLIT_CAP", 100, 1000000)
-          print("matrix=" + json.dumps(list(range(n))))
+          only = os.environ.get("ONLY_SHARD", "")
+          if only != "":
+              if not re.fullmatch(r"[0-9]+", only) or int(only) >= n:
+                  raise SystemExit("input only_shard=%r outside 0..%d" % (only, n - 1))
+              print("matrix=" + json.dumps([int(only)]))
+          else:
+              print("matrix=" + json.dumps(list(range(n))))
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -156,7 +166,7 @@ jobs:
           mkdir -p out
           { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); max_verts $MAX_VERTS; timeout $TIMEOUT_S s; split cap $SPLIT_CAP; ids: thingi-sample-ids.txt + thingi-subset-ids.txt" > out/ref.txt
-          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv art/shard-0/ids.txt art/selftest/canary.csv; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv $(ls art/shard-*/ids.txt | head -1) art/selftest/canary.csv "$SHARDS" "$ONLY_SHARD" "$TIMEOUT_S"; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
           ! grep -q 'INVALID RUN' out/SUMMARY.md
       - uses: actions/upload-artifact@v4
         if: always()
