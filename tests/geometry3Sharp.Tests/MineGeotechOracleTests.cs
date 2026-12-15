@@ -564,6 +564,41 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Section 18.4 diagnosis: element quality of the slab meshes. G3_E1_PROBE=8, G3_E1_H = hMin list, G3_S18_DEPTH.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void SlabMeshQuality_Section18_4()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "8") return;
+            foreach (double h in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "0.625").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))
+                foreach (int k in (Environment.GetEnvironmentVariable("G3_S18_DEPTHS") ?? "1,2,3").Split(',').Select(int.Parse))
+                {
+                    var mesh = SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8);
+                    double maxAspect = 0, minVol = double.MaxValue, maxVol = 0; int bad = 0, isolated = 0;
+                    var used = new bool[mesh.Vertices.Count];
+                    foreach (var t in mesh.Tets)
+                    {
+                        var P = new[] { mesh.Vertices[t.a], mesh.Vertices[t.b], mesh.Vertices[t.c], mesh.Vertices[t.d] };
+                        foreach (int v in new[] { t.a, t.b, t.c, t.d }) used[v] = true;
+                        double vol = Math.Abs((P[1] - P[0]).Cross(P[2] - P[0]).Dot(P[3] - P[0])) / 6.0, le = 0, fa = 0;
+                        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) le = Math.Max(le, P[i].Distance(P[j]));
+                        int[][] F = { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } };
+                        foreach (var f in F) fa = Math.Max(fa, 0.5 * (P[f[1]] - P[f[0]]).Cross(P[f[2]] - P[f[0]]).Length);
+                        double alt = 3 * vol / fa, aspect = le / Math.Max(alt, 1e-30);
+                        maxAspect = Math.Max(maxAspect, aspect); minVol = Math.Min(minVol, vol); maxVol = Math.Max(maxVol, vol);
+                        if (aspect > 30) bad++;
+                    }
+                    foreach (bool u in used) if (!u) isolated++;
+                    if (Environment.GetEnvironmentVariable("G3_S18_SOLVE") == "1")
+                    {
+                        var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+                        var rr = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "300"), 1e-3, double.Parse(Environment.GetEnvironmentVariable("G3_S18_FTOL") ?? "0.05", System.Globalization.CultureInfo.InvariantCulture), false, 0.0, 1);
+                        Console.WriteLine($"S184 solve depth {k} hMin {h}: ok={rr.Ok} F={rr.StrengthReductionFactor} it={rr.Iterations} degenerate={rr.DegenerateTetCount} factFailed={rr.FactorizationFailed} err={rr.Error} ms={rr.SolveMs:F0}");
+                    }
+                    Console.WriteLine($"S184 depth {k} hMin {h}: tets {mesh.Tets.Count} verts {mesh.Vertices.Count} unused verts {isolated} max aspect {maxAspect:F1} aspect>30: {bad} vol {minVol:E2}..{maxVol:E2} ratio {maxVol / minVol:E1}");
+                }
+        }
+
         // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).
         static TetMesh3 Subdivide8(TetMesh3 m)
         {
@@ -1112,6 +1147,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(f / PINNED_FIXED_CIRCLE, 0.995, 1.005);
         }
         const double PINNED_FIXED_CIRCLE = 2.1064;
+
+        [Fact]
+        public void Canary_FixedCircle_AgainstTheExistingColumnMethods_BishopJanbuHovland()
+        {
+            // A separately written implementation (3D columns, earlier code) on the same circle: c 10, phi 25, gamma 20, u = 0.3 gamma h, slope 2:1, centre (5, 18), r 22, wide prism
+            double cx = 5, cz = 18, r = 22, ru = 0.3, gamma = 20;
+            Func<double, double> zt = x => x <= 0 ? 10.0 : x >= 20 ? 0.0 : 10.0 - 0.5 * x;
+            Func<double, double> zbCirc = x => { double d = r * r - (x - cx) * (x - cx); return d <= 0 ? 1e9 : cz - Math.Sqrt(d); };
+            var res = SlopeStability3D.EvaluateColumns3D(-18, 0, 24, 8, 840, 2, (x, y) => zt(x), (x, y) => Math.Min(zt(x), zbCirc(x)), 0.0,
+                (_, _, _) => (gamma, 10.0, 25.0), (x, y, zb) => ru * gamma * Math.Max(0.0, zt(x) - zb), DesignSituation.Transient_BS_T);
+            Assert.True(res.BishopConverged);
+            double mine = LimitEquilibrium.BishopCircle(Slope(ru), cx, cz, r, 2000);
+            Console.WriteLine($"S19 columns: Bishop {res.BishopFs:F4} Janbu {res.JanbuFs:F4} Hovland {res.HovlandFs:F4}; BishopCircle {mine:F4}");
+            Assert.InRange(mine / res.BishopFs, 0.985, 1.015);
+            Assert.InRange(res.JanbuFs / mine, 0.85, 1.15);   // a different method (force equilibrium, Janbu correction): sanity band only
+        }
 
         [Trait("Category", "Nightly")]
         [Fact]
