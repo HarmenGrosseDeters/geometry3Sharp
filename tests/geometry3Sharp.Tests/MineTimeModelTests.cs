@@ -345,5 +345,29 @@ namespace geometry3Sharp.Tests
             Assert.True(timed < plain, $"{timed} vs {plain}");
             Assert.True(timed > 0.2 * plain, $"{timed} vs {plain}");
         }
+
+        [Fact]
+        public void TimelineWins_FlowModelAvailabilityAndPerformanceAreNotStacked()
+        {
+            // flow model with a harsh up/down process and a low performance factor; the timeline (no stops, full rate) must override both
+            var harsh = new FlowModelOptions { Interlocks = false, UseAvailability = true, ExcavatorPerformanceFactor = 0.3, ExcavatorMtbfHours = 0.2, ExcavatorMttrHours = 1e6 };
+            double Dig(MachineTimeline tl, FlowModelOptions flow)
+            {
+                var (unit, store, net) = CapLimitedUnit(tl);
+                unit.ConfigureFlow(flow);
+                var touched = new HashSet<int>();
+                for (int i = 0; i < 3000; ++i) unit.Step(2f, 0.05f, store, net, touched);
+                if (tl != null) Assert.False(unit.IsDown);
+                return unit.ExcavatedBankM3;
+            }
+            var tl0 = new MineTimeModel(Bare()).For("e");
+            var tl1 = new MineTimeModel(Bare()).For("e");
+            double reference = Dig(tl0, FlowModelOptions.Nameplate);
+            double withHarshFlow = Dig(tl1, harsh);
+            Assert.True(reference > 0);
+            Assert.Equal(reference, withHarshFlow, 6);
+            // without a timeline the flow model's own layer still applies (canary: the harsh process stops the machine)
+            Assert.True(Dig(null, harsh) < 0.5 * reference);
+        }
     }
 }

@@ -1,0 +1,199 @@
+name: Quad reference comparison (QuadWild, GPL black box)
+
+# QuadRemesher against QuadWild (Pietroni et al. 2021, the MIQ-family reference: feature-aligned cross field, patch tracing, quantization) on the 850
+# closed Thingi10K models of benchmarks/MeshRepairBenchmark/cases/quad_thingi_list850.txt (issue #2535). Companion of quad-reference.yml (Instant Meshes,
+# QuadriFlow), same driver, same target, same judge (BENCH_REPAIR=quadeval). Manual only (workflow_dispatch), GitHub-hosted runners only.
+# License: QuadWild is GPL-3. Owner approval: it runs as a black box on runners only (like MeshFix and TetGen): no QuadWild source is read, ported or
+# committed, the binary is built on the runner from its public repository and never uploaded or distributed; the repository holds only this workflow
+# and our driver, which call the binaries with the command lines of the README. The artifacts and the data branch hold rows (numbers per model id) only.
+# Which QuadWild: the fork cgg-bern/quadwild-bimdf (Heistermann et al. 2023, GPL-3), pinned. The original nicopietroni/quadwild needs the commercial
+# Gurobi solver for its quantization, which a runner does not have; the fork replaces it with the Bi-MDF flow solver and builds with CMake. The field
+# (remesh, cross field, sharp features at 35 degrees, tracing) is the original pipeline.
+# Density: QuadWild has no face-count input, only scaleFact (larger = larger quads). The driver runs quad_from_patches once with scaleFact 1 (F1 faces)
+# and once more with scaleFact = sqrt(F1 / target), target = area / (edge x bbox diagonal)^2 as for the other tools; it may still miss the target, the
+# report's faces / target column shows the density reached (the rows keep qw_faces_pass1 and qw_scale).
+# Canary: every shard first runs QuadWild on a procedural sphere and box and fails if the result is missing or not closed, so that a broken build cannot
+# give a silent 0 % success. Rows go to the data branch runs/quad-quadwild. Driver: benchmarks/MeshRepairBenchmark/quad_reference.py.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library, benchmark and scripts'
+        default: 'master'
+      shards:
+        description: 'Number of shards (1 to 32)'
+        default: '12'
+      mesh_range:
+        description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
+        default: '0:20'
+      tools:
+        description: 'Comma separated: quadwild, ours (ours is also in quad-reference.yml)'
+        default: 'quadwild'
+      edge:
+        description: 'Target edge relative to the bounding box diagonal'
+        default: '0.04'
+      timeout_s:
+        description: 'Timeout per mesh and tool in seconds (QuadWild: both binaries and the calibration pass together)'
+        default: '600'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quad-quadwild
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.m.outputs.shards }}
+    steps:
+      - id: m
+        env:
+          SHARDS: ${{ inputs.shards }}
+          TOOLS: ${{ inputs.tools }}
+          RANGE: ${{ inputs.mesh_range }}
+          EDGE: ${{ inputs.edge }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
+          [[ "$TOOLS" =~ ^(ours|quadwild)(,(ours|quadwild))*$ ]] || { echo "tools: quadwild, ours"; exit 1; }
+          [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
+          [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
+          [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
+          echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark
+        run: |
+          dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
+          grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
+          grep -q 'def run_quadwild' benchmarks/MeshRepairBenchmark/quad_reference.py || { echo "::error::ref lacks the QuadWild driver"; exit 1; }
+          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+      - name: cmake below 4 (old submodule projects set cmake policies that cmake 4 removed)
+        if: ${{ contains(inputs.tools, 'quadwild') }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/cm"
+          "$RUNNER_TEMP/cm/bin/pip" install -q 'cmake<4'
+          echo "$RUNNER_TEMP/cm/bin" >> "$GITHUB_PATH"
+      - name: Build QuadWild (cgg-bern/quadwild-bimdf, GPL-3, black box; README build, no Gurobi)
+        if: ${{ contains(inputs.tools, 'quadwild') }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libboost-dev libeigen3-dev libblas-dev liblapack-dev
+          git clone -q https://github.com/cgg-bern/quadwild-bimdf "$RUNNER_TEMP/qw"
+          git -C "$RUNNER_TEMP/qw" checkout -q 656286bf99887c428fe908868979f3875d1f35a7   # pinned (main, 2026-12-15)
+          git -C "$RUNNER_TEMP/qw" submodule update -q --init --recursive
+          git -C "$RUNNER_TEMP/qw" rev-parse HEAD | sed 's/^/quadwild-bimdf /' >> lib_sha.txt
+          git -C "$RUNNER_TEMP/qw" submodule status --recursive | sed 's/^/quadwild-bimdf submodule /' >> lib_sha.txt
+          { cmake --version | head -1; gcc --version | head -1; } >> lib_sha.txt
+          cmake -S "$RUNNER_TEMP/qw" -B "$RUNNER_TEMP/qw/build" -DCMAKE_BUILD_TYPE=Release -DSATSUMA_ENABLE_BLOSSOM5=0 \
+            -DQUADRETOPOLOGY_WITH_GUROBI=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build "$RUNNER_TEMP/qw/build" -j "$(nproc)"
+          ls -l "$RUNNER_TEMP/qw/build/Build/bin/quadwild" "$RUNNER_TEMP/qw/build/Build/bin/quad_from_patches"
+          echo "--- usage text of the binaries (no arguments) ---"
+          "$RUNNER_TEMP/qw/build/Build/bin/quadwild" 2>&1 | head -30 || true
+          "$RUNNER_TEMP/qw/build/Build/bin/quad_from_patches" 2>&1 | head -30 || true
+          echo "QUADWILD_DIR=$RUNNER_TEMP/qw" >> "$GITHUB_ENV"
+      - name: Canary (procedural sphere and box must give a closed quad mesh)
+        if: ${{ contains(inputs.tools, 'quadwild') }}
+        run: |
+          python3 -I benchmarks/MeshRepairBenchmark/quad_reference.py canary "$RUNNER_TEMP/canary" --edge 0.1 --timeout 300
+          rm -rf "$RUNNER_TEMP/canary"   # no mesh is kept or uploaded
+      - name: Select and fetch the shard's meshes
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.shards }}
+          RANGE: ${{ inputs.mesh_range }}
+        run: |
+          cd benchmarks/MeshRepairBenchmark
+          python3 alpha_defaults.py select cases/quad_thingi_list850.txt "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
+          wc -l < "$RUNNER_TEMP/ids.txt"
+          python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt"
+      - name: Run the tools
+        env:
+          TOOLS: ${{ inputs.tools }}
+          EDGE: ${{ inputs.edge }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          [ -s "$RUNNER_TEMP/ids.txt" ] || { echo "empty shard"; exit 0; }
+          python3 benchmarks/MeshRepairBenchmark/quad_reference.py run "$RUNNER_TEMP/ids.txt" "$GITHUB_WORKSPACE/out" \
+            --tools "$TOOLS" --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min "$((310 - 3 * TIMEOUT_S / 60))"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            out/
+            lib_sha.txt
+
+  publish:
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write   # the data branch runs/quad-quadwild
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false   # the push step gets the token itself
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+          pattern: shard-*
+      - name: Merge and report
+        run: |
+          B=benchmarks/MeshRepairBenchmark
+          ls -d art/shard-*/out > /dev/null   # no shard artifact: fail
+          python3 $B/quad_reference.py merge merged art/shard-*/out
+          cp art/shard-0/lib_sha.txt merged/lib_sha.txt 2>/dev/null || true
+          python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
+          cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged
+          path: merged/
+      - name: Raw rows and summary to runs/quad-quadwild
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          cp -r merged "$RUNNER_TEMP/merged"
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" runs/quad-quadwild > /dev/null; then
+            git fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-quadwild:refs/remotes/data/quad-quadwild
+            git checkout -q -B runs/quad-quadwild refs/remotes/data/quad-quadwild
+          else
+            git checkout -q --orphan runs/quad-quadwild
+            git rm -rqf .
+          fi
+          mkdir -p "run-$GITHUB_RUN_ID"
+          cp -r "$RUNNER_TEMP"/merged/. "run-$GITHUB_RUN_ID"/
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "quad-quadwild: run $GITHUB_RUN_ID (raw rows and summary)"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" runs/quad-quadwild
