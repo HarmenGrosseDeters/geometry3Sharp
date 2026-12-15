@@ -430,7 +430,9 @@ namespace LigniteDesktop
             for (int pass = 0; pass < 3 && line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit; ++pass) TerrainPlanner.GradeBeltLine(this, line);
             EarthworkTag = tag;
         }
-        List<int> EnforceProtectedLines(HashSet<int> touched)
+        /// <summary> belt repairs inside terrain edits, by the edit that triggered them (CarveSector, DumpHeap, GradeCorridor ...) </summary>
+        public readonly Dictionary<string, int> ProtectedRepairsBySource = new Dictionary<string, int>();
+        List<int> EnforceProtectedLines(HashSet<int> touched, [System.Runtime.CompilerServices.CallerMemberName] string source = null)
         {
             var res = new List<int>(touched);
             if (_enforcing || _protectedLines.Count == 0) return res;
@@ -453,6 +455,8 @@ namespace LigniteDesktop
                             if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
                         }
                         ++ProtectedLineRepairs;
+                        string key = (source ?? "?") + (EarthworkTag != null ? " [" + EarthworkTag + "]" : "");
+                        ProtectedRepairsBySource.TryGetValue(key, out int nrep); ProtectedRepairsBySource[key] = nrep + 1;
                         foreach (var other in _protectedLines) if (!ReferenceEquals(other, line) && other.Count >= 2 && LineInTiles(other, changed)) next.Add(other);
                     }
                     dirty = next;

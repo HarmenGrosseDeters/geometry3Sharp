@@ -1421,6 +1421,22 @@ namespace geometry3Sharp.Tests
             else Assert.True(range > AutoExcavatorUnit.StandRangeLimitM, $"canary: without the protection the belt grading must tilt the stand (range {range:F2} m)");
         }
 
+        /// <summary> I2 to a fixed point: the repair of one belt cuts into the ground beside a second belt that was within the limit, so the second one has to be repaired as well within the same edit. </summary>
+        [Fact]
+        public void I2_RepairingOneBelt_ThatBreaksAnotherBelt_RepairsTheOtherToo()
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + 0.4 * x);   // 21.8 degrees along x
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+            var beltB = new List<Vector2> { new Vector2(450f, 525f), new Vector2(450f, 700f) };      // along the contour: level, starts 25 m beside belt A (inside the reach of its batters), registered first, so it is checked before A is repaired
+            var beltA = new List<Vector2> { new Vector2(300f, 500f), new Vector2(600f, 500f) };      // straight up the slope: steeper than the belt limit
+            store.ProtectLine(beltB); store.ProtectLine(beltA);
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, beltB) <= limit);
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, beltA) > limit, "belt A must start above the limit");
+            store.DumpHeap(320.0, 420.0, 2000.0, 0.7, out _);   // any edit in the tile makes the store check the lines
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, beltA) <= limit, $"belt A {TerrainPlanner.MaxGradeDeg(store, beltA):F1} deg");
+            Assert.True(TerrainPlanner.MaxGradeDeg(store, beltB) <= limit, $"belt B {TerrainPlanner.MaxGradeDeg(store, beltB):F1} deg after the repair of belt A");
+        }
+
         /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>
         [Fact]
         public void I2b_TheBridgeRule_RefusesAMoveThatMakesTheBridgeTooSteep_AndAllowsEverythingElse()
