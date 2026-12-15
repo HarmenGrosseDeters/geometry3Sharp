@@ -2870,6 +2870,8 @@ namespace LigniteDesktop
         internal sealed class Profile
         {
             public double H, Beta, Gamma, Cu, Floor;
+            /// <summary> Effective friction angle in degrees and pore-pressure ratio u / (gamma h): used by <see cref="BishopCircle"/> only (the Spencer and moment routines are phi = 0). Cu then means the effective cohesion. </summary>
+            public double PhiDeg, Ru;
             public double Toe => H / Math.Tan(Beta);
             public double Ground(double x) => x <= 0 ? H : (x >= Toe ? 0 : H - x * Math.Tan(Beta));
         }
@@ -3024,9 +3026,43 @@ namespace LigniteDesktop
             return moment > 0 ? p.Cu * r * r * (a1 - a0) / moment : double.NaN;
         }
 
-        /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
-        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best)
+        /// <summary> Bishop simplified factor of a circle for an effective-stress soil (c = Cu, phi = PhiDeg, pore-pressure ratio Ru): F = sum[(c b + (W - u b) tan phi) / m_alpha] / sum[W sin alpha], m_alpha = cos alpha + sin alpha tan phi / F,
+        /// vertical slices, u = Ru gamma h. NaN for an arc that is not a graph over x, or when the iteration does not converge. With PhiDeg = 0 it equals <see cref="CircleMomentFactor"/> up to the slicing. </summary>
+        internal static double BishopCircle(Profile p, double cx, double cz, double r, int n = 300)
         {
+            if (cz - r < p.Floor || !ArcRun(p, cx, cz, r, out double a0, out double a1)) return double.NaN;
+            double xa = cx + r * Math.Sin(a0), xb = cx + r * Math.Sin(a1);
+            if (!(xb > xa) || Math.Abs(a0) > Math.PI / 2 || Math.Abs(a1) > Math.PI / 2) return double.NaN;   // lower half circle only (graph over x)
+            double b = (xb - xa) / n, tanPhi = Math.Tan(p.PhiDeg * Math.PI / 180.0);
+            var W = new double[n]; var sa = new double[n]; var ca = new double[n]; var cb = new double[n];
+            double drive = 0;
+            for (int i = 0; i < n; i++)
+            {
+                double xm = xa + (i + 0.5) * b, dz = Math.Sqrt(Math.Max(0, r * r - (xm - cx) * (xm - cx))), z = cz - dz;
+                double h = p.Ground(xm) - z;
+                if (!(h > 0)) return double.NaN;
+                W[i] = p.Gamma * h * b; sa[i] = (cx - xm) / r; ca[i] = dz / r;     // sliding toward +x: mass left of the centre drives
+                cb[i] = p.Cu * b + (W[i] - p.Ru * p.Gamma * h * b) * tanPhi;
+                drive += W[i] * sa[i];
+            }
+            if (!(drive > 0)) return double.NaN;
+            double F = 1.5;
+            for (int it = 0; it < 100; it++)
+            {
+                double res = 0;
+                for (int i = 0; i < n; i++) res += cb[i] / (ca[i] + sa[i] * tanPhi / F);
+                double Fn = res / drive;
+                if (!(Fn > 0)) return double.NaN;
+                if (Math.Abs(Fn - F) < 1e-9) return Fn;
+                F = Fn;
+            }
+            return double.NaN;
+        }
+
+        /// <summary> Minimum moment factor over circles: coarse grid (centre and radius), then Nelder-Mead from the 12 best well-separated grid cells (the factor is not smooth where the arc changes its exit). Returns the polyline of the best circle whose arc is a graph over x (the start of the non-circular search). </summary>
+        internal static double MinimiseCircular(Profile p, out List<(double x, double z)> best, Func<Profile, double, double, double, int, double> factor = null)
+        {
+            factor ??= CircleMomentFactor;
             best = null; double bestF = double.PositiveInfinity, bestMono = double.PositiveInfinity;
             double step = p.H / 4;
             var cells = new List<(double F, double cx, double cz, double r)>();
@@ -3036,7 +3072,7 @@ namespace LigniteDesktop
                     {
                         double cx = -2 * p.H + i * step, cz = 0.1 * p.H + j * step, r = 0.5 * p.H + k * step;
                         if (cz - r < p.Floor) continue;
-                        double F = CircleMomentFactor(p, cx, cz, r, 120);
+                        double F = factor(p, cx, cz, r, 120);
                         if (!double.IsNaN(F)) cells.Add((F, cx, cz, r));
                     }
             cells.Sort((u, v) => u.F.CompareTo(v.F));
@@ -3051,7 +3087,7 @@ namespace LigniteDesktop
             double Eval(double[] v)
             {
                 if (v[2] <= 0) return 1e9;
-                double F = CircleMomentFactor(p, v[0], v[1], v[2], 600);
+                double F = factor(p, v[0], v[1], v[2], 600);
                 return double.IsNaN(F) ? 1e9 : F;
             }
             foreach (var s in starts)

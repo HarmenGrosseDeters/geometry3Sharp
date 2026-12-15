@@ -452,6 +452,8 @@ namespace geometry3Sharp.Tests
             return xs.ToArray();
         }
 
+        internal static TetMesh3 SlopeMeshGradedForSection19(double H, double betaDeg, double D, double hMin, double hMax, double behindH, double frontH) => SlopeMeshGraded(H, betaDeg, D, hMin, hMax, behindH, frontH);
+
         static TetMesh3 SlopeMeshGraded(double H, double betaDeg, double D, double hMin, double hMax, double behindH = 2, double frontH = 4)
         {
             double run = betaDeg >= 89.9 ? 0.0 : H / Math.Tan(betaDeg * Math.PI / 180.0);
@@ -560,6 +562,41 @@ namespace geometry3Sharp.Tests
                         Console.WriteLine($"S17b res {rt} hMin {h}: F={r.f:F4} ({(r.f / spencer - 1) * 100:+0.0;-0.0} % over Spencer) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                     }
             }
+        }
+
+        // Section 18.4 diagnosis: element quality of the slab meshes. G3_E1_PROBE=8, G3_E1_H = hMin list, G3_S18_DEPTH.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void SlabMeshQuality_Section18_4()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "8") return;
+            foreach (double h in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "0.625").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))
+                foreach (int k in (Environment.GetEnvironmentVariable("G3_S18_DEPTHS") ?? "1,2,3").Split(',').Select(int.Parse))
+                {
+                    var mesh = SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8);
+                    double maxAspect = 0, minVol = double.MaxValue, maxVol = 0; int bad = 0, isolated = 0;
+                    var used = new bool[mesh.Vertices.Count];
+                    foreach (var t in mesh.Tets)
+                    {
+                        var P = new[] { mesh.Vertices[t.a], mesh.Vertices[t.b], mesh.Vertices[t.c], mesh.Vertices[t.d] };
+                        foreach (int v in new[] { t.a, t.b, t.c, t.d }) used[v] = true;
+                        double vol = Math.Abs((P[1] - P[0]).Cross(P[2] - P[0]).Dot(P[3] - P[0])) / 6.0, le = 0, fa = 0;
+                        for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) le = Math.Max(le, P[i].Distance(P[j]));
+                        int[][] F = { new[] { 0, 1, 2 }, new[] { 0, 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 2, 3 } };
+                        foreach (var f in F) fa = Math.Max(fa, 0.5 * (P[f[1]] - P[f[0]]).Cross(P[f[2]] - P[f[0]]).Length);
+                        double alt = 3 * vol / fa, aspect = le / Math.Max(alt, 1e-30);
+                        maxAspect = Math.Max(maxAspect, aspect); minVol = Math.Min(minVol, vol); maxVol = Math.Max(maxVol, vol);
+                        if (aspect > 30) bad++;
+                    }
+                    foreach (bool u in used) if (!u) isolated++;
+                    if (Environment.GetEnvironmentVariable("G3_S18_SOLVE") == "1")
+                    {
+                        var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+                        var rr = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, int.Parse(Environment.GetEnvironmentVariable("G3_S18_MAXIT") ?? "300"), 1e-3, double.Parse(Environment.GetEnvironmentVariable("G3_S18_FTOL") ?? "0.05", System.Globalization.CultureInfo.InvariantCulture), false, 0.0, 1);
+                        Console.WriteLine($"S184 solve depth {k} hMin {h}: ok={rr.Ok} F={rr.StrengthReductionFactor} it={rr.Iterations} degenerate={rr.DegenerateTetCount} factFailed={rr.FactorizationFailed} err={rr.Error} ms={rr.SolveMs:F0}");
+                    }
+                    Console.WriteLine($"S184 depth {k} hMin {h}: tets {mesh.Tets.Count} verts {mesh.Vertices.Count} unused verts {isolated} max aspect {maxAspect:F1} aspect>30: {bad} vol {minVol:E2}..{maxVol:E2} ratio {maxVol / minVol:E1}");
+                }
         }
 
         // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).
@@ -1073,6 +1110,90 @@ namespace geometry3Sharp.Tests
             // 16.3 H1 (non-circular at most 2 % below circular) and H2 (within [1.53, 1.62]) hold; H3 is judged against the FE values in section 16.7
             Assert.InRange(Fn / Fc, 0.98, 1.0);
             Assert.InRange(Fn, 1.53, 1.62);
+        }
+    }
+    /// <summary> Section 19 of GEOTECH_ORACLES.md: pore pressure, Bishop simplified reference. </summary>
+    public class BishopPoreReferenceTests
+    {
+        static LimitEquilibrium.Profile Slope(double ru, double phi = 25) => new LimitEquilibrium.Profile { H = 10, Beta = Math.Atan(0.5), Gamma = 20, Cu = 10, Floor = -10, PhiDeg = phi, Ru = ru };
+
+        [Fact]
+        public void Canary_Phi0_BishopEqualsTheMomentFactor()
+        {
+            var p = new LimitEquilibrium.Profile { H = 10, Beta = 10 * Math.PI / 180, Gamma = 20, Cu = 40, Floor = -10 };
+            double cx = 29, cz = 42, r = 52;
+            double fm = LimitEquilibrium.CircleMomentFactor(p, cx, cz, r), fb = LimitEquilibrium.BishopCircle(p, cx, cz, r);
+            Assert.False(double.IsNaN(fm) || double.IsNaN(fb));
+            Assert.InRange(fb / fm, 0.997, 1.003);
+        }
+
+        [Fact]
+        public void Canary_FactorFallsWithPorePressureRatio()
+        {
+            double prev = double.MaxValue;
+            foreach (double ru in new[] { 0.0, 0.15, 0.3, 0.45 })
+            {
+                double f = LimitEquilibrium.BishopCircle(Slope(ru), 5, 18, 22);
+                Assert.False(double.IsNaN(f));
+                Assert.True(f < prev); prev = f;
+            }
+        }
+
+        [Fact]
+        public void Canary_FixedCircle_MatchesTheIndependentScript()
+        {
+            // value from a separately written Python script (same slope, circle centre (5, 18), r = 22, ru = 0.3, 2000 slices)
+            double f = LimitEquilibrium.BishopCircle(Slope(0.3), 5, 18, 22, 2000);
+            Assert.InRange(f / PINNED_FIXED_CIRCLE, 0.995, 1.005);
+        }
+        const double PINNED_FIXED_CIRCLE = 2.1064;
+
+        [Fact]
+        public void Canary_FixedCircle_AgainstTheExistingColumnMethods_BishopJanbuHovland()
+        {
+            // A separately written implementation (3D columns, earlier code) on the same circle: c 10, phi 25, gamma 20, u = 0.3 gamma h, slope 2:1, centre (5, 18), r 22, wide prism
+            double cx = 5, cz = 18, r = 22, ru = 0.3, gamma = 20;
+            Func<double, double> zt = x => x <= 0 ? 10.0 : x >= 20 ? 0.0 : 10.0 - 0.5 * x;
+            Func<double, double> zbCirc = x => { double d = r * r - (x - cx) * (x - cx); return d <= 0 ? 1e9 : cz - Math.Sqrt(d); };
+            var res = SlopeStability3D.EvaluateColumns3D(-18, 0, 24, 8, 840, 2, (x, y) => zt(x), (x, y) => Math.Min(zt(x), zbCirc(x)), 0.0,
+                (_, _, _) => (gamma, 10.0, 25.0), (x, y, zb) => ru * gamma * Math.Max(0.0, zt(x) - zb), DesignSituation.Transient_BS_T);
+            Assert.True(res.BishopConverged);
+            double mine = LimitEquilibrium.BishopCircle(Slope(ru), cx, cz, r, 2000);
+            Console.WriteLine($"S19 columns: Bishop {res.BishopFs:F4} Janbu {res.JanbuFs:F4} Hovland {res.HovlandFs:F4}; BishopCircle {mine:F4}");
+            Assert.InRange(mine / res.BishopFs, 0.985, 1.015);
+            Assert.InRange(res.JanbuFs / mine, 0.85, 1.15);   // a different method (force equilibrium, Janbu correction): sanity band only
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void FePorePressure_AgainstBishop_Section19()
+        {
+            // Nightly: two P2 solves of about 3100 tets take about 1.5 minutes (the run is the check). G3_E1_H overrides the mesh list for probing.
+            foreach (double hMin in (Environment.GetEnvironmentVariable("G3_E1_H") ?? "1.25").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)))
+            {
+                double[] fe = new double[2], lem = new double[2]; int k = 0;
+                foreach (double ru in new[] { 0.0, 0.3 })
+                {
+                    double H = 10, beta = Math.Atan(0.5), run = H / Math.Tan(beta), xCrest = 4 * H, toeZ = H, lz = 2 * H;
+                    var mesh = MineGeotechOracleTests.SlopeMeshGradedForSection19(H, beta * 180 / Math.PI, 1.0, hMin, 5.0, 4, 8);
+                    var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 10.0, 25.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+                    var pore = new double[mesh.Vertices.Count];
+                    for (int i = 0; i < pore.Length; i++)
+                    {
+                        var v = mesh.Vertices[i];
+                        double ground = v.x <= xCrest ? lz : v.x >= xCrest + run ? toeZ : lz - (v.x - xCrest) * H / run;
+                        pore[i] = ru * 20.0 * Math.Max(0.0, ground - v.z);
+                    }
+                    var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, pore, 4000, 1e-3, 0.01, false, 50.0, 4);
+                    fe[k] = r.StrengthReductionFactor;
+                    lem[k] = LimitEquilibrium.MinimiseCircular(Slope(ru), out _, LimitEquilibrium.BishopCircle);
+                    Console.WriteLine($"S19 hMin {hMin} ru {ru}: FE {fe[k]:F4} (ok={r.Ok}, it={r.Iterations}, tets={mesh.Tets.Count}) Bishop min {lem[k]:F4} ratio {fe[k] / lem[k]:F3}");
+                    k++;
+                }
+                double dRatio = (fe[1] / fe[0] - 1) / (lem[1] / lem[0] - 1);
+                Console.WriteLine($"S19 hMin {hMin}: dF/F FE {fe[1] / fe[0] - 1:F3} Bishop {lem[1] / lem[0] - 1:F3} ratio {dRatio:F2}");
+                if (hMin <= 1.25) { Assert.InRange(fe[0] / lem[0], 0.92, 1.08); Assert.InRange(dRatio, 0.7, 1.4); }   // registered H1 and H2 (section 19)
+            }
         }
     }
 }
