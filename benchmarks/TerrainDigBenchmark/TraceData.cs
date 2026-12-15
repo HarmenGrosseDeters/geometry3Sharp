@@ -87,6 +87,7 @@ static class Thresholds
     public const double BlockedFrac6h = 0.15;                                 // belt-interlock stop share of one excavator over 6 h
     public const double RoutingDeviation24h = 0.25;                           // |share received - share dug by the assigned excavators|
     public const double CutCollapseFrac = 0.30; public const double CutStopHours = 3;
+    public const double VolumeCollapseFrac = 0.30;                            // added after the 240 h run showed cut counts burst (see the design note)
     public const double RefusalFrac6h = 0.25; public const int RefusalMinCuts = 20; public const double UnreachablePerHour = 5;
     public const int FinMinCells = 8; public const double FinDensityVsBaseline = 5;
     public const double SpreaderIdleMinPendingM3 = 100;                       // set after the first 24 h run (8 m3 held between two batches fired it three times); see the design note

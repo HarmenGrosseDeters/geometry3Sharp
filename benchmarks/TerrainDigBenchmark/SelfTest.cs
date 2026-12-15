@@ -37,6 +37,7 @@ static class SelfTest
         ("belt-interlock-stop", t => { foreach (var e in t.Exc.Where(e => e.Id == "Bagger_3")) e.BlockedS = e.T * 0.4; }),
         ("routing-imbalance", t => { foreach (var s in t.Spr.Where(s => s.Id == "Absetzer_1")) s.ReceivedBank = s.T / 3600 * 100; }),
         ("cut-rate-collapse", t => t.Cuts.RemoveAll(c => c.T > 30 * 3600 && c.Seq % 10 != 0)),
+        ("volume-collapse", t => { foreach (var c in t.Cuts.Where(c => c.T > 30 * 3600)) c.ExactM3 = 20; }),
         ("digging-stopped", t => t.Cuts.RemoveAll(c => c.T > 30 * 3600 && c.T < 36 * 3600)),
         ("refusal-rate", t => { foreach (var c in t.Cuts.Where(c => c.T > 24 * 3600 && c.Seq % 2 == 0)) { c.Refused = true; c.Reason = "overhang 12.5 m2 over the cut"; } }),
         ("unreachable-strips", t => { foreach (var g in t.Global) g.Unreachable = (long)(g.T / 3600 * 40); }),

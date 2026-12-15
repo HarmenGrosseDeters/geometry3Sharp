@@ -11,7 +11,7 @@ static class AnomalyDetectors
     {
         var all = new List<Anomaly>();
         all.AddRange(NoFillRoom(tr)); all.AddRange(SpreaderStuck(tr)); all.AddRange(OutsideBasin(tr)); all.AddRange(Stripes(tr));
-        all.AddRange(BufferFull(tr)); all.AddRange(Routing(tr)); all.AddRange(CutRate(tr)); all.AddRange(Refusals(tr)); all.AddRange(Fins(tr));
+        all.AddRange(BufferFull(tr)); all.AddRange(Routing(tr)); all.AddRange(CutRate(tr)); all.AddRange(VolumeCollapse(tr)); all.AddRange(Refusals(tr)); all.AddRange(Fins(tr));
         all.AddRange(StatusMismatch(tr)); all.AddRange(Idle(tr)); all.AddRange(Material(tr));
         return all.OrderBy(a => a.T).ThenBy(a => a.Detector).ToList();
     }
@@ -140,6 +140,21 @@ static class AnomalyDetectors
                 bool someoneAble = tr.Exc.Any(e => Math.Abs(e.T - t) < tr.IntervalS && !e.Down && !e.Blocked);
                 hits.Add(A("digging-stopped", someoneAble ? "critical" : "warn", "all", t, double.NaN, double.NaN, $"no cut for {CutStopHours:F0} h" + (someoneAble ? " although an excavator was up and not blocked" : " (all excavators down or blocked)")));
             }
+        }
+        return Dedupe(hits, 6);
+    }
+
+    // volume companion of the cut-rate detector: cuts come in bursts (a refusal burst is hundreds of cuts an hour), the mined volume does not
+    public static IEnumerable<Anomaly> VolumeCollapse(Trace tr)
+    {
+        var hits = new List<Anomaly>();
+        if (tr.Cuts.Count == 0) return hits;
+        double end = tr.Cuts.Max(c => c.T), peak = 0;
+        for (double t = 12 * 3600; t <= end + 1; t += 3600) {
+            double v = tr.Cuts.Where(c => c.T > t - 12 * 3600 && c.T <= t && !c.Refused && !c.FellBack).Sum(c => c.ExactM3) / 12;
+            if (t >= 24 * 3600 && peak > 0 && v < VolumeCollapseFrac * peak)
+                hits.Add(A("volume-collapse", "critical", "all", t, double.NaN, double.NaN, $"{v:F0} m3/h mined over the last 12 h, {100 * v / peak:F0} % of the earlier peak {peak:F0} m3/h (limit {100 * VolumeCollapseFrac:F0} %)"));
+            peak = Math.Max(peak, v);
         }
         return Dedupe(hits, 6);
     }
