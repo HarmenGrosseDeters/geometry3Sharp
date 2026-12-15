@@ -4,6 +4,7 @@
 // Usage:
 //   dotnet run -c Release --project benchmarks/MeshOffsetBenchmark -- [repetitions (default 3)] [serial]
 //   dotnet run -c Release --project benchmarks/MeshOffsetBenchmark -- certify [repetitions (default 3)] [serial]
+//   dotnet run -c Release --project benchmarks/MeshOffsetBenchmark -- thin [repetitions (default 3)] [serial]   (cost of the thin-part refinements, guide claim of docs/guides/contouring-and-offsets.md)
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -40,6 +41,36 @@ static class Program
         };
         mc.Generate();
         return mc.Mesh;
+    }
+
+    // The thin-part cost claim of the guide: the box 0.5 x 0.35 x 0.25 inset until a thin plate is left (found after a refinement) and
+    // the near-limit empty case (refinement budget on / off), against the inset that needs no refinement.
+    const double RC = 0.05;                                         // the first grid of the near-limit case: about 0.4 million nodes
+    static void RunThin(int reps, bool parallel)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        DMesh3 box() => new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)) }.Generate().MakeDMesh();
+        var cases = new (string, double, Action<MeshOffset>)[] {
+            ("no refinement needed", -0.2, o => { }),
+            ("found after a refinement (0.235)", -0.235, o => o.RetryAtSuggestedCell = false),
+            ("found after a refinement (0.245, thin 0.01)", -0.245, o => o.RetryAtSuggestedCell = false),
+            ("near-limit empty, default budget", -0.252, o => { o.MaxStoredNodes = 1; o.RetryAtSuggestedCell = false; o.RelativeCellSize = RC; }),
+            ("near-limit empty, budget 1 billion", -0.252, o => { o.MaxStoredNodes = 1; o.RetryAtSuggestedCell = false; o.MaxRefinementNodes = 1000000000; o.RelativeCellSize = RC; }),
+        };
+        Console.WriteLine($"# MeshOffset thin-part cost, {Environment.ProcessorCount} threads{(parallel ? "" : " (serial)")}, median of {reps}");
+        Console.WriteLine("| case | d | ms | status | used cell | tris |");
+        Console.WriteLine("|---|---:|---:|---|---:|---:|");
+        foreach (var (name, d, setup) in cases) {
+            var times = new List<double>();
+            MeshOffset o = null;
+            for (int r = 0; r < reps; ++r) {
+                o = new MeshOffset(box(), d) { UseParallel = parallel };
+                setup(o);
+                var sw = Stopwatch.StartNew(); o.Compute(); times.Add(sw.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            Console.WriteLine(string.Format(inv, "| {0} | {1} | {2:F0} | {3} | {4:G4} | {5} |", name, d, times[reps / 2], o.ResultStatus, o.UsedCellSize, o.Result?.TriangleCount ?? 0));
+        }
     }
 
     static void RunCertify(int reps, bool parallel)
@@ -94,6 +125,10 @@ static class Program
 
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "thin") {
+            RunThin(args.Length > 1 ? int.Parse(args[1]) : 3, !(args.Length > 2 && args[2] == "serial"));
+            return;
+        }
         if (args.Length > 0 && args[0] == "certify") {
             int creps = args.Length > 1 ? int.Parse(args[1]) : 3;
             bool cpar = !(args.Length > 2 && args[2] == "serial");
