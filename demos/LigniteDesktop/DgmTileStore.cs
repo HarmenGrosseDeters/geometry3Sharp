@@ -376,7 +376,7 @@ namespace LigniteDesktop
         double FaceLimitTan(double x, double y, double toeZ, double heightM)
         {
             double deg = MaxCutSlopeDeg;
-            if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d > 0.0) deg = Math.Min(deg, d); }
+            if (StableFaceDegFunc != null) { double d = StableFaceDegFunc(x, y, toeZ, heightM); if (double.IsFinite(d) && d >= 0.0) deg = Math.Min(deg, Math.Max(d, 10.0)); }   // 0 = no angle holds: the flattest angle the check searches (10 degrees)
             return Math.Tan(deg * Math.PI / 180.0);
         }
         /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>

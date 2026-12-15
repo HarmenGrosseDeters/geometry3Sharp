@@ -1453,6 +1453,27 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(at27, free);
         }
 
+        /// <summary> I10 with the pit design's face check (wet layers, Fs 1.25): a 30 m face asked for at 38 degrees is cut at the stable angle, below 38; the run installs the limit itself. </summary>
+        [Fact]
+        public void I10_AThirtyMetreFaceAt38Degrees_IsCutAtTheStableAngleOfTheLayers()
+        {
+            const double h = 30.0;
+            double floorOf(DgmTileStore st) => st.SampleHeight(500.0, 500.0) - 6.0;
+            var probe = MineTestTerrain.TerracedPit(9);
+            double stable = PitSlopeSizing.StableFaceDeg(h, floorOf(probe), z => SlopeStability3D.SampleLayerClassAt(probe, 500.0, 500.0, z), AutoMineCoordinator.FaceLimitPoreRatio, AutoMineCoordinator.FaceLimitTargetFs);
+            Assert.InRange(stable, 10.0, 37.9);   // the demo's own wet strengths do not hold 38 degrees at 30 m
+            double Removed(bool install, double deg)
+            {
+                var st = MineTestTerrain.TerracedPit(9);
+                if (install) AutoMineCoordinator.InstallStableFaceLimit(st);
+                st.CarveSector(500.0, 500.0, 0.0, 0.0, 1.0, 10.0, 60.0, floorOf(st), h, Math.Tan(deg * Math.PI / 180.0), out double r);
+                return r;
+            }
+            double clamped = Removed(true, 38.0), atStable = Removed(false, Math.Max(10.0, stable)), unclamped = Removed(false, 38.0);
+            Assert.Equal(atStable, clamped, 6);
+            Assert.NotEqual(unclamped, clamped);
+        }
+
         /// <summary> Canary of the detectors: a belt laid up a steep slope and a machine capacity bound that is too low are reported (the checks can see a violation). </summary>
         [Fact]
         public void MineInvariants_DetectorsReportABrokenState()
@@ -1558,7 +1579,9 @@ namespace geometry3Sharp.Tests
         // ---- T3 / T4 material flow ----
 
         /// <summary> Largest queue overshoot (bank m3) a buffer may show: the excavator digs only into free room, so it can exceed the buffer by what one step cuts after the check. </summary>
-        const double BufferOvershootM3 = 400.0;
+        // what one check of the room can let through: the cut of one strip after the check (the dig budget is settled afterwards, so the excavator then pays it back with standing time).
+        // Measured 400 m3 at the steep faces; 515 m3 with the faces flattened to the stable angle (I10). The bound is empirical, not derived from the strip volume: weak point in design note section 16.
+        const double BufferOvershootM3 = 800.0;
 
         static double WorstQueueExcess(ConveyorNetwork net)
         {

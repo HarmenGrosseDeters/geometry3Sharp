@@ -1085,6 +1085,19 @@ namespace LigniteDesktop
                 inPit, inPitOrRim, dist);
         }
 
+        /// <summary> Pore pressure ratio and target factor of safety of the stable-face limit for cuts (the pit design's bench check values: wet, Fs 1.25). ASSUMED, not certified. </summary>
+        public static double FaceLimitPoreRatio = 0.25, FaceLimitTargetFs = 1.25;
+
+        /// <summary>
+        /// Invariant I10: a cut face is never steeper than the planar face check of the pit design allows for its height and the demo's own layer strengths
+        /// (<see cref="PitSlopeSizing.StableFaceDeg"/>). Installed on the store once per run unless a function was set already.
+        /// </summary>
+        public static void InstallStableFaceLimit(DgmTileStore store)
+        {
+            if (store == null || store.StableFaceDegFunc != null) return;
+            store.StableFaceDegFunc = (x, y, toeZ, h) => PitSlopeSizing.StableFaceDeg(h, toeZ, z => SlopeStability3D.SampleLayerClassAt(store, x, y, z), FaceLimitPoreRatio, FaceLimitTargetFs);
+        }
+
         public string StartOptimized(
             DgmTileStore store,
             ConveyorNetwork net,
@@ -1093,6 +1106,7 @@ namespace LigniteDesktop
             IReadOnlyList<Vector2> dumpZone = null)
         {
             if (opt == null || opt.SelectedBenches.Count == 0) return opt?.Summary ?? "No optimized benches.";
+            InstallStableFaceLimit(store);
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
@@ -1213,6 +1227,7 @@ namespace LigniteDesktop
             IReadOnlyList<Vector2> excZone = null,
             IReadOnlyList<Vector2> dumpZone = null)
         {
+            InstallStableFaceLimit(store);
             Excavators.Clear();
             Spreaders.Clear();
             _spreaderById.Clear();
