@@ -948,6 +948,13 @@ namespace gs
         internal bool PassThroughFellBack { get; private set; }
         /// <summary> (tests) called with the result of the others before it is checked against the passed parts (the geometry of the solidify and the wrap grows by about a cell) </summary>
         internal Action<DMesh3> PassThroughTestHook;
+        void probe_capture(string name, DMesh3 m)
+        {   // (PROBE of #2602) in the caller's frame
+            if (ProbeCapture == null) return;
+            var c = new DMesh3(m);
+            if (frameScale != 1) MeshRepairMetrics.ScaleVertices(c, 1 / frameScale);
+            ProbeCapture(name, c);
+        }
         public static Action<string, DMesh3> ProbeCapture;   // (PROBE of #2602, not for merge)
         /// <summary> (tests) called with the wrapped mesh in apply_core right before the AlphaWrap clean check </summary>
         internal Action<DMesh3> AfterAlphaWrapTestHook;
@@ -3206,7 +3213,7 @@ namespace gs
             // closed components of numerically zero volume (#1983, the rule of #1067), eg an open sheet that the repair stage capped with a
             // flat fill: exactly flat in one frame, a sub-ulp sliver in a rotated one, so its fate depended on the frame
             m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
-            ProbeCapture?.Invoke("exact_in", m);   // (PROBE of #2602)
+            probe_capture("exact_in", m);   // (PROBE of #2602)
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
             if (closed == false) {
@@ -3242,7 +3249,7 @@ namespace gs
                     PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
-                if (res != null) ProbeCapture?.Invoke("resolve_r" + round, res);   // (PROBE of #2602)
+                if (res != null) probe_capture("resolve_r" + round, res);   // (PROBE of #2602)
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
