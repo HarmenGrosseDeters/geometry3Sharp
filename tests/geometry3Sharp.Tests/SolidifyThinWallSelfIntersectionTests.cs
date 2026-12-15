@@ -1,0 +1,129 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #2665: the plain contour at 64 cells self-intersected on walls thinner than about a cell and returned true with such a mesh, against the
+    /// documented "closed, manifold, self-intersection-free". Now an exact check of the result, one run at half the cell, and else a refusal
+    /// (SelfIntersectingResult). The canaries are seeded random thin tilted boxes (walls 0.15 to 1.35 cells), 120 scenes of seed 7: scene 86 self-intersects at
+    /// 64 cells and is clean at 128; scene 4 self-intersects at both. Every other scene of the sweep is unchanged.
+    /// </summary>
+    public class SolidifyThinWallSelfIntersectionTests
+    {
+        static DMesh3 Box(Vector3d c, Vector3d h, Quaterniond q)
+        {
+            DMesh3 m = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, h) }.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, q * m.GetVertex(v) + c);
+            return m;
+        }
+
+        // the scene of iteration 'index' of one Random(7) stream (the stream is consumed by every earlier scene, as in the sweep that found them)
+        static DMesh3 Scene(int index)
+        {
+            var rng = new Random(7);
+            DMesh3 m = null;
+            for (int it = 0; it <= index; it++) {
+                m = new DMesh3();
+                int k = 2 + rng.Next(4);
+                double cellw = 2.0 / 64;
+                for (int i = 0; i < k; i++) {
+                    double t = cellw * (0.15 + rng.NextDouble() * 1.2) / 2;
+                    var q = new Quaterniond(new Vector3d(rng.NextDouble() - .5, rng.NextDouble() - .5, rng.NextDouble() - .5).Normalized, rng.NextDouble() * 360);
+                    var c = new Vector3d(rng.NextDouble() - .5, rng.NextDouble() - .5, rng.NextDouble() - .5) * (i * 1.5);
+                    MeshEditor.Append(m, Box(c, new Vector3d(0.5 + rng.NextDouble() * 0.5, 0.5 + rng.NextDouble() * 0.5, t), q));
+                }
+            }
+            return m;
+        }
+
+        static MeshWindingNumberSolidify Run(DMesh3 m, bool retry = true)
+        {
+            var s = new MeshWindingNumberSolidify(m) { GridResolution = 64, RetryOnSelfIntersections = retry };
+            s.Compute();
+            return s;
+        }
+
+        [Fact]
+        public void SelfIntersectingAt64_IsCleanAtHalfTheCell()
+        {
+            DMesh3 scene = Scene(86);
+            var old = Run(new DMesh3(scene), false);
+            Assert.NotNull(old.Result);
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(old.Result, true));      // the defect: true with a self-intersecting mesh
+            Assert.False(old.RetriedOnSelfIntersections);
+
+            var s = Run(new DMesh3(scene));
+            Assert.True(s.RetriedOnSelfIntersections);
+            Assert.NotNull(s.Result);
+            Assert.Equal("", s.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(s.Result, true));
+            Assert.Equal(old.UsedCellSize / 2, s.UsedCellSize);
+        }
+
+        [Fact]
+        public void SelfIntersectingAtBothCells_IsRefused()
+        {
+            var s = Run(Scene(4));
+            Assert.True(s.RetriedOnSelfIntersections);
+            Assert.Null(s.Result);
+            Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, s.ResultReason);
+        }
+
+        [Fact]
+        public void CleanScene_IsNotRetried_AndBitIdenticalToTheOptionOff()
+        {
+            DMesh3 scene = Scene(5);
+            var on = Run(new DMesh3(scene)); var off = Run(new DMesh3(scene), false);
+            Assert.False(on.RetriedOnSelfIntersections);
+            Assert.NotNull(on.Result);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
+        }
+
+        [Fact]
+        public void Similarities_GiveTheSameVerdictAndBits()
+        {
+            foreach (int index in new[] { 86, 4 }) {
+                DMesh3 scene = Scene(index);
+                var r0 = Run(new DMesh3(scene));
+                foreach (Similarity sim in Similarity.All()) {
+                    if (!sim.IsExact) continue;
+                    var r = Run(Invariance.Transformed(scene, sim));
+                    Assert.Equal(r0.ResultReason, r.ResultReason);
+                    Assert.Equal(r0.RetriedOnSelfIntersections, r.RetriedOnSelfIntersections);
+                    Assert.Equal(r0.Result == null, r.Result == null);
+                    if (r0.Result != null)
+                        Assert.Equal("", Invariance.Difference(r0.Result, Invariance.MappedBack(r.Result, sim)));
+                }
+            }
+        }
+
+        [Fact]
+        public void Reuse_ComputeTwiceOnOneInstance_GivesTheSame()
+        {
+            var s = new MeshWindingNumberSolidify(Scene(86)) { GridResolution = 64 };
+            Assert.True(s.Compute());
+            DMesh3 first = new DMesh3(s.Result);
+            Assert.True(s.Compute());
+            Assert.True(s.RetriedOnSelfIntersections);
+            Assert.Equal("", Invariance.Difference(first, s.Result));
+            // a refusal and then the same instance on a clean scene: the flag and the reason do not stick
+            var t = new MeshWindingNumberSolidify(Scene(4)) { GridResolution = 64 };
+            Assert.False(t.Compute());
+            Assert.False(t.Compute());
+            Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, t.ResultReason);
+        }
+
+        [Fact]
+        public void StopIfSelfIntersecting_IsNotRetried()
+        {
+            var s = new MeshWindingNumberSolidify(Scene(86)) { GridResolution = 64, StopIfSelfIntersecting = true };
+            Assert.True(s.Compute());
+            Assert.False(s.RetriedOnSelfIntersections);
+        }
+    }
+}

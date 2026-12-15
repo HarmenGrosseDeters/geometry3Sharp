@@ -83,6 +83,8 @@ namespace gs
         /// ResultReason of a Compute() that is false because the input is a closed mesh with a volume (its enclosed volume is above 1e-9 of the volume of its bounding box)
         /// but the result is empty: the input is thinner than CellSize (a foil, a thin wall) and was lost (#1831). Use a smaller CellSize / a larger GridResolution
         /// </summary>
+        /// <summary> ResultReason when the contour self-intersects at the cell size and at half of it (#2665): a wall thinner than about a cell; Result is null </summary>
+        public const string SelfIntersectingResult = "result self-intersects: walls thinner than the cell size";
         public const string EmptyResult = "result empty: input thinner than the cell size";
 
         /// <summary>
@@ -152,6 +154,19 @@ namespace gs
         /// (MeshRobustRepair). The check is free where the dual contouring already verified its result.
         /// </summary>
         public bool StopIfSelfIntersecting = false;
+
+        /// <summary>
+        /// (#2665) If true (default), a contour that is not known to be free of self-intersections (the plain grid path, an adaptive contour that
+        /// its own check did not clear) is checked exactly; a self-intersecting one (walls thinner than about a cell) is computed again at half
+        /// the cell (8 times the nodes, within the grid limits) once, and if that one self-intersects too, or does not fit, Compute() returns
+        /// false with ResultReason SelfIntersectingResult and no Result. False: the contour is not checked (the earlier behaviour, bit for bit).
+        /// Not with StopIfSelfIntersecting, whose caller handles the intersections.
+        /// </summary>
+        public bool RetryOnSelfIntersections = true;
+        /// <summary> true if the last Compute() ran again at half the cell because the contour self-intersected (UsedCellSize is then that half) </summary>
+        public bool RetriedOnSelfIntersections;
+        double retryCell = 0;
+        int retryDepth = 0;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -290,7 +305,7 @@ namespace gs
                 Adaptive = Adaptive, FastWindingBeta = FastWindingBeta, UseExactWinding = UseExactWinding,
                 MaxRefineLevels = MaxRefineLevels, MinRefineEdges = MinRefineEdges, LocalRefinement = LocalRefinement,
                 MaxEdgeHits = MaxEdgeHits, CleanupResult = CleanupResult, ReduceTolerance = ReduceTolerance,
-                StopIfSelfIntersecting = StopIfSelfIntersecting, CancelF = Cancelled, KeepRawContour = KeepRawContour,
+                StopIfSelfIntersecting = StopIfSelfIntersecting, RetryOnSelfIntersections = RetryOnSelfIntersections, CancelF = Cancelled, KeepRawContour = KeepRawContour,
                 ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                 CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks,
                 CertificateGrowRounds = CertificateGrowRounds, MinVolumeIoU = MinVolumeIoU, NestingCheck = NestingCheck,
@@ -314,7 +329,7 @@ namespace gs
             WindingEvaluations = inner.WindingEvaluations; WindingNodes = inner.WindingNodes; HiddenGapEdges = inner.HiddenGapEdges; HiddenWallEdges = inner.HiddenWallEdges;
             GapEdgesPerLevel = inner.GapEdgesPerLevel; UsedCellSize = inner.UsedCellSize / s;
             RefinedCells = inner.RefinedCells; RefineFactor = inner.RefineFactor;
-            StoppedOnSelfIntersections = inner.StoppedOnSelfIntersections;
+            StoppedOnSelfIntersections = inner.StoppedOnSelfIntersections; RetriedOnSelfIntersections = inner.RetriedOnSelfIntersections;
             PhaseMilliseconds = inner.PhaseMilliseconds;
             TopologyCertified = inner.TopologyCertified; ContourTopologyCertified = inner.ContourTopologyCertified;
             TopologyCertificateStatus = inner.TopologyCertificateStatus;
@@ -367,12 +382,13 @@ namespace gs
             UncertifiedCells = new List<ContouringUncertifiedCell>();
             ComponentsFlippedByNesting = 0;
             ResultReason = "";
+            if (retryDepth == 0) RetriedOnSelfIntersections = false;
             // (checked here: a NaN would pass as "automatic" below, +infinity as a valid size)
             if (MathUtil.IsFinite(CellSize) == false)
                 return false;
             // bounds of the triangles: CachedBounds includes unused vertices, which can lie far away
             AxisAlignedBox3d bounds = MeshRepairMetrics.TriangleBounds(Mesh);
-            double cellSize = (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
+            double cellSize = retryCell > 0 ? retryCell : (CellSize > 0) ? CellSize : bounds.DiagonalLength / GridResolution;
             if (!(cellSize > 0) || Mesh.TriangleCount == 0)
                 return false;
             if (Adaptive && Method == Methods.DualContouring) {
@@ -455,6 +471,25 @@ namespace gs
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())
                 return false;
+            if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && knownFree == false) {
+                bool intersects = processed != null && MeshRepairMetrics.HasSelfIntersections(processed);
+                end_phase("selfint");
+                if (intersects) {
+                    if (retryDepth > 0) {
+                        ResultReason = SelfIntersectingResult;
+                        return false;
+                    }
+                    // once more at half the cell; the nested call refuses if that one self-intersects too or does not fit
+                    retryDepth = 1; retryCell = cellSize / 2;
+                    bool again;
+                    try { again = compute_unit(); }
+                    finally { retryDepth = 0; retryCell = 0; }
+                    RetriedOnSelfIntersections = true;
+                    if (!again && Cancelled() == false && ResultReason == "")
+                        ResultReason = SelfIntersectingResult;
+                    return again;
+                }
+            }
             // an input with volume that gives nothing is thinner than the cells (#1831): not a success
             if ((processed == null || processed.TriangleCount == 0) && has_volume(Mesh, bounds)) {
                 ResultReason = EmptyResult;

@@ -1863,6 +1863,7 @@ namespace gs
                 Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
                     GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
                     NestingCheck = false,       // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    RetryOnSelfIntersections = false,   // (#2665: the repair judges the contour itself and reads its own unclean reasons; unchanged here)
                     SkipFinalGapCheck = true    // (the repair does not read HiddenGapEdges / HiddenWallEdges)
                 };
                 solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
