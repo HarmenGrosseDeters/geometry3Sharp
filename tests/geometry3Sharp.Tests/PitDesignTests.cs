@@ -572,6 +572,49 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SlopeSizing_TheCriticalFsIsTheMinimumOverTheNineSurfaces()
+        {
+            var p = new PitDesignParameters();
+            double fs = PitSlopeSizing.CriticalFs(p, 130, -300, 300, z => 1, 0.25, out var per, 8);
+            Assert.Equal(9, per.Length);
+            Assert.All(per, v => Assert.True(!double.IsNaN(v) && v > 0));
+            Assert.Equal(per.Min(), fs, 12);
+            Assert.True(per.Max() > per.Min() * 1.05, "the surfaces differ, so a maximum or a first-surface mutant is visible");
+        }
+
+        [Fact]
+        public void BenchFs_MatchesTheCulmannHeightOfAnUndrainedClay_AndFallsWithPorePressureAndBatter()
+        {
+            // phi = 0, ru = 0: planar failure at psi = beta/2 gives the Culmann critical height Hc = 4 c sin(beta) cos(phi) / (gamma (1 - cos(beta - phi))): Fs = 1 at h = Hc
+            double c = 25, gamma = 20.5, beta = 38.0, b = beta * Math.PI / 180.0;
+            double hc = 4 * c * Math.Sin(b) / (gamma * (1 - Math.Cos(b)));
+            Assert.InRange(PitSlopeSizing.BenchFs(hc, beta, gamma, c, 0, 0), 0.99, 1.01);
+            Assert.True(PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.25) < PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.0));
+            Assert.True(PitSlopeSizing.BenchFs(30, 50, gamma, 4, 33, 0.0) < PitSlopeSizing.BenchFs(30, 30, gamma, 4, 33, 0.0));
+            Assert.True(PitSlopeSizing.BenchFs(30, 25, gamma, 4, 33, 0.0) > 1.25);                    // a flat face in sand holds
+        }
+
+        [Fact]
+        public void AnUnstableBenchFace_IsRefused_ByTheDesign()
+        {
+            var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            Func<double, int> sand = z => 1;
+            p.BenchFs = PitSlopeSizing.BenchFsFunction(p, sand, 0.25);
+            var bad = PitDesign.Create(floor, p);                                                        // 30 m face at 38 degrees in wet sand: Fs below 1
+            Assert.False(bad.Valid);
+            Assert.Contains(bad.Issues, i => i.Contains("unstable"));
+            double a = PitSlopeSizing.MaxStableBatter(p, -300, 3, sand, 0.25, 1.25);
+            Assert.InRange(a, 10, 37);                                                                    // flatter than the 38 degree default
+            var ok = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = Math.Max(a, 10) };
+            ok.BenchFs = PitSlopeSizing.BenchFsFunction(ok, sand, 0.25);
+            Assert.DoesNotContain(PitDesign.Create(floor, ok).Issues, i => i.Contains("unstable"));
+            var clay = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            clay.BenchFs = PitSlopeSizing.BenchFsFunction(clay, z => 2, 0.0);
+            Assert.DoesNotContain(PitDesign.Create(floor, clay).Issues, i => i.Contains("unstable"));   // dry clay (c 25 kPa, phi 22) holds a 30 m face at 38 degrees
+        }
+
+        [Fact]
         public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);

@@ -90,6 +90,10 @@ namespace LigniteDesktop
         public double BermWidthM = 0.0;
         /// <summary> a final (non-working) wall: the working-berm minimum does not apply, the ramp width stays the lower bound </summary>
         public bool FinalWall;
+        /// <summary> optional bench-scale stability: factor of safety of one bench face from its toe height and batter (see PitSlopeSizing.BenchFsFunction); null = not checked </summary>
+        public Func<double, double, double> BenchFs;
+        /// <summary> a bench face below this factor of safety is refused (the demo's GEO-3 permanent factor) </summary>
+        public double MinBenchFs = 1.25;
         public PitDesignParameters Clone() => (PitDesignParameters)MemberwiseClone();
         public double BeltClearanceM = 8.0;     // assumed: machine side to belt axis
         public double BeltWidthM = 3.0;         // assumed
@@ -222,6 +226,14 @@ namespace LigniteDesktop
             if (inscribed < BeltOffsetM + 30.0) Issues.Add($"the floor is too small: its inscribed radius {inscribed:F0} m must exceed belt offset + 30 m = {BeltOffsetM + 30.0:F0} m");
             if (Issues.Count > 0 && P.BenchCount < 1) return;
 
+            if (P.BenchFs != null) {
+                // a single bench face is unstable regardless of the overall slope: refuse it (physically impossible state)
+                for (int b = 1; b <= Math.Max(1, P.BenchCount); ++b) {
+                    double toeZ = P.FloorZ + (b - 1) * P.BenchHeightM;
+                    double fs = P.BenchFs(toeZ, P.BatterDeg);
+                    if (!(fs >= P.MinBenchFs)) { Issues.Add($"bench {b} face at {P.BatterDeg:F0} deg has factor of safety {fs:F2} below {P.MinBenchFs:F2}: unstable"); break; }
+                }
+            }
             for (int b = 1; b <= Math.Max(1, P.BenchCount); ++b) {
                 double toeD = (b - 1) * CycleM;
                 Benches.Add(new PitBench {

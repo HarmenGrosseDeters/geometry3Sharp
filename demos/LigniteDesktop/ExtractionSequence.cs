@@ -386,14 +386,19 @@ namespace LigniteDesktop
     {
         /// <summary> lowest Bishop Fs over nine deep ellipsoids (an upper bound on the true critical Fs: no toe, inter-ramp or single-bench surfaces) of the family for the wall of a design with this berm; classAtZ gives the layer class at a height, ru the pore pressure ratio </summary>
         public static double CriticalFs(PitDesignParameters p, double berm, double floorZ, double wallHeightM, Func<double, int> classAtZ, double ru, int columns = 24)
+            => CriticalFs(p, berm, floorZ, wallHeightM, classAtZ, ru, out _, columns);
+
+        /// <summary> as above, and the factors of the nine surfaces (NaN where not converged) </summary>
+        public static double CriticalFs(PitDesignParameters p, double berm, double floorZ, double wallHeightM, Func<double, int> classAtZ, double ru, out double[] perSurface, int columns = 24)
         {
+            perSurface = new double[9]; int k = 0;
             var q = p.Clone();                           // all of the caller's parameters (belt grade, clearances, ramp, slice), then the ones the sizing sets
             q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ;
             q.BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM));
             q.VertexSpacingM = 80;                       // the sizing looks at the wall profile only: coarse ramp and belt vertices
             double R = Math.Max(1200.0, 4.0 * wallHeightM);   // large against the wall height: the wall is nearly straight
             var d = PitDesign.Create(PitFloor.Ellipse(0, 0, R, R, 64), q);
-            if (!d.Valid) return double.NaN;
+            if (!d.Valid) { for (int i = 0; i < 9; ++i) perSurface[i] = double.NaN; return double.NaN; }
             double H = q.BenchCount * q.BenchHeightM, rimZ = floorZ + H;
             double run = (q.BenchCount - 1) * d.CycleM + d.WallRunM;
             double xMid = R + 0.5 * run;
@@ -406,9 +411,50 @@ namespace LigniteDesktop
                     (double, double, double) Strength(double x, double y, double z) { var g = SlopeStability3D.LayerPropsForClass(classAtZ(z)); return (g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg); }
                     double U(double x, double y, double z) { var g = SlopeStability3D.LayerPropsForClass(classAtZ(z)); return ru * g.UnitWeightKNPerM3 * Math.Max(0.0, ZTop(x, y) - z); }
                     var r = SlopeStability3D.EvaluateColumns3D(xMid - rx, -rx, xMid + rx, rx, columns, columns, ZTop, SlipZ, Math.PI, Strength, U, DesignSituation.Permanent_BS_P);
+                    perSurface[k++] = r.BishopConverged && r.BishopFs > 0 ? r.BishopFs : double.NaN;
                     if (r.BishopConverged && r.BishopFs > 0 && r.BishopFs < best) best = r.BishopFs;
                 }
             return best == double.MaxValue ? double.NaN : best;
+        }
+
+        /// <summary>
+        /// Factor of safety of one bench face (height h, batter beta) by the planar (Culmann) failure through the toe, minimised over the plane angle:
+        /// Fs = (c L + (W cos(psi) - U) tan(phi)) / (W sin(psi)), W = gamma h^2 (cot psi - cot beta) / 2, L = h / sin(psi), U = ru gamma L (h / 2)(1 - tan(psi)/tan(beta)) (the depth below the ground along the plane is triangular, mean half its maximum).
+        /// The slope itself is dry above and has pore ratio ru. Non-certified.
+        /// </summary>
+        public static double BenchFs(double heightM, double batterDeg, double gammaKNm3, double cohesionKPa, double frictionDeg, double ru)
+        {
+            double beta = batterDeg * Math.PI / 180.0, phi = frictionDeg * Math.PI / 180.0, best = double.MaxValue;
+            for (int i = 1; i < 400; ++i) {
+                double psi = beta * i / 400.0;
+                double cotP = 1.0 / Math.Tan(psi), cotB = 1.0 / Math.Tan(beta);
+                double W = gammaKNm3 * heightM * heightM * 0.5 * (cotP - cotB);
+                if (W <= 0) continue;
+                double L = heightM / Math.Sin(psi), U = ru * gammaKNm3 * 0.5 * heightM * (1.0 - Math.Tan(psi) / Math.Tan(beta)) * L;   // depth below the ground along the plane is triangular: mean = half its maximum
+                double fs = (cohesionKPa * L + Math.Max(0.0, W * Math.Cos(psi) - U) * Math.Tan(phi)) / (W * Math.Sin(psi));
+                if (fs < best) best = fs;
+            }
+            return best == double.MaxValue ? double.PositiveInfinity : best;
+        }
+
+        /// <summary> the delegate for <see cref="PitDesignParameters.BenchFs"/>: layer strengths at the middle of each bench from the class lookup </summary>
+        public static Func<double, double, double> BenchFsFunction(PitDesignParameters p, Func<double, int> classAtZ, double ru)
+        {
+            double h = p.BenchHeightM;
+            return (toeZ, batterDeg) => { var g = SlopeStability3D.LayerPropsForClass(classAtZ(toeZ + 0.5 * h)); return BenchFs(h, batterDeg, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, ru); };
+        }
+
+        /// <summary> the largest batter (degrees, 1 degree steps down from the given one) at which every bench of the stair holds the target; 0 if none does </summary>
+        public static double MaxStableBatter(PitDesignParameters p, double floorZ, int benchCount, Func<double, int> classAtZ, double ru, double targetFs, double fromDeg = 60)
+        {
+            var f = BenchFsFunction(p, classAtZ, ru);
+            for (double a = fromDeg; a >= 10; a -= 1)
+            {
+                bool ok = true;
+                for (int b = 0; b < benchCount && ok; ++b) ok = f(floorZ + b * p.BenchHeightM, a) >= targetFs;
+                if (ok) return a;
+            }
+            return 0;
         }
 
         /// <summary> smallest VALID berm in [ramp width, working berm] with critical Fs >= target (a berm whose design is refused, e.g. by the belt grade, has no Fs and counts as not reached); the ramp width if it already holds; NaN if even the working berm does not give a converged Fs >= target </summary>
