@@ -592,6 +592,10 @@ namespace geometry3Sharp.Tests
             Assert.True(PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.25) < PitSlopeSizing.BenchFs(30, beta, gamma, 4, 33, 0.0));
             Assert.True(PitSlopeSizing.BenchFs(30, 50, gamma, 4, 33, 0.0) < PitSlopeSizing.BenchFs(30, 30, gamma, 4, 33, 0.0));
             Assert.True(PitSlopeSizing.BenchFs(30, 25, gamma, 4, 33, 0.0) > 1.25);                    // a flat face in sand holds
+            Assert.InRange(PitSlopeSizing.BenchFs(30, 38, 20, 4, 33, 0.25), 0.80, 0.84);               // pinned (pore term: mean depth half its maximum; peak would give 0.46)
+            double phiR = 33 * Math.PI / 180.0, hc2 = 4 * 10 * Math.Sin(b) * Math.Cos(phiR) / (20 * (1 - Math.Cos(b - phiR)));   // Culmann with friction
+            Assert.InRange(PitSlopeSizing.BenchFs(hc2, beta, 20, 10, 33, 0), 0.99, 1.01);
+            Assert.True(double.IsPositiveInfinity(PitSlopeSizing.BenchFs(0, 38, 20, 4, 33, 0)));
         }
 
         [Fact]
@@ -609,6 +613,20 @@ namespace geometry3Sharp.Tests
             var ok = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = Math.Max(a, 10) };
             ok.BenchFs = PitSlopeSizing.BenchFsFunction(ok, sand, 0.25);
             Assert.DoesNotContain(PitDesign.Create(floor, ok).Issues, i => i.Contains("unstable"));
+            // layered ground: strong lignite below -270 holds, sand above does not: the bench at the toe -300 is lignite (middle -285), the bench from -270 is sand (middle -255):
+            // looking at the toe height, only the bottom bench or only the first bench would miss the sand benches
+            var layered = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            Func<double, int> layers = z => z < -270 ? 3 : 1;   // lignite (c 45 kPa, phi 30) below, sand above
+            layered.BenchFs = PitSlopeSizing.BenchFsFunction(layered, layers, 0.25);
+            Assert.Contains(PitDesign.Create(floor, layered).Issues, i => i.Contains("unstable"));
+            Assert.Contains("bench 2", PitDesign.Create(floor, layered).Issues.First(i => i.Contains("unstable")));            // the lignite bench 1 passes, the sand bench 2 is the first refused
+            double aLayered = PitSlopeSizing.MaxStableBatter(layered, -300, 3, layers, 0.25, 1.25);
+            Assert.True(aLayered <= PitSlopeSizing.MaxStableBatter(layered, -300, 1, layers, 0.25, 1.25));
+            Assert.True(aLayered < 38 && PitSlopeSizing.MaxStableBatter(layered, -300, 1, layers, 0.25, 1.25) >= 28);          // the lignite bench alone holds more than the sand ones
+            // a NaN factor of safety is refused, not passed
+            var nanp = new PitDesignParameters { BenchCount = 2, FloorZ = -300 };
+            nanp.BenchFs = (zToe, deg) => double.NaN;
+            Assert.Contains(PitDesign.Create(floor, nanp).Issues, i => i.Contains("unstable"));
             var clay = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
             clay.BenchFs = PitSlopeSizing.BenchFsFunction(clay, z => 2, 0.0);
             Assert.DoesNotContain(PitDesign.Create(floor, clay).Issues, i => i.Contains("unstable"));   // dry clay (c 25 kPa, phi 22) holds a 30 m face at 38 degrees
@@ -629,9 +647,22 @@ namespace geometry3Sharp.Tests
             Assert.InRange(-fl.SignedDistance(5000, 5200), 1138 - 60, 1138 + 30);
             Assert.True(o.HullFitShare > 0.9);
             Assert.InRange(o.DeepestX, 4950, 5050);
-            // a pit at the window edge has no annulus: refused with a note instead of a plane
+            // a pit at the window edge: the fit ring is cut, refused with a note instead of a skewed plane
             var edge = PitOriginalSurface.Reconstruct((x, y) => Terrain(x - 4200, y), 0, 0, 10000, 10000, 25);
-            Assert.True(edge.Note != "" || edge.AnnulusSamples >= 200);
+            Assert.Contains("window edge", edge.Note);
+            // no pit in the window: a note, not a one-cell hull
+            var flat = PitOriginalSurface.Reconstruct((x, y) => 100 - Math.Max(0, 10 * (1 - ((x - 5000) * (x - 5000) + (y - 5000) * (y - 5000)) / (1000.0 * 1000.0))), 0, 0, 10000, 10000, 25);   // a 10 m dent: no pit
+            Assert.Contains("no pit", flat.Note);
+            // a 150 m high dump inside the ring is trimmed away: the plane is still recovered; a pit larger than the starting ring radius is found by the iteration
+            double Dumped(double x, double y) { double r2 = (x - 5000 - 2500) * (x - 5000 - 2500) + (y - 5200) * (y - 5200); return Terrain(x, y) + (r2 < 400.0 * 400.0 ? 150 * (1 - r2 / (400.0 * 400.0)) : 0); }
+            var dumped = PitOriginalSurface.Reconstruct(Dumped, 0, 0, 10000, 10000, 25);
+            Assert.Equal("", dumped.Note);
+            Assert.Equal(Plane(2000, 7000), dumped.ZAt(2000, 7000), 0);
+            double Big(double x, double y) { double r2 = (x - 6000) * (x - 6000) + (y - 5000) * (y - 5000); return Plane(x, y) - Math.Max(0, 300 * (1 - r2 / (2300.0 * 2300.0))); }
+            var big = PitOriginalSurface.Reconstruct(Big, 0, 0, 12000, 10000, 25);
+            Assert.Equal("", big.Note);
+            Assert.InRange(-new PitFloor(big.Hull, big.DeepestX, big.DeepestY).SignedDistance(6000, 5000), 2300 * Math.Sqrt(0.9) - 80, 2300 * Math.Sqrt(0.9) + 30);   // radius above the starting ring (1500 m)
+            Assert.InRange(big.HullFitShare, 0.9, 1.0);
         }
 
         [Fact]

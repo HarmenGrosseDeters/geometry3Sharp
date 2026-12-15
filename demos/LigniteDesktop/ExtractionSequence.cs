@@ -393,7 +393,7 @@ namespace LigniteDesktop
         {
             perSurface = new double[9]; int k = 0;
             var q = p.Clone();                           // all of the caller's parameters (belt grade, clearances, ramp, slice), then the ones the sizing sets
-            q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ;
+            q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ; q.BenchFs = null;   // overall stability only: the bench face check is a separate question
             q.BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM));
             q.VertexSpacingM = 80;                       // the sizing looks at the wall profile only: coarse ramp and belt vertices
             double R = Math.Max(1200.0, 4.0 * wallHeightM);   // large against the wall height: the wall is nearly straight
@@ -483,7 +483,7 @@ namespace LigniteDesktop
         public double A, B, C;                 // z = A x + B y + C
         public double Rms, TiltDeg, RimLevel;
         public int AnnulusSamples, RegionCells;
-        public double HullFitShare;            // share of the hull's cells that lie more than the depth threshold below the plane
+        public double HullFitShare;            // pit region cells (connected to the deepest cell, deeper than the threshold below the plane) over the hull's area in cells
         public List<(double X, double Y)> Hull;
         public double DeepestX, DeepestY;
         public string Note = "";
@@ -513,6 +513,9 @@ namespace LigniteDesktop
                     if (r >= radius + 300 && r <= radius + 2300) pts.Add((px, py, zz));
                 }
                 res.AnnulusSamples = pts.Count;
+                { // the ring must be covered all around: 12 sectors of 30 degrees, each with samples
+                  var sec = new int[12]; foreach (var p in pts) { double ang = Math.Atan2(p.y - sy, p.x - sx); sec[Math.Min(11, (int)((ang + Math.PI) / (2 * Math.PI) * 12))]++; }
+                  if (sec.Count(c => c > 0) < 12) { res.AnnulusSamples = pts.Count; res.Note = "the fit ring is cut by the window edge (not all sectors sampled): the pit is too close to the window edge"; return res; } }
                 if (pts.Count < 200) { res.Note = $"annulus has only {pts.Count} samples: the pit is too close to the window edge"; return res; }
                 var keep = pts;
                 for (int pass = 0; pass < 2; ++pass) {
@@ -526,6 +529,8 @@ namespace LigniteDesktop
                 res.Rms = Math.Sqrt(keep.Sum(p => { double e = p.z - (a2 * p.x + b2 * p.y + c2); return e * e; }) / keep.Count);
                 res.TiltDeg = Math.Atan(Math.Sqrt(a2 * a2 + b2 * b2)) * 180.0 / Math.PI;
                 havePlane = true;
+                // no pit: the deepest cell must lie more than the threshold below the plane
+                if (a2 * sx + b2 * sy + c2 - zmin <= depthThresholdM) { res.Note = "no pit: the deepest cell is not more than the depth threshold below the fitted plane"; return res; }
                 // the pit region: connected to the deepest cell, more than the threshold below the plane
                 var inRegion = new bool[nx * ny]; var q = new Queue<int>(); q.Enqueue(seed); inRegion[seed] = true; region.Clear(); double rmax = 0;
                 while (q.Count > 0) {
@@ -539,6 +544,7 @@ namespace LigniteDesktop
                         if (a2 * qx + b2 * qy + c2 - zz > depthThresholdM) { inRegion[cc] = true; q.Enqueue(cc); }
                     }
                 }
+                if (region.Any(c => { int i = c % nx, j = c / nx; return i == 0 || j == 0 || i == nx - 1 || j == ny - 1; })) { res.Note = "the pit region reaches the window edge"; return res; }
                 if (Math.Abs(rmax - radius) < cellM) break;
                 radius = rmax;
             }
@@ -546,6 +552,7 @@ namespace LigniteDesktop
             res.RegionCells = region.Count;
             var cells = region.Select(c => (x0 + (c % nx + 0.5) * cellM, y0 + (c / nx + 0.5) * cellM)).ToList();
             res.Hull = PitFit.HullOf(cells);
+            if (res.Hull.Count < 3) { res.Note = "the pit region is too small for a hull"; return res; }
             res.RimLevel = res.ZAt(sx, sy);
             // hull fit: share of the hull's cells that are in the pit (hull cell count by the area formula)
             double area2 = 0; for (int i = 0; i < res.Hull.Count; ++i) { var u = res.Hull[i]; var v = res.Hull[(i + 1) % res.Hull.Count]; area2 += u.X * v.Y - v.X * u.Y; }
