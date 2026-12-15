@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using G3Demos.Demos;
+
+namespace LigniteDesktop
+{
+    /// <summary> coal of one column slab: thickness and the quality at its middle (callers integrate over the slab) </summary>
+    public readonly struct PitCoalSample
+    {
+        public readonly double ThicknessM, CalorificMJPerKg, AshPercent, SulphurPercent;
+        public PitCoalSample(double thickness, double cal, double ash, double sul) { ThicknessM = thickness; CalorificMJPerKg = cal; AshPercent = ash; SulphurPercent = sul; }
+    }
+
+    /// <summary> One block of the extraction sequence: a bench slab (between the bench's toe and crest levels), one angular sector, one advance band </summary>
+    public sealed class PitBlock
+    {
+        public int Id, Bench, Sector, Band;
+        public double ThetaLo, ThetaHi, DLo, DHi;
+        public double VolumeBankM3;
+        public double[] ClassBankM3 = new double[5];
+        public double CoalBankM3 => ClassBankM3[3];
+        public double OverburdenBankM3 => VolumeBankM3 - ClassBankM3[3];
+        public double CoalTonnes, TotalTonnes;
+        public double CalMJPerKgTimesT, AshPctTimesT, SulPctTimesT;   // tonnage-weighted sums (divide by CoalTonnes)
+        public bool RampConflict;
+        public List<int> Predecessors = new List<int>();
+    }
+
+    /// <summary>
+    /// Splits the volume between the terrain and a <see cref="PitDesign"/> into blocks (bench slab x sector x advance band) with the precedence rules of a
+    /// top-down benched pit: the bench above leads by one cycle, a band follows the band before it and a sector follows its neighbour.
+    /// Blocks also record the classes (overburden/coal) and the coal quality, when callbacks are given.
+    /// </summary>
+    public sealed class PitBlockModel
+    {
+        public PitDesign Design { get; private set; }
+        public double CellM { get; private set; }
+        public double X0 { get; private set; }
+        public double Y0 { get; private set; }
+        public int Nx { get; private set; }
+        public int Ny { get; private set; }
+        public int SectorCount { get; private set; }
+        public double BandM { get; private set; }
+        public double DOrigin { get; private set; }
+        public List<PitBlock> Blocks { get; } = new List<PitBlock>();
+        /// <summary> per bench (index b-1) and cell (ix + iy * Nx): the block that removes that column's slab, -1 where there is none </summary>
+        public int[][] CellBlock { get; private set; }
+        /// <summary> per cell: terrain height, signed distance to the floor outline and the final stair height (the independent reference of the tests) </summary>
+        public double[] Terrain { get; private set; }
+        public double[] SignedDistance { get; private set; }
+        public double TotalVolumeBankM3 { get; private set; }
+        /// <summary> sum of max(0, terrain - stair) x cell area, computed without the slabs: the reference the block volumes are conserved against </summary>
+        public double ReferenceExcavationM3 { get; private set; }
+
+        public double[] ClassTotals() { var t = new double[5]; foreach (var b in Blocks) for (int c = 0; c < 5; ++c) t[c] += b.ClassBankM3[c]; return t; }
+
+        public static PitBlockModel Build(PitDesign design, Func<double, double, double> terrain,
+            double x0, double y0, double x1, double y1, double cellM, double bandM, double sectorLengthM,
+            Action<double, double, double, double, double[]> classify = null, Func<double, double, double, double, PitCoalSample?> coalSample = null)
+        {
+            if (design == null || !design.Valid) throw new ArgumentException("the design is not valid");
+            var m = new PitBlockModel { Design = design, CellM = cellM, X0 = x0, Y0 = y0, BandM = bandM };
+            m.Nx = Math.Max(1, (int)Math.Floor((x1 - x0) / cellM));
+            m.Ny = Math.Max(1, (int)Math.Floor((y1 - y0) / cellM));
+            double rRef = Math.Max(50.0, 0.5 * (design.Floor.MaxVertexDistance + design.Benches.Count * design.CycleM * 0.5));
+            m.SectorCount = Math.Clamp((int)Math.Round(2 * Math.PI * rRef / Math.Max(10.0, sectorLengthM)), 4, 64);
+            double sd0 = design.Floor.SignedDistance(design.Floor.Cx, design.Floor.Cy);
+            m.DOrigin = -(Math.Ceiling(-sd0 / bandM) + 1) * bandM;
+
+            int cells = m.Nx * m.Ny, nb = design.Benches.Count;
+            m.Terrain = new double[cells]; m.SignedDistance = new double[cells];
+            m.CellBlock = new int[nb][];
+            for (int b = 0; b < nb; ++b) { m.CellBlock[b] = new int[cells]; Array.Fill(m.CellBlock[b], -1); }
+            var index = new Dictionary<(int b, int s, int k), int>();
+            double area = cellM * cellM;
+            var cls = new double[5];
+            double sectorW = 2 * Math.PI / m.SectorCount;
+            double[] ramp0 = new double[nb], ramp1 = new double[nb];
+            for (int i = 0; i < nb; ++i) { ramp0[i] = design.Ramps[i].StartTheta; ramp1[i] = design.Ramps[i].EndTheta; }
+
+            for (int iy = 0; iy < m.Ny; ++iy) {
+                for (int ix = 0; ix < m.Nx; ++ix) {
+                    double x = x0 + (ix + 0.5) * cellM, y = y0 + (iy + 0.5) * cellM;
+                    int c = ix + iy * m.Nx;
+                    double t = terrain(x, y);
+                    double d = design.Floor.SignedDistance(x, y);
+                    double stair = design.StairZ(d);
+                    m.Terrain[c] = t; m.SignedDistance[c] = d;
+                    if (t > stair) m.ReferenceExcavationM3 += (t - stair) * area;
+                    double th = Math.Atan2(y - design.Floor.Cy, x - design.Floor.Cx); if (th < 0) th += 2 * Math.PI;
+                    int s = Math.Min(m.SectorCount - 1, (int)(th / sectorW));
+                    int k = Math.Max(0, (int)Math.Floor((d - m.DOrigin) / bandM));
+                    for (int b = 0; b < nb; ++b) {
+                        var bench = design.Benches[b];
+                        double hi = b == nb - 1 ? t : Math.Min(t, bench.CrestZ);
+                        double lo = Math.Max(stair, bench.ToeZ);
+                        double thick = hi - lo;
+                        if (!(thick > 0)) continue;
+                        if (!index.TryGetValue((b + 1, s, k), out int id)) {
+                            id = m.Blocks.Count;
+                            index[(b + 1, s, k)] = id;
+                            m.Blocks.Add(new PitBlock { Id = id, Bench = b + 1, Sector = s, Band = k, ThetaLo = s * sectorW, ThetaHi = (s + 1) * sectorW, DLo = m.DOrigin + k * bandM, DHi = m.DOrigin + (k + 1) * bandM });
+                        }
+                        var blk = m.Blocks[id];
+                        m.CellBlock[b][c] = id;
+                        double vol = thick * area;
+                        blk.VolumeBankM3 += vol;
+                        m.TotalVolumeBankM3 += vol;
+                        if (classify != null) {
+                            Array.Clear(cls, 0, 5);
+                            classify(x, y, hi, lo, cls);
+                            for (int q = 0; q < 5; ++q) blk.ClassBankM3[q] += cls[q] * area;
+                        }
+                        if (coalSample != null) {
+                            var cs = coalSample(x, y, hi, lo);
+                            if (cs.HasValue && cs.Value.ThicknessM > 0) {   // with a sample but no classifier the coal volume stays 0: pass both
+                                double tonnes = cs.Value.ThicknessM * area * DgmTileStore.ClassDensity[3];
+                                blk.CoalTonnes += tonnes;
+                                blk.CalMJPerKgTimesT += cs.Value.CalorificMJPerKg * tonnes;
+                                blk.AshPctTimesT += cs.Value.AshPercent * tonnes;
+                                blk.SulPctTimesT += cs.Value.SulphurPercent * tonnes;
+                            }
+                        }
+                    }
+                }
+            }
+            foreach (var blk in m.Blocks) {
+                if (classify != null) {
+                    double tt = 0;
+                    for (int c = 0; c < 5; ++c) tt += blk.ClassBankM3[c] * DgmTileStore.ClassDensity[c];
+                    blk.TotalTonnes = tt;
+                    if (coalSample == null) blk.CoalTonnes = blk.ClassBankM3[3] * DgmTileStore.ClassDensity[3];
+                }
+            }
+            m.LinkPrecedence(index, ramp0, ramp1);
+            return m;
+        }
+
+        void LinkPrecedence(Dictionary<(int b, int s, int k), int> index, double[] ramp0, double[] ramp1)
+        {
+            int lead = (int)Math.Ceiling(Design.CycleM / BandM);
+            int nb = Design.Benches.Count;
+            // last existing band per (bench, sector), to clamp the lead where the bench above ends earlier
+            var maxBand = new Dictionary<(int b, int s), int>();
+            foreach (var blk in Blocks) {
+                var key = (blk.Bench, blk.Sector);
+                if (!maxBand.TryGetValue(key, out int mk) || blk.Band > mk) maxBand[key] = blk.Band;
+            }
+            double w = Design.P.RampWidthM * 0.5;
+            foreach (var blk in Blocks) {
+                if (index.TryGetValue((blk.Bench, blk.Sector, blk.Band - 1), out int prevBand)) blk.Predecessors.Add(prevBand);
+                if (blk.Sector > 0 && index.TryGetValue((blk.Bench, blk.Sector - 1, blk.Band), out int prevSector)) blk.Predecessors.Add(prevSector);
+                if (blk.Bench < nb && maxBand.TryGetValue((blk.Bench + 1, blk.Sector), out int top)) {
+                    int kk = Math.Min(top, blk.Band + lead);
+                    // the nearest existing block of the bench above at or below kk
+                    for (; kk >= 0; --kk) if (index.TryGetValue((blk.Bench + 1, blk.Sector, kk), out int above)) { blk.Predecessors.Add(above); break; }
+                }
+                // a block that lies in the footprint of its bench's ramp is mined after the other blocks of its bench with a lower band (the ramp is the way in)
+                var ramp = Design.Ramps[blk.Bench - 1];
+                var bench = Design.Benches[blk.Bench - 1];
+                bool angle = ArcsOverlap(blk.ThetaLo, blk.ThetaHi, ramp.StartTheta, ramp.EndTheta);
+                bool radial = blk.DHi > bench.ToeD - w && blk.DLo < bench.CrestD + w;
+                blk.RampConflict = angle && radial;
+            }
+            foreach (var blk in Blocks.Where(b => b.RampConflict)) {
+                foreach (var o in Blocks)
+                    if (o.Bench == blk.Bench && !o.RampConflict && o.Band < blk.Band) blk.Predecessors.Add(o.Id);
+                blk.Predecessors = blk.Predecessors.Distinct().ToList();
+            }
+        }
+
+        static bool ArcsOverlap(double lo, double hi, double s, double e)
+        {
+            if (e - s >= 2 * Math.PI) return true;
+            int k0 = (int)Math.Floor((lo - e) / (2 * Math.PI)), k1 = (int)Math.Ceiling((hi - s) / (2 * Math.PI));
+            for (int k = k0; k <= k1; ++k) {
+                double a = s + k * 2 * Math.PI, b = e + k * 2 * Math.PI;
+                if (hi > a && lo < b) return true;
+            }
+            return false;
+        }
+
+        // ---------------------------------------------------------------- hand-off to the demo's machines
+
+        /// <summary>
+        /// The block as a bench candidate of the demo (<see cref="AutoMineCoordinator.StartOptimized"/> takes a list of these): the face line at the block's
+        /// inner band edge over its sector, one pass per slice of the band. Null if the block has no reachable face line.
+        /// </summary>
+        public BenchCandidatePlan ToBenchCandidate(PitBlock b)
+        {
+            // the innermost bands reach below the floor's deepest point, where no face line exists: start the line 1 m inside the reachable level set
+            double sd0 = Design.Floor.SignedDistance(Design.Floor.Cx, Design.Floor.Cy);
+            double d = Math.Max(b.DLo, sd0 + 1.0);
+            if (d >= b.DHi) return null;
+            var line = Design.BenchLine(d, b.ThetaLo, b.ThetaHi);
+            if (line.Count < 2) return null;
+            int slices = Math.Max(1, (int)Math.Round(BandM / Design.P.SliceDepthM));
+            var opts = PitDesign.OptionsFor(Design.P, slices);
+            var passes = MiningPlan.Build(line, opts);
+            var stations = new List<Station>();
+            foreach (var p in passes) stations.AddRange(p.Stations);
+            return new BenchCandidatePlan {
+                BenchLine = line, Stations = stations, Options = opts,
+                CoalBankM3 = b.CoalBankM3, OverburdenBankM3 = b.OverburdenBankM3, Score = b.CoalBankM3 - b.OverburdenBankM3 * 0.1
+            };
+        }
+    }
+
+    public sealed class ExtractionMachine
+    {
+        public string Id = "";
+        /// <summary> bank m3 per productive hour (the operating-time model of the demo gives the factor; this class only divides volume by it) </summary>
+        public double RateBankM3PerHour = 5000;
+    }
+
+    public sealed class ScheduledBlock
+    {
+        public int Block, Machine;
+        public double StartH, EndH;
+    }
+
+    public sealed class ExtractionPeriod
+    {
+        public int Index;
+        public double StartH, EndH;
+        public double OverburdenBankM3, CoalBankM3, CoalTonnes;
+        public double CalorificMJPerKg, AshPercent, SulphurPercent;   // tonnage weighted, 0 when no coal
+        /// <summary> overburden bank m3 per tonne of coal (the public Hambach figure is about 6.2 m3/t), NaN without coal </summary>
+        public double StrippingRatioM3PerT => CoalTonnes > 0 ? OverburdenBankM3 / CoalTonnes : double.NaN;
+    }
+
+    public sealed class ExtractionSchedule
+    {
+        public List<ScheduledBlock> Items { get; } = new List<ScheduledBlock>();
+        public double MakespanH;
+        public double[] MachineBusyH;
+        public List<ExtractionPeriod> Periods { get; } = new List<ExtractionPeriod>();
+        public double TotalOverburdenBankM3, TotalCoalBankM3, TotalCoalTonnes;
+        public double OverallStrippingRatioM3PerT => TotalCoalTonnes > 0 ? TotalOverburdenBankM3 / TotalCoalTonnes : double.NaN;
+    }
+
+    /// <summary>
+    /// Greedy dispatch of the blocks on the machines: the machine that is free first takes the ready block with the highest priority (same bench as before, then
+    /// the higher bench, then the lower sector and band). Every block starts after all its predecessors have ended. This is a plausible order, not an optimum.
+    /// </summary>
+    public static class ExtractionScheduler
+    {
+        public static ExtractionSchedule Run(PitBlockModel model, IReadOnlyList<ExtractionMachine> machines, double periodHours = 24.0)
+        {
+            var blocks = model.Blocks;
+            int n = blocks.Count, nm = machines.Count;
+            var sched = new ExtractionSchedule { MachineBusyH = new double[nm] };
+            if (n == 0 || nm == 0) return sched;
+            var end = new double[n]; var assigned = new bool[n];
+            var free = new double[nm]; var lastBench = new int[nm]; Array.Fill(lastBench, -1);
+            int left = n;
+            while (left > 0) {
+                int m = 0;
+                for (int i = 1; i < nm; ++i) if (free[i] < free[m]) m = i;
+                double t = free[m];
+                int best = -1; double bestReady = double.MaxValue; bool bestNow = false;
+                for (int i = 0; i < n; ++i) {
+                    if (assigned[i]) continue;
+                    double ready = 0; bool ok = true;
+                    foreach (int p in blocks[i].Predecessors) { if (!assigned[p]) { ok = false; break; } if (end[p] > ready) ready = end[p]; }
+                    if (!ok) continue;
+                    bool now = ready <= t + 1e-12;
+                    if (best < 0) { best = i; bestReady = ready; bestNow = now; continue; }
+                    if (now != bestNow) { if (now) { best = i; bestReady = ready; bestNow = true; } continue; }
+                    if (!now) { if (ready < bestReady - 1e-12 || (Math.Abs(ready - bestReady) <= 1e-12 && Better(blocks[i], blocks[best], lastBench[m]))) { best = i; bestReady = ready; } continue; }
+                    if (Better(blocks[i], blocks[best], lastBench[m])) { best = i; bestReady = ready; }
+                }
+                if (best < 0) throw new InvalidOperationException("the precedence graph has a cycle");
+                double start = Math.Max(t, bestReady);
+                if (!(machines[m].RateBankM3PerHour > 0)) throw new ArgumentException("machine rates must be positive");
+                double dur = blocks[best].VolumeBankM3 / machines[m].RateBankM3PerHour;
+                end[best] = start + dur; assigned[best] = true; --left;
+                free[m] = end[best]; lastBench[m] = blocks[best].Bench;
+                sched.MachineBusyH[m] += dur;
+                sched.Items.Add(new ScheduledBlock { Block = best, Machine = m, StartH = start, EndH = end[best] });
+                if (end[best] > sched.MakespanH) sched.MakespanH = end[best];
+            }
+            Accumulate(model, sched, periodHours);
+            return sched;
+        }
+
+        static bool Better(PitBlock a, PitBlock b, int machineBench)
+        {
+            bool sa = a.Bench == machineBench, sb = b.Bench == machineBench;
+            if (sa != sb) return sa;
+            if (a.Bench != b.Bench) return a.Bench > b.Bench;
+            if (a.Sector != b.Sector) return a.Sector < b.Sector;
+            if (a.Band != b.Band) return a.Band < b.Band;
+            return a.Id < b.Id;
+        }
+
+        static void Accumulate(PitBlockModel model, ExtractionSchedule s, double periodHours)
+        {
+            int np = Math.Max(1, (int)Math.Ceiling(s.MakespanH / periodHours - 1e-12));
+            var cal = new double[np]; var ash = new double[np]; var sul = new double[np];
+            for (int i = 0; i < np; ++i) s.Periods.Add(new ExtractionPeriod { Index = i, StartH = i * periodHours, EndH = Math.Min((i + 1) * periodHours, s.MakespanH) });
+            foreach (var it in s.Items) {
+                var b = model.Blocks[it.Block];
+                double dur = it.EndH - it.StartH;
+                s.TotalOverburdenBankM3 += b.OverburdenBankM3; s.TotalCoalBankM3 += b.CoalBankM3; s.TotalCoalTonnes += b.CoalTonnes;
+                if (dur <= 0) { var p0 = s.Periods[Math.Min(np - 1, (int)(it.StartH / periodHours))]; Add(p0, b, 1.0, cal, ash, sul, p0.Index); continue; }
+                int i0 = Math.Min(np - 1, (int)Math.Floor(it.StartH / periodHours)), i1 = Math.Min(np - 1, (int)Math.Floor((it.EndH - 1e-12) / periodHours));
+                for (int i = i0; i <= i1; ++i) {
+                    double lo = Math.Max(it.StartH, i * periodHours), hi = Math.Min(it.EndH, (i + 1) * periodHours);
+                    if (hi > lo) Add(s.Periods[i], b, (hi - lo) / dur, cal, ash, sul, i);
+                }
+            }
+            foreach (var p in s.Periods) {
+                if (p.CoalTonnes > 0) { p.CalorificMJPerKg = cal[p.Index] / p.CoalTonnes; p.AshPercent = ash[p.Index] / p.CoalTonnes; p.SulphurPercent = sul[p.Index] / p.CoalTonnes; }
+            }
+        }
+
+        static void Add(ExtractionPeriod p, PitBlock b, double f, double[] cal, double[] ash, double[] sul, int i)
+        {
+            p.OverburdenBankM3 += b.OverburdenBankM3 * f; p.CoalBankM3 += b.CoalBankM3 * f; p.CoalTonnes += b.CoalTonnes * f;
+            cal[i] += b.CalMJPerKgTimesT * f; ash[i] += b.AshPctTimesT * f; sul[i] += b.SulPctTimesT * f;
+        }
+    }
+
+    /// <summary> hand-off of a schedule to the demo's machines: an <see cref="OptimizationResult"/> that <see cref="AutoMineCoordinator.StartOptimized"/> takes as it is </summary>
+    public static class PitPlanAdapter
+    {
+        /// <summary> the first scheduled block of each machine (earliest start) as a bench candidate; blocks without a reachable face line are skipped </summary>
+        public static OptimizationResult ToOptimizationResult(PitBlockModel model, ExtractionSchedule schedule, int machines)
+        {
+            var res = new OptimizationResult { Summary = "Pit design (generic, non-certified)", SensitivityShiftM = 0 };
+            for (int m = 0; m < machines; ++m) {
+                foreach (var it in schedule.Items.Where(i => i.Machine == m).OrderBy(i => i.StartH)) {
+                    var cand = model.ToBenchCandidate(model.Blocks[it.Block]);
+                    if (cand == null) continue;
+                    res.SelectedBenches.Add(cand);
+                    res.CoalBankM3 += cand.CoalBankM3; res.OverburdenBankM3 += cand.OverburdenBankM3;
+                    break;
+                }
+            }
+            res.P10CoalM3 = res.P50CoalM3 = res.P90CoalM3 = res.CoalBankM3;
+            return res;
+        }
+    }
+
+    /// <summary> Adapters from the demo's geology to the callbacks of <see cref="PitBlockModel.Build"/> </summary>
+    public static class PitGeology
+    {
+        /// <summary> material classes from the store's layer table (same table the machines book their removed volume with) </summary>
+        public static Action<double, double, double, double, double[]> Classifier(DgmTileStore store) => (x, y, zTop, zBot, dst) => store.AccumulateClasses(x, y, zTop, zBot, dst);
+
+        /// <summary> height of the base of the deepest coal layer of the store's layer table at (x, y): where a pit that mines the seam has to put its floor </summary>
+        public static Func<double, double, double> SeamBaseZ(DgmTileStore store) => (x, y) => {
+            double d = 0;
+            foreach (var l in DgmTileStore.LayerTable) if (l.cls == 3 && l.d1 < 1e8) d = Math.Max(d, l.d1);
+            return d > 0 ? store.LocalHorizonZRef(x, y) - d : double.NaN;
+        };
+
+        /// <summary> coal quality of the synthetic seam block model: one sample at the middle of every coal interval of the column slab, thickness weighted </summary>
+        public static Func<double, double, double, double, PitCoalSample?> CoalFromBlockModel(DgmTileStore store, SeamTetBlockModel model)
+        {
+            return (x, y, zTop, zBot) => {
+                double zref = store.LocalHorizonZRef(x, y);
+                double dTop = zref - zTop, dBot = zref - zBot;
+                double thick = 0, cal = 0, ash = 0, sul = 0;
+                foreach (var l in DgmTileStore.LayerTable) {
+                    if (l.cls != 3) continue;
+                    double a = Math.Max(dTop, l.d0), b = Math.Min(dBot, l.d1);
+                    if (b <= a) continue;
+                    double zMid = zref - 0.5 * (a + b);
+                    var q = model.EvaluateAt(new g3.Vector3d(x, y, zMid));
+                    thick += b - a; cal += q.Calorific * (b - a); ash += q.Ash * (b - a); sul += q.Sulphur * (b - a);
+                }
+                return thick > 0 ? new PitCoalSample(thick, cal / thick, ash / thick, sul / thick) : (PitCoalSample?)null;
+            };
+        }
+    }
+}

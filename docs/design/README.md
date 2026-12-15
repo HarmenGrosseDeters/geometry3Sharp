@@ -214,4 +214,16 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
+| [GEOTECH_ORACLES.md](GEOTECH_ORACLES.md) | Pre-registered oracles (Thiem, Theis, infinite slope, phi=0 circle, vertical cut, MODFLOW black box plan) for the lignite demo groundwater and slope solvers; non-certified |
+| [LIGNITE_TIME_MODEL_VALIDATION.md](LIGNITE_TIME_MODEL_VALIDATION.md) | Time model of the lignite demo (shifts, maintenance, failures, weather, ramp-up) and its pre-registered validation against published annual totals and a DEM epoch difference |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
+| [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |
+| [LIGNITE_MATERIAL_FLOW.md](LIGNITE_MATERIAL_FLOW.md) | Causal material flow of the lignite demo: belt buffers and interlocks, spoil kept in the spreader, availability, assay at the wheel (assumed values, `NON-CERTIFIED`) |
+
+---
+
+## End-to-End Showcases
+
+| Document | Topic |
+|---|---|
+| [SHOWCASE_SITE_MODEL.md](SHOWCASE_SITE_MODEL.md) | Civil site showcase: UTM CDT terrain + breaklines, `TerrainSlopeDesign` pad/apron, `TerrainVolumeDifference` vs. exact boolean cross-check, extruded buildings, watertight cellular plinth, 3MF/GLB I/O, and subsurface tetrahedralization |

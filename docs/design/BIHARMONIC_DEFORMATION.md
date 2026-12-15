@@ -13,11 +13,26 @@ For each connected component, with displacement `u` per vertex and `u = target -
 - `L` is the symmetric cotangent stiffness matrix of the rest triangles.
 - `M` is diagonal, one third of each incident triangle's area per vertex (barycentric lumping). It stays positive on
   obtuse triangles, where the Voronoi mass of Meyer et al. does not, which is why it was chosen.
-- With `Q = L^T M^-1 L`, the free rows give `Q_ff u_f = -Q_fc u_c`. `Q` is assembled as outer products of single rows of
-  `L`, factored once by `SparseCholesky` (fill-reducing ordering inside) and solved for three right-hand sides.
+- With `Q = L^T M^-1 L`, the fast path assembles `Q_ff u_f = -Q_fc u_c` (accumulating the constant-1 RHS `bOnes` alongside `Q`) and factors it once with `SparseCholesky`.
+- After the fast solve, a constant-translation probe (`|u_f - 1|`), a one-step double-double residual refinement check,
+  and the stationarity `Residual` check compute one-step error **estimates** against `max(RelativeTolerance, 1e-14)` (or
+  `max(RelativeTolerance, 1e-15)` for `Residual`). If `Q` overflows, Cholesky fails, or any check fails,
+  `BiharmonicMeshDeformer` re-assembles `L` with Knuth `TwoSum` / Dekker `TwoProduct` double-double off-diagonals and exact
+  negative row sums, then escalates per case without squaring `kappa(M^-1/2 L)`:
+  1. `FastCholeskyRefined`: if the existing `Q` Cholesky factor succeeded, apply up to 4 double-double residual refinement steps on `Q`
+     and accept if constant-translation, step, and residual estimates pass (resolving mild slivers and large well-conditioned
+     grids such as 100k at ~3 s instead of falling through to QR).
+  2. `EscalatedSchur`: for small handle counts (`nc <= 64`, `nf * nc <= 2e6`), solve the mixed KKT Schur complement on `L_ff`
+     (power-of-two equilibrated `SparseCholesky` with double-double iterative refinement), check partition of unity
+     `L_ff^-1 L_fc 1 = -1`, guard `|S^-1|_inf` conditioning, run a constant-1 translation probe through Schur (`axis == 3`),
+     and estimate forward displacement sensitivity to `rc` uncertainty via `sum_c (|S^-1| ec)_c * |L_ff^-1 (M_f W_c)|` (avoiding
+     both `S^-1` and obtuse `L_ff^-1` sign cancellation as well as tiny-mass underflow). All forward and sensitivity checks are
+     one-step error **estimates**, not proved position-error bounds.
+  3. `EscalatedSparseQR`: otherwise (or if `L_ff` is indefinite/inaccurate), sorts `AssembleExactRowSumLaplacian` triangles in canonical `(x,y,z)` order with power-of-two span scaling, orders component vertices topologically via Hopcroft / McKay / Paige–Tarjan 1-WL refinement (`canonRank` tie-breaks on equivariant cells only), retains structural zero edges (`cot == 0`) and merge entries, orders columns symbolically with `CholeskyAnalysis`, and solves `M^-1/2 L_f D` via Givens QR + CSNE refinement under the `40 * MaxMatrixContributions` Class B budget.
 
-Sources are in [SOURCES.md](../SOURCES.md): Jacobson et al. 2011 sections 3.1 and 3.4 for the energy, Pinkall and Polthier
-for the cotangent matrix, Meyer et al. for the lumped mass, Botsch and Sorkine for the background. No libigl source was read.
+Sources are in [SOURCES.md](../SOURCES.md): Jacobson et al. 2011 sections 3.1 and 3.4, Pinkall and Polthier, Meyer et al.,
+Botsch and Sorkine, George and Heath 1980, Björck 1967/1996, Higham 2002, Knuth 1969, Dekker 1971, McKay 1981, and Paige and Tarjan 1987. No external code
+was read.
 
 ## Behaviour
 
@@ -26,49 +41,71 @@ for the cotangent matrix, Meyer et al. for the lumped mass, Botsch and Sorkine f
 - Every connected component needs at least one handle (isolated vertices count), otherwise `UnanchoredComponent`.
 - Each component is normalized (rest radius, and the largest handle displacement) before assembly, so the result does
   not depend on the unit or on tiny motions of a huge mesh. Scaling by a power of two gives the same result bit for bit
-  (`Similarity.All()` test).
+  (`Similarity.All()` test); escalation scaling uses exact powers of two (`MathUtil.FloorLog2`, `ExactPoint3.ScaleB`).
+  Clean grids within `RelativeTolerance` (e.g. `10k–40k`) keep `master`'s fast-path bits; clean `~100k` grids whose
+  one-step fast forward-error estimate exceeds `RelativeTolerance` escalate to `FastCholeskyRefined` (`~1.2e-9`–`2.2e-9`
+  max diff on `[0,1]^2` sine bend, up to `~3e-7` on larger-span `~100k` grids, tightening residual ~8–9x).
 - If every vertex of the mesh is a handle, the solve is skipped (`Iterations = 0`, `Residual = NaN`) after an exact
   check that no triangle is degenerate. In a mixed mesh, a component whose vertices are all handles is not assembled, but
   the other components are solved (`Iterations = 1`).
-- Translation of all handles by the same vector moves every vertex by it (to rounding). A rigid motion given on **all**
+- Translation of all handles by the same vector moves every vertex by it (to tolerance). A rigid motion given on **all**
   vertices is reproduced exactly. A rigid rotation given on only a *subset* is not extended: the linear energy is not
   rotation-invariant, so the free vertices are not rotated rigidly with it. Use ARAP for that.
 - `Status`: `Success`; `InvalidInput` (null or empty mesh, null handles, unknown handle id, non-finite coordinates or
   settings); `UnanchoredComponent`; `DegenerateTriangle` (exact zero-area test); `NumericalRange` (overflow or underflow
   of a weight, a dot product with a term that underflows to exactly zero, a handle motion that the normalization flushes to
-  zero, a non-finite intermediate);
-  `LinearSolveFailed` (the factorization fails or the residual exceeds `RelativeTolerance`); `NonFiniteResult`;
-  `ResourceLimit` (see below). `Mesh` is null unless `Success`.
-- `Residual` is the largest over free vertices of the energy gradient divided by the sum of the absolute contributions
-  to that gradient (normalized per vertex, so a coarse component is not judged against a fine one). It is a
-  backward-error check against `RelativeTolerance` (default 1e-8), **not** a bound on the position error: for an
-  ill-conditioned system (a very fine mesh with few handles) the positions can be less accurate than the residual suggests.
+  zero, a non-finite intermediate); `LinearSolveFailed` (factorization fails or forward-error estimates / residual exceed
+  tolerance); `NonFiniteResult`; `ResourceLimit` (matrix assembly exceeds `MaxMatrixContributions`, escalated `SparseQR` fill
+  exceeds `2 * MaxMatrixContributions`, or escalated `SparseQR` Givens merge work exceeds `40 * MaxMatrixContributions`).
+  `Mesh` is null unless `Success`.
+- `Residual` is the backward-error check against `RelativeTolerance` (default `1e-8`), **not** a bound on the position
+  error: for an ill-conditioned system (a very fine mesh with few handles) the positions can be less accurate than the
+  residual suggests. Likewise, all fast and escalated forward and sensitivity checks are one-step **estimates** rather than
+  proved position-error bounds; gating on both translation reproduction and one-step correction estimates prevents the
+  silent corrupt `Success` results where sliver vertices inflated `Stationarity`'s denominator (#2656).
+- `RelativeTolerance`: positive finite tolerance applied to both `Residual` and the forward-error estimates (floored at
+  `1e-14` for the fast forward-error estimates and `1e-15` for the fast `Residual` escalation check); default `1e-8`.
 - Terms below half an ulp of a matrix entry, and the part of `target - rest` below half an ulp of the target, are rounded
-  away like in any floating-point assembly. This matters for rotated meshes, where the cotangent of a right angle is
-  rounding noise of about 1e-17 added to entries of order one, and a coordinate that should be zero is noise. Rejected
-  instead, as `NumericalRange`, are losses that remove a whole quantity: a dot-product term that underflows to exactly zero
-  (so a coupling of 1e-150 is accepted and one of 1e-200 is not; the cut is the range of `double`, not a tolerance), a handle
-  motion that is flushed to zero when divided by the largest motion of its component (1e300 next to 1e-30), and overflow.
-- Limits: `MaxMatrixContributions` (default 10^7 uncompressed outer-product entries, computed from the topology before any
-  weight) bounds the assembly, not the fill of the Cholesky factor or the total memory. The solver is serial, one
-  `Compute` at a time per instance. Cost is dominated by the factorization: about 0.26 s for 10k and 4.5 s for 100k
-  vertices (benchmark below), and the factor is not reused between calls.
+  away like in any floating-point assembly. Rejected instead as `NumericalRange` are losses that remove a whole quantity:
+  a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
+- Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
+  structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
+  `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).
+  `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
+  1-WL yields singletons or orbits (on contrived 1-WL-equitable non-vertex-transitive graphs, ties fall back to
+  `canonRank` while staying renumbering- and `2^k`-invariant).
+- Determinism (no libm/FMA): `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`, `CholeskyAnalysis`
+  uses `Array.Sort` plus `gParallel.ForRange` via `CholeskyNestedDissection` for `nf >= 5000`, `BuildTopologicalCanonicalOrder`
+  runs deterministic 1-WL refinement serially, and Schur / `SparseQR` solve serially on canonical components and rows.
 
 ## Tests
 
-`tests/geometry3Sharp.Tests/BiharmonicMeshDeformerTests.cs`, procedural meshes only: the independent unit-square case
-(a split unit square with `z = 1` at vertex 1 and `0` at vertices 0 and 3 gives `3/4` at vertex 2; harmonic
-interpolation would give a different value, so it distinguishes the operator), the `Similarity.All()` invariance on a patch and a
-grid (power-of-two scales bit for bit), reuse on one instance, translation, all-vertex rigid motion, invalid, disconnected
-and degenerate inputs, the extreme-range cases and the assembly limit. A dense reference solve on a small irregular
-mesh with obtuse triangles, written independently in the test, checks the weights and masses. Hand mutations that fail them: inverse masses
-replaced by 1, a non-uniform mass, a flipped constraint sign, handles not imposed, the underflow guard removed, the residual
-gate removed, the per-vertex residual normalization replaced.
+- [`BiharmonicMeshDeformerTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicMeshDeformerTests.cs): independent unit-square
+  (`z_2 = 3/4`), `Similarity.All()`, reuse, translation, all-vertex rigid motion, invalid/disconnected/degenerate inputs,
+  extreme-range cases, `MaxMatrixContributions`, and an independent dense reference solve on obtuse triangles.
+  Hand mutations that fail them: inverse masses replaced by 1, a non-uniform mass, a flipped constraint sign, handles not
+  imposed, the underflow guard removed, the residual gate removed, the per-vertex residual normalization replaced.
+- [`BiharmonicDefectTriageTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicDefectTriageTests.cs): public-API tests failing
+  on `master`—analytic paraboloid canary (`u = x^2 + y^2`), CAD-like slivers, `nc > 64` `SparseQR` escalation, unsolvable
+  `1e-16` sliver rejection, mixed-conditioning components, `Similarity.All()` bit-identity on escalated paths,
+  `StationarityScaled` overflow fallback, non-constant sliver cancellation (`RefinementStepError`), and mild interior-sliver refinement.
+- [`BiharmonicSolvePathTests.cs`](../../tests/geometry3Sharp.Tests/BiharmonicSolvePathTests.cs): internal `SolvePath` dispatch,
+  `FastCholeskyRefined` & 101k `Slow` path/work-budget pins, permutation and frame invariance (`MinimumDegree` &
+  `CholeskyNestedDissection`, `Similarity.All()` exact `==`, 90° rotations, mirrors, `x/y` swaps), mixed-sign
+  sensitivity tests, and gate tests (`poErr`, `axis == 3`, `schurTransErr`, fast/refined residual, stalled `sStepErr`,
+  `SparseQR` fill cap, `NaN` residual reset, and `qrStepErr`).
+  Unbundled single-gate hand mutations (`33` mutants): `32/33` killed (`M1`–`M9`, `M11`–`M24`, `N2` refined `relTol`,
+  `N9a`–`N9d` fill caps, `N13` `NaN` reset, `N14` 1-WL canonical order, `N15` structural zeros, `N16` `wj == 0` guard);
+  `M10` (`worstDx > relTol`) survived because `SparseCholesky`'s `1e-14` pivot floor and `Z[c]`'s 4-step `0.1` tolerance shadow it.
 
 ## Benchmark
 
-[`benchmarks/BiharmonicDeformationBenchmark`](../../benchmarks/BiharmonicDeformationBenchmark/README.md): a grid with
-the left column fixed and the right column moved; 10k vertices about 0.26 s, 100k about 4.5 s warm.
+[`benchmarks/BiharmonicDeformationBenchmark`](../../benchmarks/BiharmonicDeformationBenchmark/README.md): `[0,1]^2` grid with
+the left column fixed and the right column moved; clean `10k–40k` warm medians keep fast-path bits (`0.20 s` at `10k`,
+`0.48 s` at `23k` `+5.9%`, `0.87 s` at `40k` `+8.0%`); at `~100k` (`316x316`, `317x316`), `FastCholeskyRefined` runs in
+`3.39–3.51 s` warm (`+48–51%`) while cutting `Residual` ~8–9x (`~1.2–2.2e-9` max diff vs `master`). Escalated 20k `1e-8`
+slivers finish in `~2.7 s` (`~2.8 s` on `1e-6` sine bends where `master` gives error `8.61`), 101k mild slivers in `3.88 s`,
+and 101k severe slivers (`eps = 1e-8`) hit deterministic `Status.ResourceLimit` in `~5.3–5.6 s` standalone / `~6.2 s` test (#2787).
 
 ## Parked: certified accuracy
 

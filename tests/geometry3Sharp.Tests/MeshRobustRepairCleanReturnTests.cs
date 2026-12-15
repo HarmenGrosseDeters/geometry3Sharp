@@ -19,12 +19,12 @@ namespace geometry3Sharp.Tests
         public sealed class IdentityReproFixture
         {
             public readonly MeshRobustRepair IdentityRepro;
+            /// <summary> the result of Apply() of the shared run (asserted by the tests that read it, not here: an assertion in a fixture constructor reports as a fixture failure of every test of the class) </summary>
+            public readonly bool IdentityApplied;
             public IdentityReproFixture()
             {
                 IdentityRepro = ReproRepair(PlatesAndSphereScene());
-                bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => IdentityRepro.Apply());
-                Assert.False(ok);
-                Assert.Equal("self-intersections", IdentityRepro.ResultReason);
+                IdentityApplied = MeshRobustRepairTests.WithUnrepairedContour(() => IdentityRepro.Apply());
             }
         }
 
@@ -295,6 +295,8 @@ namespace geometry3Sharp.Tests
         {
             Similarity sim = Similarity.ByName(frameName);
             MeshRobustRepair r0 = fixture.IdentityRepro;
+            Assert.False(fixture.IdentityApplied);
+            Assert.Equal("self-intersections", r0.ResultReason);
             MeshRobustRepair r = ReproRepair(Invariance.Transformed(PlatesAndSphereScene(), sim));
             bool ok = MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply());
             string nc = MeshRobustRepair.NotCleanReason(r.Mesh, true);
