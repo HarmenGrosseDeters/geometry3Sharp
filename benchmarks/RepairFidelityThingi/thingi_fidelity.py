@@ -103,13 +103,16 @@ def host_info():
 def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
     done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
     # (PROBE of #2818, never merged: each case runs twice in the same job, with the parallel and the serial fidelity metrics, so the arms share the host and the time)
-    for c, arm in [(dict(c0, case=c0["case"] + "-" + a), a) for c0 in load_cases(cases) for a in ("par", "ser")]:
+    for c, arm in [(dict(c0, case=c0["case"] + "-" + a), a) for c0 in load_cases(cases) for a in ("par", "noavx")]:
         if c["case"] in done:
             continue
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout, env=dict(os.environ, G3_FM_ARM=arm))
+            p = subprocess.run(["dotnet", tool, mesh_path(d, c["id"]), c["mode"], str(budget)] + (["probe"] if probe else []), capture_output=True, text=True, timeout=timeout, env=dict(os.environ, G3_FM_ARM=("par" if arm == "noavx" else arm), **({"DOTNET_EnableAVX512F": "0"} if arm == "noavx" else {})))
             got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+            rr = re.findall(r"fm_round (\d+) cand=(\d+) removed=(\d+) left=(\d+) h=(\w+) t=(\d+)", p.stderr or "")
+            if got and rr:
+                got[0]["fm_rounds"] = [" ".join(x) for x in rr[:70]]
             if p.returncode != 0 or not got:
                 got = [{"verdict": "process failed", "error": re.sub(r"/\S+", "<path>", (p.stderr or ""))[-200:]}]   # (no local paths in logs)
         except subprocess.TimeoutExpired as e:
@@ -123,6 +126,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             st = re.search(r"measure_stacks_begin(.*?)measure_stacks_end", err, re.S)
             if st:
                 got[0]["stacks"] = re.sub(r"/\S+", "<path>", st.group(1))[-7000:]
+            rr = re.findall(r"fm_round (\d+) cand=(\d+) removed=(\d+) left=(\d+) h=(\w+) t=(\d+)", err)
+            if rr:
+                got[0]["fm_rounds"] = [" ".join(x) for x in rr[:70]]
             fms = re.findall(r"fm_stage (\w+) t=(\d+)", err)
             if fms:
                 got[0]["fm_stages"] = fms[-6:]

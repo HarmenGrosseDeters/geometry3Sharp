@@ -674,6 +674,7 @@ namespace gs
                     OuterFacesConverged = true;
                     break;
                 }
+                { long h = 1469598103934665603L; for (int i = 0; i < cand.Length; ++i) h = (h ^ (outer[i] ? 1 : twin[i] ? 2 : 3) ^ ((long)cand[i] << 2)) * 1099511628211L; System.Console.Error.WriteLine("fm_round " + OuterFaceRounds + " cand=" + cand.Length + " removed=" + removed + " left=" + left.Count + " h=" + h.ToString("x") + " t=" + System.Environment.TickCount64); }   // (PROBE of #2818)
                 removedByRound.Add(removed);
                 if (removedByRound.Count >= OuterFaceStallRounds) {
                     long recent = 0;
