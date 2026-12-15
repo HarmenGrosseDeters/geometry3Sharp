@@ -25,7 +25,7 @@ g3cli repair scan.obj scan_fixed.stl --rounding-max-displacement 1e-6
 - **Exact-stage SafeRounding options:** Same 7 options as `boolean` (`--rounding-max-displacement`, `--rounding-ulp-factor`, `--rounding-absolute-tolerance`, `--rounding-max-pair-tests`, `--rounding-defect-scale`, `--rounding-max-growth`, `--strict-rounding`). A failing `--strict-rounding` rejects the exact stage (`exact_resolve_reason`) and continues to fallback stages; post-separation rounding uses the relative bound only.
 - **Scale disparity:** If far-apart parts make the clean-check degenerate threshold engulf real triangles, `repair` fails with `operation_failed` (`result_code: "scale_disparity"`) and writes nothing.
 
-- **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). If the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>".
+- **`--self-intersections=false`** only skips the exact self-intersection count in the reported `input_mesh` / `mesh` metrics (`not_clean_reason` then reads "self-intersections not checked"); the repair itself always checks and resolves self-intersections (#1834). For `--method auto`, if the result is not clean (checked exactly, whatever the flag), `warnings` has "the repair result is not clean: <reason>"; `--method robust` refuses unclean results with `operation_failed` (#2733).
 - **Clean input:** a `robust` input that is clean as a whole (one or more parts) is returned as it is (`result_path: PassThrough`; `volume_iou` and `phase_milliseconds` are empty) unless `--tolerance` is set.
 
 ### Additive Result Fields (`repair`)
@@ -125,6 +125,7 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 
 - `--min-quality` defaults to `0.2` in `g3cli` (set `0` to disable, e.g., for very thin walls below edge length). With it, collapses and valence flips that turn a triangle away from the surface around the edge are rejected (issue #1441: triangles facing into a smooth surface; measured on jittered spheres, not a guarantee). This changed the output of `remesh` with `--min-quality` above 0.
 - `--sharp-vertex-angle` defaults to `75` degrees (`sharp_vertices_pinned` in output).
+- Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with the guard, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two). `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 

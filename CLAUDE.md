@@ -123,7 +123,7 @@ runs the job `quick` (the library builds for net10.0 and netstandard2.0 and the 
 new-tests-on-base, determinism) runs only while the PR has the label `full-ci`, which the coordinator sets (like
 `bugfix`, best after it: setting `bugfix` later re-runs the full matrix, `bugfix` without `full-ci` and other labels start nothing). The merge rule: the
 commit status `full-ci` green on the final head (it covers all of these; for a PR of Markdown that no test reads `docs.yml`
-posts it). Master runs batched every 2 hours (skipped when only Markdown that no test reads changed, tools-only batches without
+posts it); in a merge train (`tools/merge_train.py`, [docs/qa/ci-and-gates.md](docs/qa/ci-and-gates.md) 2.20): green on the batch head that contains the PR's final head. Master runs batched every 2 hours (skipped when only Markdown that no test reads changed, tools-only batches without
 the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs and tags run everything; a PR that changes only
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
