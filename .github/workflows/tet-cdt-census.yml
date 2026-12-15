@@ -204,7 +204,7 @@ jobs:
             "$PY" -I $CC "$W/$1.stl" "$W/$1.csv" | tee "$W/$1.out"
             grep -qx MATCH "$W/$1.out" && grep -q "$2" "$W/$1.out" || echo "INVALID: canary $1 (expected $2)" | tee -a "$W/report.txt"
           }
-          canary wedge 'min_dihedral=3\.0000'
+          canary wedge 'min_dihedral=\(3\.0000\|2\.9999\)'   # the wedge is exact in double now: 2.99999999x or 3.00000000x
           canary tetra 'min_dihedral=70\.5287'
           canary lprism 'min_dihedral=90\.0'
           canary sliver 'min_dihedral=0\.19'
