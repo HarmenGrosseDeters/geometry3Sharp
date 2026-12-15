@@ -384,14 +384,13 @@ namespace LigniteDesktop
     /// <summary> berm of a final wall from the demo's 3D Simplified Bishop solver (non-certified): the smallest berm whose critical factor of safety reaches the target </summary>
     public static class PitSlopeSizing
     {
-        /// <summary> lowest Bishop Fs over nine ellipsoids of the family for the wall of a design with this berm; classAtZ gives the layer class at a height, ru the pore pressure ratio </summary>
+        /// <summary> lowest Bishop Fs over nine deep ellipsoids (an upper bound on the true critical Fs: no toe, inter-ramp or single-bench surfaces) of the family for the wall of a design with this berm; classAtZ gives the layer class at a height, ru the pore pressure ratio </summary>
         public static double CriticalFs(PitDesignParameters p, double berm, double floorZ, double wallHeightM, Func<double, int> classAtZ, double ru, int columns = 24)
         {
-            var q = new PitDesignParameters {
-                BenchHeightM = p.BenchHeightM, BatterDeg = p.BatterDeg, Spec = p.Spec, FinalWall = true, BermWidthM = berm, RampWidthM = p.RampWidthM,
-                FloorZ = floorZ, BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM)),
-                VertexSpacingM = 80   // the sizing looks at the wall profile only: coarse ramp and belt vertices
-            };
+            var q = p.Clone();                           // all of the caller's parameters (belt grade, clearances, ramp, slice), then the ones the sizing sets
+            q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ;
+            q.BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM));
+            q.VertexSpacingM = 80;                       // the sizing looks at the wall profile only: coarse ramp and belt vertices
             double R = Math.Max(1200.0, 4.0 * wallHeightM);   // large against the wall height: the wall is nearly straight
             var d = PitDesign.Create(PitFloor.Ellipse(0, 0, R, R, 64), q);
             if (!d.Valid) return double.NaN;
@@ -412,7 +411,7 @@ namespace LigniteDesktop
             return best == double.MaxValue ? double.NaN : best;
         }
 
-        /// <summary> smallest berm in [ramp width, working berm] with critical Fs >= target; the ramp width if it already holds; NaN if even the working berm does not </summary>
+        /// <summary> smallest VALID berm in [ramp width, working berm] with critical Fs >= target (a berm whose design is refused, e.g. by the belt grade, has no Fs and counts as not reached); the ramp width if it already holds; NaN if even the working berm does not give a converged Fs >= target </summary>
         public static double MinBerm(PitDesignParameters p, double floorZ, double wallHeightM, Func<double, int> classAtZ, double targetFs, double ru, out double fsAtResult, int columns = 24)
         {
             double lo = p.RampWidthM, hi = PitDesign.WorkingBerm(p, out _, out _);

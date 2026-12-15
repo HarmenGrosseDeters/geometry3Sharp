@@ -90,6 +90,7 @@ namespace LigniteDesktop
         public double BermWidthM = 0.0;
         /// <summary> a final (non-working) wall: the working-berm minimum does not apply, the ramp width stays the lower bound </summary>
         public bool FinalWall;
+        public PitDesignParameters Clone() => (PitDesignParameters)MemberwiseClone();
         public double BeltClearanceM = 8.0;     // assumed: machine side to belt axis
         public double BeltWidthM = 3.0;         // assumed
         public double BermEdgeClearanceM = 4.0; // assumed: belt axis side to the berm's inner edge

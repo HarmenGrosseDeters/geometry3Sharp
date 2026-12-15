@@ -551,6 +551,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SlopeSizing_UsesTheCallersParameters_NotDefaults()
+        {
+            var p = new PitDesignParameters { BeltMaxGradeDeg = 20.0 };
+            Func<double, int> sand = z => 1;
+            Assert.False(double.IsNaN(PitSlopeSizing.CriticalFs(p, 50, -300, 300, sand, 0.25, 8)));     // 30 m per (38.4 + 50) m is 18.7 degrees: valid at a 20 degree belt limit, refused at 16
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(new PitDesignParameters(), 50, -300, 300, sand, 0.25, 8)));
+        }
+
+        [Fact]
         public void SlopeSizing_MinBerm_IsTheBeltGradeLimitWhenTheSlopeIsStable_AndNaNWhenNoBermHolds()
         {
             var p = new PitDesignParameters();
