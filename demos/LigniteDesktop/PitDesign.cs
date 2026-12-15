@@ -84,14 +84,14 @@ namespace LigniteDesktop
     {
         /// <summary> bench (single slope) height; default = the demo's high cut of 30 m; the design refuses more than <see cref="ExcavatorSpec.MaxBench"/> (1.8 wheel diameters) </summary>
         public double BenchHeightM = 30.0;
-        /// <summary> working batter of the bench wall; 38 deg = the demo's default (<see cref="MiningOptions.BatterDeg"/>, Rhenish overburden 35-42 deg) </summary>
-        public double BatterDeg = 38.0;
+        /// <summary> batter of the bench wall; 26 deg is the default that holds a 30 m face in the weakest in-situ layer of the demo (sand, wet, Fs 1.36; the demo's 38 deg excavator default does not: Fs 0.82). Use PitSlopeSizing.MaxStableBatter for the layers of a site. </summary>
+        public double BatterDeg = 26.0;
         /// <summary> berm width; 0 = the working minimum derived from the machine (stand-off + half machine width + belt clearance) </summary>
         public double BermWidthM = 0.0;
         /// <summary> a final (non-working) wall: the working-berm minimum does not apply, the ramp width stays the lower bound </summary>
         public bool FinalWall;
         /// <summary> optional bench-scale stability: factor of safety of one bench face from its toe height and batter (see PitSlopeSizing.BenchFsFunction); null = not checked </summary>
-        public Func<double, double, double> BenchFs;
+        public Func<double, double, double> BenchFs;   // null: the default, the weakest in-situ class of the demo (0-3), pore ratio 0.25 (a design is always checked)
         /// <summary> a bench face below this factor of safety is refused (the demo's GEO-3 permanent factor) </summary>
         public double MinBenchFs = 1.25;
         public PitDesignParameters Clone() => (PitDesignParameters)MemberwiseClone();
@@ -226,11 +226,12 @@ namespace LigniteDesktop
             if (inscribed < BeltOffsetM + 30.0) Issues.Add($"the floor is too small: its inscribed radius {inscribed:F0} m must exceed belt offset + 30 m = {BeltOffsetM + 30.0:F0} m");
             if (Issues.Count > 0 && P.BenchCount < 1) return;
 
-            if (P.BenchFs != null) {
+            {   // bench-scale stability is always checked (physically impossible states are never allowed)
+                var benchFs = P.BenchFs ?? PitSlopeSizing.DefaultBenchFs(P);
                 // a single bench face is unstable regardless of the overall slope: refuse it (physically impossible state)
                 for (int b = 1; b <= Math.Max(1, P.BenchCount); ++b) {
                     double toeZ = P.FloorZ + (b - 1) * P.BenchHeightM;
-                    double fs = P.BenchFs(toeZ, P.BatterDeg);
+                    double fs = benchFs(toeZ, P.BatterDeg);
                     if (!(fs >= P.MinBenchFs)) { Issues.Add($"bench {b} face at {P.BatterDeg:F0} deg has factor of safety {fs:F2} below {P.MinBenchFs:F2}: unstable"); break; }
                 }
             }

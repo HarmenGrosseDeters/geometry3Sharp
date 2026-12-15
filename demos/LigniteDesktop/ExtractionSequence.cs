@@ -393,7 +393,7 @@ namespace LigniteDesktop
         {
             perSurface = new double[9]; int k = 0;
             var q = p.Clone();                           // all of the caller's parameters (belt grade, clearances, ramp, slice), then the ones the sizing sets
-            q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ; q.BenchFs = null;   // overall stability only: the bench face check is a separate question
+            q.FinalWall = true; q.BermWidthM = berm; q.FloorZ = floorZ;
             q.BenchCount = Math.Max(1, (int)Math.Ceiling(wallHeightM / p.BenchHeightM));
             q.VertexSpacingM = 80;                       // the sizing looks at the wall profile only: coarse ramp and belt vertices
             double R = Math.Max(1200.0, 4.0 * wallHeightM);   // large against the wall height: the wall is nearly straight
@@ -435,6 +435,17 @@ namespace LigniteDesktop
                 if (fs < best) best = fs;
             }
             return best == double.MaxValue ? double.PositiveInfinity : best;
+        }
+
+        /// <summary> the default bench check: the least favourable in-situ class (0 to 3 of the layer table), pore ratio 0.25 </summary>
+        public static Func<double, double, double> DefaultBenchFs(PitDesignParameters p)
+        {
+            double h = p.BenchHeightM;
+            return (toeZ, batterDeg) => {
+                double m = double.PositiveInfinity;
+                for (int c = 0; c <= 3; ++c) { var g = SlopeStability3D.LayerPropsForClass(c); m = Math.Min(m, BenchFs(h, batterDeg, g.UnitWeightKNPerM3, g.CohesionKPa, g.FrictionDeg, 0.25)); }
+                return m;
+            };
         }
 
         /// <summary> the delegate for <see cref="PitDesignParameters.BenchFs"/>: layer strengths at the middle of each bench from the class lookup </summary>

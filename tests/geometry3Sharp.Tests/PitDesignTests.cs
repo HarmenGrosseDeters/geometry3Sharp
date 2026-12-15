@@ -547,16 +547,17 @@ namespace geometry3Sharp.Tests
             Assert.True(f90 > 1 && f130 > f90, $"Fs {f90:F2} at 90 m, {f130:F2} at 130 m");
             Assert.True(PitSlopeSizing.CriticalFs(p, 130, -300, 300, sand, 0.6, 8) < f130);
             Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 40, -300, 300, sand, 0.25)));        // berm narrower than the ramp: no design, no Fs
-            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 60, -300, 300, sand, 0.25)));        // slope belts steeper than 16 degrees: the design refuses, no Fs
+            var steepBelt = new PitDesignParameters { BeltMaxGradeDeg = 10 };
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(steepBelt, 90, -300, 300, sand, 0.25, 8)));   // slope belts steeper than 10 degrees (30 m per 61.5 + 90 m is 11.2): the design refuses, no Fs
         }
 
         [Fact]
         public void SlopeSizing_UsesTheCallersParameters_NotDefaults()
         {
-            var p = new PitDesignParameters { BeltMaxGradeDeg = 20.0 };
+            var p = new PitDesignParameters { BeltMaxGradeDeg = 10.0 };
             Func<double, int> sand = z => 1;
-            Assert.False(double.IsNaN(PitSlopeSizing.CriticalFs(p, 50, -300, 300, sand, 0.25, 8)));     // 30 m per (38.4 + 50) m is 18.7 degrees: valid at a 20 degree belt limit, refused at 16
-            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(new PitDesignParameters(), 50, -300, 300, sand, 0.25, 8)));
+            Assert.True(double.IsNaN(PitSlopeSizing.CriticalFs(p, 90, -300, 300, sand, 0.25, 8)));      // 30 m per (61.5 + 90) m is 11.2 degrees: refused at a 10 degree belt limit of the caller
+            Assert.False(double.IsNaN(PitSlopeSizing.CriticalFs(new PitDesignParameters(), 90, -300, 300, sand, 0.25, 8)));   // valid at the default 16
         }
 
         [Fact]
@@ -564,9 +565,13 @@ namespace geometry3Sharp.Tests
         {
             var p = new PitDesignParameters();
             Func<double, int> sand = z => 1;
-            double berm = PitSlopeSizing.MinBerm(p, -300, 300, sand, 1.25, 0.25, out double fs, 8);
-            double beltLimit = p.BenchHeightM / Math.Tan(p.BeltMaxGradeDeg * Math.PI / 180.0) - p.BenchHeightM / Math.Tan(p.BatterDeg * Math.PI / 180.0);
-            Assert.InRange(berm, beltLimit - 0.5, beltLimit + 1.0);                                  // stable: only the belt grade bounds the berm
+            double fs;
+            Assert.Equal(p.RampWidthM, PitSlopeSizing.MinBerm(p, -300, 300, sand, 1.25, 0.25, out fs, 8), 9);   // stable and belts easy at 26 degrees: only the ramp width bounds the berm
+            Assert.True(fs >= 1.25);
+            var steep = new PitDesignParameters { BeltMaxGradeDeg = 10 };                           // belts limited to 10 degrees: the belt grade bounds the berm
+            double berm = PitSlopeSizing.MinBerm(steep, -300, 300, sand, 1.25, 0.25, out fs, 8);
+            double beltLimit = steep.BenchHeightM / Math.Tan(10 * Math.PI / 180.0) - steep.BenchHeightM / Math.Tan(steep.BatterDeg * Math.PI / 180.0);
+            Assert.InRange(berm, beltLimit - 0.5, beltLimit + 1.0);
             Assert.True(fs >= 1.25);
             Assert.True(double.IsNaN(PitSlopeSizing.MinBerm(p, -300, 300, sand, 50.0, 0.25, out _, 8)));   // no berm holds Fs 50
         }
@@ -599,9 +604,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheDefaultDesignHoldsItsBenchFaces_AndTheDemosSteepExcavatorBatterIsRefusedByDefault()
+        {
+            var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
+            var def = PitDesign.Create(floor, new PitDesignParameters { BenchCount = 3, FloorZ = -300 });
+            Assert.True(def.Valid, string.Join("; ", def.Issues));                                  // 26 degrees: weakest in-situ layer, wet, Fs 1.36
+            var steep = PitDesign.Create(floor, new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 });   // no BenchFs given: the default check applies
+            Assert.False(steep.Valid);
+            Assert.Contains(steep.Issues, i => i.Contains("unstable"));
+        }
+
+        [Fact]
         public void AnUnstableBenchFace_IsRefused_ByTheDesign()
         {
-            var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            var p = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
             var floor = PitFloor.Ellipse(Cx, Cy, 300, 300, 120);
             Func<double, int> sand = z => 1;
             p.BenchFs = PitSlopeSizing.BenchFsFunction(p, sand, 0.25);
@@ -615,7 +631,7 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(PitDesign.Create(floor, ok).Issues, i => i.Contains("unstable"));
             // layered ground: strong lignite below -270 holds, sand above does not: the bench at the toe -300 is lignite (middle -285), the bench from -270 is sand (middle -255):
             // looking at the toe height, only the bottom bench or only the first bench would miss the sand benches
-            var layered = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            var layered = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
             Func<double, int> layers = z => z < -270 ? 3 : 1;   // lignite (c 45 kPa, phi 30) below, sand above
             layered.BenchFs = PitSlopeSizing.BenchFsFunction(layered, layers, 0.25);
             Assert.Contains(PitDesign.Create(floor, layered).Issues, i => i.Contains("unstable"));
@@ -627,7 +643,7 @@ namespace geometry3Sharp.Tests
             var nanp = new PitDesignParameters { BenchCount = 2, FloorZ = -300 };
             nanp.BenchFs = (zToe, deg) => double.NaN;
             Assert.Contains(PitDesign.Create(floor, nanp).Issues, i => i.Contains("unstable"));
-            var clay = new PitDesignParameters { BenchCount = 3, FloorZ = -300 };
+            var clay = new PitDesignParameters { BenchCount = 3, FloorZ = -300, BatterDeg = 38 };
             clay.BenchFs = PitSlopeSizing.BenchFsFunction(clay, z => 2, 0.0);
             Assert.DoesNotContain(PitDesign.Create(floor, clay).Issues, i => i.Contains("unstable"));   // dry clay (c 25 kPa, phi 22) holds a 30 m face at 38 degrees
         }
