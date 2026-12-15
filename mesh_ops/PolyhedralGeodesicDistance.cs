@@ -209,7 +209,7 @@ namespace g3
                 if (!(area2.Lo > 0)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             }
             extent = Down(Math.Max(bounds.Max.x - bounds.Min.x, Math.Max(bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z)));
-            cEps = 16 * Eps * extent; delta = 1e-12 * extent; xiCap = 1e-6 * extent;
+            DiagExt = extent; cEps = 16 * Eps * extent; delta = 1e-12 * extent; xiCap = 1e-6 * extent;
             maxWindows = Math.Min(MaxWindows > 0 ? MaxWindows : DefaultWindowsPerVertex * Mesh.VertexCount, 1L << 30);   // window ids and the heap are int
             maxValence = 0;
             vx = new double[n]; vy = new double[n]; vz = new double[n];
@@ -560,9 +560,9 @@ namespace g3
 
         double LowerKey(in Window w) => FMin(w, w.B0, w.B1);
 
-        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40] };
+        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] };
         public static bool DiagOn;
-        void DiagAdd(int k, double v) { int b = 0; if (v > 0) { double q = v / extent; int ex = (int)((BitConverter.DoubleToInt64Bits(q) >> 52) & 0x7FF) - 1023; b = Math.Max(1, Math.Min(39, 20 + (int)Math.Floor(ex * 0.30103))); } System.Threading.Interlocked.Increment(ref DiagHist[k][b]); }
+        static double DiagExt; static void DiagAdd(int k, double v) { int b = 0; if (v > 0) { double q = v / DiagExt; int ex = (int)((BitConverter.DoubleToInt64Bits(q) >> 52) & 0x7FF) - 1023; b = Math.Max(1, Math.Min(39, 20 + (int)Math.Floor(ex * 0.30103))); } System.Threading.Interlocked.Increment(ref DiagHist[k][b]); }
         void Add(ref Window win)
         {
             if (DiagOn) DiagAdd(0, win.Xi);
@@ -1100,6 +1100,7 @@ namespace g3
             e00 += g0; e01 += g0; e10 += g1; e11 += g1;
             double lo0 = ok0 ? e00 : Math.Max(e00, e01), hi0 = ok0 ? e01 : Math.Max(e00, e01);
             double lo1 = ok1 ? e10 : Math.Max(e10, e11), hi1 = ok1 ? e11 : Math.Max(e10, e11);
+            if (DiagOn) { double pv = Math.Max(Math.Min(lo0, lo1), Math.Min(hi0, hi1)); DiagAdd(5, open); DiagAdd(6, pv); DiagAdd(7, Math.Max(Math.Max(e00,e01),Math.Max(e10,e11))); }
             return Math.Min(open, Math.Max(Math.Min(lo0, lo1), Math.Min(hi0, hi1)));
         }
 

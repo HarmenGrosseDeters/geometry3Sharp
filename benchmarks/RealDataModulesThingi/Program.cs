@@ -126,7 +126,7 @@ static partial class Program
                 swm.Stop(); stop = true; sampler.Join();
                 row["diag_x" + mult + "_status"] = sb.ToString(); row["diag_x" + mult + "_windows"] = pb.Windows; row["diag_x" + mult + "_ms"] = swm.ElapsedMilliseconds;
                 row["diag_x" + mult + "_heap_peak_mb"] = (peak - baseHeap) / 1048576.0; { var pr = Process.GetCurrentProcess(); pr.Refresh(); row["diag_x" + mult + "_peak_ws_mb"] = pr.PeakWorkingSet64 / 1048576.0; row["diag_x" + mult + "_ws_mb"] = pr.WorkingSet64 / 1048576.0; } row["diag_x" + mult + "_alloc_gc_gen2"] = GC.CollectionCount(2);
-                PolyhedralGeodesicDistance.DiagOn = false; for (int k = 0; k < 5; ++k) row["diag_hist" + k] = string.Join(",", PolyhedralGeodesicDistance.DiagHist[k]);
+                PolyhedralGeodesicDistance.DiagOn = false; for (int k = 0; k < 8; ++k) row["diag_hist" + k] = string.Join(",", PolyhedralGeodesicDistance.DiagHist[k]);
                 pb = null;
             }
         }
