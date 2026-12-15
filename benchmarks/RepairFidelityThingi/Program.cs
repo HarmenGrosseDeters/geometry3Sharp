@@ -141,6 +141,14 @@ static class Program
     {
         measureClock.Restart();
         Mark("start");
+        // PROBE of #2818 (never merged): a dedicated thread reports the thread pool every 20 s (threads, queued work, completed work), to tell a stall from starvation
+        var poolWatch = new System.Threading.Thread(() => {
+            while (true) {
+                System.Threading.Thread.Sleep(20000);
+                Console.Error.WriteLine("measure_pool t_ms=" + measureClock.ElapsedMilliseconds + " threads=" + System.Threading.ThreadPool.ThreadCount + " pending=" + System.Threading.ThreadPool.PendingWorkItemCount + " completed=" + System.Threading.ThreadPool.CompletedWorkItemCount);
+            }
+        }) { IsBackground = true };
+        poolWatch.Start();
         // the reference: an input whose triangles disagree in orientation along some edges has no winding number solid (patches of opposite orientation make the
         // winding number non-integer and the signed volume a sum of both signs); the repair reads it as the one consistent orientation of the surface (up to the
         // global sign, and a closed orientable component has just two), so that is the reference here (OrientComponents, then outward by the signed volume).

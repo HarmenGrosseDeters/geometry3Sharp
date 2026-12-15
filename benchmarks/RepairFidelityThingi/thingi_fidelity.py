@@ -106,6 +106,9 @@ def run(cases, d, out, timeout, budget, tool, probe=False, meshfix=None):
             if m:
                 got[0]["apply_done_ms"] = int(m.group(1))
             got[0]["apply_done"] = bool(m)
+            pools = re.findall(r"measure_pool t_ms=(\d+) threads=(\d+) pending=(\d+) completed=(\d+)", err)
+            if pools:
+                got[0]["pool_first"], got[0]["pool_last"] = pools[0], pools[-1]
             stages = re.findall(r"measure_stage (\w+) t_ms=(\d+)", err)
             if stages:
                 got[0]["last_measure_stage"], got[0]["last_measure_stage_ms"] = stages[-1][0], int(stages[-1][1])
