@@ -468,11 +468,12 @@ namespace geometry3Sharp.Tests
             Assert.True(fit.InscribedM >= belt + 60 - 1e-9);                                         // the machine's stand-off, belt and 60 m fit in the floor
             Assert.InRange(fit.FloorFitShare, 0.95, 1.0);
             Assert.False(fit.ReachesWindowEdge);
+            Assert.True(fit.Ok, fit.Note);
             var p = new PitDesignParameters { FloorZ = fit.FloorZ, BenchCount = fit.BenchCount };
             var d = PitDesign.Create(fit.Floor, p);
             Assert.True(d.Valid, string.Join("; ", d.Issues));
-            // the top bench reaches the terrain's highest point inside the window (a corner at 6 km distance from the centre... within one bench)
-            Assert.True(fit.FloorZ + fit.BenchCount * p.BenchHeightM >= fit.HighZ - 1e-9 || fit.WindowShare < 1.0);
+            Assert.True(fit.BenchCount < fit.UncappedBenchCount);                                    // the corners of the window are 7 km high: the cap is what keeps the design inside
+            Assert.True(fit.WindowShare >= 0.9);
         }
 
         [Fact]
@@ -483,6 +484,14 @@ namespace geometry3Sharp.Tests
             var small = PitFit.FromTerrain((x, y) => Bowl(x, y, 1500, 1500), 0, 0, 3000, 3000, cell, new PitDesignParameters());
             Assert.True(small.UncappedBenchCount > small.BenchCount, $"{small.UncappedBenchCount} -> {small.BenchCount}");
             Assert.True(small.WindowShare >= 0.9 || small.BenchCount == 1);
+            Assert.Equal(small.WindowShare >= 0.9, small.Ok);                                        // a design that leaves the window is flagged, not silent
+            // a window that cuts the pit itself is flagged
+            var cut = PitFit.FromTerrain((x, y) => Bowl(x, y, 100, 1500), 0, 0, 3000, 3000, cell, new PitDesignParameters());
+            Assert.False(cut.Ok);
+            // no data: NaN cells are never the deepest cell
+            var holes = PitFit.FromTerrain((x, y) => Math.Abs(x - 3000) < 40 && Math.Abs(y - 3000) < 40 ? double.NaN : Bowl(x, y), 0, 0, 6000, 6000, cell, new PitDesignParameters());
+            Assert.True(holes.MinZ > -100.5 && holes.Floor != null);
+            Assert.False(PitFit.FromTerrain((x, y) => double.NaN, 0, 0, 1000, 1000, cell, new PitDesignParameters()).Ok);
             // shift by whole cells and a datum change
             var a = PitFit.FromTerrain((x, y) => Bowl(x, y, 3000, 3000), 0, 0, 6000, 6000, cell, new PitDesignParameters());
             var b = PitFit.FromTerrain((x, y) => Bowl(x - 1000, y + 500, 3000, 3000, 700), 1000, -500, 7000, 5500, cell, new PitDesignParameters());
@@ -494,7 +503,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Fit_OfTwoLobes_AcceptsAHullOnlyWhereItFits()
+        public void Fit_OfTwoLobes_FlagsAPoorHullInTheNote()
         {
             // two pits joined by a narrow saddle: the hull of the flooded region overshoots until the lobes are wide
             double Dumbbell(double x, double y) => Math.Min(Bowl(x, y, 2000, 3000), Bowl(x, y, 4300, 3000) + 0.0) + 0.0;

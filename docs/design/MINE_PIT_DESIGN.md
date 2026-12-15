@@ -51,7 +51,7 @@ The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is no
 
 ## 4. Fit to the existing pit (pre-registered 2026-12-15, before the fitted runs)
 
-**Method.** `PitFit` derives the design from the DGM: the floor outline is the convex hull of the existing pit's contour at the lowest level where the contour's inscribed circle is at least the belt offset + 60 m (the machine needs room); the floor height is that level; benches run up to the highest terrain. The design then widens the pit outward from that contour, so the mined volume is the advance from the present face (everything the real pit has not yet removed above the stair).
+**Method.** `PitFit` derives the design from the DGM: the floor outline is the convex hull of the existing pit's contour at the lowest level where the contour's inscribed circle is at least the belt offset + 60 m (the machine needs room) and the hull fits (at least 90 % of it at or below the level; the hull of a non-convex contour overshoots); the floor height is that level; benches run up to the highest terrain. The design then widens the pit outward from that contour, so the mined volume is the advance from the present face (everything the real pit has not yet removed above the stair).
 
 **Checks, fixed now.**
 
@@ -63,7 +63,7 @@ The 7.6 m3/t is therefore not a validation: it comes from a pit shape that is no
 | F4 | C8, C9, C11 as before on the fitted design | exact as in section 3 |
 | F5 | C12 on real terrain: terrain and design shifted by whole cells and 500 m in height; terrain and design rotated by 90 deg about the window centre | volume within 1e-6 relative; block count equal for the shift |
 
-A failed check is reported as failed with its cause, not redefined.
+A failed check is reported as failed with its cause, not redefined. `PitFitResult.Ok` is false, with the reason in `Note`, when no floor fits, the hull is poor, the window cuts the pit or the design leaves the window.
 
 ### Results of the fitted runs (Hambach DGM1, demo loader)
 
@@ -72,7 +72,7 @@ The 6 km window cannot hold the pit (its deepest point lies 50 m from the east e
 | Check | Result |
 |---|---|
 | F1 floor fit | 90.0 % (pass, marginal; the hull of a non-convex contour overshoots, the fit raised the level from -295 to -280 m to get there) |
-| F2 window | 90.3 % (pass only after capping the benches; uncapped 78.6 %: fail) |
+| F2 window | 90.3 % (pass only after capping the benches; uncapped 78.6 %: fail). F1 and F2 sit at 90 % because the fit picks the first level or bench count that reaches it, so they are selection-biased and not independent checks |
 | F3 stripping ratio | **fails**: no coal is mined (overburden 236 Mm3, coal 0.0), so there is no ratio |
 | F4 | pass: conservation 2.5e-16, class partition 3.8e-16, 0 precedence violations in 9,397 columns |
 | F5 | pass: shift by whole cells plus 500 m, volume equal to 1e-15 and the same 371 blocks; rotation by 90 deg, 8e-16 |

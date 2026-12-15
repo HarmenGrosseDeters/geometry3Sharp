@@ -420,7 +420,9 @@ namespace LigniteDesktop
         /// <summary> share of the floor polygon (grid samples) where the terrain is at most 1 m above the floor level </summary>
         public double FloorFitShare;
         public bool ReachesWindowEdge;
+        /// <summary> empty when the fit is usable; otherwise why it is not (no floor, poor hull, pit cut by the window, design leaves the window) </summary>
         public string Note = "";
+        public bool Ok => Floor != null && Note.Length == 0;
         public int UncappedBenchCount;
         public double WindowShare;
 
@@ -449,6 +451,8 @@ namespace LigniteDesktop
             }
             BenchCount = bestN;
             WindowShare = Share(bestN);
+            if (WindowShare < minShare) Note = $"the design leaves the window: {WindowShare:P0} of its plan area inside with {bestN} bench(es)";
+            else if (ReachesWindowEdge) Note = "the pit contour reaches the window edge: the pit is cut by the window";
         }
     }
 
@@ -466,10 +470,12 @@ namespace LigniteDesktop
             double minZ = double.MaxValue, maxZ = double.MinValue; int seed = 0;
             for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
                 double v = terrain(x0 + (i + 0.5) * cellM, y0 + (j + 0.5) * cellM);
+                if (double.IsNaN(v) || double.IsInfinity(v)) v = double.MaxValue;   // no data: never the deepest cell, never flooded
                 z[i + j * nx] = v;
                 if (v < minZ) { minZ = v; seed = i + j * nx; }
-                if (v > maxZ) maxZ = v;
+                if (v > maxZ && v < double.MaxValue) maxZ = v;
             }
+            if (nx <= 0 || ny <= 0 || cellM <= 0 || minZ == double.MaxValue) return new PitFitResult { Note = "empty window or no data" };
             PitDesign.WorkingBerm(p, out _, out double beltOffset);
             double need = beltOffset + 60.0;
             PitFitResult best = null;
@@ -519,7 +525,7 @@ namespace LigniteDesktop
                 if (res.FloorFitShare >= minFitShare) { res.CapBenches(x0, y0, x1, y1, p, minWindowShare); return res; }
                 if (best == null || res.FloorFitShare > best.FloorFitShare) best = res;
             }
-            if (best != null) { best.Note = $"no level reaches a floor fit of {minFitShare:P0}; best {best.FloorFitShare:P1}"; best.CapBenches(x0, y0, x1, y1, p, minWindowShare); return best; }
+            if (best != null) { best.CapBenches(x0, y0, x1, y1, p, minWindowShare); best.Note = $"no level reaches a floor fit of {minFitShare:P0}; best {best.FloorFitShare:P1}"; return best; }
             return new PitFitResult { MinZ = minZ, HighZ = maxZ, Note = "no level gives a floor that holds the machine" };
         }
 
