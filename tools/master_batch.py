@@ -42,7 +42,7 @@ TESTED = ("success", "failure")
 # 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
 REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
-NEWER = ("tier-rule", "net11")
+NEWER = ("tier-rule", "net11", "linux-tools")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
 
