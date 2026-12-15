@@ -127,7 +127,7 @@ namespace TetCdtReference
             Check(fail == 0, "300 seeded facets pierced by 2 to 5 free edges: all recover and verify, no point lost (" + ok + " ok, " + rec + " needed the cavity route, " + fail + " failed" + (reasons.Count > 0 ? ": " + string.Join(", ", reasons.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")");
         }
 
-        static void Cocircular() { var (fail, cases, why) = CocircularRun(); Check(fail == 0, "cocircular in-plane rectangle, piercing free edges, both 2D tie-breaks (" + cases + " cases): all recover and verify (" + fail + " failed" + (why.Count > 0 ? ": " + string.Join(", ", why.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")"); }
+        static void Cocircular() { var (fail, cases, why) = CocircularRun(); Check(fail == 0, "cocircular in-plane rectangles and circle-lattice 8/12-gons, piercing free edges, both 2D tie-breaks (" + cases + " cases): all recover and verify (" + fail + " failed" + (why.Count > 0 ? ": " + string.Join(", ", why.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")"); }
 
         static (int, int, Dictionary<string, int>) CocircularRun()
         {
@@ -150,6 +150,29 @@ namespace TetCdtReference
                     catch (NotTerminated) { fail++; }
                     finally { Cavity.TwoDNonStrict = false; }
                 }
+            // regular-polygon-like cases: 8 and 12 lattice points of one circle (r = 325 has 60), several seeds
+            var circle = new List<(int, int)>(); const int R = 325;
+            for (int x = -R; x <= R; x++) for (int y = -R; y <= R; y++) if (x * x + y * y == R * R) circle.Add((x, y));
+            var rp = new Random(23);
+            foreach (bool nonStrict in new[] { false, true })
+                foreach (int n in new[] { 8, 12 })
+                    for (int c = 0; c < 100; c++)
+                    {
+                        var pp = new List<Pt> { Pt.Int(-3000, -3000, 0), Pt.Int(3000, -3000, 0), Pt.Int(0, 4000, 0) };
+                        var pick = circle.OrderBy(_ => rp.Next()).Take(n).ToList();
+                        foreach (var (x, y) in pick) pp.Add(Pt.Int(x, y, 0));
+                        int k = rp.Next(1, 4); var used = new HashSet<(int, int)>();
+                        while (used.Count < k) { int x = rp.Next(-150, 151), y = rp.Next(-150, 151); if (!pick.Contains((x, y))) used.Add((x, y)); }
+                        foreach (var (x, y) in used) { pp.Add(Pt.Int(x, y, rp.Next(1, 6))); pp.Add(Pt.Int(x, y, -rp.Next(1, 6))); }
+                        Cavity.TwoDNonStrict = nonStrict; cases++;
+                        try
+                        {
+                            var (cr, seg, bad) = Go(pp, new List<(int, int)> { (0, 1), (1, 2), (2, 0) }, new List<(int, int, int)> { (0, 1, 2) });
+                            if (cr.Failed.Count != 0 || bad.Count != 0) { fail++; foreach (var r in cr.FailReasons.Concat(bad)) { why.TryGetValue(r, out int m2); why[r] = m2 + 1; } }
+                        }
+                        catch (NotTerminated) { fail++; }
+                        finally { Cavity.TwoDNonStrict = false; }
+                    }
             return (fail, cases, why);
         }
 
