@@ -131,6 +131,9 @@ class Git:
         self.run("fetch", "-q", "origin", BASE)
         return self.run("rev-parse", f"origin/{BASE}").stdout.strip()
 
+    def fetch_branch(self, branch):
+        self.run("fetch", "-q", "origin", branch)
+
     def changed(self, a, b):
         return set(self.run("diff", "--name-only", "--no-renames", a, b).stdout.split())
 
@@ -267,6 +270,7 @@ def check_moved(gh, repo, state, head, master, git):
         return False, f"GitHub does not report the train PR as mergeable ({pr.get('mergeable')})"
     if git.fetch_master() != master:
         return False, "master moved again while it was checked"
+    git.fetch_branch(state["branch"])        # (the staging head must be in the local clone for the diffs below)
     if not git.clean_merge(master, head):
         return False, "a trial merge of the new master and the staging head conflicts"
     theirs, ours = git.changed(state["base_sha"], master), git.changed(state["base_sha"], head)
