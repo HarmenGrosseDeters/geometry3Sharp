@@ -6539,16 +6539,17 @@ namespace g3
                     jointEvaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)JointExtensionEvaluationsPerDefect * working);
                 }
                 int before = JointMoves;
-                foreach (int t in bad) {
+                for (int i = 0; i < bad.Count; ++i) {
+                    int t = bad[i];
                     if (stopped || joint_stage_over() || (extended && extension_exhausted())) {
                         // (diagnostics: the triangles of this round that the stage's budget left unsearched)
                         if (diag != null && stopped == false)
-                            diag.JointBudgetStops++;
+                            diag_unsearched(bad, i, round, insideOut);
                         break;
                     }
                     if (Mesh.IsTriangle(t) && is_bad(t) && in_inside_out_component(t, insideOut) == false) {
                         long proposals = JointSearchProposals, probes = JointProbes;
-                        if (diag != null) diag_begin(t, -1);
+                        if (diag != null) diag_begin_joint(t, round);
                         bool movedPair = search_pairs(t, round);
                         if (diag != null) diag_end();
                         if (movedPair == false && extended) {
@@ -6575,8 +6576,12 @@ namespace g3
                 if (pairs.Count > 0)
                     pairs = intersecting_pairs();
                 // (the budget of the rounds of 0 spent: the extension has one of its own)
-                if (joint_stage_over() && (extended || rounds == 1))
+                if (joint_stage_over() && (extended || rounds == 1)) {
+                    // (diagnostics: the triangles the moves left, unsearched in the round 0 that would follow)
+                    if (diag != null)
+                        diag_unsearched(bad, 0, 0, insideOut);
                     break;
+                }
             }
         }
 

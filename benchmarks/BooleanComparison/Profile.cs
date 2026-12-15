@@ -25,7 +25,8 @@
 //                                            row per side with "side":"A"|"B" and its own times and hash (workflow benchmark-ab.yml).
 //                                            Switches: see AbSwitches (a new lever adds one entry there).
 //   env BOOLCMP_REPAIR_DIAG=1|2              the rounding's diagnostics (#1047): a `diag ...` line per case, op and side after its first run
-//                                            (2: also a `diag_defect ...` line per defect left); results and hashes are unchanged
+//                                            (2: also a `diag_defect ...` line per defect left); results and hashes are unchanged; on
+//                                            for that run only (the later timed runs are without it)
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -163,8 +164,9 @@ static class Profile
                         boolean.AntipodalMaxTriangles = int.MaxValue;
                     }
                     // (BOOLCMP_REPAIR_DIAG=1: the rounding's diagnostics, #1047, a `diag ...` line per case, operation and side after its first
-                    // run; 2: also one `diag_defect ...` line per defect left. Read only: the result and its hash are the same)
-                    MeshRoundingRepair.DiagnosticsOnThisThread = repairDiag > 0;
+                    // run; 2: also one `diag_defect ...` line per defect left. Read only: the result and its hash are the same. On for the first
+                    // run only, so the timed runs after it carry no cost of the diagnostics)
+                    MeshRoundingRepair.DiagnosticsOnThisThread = repairDiag > 0 && r == 0;
                     var sw = Stopwatch.StartNew();
                     bool ok;
                     string error = null;
