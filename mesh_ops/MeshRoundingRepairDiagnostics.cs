@@ -15,6 +15,8 @@ namespace g3
         /// repair, only what it records
         /// </summary>
         internal bool CollectDiagnostics;
+        /// <summary> (tests) with the diagnostics, also keep each recounted cluster candidate (RepairDiagnostics.KeepCandidates) </summary>
+        internal bool CollectClusterCandidates;
         // the same for every repair made on this thread (the repair inside ExactMeshBoolean; the benchmark's BOOLCMP_REPAIR_DIAG=1)
         [ThreadStatic] internal static bool DiagnosticsOnThisThread;
         /// <summary> (diagnostics) what the last Apply recorded, null where it was not asked for </summary>
@@ -213,6 +215,12 @@ namespace g3
         // the kind of the candidate try_cluster hands to try_move_many (-1: none), the one try_move_many is evaluating, whether it reached
         // improves, the round of the stage, the room of the ladder (the padding of the recount's region)
         int diagClusterKind = -1, diagKindNow = -1, diagClusterRound;
+        // the rung exponent (the step is 2^e ulps), the sign (0: +, 1: -, 2: the plane) and the variant (patch index; patches: the whole
+        // cluster; -1: the plane) of the candidate try_cluster hands to try_move_many; the cluster's triangles
+        int diagClusterExp, diagClusterSign, diagClusterVariant;
+        // (for the tests' log: the ladder's step and its first rung, ulp of the largest coordinate; NaN for the plane)
+        double diagClusterStep, diagClusterBase;
+        HashSet<int> diagClusterSet;
         bool diagEvaluated;
         double diagClusterPad;
         RepairDiagnostics.ClusterRecord diagCluster;
@@ -243,16 +251,23 @@ namespace g3
             diag.ClusterStageEntryDegenerate = bad.Count;
             diagCandStamp = -1;
             diagCluster = null;
+            diagClusterSet = null;
         }
 
         // a cluster's record at the start of its try: its triangles, patches, the vertices the whole-cluster move moves, the corners that
         // may not move, the near-parallel layers, the largest dihedral between cluster triangles that share an edge, and the other triangles
         // at the moved vertices
-        void diag_cluster_begin(List<int> cluster, List<List<int>> patches)
+        void diag_cluster_begin(List<int> cluster, List<List<int>> patches, List<Index2i> pairs)
         {
             var rec = new RepairDiagnostics.ClusterRecord { Round = diagClusterRound, Triangles = cluster.Count, Patches = patches.Count };
             diagCluster = rec;
             diag.Clusters.Add(rec);
+            diagClusterSet = new HashSet<int>(cluster);
+            if (diag.KeepCandidates)
+                rec.TriangleIds = cluster.ToArray();
+            foreach (Index2i p in pairs)
+                if (diagClusterSet.Contains(p.a) || diagClusterSet.Contains(p.b))
+                    rec.Pairs++;
             List<int> all = cluster_vertices(cluster);
             rec.MovedVertices = all.Count;
             var corners = new SortedSet<int>();
@@ -342,9 +357,38 @@ namespace g3
                 return;
             if (rec != null)
                 rec.Exact[kind] = true;
-            var c = diag_recount(many, displacement);
+            List<(int, int)> addedPairs = diag.KeepCandidates ? new List<(int, int)>() : null;
+            var c = diag_recount(many, displacement, addedPairs);
             diag.ClusterRecounted++;
             if (c.Removed > 0) diag.ClusterRecountRemovesSome++;
+            // the rung tallies, and the best of all recounted candidates of the cluster
+            c.Kind = kind;
+            c.Exp = diagClusterExp;
+            c.Sign = diagClusterSign;
+            double largestMoved = 0;
+            foreach (KeyValuePair<int, Vector3d> e in many)
+                largestMoved = Math.Max(largestMoved, Mesh.GetVertex(e.Key).MaxAbs);
+            c.StepUlps = largestMoved > 0 ? displacement / ulp(largestMoved) : double.NaN;
+            int sg = c.Sign, ex = c.Exp;
+            diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungN]++;
+            if (c.Removed > 0) diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungRemovesSome]++;
+            diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungRemoved] += c.Removed;
+            diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungAddedAdjacent] += c.AddedAdjacent;
+            diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungAddedInside] += c.AddedInside;
+            if (c.AddedAdjacent == 0 && c.Removed > 0) diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungClean]++;
+            if (accepted) diag.ClusterRung[kind, sg, ex, RepairDiagnostics.RungAccepted]++;
+            if (rec != null && (rec.BestAll == null || c.BetterOverall(rec.BestAll)))
+                rec.BestAll = c;
+            if (diag.KeepCandidates) {
+                int first = int.MaxValue;
+                foreach (int v in many.Keys)
+                    first = Math.Min(first, v);
+                diag.Candidates.Add(new RepairDiagnostics.CandidateRecord {
+                    Cluster = diag.Clusters.Count - 1, Variant = diagClusterVariant, Kind = kind, Sign = sg, Exp = ex, Accepted = accepted, Count = c,
+                    Step = diagClusterStep, Base = diagClusterBase,
+                    Shift = many[first] - Mesh.GetVertex(first), AddedPairs = addedPairs
+                });
+            }
             if (accepted) {
                 if (!(c.After < c.Before)) diag.ClusterAcceptedRecountNotBetter++;
                 return;
@@ -353,20 +397,16 @@ namespace g3
             if (reason == DiagNewDefect)
                 diag.ClusterNewDefect[kind, c.Folds > 0 ? 0 : c.DegAfter > c.DegBefore ? 1 : 2]++;
             // the least bad rejected candidate of the cluster: no fold first, then the smallest change of the count, then the most removed
-            if (rec != null && (rec.Best == null || c.BetterThan(rec.Best))) {
-                c.Kind = kind;
-                double largest = 0;
-                foreach (KeyValuePair<int, Vector3d> e in many)
-                    largest = Math.Max(largest, Mesh.GetVertex(e.Key).MaxAbs);
-                c.StepUlps = largest > 0 ? displacement / ulp(largest) : double.NaN;
+            if (rec != null && (rec.Best == null || c.BetterThan(rec.Best)))
                 rec.Best = c;
-            }
         }
 
         // the defects at the triangles of the candidate (removed, at the current positions; added, at many's): degenerate triangles, and the
         // intersecting pairs with one of them in it (each once), by the ids of their triangles (a moved triangle keeps its id); the folds
         // as improves finds them. The exact answers of the filter, the same as intersects gives, without its counters
-        RepairDiagnostics.ClusterCount diag_recount(Dictionary<int, Vector3d> many, double displacement)
+        // (the pairs added are split by the cluster's triangles, diagClusterSet: added_inside both in it, added_adjacent else; addedPairs, if
+        // not null, gets them)
+        RepairDiagnostics.ClusterCount diag_recount(Dictionary<int, Vector3d> many, double displacement, List<(int, int)> addedPairs)
         {
             var c = new RepairDiagnostics.ClusterCount();
             // the region: the old and the new boxes of the triangles, padded by the ladder's room
@@ -474,7 +514,18 @@ namespace g3
             c.IntBefore = oldPairs.Count;
             c.IntAfter = newPairs.Count;
             foreach (var q in oldPairs) if (newPairs.Contains(q) == false) c.Removed++;
-            foreach (var q in newPairs) if (oldPairs.Contains(q) == false) c.Added++;
+            foreach (var q in newPairs)
+                if (oldPairs.Contains(q) == false) {
+                    c.Added++;
+                    if (diagClusterSet != null && diagClusterSet.Contains(q.Item1) && diagClusterSet.Contains(q.Item2))
+                        c.AddedInside++;
+                    else
+                        c.AddedAdjacent++;
+                    if (addedPairs != null)
+                        addedPairs.Add(q);
+                }
+            if (addedPairs != null)
+                addedPairs.Sort();
             return c;
         }
 
@@ -612,13 +663,58 @@ namespace g3
         /// <summary> one record per cluster try, in the order of the stage </summary>
         public readonly List<ClusterRecord> Clusters = new List<ClusterRecord>();
 
+        /// <summary> the rungs the tallies hold (the ladder has at most this many; MeshRoundingRepair.ClusterLadderSteps) </summary>
+        internal const int ClusterRungs = 48;
+        /// <summary> the signs of the tallies: + (along the normal), - (against it), 0 (the plane projection, no ladder: its rung is 0) </summary>
+        internal static readonly string[] ClusterSignNames = { "+", "-", "0" };
+        /// <summary> the fields of a tally (RungN .. RungAccepted) </summary>
+        internal const int RungN = 0, RungRemovesSome = 1, RungRemoved = 2, RungAddedAdjacent = 3, RungAddedInside = 4, RungClean = 5, RungAccepted = 6,
+            RungFields = 7;
+        /// <summary>
+        /// every recounted candidate (of every cluster) by kind, sign (ClusterSignNames) and rung exponent e (the step is 2^e ulps of the
+        /// largest coordinate of the moved vertices): candidates; of them those that remove a pair; the pairs removed; the pairs added with
+        /// at least one triangle not in the cluster (added_adjacent) and with both in it (added_inside); the candidates that remove a pair
+        /// and add none with a triangle outside the cluster (clean); the accepted ones
+        /// </summary>
+        internal readonly long[,,,] ClusterRung = new long[3, 3, ClusterRungs, RungFields];
+        /// <summary> (tests) keep one CandidateRecord per recounted candidate in Candidates, and each cluster's triangles </summary>
+        internal bool KeepCandidates;
+        internal readonly List<CandidateRecord> Candidates = new List<CandidateRecord>();
+
+        /// <summary> (tests) a recounted candidate: its cluster (index in Clusters), variant (patch index, patches for the whole cluster, -1
+        /// for the plane), kind, sign, rung, step, its count, the shift of its first moved vertex (ascending id) and the pairs it adds </summary>
+        internal sealed class CandidateRecord
+        {
+            public int Cluster, Variant, Kind, Sign, Exp;
+            /// <summary> the ladder's step and its first rung (the step is Base times 2^Exp); NaN for the plane </summary>
+            public double Step, Base;
+            public bool Accepted;
+            public ClusterCount Count;
+            public Vector3d Shift;
+            public List<(int, int)> AddedPairs;
+        }
+
         /// <summary> the defects at a candidate's triangles, before and after (ids of the triangles; a moved triangle keeps its id) </summary>
         internal sealed class ClusterCount
         {
             public int IntBefore, IntAfter, DegBefore, DegAfter, Removed, Added, Folds, Kind = -1;
+            /// <summary> of Added: the pairs with a triangle outside the cluster, and those with both in it </summary>
+            public int AddedAdjacent, AddedInside;
+            /// <summary> the rung exponent and sign (ClusterSignNames) of the candidate </summary>
+            public int Exp = -1, Sign = -1;
             public double StepUlps = double.NaN;
             public int Before { get { return IntBefore + DegBefore; } }
             public int After { get { return IntAfter + DegAfter; } }
+            // (the order of BestAll: fewer defects after, then more pairs removed, then the smaller step (the plane after every rung), then
+            // the sign; a tie keeps the earlier candidate)
+            internal bool BetterOverall(ClusterCount o)
+            {
+                if (After != o.After) return After < o.After;
+                if (Removed != o.Removed) return Removed > o.Removed;
+                int e = Sign == 2 ? int.MaxValue : Exp, oe = o.Sign == 2 ? int.MaxValue : o.Exp;
+                if (e != oe) return e < oe;
+                return Sign < o.Sign;
+            }
             // (less bad: no fold first, then the smaller change of the count, then the more pairs removed)
             internal bool BetterThan(ClusterCount o)
             {
@@ -632,6 +728,8 @@ namespace g3
         internal sealed class ClusterRecord
         {
             public int Round, Triangles, Patches, MovedVertices, FixedVertices, Layers, AdjacentTriangles;
+            /// <summary> the intersecting pairs (of the round's list) with a triangle in the cluster </summary>
+            public int Pairs;
             /// <summary> degrees between the normals of cluster triangles across a shared edge; -1 where none share an edge </summary>
             public double MaxDihedral;
             public readonly int[] Proposals = new int[3];
@@ -639,6 +737,75 @@ namespace g3
             public readonly int[,] Reasons = new int[3, 9];
             /// <summary> the least bad rejected candidate that got as far as the recount, or null </summary>
             public ClusterCount Best;
+            /// <summary> the best of all recounted candidates, accepted ones included (ClusterCount.BetterOverall), or null </summary>
+            public ClusterCount BestAll;
+            /// <summary> (tests, with KeepCandidates) the cluster's triangles </summary>
+            public int[] TriangleIds;
+        }
+
+        // the categories of diag_cluster_class, per cluster (the flags of one cluster; a cluster counts in each that applies)
+        internal const int ClassNoSharedEdge = 0, ClassFlat = 1, ClassBent = 2, ClassFolded = 3, ClassSingle = 4, ClassDegOnly = 5, ClassFixed = 6,
+            ClassLayers0 = 7, ClassLayers1 = 8, ClassLayers2 = 9, ClassLayers3 = 10, ClassCount = 11;
+        internal static readonly string[] ClassNames = { "no_shared_edge", "flat", "bent", "folded", "single_tri", "deg_only", "fixed", "layers0",
+            "layers1", "layers2", "layers3p" };
+
+        /// <summary> the categories (Class*) a cluster falls in </summary>
+        internal static IEnumerable<int> Classes(ClusterRecord r)
+        {
+            if (r.MaxDihedral < 0) yield return ClassNoSharedEdge;
+            else if (r.MaxDihedral < 1) yield return ClassFlat;
+            else if (r.MaxDihedral < 90) yield return ClassBent;
+            else yield return ClassFolded;
+            if (r.Triangles == 1) yield return ClassSingle;
+            if (r.Pairs == 0) yield return ClassDegOnly;
+            if (r.FixedVertices > 0) yield return ClassFixed;
+            yield return r.Layers <= 0 ? ClassLayers0 : r.Layers == 1 ? ClassLayers1 : r.Layers == 2 ? ClassLayers2 : ClassLayers3;
+        }
+
+        /// <summary> one line: the clusters tried (all of them) counted by category (ClassNames; flat: largest dihedral below 1 degree,
+        /// bent: below 90, folded: 90 or more; layers0: no normal) </summary>
+        public string ClusterClassSummary()
+        {
+            var n = new long[ClassCount];
+            foreach (ClusterRecord r in Clusters)
+                foreach (int c in Classes(r))
+                    n[c]++;
+            var sb = new StringBuilder();
+            sb.Append("clusters=").Append(Clusters.Count);
+            for (int c = 0; c < ClassCount; ++c)
+                sb.Append(' ').Append(ClassNames[c]).Append('=').Append(n[c]);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// the rung tallies (ClusterRung), one or more lines per kind and sign that has a candidate:
+        /// "kind=K sign=S e=E:n/removes_some/removed/added_adjacent/added_inside/clean/accepted ..." (rungs without a candidate left out;
+        /// a line holds rungs until it would reach maxChars)
+        /// </summary>
+        public IEnumerable<string> ClusterRungLines(int maxChars = 580)
+        {
+            for (int k = 0; k < 3; ++k)
+                for (int s = 0; s < 3; ++s) {
+                    string head = "kind=" + ClusterKindNames[k] + " sign=" + ClusterSignNames[s];
+                    var sb = new StringBuilder(head);
+                    bool any = false;
+                    for (int e = 0; e < ClusterRungs; ++e) {
+                        if (ClusterRung[k, s, e, RungN] == 0)
+                            continue;
+                        var row = new StringBuilder();
+                        row.Append(" e=").Append(e).Append(':');
+                        for (int f = 0; f < RungFields; ++f)
+                            row.Append(f == 0 ? "" : "/").Append(ClusterRung[k, s, e, f]);
+                        if (any && sb.Length + row.Length > maxChars) {
+                            yield return sb.ToString();
+                            sb = new StringBuilder(head);
+                        }
+                        sb.Append(row);
+                        any = true;
+                    }
+                    if (any)
+                        yield return sb.ToString();
+                }
         }
 
         /// <summary> one line: the stage's counts and the table of ClusterRejects (kind:reason=count, zeros left out) </summary>
@@ -691,6 +858,15 @@ namespace g3
                     sb.Append(" best=").Append(ClusterKindNames[b.Kind]).Append(" int=").Append(b.IntBefore).Append('>').Append(b.IntAfter)
                         .Append(" deg=").Append(b.DegBefore).Append('>').Append(b.DegAfter).Append(" removed=").Append(b.Removed)
                         .Append(" added=").Append(b.Added).Append(" folds=").Append(b.Folds).Append(" step_ulps=").Append(b.StepUlps.ToString("G4", inv));
+                sb.Append(" pairs=").Append(r.Pairs);
+                ClusterCount a = r.BestAll;
+                if (a == null)
+                    sb.Append(" best_all=-");
+                else
+                    sb.Append(" best_all=").Append(ClusterKindNames[a.Kind]).Append(" best_step_exp=").Append(a.Exp).Append(" best_sign=")
+                        .Append(ClusterSignNames[a.Sign]).Append(" best_before=").Append(a.Before).Append(" best_after=").Append(a.After)
+                        .Append(" best_removed=").Append(a.Removed).Append(" best_added_adj=").Append(a.AddedAdjacent).Append(" best_added_in=")
+                        .Append(a.AddedInside).Append(" best_folds=").Append(a.Folds);
                 yield return sb.ToString();
             }
         }

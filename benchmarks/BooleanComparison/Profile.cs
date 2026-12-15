@@ -32,6 +32,11 @@
 //                                            for that run only (the later timed runs are without it)
 //                                            Where the cluster stage ran (--cluster-move): one `diag_cluster_summary ...` line (the
 //                                            RepairDiagnostics.ClusterRejects table) and one `diag_cluster ...` line per cluster (first 40)
+//                                            with best_all (the best recounted candidate: fewest defects after, most removed, smallest
+//                                            step, then sign: best_step_exp, best_removed, best_added_adj, best_added_in); over all clusters
+//                                            one `diag_cluster_class ...` line (clusters by category) and `diag_rung kind=K sign=S
+//                                            e=E:n/removes_some/removed/added_adjacent/added_inside/clean/accepted ...` lines (the step is
+//                                            2^E ulps; sign 0: the plane projection; added_adjacent: a triangle outside the cluster)
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -274,6 +279,10 @@ static class Profile
             Console.WriteLine("diag_cluster_summary case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + d.ClusterSummary());
             foreach (string line in d.ClusterLines(40))
                 Console.WriteLine("diag_cluster case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
+            // (every cluster tried, not only the first 40: the categories, and the recounted candidates by kind, sign and rung)
+            Console.WriteLine("diag_cluster_class case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + d.ClusterClassSummary());
+            foreach (string line in d.ClusterRungLines())
+                Console.WriteLine("diag_rung case=" + c + " op=" + op + (side != null ? " side=" + side : "") + " " + line);
         }
         if (perDefect)
             foreach (string line in d.Lines())
