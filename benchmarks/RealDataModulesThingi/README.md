@@ -44,6 +44,8 @@ Criterion: `frame_loss` when hd(P,C) / max(hd(C,C2), ulp) > 2. hd is a vertex-sa
 
 Separating probes: an offset sweep `sweep_e{m|p}N_*` (exact shifts 2^e, e = -12..6 step 2, result compared in the global frame) and a 1-ulp perturbation control `perturb_*` (one seeded vertex x moved by BitIncrement).
 
+Exact-shift sweep `ex_*`: the model is first snapped to a grid of 2^-28, so every shift 2^e (e from -12 to 6) and the offset T are exact translations (checked per vertex, defect `ex_shift_not_exact`). The older `sweep_*` fields add 2^e in doubles, which rounds finer coordinates, so they mix shift size with input rounding; read the `ex_*` fields for the translation dependence. `ex_utm_hd_over_alpha` is the distance between the wrap of the snapped model and of the same model shifted by T, in units of alpha.
+
 Weak points: the sampled distance is a lower bound; frame dependence without precision loss is caught only through the control; a large control distance masks real loss. `ALPHAFRAME_OFFSET_SCALE` (0 = canary, offset 0) is a local-only environment variable (the workflow cannot set it). `budget_s` is unused here; the process timeout covers the module.
 
 ## Scanned sets: Objaverse and Google Scanned Objects (issue #2729)
