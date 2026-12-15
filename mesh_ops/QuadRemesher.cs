@@ -240,6 +240,15 @@ namespace gs
         public bool FeaturePreservingRemeshedCopy = false;
         /// <summary> of the last Compute(): the rung (crease angle) of RetryAlignCreases that made the result; 0 if that tier was not the result </summary>
         public double AlignCreasesRung { get; private set; }
+        /// <summary>
+        /// Opt-in probe, off by default (#2535): with RetryAlignCreases, after the rungs of the ladder all fail, the rungs run once more with the lattice of the position field
+        /// constrained to lines along the sharp creases (PositionField.CreaseLinesOnly: crease corners, junctions and endpoints stay ordinary vertices, no crease snapping in the extraction).
+        /// A result that closes without this tier is unchanged bit for bit.
+        /// </summary>
+        public bool RetryCreaseLines = false;
+        /// <summary> of the last Compute(): whether the result is a run of RetryCreaseLines </summary>
+        public bool CreaseLinesRun { get; private set; }
+        bool creaseLinesPass;     // (this run constrains the position field to lines along the creases)
 
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
@@ -401,7 +410,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0; CreaseLinesRun = false;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -513,7 +522,7 @@ namespace gs
                 if (Result != null) openOf(Result);
             }
             // (the opt-in last resort of all: the same input with the field aligned to its creases)
-            if (RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && TryAlignCreasesLadder(caller, openOf)) {
+            if (RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && closed && (open != null || Status == QuadRemeshStatus.NoFaces) && (TryAlignCreasesLadder(caller, openOf, false) || RetryCreaseLines && TryAlignCreasesLadder(caller, openOf, true))) {
                 open = null;
                 if (Result != null) openOf(Result);
             }
@@ -530,7 +539,7 @@ namespace gs
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
                 Coverage(Result, caller, out double cover);
                 // (the crease ladder also takes a closed input whose result is refused for its coverage: no other tier runs for it)
-                if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && TryAlignCreasesLadder(caller, openOf)) {
+                if (!CoversEnough(cover) && RetryAlignCreases && !AlignCreases && !PreserveCreases && guarded && (TryAlignCreasesLadder(caller, openOf, false) || RetryCreaseLines && TryAlignCreasesLadder(caller, openOf, true))) {
                     if (Result != null) openOf(Result);
                     Coverage(Result, caller, out cover);
                 }
@@ -754,7 +763,7 @@ namespace gs
         void Adopt(QuadRemesher second, DMesh3 caller, double extraSeconds)
         {
             double f = FieldSeconds, ps = PositionSeconds, e = ExtractSeconds, rs = RefinementSeconds, edge = TargetEdgeLength; int splits = RefinementSplits;
-            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases; double angleDeg = CreaseAngleDegrees;
+            bool retry = RemeshRetry, finer = RetryFinerScales, adapted = RetryAdaptedEdge, align = AlignCreases, ladder = RetryAlignCreases, linesTier = RetryCreaseLines, linesPass = creaseLinesPass; double angleDeg = CreaseAngleDegrees;
             foreach (System.Reflection.FieldInfo fi in typeof(QuadRemesher).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
                 fi.SetValue(this, fi.GetValue(second));
             Mesh = caller;
@@ -762,7 +771,7 @@ namespace gs
             RemeshRetry = retry;
             RetryFinerScales = finer;
             RetryAdaptedEdge = adapted;
-            AlignCreases = align; RetryAlignCreases = ladder; CreaseAngleDegrees = angleDeg;
+            AlignCreases = align; RetryAlignCreases = ladder; CreaseAngleDegrees = angleDeg; RetryCreaseLines = linesTier; creaseLinesPass = linesPass; CreaseLinesRun = false;
             RefinementSplits = splits;
             FieldSeconds += f; PositionSeconds += ps; ExtractSeconds += e; RefinementSeconds = rs + extraSeconds;
         }
@@ -789,7 +798,7 @@ namespace gs
         }
 
         /// <summary> The runs of RetryAlignCreases (see there); false (nothing of this instance changes) if no rung closes </summary>
-        bool TryAlignCreasesLadder(DMesh3 caller, Func<DPolyMesh, string> openOf)
+        bool TryAlignCreasesLadder(DMesh3 caller, Func<DPolyMesh, string> openOf, bool lines)
         {
             if (AlignCreasesLadder == null) return false;
             foreach (double angle in AlignCreasesLadder) {
@@ -798,11 +807,13 @@ namespace gs
                 second.AlignCreases = true;
                 second.CreaseAngleDegrees = angle;
                 second.RetryAlignCreases = false;     // (no further level)
+                second.creaseLinesPass = lines;
                 second.ComputeCore();
                 AlignCreasesRunProbe?.Invoke(second, angle);
                 if (second.Status != QuadRemeshStatus.Success || RemeshedRefusal(second.Result, caller, second.Result == null ? null : openOf(second.Result)) != null) continue;
                 Adopt(second, caller, 0);
                 AlignCreasesRung = angle;
+                CreaseLinesRun = lines;
                 return true;
             }
             return false;
@@ -943,7 +954,7 @@ namespace gs
                 return Fail(QuadRemeshStatus.InvalidInput, "Field is a cross field of another mesh (other vertex ids or triangles)");
             var pf = new PositionField(Mesh, cf) {
                 TargetEdgeLength = TargetEdgeLength, Sweeps = Sweeps, Parallel = Parallel, CornerAngleDegrees = CornerAngleDegrees,
-                MiddleRegularization = MiddleRegularization, PreserveCreases = PreserveCreases,
+                MiddleRegularization = MiddleRegularization, PreserveCreases = PreserveCreases || creaseLinesPass, CreaseLinesOnly = creaseLinesPass && !PreserveCreases,
                 CreaseAngleDegrees = CreaseAngleDegrees, ChunkSize = ChunkSize
             };
             if (SizeAdaptation != SizeAdaptationMode.Off || SizeFunction != null) {

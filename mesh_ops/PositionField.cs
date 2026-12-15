@@ -61,6 +61,11 @@ namespace gs
         /// junctions) become fixed lattice points.
         /// </summary>
         public bool PreserveCreases = false;
+        /// <summary>
+        /// Opt-in probe (#2535), only with PreserveCreases: a crease vertex keeps a lattice line only where exactly two crease edges meet and the crease turns by at most
+        /// CornerAngleDegrees; crease corners, junctions and endpoints are ordinary (unconstrained) vertices instead of fixed lattice points. Default false: bit-identical.
+        /// </summary>
+        public bool CreaseLinesOnly = false;
         /// <summary> dihedral angle threshold in degrees for detecting sharp creases when PreserveCreases is true (must be in [0, 180]) </summary>
         public double CreaseAngleDegrees = 30;
         /// <summary>
@@ -247,7 +252,7 @@ namespace gs
                     if ((cnbs != null && cnbs[i] != null) || fnbs.Count != 2) { L.Kind[i] = 2; continue; }
                 } else if (cnbs != null && cnbs[i] != null) {
                     fnbs = cnbs[i];
-                    if (fnbs.Count != 2) { L.Kind[i] = 2; continue; }     // crease junction (degree >= 3) or crease endpoint (degree 1): lattice point
+                    if (fnbs.Count != 2) { L.Kind[i] = (byte)(CreaseLinesOnly ? 0 : 2); continue; }     // crease junction (degree >= 3) or crease endpoint (degree 1): lattice point
                 } else {
                     continue;
                 }
@@ -256,9 +261,10 @@ namespace gs
                 double dl = d.Length;
                 Vector3d e0 = p - pu, e1 = pw - p;
                 double l0 = e0.Length, l1 = e1.Length;
-                if (!(dl > 0) || !(l0 > 0) || !(l1 > 0)) { L.Kind[i] = 2; continue; }
+                bool crease = bnbs[i] == null;
+                if (!(dl > 0) || !(l0 > 0) || !(l1 > 0)) { L.Kind[i] = (byte)(CreaseLinesOnly && crease ? 0 : 2); continue; }
                 L.D[i] = d / dl;
-                L.Kind[i] = (byte)(e0.Dot(e1) / (l0 * l1) < cosCorner ? 2 : 1);
+                L.Kind[i] = (byte)(e0.Dot(e1) / (l0 * l1) < cosCorner ? (CreaseLinesOnly && crease ? 0 : 2) : 1);
             }
             return L;
         }
