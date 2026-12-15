@@ -317,7 +317,8 @@ namespace gs
 		/// </summary>
 		public void ComputeStatistics()
 		{
-			var s = this.Spatial;  // make sure this exists
+			if (Components.Count <= 1)
+				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
             // (bounds of the finite triangles: one non-finite vertex made them infinite or NaN, so every triangle was
             // skipped as degenerate and the far ray origins were not finite, ie no evidence at all)
             finiteBounds = finite_triangle_bounds();
@@ -350,9 +351,24 @@ namespace gs
 			c.inFacing = c.outFacing = 0;
             double dist = 2 * finiteBounds.DiagonalLength;
 
-            // only want to raycast triangles in this 
-            HashSet<int> tris = new HashSet<int>(c.triangles);
-            spatial.TriangleFilterF = tris.Contains;
+            // only want to raycast triangles in this: with more than one component through a tree of its own (the triangles of c in a mesh of their own, triangle i of it
+            // is c.triangles[i], the vertex positions the same bits), not through the tree of the whole mesh with a filter: the rays of a thin walled stack of surfaces
+            // meet the boxes of every other component on the way (#2431). The nearest hit among the triangles of c is the same set of candidates; two hits at
+            // exactly the same distance (a coplanar copy of a triangle in the component) are told apart by the order of the tree, as before
+            bool own = Components.Count > 1;
+            DMeshAABBTree3 tree = spatial;
+            if (own) {
+                var sub = new DMesh3(false, false, false, false);
+                Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
+                foreach (int t in c.triangles) {
+                    Mesh.GetTriVertices(t, ref va, ref vb, ref vc);
+                    sub.AppendTriangle(sub.AppendVertex(va), sub.AppendVertex(vb), sub.AppendVertex(vc));
+                }
+                tree = new DMeshAABBTree3(sub, true);
+            } else {
+                HashSet<int> tris = new HashSet<int>(c.triangles);
+                tree.TriangleFilterF = tris.Contains;
+            }
 
             // We want to try to figure out what is 'outside' relative to the world.
             // Assumption is that faces we can hit from far away should be oriented outwards.
@@ -384,14 +400,15 @@ namespace gs
                     Vector3d neg_pt = centroid - dist * normal;
 
                     // raycast towards triangle from far-away point
-                    int hit_pos = spatial.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
-                    int hit_neg = spatial.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
-                    if (hit_pos != ti && hit_neg != ti)
+                    int self = own ? i : ti;
+                    int hit_pos = tree.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
+                    int hit_neg = tree.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
+                    if (hit_pos != self && hit_neg != self)
                         continue;       // no evidence
-                    if (hit_pos == ti && hit_neg == ti)
+                    if (hit_pos == self && hit_neg == self)
                         continue;       // no evidence (?)
 
-                    evidence[i] = (hit_neg == ti) ? -area : area;
+                    evidence[i] = (hit_neg == self) ? -area : area;
 				}
 			});
             for (int i = 0; i < NC; ++i) {
@@ -401,7 +418,8 @@ namespace gs
                     c.outFacing += evidence[i];
             }
 
-            spatial.TriangleFilterF = null;
+            if (own == false)
+                tree.TriangleFilterF = null;
         }
 
 
