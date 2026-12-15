@@ -615,6 +615,75 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumetricAverageB_SingleElementStiffness_ZeroModes()
+        {
+            // Spurious zero-energy modes of the element stiffness: the standard 10-node tet with 4 Gauss points has exactly the 6 rigid modes (24 strain constraints for 30 dofs);
+            // averaging the volumetric strain removes 3 of the 4 volumetric constraints per element, so 3 additional zero modes are expected unless a neighbour or a boundary holds them.
+            var X = new[] { new Vector3d(0.1, 0.0, 0.2), new Vector3d(2.0, 0.3, -0.1), new Vector3d(0.4, 1.7, 0.2), new Vector3d(0.3, 0.4, 2.2) };
+            var edges = new[] { (0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3) };
+            var gradL = new Vector3d[4];
+            for (int a = 0; a < 4; a++)
+            {
+                int i = (a + 1) % 4, j = (a + 2) % 4, k = (a + 3) % 4;
+                var cp = (X[j] - X[i]).Cross(X[k] - X[i]); gradL[a] = cp / cp.Dot(X[a] - X[i]);
+            }
+            double vol = Math.Abs((X[1] - X[0]).Cross(X[2] - X[0]).Dot(X[3] - X[0])) / 6.0;
+            const double ga = 0.5854101966249685, gb = 0.1381966011250105;
+            var dN = new Vector3d[4, 10]; var mAvg = new Vector3d[10];
+            for (int g = 0; g < 4; g++)
+            {
+                var L = new double[4]; for (int k = 0; k < 4; k++) L[k] = g == k ? ga : gb;
+                for (int k = 0; k < 4; k++) dN[g, k] = (4 * L[k] - 1) * gradL[k];
+                for (int e = 0; e < 6; e++) { var (a, b) = edges[e]; dN[g, 4 + e] = 4 * (L[a] * gradL[b] + L[b] * gradL[a]); }
+                for (int a = 0; a < 10; a++) mAvg[a] += 0.25 * dN[g, a];
+            }
+            double nu = 0.3, E = 1e5, mu = E / (2 * (1 + nu)), lam = E * nu / ((1 + nu) * (1 - 2 * nu));
+            int CountZeroModes(bool bbar, out double smallestNonZeroRatio)
+            {
+                var K = new double[30, 30]; var Ba = new double[18]; var Bb = new double[18];
+                for (int g = 0; g < 4; g++)
+                    for (int a = 0; a < 10; a++) for (int b = 0; b < 10; b++)
+                    {
+                        SlopeStability3D.VolumetricAverageB(dN[g, a], bbar ? mAvg[a] : dN[g, a], Ba); SlopeStability3D.VolumetricAverageB(dN[g, b], bbar ? mAvg[b] : dN[g, b], Bb);
+                        for (int p = 0; p < 3; p++) for (int q = 0; q < 3; q++)
+                        {
+                            double v = 0;
+                            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) v += Ba[3 * i + p] * (lam + (i == j ? 2 * mu : 0)) * Bb[3 * j + q];
+                            for (int i = 3; i < 6; i++) v += Ba[3 * i + p] * mu * Bb[3 * i + q];
+                            K[3 * a + p, 3 * b + q] += 0.25 * vol * v;
+                        }
+                    }
+                var ev = JacobiEigenvalues(K, 30);
+                Array.Sort(ev); double top = ev[29]; int zero = ev.Count(x => Math.Abs(x) < 1e-9 * top);
+                smallestNonZeroRatio = ev.Where(x => Math.Abs(x) >= 1e-9 * top).Min() / top;
+                Console.WriteLine($"S186 {(bbar ? "averaged" : "standard")}: zero modes {zero}, smallest nonzero / largest {smallestNonZeroRatio:E2}");
+                return zero;
+            }
+            int zs = CountZeroModes(false, out _);
+            int zb = CountZeroModes(true, out _);
+            Assert.Equal(6, zs);
+            Assert.Equal(6, zb);   // fails if the averaged element carries spurious zero-energy modes (see section 18.6)
+        }
+
+        static double[] JacobiEigenvalues(double[,] A0, int n)
+        {
+            var A = (double[,])A0.Clone();
+            for (int sweep = 0; sweep < 100; sweep++)
+            {
+                double off = 0; for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) off += A[i, j] * A[i, j];
+                if (off < 1e-24 * (1 + A.Cast<double>().Max(Math.Abs))) break;
+                for (int p = 0; p < n - 1; p++) for (int q = p + 1; q < n; q++)
+                {
+                    if (Math.Abs(A[p, q]) < 1e-300) continue;
+                    double th = (A[q, q] - A[p, p]) / (2 * A[p, q]), t = Math.Sign(th == 0 ? 1 : th) / (Math.Abs(th) + Math.Sqrt(th * th + 1)), c = 1 / Math.Sqrt(t * t + 1), s = t * c;
+                    for (int k = 0; k < n; k++) { double akp = A[k, p], akq = A[k, q]; A[k, p] = c * akp - s * akq; A[k, q] = s * akp + c * akq; }
+                    for (int k = 0; k < n; k++) { double apk = A[p, k], aqk = A[q, k]; A[p, k] = c * apk - s * aqk; A[q, k] = s * apk + c * aqk; }
+                }
+            }
+            var ev = new double[n]; for (int i = 0; i < n; i++) ev[i] = A[i, i]; return ev;
+        }
+
+        [Fact]
         public void P2_VolumetricAverage_RefusesPorePressure()
         {
             var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 5.0, 5.0);
