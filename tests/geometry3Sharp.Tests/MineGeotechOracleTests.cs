@@ -528,6 +528,68 @@ namespace geometry3Sharp.Tests
             foreach (double h in Environment.GetEnvironmentVariable("G3_E1_PROBE_FINE") == "1" ? new[] { 0.625 } : new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
         }
 
+        // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).
+        static TetMesh3 Subdivide8(TetMesh3 m)
+        {
+            var r = new TetMesh3(); foreach (var v in m.Vertices) r.Vertices.Add(v);
+            var mid = new Dictionary<(int, int), int>();
+            int Mid(int a, int b) { var k = a < b ? (a, b) : (b, a); if (!mid.TryGetValue(k, out int i)) { i = r.Vertices.Count; r.Vertices.Add(0.5 * (r.Vertices[a] + r.Vertices[b])); mid[k] = i; } return i; }
+            foreach (var t in m.Tets) {
+                int a = t.a, b = t.b, c = t.c, d = t.d, ab = Mid(a, b), ac = Mid(a, c), ad = Mid(a, d), bc = Mid(b, c), bd = Mid(b, d), cd = Mid(c, d);
+                r.Tets.Add(new Index4i(a, ab, ac, ad)); r.Tets.Add(new Index4i(b, ab, bc, bd)); r.Tets.Add(new Index4i(c, ac, bc, cd)); r.Tets.Add(new Index4i(d, ad, bd, cd));
+                // inner octahedron (ab, ac, ad, bc, bd, cd): split along the shortest of the diagonals ab-cd, ac-bd, ad-bc
+                double d1 = r.Vertices[ab].DistanceSquared(r.Vertices[cd]), d2 = r.Vertices[ac].DistanceSquared(r.Vertices[bd]), d3 = r.Vertices[ad].DistanceSquared(r.Vertices[bc]);
+                int[] ring; int p1, p2;
+                if (d1 <= d2 && d1 <= d3) { p1 = ab; p2 = cd; ring = new[] { ac, ad, bd, bc }; }
+                else if (d2 <= d3) { p1 = ac; p2 = bd; ring = new[] { ab, ad, cd, bc }; }
+                else { p1 = ad; p2 = bc; ring = new[] { ab, ac, cd, bd }; }
+                for (int i = 0; i < 4; ++i) r.Tets.Add(new Index4i(p1, p2, ring[i], ring[(i + 1) % 4]));
+            }
+            // same orientation as the base mesh: swap two vertices of any tet whose signed volume differs from the first parent's
+            double Vol(TetMesh3 q, Index4i t) { var A = q.Vertices[t.a]; return (q.Vertices[t.b] - A).Dot((q.Vertices[t.c] - A).Cross(q.Vertices[t.d] - A)); }
+            double sgn = Math.Sign(Vol(m, m.Tets[0]));
+            for (int i = 0; i < r.Tets.Count; ++i) {
+                var t = r.Tets[i];
+                if (Math.Sign(Vol(r, t)) != sgn) r.Tets[i] = new Index4i(t.a, t.c, t.b, t.d);
+            }
+            return r;
+        }
+
+        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true)
+        {
+            var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall);
+            Assert.True(r.Ok, r.Error);
+            return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);
+        }
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E1_E5_FollowUp_Round3_Section13()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "3") return;
+            string part = Environment.GetEnvironmentVariable("G3_E1_PART") ?? "a";
+            double fsE1 = 3.83 * 40.0 / (20.0 * 10.0), fsD2 = 7.9 * 40.0 / (20.0 * 10.0);
+            if (part == "a") {
+                var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 1.25, 2.5);
+                foreach (var (name, mi, rt, st) in new[] { ("base cap1000 res1e-3", 1000, 1e-3, true), ("cap500", 500, 1e-3, true), ("cap4000", 4000, 1e-3, true), ("res1e-4", 1000, 1e-4, true), ("stall off", 1000, 1e-3, false) }) {
+                    var r = RunP2(mesh, 20.0, 40.0, mi, rt, 0.01, st);
+                    Console.WriteLine($"E1PROBE3a {name}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            } else if (part == "b") {
+                var r = RunP2(SlopeMeshGraded(10.0, 90.0, 3.0, 0.3125, 2.5), 20.0, 40.0);
+                Console.WriteLine($"E1PROBE3b hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+            } else {
+                var m = SlopeMeshGraded(10.0, 10.0, 1.0, 5.0, 5.0, 4, 8);
+                for (int lev = 0; lev <= 3; ++lev) {
+                    if (lev > 0) m = Subdivide8(m);
+                    if (m.Tets.Count > 120_000) { Console.WriteLine($"E1PROBE3c level {lev}: {m.Tets.Count} tets, skipped (size)"); break; }
+                    var r = RunP2(m, 20.0, 40.0);
+                    Console.WriteLine($"E1PROBE3c level {lev} (h {5.0 / (1 << lev)}): F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            }
+        }
+
         // Section 12 follow-up: candidate causes of the E1 excess at the registered H/8 mesh. Run with G3_E1_PROBE=1 (several minutes), results go into the doc.
         [Trait("Category", "Nightly")]
         [Fact]
