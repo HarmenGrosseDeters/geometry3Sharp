@@ -704,7 +704,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> The gap that motivated the balance: without room at the tip nothing reaches the terrain, yet the old counters booked the full request as dumped and as spoil. </summary>
         [Fact]
-        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheRequestIsAReportedDeviation()
+        public void NoRoomAtTheTip_NothingIsBookedAsPlaced_TheSpoilStaysInTheSpreader()
         {
             var (store, net, spreader) = Rig(pit: false);
             var before = Snapshot(store);
@@ -715,9 +715,13 @@ namespace geometry3Sharp.Tests
             double measured = SummedHeightGain(store, before);
             Assert.Equal(measured, spreader.PlacedLooseM3, 0);
             Assert.Equal(measured, store.SpoilLooseM3, 0);
-            Assert.Equal(5000.0 * SpreaderAgent.SwellFactor, store.SpoilRequestedLooseM3, 6);
+            // what the terrain could not take is no longer a lost "deviation": it went back into the buffer and the request books only count what was dumped
+            Assert.Equal(spreader.DumpedLooseM3, store.SpoilRequestedLooseM3, 6);
+            Assert.Equal(5000.0, spreader.DumpedBankM3 + spreader.PendingBankM3, 6);
+            Assert.True(spreader.PendingBankM3 > 1000.0, "the unplaced spoil must wait in the spreader");
+            Assert.True(spreader.ReturnedLooseM3 > 1000.0);
             Assert.Equal(spreader.DumpedLooseM3 - measured, spreader.DumpDeviationLooseM3, 0);
-            Assert.True(spreader.DumpDeviationLooseM3 > 1000.0, "the unplaced request must show up as a deviation");
+            Assert.True(Math.Abs(spreader.DumpDeviationLooseM3) < 0.02 * 5000.0 * SpreaderAgent.SwellFactor);
         }
 
         [Fact]
@@ -773,7 +777,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3500.0, end.EnqueuedBankM3, 6);
             Assert.Equal(500.0, end.CoalDeliveredBankM3, 6);
             Assert.Equal(3000.0, end.SpreaderReceivedBankM3, 6);
-            Assert.Equal(0.0, end.SpreaderPendingBankM3, 6);
+            Assert.Equal(3000.0, end.SpreaderDumpedBankM3 + end.SpreaderPendingBankM3, 6);   // what the small pit could not take waits in the spreader
             Assert.Equal(0.0, end.SpreaderRoutingLossBankM3, 6);
             Assert.Equal(500.0 * 1.3, end.CoalDeliveredTonnes, 6);
             // the pit was carved by hand without the belt: booked as removed without belt, nothing unbooked except the synthetic enqueue
@@ -782,7 +786,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(store.ExcavatedM3, end.RemovedWithoutBeltBankM3, 6);
             Assert.Equal(-3500.0, end.MinedUnbookedBankM3, 6);   // enqueued without a carve in the store: shown, not hidden
             // bank, loose and tonnes stay separate quantities
-            Assert.Equal(3000.0 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
+            Assert.Equal(end.SpreaderDumpedBankM3 * SpreaderAgent.SwellFactor, end.DumpRequestedLooseM3, 6);
             Assert.Equal(end.DumpRequestedLooseM3 - end.DumpPlacedLooseM3, end.DumpDeviationLooseM3, 9);
         }
 
