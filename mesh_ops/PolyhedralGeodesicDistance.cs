@@ -560,7 +560,7 @@ namespace g3
 
         double LowerKey(in Window w) => FMin(w, w.B0, w.B1);
 
-        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] };
+        public static readonly long[][] DiagHist = { new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40], new long[40] };
         public static bool DiagOn;
         static double DiagExt; static void DiagAdd(int k, double v) { int b = 0; if (v > 0) { double q = v / DiagExt; int ex = (int)((BitConverter.DoubleToInt64Bits(q) >> 52) & 0x7FF) - 1023; b = Math.Max(1, Math.Min(39, 20 + (int)Math.Floor(ex * 0.30103))); } System.Threading.Interlocked.Increment(ref DiagHist[k][b]); }
         void Add(ref Window win)
