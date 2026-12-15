@@ -1367,7 +1367,8 @@ namespace geometry3Sharp.Tests
                 if (i % 5 == 0) Assert.Null(MineInvariants.BeltGeometry(net, store));
             }
             Assert.True(net.BeltRegrades == 0, string.Join(", ", net.RegradedNames));   // the repair happened inside the terrain edits, the end-of-step backstop never had work
-            Assert.True(store.ProtectedLineRepairs > 0, "the run must have changed ground under a belt, or this test shows nothing");
+            // spoil is never dumped onto a belt corridor, so no dump needed a belt repair afterwards (on Hambach 240 h it was 1,248 repairs before the dump keep-out)
+            Assert.True(!store.ProtectedRepairsBySource.Keys.Any(k => k.StartsWith("DumpTerrace") || k.StartsWith("DumpHeap")), string.Join(", ", store.ProtectedRepairsBySource));
             var found = MineInvariants.Check(coord, store, net, steps * 6.0 / 3600.0);
             Assert.True(found.Count == 0, string.Join("; ", found));
             Assert.True(coord.Excavators.Sum(e => e.ExcavatedBankM3) > 1000.0, "the run must dig, or the invariants say nothing");
@@ -1435,6 +1436,24 @@ namespace geometry3Sharp.Tests
             store.DumpHeap(320.0, 420.0, 2000.0, 0.7, out _);   // any edit in the tile makes the store check the lines
             Assert.True(TerrainPlanner.MaxGradeDeg(store, beltA) <= limit, $"belt A {TerrainPlanner.MaxGradeDeg(store, beltA):F1} deg");
             Assert.True(TerrainPlanner.MaxGradeDeg(store, beltB) <= limit, $"belt B {TerrainPlanner.MaxGradeDeg(store, beltB):F1} deg after the repair of belt A");
+        }
+
+        /// <summary> I2 at the point of change: a dump never lays spoil onto a belt corridor; what does not fit elsewhere is reported back as unplaced. </summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void I2_ADumpNextToABelt_LeavesTheBeltCorridorAsItIs(bool beltRegistered)
+        {
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0);
+            var belt = new List<Vector2> { new Vector2(380f, 503f), new Vector2(620f, 503f) };
+            if (beltRegistered) store.ProtectLine(belt);
+            double Z(double x, double y) => store.SampleHeight(x, y);
+            store.DumpTerrace(500.0, 500.0, 112.0, 30000.0, 0.45, out double placed);
+            Assert.True(placed > 1000.0, $"the dump must place spoil beside the belt ({placed:F0} m3)");
+            double maxRise = 0.0;
+            for (double x = 440.0; x <= 560.0; x += 5.0) maxRise = Math.Max(maxRise, Z(x, 503.0) - 100.0);
+            if (beltRegistered) Assert.True(maxRise < 0.01, $"spoil lay {maxRise:F2} m high on the belt");
+            else Assert.True(maxRise > 1.0, $"canary: without the protection the dump covers the line (rise {maxRise:F2} m)");
         }
 
         /// <summary> I2b, the rule alone (the spreader's own path checks stop it first in a whole run, so the run test cannot kill a mutant of the rule). Weak point: the call site in IsBeltPointTraversable is not isolated. </summary>

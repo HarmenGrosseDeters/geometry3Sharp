@@ -397,9 +397,11 @@ namespace LigniteDesktop
         /// <summary> Belt repairs done inside terrain edits (a belt line graded again because the edit would have left it above the limit). </summary>
         public int ProtectedLineRepairs { get; private set; }
         /// <summary> Registers a belt line (by reference: the line may move later) that no terrain edit may leave above <see cref="TerrainPlanner.BeltMaxGradeDeg"/>. </summary>
-        public void ProtectLine(IReadOnlyList<Vector2> line)
+        readonly Dictionary<IReadOnlyList<Vector2>, string> _protectedNames = new Dictionary<IReadOnlyList<Vector2>, string>();
+        public void ProtectLine(IReadOnlyList<Vector2> line, string name = null)
         {
             if (line == null) return;
+            if (name != null) _protectedNames[line] = name;
             foreach (var l in _protectedLines) if (ReferenceEquals(l, line)) return;
             _protectedLines.Add(line);
         }
@@ -455,7 +457,7 @@ namespace LigniteDesktop
                             if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
                         }
                         ++ProtectedLineRepairs;
-                        string key = (source ?? "?") + (EarthworkTag != null ? " [" + EarthworkTag + "]" : "");
+                        string key = (source ?? "?") + " -> " + (_protectedNames.TryGetValue(line, out var lname) ? lname : "belt");
                         ProtectedRepairsBySource.TryGetValue(key, out int nrep); ProtectedRepairsBySource[key] = nrep + 1;
                         foreach (var other in _protectedLines) if (!ReferenceEquals(other, line) && other.Count >= 2 && LineInTiles(other, changed)) next.Add(other);
                     }
@@ -602,6 +604,30 @@ namespace LigniteDesktop
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose)
             => DumpTerrace(cx, cy, targetZ, volume, tanRepose, out _);
 
+        /// <summary> half width (m) around a protected belt line where no spoil is dumped: the 6 m corridor of the belt grading plus a margin </summary>
+        public const double BeltKeepOutM = 8.0;
+        List<(float ax, float ay, float bx, float by)> ProtectedSegmentsNear(double x0, double y0, double x1, double y1)
+        {
+            List<(float, float, float, float)> res = null;
+            foreach (var l in _protectedLines) for (int i = 0; i + 1 < l.Count; ++i) {
+                Vector2 a = l[i], b = l[i + 1];
+                if (Math.Max(a.X, b.X) < x0 || Math.Min(a.X, b.X) > x1 || Math.Max(a.Y, b.Y) < y0 || Math.Min(a.Y, b.Y) > y1) continue;
+                (res ??= new List<(float, float, float, float)>()).Add((a.X, a.Y, b.X, b.Y));
+            }
+            return res;
+        }
+        static bool InKeepOut(List<(float ax, float ay, float bx, float by)> segs, double px, double py)
+        {
+            double r2 = BeltKeepOutM * BeltKeepOutM;
+            foreach (var sg in segs) {
+                double dx = sg.bx - sg.ax, dy = sg.by - sg.ay, l2 = dx * dx + dy * dy;
+                double t = l2 > 1e-9 ? Math.Clamp(((px - sg.ax) * dx + (py - sg.ay) * dy) / l2, 0.0, 1.0) : 0.0;
+                double qx = px - (sg.ax + t * dx), qy = py - (sg.ay + t * dy);
+                if (qx * qx + qy * qy <= r2) return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// Deposits up to <paramref name="volume"/> m3 of loose spoil as an engineered flat-topped dump terrace
         /// capped at <paramref name="targetZ"/> with a <paramref name="tanRepose"/> outer batter slope.
@@ -656,6 +682,8 @@ namespace LigniteDesktop
             var actDist = new List<double>(nx * ny / 2);
             double zMinLocal = capZ;
             double zMinBoundary = capZ;
+            // keep-out: spoil is never dumped onto a belt corridor (invariant I2 at the point of change); what does not fit elsewhere goes back to the caller as unplaced volume
+            var keepOut = ProtectedSegmentsNear(x0 - BeltKeepOutM, y0 - BeltKeepOutM, x1 + BeltKeepOutM, y1 + BeltKeepOutM);
             for (int y = y0; y <= y1; ++y) {
                 double dy = (y + 0.5) - cy;
                 int ty = y / TileSize;
@@ -670,6 +698,7 @@ namespace LigniteDesktop
                     double cur = ZMin + (tile[row * TileSize + (x - tx * TileSize)] >> 1) * (span / 32767.0);
                     if (d >= rMax - 3.0 && cur < zMinBoundary) zMinBoundary = cur;
                     if (cur >= capZ) continue;
+                    if (keepOut != null && InKeepOut(keepOut, x + 0.5, y + 0.5)) continue;
                     if (cur < zMinLocal) zMinLocal = cur;
                     actX.Add(x);
                     actY.Add(y);

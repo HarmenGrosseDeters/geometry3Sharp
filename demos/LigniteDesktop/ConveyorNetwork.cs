@@ -588,7 +588,7 @@ namespace LigniteDesktop
         {
             if (store == null) return;
             foreach (var seg in Segments)
-                if (IsGroundBelt(seg)) store.ProtectLine(seg.Points);
+                if (IsGroundBelt(seg)) store.ProtectLine(seg.Points, seg.Name);
         }
 
         /// <summary>
