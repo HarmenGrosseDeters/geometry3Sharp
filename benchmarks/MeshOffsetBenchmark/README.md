@@ -28,7 +28,7 @@ The box 1 x 0.7 x 0.5 inset (guide claim "Thin-part cost" in [docs/qa/guide-clai
 | near-limit empty, default budget | -0.252 | 495 | NotResolved | 0.0063 | 0 |
 | near-limit empty, budget 1 billion | -0.252 | 4526 | Empty | 0.00315 | 0 |
 
-The default refinement budget stops the near-limit case after one refinement (about 0.5 s, `NotResolved`); without it two more refinements run (about 4.5 s, `Empty`): about 9 times the cost. The first row includes the JIT warm-up, so the small times are noisy (a 3-repetition median); the ratio of the last two rows is the claim. The guide's absolute numbers (1 s, 12.9 s, 24-310 ms) come from an earlier machine and a first grid of 0.4 million nodes.
+The default refinement budget stops the near-limit case after one refinement (about 0.5 s, `NotResolved`); without it two more refinements run (about 4.5 s, `Empty`): 7 to 9 times the cost (a reviewer run: 0.75 s against 5.4 s). The first row includes the JIT warm-up, so the small times are noisy (a 3-repetition median); the ratio of the last two rows is the claim. The guide's absolute numbers (1 s, 12.9 s, 24-310 ms) come from an earlier machine and a first grid of 0.4 million nodes.
 
 ## CertifyBand fast bounds (2026-11-26, PR #1651; Intel Xeon @ 2.30 GHz, 2 threads, .NET 10.0.115, `DOTNET_TieredPGO=0`, median of 3)
 
