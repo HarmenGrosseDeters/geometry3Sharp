@@ -114,11 +114,11 @@ jobs:
           grep -rl --include=CMakeLists.txt --include='*.cmake' -e '-Werror' "$SRC" | xargs -r sed -i 's/-Werror//g'
           cmake -S "$SRC" -B "$BLD" -DCMAKE_BUILD_TYPE=Release -DPMP_BUILD_EXAMPLES=OFF -DPMP_BUILD_TESTS=OFF -DPMP_BUILD_DOCS=OFF -DPMP_BUILD_VIS=OFF
           cmake --build "$BLD" -j"$(nproc)"
-          LIBS=$(find "$BLD" -name libpmp.a)
-          [ "$(echo "$LIBS" | wc -l)" = 1 ] && [ -n "$LIBS" ] || { echo "expected exactly one libpmp.a, got: $LIBS"; exit 1; }
+          LIBS=$(find "$BLD" \( -name libpmp.a -o -name libpmp.so \))      # (pmp builds a shared library by default)
+          [ -n "$LIBS" ] && [ "$(echo "$LIBS" | wc -l)" = 1 ] || { echo "expected exactly one libpmp.a or libpmp.so, got: $LIBS"; exit 1; }
           EIGEN=$(find "$SRC" -type d -name Eigen -path '*eigen*' | head -n 1)
           [ -n "$EIGEN" ] || { echo "Eigen headers not found in the pmp source"; exit 1; }
-          g++ -O2 -std=c++17 -I"$SRC/src" -I"$BLD" -I"$(dirname "$EIGEN")" benchmarks/RemeshReference/pmp_remesh.cpp -o "$RUNNER_TEMP/pmp_remesh" "$LIBS" -lpthread
+          g++ -O2 -std=c++17 -I"$SRC/src" -I"$BLD" -I"$(dirname "$EIGEN")" benchmarks/RemeshReference/pmp_remesh.cpp -o "$RUNNER_TEMP/pmp_remesh" "$LIBS" -Wl,-rpath,"$(dirname "$LIBS")" -lpthread
           rc=0; "$RUNNER_TEMP/pmp_remesh" > /dev/null 2>&1 || rc=$?
           [ "$rc" = 1 ] || { echo "the tool without arguments should exit with 1, got $rc"; exit 1; }
           python3 -I benchmarks/RemeshReference/canary.py "$RUNNER_TEMP/pmp_remesh" "$RUNNER_TEMP/canary"
