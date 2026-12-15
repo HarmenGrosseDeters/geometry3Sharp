@@ -206,7 +206,7 @@ static class Program
         Mark("fidelity_metrics");
         // sampled measures (MeshFidelityMetrics) against the input
         var fm = new MeshFidelityMetrics(mesh, result) {   // (the volume measures orient the reference themselves)
-            SurfaceSamples = 20000, VolumeSamples = 100000, Curvature = false, OuterSurface = true,
+            SurfaceSamples = 20000, VolumeSamples = 100000, Curvature = false, OuterSurface = true, Parallel = false,   // (PROBE of #2818, never merged)
             RelativeThresholds = new[] { 0.001, 0.01 }, CancelF = Deadline(budget)
         };
         var sw2 = Stopwatch.StartNew();
