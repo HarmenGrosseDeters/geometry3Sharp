@@ -33,12 +33,71 @@ static class Program
             PerfPass(files, eps);
             foreach (string path in files) Tile(path, eps);
             Seam(files);
+        } else if (mode == "memprofile" && args.Length > 1) {
+            var eps = args.Skip(2).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            MemProfile(Directory.GetFiles(args[1], "*.tif").OrderBy(p => p, StringComparer.Ordinal).ToArray(), eps);
         } else if (mode == "speed") { Speed(); }
         else if (mode == "adversarial") { Adversarial(); }
         else if (mode == "rimflat") { RimFlat(); }
-        else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...]"); return 2; }
+        else { Console.WriteLine("usage: canary | speed | adversarial | tiles <dir> [epsilon ...] | memprofile <dir> [epsilon ...]"); return 2; }
         Console.WriteLine(failures == 0 ? "RESULT: all hypotheses held" : "RESULT: " + failures + " mismatches");
         return failures == 0 ? 0 : 1;
+    }
+
+
+    // ---- memory attribution (#2704): where do the working set and the peak come from? A fresh process (no canary, no oracle, no earlier cases), phase by phase:
+    // working set, live managed bytes (after a full blocking GC), the GC's heap size and committed bytes, fragmentation; the peak of Compute sampled every 2 ms with the heap size at that moment.
+    // Attribution: live managed bytes before Compute = input (grid + mesh); peak heap size - that = what Compute allocates and keeps at its peak; working set - heap committed = runtime, native and code.
+    static string Mem(string phase)
+    {
+        var pr = Process.GetCurrentProcess(); pr.Refresh();
+        var gi = GC.GetGCMemoryInfo(GCKind.Any);
+        return $"  mem {phase,-44} ws {pr.WorkingSet64 / 1048576.0,7:F0} MB  private {pr.PrivateMemorySize64 / 1048576.0,7:F0}  managed heap {GC.GetTotalMemory(false) / 1048576.0,7:F0}  gc committed {gi.TotalCommittedBytes / 1048576.0,7:F0}  fragmented {gi.FragmentedBytes / 1048576.0,6:F0}  gcs {GC.CollectionCount(0)}/{GC.CollectionCount(1)}/{GC.CollectionCount(2)}";
+    }
+    static double LiveMb() { GC.Collect(2, GCCollectionMode.Forced, true, true); GC.WaitForPendingFinalizers(); GC.Collect(2, GCCollectionMode.Forced, true, true); return GC.GetTotalMemory(true) / 1048576.0; }
+
+    static void MemProfile(string[] files, List<double> eps)
+    {
+        if (eps.Count == 0) { eps.Add(0.1); eps.Add(0.5); }
+        Console.WriteLine("memprofile: fresh process, GC mode " + (System.Runtime.GCSettings.IsServerGC ? "server" : "workstation") + (System.Runtime.GCSettings.LatencyMode.ToString() is var lm ? ", latency " + lm : ""));
+        Console.WriteLine(Mem("process start"));
+        // canary of the probe: 300 MB of live arrays must show as about +300 MB in the live managed bytes and in the working set
+        double l0 = LiveMb(); var pr0 = Process.GetCurrentProcess(); pr0.Refresh(); double w0 = pr0.WorkingSet64 / 1048576.0;
+        var ballast = new double[300 * 1024 * 1024 / 8]; for (int i = 0; i < ballast.Length; i += 512) ballast[i] = i;
+        double l1 = LiveMb(); pr0.Refresh(); double w1 = pr0.WorkingSet64 / 1048576.0;
+        Console.WriteLine($"  probe canary: +300 MB array -> live managed +{l1 - l0:F0} MB, working set +{w1 - w0:F0} MB (must both be 300 +/- 30)");
+        if (Math.Abs(l1 - l0 - 300) > 30 || Math.Abs(w1 - w0 - 300) > 30) Fail("probe canary: the measurement does not see a known 300 MB allocation");
+        GC.KeepAlive(ballast); ballast = null; LiveMb();
+        Console.WriteLine(Mem("after the canary ballast was released"));
+        int tileNo = 0;
+        foreach (string path in files.Take(2)) {
+            string tn = Path.GetFileName(path); ++tileNo;
+            var res = HeightGridReader.ReadGeoTiffFile(path); if (res.Status != HeightGridStatus.Ok) { Console.WriteLine("  " + tn + ": not read"); continue; }
+            Console.WriteLine(Mem(tn + " grid read"));
+            var meshes = new List<(string, DMesh3)>();
+            meshes.Add(("plain", res.Grid.BuildMesh())); Console.WriteLine(Mem(tn + " plain mesh built"));
+            foreach (double e in eps) { var tin = new TerrainGridTin { Grid = res.Grid, Epsilon = e }; if (tin.Compute()) { meshes.Add(("tin eps " + e, tin.Result)); Console.WriteLine(Mem(tn + " tin " + e + " built")); } }
+            foreach (var (nm, m) in meshes) {
+                double live = LiveMb();
+                var proc = Process.GetCurrentProcess(); proc.Refresh();
+                double wsBefore = proc.WorkingSet64 / 1048576.0;
+                Console.WriteLine(Mem(tn + " " + nm + " before Compute (full GC)") + $"  live managed {live:F0} MB");
+                long allocBefore = GC.GetTotalAllocatedBytes(true);
+                double peakWs = wsBefore, peakHeap = GC.GetTotalMemory(false) / 1048576.0; bool stop = false;
+                var sampler = new System.Threading.Thread(() => { var p2 = Process.GetCurrentProcess(); while (!stop) { p2.Refresh(); double w = p2.WorkingSet64 / 1048576.0, h = GC.GetTotalMemory(false) / 1048576.0; if (w > peakWs) peakWs = w; if (h > peakHeap) peakHeap = h; System.Threading.Thread.Sleep(2); } });
+                sampler.Start();
+                var b = new TerrainBasins { Terrain = m }; bool ok = b.Compute();
+                stop = true; sampler.Join();
+                double alloc = (GC.GetTotalAllocatedBytes(true) - allocBefore) / 1048576.0;
+                Console.WriteLine(Mem(tn + " " + nm + " after Compute (result alive)"));
+                double liveAfter = LiveMb();
+                Console.WriteLine($"  attribution {tn} {nm} ({m.VertexCount} vertices, compute {(ok ? "ok" : "FAILED")}): input live managed {live:F0} MB; library: allocated {alloc:F0} MB in total, live result {liveAfter - live:F0} MB, peak managed heap {peakHeap:F0} MB = input + {peakHeap - live:F0} MB (Compute at its peak, including garbage not yet collected); peak working set {peakWs:F0} MB = start-of-run {wsBefore:F0} + {peakWs - wsBefore:F0} MB growth during Compute; working set at start of run minus live managed = {wsBefore - live:F0} MB (GC slack, runtime, code)");
+                b = null; GC.KeepAlive(b);
+            }
+            meshes.Clear(); res = default;
+            LiveMb(); Console.WriteLine(Mem(tn + " everything released, full GC"));
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true); Console.WriteLine(Mem(tn + " after an aggressive (decommitting) GC"));
+        }
     }
 
     // the speed rule (20 s per operation, 2 s for 10^6 vertices) on procedural terrains: a 1000 x 1000 sine grid and a staircase of 10^5 nested basins

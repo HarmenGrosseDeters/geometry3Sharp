@@ -19,6 +19,10 @@ on:
       epsilons:
         description: 'TerrainGridTin epsilons in metres, space separated (up to 4 numbers)'
         default: '0.1 0.5'
+      memprofile:
+        description: 'Also run the memory attribution (a fresh process, phase by phase: working set, live managed bytes, GC heap; #2704). Off by default'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +33,7 @@ env:
   REF: ${{ inputs.ref || 'master' }}
   TILES_KM: ${{ inputs.tiles_km || '3' }}
   EPSILONS: ${{ inputs.epsilons || '0.1 0.5' }}
+  MEMPROFILE: ${{ inputs.memprofile && 'true' || 'false' }}
 
 # Dispatches of the same ref queue instead of cancelling each other.
 concurrency:
@@ -107,6 +112,14 @@ jobs:
                   open(os.path.join(out, name), "wb").write(data)
                   print("fetched", name, len(data), "bytes")
           PY
+      - name: Memory attribution (opt-in, fresh process before the check)
+        if: env.MEMPROFILE == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2086
+          dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll memprofile "$RUNNER_TEMP/tiles" $EPSILONS | tee memprofile-nrw.txt
+          { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Check (canary first, then the tiles)
         shell: bash
         run: |
@@ -118,4 +131,7 @@ jobs:
         if: always()
         with:
           name: basins-nrw-log
-          path: basins-nrw.txt
+          path: |
+            basins-nrw.txt
+            memprofile-nrw.txt
+          if-no-files-found: ignore
