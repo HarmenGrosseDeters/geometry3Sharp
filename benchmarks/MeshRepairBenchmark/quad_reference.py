@@ -116,7 +116,10 @@ def run_quadwild(src, dst, faces, timeout):
             if left <= 1:
                 return "timeout"
             try:
-                return subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory).returncode   # cwd: the configs name files relative to the checkout
+                r = subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory)   # cwd: the configs name files relative to the checkout
+                if r.returncode != 0:
+                    extra["qw_err_" + os.path.basename(cmd[0])] = (r.stderr[-300:] + " | " + r.stdout[-300:]).replace("\n", " / ")
+                return r.returncode
             except subprocess.TimeoutExpired:
                 return "timeout"
 
