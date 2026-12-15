@@ -20,6 +20,7 @@ namespace G3Demos.Demos
         public int Seed = 1;
         public bool MeasureLostArea = false;
         public string View = "both";          // before | after | both
+        public double TimeLimitSeconds = 0;   // 0 = none; else MeshRobustRepair.CancelF turns true after this time
     }
 
     public static class RepairDemo
@@ -130,7 +131,7 @@ namespace G3Demos.Demos
 
             var input = new DMesh3(soup);
             var sw = Stopwatch.StartNew();
-            var robust = new MeshRobustRepair(input) { MeasureResultVolumeIoU = true, MeasureLostArea = p.MeasureLostArea };
+            var robust = new MeshRobustRepair(input) { MeasureResultVolumeIoU = true, MeasureLostArea = p.MeasureLostArea, CancelF = DemoOptions.TimeLimit(p.TimeLimitSeconds, sw) };
             bool ok;
             string exception = null;
             try {
@@ -148,6 +149,9 @@ namespace G3Demos.Demos
             g.Add("ResultPath", robust.ResultPath.ToString());
             g.Add("ResultReason", robust.ResultReason == "" ? "\"\"" : robust.ResultReason, robust.ResultReason == "" ? RowState.Info : RowState.Warn);
             g.Add("FallbackReason", robust.FallbackReason == "" ? "\"\"" : robust.FallbackReason);
+            // why the exact resolve was not used (empty when it was, or was not tried) and whether it would have changed the genus
+            g.Add("ExactResolveReason", robust.ExactResolveReason == "" ? "\"\"" : robust.ExactResolveReason, robust.ExactResolveReason == "" ? RowState.Info : RowState.Warn);
+            g.Add("TopologyChanged", robust.TopologyChanged ? "true (the exact resolve changed the genus)" : "false", robust.TopologyChanged ? RowState.Warn : RowState.Info);
             if (robust.UsedSolidify)
                 g.Add("SolidifyReason", robust.SolidifyReason == "" ? "\"\"" : robust.SolidifyReason, RowState.Warn);
             if (robust.UsedAlphaWrap)
@@ -155,6 +159,8 @@ namespace G3Demos.Demos
             g.Add("RepairVolumeIoU / ResultVolumeIoU", $"{MeshCheck.F(robust.RepairVolumeIoU)} / {MeshCheck.F(robust.ResultVolumeIoU)}");
             if (p.MeasureLostArea)
                 g.Add("LostAreaShare", MeshCheck.F(robust.LostAreaShare));
+            if (p.TimeLimitSeconds > 0 && ms > p.TimeLimitSeconds * 1000)
+                g.Add("time limit", $"{MeshCheck.F(p.TimeLimitSeconds)} s passed: the run was asked to stop (CancelF)", RowState.Warn);
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);
 
