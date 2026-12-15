@@ -731,40 +731,63 @@ namespace LigniteDesktop
         /// Next belt after the Bandverteiler for this packet (coal to the bunker belt, overburden to a Kippstrossenband by class or target), null when
         /// the packet is not at a distributor.
         /// </summary>
-        ConveyorSegment ResolveAtBandverteiler(BeltPacket pkt)
+        ConveyorSegment ResolveAtBandverteiler(BeltPacket pkt, Func<string, SpreaderAgent> resolveSpreader = null)
         {
             if (pkt.MaterialClass == 3) return CoalSegment;
             ConveyorSegment next = null;
             if (BswBySpreaderId.Count > 1) {
+                bool IsBranchOpen(string sid, out ConveyorSegment lnk, out double totalLoad)
+                {
+                    lnk = null;
+                    totalLoad = double.MaxValue;
+                    if (!BswBySpreaderId.TryGetValue(sid, out var bsw)) return false;
+                    lnk = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == bsw);
+                    if (lnk == null) return false;
+                    BridgeBySpreaderId.TryGetValue(sid, out var br);
+                    var sp = resolveSpreader?.Invoke(sid);
+                    totalLoad = lnk.QueueBankM3 + lnk.LoadBankM3
+                              + (br != null ? br.QueueBankM3 + br.LoadBankM3 : 0.0)
+                              + (sp != null ? sp.PendingBankM3 : 0.0);
+                    if (lnk.IsBufferFull) return false;
+                    if (br != null && br.IsBufferFull) return false;
+                    if (sp != null && !sp.CanReceive) return false;
+                    return true;
+                }
+
                 // Selective geotechnical routing: clay/silt (2) -> deep Vorkippe, sand/gravel (1,4) -> Stuetzkoerper, loess/topsoil (0) -> recultivation.
                 var keys = BswBySpreaderId.Keys.ToList();
                 int n = keys.Count;
-                string chosenSid;
+                int lo, hi;
                 if (n < 3) {
-                    // two spreaders: one index per class group (clay first, topsoil last, the rest second)
-                    chosenSid = pkt.MaterialClass switch {
-                        2 => keys[0],
-                        0 => keys[n - 1],
-                        _ => keys[Math.Min(1, n - 1)]
-                    };
+                    int idx = pkt.MaterialClass switch { 2 => 0, 0 => n - 1, _ => Math.Min(1, n - 1) };
+                    lo = idx; hi = idx + 1;
                 } else {
-                    // three or more: each class group owns a block of spreaders: clay and topsoil get max(1, n/4) spreaders each (one each for up to 7 spreaders, so 6 spreaders give 1 clay, 4 sand/gravel, 1 topsoil), the rest take sand/gravel and the
-                    // least loaded spreader of the block takes the packet, so a fleet of equal machines is used evenly
                     int edge = Math.Max(1, n / 4);
-                    int lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
-                    int hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
-                    chosenSid = keys[lo];
-                    double best = double.MaxValue;
-                    for (int k = lo; k < hi; ++k) {
-                        double load = 0;
-                        foreach (var sg in Segments)
-                            if (sg.To == BswBySpreaderId[keys[k]] || (sg.From == BswBySpreaderId[keys[k]] && sg.From != sg.To))
-                                load += sg.QueueBankM3 + sg.LoadBankM3;
-                        if (load < best - 1e-9) { best = load; chosenSid = keys[k]; }
+                    lo = pkt.MaterialClass == 2 ? 0 : pkt.MaterialClass == 0 ? n - edge : edge;
+                    hi = pkt.MaterialClass == 2 ? edge : pkt.MaterialClass == 0 ? n : n - edge;
+                }
+
+                // First choose the least-loaded OPEN spreader in the geotechnically preferred block [lo, hi)
+                ConveyorSegment prefFallback = null;
+                double bestOpenLoad = double.MaxValue;
+                double bestFallbackLoad = double.MaxValue;
+                for (int k = lo; k < hi; ++k) {
+                    bool open = IsBranchOpen(keys[k], out var lnk, out double load);
+                    if (lnk == null) continue;
+                    if (open && load < bestOpenLoad - 1e-9) { bestOpenLoad = load; next = lnk; }
+                    if (load < bestFallbackLoad - 1e-9) { bestFallbackLoad = load; prefFallback = lnk; }
+                }
+
+                // Backpressure failover: if every preferred spreader branch is stalled/full (belt, bridge, or spreader buffer),
+                // immediately spill over to the least-loaded OPEN spreader across the entire fleet so excavators keep digging.
+                if (next == null) {
+                    double bestFailLoad = double.MaxValue;
+                    for (int k = 0; k < n; ++k) {
+                        if (!IsBranchOpen(keys[k], out var lnk, out double load)) continue;
+                        if (load < bestFailLoad - 1e-9) { bestFailLoad = load; next = lnk; }
                     }
                 }
-                if (BswBySpreaderId.TryGetValue(chosenSid, out var geoBsw))
-                    next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == geoBsw);
+                next ??= prefFallback;
             } else if (!string.IsNullOrEmpty(pkt.TargetSpreaderId) && BswBySpreaderId.TryGetValue(pkt.TargetSpreaderId, out var targetBsw)) {
                 next = Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw);
             }
@@ -818,7 +841,7 @@ namespace LigniteDesktop
                         accepted = next == null || !next.IsBufferFull;
                         break;
                     case ConveyorNodeKind.Bandverteiler:
-                        next = ResolveAtBandverteiler(pkt);
+                        next = ResolveAtBandverteiler(pkt, resolveSpreader);
                         accepted = next == null || !next.IsBufferFull;
                         break;
                     case ConveyorNodeKind.CoalBunker:

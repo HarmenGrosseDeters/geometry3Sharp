@@ -325,6 +325,10 @@ namespace LigniteDesktop
                         TravelDirection = -TravelDirection;
                         _targetBswDistM = BswDistanceM;
                         State = SpreaderState.DumpingSlew;
+                        if (StalledPassComplete()) {
+                            _passWrapped = true;
+                            _passDumpedBankM3 = 0.0;
+                        }
                     } else if (Math.Abs(rem) <= maxStep) {
                         BswDistanceM = _targetBswDistM;
                         State = SpreaderState.DumpingSlew;
@@ -387,8 +391,12 @@ namespace LigniteDesktop
                 _passDumpedBankM3 += dumpBank - returnedBank;
                 if (!flushAll && placedLoose < 0.5 * looseVol) {
                     _lastFailedTip = tip;
-                    _failedCooldownS = 600.0;
+                    _failedCooldownS = 180.0;
                     ++_failedAttemptsHere;
+                    // If this spot has no remaining fill room, immediately advance along the Kippstrosse to open void
+                    // instead of burning hours stalled over an already-full terrace.
+                    if (_failedAttemptsHere >= 2 && State != SpreaderState.AdvancingAlongBelt)
+                        ScheduleSmoothAdvance(dumpBench, AdvanceStepM * 1.5);
                 } else if (placedLoose > 1.0) {
                     _failedAttemptsHere = 0;
                     _endReversalsWithoutDump = 0;

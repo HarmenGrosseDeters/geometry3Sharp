@@ -1166,37 +1166,76 @@ namespace LigniteDesktop
             } else {
                 for (int j = 0; j < spreaderCount; ++j) {
                     bool recult = spreaderCount > 1 && j == spreaderCount - 1;
-                    Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.75f) + lateralPivotDir * (220f * (j - 0.5f));
-                    seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
-                    float bestScore = float.MinValue;
+                    // Pre-rank Innenkippe dump candidates, then evaluate real volumetric fill capacity across each
+                    // 440 m Kippstrosse so a Tiefschuettung spreader is never placed on a flat pit floor with no void.
+                    var rankedDumps = new List<(Vector2 pos, float preScore)>();
                     foreach (var d in filteredDumps) {
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], d.pos) < minBenchDumpSep)) continue;
                         if (chosenDumps.Any(dl => Vector2.Distance(dl.line[0], d.pos) < MathF.Min(600f, minBenchDumpSep))) continue;
                         float distPit = Vector2.Distance(d.pos, pitFloor);
                         if (distPit < 150f) continue;
                         Vector2 fromPit = Vector2.Normalize(d.pos - pitFloor);
-                        float oppBonus = Vector2.Dot(fromPit, -miningDir) * 38f; // place spreaders on opposite Innenkippe hemisphere
+                        float oppBonus = Vector2.Dot(fromPit, -miningDir) * 38f;
                         Vector2 toPit = -fromPit;
                         float zAhead = store.SampleHeight(d.pos.X + toPit.X * 130f, d.pos.Y + toPit.Y * 130f);
                         float dropTowardPit = d.z - zAhead;
 
-                        float score;
+                        float preScore;
                         if (recult) {
-                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 12f) continue;
-                            score = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
+                            if (d.z < store.ZRef - 140f || MathF.Abs(dropTowardPit) > 15f) continue;
+                            preScore = oppBonus - d.slopeDeg * 4f - MathF.Abs(dropTowardPit) * 1.5f - MathF.Abs(distPit - 900f) * 0.05f;
                         } else {
                             if (dropTowardPit < 8f) continue;
-                            score = oppBonus + MathF.Min(dropTowardPit, 40f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
+                            preScore = oppBonus + MathF.Min(dropTowardPit, 60f) * 2.5f - d.slopeDeg * 3.5f - MathF.Abs(distPit - 650f) * 0.06f;
                         }
-                        if (score > bestScore) { bestScore = score; seed = d.pos; }
+                        rankedDumps.Add((d.pos, preScore));
+                    }
+                    rankedDumps.Sort((a, b) => b.preScore.CompareTo(a.preScore));
+
+                    List<Vector2> bestDumpLine = null;
+                    bool bestDumpRight = true;
+                    double bestDumpScore = double.NegativeInfinity;
+                    var triedDumps = new List<Vector2>();
+                    int evalMax = Math.Min(36, rankedDumps.Count);
+                    DumpMode candidateMode = recult ? DumpMode.Hochschuettung : DumpMode.Tiefschuettung;
+                    double candidateLift = recult ? 12.0 : 0.0;
+
+                    for (int k = 0; k < rankedDumps.Count && triedDumps.Count < evalMax; ++k) {
+                        Vector2 cand = rankedDumps[k].pos;
+                        if (triedDumps.Any(t => Vector2.DistanceSquared(t, cand) < 140f * 140f)) continue;
+                        triedDumps.Add(cand);
+                        var line = BuildLevelDumpBenchLine(store, cand, 440f);
+                        Vector2 mid = 0.5f * (line[0] + line[1]);
+                        if (chosenDumps.Any(dl => Vector2.Distance(0.5f * (dl.line[0] + dl.line[1]), mid) < MathF.Min(550f, minBenchDumpSep)))
+                            continue;
+                        // Test both dump sides and pick the side with the largest real fill volume (respecting level crawler path)
+                        double capRight = EstimateDumpBenchFillCapacityM3(store, line, dumpToRight: true, candidateMode, candidateLift);
+                        double capLeft = EstimateDumpBenchFillCapacityM3(store, line, dumpToRight: false, candidateMode, candidateLift);
+                        Vector2 segDir = line[1] - line[0];
+                        Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                        bool preferRight = ChooseLevelDumpSide(store, mid, rightSide, recult);
+                        bool chosenRight = capRight >= capLeft * 1.15 ? true
+                            : capLeft >= capRight * 1.15 ? false
+                            : preferRight;
+                        double fillCapM3 = chosenRight ? capRight : capLeft;
+                        double score = fillCapM3 / 10_000.0 + rankedDumps[k].preScore * 0.5;
+                        if (score > bestDumpScore) {
+                            bestDumpScore = score;
+                            bestDumpLine = line;
+                            bestDumpRight = chosenRight;
+                        }
                     }
 
-                    var straightLine = BuildLevelDumpBenchLine(store, seed, 440f);
-                    Vector2 segDir = straightLine[1] - straightLine[0];
-                    Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
-                    Vector2 midDump = 0.5f * (straightLine[0] + straightLine[1]);
-                    bool dumpRight = ChooseLevelDumpSide(store, midDump, rightSide, recult);
-                    chosenDumps.Add((straightLine, recult, dumpRight));
+                    if (bestDumpLine == null) {
+                        Vector2 seed = pitFloor - miningDir * MathF.Min(320f, pitMask.PitRadiusM * 0.75f) + lateralPivotDir * (220f * (j - 0.5f));
+                        seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
+                        bestDumpLine = BuildLevelDumpBenchLine(store, seed, 440f);
+                        Vector2 segDir = bestDumpLine[1] - bestDumpLine[0];
+                        Vector2 rightSide = segDir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(segDir.Y, -segDir.X)) : Vector2.UnitX;
+                        Vector2 midDump = 0.5f * (bestDumpLine[0] + bestDumpLine[1]);
+                        bestDumpRight = ChooseLevelDumpSide(store, midDump, rightSide, recult);
+                    }
+                    chosenDumps.Add((bestDumpLine, recult, bestDumpRight));
                 }
             }
 
@@ -1373,6 +1412,9 @@ namespace LigniteDesktop
                                 agent.RefreshBenchPlanum(store, bench);
                                 agent.SyncPoseFromBsw(store, bench);
                                 _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            } else if (agent.PendingBankM3 >= 25.0 && agent.TargetLiftM < 21.5) {
+                                // Retreat blocked by bench rim: raise the Hochschuettung lift up to boom limit (22 m) to avoid deadlock
+                                agent.TargetLiftM = Math.Min(22.0, agent.TargetLiftM + 4.0);
                             }
                         } else {
                             // Tiefschuettung: advance the Kippstrossenband forward ONTO the newly filled flush terrace once ready & level
@@ -1383,6 +1425,11 @@ namespace LigniteDesktop
                                 agent.RefreshBenchPlanum(store, bench);
                                 agent.SyncPoseFromBsw(store, bench);
                                 _spreaderShiftCountById[sid] = GetSpreaderShiftCount(sid) + 1;
+                            } else if (agent.PendingBankM3 >= 25.0) {
+                                // Tiefschuettung bench filled to planum and forward shift blocked: switch to Hochschuettung
+                                // (real multi-tier Kippenaufbau) to open fresh fill volume above the bench instead of deadlocking.
+                                agent.Mode = DumpMode.Hochschuettung;
+                                agent.TargetLiftM = 14.0;
                             }
                         }
                     }
@@ -1759,6 +1806,70 @@ namespace LigniteDesktop
                 return new List<Vector2> { s - dir * 40f, s + dir * 40f };
             }
             return new List<Vector2> { res.a, res.b };
+        }
+
+        /// <summary>
+        /// Estimates the real volumetric fill capacity (loose m3) reachable along <paramref name="dumpLine"/> on the
+        /// chosen side (<paramref name="dumpToRight"/>), verifying the spreader crawler corridor stays level so
+        /// Tiefschuettung spreaders are placed on benches overlooking real pit void rather than a flat pit floor.
+        /// </summary>
+        public static double EstimateDumpBenchFillCapacityM3(
+            DgmTileStore store,
+            IReadOnlyList<Vector2> dumpLine,
+            bool dumpToRight,
+            DumpMode mode,
+            double targetLiftM = 0.0)
+        {
+            if (store == null || dumpLine == null || dumpLine.Count < 2) return 0.0;
+            Vector2 a = dumpLine[0], b = dumpLine[dumpLine.Count - 1];
+            float len = Vector2.Distance(a, b);
+            if (len < 30f) return 0.0;
+            Vector2 dir = (b - a) / len;
+            float sideSign = dumpToRight ? -1f : 1f;
+            // Left normal is (-dir.Y, dir.X); right normal is (dir.Y, -dir.X) = -leftNormal
+            Vector2 dumpDir = new Vector2(-dir.Y, dir.X) * sideSign;
+
+            // Compute median bench elevation along Kippstrosse
+            const int planumSamples = 7;
+            var zs = new double[planumSamples];
+            for (int i = 0; i < planumSamples; ++i) {
+                Vector2 p = Vector2.Lerp(a, b, (float)i / (planumSamples - 1));
+                zs[i] = store.SampleHeight(Math.Clamp(p.X, 10f, (float)store.WidthMetres - 10f), Math.Clamp(p.Y, 10f, (float)store.HeightMetres - 10f));
+            }
+            Array.Sort(zs);
+            double planumZ = zs[planumSamples / 2];
+            double targetZ = mode == DumpMode.Hochschuettung
+                ? planumZ + Math.Clamp(Math.Abs(targetLiftM), 3.0, 22.0)
+                : planumZ + Math.Clamp(targetLiftM, -18.0, 0.0);
+
+            int alongSteps = Math.Clamp((int)(len / 30f), 4, 16);
+            float du = len / alongSteps;
+            float[] offsets = { 55f, 80f, 105f, 130f };
+            const float dv = 25f;
+            double totalVol = 0.0;
+            int crawlerBad = 0;
+
+            for (int i = 0; i < alongSteps; ++i) {
+                Vector2 pBelt = Vector2.Lerp(a, b, (i + 0.5f) / alongSteps);
+                Vector2 pCrawler = pBelt + dumpDir * (float)SpreaderAgent.BridgeLengthM;
+                if (pCrawler.X < 25f || pCrawler.Y < 25f || pCrawler.X > store.WidthMetres - 25f || pCrawler.Y > store.HeightMetres - 25f) {
+                    crawlerBad++;
+                    continue;
+                }
+                double zCrawl = store.SampleHeight(pCrawler.X, pCrawler.Y);
+                if (Math.Abs(zCrawl - planumZ) > 8.0) crawlerBad++;
+
+                for (int r = 0; r < offsets.Length; ++r) {
+                    Vector2 pt = pBelt + dumpDir * offsets[r];
+                    if (pt.X < 15f || pt.Y < 15f || pt.X > store.WidthMetres - 15f || pt.Y > store.HeightMetres - 15f) continue;
+                    double z = store.SampleHeight(pt.X, pt.Y);
+                    double depth = targetZ - z;
+                    if (depth > 0.5)
+                        totalVol += Math.Min(depth, 120.0) * du * dv;
+                }
+            }
+            if (crawlerBad > alongSteps / 2) totalVol *= 0.25;
+            return totalVol;
         }
 
         static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)

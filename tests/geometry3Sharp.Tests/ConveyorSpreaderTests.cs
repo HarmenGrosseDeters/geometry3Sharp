@@ -1514,5 +1514,68 @@ namespace geometry3Sharp.Tests
                     $"Sammelband routed through active mining face/swing corridor at ({p.X:F0}, {p.Y:F0}).");
             }
         }
+
+        [Fact]
+        public void EstimateDumpBenchFillCapacityM3_DistinguishesDeepPitVoidFromFlatPitFloor()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            // Carve a 40 m deep pit void on the +Y side (y > 520)
+            store.CarveSector(500.0, 620.0, 0.0, Math.PI, Math.PI, 0.0, 140.0, 40.0, 60.0, 1.2, out _);
+
+            // Bench along y = 470, x = 350..650: dumpToRight=false points +Y (into 40 m pit void); dumpToRight=true points -Y (flat 80 m ground)
+            var rimBench = new List<Vector2> { new Vector2(350f, 470f), new Vector2(650f, 470f) };
+            double capIntoVoid = AutoMineCoordinator.EstimateDumpBenchFillCapacityM3(store, rimBench, dumpToRight: false, DumpMode.Tiefschuettung);
+            double capIntoFlat = AutoMineCoordinator.EstimateDumpBenchFillCapacityM3(store, rimBench, dumpToRight: true, DumpMode.Tiefschuettung);
+            Assert.True(capIntoVoid > 200_000.0, $"Expected > 200k m3 fill room over pit void, got {capIntoVoid:F0}.");
+            Assert.Equal(0.0, capIntoFlat, 3);
+
+            // Bench down on the flat 40 m pit floor has zero Tiefschuettung fill room on either side
+            var floorBench = new List<Vector2> { new Vector2(440f, 620f), new Vector2(560f, 620f) };
+            double capOnFloor = AutoMineCoordinator.EstimateDumpBenchFillCapacityM3(store, floorBench, dumpToRight: false, DumpMode.Tiefschuettung);
+            Assert.Equal(0.0, capOnFloor, 3);
+        }
+
+        [Fact]
+        public void Bandverteiler_Failover_RoutesOverburdenToIdleSpreader_WhenPreferredSpreaderIsBlocked()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 60.0);
+            var net = new ConveyorNetwork();
+            net.BuildMultiTopology(store,
+                new[] { ("Bagger_1", new Vector2(700f, 750f), (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(620f, 760f), new Vector2(820f, 760f) }, true) },
+                new[] {
+                    ("Absetzer_1", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(180f, 220f), new Vector2(420f, 220f) }),
+                    ("Absetzer_2", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(180f, 360f), new Vector2(420f, 360f) }),
+                    ("Absetzer_3", (IReadOnlyList<Vector2>)new List<Vector2> { new Vector2(180f, 500f), new Vector2(420f, 500f) })
+                },
+                coalBunkerPos: new Vector2(880f, 180f),
+                bandverteilerPos: new Vector2(520f, 450f));
+
+            var sp1 = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 12.0 };
+            var sp2 = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 12.0, BufferBankM3 = 0.0 }; // preferred sand spreader is dead-ended!
+            var sp3 = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 12.0 };
+            sp1.ResetToConveyor(store, net.DumpBenchBySpreaderId["Absetzer_1"]);
+            sp2.ResetToConveyor(store, net.DumpBenchBySpreaderId["Absetzer_2"]);
+            sp3.ResetToConveyor(store, net.DumpBenchBySpreaderId["Absetzer_3"]);
+            var map = new Dictionary<string, SpreaderAgent> { ["Absetzer_1"] = sp1, ["Absetzer_2"] = sp2, ["Absetzer_3"] = sp3 };
+
+            // Feed 5,000 m3 of sand/gravel (class 1 -> prefers Absetzer_2) at belt rate: Bandverteiler must spill over to sp1/sp3
+            double fed = 0.0;
+            for (int step = 0; step < 360; ++step) {
+                if (fed < 5000.0 && net.CanAcceptCut("Bagger_1")) {
+                    net.EnqueueCut(new double[] { 0.0, 22.0, 0.0, 0.0, 0.0 }, "Bagger_1", "Absetzer_2");
+                    fed += 22.0;
+                }
+                net.Step(10.0, sid => map[sid]);
+                sp1.Step(10.0, store, net.DumpBenchBySpreaderId["Absetzer_1"], out _);
+                sp2.Step(10.0, store, net.DumpBenchBySpreaderId["Absetzer_2"], out _);
+                sp3.Step(10.0, store, net.DumpBenchBySpreaderId["Absetzer_3"], out _);
+            }
+
+            Assert.Equal(0.0, sp2.ReceivedBankM3, 6);
+            Assert.True(sp1.ReceivedBankM3 + sp3.ReceivedBankM3 > 4500.0,
+                $"Expected Bandverteiler failover to route >4500 m3 to idle spreaders (fed {fed:F0}), got sp1={sp1.ReceivedBankM3:F0}, sp3={sp3.ReceivedBankM3:F0}.");
+            var rep = MassBalanceReport.Build(store, net, new[] { sp1, sp2, sp3 });
+            Assert.True(rep.Closes(), $"Mass balance must stay closed during failover (belt residual {rep.BeltResidualBankM3}).");
+        }
     }
 }
