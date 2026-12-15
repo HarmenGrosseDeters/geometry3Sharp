@@ -448,6 +448,15 @@ namespace LigniteDesktop
             };
         }
 
+        /// <summary> class of dump, reclaimed fill and other made ground in the demo's layer table (also the class above the geology column, see GeologyColumn) </summary>
+        public const int DumpClass = 4;
+
+        /// <summary> bench check for faces standing on dump or fill material: its own strength (class 4: c 6 kPa, phi 27 deg), pore ratio ru. The in-situ default does not cover it (Fs 1.249 at 26 degrees). </summary>
+        public static Func<double, double, double> DumpBenchFs(PitDesignParameters p, double ru = 0.25) => BenchFsFunction(p, z => DumpClass, ru);
+
+        /// <summary> steepest stable face angle of a dump or fill face of the given height (0.5 degree steps); the angle a spreader or a design on made ground must not exceed </summary>
+        public static double DumpFaceDeg(double heightM, double ru = 0.25, double targetFs = 1.25) => StableFaceDeg(heightM, 0, z => DumpClass, ru, targetFs);
+
         /// <summary> the delegate for <see cref="PitDesignParameters.BenchFs"/>: layer strengths at the middle of each bench from the class lookup </summary>
         public static Func<double, double, double> BenchFsFunction(PitDesignParameters p, Func<double, int> classAtZ, double ru)
         {
