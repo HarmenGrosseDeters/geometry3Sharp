@@ -1,0 +1,103 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Text;
+
+namespace TetCdtReference
+{
+    /// <summary>Step 1 on real meshes (pre-registration: issue 2736, "Step 1, real data"): reads an STL, welds vertices by exact equality, scales the
+    /// coordinates exactly to integers (every float is a dyadic rational), checks the PLC exactly, runs segment recovery and the cavity route and
+    /// verifies the result exactly. Prints one CSV row (header: `MeshRun.Header`). No mesh is kept.</summary>
+    static class MeshRun
+    {
+        public const string Header = "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits";
+
+        public static int Run(string[] args)
+        {
+            string file = args[1], id = args[2]; int maxVerts = args.Length > 3 ? int.Parse(args[3]) : 400; Recovery.Cap = args.Length > 4 ? int.Parse(args[4]) : 20000;
+            var sw = Stopwatch.StartNew();
+            string Row(string status, int v, int t, int s, int st, int pr, int rc, int fl, string ver, string why, long a, long b, int bits)
+            { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits); }
+            List<double[]> raw; List<(int, int, int)> tris;
+            try { Weld(Read(file), out raw, out tris); }
+            catch (Exception e) { Console.WriteLine(Row("READ_ERROR", 0, 0, 0, 0, 0, 0, 0, "", e.GetType().Name, 0, 0, 0)); return 0; }
+            tris = tris.Where(t => t.Item1 != t.Item2 && t.Item2 != t.Item3 && t.Item1 != t.Item3).ToList();
+            var segSet = new HashSet<(int, int)>();
+            foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) segSet.Add(u < v ? (u, v) : (v, u));
+            var segs = segSet.OrderBy(x => x).ToList();
+            if (raw.Count > maxVerts) { Console.WriteLine(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
+            var pts = Scale(raw, out int bits);
+            try { Facets.CheckPlc(pts, segs, tris); }
+            catch (InvalidPlc e) { Console.WriteLine(Row("NOT_PLC", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", e.Message, 0, 0, bits)); return 0; }
+            RecoveryResult seg;
+            try { seg = Recovery.Run(pts, segs); }
+            catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "segment recovery hit the split cap " + Recovery.Cap, sw.ElapsedMilliseconds, 0, bits)); return 0; }
+            long segMs = sw.ElapsedMilliseconds;
+            Cavity.Result cr;
+            try { cr = Cavity.Run(seg.Points, tris, segs); }
+            catch (NotTerminated) { Console.WriteLine(Row("CAPPED", raw.Count, tris.Count, segs.Count, seg.Steiner, 0, 0, 0, "", "cavity stage did not terminate", segMs, sw.ElapsedMilliseconds - segMs, bits)); return 0; }
+            long cavMs = sw.ElapsedMilliseconds - segMs;
+            var bad = Cavity.Verify(seg.Points, tris, seg.Chains, cr);
+            string status = cr.Failed.Count > 0 ? "FAIL_FACETS" : bad.Count > 0 ? "VERIFY_FAIL" : "OK";
+            string why = cr.Failed.Count > 0 ? string.Join(" | ", cr.FailReasons.GroupBy(x => x).Select(g => g.Key + " x" + g.Count())) : string.Join(" | ", bad.Take(3));
+            Console.WriteLine(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));
+            return 0;
+        }
+
+        static List<float[]> Read(string file)
+        {
+            var bytes = File.ReadAllBytes(file); var list = new List<float[]>();
+            bool binary = bytes.Length >= 84 && 84L + 50L * BitConverter.ToUInt32(bytes, 80) == bytes.Length;
+            if (binary)
+            {
+                uint n = BitConverter.ToUInt32(bytes, 80);
+                for (int i = 0; i < n; i++) for (int k = 0; k < 3; k++) { int o = 84 + 50 * i + 12 + 12 * k; list.Add(new[] { BitConverter.ToSingle(bytes, o), BitConverter.ToSingle(bytes, o + 4), BitConverter.ToSingle(bytes, o + 8) }); }
+                return list;
+            }
+            foreach (var line in Encoding.ASCII.GetString(bytes).Split('\n'))
+            {
+                var w = line.Trim().Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                if (w.Length == 4 && w[0] == "vertex") list.Add(new[] { float.Parse(w[1], System.Globalization.CultureInfo.InvariantCulture), float.Parse(w[2], System.Globalization.CultureInfo.InvariantCulture), float.Parse(w[3], System.Globalization.CultureInfo.InvariantCulture) });
+            }
+            if (list.Count == 0 || list.Count % 3 != 0) throw new InvalidDataException("no triangles");
+            return list;
+        }
+
+        static void Weld(List<float[]> corners, out List<double[]> verts, out List<(int, int, int)> tris)
+        {
+            var map = new Dictionary<(float, float, float), int>(); verts = new List<double[]>(); tris = new List<(int, int, int)>();
+            var ids = new int[corners.Count];
+            for (int i = 0; i < corners.Count; i++)
+            {
+                var c = corners[i]; if (float.IsNaN(c[0]) || float.IsInfinity(c[0]) || float.IsNaN(c[1]) || float.IsInfinity(c[1]) || float.IsNaN(c[2]) || float.IsInfinity(c[2])) throw new InvalidDataException("non-finite coordinate");
+                var k = (c[0] == 0 ? 0f : c[0], c[1] == 0 ? 0f : c[1], c[2] == 0 ? 0f : c[2]);
+                if (!map.TryGetValue(k, out int id)) { id = verts.Count; map[k] = id; verts.Add(new double[] { k.Item1, k.Item2, k.Item3 }); }
+                ids[i] = id;
+            }
+            for (int i = 0; i < ids.Length; i += 3) tris.Add((ids[i], ids[i + 1], ids[i + 2]));
+        }
+
+        /// <summary>Exact integer image of the points: every coordinate m 2^e (m integer) is multiplied by 2^s, s the largest shift needed by any coordinate.</summary>
+        static List<Pt> Scale(List<double[]> v, out int maxBits)
+        {
+            int minExp = 0; bool any = false;
+            foreach (var p in v) foreach (double d in p) { if (d == 0) continue; var (m, e) = Decompose(d); if (!any || e < minExp) { minExp = e; any = true; } }
+            var res = new List<Pt>(); maxBits = 0;
+            BigInteger Conv(double d) { if (d == 0) return BigInteger.Zero; var (m, e) = Decompose(d); return m << (e - minExp); }
+            foreach (var p in v) { var x = Conv(p[0]); var y = Conv(p[1]); var z = Conv(p[2]); maxBits = Math.Max(maxBits, (int)new[] { x, y, z }.Max(q => BigInteger.Abs(q).GetBitLength())); res.Add(new Pt(x, y, z, 1)); }
+            return res;
+        }
+
+        static (BigInteger, int) Decompose(double d)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(d); bool neg = bits < 0; int exp = (int)((bits >> 52) & 0x7FF); long frac = bits & 0xFFFFFFFFFFFFFL;
+            long m; int e;
+            if (exp == 0) { m = frac; e = -1074; } else { m = frac | (1L << 52); e = exp - 1075; }
+            while (m != 0 && (m & 1) == 0) { m >>= 1; e++; }
+            return (neg ? -m : m, e);
+        }
+    }
+}
