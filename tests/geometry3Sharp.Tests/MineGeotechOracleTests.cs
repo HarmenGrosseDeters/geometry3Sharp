@@ -562,6 +562,68 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void VolumetricAverageB_PatchTest_UniformStrainIsReproduced_AndTraceIsTheElementAverage()
+        {
+            // P2 tet with arbitrary corners, mid-edge nodes at the edge midpoints, 4-point rule. u = A x (affine): every Gauss point must give eps = sym(A) with engineering shear, to 1e-10,
+            // and for a quadratic field the trace must equal the mean of the standard traces (the B-bar property).
+            var rnd = new Random(7);
+            var X = new[] { new Vector3d(0.1, 0.0, 0.2), new Vector3d(2.0, 0.3, -0.1), new Vector3d(0.4, 1.7, 0.2), new Vector3d(0.3, 0.4, 2.2) };
+            var edges = new[] { (0, 1), (1, 2), (0, 2), (0, 3), (1, 3), (2, 3) };
+            var nodes = new List<Vector3d>(X); foreach (var (a, b) in edges) nodes.Add(0.5 * (X[a] + X[b]));
+            // barycentric gradients
+            var gradL = new Vector3d[4];
+            for (int a = 0; a < 4; a++)
+            {
+                int i = (a + 1) % 4, j = (a + 2) % 4, k = (a + 3) % 4;
+                var cp = (X[j] - X[i]).Cross(X[k] - X[i]); gradL[a] = cp / cp.Dot(X[a] - X[i]);
+            }
+            const double ga = 0.5854101966249685, gb = 0.1381966011250105;
+            double[,] A = new double[3, 3]; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) A[i, j] = rnd.NextDouble() - 0.5;
+            Func<Vector3d, double[]> affine = x => new[] { A[0, 0] * x.x + A[0, 1] * x.y + A[0, 2] * x.z, A[1, 0] * x.x + A[1, 1] * x.y + A[1, 2] * x.z, A[2, 0] * x.x + A[2, 1] * x.y + A[2, 2] * x.z };
+            Func<Vector3d, double[]> quad = x => new[] { x.x * x.y, x.y * x.z + 0.3 * x.x * x.x, x.z * x.x - 0.2 * x.y * x.y };
+            var dN = new Vector3d[4, 10]; var mAvg = new Vector3d[10];
+            for (int g = 0; g < 4; g++)
+            {
+                var L = new double[4]; for (int k = 0; k < 4; k++) L[k] = g == k ? ga : gb;
+                for (int k = 0; k < 4; k++) dN[g, k] = (4 * L[k] - 1) * gradL[k];
+                for (int e = 0; e < 6; e++) { var (a, b) = edges[e]; dN[g, 4 + e] = 4 * (L[a] * gradL[b] + L[b] * gradL[a]); }
+                for (int a = 0; a < 10; a++) mAvg[a] += 0.25 * dN[g, a];
+            }
+            double Strain(Func<Vector3d, double[]> field, int g, bool bbar, double[] outE)
+            {
+                Array.Clear(outE, 0, 6); var B = new double[18];
+                for (int a = 0; a < 10; a++)
+                {
+                    var u = field(nodes[a]); var d = dN[g, a];
+                    if (bbar) SlopeStability3D.VolumetricAverageB(d, mAvg[a], B); else SlopeStability3D.VolumetricAverageB(d, d, B);   // mm == d gives the standard block
+                    for (int r = 0; r < 6; r++) outE[r] += B[3 * r] * u[0] + B[3 * r + 1] * u[1] + B[3 * r + 2] * u[2];
+                }
+                return outE[0] + outE[1] + outE[2];
+            }
+            var e6 = new double[6];
+            for (int g = 0; g < 4; g++)
+            {
+                Strain(affine, g, true, e6);
+                double[] exp = { A[0, 0], A[1, 1], A[2, 2], A[0, 1] + A[1, 0], A[1, 2] + A[2, 1], A[2, 0] + A[0, 2] };
+                for (int r = 0; r < 6; r++) Assert.Equal(exp[r], e6[r], 10);
+            }
+            double meanTr = 0; for (int g = 0; g < 4; g++) meanTr += 0.25 * Strain(quad, g, false, e6);
+            for (int g = 0; g < 4; g++) Assert.Equal(meanTr, Strain(quad, g, true, e6), 10);
+            // and the trace of the standard block differs between Gauss points for the quadratic field (otherwise the averaging would be untested)
+            Assert.True(Math.Abs(Strain(quad, 0, false, e6) - Strain(quad, 1, false, e6)) > 1e-3);
+        }
+
+        [Fact]
+        public void P2_VolumetricAverage_RefusesPorePressure()
+        {
+            var mesh = SlopeMeshGraded(10.0, 90.0, 3.0, 5.0, 5.0);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, new double[mesh.Vertices.Count], 10, 1e-3, 0.05, false, 0.0, 1, true);
+            Assert.False(r.Ok);
+            Assert.Contains("pore pressure", r.Error);
+        }
+
         // Section 18: volumetric-locking test. G3_E1_PROBE=5, G3_E1_H = hMin list, G3_S17_VALUES unused. Prints option off (canary) and on.
         [Trait("Category", "Nightly")]
         [Fact]
@@ -592,6 +654,36 @@ namespace geometry3Sharp.Tests
             Console.WriteLine($"S18 E1 hMin 1.25 standard {std.f:F4} averaged {avg.f:F4}");
             Assert.InRange(std.f, 0.7941 - 0.0076, 0.7941 + 0.0076);   // canary: the standard element reproduces the earlier value
             Assert.InRange(avg.f, 0.728 * 0.99, 0.766 * 1.01);
+        }
+
+        // Section 18.2: rerun with the averaged element. G3_E1_PROBE=6, G3_S18_CASE = e3 (depth series, hMax 5), e5 (hMax 2.5 meshes, depth 1), coarse (D = 2, hMin = hMax in {5, 2.5}); G3_E1_H = hMin list.
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_VolumetricAverage_E3_E5_Coarse_Section18_2()
+        {
+            if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "6") return;
+            string cs = Environment.GetEnvironmentVariable("G3_S18_CASE") ?? "e3";
+            var hs = (Environment.GetEnvironmentVariable("G3_E1_H") ?? "2.5").Split(',').Select(v => double.Parse(v, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            double[] pub = { 1.58, 1.30, 1.20 };
+            if (cs == "e3")
+                for (int k = 1; k <= 3; k++) foreach (double h in hs)
+                {
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, k, h, 5.0, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
+                    Console.WriteLine($"S182 e3 depth {k} hMin {h} averaged: F={r.f:F4} ({(r.f / pub[k - 1] - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            else if (cs == "e5")
+                foreach (double h in hs)
+                {
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, 2.5, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
+                    Console.WriteLine($"S182 e5 hMax 2.5 hMin {h} averaged: F={r.f:F4} ({(r.f / 1.58 - 1) * 100:+0.0;-0.0} % vs published) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
+                }
+            else
+                foreach (double h in hs)
+                {
+                    var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, h, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, true);
+                    var r0 = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, h, h, 4, 8), 20.0, 40.0, 4000, 1e-3, 0.01, false, 50.0, 1, 0.3, false);
+                    Console.WriteLine($"S182 coarse hMin=hMax {h}: averaged {r.f:F4} ({(r.f / 1.5508 - 1) * 100:+0.0;-0.0} % vs Spencer) standard {r0.f:F4} tets={r.tets}");
+                }
         }
 
         // Section 13 checks. G3_E1_PROBE=3 and G3_E1_PART = a (iteration/residual sensitivity), b (fourth E1 level), c (structured E5 refinement).

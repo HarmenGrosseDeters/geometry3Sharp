@@ -2356,6 +2356,19 @@ namespace LigniteDesktop
             return (refused, refused || lastConvergedIterations > 0.75 * capOfThatTrial);
         }
 
+        /// <summary> B-bar strain-displacement block (6 x 3, rows xx yy zz xy yz zx with engineering shear) of one node at one Gauss point: the standard block with its volumetric part replaced by the
+        /// element average (<paramref name="mm"/> = mean of the node's shape-function gradient over the Gauss points). Tests: docs/design/GEOTECH_ORACLES.md section 18. </summary>
+        internal static void VolumetricAverageB(Vector3d d, Vector3d mm, double[] B)
+        {
+            double dx = (mm.x - d.x) / 3.0, dy = (mm.y - d.y) / 3.0, dz = (mm.z - d.z) / 3.0;
+            B[0] = d.x + dx; B[1] = dy; B[2] = dz;
+            B[3] = dx; B[4] = d.y + dy; B[5] = dz;
+            B[6] = dx; B[7] = dy; B[8] = d.z + dz;
+            B[9] = d.y; B[10] = d.x; B[11] = 0.0;
+            B[12] = 0.0; B[13] = d.z; B[14] = d.y;
+            B[15] = d.z; B[16] = 0.0; B[17] = d.x;
+        }
+
         /// <summary>
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
@@ -2454,17 +2467,7 @@ namespace LigniteDesktop
             var mAvg = volumetricAverage ? new Vector3d[nt * 10] : null;   // element-average gradient of every shape function (the volumetric part of B-bar)
             if (volumetricAverage)
                 for (int c = 0; c < nt; ++c) { if (vol[c] <= 0.0) continue; for (int a = 0; a < 10; ++a) { Vector3d s = Vector3d.Zero; for (int g = 0; g < 4; ++g) s += dN[c * 40 + g * 10 + a]; mAvg[c * 10 + a] = s * 0.25; } }
-            // B-bar strain-displacement block (6 x 3, rows xx yy zz xy yz zx) of one node at one Gauss point: dev(B) + average-volumetric
-            void BBar(Vector3d d, Vector3d mm, double[] B)
-            {
-                double dx = (mm.x - d.x) / 3.0, dy = (mm.y - d.y) / 3.0, dz = (mm.z - d.z) / 3.0;
-                B[0] = d.x + dx; B[1] = dy; B[2] = dz;
-                B[3] = dx; B[4] = d.y + dy; B[5] = dz;
-                B[6] = dx; B[7] = dy; B[8] = d.z + dz;
-                B[9] = d.y; B[10] = d.x; B[11] = 0.0;
-                B[12] = 0.0; B[13] = d.z; B[14] = d.y;
-                B[15] = d.z; B[16] = 0.0; B[17] = d.x;
-            }
+            void BBar(Vector3d d, Vector3d mm, double[] B) => VolumetricAverageB(d, mm, B);
             double rhsNorm = 0.0;
             for (int d = 0; d < ndof; ++d) if (freeMap[d] >= 0) rhsNorm += rhsFull[d] * rhsFull[d];
             rhsNorm = Math.Sqrt(rhsNorm);
