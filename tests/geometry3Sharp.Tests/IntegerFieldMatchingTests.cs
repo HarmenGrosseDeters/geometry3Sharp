@@ -81,5 +81,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2 * pairs, changed);
             foreach (int e in m.EdgeIndices()) Assert.Equal(((im.PLift[e] % 4) + 4) % 4, im.Match[e]);
         }
+
+        [Theory, MemberData(nameof(Shapes))]
+        public void SeamlessMap_RealSolve_Reports(string name)
+        {
+            DMesh3 m = Shape(name);
+            var cf = new CrossField(m); Assert.Equal(CrossFieldStatus.Success, cf.Compute());
+            var im = new IntegerFieldMatching(m); Assert.True(im.Compute(cf));
+            double sumEdge = 0; foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); sumEdge += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
+            double h = 2 * sumEdge / m.EdgeCount;
+            im.PairCones(1.0 * h);
+            var sm = new SeamlessMapSolve(im, h);
+            bool ok = sm.Compute();
+            o.WriteLine(name + ": ok " + ok + " " + sm.Failure + " cones " + im.Cones + " seam edges " + sm.SeamEdgeCount + " classes " + sm.Classes + " flipped faces " + sm.FlippedFaces + "/" + m.TriangleCount + " flipped area " + sm.FlippedAreaShare.ToString("P3") + " max seam residual " + sm.MaxSeamResidual.ToString("E1"));
+            Assert.True(ok);
+        }
     }
 }

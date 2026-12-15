@@ -19,6 +19,8 @@ namespace gs
         public readonly DMesh3 Mesh;
         /// <summary> per face: angle of the field in its frame (the edge v0 to v1 is angle 0) </summary>
         public double[] Theta;
+        /// <summary> per face: the unit reference direction (v0 to v1) and the unit normal the angles are measured against </summary>
+        public Vector3d[] RefDir, FaceNormal;
         /// <summary> per edge id: quarter turns p from the face Edge.a side to the other, as GetEdgeT(e).a to .b; -1 for a boundary edge </summary>
         public int[] Match;
         /// <summary> per edge: the residual of the matching (radians, within +-pi/4) </summary>
@@ -48,7 +50,7 @@ namespace gs
             DMesh3 m = Mesh;
             int maxT = m.MaxTriangleID, maxE = m.MaxEdgeID, maxV = m.MaxVertexID;
             var refDir = new Vector3d[maxT]; var nrm = new Vector3d[maxT];
-            Theta = new double[maxT];
+            Theta = new double[maxT]; RefDir = refDir; FaceNormal = nrm;
             foreach (int t in m.TriangleIndices()) {
                 Index3i tv = m.GetTriangle(t);
                 Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
