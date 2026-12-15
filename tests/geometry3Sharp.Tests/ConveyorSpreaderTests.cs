@@ -307,7 +307,7 @@ namespace geometry3Sharp.Tests
             Assert.True(zNW > zCenter, "Expected NW horizon to be higher (dipping from NW? Wait: DipSlopeX<0, DipSlopeY>0 means higher ZRef at NW, so strata lie deeper/higher accordingly).");
             Assert.True(zCenter > zSE);
 
-            // Carve a slice at depth 390..420 m below ZRef (inside the 65 m Hauptfloez 380..445 m)
+            // Carve a slice at depth 390..420 m below ZRef (inside the assumed 70 m Hauptfloez 347..417 m)
             var coalStore = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
             // First excavate down to -290 m (depth 390 m), then take a 20 m cut down to -310 m (depth 410 m)
             coalStore.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 30.0, -290.0, 400.0, 4.0, out _);
@@ -341,7 +341,7 @@ namespace geometry3Sharp.Tests
         public void SliceOptimizer_FindsHighCoalPlanAndComputesUncertaintyBounds()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -500.0, zMax: 200.0, flatZ: 100.0);
-            // Carve a deep pit exposing the Hauptfloez (380..445 m below ZRef=100 -> -280..-345 m)
+            // Carve a deep pit exposing the assumed Hauptfloez (347..417 m below ZRef=100 -> -247..-317 m)
             store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 260.0, -300.0, 420.0, 1.0, out _);
             double beforeExcavated = store.ExcavatedM3;
 

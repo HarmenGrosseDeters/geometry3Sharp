@@ -213,6 +213,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
 | [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
 | [MINE_WATER_MANAGEMENT.md](MINE_WATER_MANAGEMENT.md) | Water management of the lignite demo: Theis well drawdown, pit water balance with sump and pumps, plan JSON `water` section, assumed values |
+| [GEOTECH_ORACLES.md](GEOTECH_ORACLES.md) | Pre-registered oracles (Thiem, Theis, infinite slope, phi=0 circle, vertical cut, MODFLOW black box plan) for the lignite demo groundwater and slope solvers; non-certified |
 | [LIGNITE_TIME_MODEL_VALIDATION.md](LIGNITE_TIME_MODEL_VALIDATION.md) | Time model of the lignite demo (shifts, maintenance, failures, weather, ramp-up) and its pre-registered validation against published annual totals and a DEM epoch difference |
 | [SLOPE_STABILITY_NRW.md](SLOPE_STABILITY_NRW.md) | NRW mining authority slope-stability requirements (Bezirksregierung Arnsberg RfS, DIN 4084, DIN 1054 / EC7 GEO-3) mapped to `LigniteDesktop` (`NOT CERTIFIED`) |
 | [MINE_PIT_DESIGN.md](MINE_PIT_DESIGN.md) | Lignite demo package 4: generic benched pit design (batters, berms, ramps, belt rings), extraction sequence with precedence, stripping ratio and coal quality per period, pre-registered checks (`NOT CERTIFIED`) |

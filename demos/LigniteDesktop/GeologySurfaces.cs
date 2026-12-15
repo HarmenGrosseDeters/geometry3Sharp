@@ -30,17 +30,17 @@ namespace LigniteDesktop
     /// (Zwischenmittel) and the base of the Quaternary cover. Depths are those of the demo's layer table (<c>DgmTileStore.Layers</c>), which approximates the
     /// Lower Rhine lignite succession; they are not surveyed Hambach horizons. Published anchors: Quaternary gravel and sand 10-12 m, Tertiary sands about
     /// 300 m with clay layers, one main seam about 60-70 m thick (steinkern.de excursion report on the Hambach pit), lowest point 411 m below the rim
-    /// (de.wikipedia.org/wiki/Tagebau_Hambach). The seam roof at 380 m, the 4 m parting and the sub-layer sequence are assumptions of this demo. The surfaces follow the regional dip and the Erftsprung-style throw of
+    /// (de.wikipedia.org/wiki/Tagebau_Hambach). The seam roof depth (anchored so that the real pit floor lies in coal, see DgmTileStore.SeamRoofDepthM), the 4 m parting and the sub-layer sequence are assumptions of this demo. The surfaces follow the regional dip and the Erftsprung-style throw of
     /// <see cref="DgmTileStore.LocalHorizonZRef"/>, so the throw of the fault shows as a step.
     /// </summary>
     public static class GeologySurfaces
     {
         public static readonly GeoSurfaceDef[] Defs = {
             new GeoSurfaceDef { Name = "Base of the Quaternary (overburden cover)", DepthM = 12.0,  Color = new Vector3(0.55f, 0.75f, 0.30f), Basis = "published: Quaternary 10-12 m" },
-            new GeoSurfaceDef { Name = "Seam roof (main seam top)",          DepthM = 380.0, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = "assumed (published: Tertiary sands about 300 m, pit 411 m deep)" },
-            new GeoSurfaceDef { Name = "Parting top",                 DepthM = 405.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Parting bottom",                DepthM = 409.0, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
-            new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = 445.0, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = "assumed (published: seam about 60-70 m thick, 65 m here)" },
+            new GeoSurfaceDef { Name = "Seam roof (main seam top)",          DepthM = DgmTileStore.SeamRoofDepthM, Color = new Vector3(0.95f, 0.70f, 0.10f), Basis = DgmTileStore.SeamBasis },
+            new GeoSurfaceDef { Name = "Parting top",                 DepthM = DgmTileStore.PartingTopDepthM, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Parting bottom",                DepthM = DgmTileStore.PartingBottomDepthM, Color = new Vector3(0.25f, 0.75f, 0.85f), Basis = "assumed" },
+            new GeoSurfaceDef { Name = "Seam base (main seam bottom)",        DepthM = DgmTileStore.SeamBaseDepthM, Color = new Vector3(0.80f, 0.30f, 0.20f), Basis = DgmTileStore.SeamBasis },
         };
 
         static Vector3 ClassColor(int cls) => cls switch {
@@ -63,15 +63,16 @@ namespace LigniteDesktop
             int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
             var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
             double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
-            int bands = DgmTileStore.LayerTable.Count;
+            int bands = store.LayerBandCount;
             for (int i = 0; i <= n; ++i) {
                 float t = (float)i / n;
                 double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
                 double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
                 // every column holds every layer (a band the terrain has cut away has zero height), so band k always lies next to band k
-                foreach (var l in DgmTileStore.LayerTable) {
-                    double zTopL = Math.Min(zref - l.d0, zt);
-                    double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                for (int k = 0; k < bands; ++k) {
+                    var l = store.LayerBand(k, x, y);
+                    double zTopL = Math.Min(l.zTop, zt);
+                    double zBotL = Math.Min(zTopL, Math.Max(l.zBot, zref - maxDepthM));
                     pos.Add(new Vector3((float)x, (float)y, (float)zTopL)); col.Add(ClassColor(l.cls));
                     pos.Add(new Vector3((float)x, (float)y, (float)zBotL)); col.Add(ClassColor(l.cls));
                 }
@@ -102,7 +103,15 @@ namespace LigniteDesktop
                     double y = h * j / (ny - 1);
                     for (int i = 0; i < nx; ++i) {
                         double x = w * i / (nx - 1);
-                        pos.Add(new Vector3((float)x, (float)y, (float)(store.LocalHorizonZRef(x, y) - d.DepthM)));
+                        double zS = store.LocalHorizonZRef(x, y) - d.DepthM;
+                        if (store.Geology != null) {   // seam roof and base follow the loaded model; the other surfaces keep the depth table
+                            if (d.DepthM == DgmTileStore.SeamRoofDepthM) zS = store.Geology.SeamZ(x, y).roofZ;
+                            else if (d.DepthM == DgmTileStore.SeamBaseDepthM) zS = store.Geology.SeamZ(x, y).baseZ;
+                            else if (d.DepthM == DgmTileStore.PartingTopDepthM) { var pz = store.Geology.PartingZ(x, y); if (!double.IsNaN(pz.top)) zS = pz.top; }
+                            else if (d.DepthM == DgmTileStore.PartingBottomDepthM) { var pz = store.Geology.PartingZ(x, y); if (!double.IsNaN(pz.bottom)) zS = pz.bottom; }
+                            else if (d.DepthM == 12.0 && store.Geology.Layers[0].Base != null) zS = store.Geology.Layers[0].Base.Sample(x, y);
+                        }
+                        pos.Add(new Vector3((float)x, (float)y, (float)zS));
                         col.Add(d.Color);
                     }
                 }
@@ -137,14 +146,15 @@ namespace LigniteDesktop
                 int n = Math.Max(1, (int)Math.Ceiling(len / Math.Max(1.0, stepM)));
                 var pos = new List<Vector3>(); var col = new List<Vector3>(); var idx = new List<uint>();
                 double Wc(double v, double max) => Math.Clamp(v, 0.0, max - 1e-3);
-                int bands = DgmTileStore.LayerTable.Count;
+                int bands = store.LayerBandCount;
                 for (int i = 0; i <= n; ++i) {
                     float t = (float)i / n;
                     double x = Wc(a.X + (b.X - a.X) * t, store.WidthMetres), y = Wc(a.Y + (b.Y - a.Y) * t, store.HeightMetres);
                     double zref = store.LocalHorizonZRef(x, y), zt = store.SampleHeight(x, y);
-                    foreach (var l in DgmTileStore.LayerTable) {
-                        double zTopL = Math.Min(zref - l.d0, zt);
-                        double zBotL = Math.Min(zTopL, zref - Math.Min(l.d1, maxDepthM));
+                    for (int kb = 0; kb < bands; ++kb) {
+                        var l = store.LayerBand(kb, x, y);
+                        double zTopL = Math.Min(l.zTop, zt);
+                        double zBotL = Math.Min(zTopL, Math.Max(l.zBot, zref - maxDepthM));
                         Vector3 cTop = ClassColor(l.cls), cBot = cTop;
                         if (l.cls == 3 && zTopL > zBotL + 1e-3) {
                             if (SeamBlockModelBuilder.TryInterpolateIdw(qualityModel.Boreholes, new Vector3d(x, y, zTopL),
@@ -844,8 +854,8 @@ namespace LigniteDesktop
             int gridN = Math.Min(12, Math.Max(4, (int)Math.Round(Math.Max(w, h) / 1600.0) + 4));
 
             model.Boreholes.AddRange(GenerateSyntheticBoreholes(0.0, 0.0, w, h, (x, y) => {
-                double zref = store.LocalHorizonZRef(x, y);
-                return (zref - 380.0, zref - 445.0);
+                var sz = store.SeamZ(x, y);
+                return (sz.roofZ, sz.baseZ);
             }, boreholeCount, seed));
 
             double zAirTop = Math.Max(store.ZMax, store.ZRef) + 200.0;
@@ -866,8 +876,8 @@ namespace LigniteDesktop
             DMesh3 pitVoid = BuildPrismMesh(0.0, 0.0, w, h, MinPitZ, (_, _) => zAirTop, pitN, pitN, minThickness: 1.0);
 
             var benches = new (string name, double dTop, double dBot)[] {
-                ("UpperSeam(380-405m)", 380.0, 405.0),
-                ("LowerSeam(409-445m)", 409.0, 445.0)
+                ("UpperSeam(assumed)", DgmTileStore.SeamRoofDepthM, DgmTileStore.PartingTopDepthM),
+                ("LowerSeam(assumed)", DgmTileStore.PartingBottomDepthM, DgmTileStore.SeamBaseDepthM)
             };
 
             double span = Math.Max(w, h);
@@ -938,6 +948,342 @@ namespace LigniteDesktop
                 model.Error = $"Alpha-wrap tet volume drift {model.MaxVolumeDriftPercent:F1}% exceeds tolerance {model.VolumeDriftTolerancePercent:F1}%.";
             }
             return model;
+        }
+    }
+
+    /// <summary> Regular grid of elevations (m NHN) over the demo window; nodes at X0 + i*Cell, Y0 + j*Cell, bilinear sampling, clamped at the border. </summary>
+    public sealed class GeoGrid
+    {
+        public double X0, Y0, Cell;
+        public int Nx, Ny;
+        public float[] Z;
+
+        public GeoGrid(double x0, double y0, double cell, int nx, int ny) { X0 = x0; Y0 = y0; Cell = cell; Nx = nx; Ny = ny; Z = new float[nx * ny]; }
+
+        public double Sample(double x, double y)
+        {
+            double fx = Math.Clamp((x - X0) / Cell, 0.0, Nx - 1.0), fy = Math.Clamp((y - Y0) / Cell, 0.0, Ny - 1.0);
+            int i = Math.Min((int)fx, Nx - 2), j = Math.Min((int)fy, Ny - 2);
+            if (i < 0) i = 0; if (j < 0) j = 0;
+            double tx = fx - i, ty = fy - j;
+            int i1 = Math.Min(i + 1, Nx - 1), j1 = Math.Min(j + 1, Ny - 1);
+            double a = Z[j * Nx + i], b = Z[j * Nx + i1], c = Z[j1 * Nx + i], d = Z[j1 * Nx + i1];
+            return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+        }
+
+        /// <summary> the grid as a triangle surface (two triangles per cell, z up) </summary>
+        public DMesh3 ToMesh()
+        {
+            var m = new DMesh3();
+            for (int j = 0; j < Ny; ++j) for (int i = 0; i < Nx; ++i) m.AppendVertex(new Vector3d(X0 + i * Cell, Y0 + j * Cell, Z[j * Nx + i]));
+            for (int j = 0; j + 1 < Ny; ++j)
+                for (int i = 0; i + 1 < Nx; ++i) {
+                    int v00 = j * Nx + i, v10 = v00 + 1, v01 = v00 + Nx, v11 = v01 + 1;
+                    m.AppendTriangle(v00, v10, v11); m.AppendTriangle(v00, v11, v01);
+                }
+            return m;
+        }
+    }
+
+    /// <summary> One layer of the column: <see cref="Top"/> above <see cref="Base"/> (null base = down to the floor of the model), material class 0..4 (see <see cref="DgmTileStore.ClassDensity"/>; 3 = coal). </summary>
+    public sealed class GeoLayer
+    {
+        public string Name;
+        public int Cls;
+        public GeoGrid Top, Base;
+    }
+
+    /// <summary>
+    /// Geology of the demo as layers between height grids. Primary data path: triangle meshes (OBJ/STL/PLY via the g3 readers) listed in a manifest JSON
+    /// (<see cref="FromManifest"/>); the assumed model of the demo is generated procedurally (<see cref="BuildAssumed"/>) and can be written in the same
+    /// form (<see cref="ExportMeshes"/>), so better data replaces the files and no code. Details: docs/design/GEOTECH_ORACLES.md section 10.
+    /// </summary>
+    public sealed class GeologyModel
+    {
+        public const double FloorBelowM = 1500.0;
+        public string Basis = "";
+        public List<string> Notes = new List<string>();
+        public List<GeoLayer> Layers = new List<GeoLayer>();
+
+        /// <summary> highest layer top at x, y (the column top); NaN without layers </summary>
+        public double ColumnTop(double x, double y)
+        {
+            double t = double.NegativeInfinity;
+            foreach (var l in Layers) t = Math.Max(t, l.Top.Sample(x, y));
+            return Layers.Count == 0 ? double.NaN : t;
+        }
+
+        double BaseOf(GeoLayer l, double x, double y) => l.Base != null ? l.Base.Sample(x, y) : l.Top.Sample(x, y) - FloorBelowM;
+
+        /// <summary> class of the point; above the column top 0 (topsoil), in a gap between layers 1 (sand/gravel) </summary>
+        public int ClassAt(double x, double y, double z)
+        {
+            if (z > ColumnTop(x, y)) return 0;
+            foreach (var l in Layers)
+                if (z <= l.Top.Sample(x, y) && z > BaseOf(l, x, y)) return l.Cls;
+            return 1;
+        }
+
+        /// <summary> top, bottom and class of layer k at x, y </summary>
+        public (double zTop, double zBot, int cls) Band(int k, double x, double y)
+        {
+            var l = Layers[k];
+            return (l.Top.Sample(x, y), BaseOf(l, x, y), l.Cls);
+        }
+
+        /// <summary> strata of the column at x, y as the terrain planner wants them: ascending boundaries (first -inf, last +inf) and the class of each band between them; above the column top class 4, gaps class 1 </summary>
+        public double[] StratumBoundaries(double x, double y, out int[] bandClass)
+        {
+            var cuts = new SortedSet<double>();
+            foreach (var l in Layers) { cuts.Add(l.Top.Sample(x, y)); cuts.Add(BaseOf(l, x, y)); }
+            var b = new List<double> { double.NegativeInfinity }; b.AddRange(cuts); b.Add(double.PositiveInfinity);
+            double top = ColumnTop(x, y);
+            var cls = new int[b.Count - 1];
+            for (int i = 0; i < cls.Length; ++i) {
+                double lo = b[i], hi = b[i + 1];
+                double mid = double.IsNegativeInfinity(lo) ? hi - 1.0 : double.IsPositiveInfinity(hi) ? lo + 1.0 : 0.5 * (lo + hi);
+                cls[i] = mid > top ? 4 : ClassAt(x, y, mid);
+            }
+            bandClass = cls;
+            return b.ToArray();
+        }
+
+        /// <summary> top and bottom of the first non-coal layer that lies between two coal layers (the parting), NaN if there is none </summary>
+        public (double top, double bottom) PartingZ(double x, double y)
+        {
+            int first = Layers.FindIndex(l => l.Cls == 3), last = Layers.FindLastIndex(l => l.Cls == 3);
+            for (int i = first + 1; first >= 0 && i < last; ++i)
+                if (Layers[i].Cls != 3) return (Layers[i].Top.Sample(x, y), BaseOf(Layers[i], x, y));
+            return (double.NaN, double.NaN);
+        }
+
+        public (double roofZ, double baseZ) SeamZ(double x, double y)
+        {
+            double roof = double.NaN, bas = double.NaN;
+            foreach (var l in Layers) {
+                if (l.Cls != 3) continue;
+                double t = l.Top.Sample(x, y), b = BaseOf(l, x, y);
+                roof = double.IsNaN(roof) ? t : Math.Max(roof, t);
+                bas = double.IsNaN(bas) ? b : Math.Min(bas, b);
+            }
+            return (roof, bas);
+        }
+
+        /// <summary> thickness of coal (class 3) between zBottom and zTop; same accounting as <see cref="AccumulateClasses"/> (first layer wins where layers overlap) </summary>
+        public double CoalThicknessBetween(double x, double y, double zTop, double zBottom)
+        {
+            var acc = new double[5];
+            AccumulateClasses(x, y, zTop, zBottom, acc);
+            return acc[3];
+        }
+
+        /// <summary> adds the thickness of each class between zBottom and zTop to dst (the first layer wins where layers overlap); above the column top class 4 (dump, hill, forest), gaps and below the layers class 1 </summary>
+        public void AccumulateClasses(double x, double y, double zTop, double zBottom, double[] dst, double horizonJitterM = 0.0)
+        {
+            if (zTop <= zBottom) return;
+            var cuts = new List<double> { zTop, zBottom };
+            double top = ColumnTop(x, y) + horizonJitterM;
+            if (top > zBottom && top < zTop) cuts.Add(top);
+            foreach (var l in Layers) {
+                double t = l.Top.Sample(x, y) + horizonJitterM, b = BaseOf(l, x, y) + horizonJitterM;
+                if (t > zBottom && t < zTop) cuts.Add(t);
+                if (b > zBottom && b < zTop) cuts.Add(b);
+            }
+            cuts.Sort((p, q) => q.CompareTo(p));
+            for (int k = 0; k + 1 < cuts.Count; ++k) {
+                double a = cuts[k], b = cuts[k + 1], mid = 0.5 * (a + b);
+                if (a - b <= 0) continue;
+                int cls = 1;
+                if (mid > top) cls = 4;
+                else foreach (var l in Layers)
+                    if (mid <= l.Top.Sample(x, y) + horizonJitterM && mid > BaseOf(l, x, y) + horizonJitterM) { cls = l.Cls; break; }
+                dst[cls] += a - b;
+            }
+        }
+
+        // ---------------------------------------------------------------- mesh import
+
+        /// <summary> vertical ray cast of a triangle mesh onto the grid nodes: highest and lowest z per node (NaN where the mesh does not cover the node) </summary>
+        public static void Rasterise(DMesh3 mesh, GeoGrid like, out float[] zMax, out float[] zMin, out double coverage)
+        {
+            int n = like.Nx * like.Ny;
+            zMax = new float[n]; zMin = new float[n];
+            Array.Fill(zMax, float.NaN); Array.Fill(zMin, float.NaN);
+            int hit = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                mesh.GetTriVertices(t, ref _a, ref _b, ref _c);
+                double det = (_b.y - _c.y) * (_a.x - _c.x) + (_c.x - _b.x) * (_a.y - _c.y);
+                if (Math.Abs(det) < 1e-12) continue;   // vertical triangle
+                int i0 = Math.Max(0, (int)Math.Ceiling((Math.Min(_a.x, Math.Min(_b.x, _c.x)) - like.X0) / like.Cell - 1e-9));
+                int i1 = Math.Min(like.Nx - 1, (int)Math.Floor((Math.Max(_a.x, Math.Max(_b.x, _c.x)) - like.X0) / like.Cell + 1e-9));
+                int j0 = Math.Max(0, (int)Math.Ceiling((Math.Min(_a.y, Math.Min(_b.y, _c.y)) - like.Y0) / like.Cell - 1e-9));
+                int j1 = Math.Min(like.Ny - 1, (int)Math.Floor((Math.Max(_a.y, Math.Max(_b.y, _c.y)) - like.Y0) / like.Cell + 1e-9));
+                const double eps = -1e-7;
+                for (int j = j0; j <= j1; ++j)
+                    for (int i = i0; i <= i1; ++i) {
+                        double px = like.X0 + i * like.Cell, py = like.Y0 + j * like.Cell;
+                        double l1 = ((_b.y - _c.y) * (px - _c.x) + (_c.x - _b.x) * (py - _c.y)) / det;
+                        double l2 = ((_c.y - _a.y) * (px - _c.x) + (_a.x - _c.x) * (py - _c.y)) / det;
+                        double l3 = 1.0 - l1 - l2;
+                        if (l1 < eps || l2 < eps || l3 < eps) continue;
+                        float z = (float)(l1 * _a.z + l2 * _b.z + l3 * _c.z);
+                        int k = j * like.Nx + i;
+                        if (float.IsNaN(zMax[k])) { zMax[k] = z; zMin[k] = z; ++hit; }
+                        else { if (z > zMax[k]) zMax[k] = z; if (z < zMin[k]) zMin[k] = z; }
+                    }
+            }
+            coverage = n == 0 ? 0 : (double)hit / n;
+        }
+        [ThreadStatic] static Vector3d _a, _b, _c;
+
+        /// <summary> fills NaN nodes with the mean of valid neighbours, repeatedly (nearest-value extension); false if no node is valid </summary>
+        public static bool FillNoData(float[] z, int nx, int ny)
+        {
+            if (!z.Any(v => !float.IsNaN(v))) return false;
+            while (true) {
+                var fill = new List<(int k, float v)>();
+                for (int j = 0; j < ny; ++j)
+                    for (int i = 0; i < nx; ++i) {
+                        int k = j * nx + i;
+                        if (!float.IsNaN(z[k])) continue;
+                        double s = 0; int c = 0;
+                        if (i > 0 && !float.IsNaN(z[k - 1])) { s += z[k - 1]; ++c; }
+                        if (i + 1 < nx && !float.IsNaN(z[k + 1])) { s += z[k + 1]; ++c; }
+                        if (j > 0 && !float.IsNaN(z[k - nx])) { s += z[k - nx]; ++c; }
+                        if (j + 1 < ny && !float.IsNaN(z[k + nx])) { s += z[k + nx]; ++c; }
+                        if (c > 0) fill.Add((k, (float)(s / c)));
+                    }
+                if (fill.Count == 0) return true;
+                foreach (var f in fill) z[f.k] = f.v;
+            }
+        }
+
+        /// <summary>
+        /// Reads a manifest <c>{"basis": "...", "cellSizeM": 50, "layers": [{"name": "...", "class": 3, "top": "a.obj", "base": "b.obj"} | {"name": "...", "class": 1, "solid": "c.obj"}]}</c>
+        /// (mesh paths relative to the manifest; coordinates are the demo's local x east, y north, z NHN). A <c>top</c> surface without <c>base</c> goes down to the floor; a closed
+        /// <c>solid</c> gives top = highest and base = lowest z per node (no overhangs). Faults are part of the surfaces (a throw is a step in the mesh). Grid window: x 0..width, y 0..height.
+        /// Layers listed first win where they overlap. Returns null and fills <paramref name="error"/> on failure; <paramref name="report"/> lists coverage per mesh.
+        /// </summary>
+        public static GeologyModel FromManifest(string manifestPath, double widthM, double heightM, out string error, out List<string> report)
+        {
+            var rep = new List<string>(); report = rep; error = null;
+            try {
+                var root = System.Text.Json.Nodes.JsonNode.Parse(System.IO.File.ReadAllText(manifestPath));
+                string dir = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(manifestPath));
+                double cell = root["cellSizeM"] != null ? (double)root["cellSizeM"] : 50.0;
+                if (!(cell >= 1.0 && cell <= 1000.0)) throw new InvalidOperationException("cellSizeM must be 1..1000");
+                if (root["layers"] == null) throw new InvalidOperationException("manifest has no \"layers\" array");
+                int nx = (int)Math.Ceiling(widthM / cell) + 1, ny = (int)Math.Ceiling(heightM / cell) + 1;
+                var like = new GeoGrid(0, 0, cell, nx, ny);
+                var model = new GeologyModel { Basis = (string)root["basis"] ?? "imported" };
+                var cache = new Dictionary<string, (float[] max, float[] min)>();
+                (float[] max, float[] min) Load(string rel)
+                {
+                    if (cache.TryGetValue(rel, out var r)) return r;
+                    string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, rel));
+                    if (System.IO.Path.GetRelativePath(dir, full).StartsWith("..", StringComparison.Ordinal) || System.IO.Path.IsPathRooted(System.IO.Path.GetRelativePath(dir, full))) throw new InvalidOperationException("mesh path outside the manifest folder: " + rel);
+                    var mesh = StandardMeshReader.ReadMesh(full);
+                    if (mesh == null || mesh.TriangleCount == 0) throw new InvalidOperationException("cannot read mesh " + rel);
+                    Rasterise(mesh, like, out var zmax, out var zmin, out double cov);
+                    rep.Add($"{rel}: {mesh.TriangleCount} triangles, covers {cov * 100:F1} % of the {nx}x{ny} grid nodes" + (cov < 1.0 ? " (rest filled from neighbours)" : ""));
+                    if (cov < 0.05) throw new InvalidOperationException($"mesh {rel} covers only {cov * 100:F1} % of the window");
+                    if (!FillNoData(zmax, nx, ny) || !FillNoData(zmin, nx, ny)) throw new InvalidOperationException("mesh " + rel + " does not cover the window");
+                    return cache[rel] = (zmax, zmin);
+                }
+                foreach (var ln in root["layers"].AsArray()) {
+                    if (ln["class"] == null) throw new InvalidOperationException("layer without \"class\"");
+                    if (ln["solid"] == null && ln["top"] == null) throw new InvalidOperationException("layer needs \"top\" or \"solid\"");
+                    var layer = new GeoLayer { Name = (string)ln["name"] ?? "layer", Cls = (int)ln["class"] };
+                    if (layer.Cls < 0 || layer.Cls > 4) throw new InvalidOperationException("class must be 0..4 in layer " + layer.Name);
+                    GeoGrid G(float[] z) => new GeoGrid(0, 0, cell, nx, ny) { Z = (float[])z.Clone() };
+                    if (ln["solid"] != null) { var s = Load((string)ln["solid"]); layer.Top = G(s.max); layer.Base = G(s.min); }
+                    else {
+                        layer.Top = G(Load((string)ln["top"]).max);
+                        if (ln["base"] != null) layer.Base = G(Load((string)ln["base"]).max);
+                    }
+                    if (layer.Base != null) {
+                        int bad = 0;
+                        for (int k = 0; k < layer.Base.Z.Length; ++k) if (layer.Base.Z[k] > layer.Top.Z[k]) { layer.Base.Z[k] = layer.Top.Z[k]; ++bad; }
+                        if (bad > 0) rep.Add($"{layer.Name}: base above top at {bad} nodes, clamped to zero thickness");
+                    }
+                    model.Layers.Add(layer);
+                }
+                if (model.Layers.Count == 0) throw new InvalidOperationException("no layers");
+                if (!model.Layers.Any(l => l.Cls == 3)) rep.Add("note: no coal layer (class 3): SeamZ is NaN and the mine plan sees no coal");
+                return model;
+            }
+            catch (Exception e) { error = e.Message; return null; }
+        }
+
+        // ---------------------------------------------------------------- assumed model
+
+        public sealed class AssumedOptions
+        {
+            public double CellM = 50.0;
+            /// <summary> amplitude of a gentle sinusoidal fold of all horizons (0 = none); wavelength FoldWavelengthM, axis along x+y </summary>
+            public double FoldAmplitudeM = 0.0, FoldWavelengthM = 2500.0;
+            /// <summary> vertical throw of a second linear fault (downthrown to the south-east, 0 = none), 150 m wide ramp, strike along x-y </summary>
+            public double SecondFaultThrowM = 0.0, SecondFaultOffsetM = 800.0;
+        }
+
+        /// <summary>
+        /// The demo's ASSUMED geology as layers: the depth table of <see cref="DgmTileStore"/> below the tilted, faulted reference horizon, with the two coal layers named
+        /// after the Garzweiler (upper) and Frimmersdorf (lower) seams and the clay parting (Zwischenmittel) between them; the Morken seam is split off and not workable
+        /// (Clostermann 2024) and is not modelled. Optional fold and second fault. Not surveyed data; replace through <see cref="FromManifest"/>.
+        /// </summary>
+        public static GeologyModel BuildAssumed(DgmTileStore store, AssumedOptions o = null)
+        {
+            o ??= new AssumedOptions();
+            double w = store.WidthMetres, h = store.HeightMetres, cx = w * 0.5, cy = h * 0.5;
+            int nx = (int)Math.Ceiling(w / o.CellM) + 1, ny = (int)Math.Ceiling(h / o.CellM) + 1;
+            var zref = new GeoGrid(0, 0, o.CellM, nx, ny);
+            for (int j = 0; j < ny; ++j)
+                for (int i = 0; i < nx; ++i) {
+                    double x = i * o.CellM, y = j * o.CellM, z = store.LocalHorizonZRef(x, y);
+                    if (o.FoldAmplitudeM != 0) z += o.FoldAmplitudeM * Math.Sin(2 * Math.PI * ((x - cx) + (y - cy)) * 0.7071 / o.FoldWavelengthM);
+                    if (o.SecondFaultThrowM != 0) z -= o.SecondFaultThrowM * Math.Clamp(((x - cx) * 0.7 + (y - cy) * 0.7 + o.SecondFaultOffsetM) / 150.0, 0.0, 1.0);
+                    zref.Z[j * nx + i] = (float)z;
+                }
+            GeoGrid At(double depth) { var g = new GeoGrid(0, 0, o.CellM, nx, ny); for (int k = 0; k < g.Z.Length; ++k) g.Z[k] = (float)(zref.Z[k] - depth); return g; }
+            var m = new GeologyModel { Basis = DgmTileStore.SeamBasis };
+            m.Notes.Add("ASSUMED geology: depth table below the tilted, faulted reference horizon; not surveyed data");
+            m.Notes.Add("Morken seam not modelled (split off, not workable; Clostermann 2024)");
+            var table = DgmTileStore.LayerTable;
+            var grids = new List<GeoGrid> { At(table[0].d0) };
+            for (int i = 0; i < table.Count; ++i) if (i + 1 < table.Count) grids.Add(At(table[i].d1));
+            int bandNo = 0;
+            for (int i = 0; i < table.Count; ++i) {
+                var (d0, d1, cls) = table[i];
+                string name = cls == 3 ? (d0 < DgmTileStore.PartingTopDepthM ? "Seam Garzweiler (assumed)" : "Seam Frimmersdorf (assumed)")
+                            : d0 == DgmTileStore.PartingTopDepthM ? "Zwischenmittel (assumed)" : $"Overburden band {++bandNo} (assumed, class {cls})";
+                m.Layers.Add(new GeoLayer { Name = name, Cls = cls, Top = grids[i], Base = i + 1 < table.Count ? grids[i + 1] : null });
+            }
+            return m;
+        }
+
+        /// <summary> writes the layers as OBJ surfaces (one per horizon) plus manifest.json into <paramref name="dir"/> and returns the manifest path; for the assumed model this is the file form of the same data </summary>
+        public string ExportMeshes(string dir)
+        {
+            System.IO.Directory.CreateDirectory(dir);
+            var files = new Dictionary<GeoGrid, string>();
+            string File(GeoGrid g)
+            {
+                if (files.TryGetValue(g, out var f)) return f;
+                f = $"horizon_{files.Count:D2}.obj";
+                var res = StandardMeshWriter.WriteMesh(System.IO.Path.Combine(dir, f), g.ToMesh(), WriteOptions.Defaults);
+                if (res.code != IOCode.Ok) throw new System.IO.IOException("cannot write " + f);
+                return files[g] = f;
+            }
+            var arr = new System.Text.Json.Nodes.JsonArray();
+            foreach (var l in Layers) {
+                var n = new System.Text.Json.Nodes.JsonObject { ["name"] = l.Name, ["class"] = l.Cls, ["top"] = File(l.Top) };
+                if (l.Base != null) n["base"] = File(l.Base);
+                arr.Add(n);
+            }
+            var root = new System.Text.Json.Nodes.JsonObject { ["basis"] = Basis, ["cellSizeM"] = Layers[0].Top.Cell, ["layers"] = arr };
+            string path = System.IO.Path.Combine(dir, "manifest.json");
+            System.IO.File.WriteAllText(path, root.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            return path;
         }
     }
 }
