@@ -525,7 +525,7 @@ namespace geometry3Sharp.Tests
             if (Environment.GetEnvironmentVariable("G3_E1_PROBE") != "2") return;
             double fsE1 = 3.83 * 40.0 / (20.0 * 10.0), fsD2 = 7.9 * 40.0 / (20.0 * 10.0);
             foreach (double h in new[] { 2.5, 1.25, 0.625 }) { double f = EpGraded(10.0, 90.0, 3.0, h, 2.5, 40.0, 20.0, 0.0, true); Console.WriteLine($"E1PROBE2 E1 hMin {h} hMax 2.5: F={f:F4} ({(f / fsE1 - 1) * 100:+0.0;-0.0} %)"); }
-            foreach (double h in new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
+            foreach (double h in Environment.GetEnvironmentVariable("G3_E1_PROBE_FINE") == "1" ? new[] { 0.625 } : new[] { 2.5, 1.25 }) { double f = EpGraded(10.0, 10.0, 1.0, h, 2.5, 40.0, 20.0, 0.0, true, 4, 8); Console.WriteLine($"E1PROBE2 D2 hMin {h} hMax 2.5: F={f:F4} ({(f / fsD2 - 1) * 100:+0.0;-0.0} %)"); }
         }
 
         // Section 12 follow-up: candidate causes of the E1 excess at the registered H/8 mesh. Run with G3_E1_PROBE=1 (several minutes), results go into the doc.
