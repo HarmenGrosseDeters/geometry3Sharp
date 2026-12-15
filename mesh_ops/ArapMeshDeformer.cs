@@ -25,6 +25,10 @@ namespace g3
             /// Must be 0 or finite and positive.
             /// </summary>
             public double EnergyTolerance = 0;
+            /// <summary>LAB ONLY (#2655 study, not for merge): history length of a preconditioned L-BFGS step on the ARAP Laplacian proxy; 0 = off. Replaces Anderson when above 0.</summary>
+            public int LbfgsHistory = 0;
+            /// <summary>LAB ONLY: number of step halvings tried when the L-BFGS candidate does not lower the energy (0 = fall back to the plain step at once).</summary>
+            public int LbfgsHalvings = 0;
             /// <summary>Number of iterations the energy decrease of <see cref="EnergyTolerance"/> is measured over, 1 to 100. Default 5; checked only when <see cref="EnergyTolerance"/> is above 0. The stop needs at least this many iterations plus one (the earliest stop is after <c>EnergyWindow + 1</c> iterations).</summary>
             public int EnergyWindow = 5;
             /// <summary>History length of the Anderson acceleration of the local/global iteration; 0 selects the plain iteration of Sorkine and Alexa. At most 32.</summary>
@@ -606,13 +610,29 @@ namespace g3
             // cleared and the plain G step is taken, so the energy never increases. When ||f_k||_2 grows over the
             // previous iterate (e.g. near a saddle or slow fold), extrapolation is skipped without clearing the
             // history so the plain step advances without wasting a rejected trial local step (#2655).
-            int depth = Options.AccelerationDepth;
+            int depth = Options.LbfgsHistory > 0 ? 0 : Options.AccelerationDepth;
             var historyF = new List<double[]>(); var historyG = new List<double[]>();
             var plain = new double[3 * count]; var residual = new double[3 * count];
             var previousF = new double[3 * count]; var previousG = new double[3 * count]; bool havePrevious = false;
             double previousResidualNorm = double.PositiveInfinity;
             var candidate = new double[3 * count]; var trial = (Vector3d[])positions.Clone();
             double energyNow; double[] energyHistory = null;
+            int lm = Options.LbfgsHistory; int dim = 3 * count;
+            var lS = new List<double[]>(); var lLs = new List<double[]>(); var lY = new List<double[]>(); var lYt = new List<double[]>(); var lRho = new List<double>();
+            var lPrevX = new double[dim]; var lPrevF = new double[dim]; bool lHave = false;
+            void LMul(double[] v, double[] o)
+            {
+                Array.Clear(o, 0, dim);
+                foreach (var edge in edges) {
+                    int a = free[edge.A], b = free[edge.B];
+                    for (int c = 0; c < 3; ++c) {
+                        double va = a >= 0 ? v[3 * a + c] : 0, vb = b >= 0 ? v[3 * b + c] : 0;
+                        if (a >= 0) o[3 * a + c] += edge.Weight * (va - vb);
+                        if (b >= 0) o[3 * b + c] += edge.Weight * (vb - va);
+                    }
+                }
+            }
+            double DotV(double[] u, double[] v) { double t = 0; for (int k = 0; k < dim; ++k) t += u[k] * v[k]; return t; }
             if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
             for (int iter = 0; iter < maxIterations; ++iter) {
                 GlobalStep(plain);
@@ -640,6 +660,54 @@ namespace g3
                         result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
                         return result;
                     }
+                }
+                if (lm > 0) {
+                    // preconditioned L-BFGS (lab): gradient gamma = -L f, H0 = L^-1, so L^-1 gamma = -f.
+                    if (lHave) {
+                        var dfv = new double[dim]; var sv = new double[dim];
+                        for (int k = 0; k < dim; ++k) { dfv[k] = residual[k] - lPrevF[k]; sv[k] = current[k] - lPrevX[k]; }
+                        var Ls = new double[dim]; var Ldf = new double[dim]; LMul(sv, Ls); LMul(dfv, Ldf);
+                        var yv = new double[dim]; var ytv = new double[dim];
+                        for (int k = 0; k < dim; ++k) { yv[k] = -Ldf[k]; ytv[k] = -dfv[k]; }
+                        double syDot = DotV(sv, yv);
+                        if (syDot > 1e-12 * Math.Sqrt(DotV(sv, sv) * DotV(yv, yv))) {
+                            if (lS.Count == lm) { lS.RemoveAt(0); lLs.RemoveAt(0); lY.RemoveAt(0); lYt.RemoveAt(0); lRho.RemoveAt(0); }
+                            lS.Add(sv); lLs.Add(Ls); lY.Add(yv); lYt.Add(ytv); lRho.Add(1.0 / syDot);
+                        }
+                    }
+                    Array.Copy(current, lPrevX, dim); Array.Copy(residual, lPrevF, dim); lHave = true;
+                    bool took = false;
+                    if (lS.Count > 0) {
+                        var qt = new double[dim]; for (int k = 0; k < dim; ++k) qt[k] = -residual[k];
+                        var alpha = new double[lS.Count];
+                        for (int i = lS.Count - 1; i >= 0; --i) {
+                            alpha[i] = lRho[i] * DotV(lLs[i], qt);
+                            for (int k = 0; k < dim; ++k) qt[k] -= alpha[i] * lYt[i][k];
+                        }
+                        for (int i = 0; i < lS.Count; ++i) {
+                            double beta = lRho[i] * DotV(lY[i], qt);
+                            for (int k = 0; k < dim; ++k) qt[k] += lS[i][k] * (alpha[i] - beta);
+                        }
+                        double t = 1;
+                        for (int tries = 0; tries <= Options.LbfgsHalvings && !took; ++tries, t *= 0.5) {
+                            for (int k = 0; k < dim; ++k) candidate[k] = current[k] - t * qt[k];
+                            Store(candidate, trial);
+                            Array.Copy(rotations, trialRotations, n);
+                            double energyCandidate;
+                            if (LocalStep(trial, trialRotations, out energyCandidate) && energyCandidate <= energyNow) {
+                                took = true; energyNow = energyCandidate;
+                                var swap = rotations; rotations = trialRotations; trialRotations = swap;
+                                Array.Copy(candidate, current, dim); Array.Copy(trial, positions, n);
+                            }
+                        }
+                    }
+                    if (!took) {
+                        if (lS.Count > 0) { lS.Clear(); lLs.Clear(); lY.Clear(); lYt.Clear(); lRho.Clear(); }
+                        Array.Copy(plain, current, dim);
+                        Store(current, positions);
+                        if (!LocalStep(positions, rotations, out energyNow)) { result.Status = failure; return result; }
+                    }
+                    continue;
                 }
                 bool residualGrew = false;
                 if (depth > 0) {
