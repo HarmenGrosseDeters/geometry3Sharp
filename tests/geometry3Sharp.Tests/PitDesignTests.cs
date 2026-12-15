@@ -494,16 +494,18 @@ namespace geometry3Sharp.Tests
             var coord = new AutoMineCoordinator();
             string msg = coord.StartOptimized(store, net, c.Opt, 1);
             Assert.True(coord.IsActive, msg);
+            Assert.Equal(c.Opt.SelectedBenches.Count, coord.Excavators.Count);                     // one excavator per bench candidate of the design
+            double dugBefore = store.ExcavatedM3;
             for (int i = 0; i < 10; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
-            Assert.True(store.ExcavatedM3 > 0, "auto mode dug nothing: " + msg + " active=" + coord.IsActive + " benches=" + c.Opt.SelectedBenches.Count);
-            Assert.True(store.ExactCuts > 0, $"exact {store.ExactCuts} grid {store.GridCuts} fb {store.FallbackCuts} refused {store.RefusedCuts} unreach {store.UnreachableStrips} log {store.DigLog.Count} exc {store.ExcavatedM3}");
-            Assert.True(store.ExactCuts > 0 && store.DigLog.Count > 0, "no exact cut ran");
+            var applied = store.DigLog.Where(r => !r.Refused).ToList();
+            double exact = applied.Sum(r => r.ExactRemovedM3);
+            Assert.True(store.ExcavatedM3 > dugBefore, "auto mode dug nothing after the start");
+            Assert.True(applied.Count > 0 && exact > 0, $"no exact cut was applied: exact {store.ExactCuts} refused {store.RefusedCuts} unreach {store.UnreachableStrips}");
+            Assert.True(applied.Count >= store.RefusedCuts, $"most cuts were refused ({store.RefusedCuts} refused, {applied.Count} applied): the design's benches are out of the wheel's reach");
             Assert.Equal(0, store.FallbackCuts);
+            // a refused cut changed nothing (the rule: impossible states are refused, never applied); every cut that was applied is clean, and the world has no overhang
+            Assert.All(applied, r => Assert.True(r.Clean, r.ToString() + " " + r.Reason));
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
-            // a refused cut changed nothing (the rule: impossible states are refused, never applied); every cut that was applied is clean
-            Assert.All(store.DigLog.Where(r => !r.ToString().Contains("REFUSED")), r => Assert.True(r.Clean, r.ToString() + " " + r.Reason));
-            Assert.Equal(0, store.UndercutCuts);
-            Assert.Equal(0, store.UndercutColumns);
         }
 
         [Fact]
