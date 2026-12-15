@@ -329,6 +329,7 @@ namespace gs
                 compute_statistics(c);
             }
 		}
+		int[] subVertexMap;      // (compute_statistics: vertex id of the mesh to that of the component's own mesh, -1 outside it)
 		double areaDiag;
 		AxisAlignedBox3d finiteBounds;
 
@@ -358,14 +359,36 @@ namespace gs
             bool own = Components.Count > 1;
             DMeshAABBTree3 tree = spatial;
             if (own) {
-                var sub = new DMesh3(false, false, false, false);
-                Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
-                foreach (int t in c.triangles) {
-                    Mesh.GetTriVertices(t, ref va, ref vb, ref vc);
-                    sub.AppendTriangle(sub.AppendVertex(va), sub.AppendVertex(vb), sub.AppendVertex(vc));
+                // (the vertices shared as in the mesh: one id map for all components, entries reset after each, so no array of the size of the mesh per component)
+                if (subVertexMap == null) {
+                    subVertexMap = new int[Mesh.MaxVertexID];
+                    for (int v = 0; v < subVertexMap.Length; ++v) subVertexMap[v] = -1;
                 }
-                tree = new DMeshAABBTree3(sub, true);
-            } else {
+                var sub = new DMesh3(false, false, false, false);
+                var used = new List<int>();
+                bool subOk = true;
+                foreach (int t in c.triangles) {
+                    Index3i tri = Mesh.GetTriangle(t);
+                    Index3i mapped = Index3i.Zero;
+                    for (int j = 0; j < 3; ++j) {
+                        int v = tri[j];
+                        if (subVertexMap[v] < 0) {
+                            subVertexMap[v] = sub.AppendVertex(Mesh.GetVertex(v));
+                            used.Add(v);
+                        }
+                        mapped[j] = subVertexMap[v];
+                    }
+                    // (the triangles of a mesh are a valid subset: this always appends; a refusal would shift the ids, so that case takes the filter path)
+                    if (sub.AppendTriangle(mapped) != sub.TriangleCount - 1) { subOk = false; break; }
+                }
+                foreach (int v in used) subVertexMap[v] = -1;
+                if (subOk)
+                    tree = new DMeshAABBTree3(sub, true);
+                else
+                    own = false;
+            }
+            if (own == false) {
+                tree = spatial ?? Spatial;
                 HashSet<int> tris = new HashSet<int>(c.triangles);
                 tree.TriangleFilterF = tris.Contains;
             }
