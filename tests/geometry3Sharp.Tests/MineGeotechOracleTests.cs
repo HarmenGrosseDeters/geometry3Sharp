@@ -675,13 +675,24 @@ namespace geometry3Sharp.Tests
             // a model with a different seam changes the section: raise every horizon by 100 m
             foreach (var l in st.Geology.Layers) { foreach (var g in new[] { l.Top, l.Base }) if (g != null) for (int k = 0; k < g.Z.Length; ++k) g.Z[k] += 100f; }
             var shifted = GeologySurfaces.BuildSection(st, a, b, 40.0, 480.0);
-            Assert.True(shifted.Positions.Any(p => p.Z > 0) || shifted.Positions.Zip(viaModel.Positions, (p, q) => Math.Abs(p.Z - q.Z)).Max() > 50.0);
+            Assert.True(shifted.Positions.Zip(viaModel.Positions, (p, q) => Math.Abs(p.Z - q.Z)).Max() > 50.0);
+            var seamSurf = GeologySurfaces.Build(st, null, 400.0);   // seam roof follows the (shifted) model
+            var sz = st.Geology.SeamZ(st.WidthMetres * 0.5, st.HeightMetres * 0.5);
+            Assert.Contains(seamSurf.Positions, p => Math.Abs(p.X - st.WidthMetres * 0.5) < 250 && Math.Abs(p.Z - sz.roofZ) < 40);
             // terrain planner strata: boundaries and classes of the model equal the table's at a point away from the fault
             double zr = st.LocalHorizonZRef(300, 300);
             var bnd = st.Geology.StratumBoundaries(300, 300, out var cls);
             Assert.True(double.IsNegativeInfinity(bnd[0]) && double.IsPositiveInfinity(bnd[^1]));
             Assert.Equal(bnd.Length - 1, cls.Length);
             Assert.Equal(4, cls[^1]);
+            // strata equal the table's strata at a point away from the fault, shifted model excluded (use a fresh assumed model)
+            st.Geology = GeologyModel.BuildAssumed(st);
+            var tb = st.Geology.StratumBoundaries(300, 300, out var tc);
+            var zr0 = st.LocalHorizonZRef(300, 300);
+            Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);
+            Assert.Contains(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamBaseDepthM)) < 0.5);
+            int iRoof = Array.FindIndex(tb, v => Math.Abs(v - (zr0 - DgmTileStore.SeamRoofDepthM)) < 0.5);   // ascending boundaries: band k spans b[k]..b[k+1], so the coal band below the roof is iRoof - 1
+            Assert.Equal(3, tc[iRoof - 1]); Assert.NotEqual(3, tc[iRoof]);
         }
 
         [Fact]

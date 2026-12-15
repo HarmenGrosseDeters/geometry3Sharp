@@ -1167,7 +1167,7 @@ namespace LigniteDesktop
                 {
                     if (cache.TryGetValue(rel, out var r)) return r;
                     string full = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, rel));
-                    if (!full.StartsWith(dir + System.IO.Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidOperationException("mesh path outside the manifest folder: " + rel);
+                    if (System.IO.Path.GetRelativePath(dir, full).StartsWith("..", StringComparison.Ordinal) || System.IO.Path.IsPathRooted(System.IO.Path.GetRelativePath(dir, full))) throw new InvalidOperationException("mesh path outside the manifest folder: " + rel);
                     var mesh = StandardMeshReader.ReadMesh(full);
                     if (mesh == null || mesh.TriangleCount == 0) throw new InvalidOperationException("cannot read mesh " + rel);
                     Rasterise(mesh, like, out var zmax, out var zmin, out double cov);
