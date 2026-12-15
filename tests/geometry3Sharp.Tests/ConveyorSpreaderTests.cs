@@ -1421,5 +1421,71 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, store.RefusedCuts);
             Assert.Equal(0.0, store.ExcavatedM3);
         }
+
+        [Fact]
+        public void BuildStraightExcavatorBenchLine_PlacesCrawlersOnFlatBenchFacingReachableUphillWall()
+        {
+            // Flat lower working bench (Sohle) at z = 50 m for x <= 560, 35 deg slope rising 25 m from x = 560..596,
+            // flat upper plateau at z = 75 m for x >= 596 (reachable by Bagger 288 MaxBench = 38.9 m).
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 50.0);
+            store.DigMode = DigMode.ExactBoolean;
+            int n = DgmTileStore.TileSize;
+            for (int y = 0; y < n; ++y) {
+                for (int x = 560; x < n; ++x) {
+                    double z = x >= 596 ? 75.0 : 50.0 + 25.0 * (x - 560.0) / 36.0;
+                    store.Tiles[0][y * n + x] = (ushort)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 65535.0);
+                }
+            }
+            store.CaptureOriginal();
+
+            var opts = new MiningOptions {
+                Method = MiningMethod.FullBlockParallel,
+                Kind = CutKind.High,
+                CutDepth = 6f,
+                HighWindow = 32f,
+                DeepWindow = 0f,
+                SweepTotalDeg = 80f,
+                BatterDeg = 38f,
+                Spec = G3Demos.Demos.ExcavatorSpec.Bagger288
+            };
+
+            // Seed right on the steep 35 deg mid-slope at x = 578 (old TraceContourLine kept the machine on the slope!)
+            var line = AutoMineCoordinator.BuildStraightExcavatorBenchLine(
+                store, new Vector2(578f, 500f), opts, out bool faceRight, out float qScore, desiredLenM: 360f);
+
+            Assert.Equal(2, line.Count);
+            Assert.True(Vector2.Distance(line[0], line[1]) >= 200f, "Expected long straight bench line.");
+            Assert.True(qScore > 100f, $"Expected high strict-bench score, got {qScore:F1}.");
+
+            opts.FaceRight = faceRight;
+            var stations = MiningPlan.Build(line, opts).SelectMany(p => p.Stations).ToList();
+            Assert.True(stations.Count >= 5);
+
+            double standOff = MiningPlan.StandOff(opts);
+            foreach (var st in stations) {
+                float zStand = store.SampleHeight(st.Pivot.X, st.Pivot.Y);
+                float slopeDeg = MathF.Atan(store.Gradient(st.Pivot.X, st.Pivot.Y, 12.0)) * 180f / MathF.PI;
+                Assert.True(Math.Abs(zStand - 50.0) <= 2.5,
+                    $"Station pivot ({st.Pivot.X:F0},{st.Pivot.Y:F0}) should be on 50 m flat Sohle, got z={zStand:F1} m.");
+                Assert.True(slopeDeg <= 6.0f,
+                    $"Station pivot ({st.Pivot.X:F0},{st.Pivot.Y:F0}) sits on steep slope {slopeDeg:F1} deg.");
+
+                double fx = st.Pivot.X + Math.Cos(st.Axis) * standOff;
+                double fy = st.Pivot.Y + Math.Sin(st.Axis) * standOff;
+                float zFace = store.SampleHeight(fx, fy);
+                Assert.True(zFace >= 68.0f,
+                    $"Excavator at ({st.Pivot.X:F0},{st.Pivot.Y:F0}) must face uphill wall (>=68 m), got zFace={zFace:F1} m.");
+            }
+
+            // Carve at station 0 in ExactBoolean mode: clean full-height bench cut, zero refusals, zero overhangs
+            var s0 = stations[0];
+            store.Carve(s0.Pivot.X, s0.Pivot.Y, s0.Axis, 0.35, 0.35,
+                MiningPlan.ClearanceRadius(opts), MiningPlan.OuterRadius(opts),
+                store.SampleHeight(s0.Pivot.X, s0.Pivot.Y), opts.HighWindow,
+                Math.Tan(opts.BatterDeg * Math.PI / 180.0), out double removed);
+            Assert.True(removed > 3000.0, $"Expected full bench cut > 3000 m3, got {removed:F1} m3.");
+            Assert.Equal(0, store.RefusedCuts);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
     }
 }

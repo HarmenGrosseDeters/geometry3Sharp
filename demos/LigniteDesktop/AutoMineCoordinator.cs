@@ -399,8 +399,8 @@ namespace LigniteDesktop
                     store.NoteUnreachableStrip();
                     cutTiles = new List<int>();
                 } else if (exactMode && ExactDigWorld.AnalyticSweep(store, Pos.X, Pos.Y, midWorld, halfArc, halfArc,
-                    rIn, rCutOut, ActiveTerraceFloorZ, window, tanB) < 0.5) {
-                    // Empty air strip: skip the 3D ExactMeshBoolean call (~30-70 ms saved per air strip)
+                    rIn, rCutOut, ActiveTerraceFloorZ, window, tanB) < 2.0) {
+                    // Empty air or sub-2 m3 crumb: skip the 3D ExactMeshBoolean call (~30-70 ms saved per strip)
                     cutTiles = new List<int>();
                 } else {
                     long refusedBefore = store.RefusedCuts;
@@ -993,7 +993,7 @@ namespace LigniteDesktop
             // 1. Isolate the primary connected open-pit basin so benches, dumps, and Bandverteiler stay inside one mine
             var pitMask = BuildPrimaryPitMask(store);
             const float step = 80f;
-            float margin = 350f;
+            float margin = MathF.Min(350f, MathF.Min((float)store.WidthMetres, (float)store.HeightMetres) * 0.14f);
             var benchCandidates = new List<(Vector2 pos, float z, float slopeDeg, Vector2 grad)>();
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
             Vector2 pitFloor = pitMask.PitFloor;
@@ -1071,28 +1071,52 @@ namespace LigniteDesktop
                     chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
                 }
             } else {
+                var probeOpts = baseOpts ?? new MiningOptions();
                 for (int i = 0; i < excavatorCount; ++i) {
                     float targetZ = targetBands[i % targetBands.Length];
-                    Vector2 seed = filteredBenches.Count > 0
-                        ? pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f))
-                        : new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);
-                    seed = new Vector2(Math.Clamp(seed.X, 120f, (float)store.WidthMetres - 120f), Math.Clamp(seed.Y, 120f, (float)store.HeightMetres - 120f));
-                    if (!pitMask.ContainsOrNearRim(seed.X, seed.Y)) seed = pitFloor;
-                    float bestScore = float.MinValue;
+                    // Pre-rank Abbauseite slope candidates near targetZ, then evaluate straight level working benches
+                    // (flat Sohle under crawlers, reachable single-bench cut wall topping out <= MaxBench, level Strossenband behind).
+                    var rankedSeeds = new List<(Vector2 pos, float preScore)>();
                     foreach (var c in filteredBenches) {
                         if (chosenBenches.Any(b => Vector2.Distance(b.line[0], c.pos) < minExcSep)) continue;
                         Vector2 fromPit = Vector2.DistanceSquared(c.pos, pitFloor) > 1f ? Vector2.Normalize(c.pos - pitFloor) : miningDir;
-                        float sideBonus = Vector2.Dot(fromPit, miningDir) * 28f; // group excavators on Abbauseite
-                        float score = sideBonus + c.slopeDeg * 2f - MathF.Abs(c.z - targetZ) * 0.35f;
-                        if (score > bestScore) { bestScore = score; seed = c.pos; }
+                        float sideBonus = Vector2.Dot(fromPit, miningDir) * 35f;
+                        // Prefer realistic single-bench faces (22-45 deg) over extreme vertical/corner ravines
+                        float slopeFit = 25f - MathF.Abs(c.slopeDeg - 34f);
+                        float preScore = sideBonus + slopeFit - MathF.Abs(c.z - targetZ) * 0.40f;
+                        rankedSeeds.Add((c.pos, preScore));
                     }
-                    var line = TraceContourLine(store, seed, 450f, 80f);
-                    Vector2 dir = line[line.Count - 1] - line[0];
-                    Vector2 right = dir.LengthSquared() > 1f ? Vector2.Normalize(new Vector2(dir.Y, -dir.X)) : Vector2.UnitX;
-                    Vector2 mid = line[line.Count / 2];
-                    bool faceRight = store.SampleHeight(mid.X + right.X * 60f, mid.Y + right.Y * 60f)
-                                  >= store.SampleHeight(mid.X - right.X * 60f, mid.Y - right.Y * 60f);
-                    chosenBenches.Add((line, store.SampleHeight(mid.X, mid.Y), faceRight));
+                    rankedSeeds.Sort((a, b) => b.preScore.CompareTo(a.preScore));
+
+                    List<Vector2> bestLine = null;
+                    bool bestFaceRight = true;
+                    float bestBenchScore = float.MinValue;
+                    int evalLimit = Math.Min(64, rankedSeeds.Count);
+                    var tried = new List<Vector2>();
+                    for (int k = 0; k < rankedSeeds.Count && tried.Count < evalLimit; ++k) {
+                        Vector2 cand = rankedSeeds[k].pos;
+                        if (tried.Any(t => Vector2.DistanceSquared(t, cand) < 120f * 120f)) continue;
+                        tried.Add(cand);
+                        var line = BuildStraightExcavatorBenchLine(store, cand, probeOpts, out bool fr, out float qScore);
+                        Vector2 mid = 0.5f * (line[0] + line[line.Count - 1]);
+                        if (chosenBenches.Any(b => Vector2.Distance(0.5f * (b.line[0] + b.line[b.line.Count - 1]), mid) < minExcSep))
+                            continue;
+                        float totalScore = qScore + rankedSeeds[k].preScore * 2.0f;
+                        if (totalScore > bestBenchScore) {
+                            bestBenchScore = totalScore;
+                            bestLine = line;
+                            bestFaceRight = fr;
+                        }
+                    }
+
+                    if (bestLine == null) {
+                        Vector2 fallbackSeed = pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f));
+                        fallbackSeed = new Vector2(Math.Clamp(fallbackSeed.X, 140f, (float)store.WidthMetres - 140f), Math.Clamp(fallbackSeed.Y, 140f, (float)store.HeightMetres - 140f));
+                        if (!pitMask.ContainsOrNearRim(fallbackSeed.X, fallbackSeed.Y)) fallbackSeed = pitFloor;
+                        bestLine = BuildStraightExcavatorBenchLine(store, fallbackSeed, probeOpts, out bestFaceRight, out _);
+                    }
+                    Vector2 bestMid = 0.5f * (bestLine[0] + bestLine[bestLine.Count - 1]);
+                    chosenBenches.Add((bestLine, store.SampleHeight(bestMid.X, bestMid.Y), bestFaceRight));
                 }
             }
 
@@ -1190,6 +1214,9 @@ namespace LigniteDesktop
             for (int i = 0; i < excavatorCount; ++i) {
                 var (line, _, faceRight) = chosenBenches[i];
                 var spec = baseOpts?.Spec ?? ExcavatorSpec.Presets[i % ExcavatorSpec.Presets.Length];
+                // Size HighWindow up to spec.MaxBench (~38.9 m for Bagger 288) when the chosen real bench crest
+                // rises between baseOpts.HighWindow and spec.MaxBench so the full bench cuts cleanly without overhang pullback.
+                float targetHighWin = (float)Math.Min(Math.Max(baseOpts.HighWindow, spec.MaxBench - 1.0), spec.MaxBench);
                 var opts = new MiningOptions {
                     Method = MiningMethod.FullBlockParallel,
                     Kind = baseOpts.Kind,
@@ -1198,7 +1225,7 @@ namespace LigniteDesktop
                     Pendel = true,
                     SweepTotalDeg = 80f,
                     CutDepth = 6f,
-                    HighWindow = (float)Math.Min(baseOpts.HighWindow, spec.MaxBench),
+                    HighWindow = targetHighWin,
                     DeepWindow = baseOpts.DeepWindow,
                     BatterDeg = baseOpts.BatterDeg,
                     Terraces = 0,
@@ -1456,6 +1483,185 @@ namespace LigniteDesktop
                 ex.SyncGround(store);
                 net.UpdateExcavatorTail(store, ex.Pos, ex.Yaw, ex.Id);
             }
+        }
+
+        /// <summary>
+        /// Builds a straight, level excavator bench plan (2-point face line + <paramref name="faceRight"/>) near
+        /// <paramref name="seed"/>: steps downhill from a sloped seed onto the flat working bench (Sohle), then
+        /// sweeps 18 straight compass headings to find the longest level crawler corridor facing uphill into a
+        /// reachable single-bench cut wall (topping out &lt;= MaxBench across the batter crest) with a level
+        /// Strossenband corridor behind the machine.
+        /// </summary>
+        public static List<Vector2> BuildStraightExcavatorBenchLine(
+            DgmTileStore store,
+            Vector2 seed,
+            MiningOptions opts,
+            out bool faceRight,
+            out float qualityScore,
+            float desiredLenM = 420f)
+        {
+            faceRight = true;
+            qualityScore = 0f;
+            float w = (float)(store?.WidthMetres ?? 10000);
+            float h = (float)(store?.HeightMetres ?? 10000);
+            var o = opts ?? new MiningOptions();
+            float standOff = MiningPlan.StandOff(o);
+            float rOut = MiningPlan.OuterRadius(o);
+            float maxBench = (float)(o.Spec?.MaxBench ?? 38.88);
+            float highWin = MathF.Min(MathF.Max(o.HighWindow, maxBench - 1f), maxBench);
+            float tanB = MathF.Tan(Math.Clamp(o.BatterDeg, 25f, 75f) * MathF.PI / 180f);
+            float crestDist = rOut + (tanB > 0.1f ? highWin / tanB : 0f);
+            float pad = MathF.Min(150f, MathF.Min(w, h) * 0.12f);
+            Vector2 s = new Vector2(Math.Clamp(seed.X, pad, w - pad), Math.Clamp(seed.Y, pad, h - pad));
+            if (store == null)
+                return new List<Vector2> { s - new Vector2(desiredLenM * 0.5f, 0f), s + new Vector2(desiredLenM * 0.5f, 0f) };
+
+            float SlopeDegAt(Vector2 p) => MathF.Atan(store.Gradient(p.X, p.Y, 12.0)) * 180f / MathF.PI;
+            bool InBounds(Vector2 p, float m) => p.X >= m && p.Y >= m && p.X <= w - m && p.Y <= h - m;
+
+            // Step 1: If seed lies on a steep slope face, walk downhill onto the flat working bench (Sohle) at its toe.
+            Vector2 standSeed = s;
+            float zx1 = store.SampleHeight(s.X + 25f, s.Y), zx0 = store.SampleHeight(s.X - 25f, s.Y);
+            float zy1 = store.SampleHeight(s.X, s.Y + 25f), zy0 = store.SampleHeight(s.X, s.Y - 25f);
+            Vector2 grad = new Vector2((zx1 - zx0) / 50f, (zy1 - zy0) / 50f);
+            if (grad.LengthSquared() > 1e-5f) {
+                Vector2 downDir = -Vector2.Normalize(grad);
+                float bestStandScore = float.MinValue;
+                for (float d = 0f; d <= 150f; d += 10f) {
+                    Vector2 p = s + downDir * d;
+                    if (!InBounds(p, pad)) break;
+                    float slp = SlopeDegAt(p);
+                    float zP = store.SampleHeight(p.X, p.Y);
+                    Vector2 fPt = p - downDir * standOff;
+                    Vector2 cPt = p - downDir * crestDist;
+                    Vector2 bPt = p + downDir * 24f;
+                    if (!InBounds(fPt, 40f) || !InBounds(bPt, 40f)) continue;
+                    float rise = store.SampleHeight(fPt.X, fPt.Y) - zP;
+                    float crestRise = InBounds(cPt, 20f) ? store.SampleHeight(cPt.X, cPt.Y) - zP : rise;
+                    float beltDiff = MathF.Abs(store.SampleHeight(bPt.X, bPt.Y) - zP);
+                    bool crestReachable = crestRise <= maxBench - 1.0f;
+                    // Never prefer empty flat plateau (rise < 4 m) over a flat working bench facing a real wall
+                    float wallScore = rise < 4f
+                        ? -150f
+                        : (crestReachable ? 110f : (rise <= maxBench + 10f ? 65f : 35f));
+                    float sc = (slp <= 8.5f ? 55f : 0f) - slp * 3.0f
+                             + wallScore
+                             - MathF.Min(beltDiff, 20f) * 2.0f;
+                    if (sc > bestStandScore) {
+                        bestStandScore = sc;
+                        standSeed = p;
+                    }
+                }
+            }
+
+            float standZ = store.SampleHeight(standSeed.X, standSeed.Y);
+            float standSeedSlope = SlopeDegAt(standSeed);
+            float halfMax = MathF.Max(80f, desiredLenM * 0.5f);
+            const float stepM = 20f;
+
+            (Vector2 pA, Vector2 pB, Vector2 faceDir, bool fr, float len, float score) Search(
+                float maxStandDev, float maxStandSlope, float maxBeltDev, float maxBeltSlope,
+                float minRise, float maxFaceRise, float maxCrestRise)
+            {
+                Vector2 bestA = standSeed, bestB = standSeed, bestFace = Vector2.UnitY;
+                bool bestFr = true;
+                float bestLen = -1f, bestScore = float.MinValue;
+
+                for (int k = 0; k < 18; ++k) {
+                    float ang = k * (MathF.PI / 18f);
+                    var dir = new Vector2(MathF.Cos(ang), MathF.Sin(ang));
+                    var right = new Vector2(dir.Y, -dir.X);
+
+                    for (int sideIdx = 0; sideIdx < 2; ++sideIdx) {
+                        bool frCandidate = sideIdx == 0;
+                        Vector2 fDir = frCandidate ? right : -right;
+                        Vector2 f0 = standSeed + fDir * standOff;
+                        Vector2 c0 = standSeed + fDir * crestDist;
+                        if (!InBounds(f0, 40f)) continue;
+                        float rise0 = store.SampleHeight(f0.X, f0.Y) - standZ;
+                        float crest0 = InBounds(c0, 20f) ? store.SampleHeight(c0.X, c0.Y) - standZ : rise0;
+                        if (rise0 < minRise || rise0 > maxFaceRise || crest0 > maxCrestRise) continue;
+
+                        float Walk(float sign, out float riseSum, out int count)
+                        {
+                            float dist = 0f;
+                            riseSum = 0f;
+                            count = 0;
+                            for (float d = stepM; d <= halfMax; d += stepM) {
+                                Vector2 p = standSeed + dir * (sign * d);
+                                Vector2 fPt = p + fDir * standOff;
+                                Vector2 cPt = p + fDir * crestDist;
+                                Vector2 mPt = p + fDir * (standOff * 0.60f);
+                                Vector2 bPt = p - fDir * 22f;
+                                if (!InBounds(p, 80f) || !InBounds(fPt, 40f) || !InBounds(bPt, 40f)) break;
+                                float zP = store.SampleHeight(p.X, p.Y);
+                                if (MathF.Abs(zP - standZ) > maxStandDev) break;
+                                if (SlopeDegAt(p) > maxStandSlope) break;
+                                float zB = store.SampleHeight(bPt.X, bPt.Y);
+                                if (MathF.Abs(zB - zP) > maxBeltDev || SlopeDegAt(bPt) > maxBeltSlope) break;
+                                float zM = store.SampleHeight(mPt.X, mPt.Y);
+                                if (zM < zP - 3.5f) break; // do not reach across a pit drop-off
+                                float rH = store.SampleHeight(fPt.X, fPt.Y) - zP;
+                                float cH = InBounds(cPt, 20f) ? store.SampleHeight(cPt.X, cPt.Y) - zP : rH;
+                                if (rH < minRise || rH > maxFaceRise || cH > maxCrestRise) break;
+                                dist = d;
+                                riseSum += rH;
+                                ++count;
+                            }
+                            return dist;
+                        }
+
+                        float dPos = Walk(1f, out float rSumP, out int cntP);
+                        float dNeg = Walk(-1f, out float rSumN, out int cntN);
+                        float len = dPos + dNeg;
+                        if (len < stepM) continue;
+                        float avgRise = (rise0 + rSumP + rSumN) / (1 + cntP + cntN);
+                        float riseMult = (avgRise >= 12f && avgRise <= maxBench - 2f) ? 1.50f : 0.90f;
+                        float sc = len * riseMult - standSeedSlope * 6f;
+                        if (sc > bestScore) {
+                            bestScore = sc;
+                            bestLen = len;
+                            bestA = standSeed - dir * dNeg;
+                            bestB = standSeed + dir * dPos;
+                            bestFace = fDir;
+                            bestFr = frCandidate;
+                        }
+                    }
+                }
+                return (bestA, bestB, bestFace, bestFr, bestLen, bestScore);
+            }
+
+            // Strict single-bench search: flat Sohle (<= 9 deg), reachable bench crest (<= MaxBench) across full batter
+            var res = Search(4.0f, 9.0f, 7.0f, 13f, 6.0f, maxBench - 1f, maxBench + 1.0f);
+            if (res.len < 80f) {
+                // Relaxed search for steeper or multi-bench walls / compact synthetic test pits
+                var relaxed = Search(7.5f, 15f, 12f, 22f, 3.0f, 260f, 260f);
+                if (relaxed.len > res.len) {
+                    res = relaxed;
+                    res.score *= 0.35f; // strongly prefer fully reachable single benches whenever available
+                }
+            }
+
+            if (res.len >= 40f) {
+                faceRight = res.fr;
+                qualityScore = res.score;
+                return new List<Vector2> { res.pA + res.faceDir * standOff, res.pB + res.faceDir * standOff };
+            }
+
+            // Final fallback: short straight tangent along local contour, strictly facing uphill
+            Vector2 tanDir = grad.LengthSquared() > 1e-6f ? Vector2.Normalize(new Vector2(-grad.Y, grad.X)) : Vector2.UnitX;
+            Vector2 rightVec = new Vector2(tanDir.Y, -tanDir.X);
+            float zR = store.SampleHeight(Math.Clamp(standSeed.X + rightVec.X * standOff, 10f, w - 10f), Math.Clamp(standSeed.Y + rightVec.Y * standOff, 10f, h - 10f));
+            float zL = store.SampleHeight(Math.Clamp(standSeed.X - rightVec.X * standOff, 10f, w - 10f), Math.Clamp(standSeed.Y - rightVec.Y * standOff, 10f, h - 10f));
+            faceRight = zR >= zL;
+            Vector2 fFallback = faceRight ? rightVec : -rightVec;
+            Vector2 p0 = standSeed - tanDir * 70f + fFallback * standOff;
+            Vector2 p1 = standSeed + tanDir * 70f + fFallback * standOff;
+            qualityScore = -50f;
+            return new List<Vector2> {
+                new Vector2(Math.Clamp(p0.X, 40f, w - 40f), Math.Clamp(p0.Y, 40f, h - 40f)),
+                new Vector2(Math.Clamp(p1.X, 40f, w - 40f), Math.Clamp(p1.Y, 40f, h - 40f))
+            };
         }
 
         /// <summary>
