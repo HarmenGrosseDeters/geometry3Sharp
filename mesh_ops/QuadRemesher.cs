@@ -898,7 +898,7 @@ namespace gs
         /// </summary>
         internal static DMesh3 RemeshedCopy(DMesh3 mesh, double maxEdge, double featureAngle = -1)
         {
-            using var _dt = new DiagTimer("RemeshedCopy");
+            using var _dt = new DiagTimer("RemeshedCopy"); long tRc = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!(maxEdge * maxEdge > 0) || double.IsInfinity(maxEdge * maxEdge) || !mesh.IsClosed()) return null;
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
@@ -910,6 +910,7 @@ namespace gs
             rem.SetTargetEdgeLength(maxEdge);
             for (int k = 0; k < 20; ++k) rem.BasicRemeshPass();
             var result = new DMesh3(work, true);
+            lock (DiagStageLog) DiagStageLog.Add("RC," + mesh.TriangleCount + "," + maxEdge.ToString("G4", System.Globalization.CultureInfo.InvariantCulture) + "," + featureAngle.ToString("G3", System.Globalization.CultureInfo.InvariantCulture) + ",out" + result.TriangleCount + "," + ((System.Diagnostics.Stopwatch.GetTimestamp() - tRc) / (double)System.Diagnostics.Stopwatch.Frequency).ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
             return result.TriangleCount > 0 && result.IsClosed() ? result : null;
         }
 
