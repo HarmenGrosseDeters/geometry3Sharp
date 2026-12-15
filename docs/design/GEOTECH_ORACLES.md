@@ -137,3 +137,11 @@ The 4 m parting is an assumption, and the published 3 deg north-east dip is not 
 **Circularity:** the roof is chosen so that the real pit floor lies in coal, so a stripping-ratio or coal-volume check against this seam is a plausibility check, not a validation.
 `AssumedSeamTableTests` checks the table and, with `G3_REAL_TERRAIN=1`, that the pit minimum of the loaded block lies inside the seam (here: minimum -251 m NHN at the window edge, seam -206 .. -276 m NHN
 at that point; the window cuts the pit off, so this block does not reach the -325 m minimum).
+
+## 9. E3 candidate causes (pre-registered before the probe; E3 = beta 10 deg, D = 2, P2 gives N = 6.7 against the published 7.9)
+
+Published (Griffiths and Martin 2020 Table 2.2, beta = 10 deg, N = FS gamma H / s_u): D = 1.0: 14.2, 1.2: 11.9, 1.5: 9.7, 2.0: 7.9, 3.0: 6.5, 4.0: 6.0.
+- **H1 depth definition:** if the published D counts from the crest level (base at (D - 1) H below the toe), then our N at depth ratio D - 1 must match the published N at D. Confirmed if our N(1), N(2), N(3) match the published N(2), N(3), N(4) within 5 %; refuted if they do not.
+- **H2 failure mechanism:** if the critical mechanism of D = 2 is a deep base circle that our solver does not reproduce, then an independent Bishop critical-circle search (circles allowed down to the rigid base) must give N close to 7.9 while FE gives 6.7. If Bishop gives about 6.7, the FE agrees with LEM and the difference is in the reference or its definition.
+- **H3 reference value:** if both FE and the independent Bishop search give about 6.7 for D = 2 and about 6.4-6.5 for D = 3, the published D = 2 value is not reproducible with this geometry and the E3 verdict is "reference not reproduced", to be checked against Taylor's chart before any change to the solver.
+Series: P2, hMin 2.5 m (toe refined), D = 1, 1.5, 2, 3, 4, FE and Bishop. A cause only counts when the same probe reproduces D = 3 (N = 6.5) within 5 %, which it does (E2).

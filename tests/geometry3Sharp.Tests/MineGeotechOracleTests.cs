@@ -534,6 +534,23 @@ namespace geometry3Sharp.Tests
             }
         }
 
+
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void P2_E3_CandidateCauses_DepthSeries_FeAndBishop()
+        {
+            double H = 10.0, cu = 40.0, gamma = 20.0, beta = 10.0;
+            double run = H / Math.Tan(beta * Math.PI / 180.0);
+            foreach (double D in new[] { 1.0, 1.5, 2.0, 3.0, 4.0 }) {
+                double fe = EpGraded(H, beta, D, 2.5, 5.0, cu, gamma, 0.0, true);
+                double xCrest = 2 * H, toeZ = D * H, lz = (D + 1) * H;
+                Func<double, double> ground = x => x <= xCrest ? lz : x >= xCrest + run ? toeZ : lz - (x - xCrest) * H / run;
+                double lx = xCrest + run + 4 * H;
+                double bishop = BishopCriticalFs(ground, 0.0, lx, 0.0, gamma, cu, 0.0, lz * 0.8, lz * 4.0, step: 2.0, clipToDomain: true);
+                Console.WriteLine($"E3SERIES D={D}: N_FE {fe * gamma * H / cu:F2}  N_Bishop {bishop * gamma * H / cu:F2}");
+            }
+        }
+
         static TetMesh3 BuildBox(int nx, int ny, int nz, double lx, double ly, double lz)
         {
             var mesh = new TetMesh3();
