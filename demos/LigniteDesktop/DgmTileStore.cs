@@ -337,6 +337,14 @@ namespace LigniteDesktop
             return false;
         }
 
+        /// <summary> Grades a belt line again (up to 3 more passes) until its incline is within the belt limit; used after a belt was moved. </summary>
+        public void RepairProtectedLine(IReadOnlyList<Vector2> line)
+        {
+            double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
+            string tag = EarthworkTag;
+            for (int pass = 0; pass < 3 && line.Count >= 2 && TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) > limit; ++pass) TerrainPlanner.GradeBeltLine(this, line);
+            EarthworkTag = tag;
+        }
         List<int> EnforceProtectedLines(HashSet<int> touched)
         {
             var res = new List<int>(touched);
@@ -347,7 +355,11 @@ namespace LigniteDesktop
                 double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg * 0.5;
                 foreach (var line in _protectedLines) {
                     if (line.Count < 2 || !LineInTiles(line, touched) || TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) continue;
-                    res.AddRange(TerrainPlanner.GradeBeltLine(this, line));
+                    // one grading pass can leave a steep stretch (corridor and batter limits): repeat until the line is within the limit, so no observable state is above it
+                    for (int pass = 0; pass < 4; ++pass) {
+                        res.AddRange(TerrainPlanner.GradeBeltLine(this, line));
+                        if (TerrainPlanner.MaxGradeDeg(this, new List<Vector2>(line)) <= limit) break;
+                    }
                     ++ProtectedLineRepairs;
                 }
                 EarthworkTag = tag;
@@ -701,7 +713,7 @@ namespace LigniteDesktop
             var tag = EarthworkTag ?? "other";
             EarthworkBySource.TryGetValue(tag, out var acc);
             EarthworkBySource[tag] = (acc.cut + cutM3, acc.fill + fillM3);
-            return new List<int>(touched);
+            return EnforceProtectedLines(touched);   // stands, roads and ramps can also change the ground under a belt (invariant I2)
         }
 
         // ---- terrain edits with undo and the original surface (for the cut/fill difference map) ----

@@ -612,6 +612,7 @@ namespace LigniteDesktop
             void Add(string id, string msg) { if (msg != null) list.Add(new InvariantViolation(id, msg)); }
             Add("I1", CrawlerGrade(coord));
             Add("I2", BeltGeometry(net, store));
+            Add("I2b", BridgeIncline(net, store));
             Add("I4", MassConservation(coord, store, net));
             Add("I5", Capacity(coord, hours));
             Add("I6", StandOnPlanum(coord));
@@ -641,6 +642,25 @@ namespace LigniteDesktop
                 double g = TerrainPlanner.MaxGradeDeg(store, seg.Points);
                 if (g > limit) return $"{seg.Name}: incline {g:F1} deg (limit {limit:F1})";
                 if (Vector2.Distance(seg.Points[0], seg.From.Position) > 1f) return $"{seg.Name}: start gap {Vector2.Distance(seg.Points[0], seg.From.Position):F1} m";
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// I2b: the bridges that machines carry (BSW to spreader, loader bridge) are within the belt incline limit between the ground heights under their ends.
+        /// Their ends follow the machines, so only the machine moves can enforce it; this is the independent check.
+        /// </summary>
+        public static string BridgeIncline(ConveyorNetwork net, DgmTileStore store)
+        {
+            double tan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
+            foreach (var seg in net.Segments) {
+                if (seg.From == seg.To && !seg.Name.StartsWith("Beladegeraet")) continue;
+                if (!(seg.Name.StartsWith("Beladegeraet") || seg.Name.StartsWith("BSW ->")) || seg.Points == null || seg.Points.Count < 2) continue;
+                Vector2 a = seg.Points[0], b = seg.Points[seg.Points.Count - 1];
+                double len = Vector2.Distance(a, b);
+                if (len < 1.0) continue;
+                double dz = Math.Abs(store.SampleHeight(a.X, a.Y) - store.SampleHeight(b.X, b.Y));
+                if (dz / len > tan) return $"{seg.Name}: height difference {dz:F1} m over {len:F1} m";
             }
             return null;
         }

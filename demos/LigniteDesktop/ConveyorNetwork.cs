@@ -699,7 +699,7 @@ namespace LigniteDesktop
                 bench.Points[i] = new Vector2(Math.Clamp(p.X, 60f, w - 60f), Math.Clamp(p.Y, 60f, h - 60f));
             }
             bench.RecomputeLength();
-            if (store != null) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, bench.Points));
+            if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, bench.Points)); store.RepairProtectedLine(bench.Points); }
             bench.From.Position = bench.Points[0];   // invariant I2: the nodes move with the belt ends, no gap
             bench.To.Position = bench.Points[bench.Points.Count - 1];
             if (store != null) bench.From.ElevationM = store.SampleHeight(bench.Points[0].X, bench.Points[0].Y);
@@ -740,7 +740,7 @@ namespace LigniteDesktop
             seg.RecomputeLength();
             ConveyorNode targetBsw = (!string.IsNullOrEmpty(spreaderId) && BswBySpreaderId.TryGetValue(spreaderId, out var bn)) ? bn : TripperBsw;
             var link = targetBsw != null ? Segments.FirstOrDefault(s => s.From == Bandverteiler && s.To == targetBsw) : null;
-            if (store != null) _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points));
+            if (store != null) { _pendingTouchedTiles.AddRange(TerrainPlanner.GradeBeltLine(store, seg.Points)); store.RepairProtectedLine(seg.Points); }
             if (link != null && link.Points.Count >= 2) {
                 // invariant I2 at the point of change: the link belt is laid again to the new bench start and graded, never left on the old route
                 Vector2 from = link.Points[0];
