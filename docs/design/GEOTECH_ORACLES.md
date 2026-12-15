@@ -349,3 +349,13 @@ E1, hMin 0.3125, hMax 2.5, B, cap 4000, stall off: **F = 0.7713 (+0.7 %)**, 940 
 **15.2 Default of the P2 solver (it is not wired into the UI; the old behaviour stays reachable by explicit arguments).** A cap must never lower the reported factor silently. New defaults: criterion B on (X = 50), stall rule off, and a trial that exhausts the cap without B or the residual deciding is retried once with the cap multiplied by `capRaiseFactor` (default 4). Result fields: `IterationLimited` is true when the last converged trial used more than 75 % of the cap applied to it (the factor may still be low); when it used more than 90 %, the result is refused (`Ok = false`, message names the cap). Tests with explicit arguments keep their old behaviour; the Nightly P2 tests that use defaults are rerun and any change is reported.
 
 **15.3 Then:** a non-circular limit-equilibrium reference (Spencer, own code, from the paper) for the E5 case, to see whether the remaining scatter of about 1.5 % between meshes is within what a second method says is the uncertainty of the case.
+
+### 15.4 Result of 15.1 (one run; cap 4000, criterion B, stall off; hMax 5, domain 4H/8H)
+
+| Case (published N) | hMin 2.5 | hMin 1.25 | cap 1000 (section 9) |
+|---|---|---|---|
+| D = 2 (7.9, ref 1.58) | 1.6320 (+3.3 %), 3156 it | **1.6625 (+5.2 %)**, 3788 it | 1.609 / 1.640 |
+| D = 3 (6.5, ref 1.30) | 1.3426 (+3.3 %), 3285 it | 1.3273 (+2.1 %), 1730 it | 1.335 / 1.320 |
+| D = 4 (6.0, ref 1.20) | 1.2359 (+3.0 %), 2891 it | 1.2359 (+3.0 %), 1003 it | 1.228 |
+
+Prediction met: every value is at or above the cap-1000 value. **But D = 2 on the registered hMax 5 mesh at H/8 is +5.2 % at cap 4000, outside the registered 5 %: the earlier pass (+3.8 %) was a cap artefact, retracted. E3 (D = 2) is MISSED at the registered mesh by 0.2 points** (with hMax 2.5 the same level is +4.3 %, 14.7, inside, but that is the redefined mesh). D = 3 (E2) and D = 4 stay inside 5 % at both levels; their iteration counts (1730, 1003 at H/8) are below the cap for the finer level, the coarse levels used 2891-3285 of 4000 so remain possibly slightly low. Caveat: the D = 2 coarse level needing 3156-3788 iterations means a cap of 4000 is itself close for this case; the next section's default raises the cap and refuses results that sit near it.

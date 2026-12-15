@@ -1586,6 +1586,8 @@ namespace LigniteDesktop
         /// <summary> "index" for the heuristic yield-fraction rule of <see cref="SlopeStability3D.EvaluateFemSsr"/>, "elasto-plastic" for <see cref="SlopeStability3D.EvaluateFemSsrElastoPlastic"/> </summary>
         public string Method { get; set; } = "index";
         public int Iterations { get; set; }
+        /// <summary> the last converged trial used most of the iteration cap, so the factor may be lower than the true limit (P2 solver) </summary>
+        public bool IterationLimited { get; set; }
         public int YieldedTets { get; set; }
         public int TotalTets { get; set; }
         public double MaxDisplacementM { get; set; }
@@ -2353,7 +2355,7 @@ namespace LigniteDesktop
         /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
-            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = true, double failureDisplacementFactor = 0.0)
+            int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4)
         {
             var res = new FemSsrResult { TotalTets = mesh?.Tets.Count ?? 0, Method = "elasto-plastic-p2" };
             if (mesh == null || mesh.Vertices.Count == 0 || mesh.Tets.Count == 0) { res.Error = "Empty tet mesh."; return res; }
@@ -2465,14 +2467,15 @@ namespace LigniteDesktop
 
             var sig = new double[nt * 24]; var disp = new double[ndof];
             var rFree = new double[freeCount]; var dFree = new double[freeCount]; var fInt = new double[ndof]; var elemF = new double[nt * 30];
-            bool Trial(double F, out int iters, out int yielded, out double maxDisp)
+            int capNow = maxIterations; bool capHit = false;
+            bool TrialOnce(double F, out int iters, out int yielded, out double maxDisp)
             {
                 Array.Clear(sig, 0, sig.Length); Array.Clear(disp, 0, disp.Length);
                 iters = 0; yielded = 0; maxDisp = 0.0; double rnMark = double.MaxValue;
                 double sEl = 0.0; var sHist = new List<double>();   // criterion B (docs section 14), only used when failureDisplacementFactor > 0
                 var alpha = new double[nt]; var kk = new double[nt];
                 for (int c = 0; c < nt; ++c) { double tp = tanPhi[c] / F, den = Math.Sqrt(9.0 + 12.0 * tp * tp); alpha[c] = tp / den; kk[c] = 3.0 * (cohe[c] / F) / den; }
-                for (int it = 1; it <= maxIterations; ++it) {
+                for (int it = 1; it <= capNow; ++it) {
                     iters = it;
                     Array.Clear(fInt, 0, ndof);
                     System.Threading.Tasks.Parallel.For(0, nt, c => {
@@ -2552,23 +2555,38 @@ namespace LigniteDesktop
                     });
                     yielded = yieldedNow;
                 }
+                capHit = true;
                 return false;
+            }
+            int lastCap = maxIterations;
+            bool Trial(double F, out int iters, out int yielded, out double maxDisp)
+            {
+                capNow = maxIterations; capHit = false;
+                bool ok = TrialOnce(F, out iters, out yielded, out maxDisp);
+                if (!ok && capHit && capRaiseFactor > 1) {   // the cap ended the trial without B or the stall rule deciding: it must not lower the factor silently
+                    capNow = maxIterations * capRaiseFactor; capHit = false;
+                    ok = TrialOnce(F, out iters, out yielded, out maxDisp);
+                }
+                lastCap = capNow;
+                return ok;
             }
 
             double lo = 0.2, hi = 8.0;
             if (!Trial(lo, out int itLo, out int yLo, out double dLo)) { res.Error = $"Does not converge even at F = {lo}"; res.StrengthReductionFactor = lo; res.Iterations = itLo; res.SolveMs = sw.Elapsed.TotalMilliseconds; return res; }
-            int lastY = yLo; double lastD = dLo; int lastIt = itLo;
+            int lastY = yLo; double lastD = dLo; int lastIt = itLo, lastItCap = lastCap;
             if (Trial(hi, out int itHi, out int yHi, out double dHi)) {   // the bracket must contain the failure: stable even at the upper bound
                 sw.Stop(); res.StrengthReductionFactor = hi; res.YieldedTets = yHi; res.MaxDisplacementM = dHi; res.Iterations = itHi; res.SolveMs = sw.Elapsed.TotalMilliseconds;
                 res.Converged = true; res.Ok = true; res.Error = $"stable at the upper bound F = {hi}; the factor is only a lower bound"; return res;
             }
             while (hi - lo > fTol) {
                 double mid = 0.5 * (lo + hi);
-                if (Trial(mid, out int it, out int y, out double md)) { lo = mid; lastY = y; lastD = md; lastIt = it; } else hi = mid;
+                if (Trial(mid, out int it, out int y, out double md)) { lo = mid; lastY = y; lastD = md; lastIt = it; lastItCap = lastCap; } else hi = mid;
             }
             sw.Stop();
             res.StrengthReductionFactor = lo; res.YieldedTets = lastY; res.MaxDisplacementM = lastD; res.Iterations = lastIt;
             res.SolveMs = sw.Elapsed.TotalMilliseconds; res.Converged = true; res.Ok = true;
+            if (lastIt > 0.9 * lastItCap) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor {lo:F3} may be low because of the iteration cap"; }
+            else if (lastIt > 0.75 * lastItCap) { res.IterationLimited = true; res.Error = $"iteration-limited: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor may still be low"; }
             return res;
         }
 
