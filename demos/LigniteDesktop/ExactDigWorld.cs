@@ -79,18 +79,20 @@ namespace LigniteDesktop
     /// <summary>
     /// Exact Boolean digging on the 1 m height grid of a <see cref="DgmTileStore"/>. The ground is a uniform 2D grid of chunk columns of
     /// <see cref="ChunkCells"/> x <see cref="ChunkCells"/> cells; each chunk is a closed solid (the terrain top surface, side walls, flat bottom at ZMin) built lazily from the grid.
-    /// Adjacent chunks share their border sample column. A cut is the exact difference chunk solid minus the cutter solid
-    /// (<see cref="ExactMeshBoolean"/> with SafeRounding: the inputs are closed by construction, so the verification and repair stages of the
-    /// SolidBooleanPipeline would only add time) for every chunk the cutter's bounding box meets, in parallel; the cut is atomic: if one chunk
-    /// is refused or not clean, none is committed and the caller falls back to the height grid. The grid is updated from the result (highest surface
-    /// above every cell), so renderer, planner, flow and volumes keep consuming it. A chunk whose cells were changed by something else (dumps, grid cuts)
-    /// is rebuilt from the grid (hash check), which drops its 3D detail.
+    /// Adjacent chunks share their border sample column, and their seam faces stay identical vertex for vertex. A cut is the exact difference chunk solid
+    /// minus the cutter solid (<see cref="ExactMeshBoolean"/> with SafeRounding off: the nearest double of every exact point, then the seams made identical
+    /// and the rounding repaired with the seam vertices fixed; docs/design/LIGNITE_EXACT_DIG.md) for every chunk that can hold ground above the cut floor, in
+    /// parallel. The cut is atomic: a cut that would leave ground overhanging it is refused (nothing changes, no grid fall-back); a cut whose result is not
+    /// clean or whose seams disagree commits nothing here and the caller falls back to the height grid (counted). The grid is updated from the result
+    /// (highest surface at every sample), so renderer, planner, flow and volumes keep consuming it. A chunk whose cells were changed by something else
+    /// (dumps, grid cuts) is rebuilt from the grid (hash check), which drops its 3D detail.
     /// </summary>
     public sealed class ExactDigWorld
     {
-        public static int ChunkCells = 16;   // measured on the Hambach replay (benchmarks/TerrainDigBenchmark): 64 m 125 ms, 32 m 65 ms, 16 m 42 ms, 8 m 38 ms mean per cut
-        /// <summary> exact self-intersection check of every cut chunk (the rounding of the exact points to doubles could in principle make one) </summary>
-        public static bool CheckSelfIntersections = true;
+        public static int ChunkCells = 16;
+        /// <summary> tests only: called with ("result", cx, cy, mesh) for every changed chunk right after the Booleans, and ("extra", cx, cy, mesh) for a
+        /// neighbour outside the cut before its repair, so a test can break one and see the cut fall back </summary>
+        internal Action<string, int, int, DMesh3> TestHook;   // measured on the Hambach replay (benchmarks/TerrainDigBenchmark): 64 m 125 ms, 32 m 65 ms, 16 m 42 ms, 8 m 38 ms mean per cut
 
         sealed class Chunk
         {
@@ -552,7 +554,11 @@ namespace LigniteDesktop
             // that one side imprinted where the cutter only touched the other (it lies exactly on a seam edge there) is added to the other side by an exact
             // edge split. What still differs is rejected by the seam check.
             if (Array.TrueForAll(errors, e => e == null))
+            {
+                for (int i = 0; i < work.Count; ++i)
+                    if (changed[i] && errors[i] == null) TestHook?.Invoke("result", work[i].cx, work[i].cy, results[i]);
                 rec.SeamSplits = UnifySeams(work, chunks, results, changed, extra, seamSnaps);
+            }
             // 3. the rounding repair with every seam vertex fixed, in two stages (RepairAndCheck): first only the seam's own edges locked, kept if clean and
             // every seam face is unchanged; else again from the copy with every edge at a seam vertex locked (fixed vertices alone are not enough: contracting
             // an edge from a vertex a fraction of a millimetre off the seam into a seam vertex can turn the sliver next to it into a new seam triangle in one
@@ -574,6 +580,7 @@ namespace LigniteDesktop
             string extraError = null;
             foreach (var kv in extra) {   // neighbours outside the cut that got a snap or a split: the same repair and check
                 int ecx = (int)(uint)(kv.Key & 0xffffffff), ecy = (int)(kv.Key >> 32);
+                TestHook?.Invoke("extra", ecx, ecy, kv.Value);
                 string why = RepairAndCheck(kv.Value, SeamTest(ecx, ecy), SeamPlanes(ecx, ecy), _store.ZMin, out _, out _, out _, out _);
                 if (why.Length > 0) extraError ??= $"neighbour chunk ({ecx},{ecy}) outside the cut: {why}";
             }
@@ -810,7 +817,8 @@ namespace LigniteDesktop
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
             // cut 38831 of the 480 h replay)
-            bool keep = repair.RemainingIntersections == 0 && !repair.ScaleNotFinite && !repair.OutsideRange && OverhangArea(res, zBottom) <= foldBefore + OverhangToleranceM2;
+            bool keep = repair.RemainingIntersections == 0 && !repair.ScaleNotFinite && !repair.OutsideRange && OverhangArea(res, zBottom) <= foldBefore + OverhangToleranceM2
+                && (MeshRobustRepair.FindDefects(res, false) & ~MeshRobustRepair.Defects.DegenerateTriangles) == MeshRobustRepair.Defects.None;   // (else stage 2 gets its chance)
             for (int i = 0; keep && i < planes.Length; i++) {
                 var f = SeamFace(res, planes[i].xAxis, planes[i].v);
                 keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);

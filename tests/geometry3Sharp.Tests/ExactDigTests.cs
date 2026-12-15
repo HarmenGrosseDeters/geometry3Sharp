@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -162,53 +163,61 @@ namespace geometry3Sharp.Tests
             Assert.True(r.ExactRemovedM3 > 1000);
         }
 
-        [Fact]
-        public void CutterTouchingTheNeighbourOnly_ImprintIsAddedToTheNeighbourSeam()
+        static readonly (double px, double py, double a, double h)[] ImprintCuts = {
+            (475.13438625500277, 476.6181715329262, 0.3365896687547628, 0.030465900493537028),
+            (475.13438625500277, 476.6181715329262, 0.3915214697418369, 0.032009443120569664),
+            (475.13438625500277, 476.6181715329262, 0.44954035598297615, 0.02897591940126192),
+            (475.13438625500277, 476.6181715329262, 0.5014921947855, 0.023004720143044704),
+            (475.13438625500277, 476.6181715329262, 0.5415016350715893, 0.030239339634421904),
+            (475.13438625500277, 476.6181715329262, 0.5959803143404332, 0.03576929516939879),
+            (475.13438625500277, 476.6181715329262, 0.6615189046792308, 0.029073463827405808),
+            (475.13438625500277, 476.6181715329262, 0.7136658323340423, 0.05163028435438419),
+            (475.13438625500277, 476.6181715329262, 0.8109264010428108, 0.046552958645649706),
+            (475.13438625500277, 476.6181715329262, 0.8980323183341101, 0.02885678908780999),
+            (476.52681451031344, 482.45436408919204, 0.3365896687547628, 0.03918589522139444),
+            (476.52681451031344, 482.45436408919204, 0.40896145919755167, 0.047806302559937494),
+            (476.52681451031344, 482.45436408919204, 0.4985740643174267, 0.032132356536170636),
+            (476.52681451031344, 482.45436408919204, 0.556838777389768, 0.037541061080312854),
+            (476.52681451031344, 482.45436408919204, 0.6259208995503937, 0.023525866090564927),
+            (476.52681451031344, 482.45436408919204, 0.6669726317315235, 0.025531980640502636),
+            (476.52681451031344, 482.45436408919204, 0.7120365930125289, 0.05189430847898792),
+            (476.52681451031344, 482.45436408919204, 0.8098252099705046, 0.04720853183800752),
+            (476.52681451031344, 482.45436408919204, 0.8982422736465197, 0.046319292796458716),
+            (476.52681451031344, 482.45436408919204, 0.9848808592394372, 0.025768586456202242),
+            (477.91924276562406, 488.29055664545785, 0.3365896687547628, 0.0244011788793845),
+            (477.91924276562406, 488.29055664545785, 0.3793920265135318, 0.05038422193908329),
+            (477.91924276562406, 488.29055664545785, 0.47416047039169834, 0.026468606506226868),
+            (477.91924276562406, 488.29055664545785, 0.5210976834041521, 0.026673808851127422),
+            (477.91924276562406, 488.29055664545785, 0.5684453011064068, 0.050934114433794336)
+        };
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CutterTouchingTheNeighbourOnly_ImprintIsAddedToTheNeighbourSeam(bool mirrorX, bool mirrorY = false)
         {
             // a stand sweeping strips on one floor, three passes 6 m apart (like the planner's pendulum): the 25th cut's cutter crosses a micrometre bump of
             // one chunk next to a seam but only touches the old floor of the neighbour, so the Boolean imprints a seam vertex on one side only. It lies exactly
-            // on the neighbour's seam edge; the exact split there makes both seams identical (before: "seam mismatch").
+            // on the neighbour's seam edge; the exact split there makes both seams identical (before: "seam mismatch"). Mirrored about a seam (x or y =
+            // 512.5) the imprint is on the other chunk of the pair, which the seam step visits second: both directions of the split are covered (mirrorY
+            // kept as a parameter for probing; the y mirror keeps the imprint on the first side).
             var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             double span = store.ZMax - store.ZMin;
             var touched = new HashSet<int>();
             for (int y = 400; y < 640; ++y)
                 for (int x = 400; x < 640; ++x)
-                    store.ApplyCutHeight(x, y, 49.4 + 0.3 * (1 + Math.Sin(0.7 * x + 0.3 * y)) * (0.5 + 0.5 * Math.Cos(1.3 * y - 0.2 * x)), span, touched, out _, book: false);
+                    store.ApplyCutHeight(mirrorX ? 1024 - x : x, mirrorY ? 1024 - y : y, 49.4 + 0.3 * (1 + Math.Sin(0.7 * x + 0.3 * y)) * (0.5 + 0.5 * Math.Cos(1.3 * y - 0.2 * x)), span, touched, out _, book: false);
             double floor = 48.388174517959435;
-            var cuts = new (double px, double py, double a, double h)[] {
-                (475.13438625500277, 476.6181715329262, 0.3365896687547628, 0.030465900493537028),
-                (475.13438625500277, 476.6181715329262, 0.3915214697418369, 0.032009443120569664),
-                (475.13438625500277, 476.6181715329262, 0.44954035598297615, 0.02897591940126192),
-                (475.13438625500277, 476.6181715329262, 0.5014921947855, 0.023004720143044704),
-                (475.13438625500277, 476.6181715329262, 0.5415016350715893, 0.030239339634421904),
-                (475.13438625500277, 476.6181715329262, 0.5959803143404332, 0.03576929516939879),
-                (475.13438625500277, 476.6181715329262, 0.6615189046792308, 0.029073463827405808),
-                (475.13438625500277, 476.6181715329262, 0.7136658323340423, 0.05163028435438419),
-                (475.13438625500277, 476.6181715329262, 0.8109264010428108, 0.046552958645649706),
-                (475.13438625500277, 476.6181715329262, 0.8980323183341101, 0.02885678908780999),
-                (476.52681451031344, 482.45436408919204, 0.3365896687547628, 0.03918589522139444),
-                (476.52681451031344, 482.45436408919204, 0.40896145919755167, 0.047806302559937494),
-                (476.52681451031344, 482.45436408919204, 0.4985740643174267, 0.032132356536170636),
-                (476.52681451031344, 482.45436408919204, 0.556838777389768, 0.037541061080312854),
-                (476.52681451031344, 482.45436408919204, 0.6259208995503937, 0.023525866090564927),
-                (476.52681451031344, 482.45436408919204, 0.6669726317315235, 0.025531980640502636),
-                (476.52681451031344, 482.45436408919204, 0.7120365930125289, 0.05189430847898792),
-                (476.52681451031344, 482.45436408919204, 0.8098252099705046, 0.04720853183800752),
-                (476.52681451031344, 482.45436408919204, 0.8982422736465197, 0.046319292796458716),
-                (476.52681451031344, 482.45436408919204, 0.9848808592394372, 0.025768586456202242),
-                (477.91924276562406, 488.29055664545785, 0.3365896687547628, 0.0244011788793845),
-                (477.91924276562406, 488.29055664545785, 0.3793920265135318, 0.05038422193908329),
-                (477.91924276562406, 488.29055664545785, 0.47416047039169834, 0.026468606506226868),
-                (477.91924276562406, 488.29055664545785, 0.5210976834041521, 0.026673808851127422),
-                (477.91924276562406, 488.29055664545785, 0.5684453011064068, 0.050934114433794336)
-            };
             int splits = 0;
-            foreach (var (px, py, a, h) in cuts) {
-                store.Carve(px, py, a, h, h, 8.0, 70.0, floor, 9.0, 0.78, out _);
+            foreach (var (px, py, a, h) in ImprintCuts) {
+                double mpx = mirrorX ? 1025 - px : px, mpy = mirrorY ? 1025 - py : py;
+                double ma = mirrorX ? Math.PI - a : mirrorY ? -a : a;
+                store.Carve(mpx, mpy, ma, h, h, 8.0, 70.0, floor, 9.0, 0.78, out _);
                 var r = store.DigLog[^1];
-                Assert.True(r.Clean, r.ToString());
+                Assert.True(r.Clean, r.ToString() + " " + r.Reason);
                 splits += r.SeamSplits;
             }
+            _out.WriteLine($"splits {splits}");
             Assert.True(splits >= 1);
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
         }
@@ -302,6 +311,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, b.SeamMismatches);
             Assert.True(store.ExactWorld.ResyncedChunks > resynced);
             Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
+        }
+
+        [Fact]
+        public void CutWithABrokenChunkResult_FallsBackToTheGrid_AndCommitsNoChunk()
+        {
+            // a chunk result that is not clean (here: one triangle taken out after the Boolean, through the test hook) makes the whole cut fall back to the
+            // height grid: no chunk is committed, the grid is lowered, the fall-back is counted and named
+            var store = RoughStore();
+            var before = new Dictionary<(int, int), DMesh3>();
+            for (int cy = 29; cy <= 33; ++cy)
+                for (int cx = 30; cx <= 33; ++cx) before[(cx, cy)] = store.EnsureExactWorld().ChunkMesh(cx, cy);
+            bool broke = false;
+            store.EnsureExactWorld().TestHook = (stage, cx, cy, m) => { if (stage == "result" && !broke) { m.RemoveTriangle(m.TriangleIndices().First()); broke = true; } };
+            double h0 = store.CellHeight(510, 504);
+            store.Carve(500, 504, 0.0, 0.2, 0.2, 5.0, 20.0, 47.0, 10.0, 0.0, out double removed);
+            var r = store.DigLog[^1];
+            _out.WriteLine(r.ToString() + " " + r.Reason);
+            Assert.True(broke);
+            Assert.True(r.FellBack, r.ToString());
+            Assert.Equal(DigMode.HeightGrid, r.UsedMode);
+            Assert.Equal(1, store.FallbackCuts);
+            Assert.StartsWith("chunk (", store.LastFallbackReason);
+            Assert.True(removed > 100 && store.CellHeight(510, 504) < h0 - 1.0, $"{removed} m3, {h0} -> {store.CellHeight(510, 504)}");
+            store.ExactWorld.TestHook = null;
+            foreach (var kv in before) {
+                // nothing of the Boolean was committed: an untouched chunk is the same object, a chunk under the grid cut is rebuilt from the grid
+                DMesh3 now = store.ExactWorld.ChunkMesh(kv.Key.Item1, kv.Key.Item2);
+                Assert.True(ReferenceEquals(now, kv.Value) || now.TriangleCount == 4 * ExactDigWorld.ChunkCells * ExactDigWorld.ChunkCells + 8 * ExactDigWorld.ChunkCells, $"chunk {kv.Key}");
+            }
+        }
+
+        [Fact]
+        public void ChunkResultsThatDisagreeOnASeam_AreNotCommitted()
+        {
+            // the seam check is the last guard: one seam vertex of one chunk's result moved 1 mm off the seam plane (test hook) leaves the seams different;
+            // the cut is counted as a seam mismatch and falls back
+            var store = RoughStore();
+            bool moved = false;
+            store.EnsureExactWorld().TestHook = (stage, cx, cy, m) => {
+                if (stage != "result" || moved || cx != 31) return;
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d q = m.GetVertex(v);
+                    if (q.x == 512.5 && q.y > 497 && q.y < 511 && q.z > 47.5) { m.SetVertex(v, new Vector3d(512.499, q.y, q.z)); moved = true; return; }
+                }
+            };
+            store.Carve(500, 504, 0.0, 0.2, 0.2, 5.0, 20.0, 47.0, 10.0, 0.0, out _);
+            var r = store.DigLog[^1];
+            _out.WriteLine(r.ToString() + " " + r.Reason);
+            Assert.True(moved);
+            Assert.True(r.FellBack, r.ToString());
+            Assert.True(r.SeamMismatches > 0);
+            Assert.Contains("seam mismatch", r.Reason);
         }
 
         [Fact]

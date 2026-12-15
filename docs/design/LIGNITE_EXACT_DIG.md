@@ -41,6 +41,6 @@ The planner (`AutoMineCoordinator`) cuts every terrace from its floor up to the 
 
 ## 6. Limits
 
-- Ground above a station's reach is not dug from that station (strips skipped); with the demo's default stations on the Hambach block most strips are skipped (section 4 of the benchmark README). The grid mode still shaves the top `window` metres of a column, which can be above the reach: the invariant is enforced in the exact mode only.
+- Ground above a station's reach is not dug from that station, in either dig mode: the planner (`AutoExcavatorUnit`) sets each cut's top to the station's reach top (stand + high window) and skips a strip whose grid samples already show ground above it (`ExactDigWorld.CertainlyOverhangs`, counted as skipped strips). This follows the owner's decision of 2026-12-15 07:40 Berlin: benches are cut no higher than the reach, top-down, and the demo never allows a physically impossible state. With the demo's default stations on the Hambach block many strips are skipped (section 4 of the benchmark README): the pit design must plan higher benches. The refusal of a cut that would leave an overhang (section 5) exists in the exact mode only; the height grid cannot hold an overhang.
 - A rebuild from the grid drops the 3D detail of the rebuilt chunks (counted).
 - The booking samples one line per 1 m2 cell; per cut it differs from the exact volume by up to a few % on small cuts.
