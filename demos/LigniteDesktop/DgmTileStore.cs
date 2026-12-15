@@ -463,7 +463,7 @@ namespace LigniteDesktop
             removedM3 = 0;
             var touched = new HashSet<int>();
             tanBatter = Math.Min(tanBatter, FaceLimitTan(px, py, floorZ, maxWindow));   // invariant I10: no cut face steeper than the stable limit
-            if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
+            if (Tiles == null || !(maxVolumeM3 > 0.0) || !double.IsFinite(floorZ) || !double.IsFinite(maxWindow) || !double.IsFinite(px) || !double.IsFinite(py) || !double.IsFinite(rOut) || !double.IsFinite(rIn) || !double.IsFinite(axis) || !double.IsFinite(lo) || !double.IsFinite(hi) || double.IsNaN(tanBatter)) return new List<int>();   // invariant I7: no non-finite input reaches the ground or the books
             double rMax = rOut + (tanBatter > 0.05 ? Math.Min(maxWindow / tanBatter, 80.0) : 0);
             int x0 = Math.Max(0, (int)Math.Floor(px - rMax - 1)), x1 = Math.Min((int)WidthMetres - 1, (int)Math.Ceiling(px + rMax + 1));
             int y0 = Math.Max(0, (int)Math.Floor(py - rMax - 1)), y1 = Math.Min((int)HeightMetres - 1, (int)Math.Ceiling(py + rMax + 1));
@@ -541,7 +541,7 @@ namespace LigniteDesktop
         {
             heightM = 0;
             placedLooseM3 = 0;
-            if (volume > 0) SpoilRequestedLooseM3 += volume;
+            if (volume > 0 && double.IsFinite(volume)) SpoilRequestedLooseM3 += volume;   // an infinite volume must not reach the request book (I7)
             var touched = new HashSet<int>();
             if (Tiles == null || !(volume >= 1.0) || !double.IsFinite(volume) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
             heightM = Math.Pow(3.0 * volume * tanRepose * tanRepose / Math.PI, 1.0 / 3.0);
@@ -599,7 +599,7 @@ namespace LigniteDesktop
         public List<int> DumpTerrace(double cx, double cy, double targetZ, double volume, double tanRepose, out double placedLooseM3)
         {
             placedLooseM3 = 0;
-            if (volume > 0) SpoilRequestedLooseM3 += volume;
+            if (volume > 0 && double.IsFinite(volume)) SpoilRequestedLooseM3 += volume;   // an infinite volume must not reach the request book (I7)
             var touched = new HashSet<int>();
             if (Tiles == null || !(volume >= 0.5) || !double.IsFinite(volume) || !double.IsFinite(targetZ) || !double.IsFinite(cx) || !double.IsFinite(cy)) return new List<int>();   // invariant I7
 
@@ -743,6 +743,8 @@ namespace LigniteDesktop
             cutM3 = 0.0; fillM3 = 0.0;
             var touched = new HashSet<int>();
             if (Tiles == null || centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
+            if (!double.IsFinite(halfWidthM) || !double.IsFinite(tanCut) || !double.IsFinite(tanFill)) return new List<int>();   // invariant I7
+            for (int ci = 0; ci < centre.Count; ++ci) if (!double.IsFinite(zAtVertex[ci]) || !float.IsFinite(centre[ci].X) || !float.IsFinite(centre[ci].Y)) return new List<int>();
             double reach = halfWidthM + maxBatterM;
             double span = Math.Max(1.0, ZMax - ZMin);
             double tc = Math.Max(0.05, tanCut), tf = Math.Max(0.05, tanFill);

@@ -1393,6 +1393,12 @@ namespace geometry3Sharp.Tests
             store.DumpTerrace(500.0, 500.0, double.NaN, 1000.0, 0.7, out _);
             store.DumpTerrace(500.0, 500.0, 300.0, double.NaN, 0.7, out _);
             store.DumpHeap(500.0, 500.0, double.NaN, 0.7, out _, out _);
+            store.DumpHeap(500.0, 500.0, double.PositiveInfinity, 0.7, out _, out _);
+            store.DumpTerrace(500.0, 500.0, 300.0, double.PositiveInfinity, 0.7, out _);
+            store.GradeCorridor(new List<Vector2> { new Vector2(500f, 500f) }, new List<double> { double.NaN }, 20.0, 0.5, 0.5, out _, out _);
+            Assert.True(double.IsFinite(store.SpoilRequestedLooseM3), "an infinite volume reached the request book");
+            Assert.True(SpreaderAgent.LimitReposeToStableFace(26.0, double.NaN) <= 10.0);   // NaN height: the floor, not the repose angle
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(double.NaN, 100.0, 100.0, 100.0));
             Assert.Null(MineInvariants.FiniteNonNegative(store));
         }
 

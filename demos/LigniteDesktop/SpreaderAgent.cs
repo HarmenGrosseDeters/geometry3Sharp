@@ -46,7 +46,7 @@ namespace LigniteDesktop
 
         /// <summary> I10 for made ground: the outer slope of a heap is at most the stable face angle of its own height (PitSlopeSizing.DumpFaceDeg; 0 = no angle holds, then the 10 degree floor, as for cut faces) </summary>
         public static double LimitReposeToStableFace(double reposeDeg, double faceHeightM)
-            => Math.Min(reposeDeg, Math.Min(65.0, Math.Max(PitSlopeSizing.DumpFaceDeg(faceHeightM), 10.0)));
+            => double.IsNaN(faceHeightM) ? Math.Min(reposeDeg, 10.0) : Math.Min(reposeDeg, Math.Min(65.0, Math.Max(PitSlopeSizing.DumpFaceDeg(faceHeightM), 10.0)));   // no height known: the floor, never the steeper repose angle
 
         /// <summary> height of the dump face at the discharge point: the target level above the lowest ground within 40 m (the toe the outer slope runs down to) </summary>
         public static double DumpFaceHeightM(DgmTileStore store, double x, double y, double targetZ)
@@ -418,6 +418,7 @@ namespace LigniteDesktop
         {
             double bridgeTan = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0);
             double incNew = Math.Abs(candSpZ - candBswZ) / Math.Max(1.0, BridgeLengthM), incCur = Math.Abs(spZ - bswZ) / Math.Max(1.0, BridgeLengthM);
+            if (double.IsNaN(incNew)) return false;   // no height known: no move
             return !(incNew > bridgeTan && incNew > incCur);
         }
 
