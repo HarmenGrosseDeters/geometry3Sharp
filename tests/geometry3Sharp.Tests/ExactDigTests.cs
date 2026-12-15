@@ -415,6 +415,67 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SeamPointNextToAChunkCorner_IsSnappedOntoTheCornerVertex()
+        {
+            // the cutter passes 1.8e-10 m from a chunk corner: one chunk's result has a seam vertex that close to its corner vertex, the other chunk has
+            // nothing there (Hambach, cut 29810 of the 480 h replay). The edge split cannot place it (too close to the edge's end), so the point is
+            // snapped onto the corner vertex, which never moves (it is on the other seam plane too); the test hook puts such a point into one result
+            var store = RoughStore();
+            bool put = false;
+            store.EnsureExactWorld().TestHook = (stage, cx, cy, m) => {
+                if (stage != "result" || put || cx != 31 || cy != 31) return;
+                foreach (int c in m.VertexIndices()) {
+                    Vector3d q = m.GetVertex(c);
+                    if (q.x != 512.5 || q.y != 512.5) continue;
+                    foreach (int e in m.VtxEdgesItr(c)) {
+                        int o = m.edge_other_v(e, c);
+                        Vector3d p = m.GetVertex(o);
+                        if (p.y != 512.5 || p.x >= 512.5) continue;
+                        double t = 1.8e-10 / (512.5 - p.x);
+                        if (m.SplitEdge(c, o, out DMesh3.EdgeSplitInfo info) != MeshResult.Ok) continue;
+                        m.SetVertex(info.vNew, new Vector3d(512.5 + (p.x - 512.5) * t, 512.5, q.z + (p.z - q.z) * t));
+                        put = true;
+                        return;
+                    }
+                }
+            };
+            store.Carve(508, 508, 0.8, 0.3, 0.3, 3.0, 12.0, 47.0, 10.0, 0.0, out _);
+            var r = store.DigLog[^1];
+            _out.WriteLine(r.ToString() + " " + r.Reason + $" snaps {r.SeamSnaps}");
+            Assert.True(put);
+            Assert.True(r.Clean, r.ToString() + " " + r.Reason);
+            Assert.True(r.SeamSnaps > 0);
+            foreach (var (a, b, xAxis, v) in new[] { ((31, 31), (31, 32), false, 512.5), ((31, 31), (32, 31), true, 512.5), ((32, 31), (32, 32), false, 512.5), ((31, 32), (32, 32), true, 512.5) })
+                Assert.True(ExactDigWorld.SeamsAgree(store.ExactWorld.ChunkMesh(a.Item1, a.Item2), store.ExactWorld.ChunkMesh(b.Item1, b.Item2), xAxis, v, out string d), d);
+        }
+
+        [Theory]
+        [InlineData(-1.0, 1e-9, false, true)]    // a void of 1e-9 m3 (rounded down to a tiny tetrahedron): removed
+        [InlineData(1.0, 1e-17, false, true)]    // an empty shell (flat, positive by rounding): removed
+        [InlineData(1.0, 1e-9, false, false)]    // a chip of material: kept
+        [InlineData(-1.0, 1e-4, false, false)]   // a void larger than PinchedVoidMaxM3: kept (the defect check rejects it)
+        [InlineData(-1.0, 1e-9, true, false)]    // a void with a face on the seam: kept (it continues in the neighbour)
+        public void ClosedShellWithoutMaterial_IsRemovedAfterTheBoolean(double sign, double volume, bool onSeam, bool removed)
+        {
+            // the Boolean result of a cut grazing the ground had a separate 6-triangle sliver of 2.7e-20 m3 next to a seam (Hambach, cut 24611 of the
+            // 480 h replay); at world coordinates its volume was -6e-9 m3 of cancellation noise, so the defect check called it inside out. Placed at Hambach
+            // coordinates here, so a volume summed about the world origin decides wrongly
+            var box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(776.5, 4040.5, 100), new Vector3d(8, 8, 100)) }.Generate().MakeDMesh();
+            var m = new DMesh3(box, false, MeshComponents.None);   // (the solid itself: one component)
+            double h = 6 * volume / 1e-4;   // a tetrahedron with legs 1 cm, 1 cm and h: volume h * 1e-4 / 6
+            var o = onSeam ? new Vector3d(768.5, 4040.0, 150.0) : new Vector3d(776.0, 4040.0, 150.0);
+            var p = new[] { o, o + new Vector3d(0, 0.01, 0), o + new Vector3d(0, 0, 0.01), o + new Vector3d(h, 0, 0) };
+            int[] v = p.Select(q => m.AppendVertex(q)).ToArray();
+            void Tri(int a, int b, int c) { if (sign > 0) m.AppendTriangle(v[a], v[b], v[c]); else m.AppendTriangle(v[a], v[c], v[b]); }
+            Tri(0, 2, 1); Tri(0, 1, 3); Tri(0, 3, 2); Tri(1, 2, 3);
+            int boxTris = box.TriangleCount;
+            int n = ExactDigWorld.DropPinchedVoids(m, q => q.x == 768.5, out double vol);
+            Assert.Equal(removed ? 1 : 0, n);
+            Assert.Equal(boxTris + (removed ? 0 : 4), m.TriangleCount);
+            Assert.True(vol >= 0 && vol <= (removed && sign < 0 ? 2 * volume : 0), $"{vol:G4}");
+        }
+
+        [Fact]
         public void VertexJustOffASeam_IsPutOnTheSeamVertex()
         {
             // a vertex 2e-7 m off the seam next to a seam vertex (Hambach) goes onto it; one 2e-6 m away and the seam vertices stay where they are
