@@ -471,6 +471,40 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OffsetInward_ShrinksAConvexPolygonByTheDistance_AndEmptiesItWhenTooLarge()
+        {
+            var sq = new List<(double X, double Y)> { (0, 0), (100, 0), (100, 60), (0, 60) };
+            var inner = PitFit.OffsetInward(sq, 10);
+            Assert.NotNull(inner);
+            var fl = new PitFloor(inner, 50, 30);
+            Assert.Equal(-20, fl.SignedDistance(50, 30), 6);                                         // 60 wide, 20 deep after 10 m on each side: distance of the centre to the new edges
+            Assert.Equal(0, fl.SignedDistance(10, 30), 6);
+            Assert.Equal(0, fl.SignedDistance(90, 30), 6);
+            Assert.Null(PitFit.OffsetInward(sq, 30));                                                // 60 m wide: nothing left at 30 m
+            Assert.Null(PitFit.OffsetInward(sq, 31));
+        }
+
+        [Fact]
+        public void Fit_NarrowingDesign_PutsTheFloorInsideTheRim_AndTheBenchesFromTheRimLevel()
+        {
+            const double cell = 25;
+            var p = new PitDesignParameters();
+            // a wide, deep bowl so that the stair fits inside the rim
+            double Wide(double x, double y) => -400 + 0.00002 * ((x - 3000) * (x - 3000) + (y - 3000) * (y - 3000));
+            var n = PitFit.FromTerrain(Wide, 0, 0, 6000, 6000, cell, p, 0.9, 0.9, (x, y) => -520, narrowDown: true);
+            Assert.True(n.Floor != null, n.Note);
+            Assert.Equal(-520, n.DesignFloorZ, 9);
+            Assert.True(n.ContourLevel > -400 && n.UncappedBenchCount >= 4);
+            Assert.Equal((int)Math.Ceiling((n.ContourLevel - n.DesignFloorZ) / p.BenchHeightM), n.UncappedBenchCount);
+            // the floor lies the stair's run inside the rim of the bowl at that level
+            double rimR = Math.Sqrt((n.ContourLevel + 400) / 0.00002);
+            var design = PitDesign.Create(n.Floor, new PitDesignParameters { FloorZ = n.DesignFloorZ, BenchCount = n.BenchCount });
+            double run = (n.UncappedBenchCount - 1) * design.CycleM + design.WallRunM;
+            double maxR = n.Floor.Vertices.Max(v => Math.Sqrt((v.X - 3000) * (v.X - 3000) + (v.Y - 3000) * (v.Y - 3000)));
+            Assert.InRange(maxR, rimR - run - 3 * cell, rimR - run + 3 * cell);
+        }
+
+        [Fact]
         public void SeamBaseZ_IsTheDeepestCoalBaseBelowTheLocalHorizon()
         {
             var store = DgmTileStore.CreateFlatForTest(zMin: -600, zMax: 150, flatZ: 50, tiles: 8);
