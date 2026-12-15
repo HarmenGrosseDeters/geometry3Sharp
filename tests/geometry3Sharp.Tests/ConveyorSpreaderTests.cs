@@ -2168,6 +2168,11 @@ namespace geometry3Sharp.Tests
             Assert.True(unit.PassLog.Sum(p => p.BankM3) <= unit.ExcavatedBankM3 + 1.0);
             var ss = TravelCoverage.SteadyState(unit);
             Assert.True(ss.passes >= 1 && ss.kmPerMm3 > 0.0);
+            // the time accounting canary: the hours of a pass are accounted for (down, cutting, positioning, driving, belt shift wait) within 2 % of its duration
+            var p1 = unit.PassLog[1]; double dur = p1.EndHours - unit.PassLog[0].EndHours;
+            double accounted = p1.DownH + p1.CuttingH + p1.PositioningH + p1.DrivingH + p1.BeltShiftWaitH;
+            Assert.InRange(accounted / dur, 0.98, 1.02);
+            Assert.True(p1.CuttingH > 0.0 && p1.DrivingH > 0.0);
         }
     }
 }

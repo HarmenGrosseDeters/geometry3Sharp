@@ -143,3 +143,23 @@ Every value below is a named parameter, not a hidden constant. "Public" means fo
 **Hypothesis H2.** The pass time of the later passes is the volume divided by the machine's delivered rate, plus waiting. The delivered rate is the nameplate (240,000 loose m3 per day, 8,000 bank m3 per hour at swell 1.25) times the calibrated operating factor 0.729. The excess over that is mostly belt back-pressure (the belt in front of the machine is full because the spreaders move or wait), not breakdowns, positioning or driving.
 
 **Check, fixed now.** From the per-pass time accounting (`PassRecord`: down, belt-blocked, cutting, positioning, driving, belt-shift wait): (a) the accounted hours of every pass equal its duration within 2 % (accounting canary); (b) for passes after the first, cutting hours minus belt-blocked hours are within 25 % of volume / (8,000 bank m3 per hour x 0.86 performance factor) (digging rate sanity); (c) H2 holds if belt-blocked hours are more than 50 % of the excess of the median pass time over volume / (8,000 x 0.729); if down, positioning, driving or belt-shift wait dominate the excess instead, H2 is rejected and reported as such. One run, 480 h, seed 17, slice 20 m on Hambach, then the same on seed 101 to see that the shares do not flip.
+
+### Results of the pass-time check (Hambach, 480 h, slice 20 m, seeds 17 and 101)
+
+**Digging rate (check b).** For the passes after the first, cutting hours minus belt-blocked hours equal volume / (8,000 bank m3 per hour x 0.86) with a median ratio of 1.01 to 1.02 for every machine in both seeds: when the belt takes the material, the machine digs at nameplate times the performance factor, as built. Passes the model puts at about 6 h (39.6k m3 / (8,000 x 0.729) = 6.8 h) take 11-14 h at the demo's 75k m3 average: the first reason is volume, not waiting.
+
+**Where the excess goes (check c).** Excess of pass time over volume / (8,000 x 0.729), summed over the passes after the first:
+
+| Seed 17 | passes | median duration / predicted | excess | belt blocked | machine down |
+|---|---|---|---|---|---|
+| Bagger_1 | 12 | 14.5 h / 12.9 h | 24 h | 0 h (0 %) | 19 h |
+| Bagger_2 | 17 | 19.0 h / 11.1 h | 137 h | 77 h (56 %) | 59 h |
+| Bagger_3 | 8 | 36.0 h / 14.1 h | 181 h | 110 h (61 %) | 70 h |
+
+Seed 101: Bagger_1 excess 11 h, belt blocked 3 %; Bagger_2 63 %; Bagger_3 82 %. The shares did not flip between seeds. H2 holds for Bagger_2 and Bagger_3 (belt back-pressure is the largest part of the excess, 56-82 %) and is rejected for Bagger_1 (no belt waiting; its small excess is breakdowns, belt shifts and driving). Pooled over the three machines the belt share is about 55-70 %. Check (a), accounted hours against duration within 2 %, could not be judged from the printed log (hours were printed rounded); it is checked on exact values by a unit test on a synthetic bench.
+
+**First pass as development.** First pass volume in seed 17: Bagger_1 777k m3, Bagger_2 320k m3, Bagger_3 444k m3 (of 4.44 Mm3 mined in total by the three machines: 1.54 Mm3 or 35 %); first pass ends at 281 / 85 / 178 h. They are reported as development (box cut); a real pre-benched start state is not built.
+
+**What is left.** Pass volume is 1.9 times the model's (75k against 39.6k m3), which sets the pass time: the model slice is 20 m x 6 m = 120 m3 per metre of bench, the demo digs about 208 m3 per metre, because its sector terraces step outward along the batter plane. Belt back-pressure on two of three machines is the chain limit found earlier (spreaders and dump bench moves), and the breakdown share is the calibrated operating model.
+
+**Weakest points.** Two seeds that differ only in breakdown timing; the 8,000 bank m3 per hour comes from the Bagger 288 nameplate in the demo, not from a measurement; the predicted time assumes the nameplate and the 0.729 factor are independent of material.
