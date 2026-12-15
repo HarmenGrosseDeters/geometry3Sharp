@@ -36,6 +36,16 @@ python3 benchmarks/RealDataModulesThingi/test_thingi_modules.py
 
 Workflow: `.github/workflows/real-data-modules-thingi.yml` (manual, GitHub-hosted runners; inputs `ref`, `modules`, `count`, `shards`, `max_tris`, `ids`, `timeout_s`, `budget_s`). A new workflow can be dispatched only once it is on master.
 
+## Module alphawrap_frame (issue #2751 item 11)
+
+Question: does `MeshAlphaWrap` lose accuracy when the model sits far from the origin (UTM-like offset)? P is the model scaled to diagonal about 100 and placed at an offset of (350000, 5650000, 350); C is the same model in an exact local frame (P minus a multiple of 1024); C2 is a second exact local frame (control). Both are wrapped with library defaults; C is wrapped twice as a determinism canary.
+
+Criterion: `frame_loss` when hd(P,C) / max(hd(C,C2), ulp) > 2. hd is a vertex-sampled symmetric distance (DMeshAABBTree3), a lower bound of the Hausdorff distance. The control measures the wrap's own translation dependence; only distance beyond it counts as loss from the global frame. `hd_gt_8ulp` is a row field only (not a defect). Other defects: `status_differs`, `clean_differs`, `canary_not_deterministic`, `control_failed` (C2 fails or differs in status from C), `result_null` (success without a result).
+
+Separating probes: an offset sweep `sweep_e{m|p}N_*` (exact shifts 2^e, e = -12..6 step 2, result compared in the global frame) and a 1-ulp perturbation control `perturb_*` (one seeded vertex x moved by BitIncrement).
+
+Weak points: the sampled distance is a lower bound; frame dependence without precision loss is caught only through the control; a large control distance masks real loss. `ALPHAFRAME_OFFSET_SCALE` (0 = canary, offset 0) is a local-only environment variable (the workflow cannot set it). `budget_s` is unused here; the process timeout covers the module.
+
 ## Scanned sets: Objaverse and Google Scanned Objects (issue #2729)
 
 `scanned_sets.py` plans and fetches two other sets for the same driver (`run` and the rows are those of `thingi_modules.py`): Objaverse (only objects whose metadata licence is `by` or `cc0`, one metadata shard of 5000 objects, seeded order, glb files) and the Google Scanned Objects (CC-BY 4.0, the primary source Gazebo Fuel, `meshes/model.obj` of each zip; `G3_WELD=1` joins the open texture seams of the OBJ files before the module runs). Nothing is committed or uploaded: the data directory must be outside the repository. Every plan has the canary `canary-boxes` (two overlapping unit boxes, union volume 1.5); `summary` exits with 2 when it is wrong, and it prints the share of refused or failed cases with the 95 % Wilson interval.
