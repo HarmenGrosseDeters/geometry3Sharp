@@ -124,6 +124,30 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          if [ "$MEMPROFILE" = "true" ]; then
+            # opt-in (#2704): the original check with phase markers (MEMTRACE) and a gcdump of the process the first time its resident set passes the threshold
+            export MEMTRACE=1
+            dotnet tool install --global dotnet-gcdump >/dev/null 2>&1 || echo "dotnet-gcdump not installable: phase markers only"
+            export PATH="$PATH:$HOME/.dotnet/tools"
+            # shellcheck disable=SC2086
+            dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS > basins-nrw.txt &
+            pid=$!
+            dumped=0
+            while kill -0 "$pid" 2>/dev/null; do
+              rss=$(awk '/VmRSS/ {print int($2/1024)}' "/proc/$pid/status" 2>/dev/null || echo 0)
+              if [ "$dumped" -lt 2 ] && [ "${rss:-0}" -gt "$((900 + dumped * 300))" ] && command -v dotnet-gcdump >/dev/null; then
+                dumped=$((dumped + 1))
+                echo "gcdump $dumped at rss ${rss} MB" >> memprofile-nrw.txt
+                dotnet-gcdump collect -p "$pid" -o "$RUNNER_TEMP/peak$dumped.gcdump" >> memprofile-nrw.txt 2>&1 || true
+                dotnet-gcdump report "$RUNNER_TEMP/peak$dumped.gcdump" 2>&1 | head -40 >> memprofile-nrw.txt || true
+              fi
+              sleep 1
+            done
+            wait "$pid"; code=$?
+            cat basins-nrw.txt; grep -E "trace:|attribution|gcdump|perf pass" basins-nrw.txt >> memprofile-nrw.txt || true
+            { echo '```'; cat memprofile-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            exit "$code"
+          fi
           # shellcheck disable=SC2086
           dotnet benchmarks/TerrainBasinsBench/bin/Release/net10.0/TerrainBasinsBench.dll tiles "$RUNNER_TEMP/tiles" $EPSILONS | tee basins-nrw.txt
           { echo '```'; cat basins-nrw.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
