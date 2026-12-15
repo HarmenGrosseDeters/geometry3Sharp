@@ -20,11 +20,13 @@ for id in $(cat "$IDS"); do
     rm -f "$f.part"
   fi
   if [ ! -s "$f" ]; then echo "$id,MISSING_MESH" >> "$OUT"; continue; fi
-  timeout -k 30 "$TO" dotnet "$DLL" mesh "$f" "$id" "$MAXV" "$CAP" > "$MESH/run.out" 2>> "$MESH/run.err"; rc=$?
+  : > "$MESH/run.err"
+  timeout -k 30 "$TO" dotnet "$DLL" mesh "$f" "$id" "$MAXV" "$CAP" > "$MESH/run.out" 2>> "$MESH/run.err"; rc=$?   # exit code 137 after the kill is mapped to TIMEOUT below but can also be an out-of-memory kill of the runner
   line=$(tail -n 1 "$MESH/run.out")
   case "$line" in "$id,"*) ;; *) line="";; esac
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "$id,TIMEOUT" >> "$OUT"
-  elif [ "$rc" -ne 0 ] || [ -z "$line" ]; then echo "$id,ERROR_rc$rc" >> "$OUT"
+  elif [ "$rc" -ne 0 ] || [ -z "$line" ]; then echo "$id,ERROR_rc$rc" >> "$OUT"; { echo "== $id rc $rc"; tail -c 3000 "$MESH/run.err"; } >> "$(dirname "$OUT")/errors-$SHARD.txt"
   else echo "$line" >> "$OUT"; fi
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then { echo "== $id rc $rc (timeout or kill)"; tail -c 500 "$MESH/run.err"; } >> "$(dirname "$OUT")/errors-$SHARD.txt"; fi
   rm -f "$f" "$MESH/run.out"
 done

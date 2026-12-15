@@ -13,18 +13,20 @@ namespace TetCdtReference
     /// verifies the result exactly. Prints one CSV row (header: `MeshRun.Header`). No mesh is kept.</summary>
     static class MeshRun
     {
-        public const string Header = "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits";
+        public const string Header = "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note";
 
         public static int Run(string[] args)
         {
             string file = args[1], id = args[2]; int maxVerts = args.Length > 3 ? int.Parse(args[3]) : 400; Recovery.Cap = args.Length > 4 ? int.Parse(args[4]) : 20000;
-            var sw = Stopwatch.StartNew();
+            var sw = Stopwatch.StartNew(); int dropped = 0; string stlNote = "";
             string Row(string status, int v, int t, int s, int st, int pr, int rc, int fl, string ver, string why, long a, long b, int bits)
-            { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits); }
+            { return string.Join(",", id, status, v, t, s, st, pr, rc, fl, ver, why.Replace(',', ';').Replace('\n', ' '), a, b, sw.ElapsedMilliseconds, bits, dropped, stlNote); }
             List<double[]> raw; List<(int, int, int)> tris;
-            try { Weld(Read(file), out raw, out tris); }
+            try { Weld(Read(file, out stlNote), out raw, out tris); }
             catch (Exception e) { Console.WriteLine(Row("READ_ERROR", 0, 0, 0, 0, 0, 0, 0, "", e.GetType().Name, 0, 0, 0)); return 0; }
+            int before = tris.Count;
             tris = tris.Where(t => t.Item1 != t.Item2 && t.Item2 != t.Item3 && t.Item1 != t.Item3).ToList();
+            dropped = before - tris.Count;   // triangles with a repeated vertex after welding, reported in the row
             var segSet = new HashSet<(int, int)>();
             foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) segSet.Add(u < v ? (u, v) : (v, u));
             var segs = segSet.OrderBy(x => x).ToList();
@@ -47,10 +49,14 @@ namespace TetCdtReference
             return 0;
         }
 
-        static List<float[]> Read(string file)
+        static List<float[]> Read(string file, out string note)
         {
-            var bytes = File.ReadAllBytes(file); var list = new List<float[]>();
-            bool binary = bytes.Length >= 84 && 84L + 50L * BitConverter.ToUInt32(bytes, 80) == bytes.Length;
+            var bytes = File.ReadAllBytes(file); var list = new List<float[]>(); note = "";
+            bool exact = bytes.Length >= 84 && 84L + 50L * BitConverter.ToUInt32(bytes, 80) == bytes.Length;
+            // binary with trailing bytes (a size larger than 84 + 50 n): accepted unless the file looks like ASCII (starts with "solid" and has a "facet" in its first 2000 bytes)
+            bool looksAscii = Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 2000)).TrimStart().StartsWith("solid", StringComparison.Ordinal) && Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 2000)).Contains("facet");
+            bool binary = exact || (bytes.Length >= 84 && !looksAscii && 84L + 50L * BitConverter.ToUInt32(bytes, 80) <= bytes.Length);
+            if (binary && !exact) note = "trailing_bytes";
             if (binary)
             {
                 uint n = BitConverter.ToUInt32(bytes, 80);

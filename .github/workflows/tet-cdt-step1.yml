@@ -67,24 +67,6 @@ jobs:
         run: echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Build
         run: dotnet build benchmarks/TetCdtReference -c Release
-      - name: Suites of the reference (the run is invalid if any fails)
-        shell: bash
-        run: |
-          set -o pipefail
-          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
-          dotnet $DLL selftest | tee selftest.txt; grep -qx 'SELFTEST OK' selftest.txt
-          dotnet $DLL cavitytests | tee cavitytests.txt; grep -qx 'CAVITY SELFTEST OK' cavitytests.txt
-          echo "suites: $(grep -c '^PASS' selftest.txt) + $(grep -c '^PASS' cavitytests.txt) checks passed" >> "$GITHUB_STEP_SUMMARY"
-      - name: Canaries (cube, icosphere, crossing triangles)
-        shell: bash
-        run: |
-          set -o pipefail
-          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
-          python3 -I benchmarks/TetCdtReference/compare/make_canaries.py "$RUNNER_TEMP/can"
-          mkdir -p out
-          dotnet $DLL meshheader > out/canary.csv
-          for k in cube sphere cross; do dotnet $DLL mesh "$RUNNER_TEMP/can/$k.stl" "canary_$k" "$MAX_VERTS" "$SPLIT_CAP" | tail -n 1 >> out/canary.csv; done
-          cat out/canary.csv | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Validate the inputs
         id: m
         run: |
@@ -104,6 +86,26 @@ jobs:
           else:
               print("matrix=" + json.dumps(list(range(n))))
           PY
+      - name: Suites of the reference (the run is invalid if any fails)
+        shell: bash
+        run: |
+          set -o pipefail
+          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
+          dotnet $DLL selftest | tee selftest.txt; grep -qx 'SELFTEST OK' selftest.txt
+          dotnet $DLL cavitytests | tee cavitytests.txt; grep -qx 'CAVITY SELFTEST OK' cavitytests.txt
+          echo "suites: $(grep -c '^PASS' selftest.txt) + $(grep -c '^PASS' cavitytests.txt) checks passed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Gate arithmetic unit test
+        run: python3 -I benchmarks/TetCdtReference/compare/test_summarize_step1.py
+      - name: Canaries (cube, icosphere, crossing triangles)
+        shell: bash
+        run: |
+          set -o pipefail
+          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
+          python3 -I benchmarks/TetCdtReference/compare/make_canaries.py "$RUNNER_TEMP/can"
+          mkdir -p out
+          dotnet $DLL meshheader > out/canary.csv
+          for k in cube sphere cross; do dotnet $DLL mesh "$RUNNER_TEMP/can/$k.stl" "canary_$k" "$MAX_VERTS" "$SPLIT_CAP" | tail -n 1 >> out/canary.csv; done
+          cat out/canary.csv | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: selftest
@@ -164,7 +166,7 @@ jobs:
           set -o pipefail
           [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
           mkdir -p out
-          { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
+          { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
           echo "ref=$REF commit=$(git rev-parse HEAD); max_verts $MAX_VERTS; timeout $TIMEOUT_S s; split cap $SPLIT_CAP; ids: thingi-sample-ids.txt + thingi-subset-ids.txt" > out/ref.txt
           { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv $(ls art/shard-*/ids.txt | head -1) art/selftest/canary.csv "$SHARDS" "$ONLY_SHARD" "$TIMEOUT_S"; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
           ! grep -q 'INVALID RUN' out/SUMMARY.md
