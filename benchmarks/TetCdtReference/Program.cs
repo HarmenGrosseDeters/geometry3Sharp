@@ -28,7 +28,7 @@ namespace TetCdtReference
                 }
                 return 0;
             }
-            if (args.Length > 0 && args[0] == "cavitytests") { Recovery.Cap = 40; return FacetTests.NoOp() + CavityTests.Run() == 0 ? 0 : 1; }
+            if (args.Length > 0 && args[0] == "cavitytests") { Recovery.Cap = 40; return CavityTests.Run() == 0 ? 0 : 1; }
             if (args.Length > 1 && args[0] == "cavitystats")
             {
                 int n = int.Parse(args[1]); var rnd = new Random(2026); int ok = 0, present = 0, failedFill = 0, badVerify = 0, capped = 0, recoveredAny = 0;
@@ -42,7 +42,7 @@ namespace TetCdtReference
                         var seg = Recovery.Run(p, s);
                         var cr = Cavity.Run(seg.Points, t, s);
                         var bad = Cavity.Verify(seg.Points, t, seg.Chains, cr);
-                        if (cr.Failed.Count > 0) { failedFill++; Console.WriteLine("case " + c + " failed facets " + cr.Failed.Count + " of " + t.Count); }
+                        if (cr.Failed.Count > 0) { failedFill++; Console.WriteLine("case " + c + " failed facets " + cr.Failed.Count + " of " + t.Count + ": " + string.Join(" | ", cr.FailReasons)); }
                         else if (bad.Count > 0) { badVerify++; Console.WriteLine("case " + c + " VERIFY " + bad[0]); }
                         else { ok++; if (cr.Recovered > 0) recoveredAny++; else present++; }
                     }

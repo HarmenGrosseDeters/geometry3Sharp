@@ -13,7 +13,8 @@ namespace TetCdtReference
         public static int Run()
         {
             fails = 0;
-            Known(); Controls(); Registered(); Prism(); Mutants();
+            Console.WriteLine("commit " + (Environment.GetEnvironmentVariable("GITHUB_SHA") ?? "(local run, not logged)"));
+            Known(); Controls(); Registered(); Orphans(); Prism(); Mutants(); Controls2();
             Console.WriteLine(fails == 0 ? "CAVITY SELFTEST OK" : "CAVITY SELFTEST FAILED " + fails);
             return fails;
         }
@@ -91,6 +92,38 @@ namespace TetCdtReference
             Check(capOk == 13 && recovered == 49, "the 13 cases at which milestone 2 hit its cap all recover (" + capOk + " of 13); the cavity route works on exactly the " + recovered + " cases where the facet stage of milestone 2 acted (pinned 49)");
         }
 
+        // an input vertex that lies strictly inside the cavity (all its cells cross the facet) must stay a vertex
+        static (List<Pt>, List<(int, int)>, List<(int, int, int)>) OrphanInput()
+        {
+            var p = new List<Pt> { Pt.Int(-100, -100, 0), Pt.Int(100, -100, 0), Pt.Int(0, 100, 0), Pt.Int(0, 0, 1), Pt.Int(0, 0, 50) };
+            foreach (var (x, y) in new[] { (5, 0), (2, 4), (-2, 4), (-5, 0), (-2, -4), (2, -4) }) p.Add(Pt.Int(x, y, -1));
+            return (p, new List<(int, int)> { (0, 1), (1, 2), (2, 0) }, new List<(int, int, int)> { (0, 1, 2) });
+        }
+
+        static void Orphans()
+        {
+            var (p, s, t) = OrphanInput();
+            var (cr, seg, bad) = Go(p, s, t);
+            Check(cr.Failed.Count == 0 && bad.Count == 0 && cr.Recovered == 1, "a free point whose cells all cross the facet stays a vertex (the input of the review: free points (0,0,1) and (0,0,50) above, a ring of six below): recovered, checks hold (" + string.Join("; ", bad) + ")");
+            // a facet pierced by 2 to 5 free edges, 300 seeded cases
+            var rnd = new Random(5); int ok = 0, fail = 0, rec = 0; var reasons = new Dictionary<string, int>();
+            for (int c = 0; c < 300; c++)
+            {
+                var pp = new List<Pt> { Pt.Int(-100, -100, 0), Pt.Int(100, -100, 0), Pt.Int(0, 100, 0) };
+                var used = new HashSet<(int, int)>(); int k = rnd.Next(2, 6);
+                while (used.Count < k) used.Add((rnd.Next(-40, 41), rnd.Next(-40, 41)));
+                foreach (var (x, y) in used) { int z = rnd.Next(1, 6); pp.Add(Pt.Int(x, y, z)); pp.Add(Pt.Int(x, y, -rnd.Next(1, 6))); }
+                var ss = new List<(int, int)> { (0, 1), (1, 2), (2, 0) }; var tt = new List<(int, int, int)> { (0, 1, 2) };
+                try
+                {
+                    var (cr2, seg2, bad2) = Go(pp, ss, tt);
+                    if (cr2.Failed.Count == 0 && bad2.Count == 0) { ok++; rec += cr2.Recovered; } else { fail++; foreach (var r in cr2.FailReasons.Concat(bad2)) { reasons.TryGetValue(r, out int n); reasons[r] = n + 1; } }
+                }
+                catch (NotTerminated) { fail++; }
+            }
+            Check(fail == 0, "300 seeded facets pierced by 2 to 5 free edges: all recover and verify, no point lost (" + ok + " ok, " + rec + " needed the cavity route, " + fail + " failed" + (reasons.Count > 0 ? ": " + string.Join(", ", reasons.Select(kv => kv.Key + " x" + kv.Value)) : "") + ")");
+        }
+
         static void Prism()
         {
             // twisted prism of milestone 1 with a free point inside: both diagonal choices, facets as triangles
@@ -108,6 +141,39 @@ namespace TetCdtReference
             Check(all, "twisted prism with a free point inside, both diagonal choices: checks hold," + info);
         }
 
+        // the other tie-break of the 2D triangulation must not matter: facet presence is decided by area
+        static void Controls2()
+        {
+            int fail = 0; Cavity.TwoDNonStrict = true;
+            try { var rnd = new Random(2026); for (int c = 0; c < 200; c++) { var (p, s, t) = FacetTests.RandomPlc(rnd); var (cr, seg, bad) = Go(p, s, t); if (cr.Failed.Count > 0 || bad.Count > 0) fail++; } }
+            finally { Cavity.TwoDNonStrict = false; }
+            Check(fail == 0, "200 registered PLCs with the other tie-break of the 2D triangulation (cocircular points inside the circle): all still recover and verify (" + fail + " failures)");
+            // negative control per sub-check of Verify: the message of the sub-check must be among the failures
+            var (pc, sc, tc) = FacetTests.PiercedCorner();
+            var (cr0, seg0, bad0) = Go(pc, sc, tc);
+            Func<Cavity.Result, string, bool> flagged = (r, msg) => Cavity.Verify(seg0.Points, tc, seg0.Chains, r).Any(m => m.Contains(msg));
+            Cavity.Result Copy() { return new Cavity.Result { Points = cr0.Points.ToList(), Cells = cr0.Cells.Select(x => (int[])x.Clone()).ToList() }; }
+            var flip = Copy(); { var x = flip.Cells[flip.Cells.Count - 1]; (x[0], x[1]) = (x[1], x[0]); }
+            Check(flagged(flip, "not positive"), "negative control, positivity: a cell with two vertices swapped is flagged");
+            var delaunay = new Cavity.Result { Points = cr0.Points.ToList(), Cells = new Dt3(seg0.Points).Cells.Select(x => (int[])x.Clone()).ToList() };
+            Check(flagged(delaunay, "not covered"), "negative control, coverage: the original Delaunay tetrahedralization of the pierced corner is flagged (the facet is not covered)");
+            var orphan = Copy(); orphan.Points.Add(Pt.Int(1, 1, 1));
+            Check(flagged(orphan, "not a vertex"), "negative control, vertices: a point that is in no cell is flagged");
+            var dup = Copy(); dup.Cells.Add((int[])dup.Cells[0].Clone());
+            Check(flagged(dup, "a face is in"), "negative control, faces: a duplicated cell is flagged (a face in more than two cells)");
+            var drop = Copy(); drop.Cells.RemoveAt(drop.Cells.Count - 1);
+            Check(flagged(drop, "volumes"), "negative control, volume: a result with one cell missing is flagged");
+            var chains = seg0.Chains.Select(ch => ch.ToList()).ToList(); chains[0] = new List<int> { 0, 2 };   // claims the sub-segment (0,2), which is a diagonal of the facet, not an edge
+            Check(Cavity.Verify(seg0.Points, tc, chains, cr0).Any(m => m.Contains("sub-segment")) || Cavity.Verify(seg0.Points, tc, new List<List<int>> { new List<int> { 0, 7 }, chains[1], chains[2] }, cr0).Any(m => m.Contains("sub-segment")), "negative control, sub-segments: a chain that claims a non-edge is flagged");
+            // registered canary: the unit cube, the volume inside the hull of the points is exactly the cube's (6 times 1)
+            var cube = Enumerable.Range(0, 8).Select(i => Pt.Int(i & 1, (i >> 1) & 1, (i >> 2) & 1)).ToList();
+            var ct = new List<(int, int, int)> { (0, 1, 3), (0, 3, 2), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 3, 7), (1, 7, 5) };
+            var cs = new SortedSet<(int, int)>(); foreach (var (a, b, c) in ct) foreach (var (x, y) in new[] { (a, b), (b, c), (c, a) }) cs.Add(x < y ? (x, y) : (y, x));
+            var (ccr, cseg, cbad) = Go(cube, cs.ToList(), ct);
+            var vol = Cavity.InteriorVolume6(ccr);
+            Check(cbad.Count == 0 && vol.Item1 == 6 * vol.Item2, "canary: the unit cube with its 12 triangles: checks hold and the volume inside the hull is exactly 1 (6 V = " + vol.Item1 + "/" + vol.Item2 + ")");
+        }
+
         static void Mutants()
         {
             foreach (CMutant m in Enum.GetValues(typeof(CMutant)))
@@ -122,6 +188,14 @@ namespace TetCdtReference
                     var rnd = new Random(2026); (List<Pt>, List<(int, int)>, List<(int, int, int)>) c = default; for (int i = 0; i <= 12; i++) c = FacetTests.RandomPlc(rnd);
                     var (cr2, seg2, bad2) = Go(c.Item1, c.Item2, c.Item3);
                     if (cr2.Failed.Count > 0 || bad2.Count > 0) { killed = true; why += " plc-case-12"; }
+                    var (po, so, to) = OrphanInput(); var (cro, sego, bado) = Go(po, so, to);
+                    if (cro.Failed.Count > 0 || bado.Count > 0) { killed = true; why += " orphan"; }
+                    if (m == CMutant.PresentByTriangles)
+                    {
+                        Cavity.TwoDNonStrict = true;
+                        try { var rr = new Random(2026); for (int ci = 0; ci < 200 && !killed; ci++) { var (pq, sq, tq) = FacetTests.RandomPlc(rr); var (cq, segq, badq) = Go(pq, sq, tq); if (cq.Failed.Count > 0 || badq.Count > 0) { killed = true; why += " tie-break plc-" + ci; } } }
+                        finally { Cavity.TwoDNonStrict = false; }
+                    }
                 }
                 finally { Cavity.Mutation = CMutant.None; }
                 Check(killed, "hand mutant " + m + " is killed by:" + why);

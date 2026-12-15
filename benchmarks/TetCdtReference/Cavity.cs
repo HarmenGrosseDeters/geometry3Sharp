@@ -5,7 +5,7 @@ using System.Numerics;
 
 namespace TetCdtReference
 {
-    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, KeepLid }
+    public enum CMutant { None, NoRemove, OneSide, WrongOrient, DropCell, KeepLid, PresentByTriangles, DropInterior }
 
     /// <summary>Milestone 3 of step 1 (pre-registration: issue 2736, "Step 1, milestone 3"): facet recovery by the cavity route. Starting from the Delaunay
     /// tetrahedralization of the segment-recovered points (Dt3, four far points as vertices), every input triangle that is not a face of the tetrahedralization is
@@ -25,7 +25,8 @@ namespace TetCdtReference
         {
             public List<Pt> Points;               // Dt3 numbering: 0..3 far points, then the input and Steiner points
             public List<int[]> Cells;             // positively oriented
-            public List<int> Failed = new List<int>();   // input triangles that could not be recovered without a Steiner point
+            public List<int> Failed = new List<int>();   // input triangles that could not be recovered (the reason is in FailReasons: not only "needs a Steiner point")
+            public List<string> FailReasons = new List<string>();
             public int Recovered, Present;        // recovered by cavity filling / already present
         }
 
@@ -37,13 +38,25 @@ namespace TetCdtReference
             for (int t = 0; t < tris.Count; t++)
             {
                 var f = Facets.MakeFacet(pts, tris[t]);
-                if (!RecoverFacet(res, f, pts)) res.Failed.Add(t);
+                LastWhy = ""; if (!RecoverFacet(res, f, pts)) { res.Failed.Add(t); res.FailReasons.Add(LastWhy); }
             }
             return res;
         }
 
         public static bool Trace;
-        static bool Why(string s) { if (Trace) Console.WriteLine("cavity: " + s); return false; }
+        /// <summary>Test switch: the 2D triangulation treats a point exactly on a circumcircle as inside (another equally Delaunay tie-break).</summary>
+        public static bool TwoDNonStrict;
+        public static string LastWhy = "";
+        static bool Why(string s) { LastWhy = s; if (Trace) Console.WriteLine("cavity: " + s); return false; }
+
+        static bool PresentByArea(HashSet<(int, int, int)> faces, List<Pt> P, List<int> mem, Pt a, Pt b, Pt c)
+        {
+            var m = new HashSet<int>(mem); var sum = (BigInteger.Zero, BigInteger.One);
+            foreach (var k in faces)
+                if (m.Contains(k.Item1) && m.Contains(k.Item2) && m.Contains(k.Item3))
+                { var d = Facets.AreaOf(P[k.Item1], P[k.Item2], P[k.Item3], a, b, c); sum = (sum.Item1 * d.Item2 + d.Item1 * sum.Item2, sum.Item2 * d.Item2); }
+            return Cmp(sum, Facets.AreaOf(a, b, c, a, b, c)) == 0;
+        }
 
         static int Side(List<Pt> P, Pt a, Pt b, Pt c, int v) { return Pt.Orient(a, b, c, P[v]); }
 
@@ -52,11 +65,11 @@ namespace TetCdtReference
             var P = res.Points; int off = 4;
             Pt a = P[f.A + off], b = P[f.B + off], c = P[f.C + off];
             var mem = Enumerable.Range(0, P.Count).Where(i => i >= off && Facets.Locate(P, a, b, c, f.E, P[i]) > 0).ToList();
+            // already present: the faces of the tetrahedralization inside the facet cover its area exactly (the tie-break of the 3D tetrahedralization may use the other diagonal than the 2D triangulation)
+            var faces = FaceSet(res.Cells);
+            if (PresentByArea(faces, P, mem, a, b, c) && Mutation != CMutant.PresentByTriangles) { res.Present++; return true; }
             var tri2 = Triangulate2D(P, mem, f, a, b, c);
             if (tri2 == null) return Why("2D triangulation failed");
-            // already present: every triangle of the 2D triangulation is a face of a cell
-            var faces = FaceSet(res.Cells);
-            if (tri2.All(t => faces.Contains(Key(t.Item1, t.Item2, t.Item3)))) { res.Present++; return true; }
             // cells crossed by the facet
             var crossed = new List<int>();
             for (int ci = 0; ci < res.Cells.Count; ci++) if (Crosses(P, res.Cells[ci], f, a, b, c) && Mutation != CMutant.NoRemove) crossed.Add(ci);
@@ -87,9 +100,16 @@ namespace TetCdtReference
                 if (signUp > 0) { upFront.Add((x, y, z)); downFront.Add((x, z, y)); } else { upFront.Add((x, z, y)); downFront.Add((x, y, z)); }
             }
             if (Mutation == CMutant.OneSide) downFront.Clear();
+            // vertices that lie strictly inside the cavity (every cell around them is removed) are not on any boundary face: they must become vertices of the filling, so they are candidates of their side
+            var retained = new HashSet<int>(); for (int i = 0; i < res.Cells.Count; i++) if (!removed.Contains(i)) foreach (int v in res.Cells[i]) retained.Add(v);
+            var onFront = new HashSet<int>(upFront.Concat(downFront).SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 }));
+            var extraUp = new List<int>(); var extraDown = new List<int>();
+            foreach (int ci in removed) foreach (int v in res.Cells[ci])
+                if (v >= off && !retained.Contains(v) && !onFront.Contains(v) && !extraUp.Contains(v) && !extraDown.Contains(v) && Mutation != CMutant.DropInterior)
+                { int sv = Side(P, a, b, c, v); if (sv > 0) extraUp.Add(v); else if (sv < 0) extraDown.Add(v); else return Why("a vertex in the facet plane inside the cavity"); }
             var newCells = new List<int[]>();
-            if (!Fill(P, upFront, newCells)) return Why("upper fill failed");
-            if (!Fill(P, downFront, newCells)) return Why("lower fill failed");
+            if (!Fill(P, upFront, newCells, extraUp)) return Why("upper fill failed");
+            if (!Fill(P, downFront, newCells, extraDown)) return Why("lower fill failed");
             // volume of the cavity equals the volume of the new cells
             if (Cmp(Volume(P, removed.Select(i => res.Cells[i])), Volume(P, newCells)) != 0 && Mutation != CMutant.OneSide) return Why("volume mismatch");
             var keep = new List<int[]>();
@@ -169,11 +189,13 @@ namespace TetCdtReference
         /// rejected; a front face of the same triangle with the same orientation is glued, with the opposite orientation is an overlap). The test is conservative (it may refuse a valid
         /// tetrahedron, never accepts by itself the final result): the result is accepted only after the global exact checks of `Verify` (positive cells, exact volume, every face in two cells).
         /// Deviation from the registration: the choice among candidates is "Delaunay-most among the valid ones", not the unconstrained Delaunay vertex.</summary>
-        static bool Fill(List<Pt> P, List<(int, int, int)> front0, List<int[]> outCells)
+        static bool Fill(List<Pt> P, List<(int, int, int)> front0, List<int[]> outCells, List<int> extra)
         {
+            int firstNew = outCells.Count;
             var front = new Dictionary<(int, int, int), (int, int, int)>();
             foreach (var fc in front0) { var k = Key(fc.Item1, fc.Item2, fc.Item3); if (front.ContainsKey(k)) front.Remove(k); else front[k] = fc; }
             var verts = new SortedSet<int>(front.Values.SelectMany(t => new[] { t.Item1, t.Item2, t.Item3 }));
+            foreach (int v in extra) verts.Add(v);
             if (Trace) Console.WriteLine("fill start, front " + string.Join(" ", front.Values));
             int guard = 0;
             while (front.Count > 0)
@@ -202,6 +224,8 @@ namespace TetCdtReference
                 if (!placed) return Why("fill: no valid candidate for face " + x + "," + y + "," + z + " (front " + front.Count + ", " + cand.Count + " candidates)");
             }
             if (Mutation == CMutant.DropCell && outCells.Count > 0) outCells.RemoveAt(outCells.Count - 1);
+            var used = new HashSet<int>(outCells.Skip(firstNew).SelectMany(cl => cl));
+            foreach (int v in extra) if (!used.Contains(v)) return Why("fill: an interior vertex was not used");
             return true;
         }
 
@@ -291,6 +315,8 @@ namespace TetCdtReference
             var cnt = new Dictionary<(int, int, int), int>();
             foreach (var cell in r.Cells) foreach (var fc in CellFaces(cell)) { var k = Key(fc.Item1, fc.Item2, fc.Item3); cnt.TryGetValue(k, out int n); cnt[k] = n + 1; }
             foreach (var kv in cnt) { bool farFace = kv.Key.Item1 < 4 && kv.Key.Item2 < 4 && kv.Key.Item3 < 4; if (kv.Value != (farFace ? 1 : 2)) { bad.Add("a face is in " + kv.Value + " cells"); break; } }
+            var usedV = new HashSet<int>(r.Cells.SelectMany(cl => cl));
+            for (int i = 4; i < P.Count; i++) if (!usedV.Contains(i)) { bad.Add("point " + i + " is not a vertex of any cell"); break; }
             var edges = new HashSet<(int, int)>();
             foreach (var cell in r.Cells) for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) edges.Add(cell[i] < cell[j] ? (cell[i], cell[j]) : (cell[j], cell[i]));
             foreach (var ch in chains) for (int k = 0; k + 1 < ch.Count; k++) { int u = ch[k] + 4, v = ch[k + 1] + 4; if (!edges.Contains(u < v ? (u, v) : (v, u))) bad.Add("a sub-segment is not an edge"); }
@@ -307,6 +333,9 @@ namespace TetCdtReference
             }
             return bad;
         }
+
+        /// <summary>6 times the volume of the cells that do not use a far point (the volume inside the hull of the input points), exact.</summary>
+        public static (BigInteger, BigInteger) InteriorVolume6(Result r) { return Volume(r.Points, r.Cells.Where(cl => cl.All(v => v >= 4))); }
 
         static (int, int, int) Key(int a, int b, int c)
         {
@@ -357,7 +386,7 @@ namespace TetCdtReference
                 {
                     var (x, y, z) = tris[i];
                     var cc = Facets.Circumcentre(work[x], work[y], work[z]);
-                    if (Facets.BallSign(cc, work[x], work[p]) < 0) bad.Add(i);
+                    { int bs = Facets.BallSign(cc, work[x], work[p]); if (bs < 0 || (TwoDNonStrict && bs == 0)) bad.Add(i); }
                 }
                 if (bad.Count == 0) return null;
                 var edges = new Dictionary<(int, int), int>(); var order = new Dictionary<(int, int), (int, int)>();
@@ -371,7 +400,10 @@ namespace TetCdtReference
                 tris = keep;
             }
             var result = tris.Where(t => t.Item1 < s0 && t.Item2 < s0 && t.Item3 < s0).ToList();
-            // area check: the triangles must cover the facet exactly
+            // the triangles must cover the facet exactly
+            var tot = (BigInteger.Zero, BigInteger.One);
+            foreach (var (x, y, z) in result) { var d = Facets.AreaOf(work[x], work[y], work[z], a, b, c); tot = (tot.Item1 * d.Item2 + d.Item1 * tot.Item2, tot.Item2 * d.Item2); }
+            if (Cmp(tot, Facets.AreaOf(a, b, c, a, b, c)) != 0) return null;
             return result;
         }
     }
