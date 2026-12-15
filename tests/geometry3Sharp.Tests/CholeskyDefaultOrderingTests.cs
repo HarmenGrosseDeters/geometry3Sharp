@@ -265,7 +265,7 @@ namespace geometry3Sharp.Tests
         {
             int n = 74; DMesh3 mesh = Patch(n);       // 5476 vertices, 5328 free
             var handles = PatchHandles(mesh, n);
-            ArapMeshDeformer.ResultInfo run(CholeskyOrdering? o) => With(o, () => new ArapMeshDeformer(mesh) { Options = { RelativeTolerance = 1e-6 } }.Compute(PatchHandles(mesh, n, 0.03)));
+            ArapMeshDeformer.ResultInfo run(CholeskyOrdering? o) => With(o, () => new ArapMeshDeformer(mesh) { Options = { RelativeTolerance = 1e-6, EnergyTolerance = 0 } }.Compute(PatchHandles(mesh, n, 0.03)));
             var md = run(MD); var nd = run(null);
             output.WriteLine($"ARAP iterations md {md.Iterations} nd {nd.Iterations}, residual md {md.Residual:E3} nd {nd.Residual:E3}");
             Assert.Equal(ArapMeshDeformer.Status.Success, nd.Status);

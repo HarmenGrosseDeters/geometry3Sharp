@@ -239,9 +239,9 @@ Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status`
 
 `BacktrackTrialIterations` (default 0: the trials use `MaxIterations`) limits the iterations of each trial; 20 halves the cost on real meshes (about 3.5x instead of 7x a plain solve) while the check still guarantees the returned mesh, but the returned pose is then less converged and its `Status` is `MaxIterations` unless the trial converged earlier. A positive value replaces `MaxIterations` for the trials, also upwards.
 
-The mesh a backtrack returns is certified clean, not always the converged ARAP pose at its fraction: on Thingi10K the converged pose at the returned fraction is itself clean in 79.5 % of the cases with the default 50 iterations per trial and in 63.7 % with 20 (#2708). Raise `MaxIterations` if the pose quality matters more than the time.
+The mesh a backtrack returns is certified clean, not always the converged ARAP pose at its fraction: on Thingi10K the converged pose at the returned fraction is itself clean in 79.5 % of the cases with 50 iterations per trial (the former default; measured before the default became 200 with the energy stop) and in 63.7 % with 20 (#2708). Raise `MaxIterations` if the pose quality matters more than the time.
 
-`Options.EnergyTolerance` (default 0, off) adds an energy-based stop: the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With `MaxIterations = 200`, a tolerance of 1e-6 reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the default 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
+`Options.EnergyTolerance` (default 1e-6; 0 turns it off and gives the strict motion test alone) is an energy-based stop, together with `MaxIterations` (default 200): the solve ends with `Success` when the energy fell by at most that fraction over the last `EnergyWindow` (default 5) iterations. With the defaults (tolerance 1e-6, `MaxIterations = 200`) a solve reaches on real meshes the accuracy of 200 fixed iterations at about 1.2x the time of the former default of 50 (the strict motion test leaves 84 % of 50-iteration solves at `MaxIterations`). It judges the energy only, not the pose.
 
 ---
 

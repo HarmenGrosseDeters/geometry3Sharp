@@ -1,0 +1,178 @@
+name: Tet CDT step 1 on Thingi10K
+
+# Step 1 of the P4(c) design study (docs/design/TET_CDT_DESIGN.md section 9, pre-registration issue 2736, "Step 1, real data"): the exact reference
+# (benchmarks/TetCdtReference: own BigInteger predicates, no library code) reads a Thingi10K mesh, welds it, scales the coordinates exactly to integers,
+# checks the PLC exactly, runs segment recovery and the cavity route and verifies the result exactly (cells positive, volumes add up, every face in two cells,
+# sub-segments are edges, every input triangle covered, every point a vertex). Measurement only: no library code runs, nothing is published but
+# numbers per model id. Ids: the 500-mesh tet sample and the 40-mesh subset of the census. Meshes above max_verts welded vertices get SKIP_BIG (the
+# brute-force Delaunay of the reference does not scale). The job `selftest` (the reference's own suites and three procedural canaries: a cube and an
+# icosphere that must be OK, two crossing triangles that must be NOT_PLC) must pass before any shard runs; the summary declares the run invalid
+# if a canary row is wrong or an id has no row. Meshes come from the Hugging Face mirror at run time and are deleted after use. Manual only.
+# The reference, the scripts and the id lists all come from `ref` (default master): set it for a branch or a commit; the first job logs the commit.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the reference code and the scripts'
+        default: 'master'
+      shards:
+        description: 'Number of shard jobs (1 to 6)'
+        default: '6'
+      timeout_s:
+        description: 'Timeout per mesh in seconds (30 to 1200)'
+        default: '600'
+      max_verts:
+        description: 'Meshes above this many welded vertices get status SKIP_BIG (50 to 5000)'
+        default: '400'
+      split_cap:
+        description: 'Cap on the splits of segment recovery (100 to 1000000)'
+        default: '20000'
+      only_shard:
+        description: 'Pilot: run only this shard number (0 to shards-1); empty runs all shards. The summary then expects only the ids of that shard'
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref || 'master' }}
+  SHARDS: ${{ inputs.shards || '6' }}
+  TIMEOUT_S: ${{ inputs.timeout_s || '600' }}
+  MAX_VERTS: ${{ inputs.max_verts || '400' }}
+  SPLIT_CAP: ${{ inputs.split_cap || '20000' }}
+  ONLY_SHARD: ${{ inputs.only_shard || '' }}
+
+# One group per run: dispatches never replace each other.
+concurrency:
+  group: tet-cdt-step1-${{ inputs.ref || 'master' }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the checked-out commit
+        run: echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: dotnet build benchmarks/TetCdtReference -c Release
+      - name: Validate the inputs
+        id: m
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, json, re
+          def num(name, lo, hi):
+              v = os.environ[name]
+              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
+                  raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
+              return int(v)
+          n = num("SHARDS", 1, 6); num("TIMEOUT_S", 30, 1200); num("MAX_VERTS", 50, 5000); num("SPLIT_CAP", 100, 1000000)
+          only = os.environ.get("ONLY_SHARD", "")
+          if only != "":
+              if not re.fullmatch(r"[0-9]+", only) or int(only) >= n:
+                  raise SystemExit("input only_shard=%r outside 0..%d" % (only, n - 1))
+              print("matrix=" + json.dumps([int(only)]))
+          else:
+              print("matrix=" + json.dumps(list(range(n))))
+          PY
+      - name: Suites of the reference (the run is invalid if any fails)
+        shell: bash
+        run: |
+          set -o pipefail
+          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
+          dotnet $DLL selftest | tee selftest.txt; grep -qx 'SELFTEST OK' selftest.txt
+          dotnet $DLL cavitytests | tee cavitytests.txt; grep -qx 'CAVITY SELFTEST OK' cavitytests.txt
+          echo "suites: $(grep -c '^PASS' selftest.txt) + $(grep -c '^PASS' cavitytests.txt) checks passed" >> "$GITHUB_STEP_SUMMARY"
+      - name: Gate arithmetic unit test
+        run: python3 -I benchmarks/TetCdtReference/compare/test_summarize_step1.py
+      - name: Canaries (cube, icosphere, crossing triangles)
+        shell: bash
+        run: |
+          set -o pipefail
+          DLL=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
+          python3 -I benchmarks/TetCdtReference/compare/make_canaries.py "$RUNNER_TEMP/can"
+          mkdir -p out
+          dotnet $DLL meshheader > out/canary.csv
+          for k in cube sphere cross; do dotnet $DLL mesh "$RUNNER_TEMP/can/$k.stl" "canary_$k" "$MAX_VERTS" "$SPLIT_CAP" | tail -n 1 >> out/canary.csv; done
+          cat out/canary.csv | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selftest
+          path: out/canary.csv
+
+  shard:
+    needs: selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.selftest.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build benchmarks/TetCdtReference -c Release
+      - name: Run shard (one process at a time)
+        run: |
+          { cat benchmarks/TetMeshBenchmark/compare/thingi-sample-ids.txt benchmarks/TetMeshBenchmark/compare/thingi-subset-ids.txt; } | sed 's/\.stl$//' | awk 'NF && !seen[$1]++' > "$RUNNER_TEMP/ids.txt"
+          wc -l "$RUNNER_TEMP/ids.txt"
+          mkdir -p out
+          bash benchmarks/TetCdtReference/compare/run_step1_shard.sh ${{ matrix.shard }} "$SHARDS" \
+            benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll "$RUNNER_TEMP/meshes" out/step1-${{ matrix.shard }}.csv "$TIMEOUT_S" "$RUNNER_TEMP/ids.txt" "$MAX_VERTS" "$SPLIT_CAP"
+      - name: Keep the id list
+        if: always()
+        run: cp "$RUNNER_TEMP/ids.txt" out/ids.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: out/
+          if-no-files-found: error
+
+  summary:
+    needs: [selftest, shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Merge and summarize
+        shell: bash
+        run: |
+          set -o pipefail
+          [ "${{ needs.selftest.result }}" = "success" ] || { echo "INVALID RUN: selftest result is ${{ needs.selftest.result }}" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
+          mkdir -p out
+          { echo "id,status,verts,tris,segs,seg_steiner,present,recovered,failed,verify,fail_reason,seg_ms,cavity_ms,total_ms,coord_bits,dropped_tris,stl_note"; cat art/shard-*/step1-*.csv | sort; } > out/step1.csv
+          echo "ref=$REF commit=$(git rev-parse HEAD); max_verts $MAX_VERTS; timeout $TIMEOUT_S s; split cap $SPLIT_CAP; ids: thingi-sample-ids.txt + thingi-subset-ids.txt" > out/ref.txt
+          { cat out/ref.txt; echo; python3 -I benchmarks/TetCdtReference/compare/summarize_step1.py out/step1.csv $(ls art/shard-*/ids.txt | head -1) art/selftest/canary.csv "$SHARDS" "$ONLY_SHARD" "$TIMEOUT_S"; } | tee out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
+          ! grep -q 'INVALID RUN' out/SUMMARY.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: step1
+          path: out/
+          if-no-files-found: error
