@@ -16,7 +16,8 @@ namespace g3.Clipper2.Vendored
   /// Exact integer-lattice validation and self-intersection / overlap repair for Clipper64 outputs.
   /// Leaves defect-free PolyTree64 and Paths64 outputs unchanged; repairs integer-rounding crossings,
   /// vertex-pinch crossings, T-junctions, collinear overlaps, and degenerate fragments via exact
-  /// iterated integer-grid snap-rounding and planar DCEL winding-number face extraction.
+  /// single-pass Hobby (1999) integer-grid snap rounding (proved L_inf &lt;= 0.5 grid-unit drift,
+  /// guaranteed 1-pass planarity) and planar DCEL winding-number face extraction.
   /// </summary>
   internal static class ClipperPlanarRepair
   {
@@ -2032,7 +2033,7 @@ namespace g3.Clipper2.Vendored
     }
 
     // -------------------------------------------------------------------------
-    // Public Entry Points: Exact Iterated Snap-Rounding + DCEL Repair
+    // Public Entry Points: Exact Single-Pass Hobby Snap-Rounding + DCEL Repair
     // -------------------------------------------------------------------------
 
     public static bool RepairTree(PolyTree64 tree, bool preserveCollinear, int maxRounds = DefaultMaxRounds)
@@ -2170,13 +2171,6 @@ namespace g3.Clipper2.Vendored
         if (child.Count > 0)
           CollectTreePaths(child, output);
       }
-    }
-
-    private struct P2aEndpointRef
-    {
-      public PtKey Pt;
-      public int SegIdx;
-      public Point64 Other;
     }
 
     private struct P2aSweepEdge
@@ -2438,44 +2432,6 @@ namespace g3.Clipper2.Vendored
       return AvlRebalanceUpP(nodes, root, parent, ref ops);
     }
 
-    private static int AvlInsertPhase2b(
-      SweepEdge[] edges, AvlNodeP[] nodes, int root, int id, ref long ops)
-    {
-      nodes[id] = new AvlNodeP { Left = -1, Right = -1, Parent = -1, Height = 1, EdgeId = id };
-      if (root < 0)
-      {
-        ops++;
-        return id;
-      }
-
-      int cur = root;
-      int parent = -1;
-      bool wentLeft = false;
-      while (cur >= 0)
-      {
-        ops++;
-        parent = cur;
-        int curId = nodes[cur].EdgeId;
-        wentLeft = CompareActiveEdges(in edges[id], id, in edges[curId], curId) < 0;
-        cur = wentLeft ? nodes[cur].Left : nodes[cur].Right;
-      }
-
-      nodes[id].Parent = parent;
-      if (wentLeft) nodes[parent].Left = id;
-      else nodes[parent].Right = id;
-      return AvlRebalanceUpP(nodes, root, parent, ref ops);
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool PassesThroughIntP2a(in P2aSweepEdge e, Point64 q)
-    {
-      if (q.Y < e.Lo.Y || q.Y > e.Hi.Y) return false;
-      long minX = e.Lo.X <= e.Hi.X ? e.Lo.X : e.Hi.X;
-      long maxX = e.Lo.X >= e.Hi.X ? e.Lo.X : e.Hi.X;
-      if (q.X < minX || q.X > maxX) return false;
-      return FastCrossSign(e.Lo, e.Hi, e.Lo, q) == 0;
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ulong MulUInt64(ulong a, ulong b, out ulong lo)
     {
@@ -2575,6 +2531,7 @@ namespace g3.Clipper2.Vendored
     private static bool EdgePassesThroughExactPoint(in P2aSweepEdge e, in CrossPoint p)
     {
       if (p.FloorY < e.Lo.Y || p.FloorY > e.Hi.Y) return false;
+      // Defensive exact bound (on active sweep edges, delCursor has already removed all Hi.Y <= p.FloorY).
       if (p.FloorY == e.Hi.Y && !p.RemY.IsZero) return false;
       long minX = e.Lo.X <= e.Hi.X ? e.Lo.X : e.Hi.X;
       long maxX = e.Lo.X >= e.Hi.X ? e.Lo.X : e.Hi.X;
@@ -2603,6 +2560,7 @@ namespace g3.Clipper2.Vendored
       {
         ops++;
         int parent = (idx - 1) >> 1;
+        // Tie order among equal CrossPoints is equivalent because ProcessCrossingBundleP2a pops all equal points together.
         if (CompareCrossPoint(in heap[parent].Pt, in heap[idx].Pt) <= 0)
           break;
         CrossEvent tmp = heap[parent];
@@ -2687,6 +2645,8 @@ namespace g3.Clipper2.Vendored
 
       if (hasMinPoint)
       {
+        // Equality (cp == minPt) is unreachable because ProcessCrossingBundleP2a absorbs all edges through
+        // targetPt and insertion calls pass FloorX == long.MaxValue; <= 0 guards strictly forward progress.
         if (CompareCrossPoint(in cp, in minPt) <= 0)
           return;
       }
@@ -2700,23 +2660,31 @@ namespace g3.Clipper2.Vendored
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool P2aSegmentsShareEndpoint(in Seg a, in Seg b)
+    private static PtKey HobbyPixel(in CrossPoint p)
     {
-      return (a.A.X == b.A.X && a.A.Y == b.A.Y) || (a.A.X == b.B.X && a.A.Y == b.B.Y) ||
-             (a.B.X == b.A.X && a.B.Y == b.A.Y) || (a.B.X == b.B.X && a.B.Y == b.B.Y);
+      // Exact half-open pixel [px - 1/2, px + 1/2) x [py - 1/2, py + 1/2): px = floor(X + 1/2).
+      // Since 0 <= Rem < Den < 2^129, Rem.ShiftLeft1() < 2^130 never overflows Int192.
+      long px = p.FloorX;
+      if (p.RemX.ShiftLeft1().CompareTo(p.Den) >= 0) px++;
+      long py = p.FloorY;
+      if (p.RemY.ShiftLeft1().CompareTo(p.Den) >= 0) py++;
+      return new PtKey(px, py);
     }
 
-    private sealed class P2aEndpointPosComparer : IComparer<P2aEndpointRef>
+    private static PtKey HobbyPixelOfHorizontalCrossing(Point64 lo, Point64 hi, long y0)
     {
-      public static readonly P2aEndpointPosComparer Instance = new P2aEndpointPosComparer();
-      public int Compare(P2aEndpointRef a, P2aEndpointRef b) => CompareEndpointRefPos(in a, in b);
-    }
-
-    private sealed class P2aRayComparer : IComparer<P2aEndpointRef>
-    {
-      private readonly Point64 _v;
-      public P2aRayComparer(Point64 v) { _v = v; }
-      public int Compare(P2aEndpointRef a, P2aEndpointRef b) => CompareRayFromSharedVertex(_v, in a, in b);
+      ulong ady = unchecked((ulong) hi.Y - (ulong) lo.Y);
+      ulong t = unchecked((ulong) y0 - (ulong) lo.Y);
+      bool xNeg = hi.X < lo.X;
+      ulong adx = xNeg
+        ? unchecked((ulong) lo.X - (ulong) hi.X)
+        : unchecked((ulong) hi.X - (ulong) lo.X);
+      var num = new Int192(t, 0UL, 0L);
+      var den = new Int192(ady, 0UL, 0L);
+      ComputeCoordDivMod(in num, in den, lo.X, adx, xNeg, out long floorX, out Int192 remX);
+      long px = floorX;
+      if (remX.ShiftLeft1().CompareTo(den) >= 0) px++;
+      return new PtKey(px, y0);
     }
 
     private sealed class P2aDelTieComparer : IComparer<int>
@@ -2754,73 +2722,6 @@ namespace g3.Clipper2.Vendored
                                _edges[b.EdgeId].Lo, _edges[b.EdgeId].Hi);
         return sc != 0 ? sc : a.OrigPos.CompareTo(b.OrigPos);
       }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CompareEndpointRefPos(in P2aEndpointRef a, in P2aEndpointRef b)
-    {
-      if (a.Pt.Y != b.Pt.Y) return a.Pt.Y < b.Pt.Y ? -1 : 1;
-      if (a.Pt.X != b.Pt.X) return a.Pt.X < b.Pt.X ? -1 : 1;
-      return a.SegIdx.CompareTo(b.SegIdx);
-    }
-
-    private static void SortEndpointRefsByVertex(P2aEndpointRef[] arr, int count)
-    {
-      if (count <= 1) return;
-      var keys = new long[count];
-      for (int i = 0; i < count; ++i) keys[i] = arr[i].Pt.Y;
-      Array.Sort(keys, arr, 0, count);
-      int start = 0;
-      while (start < count)
-      {
-        long y = keys[start];
-        int end = start + 1;
-        while (end < count && keys[end] == y) end++;
-        int len = end - start;
-        if (len == 2)
-        {
-          if (CompareEndpointRefPos(in arr[start], in arr[start + 1]) > 0)
-          {
-            P2aEndpointRef tmp = arr[start];
-            arr[start] = arr[start + 1];
-            arr[start + 1] = tmp;
-          }
-        }
-        else if (len > 2)
-        {
-          if (len <= 16)
-          {
-            for (int i = start + 1; i < end; ++i)
-            {
-              P2aEndpointRef key = arr[i];
-              int j = i - 1;
-              while (j >= start && CompareEndpointRefPos(in arr[j], in key) > 0)
-              {
-                arr[j + 1] = arr[j];
-                j--;
-              }
-              arr[j + 1] = key;
-            }
-          }
-          else
-          {
-            Array.Sort(arr, start, len, P2aEndpointPosComparer.Instance);
-          }
-        }
-        start = end;
-      }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CompareRayFromSharedVertex(Point64 v, in P2aEndpointRef a, in P2aEndpointRef b)
-    {
-      int ha = (a.Other.Y > v.Y || (a.Other.Y == v.Y && a.Other.X > v.X)) ? 0 : 1;
-      int hb = (b.Other.Y > v.Y || (b.Other.Y == v.Y && b.Other.X > v.X)) ? 0 : 1;
-      if (ha != hb) return ha < hb ? -1 : 1;
-      int c = FastCrossSign(v, b.Other, v, a.Other);
-      if (c != 0) return c;
-      int l = DotDiff(v, a.Other, v, a.Other).CompareTo(DotDiff(v, b.Other, v, b.Other));
-      return l != 0 ? l : a.SegIdx.CompareTo(b.SegIdx);
     }
 
     private static void SortDelOrderP2a(P2aSweepEdge[] edges, int[] order, int count)
@@ -2988,110 +2889,24 @@ namespace g3.Clipper2.Vendored
       }
     }
 
-    private static void CollectPairSplitsBySweep(
+    // Phase 2a: Exact Bentley-Ottmann sweep over original segments collecting the Hobby (1999)
+    // hot pixel of every proper segment crossing (endpoints are already seeded in hotPixels).
+    private static void CollectHotPixelsBySweep(
       Seg[] segArr,
-      Dictionary<int, List<Point64>> splits,
       HashSet<PtKey> hotPixels,
       ref long phase2aOps)
     {
       int nSegs = segArr.Length;
       if (nSegs < 2) return;
 
-      // Step 0: Find all shared-endpoint collinear ray overlaps without quadratic vertex pairs
-      var endRefs = new P2aEndpointRef[nSegs * 2];
       int nonHorzCount = 0;
       int horzCount = 0;
       for (int i = 0; i < nSegs; ++i)
       {
-        Seg s = segArr[i];
-        endRefs[i * 2] = new P2aEndpointRef { Pt = new PtKey(s.A), SegIdx = i, Other = s.B };
-        endRefs[i * 2 + 1] = new P2aEndpointRef { Pt = new PtKey(s.B), SegIdx = i, Other = s.A };
-        if (s.A.Y == s.B.Y) horzCount++;
+        if (segArr[i].A.Y == segArr[i].B.Y) horzCount++;
         else nonHorzCount++;
       }
-      SortEndpointRefsByVertex(endRefs, endRefs.Length);
-      phase2aOps += nSegs * 2;
-
-      int erIdx = 0;
-      while (erIdx < endRefs.Length)
-      {
-        PtKey vKey = endRefs[erIdx].Pt;
-        int erEnd = erIdx + 1;
-        while (erEnd < endRefs.Length && endRefs[erEnd].Pt.X == vKey.X && endRefs[erEnd].Pt.Y == vKey.Y)
-          erEnd++;
-        int deg = erEnd - erIdx;
-        if (deg == 2)
-        {
-          phase2aOps++;
-          Point64 v = vKey.ToPoint64();
-          int seg0 = endRefs[erIdx].SegIdx, seg1 = endRefs[erIdx + 1].SegIdx;
-          if (seg0 != seg1)
-          {
-            Point64 p0 = endRefs[erIdx].Other;
-            Point64 p1 = endRefs[erIdx + 1].Other;
-            if (FastCrossSign(v, p0, v, p1) == 0 && DotDiff(v, p0, v, p1).Sign > 0)
-            {
-              if (DotDiff(v, p1, v, p1).CompareTo(DotDiff(v, p0, v, p0)) < 0)
-                AddSplitPoint(splits, seg0, p1);
-              else
-                AddSplitPoint(splits, seg1, p0);
-            }
-          }
-        }
-        else if (deg >= 3)
-        {
-          Point64 v = vKey.ToPoint64();
-          if (deg <= 16)
-          {
-            for (int i = erIdx + 1; i < erEnd; ++i)
-            {
-              P2aEndpointRef key = endRefs[i];
-              int j = i - 1;
-              while (j >= erIdx && CompareRayFromSharedVertex(v, in endRefs[j], in key) > 0)
-              {
-                endRefs[j + 1] = endRefs[j];
-                j--;
-                phase2aOps++;
-              }
-              endRefs[j + 1] = key;
-            }
-          }
-          else
-          {
-            Array.Sort(endRefs, erIdx, deg, new P2aRayComparer(v));
-            phase2aOps += deg;
-          }
-          int r = erIdx;
-          while (r < erEnd)
-          {
-            int rHalf = (endRefs[r].Other.Y > v.Y || (endRefs[r].Other.Y == v.Y && endRefs[r].Other.X > v.X)) ? 0 : 1;
-            int rEnd = r + 1;
-            while (rEnd < erEnd)
-            {
-              int h2 = (endRefs[rEnd].Other.Y > v.Y || (endRefs[rEnd].Other.Y == v.Y && endRefs[rEnd].Other.X > v.X)) ? 0 : 1;
-              if (h2 != rHalf || FastCrossSign(v, endRefs[r].Other, v, endRefs[rEnd].Other) != 0)
-                break;
-              rEnd++;
-            }
-            for (int a = r; a < rEnd - 1; ++a)
-            {
-              Point64 pa = endRefs[a].Other;
-              for (int b = a + 1; b < rEnd; ++b)
-              {
-                phase2aOps++;
-                if (endRefs[b].SegIdx == endRefs[a].SegIdx) continue;
-                Point64 pb = endRefs[b].Other;
-                if (pa.X == pb.X && pa.Y == pb.Y) continue;
-                AddSplitPoint(splits, endRefs[b].SegIdx, pa);
-              }
-            }
-            r = rEnd;
-          }
-        }
-        erIdx = erEnd;
-      }
-
-      if (nonHorzCount == 0 && horzCount < 2)
+      if (nonHorzCount == 0)
         return;
 
       var edges = new P2aSweepEdge[nonHorzCount];
@@ -3117,8 +2932,8 @@ namespace g3.Clipper2.Vendored
         }
       }
 
-      int[] delOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
-      int[] insOrder = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      int[] delOrder = new int[nonHorzCount];
+      int[] insOrder = new int[nonHorzCount];
       for (int i = 0; i < nonHorzCount; ++i)
       {
         delOrder[i] = i;
@@ -3133,9 +2948,9 @@ namespace g3.Clipper2.Vendored
         SortHorzOrderP2a(segArr, horzOrder, horzCount);
       phase2aOps += nonHorzCount + horzCount;
 
-      var nodes = nonHorzCount > 0 ? new AvlNodeP[nonHorzCount] : Array.Empty<AvlNodeP>();
-      var nodeOfEdge = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
-      var seenBundle = nonHorzCount > 0 ? new int[nonHorzCount] : Array.Empty<int>();
+      var nodes = new AvlNodeP[nonHorzCount];
+      var nodeOfEdge = new int[nonHorzCount];
+      var seenBundle = new int[nonHorzCount];
       for (int i = 0; i < nonHorzCount; ++i) nodeOfEdge[i] = -1;
       int root = -1;
       int bundleStamp = 0;
@@ -3166,45 +2981,21 @@ namespace g3.Clipper2.Vendored
           if (!hasIntEvent || topPt.FloorY < nextIntY)
           {
             ProcessCrossingBundleP2a(
-              segArr, edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+              edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
               ref crossHeap, ref crossHeapCount, in topPt,
-              seedEdges, slotBuf, bundleEdges, splits, hotPixels, ref phase2aOps);
+              seedEdges, slotBuf, bundleEdges, hotPixels, ref phase2aOps);
             continue;
           }
         }
 
         long y0 = nextIntY;
 
-        // 1. Delete edges ending at Hi.Y == y0 (check endpoints hitting continuing active edges)
-        int delStart = delCursor;
+        // 1. Delete edges ending at Hi.Y == y0 and test newly adjacent continuing neighbors
         while (delCursor < nonHorzCount && edges[delOrder[delCursor]].Hi.Y == y0)
         {
           int delId = delOrder[delCursor++];
           int u = nodeOfEdge[delId];
           if (u < 0) continue;
-
-          Point64 hiPt = edges[delId].Hi;
-          int delSegIdx = edges[delId].SegIdx;
-          int scan = AvlPrevNodeP(nodes, u);
-          while (scan >= 0)
-          {
-            int ne = nodes[scan].EdgeId;
-            if (!PassesThroughIntP2a(in edges[ne], hiPt)) break;
-            if (edges[ne].Hi.Y > y0)
-              CollectPairSplits(in segArr[delSegIdx], in segArr[edges[ne].SegIdx], delSegIdx, edges[ne].SegIdx, splits, hotPixels);
-            scan = AvlPrevNodeP(nodes, scan);
-            phase2aOps++;
-          }
-          scan = AvlNextNodeP(nodes, u);
-          while (scan >= 0)
-          {
-            int ne = nodes[scan].EdgeId;
-            if (!PassesThroughIntP2a(in edges[ne], hiPt)) break;
-            if (edges[ne].Hi.Y > y0)
-              CollectPairSplits(in segArr[delSegIdx], in segArr[edges[ne].SegIdx], delSegIdx, edges[ne].SegIdx, splits, hotPixels);
-            scan = AvlNextNodeP(nodes, scan);
-            phase2aOps++;
-          }
 
           int predNode = AvlPrevNodeP(nodes, u);
           int succNode = AvlNextNodeP(nodes, u);
@@ -3214,73 +3005,28 @@ namespace g3.Clipper2.Vendored
           if (predEdge >= 0 && succEdge >= 0 && edges[predEdge].Hi.Y > y0 && edges[succEdge].Hi.Y > y0)
             TryPushCrossingP2a(edges, predEdge, succEdge, false, default, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
         }
-        int delEnd = delCursor;
 
         // 2. Process proper crossings whose exact rational height == y0
         while (crossHeapCount > 0 && crossHeap[0].Pt.FloorY == y0 && crossHeap[0].Pt.RemY.IsZero)
         {
           CrossPoint topPt = crossHeap[0].Pt;
           ProcessCrossingBundleP2a(
-            segArr, edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+            edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
             ref crossHeap, ref crossHeapCount, in topPt,
-            seedEdges, slotBuf, bundleEdges, splits, hotPixels, ref phase2aOps);
+            seedEdges, slotBuf, bundleEdges, hotPixels, ref phase2aOps);
         }
 
-        // Find insBatch slice on y0 so Step 3 can merge against horzBatch
-        int insStart = insCursor;
-        while (insCursor < nonHorzCount && edges[insOrder[insCursor]].Lo.Y == y0)
-          insCursor++;
-        int insEnd = insCursor;
-
-        // 3. Process horizontal segments at MinY == y0 against horz/del/ins/active continuing edges
+        // 3. Horizontal segments at MinY == y0 vs strictly-crossing continuing active edges
         int horzStart = horzCursor;
         while (horzCursor < horzCount && segArr[horzOrder[horzCursor]].MinY == y0)
           horzCursor++;
         int horzEnd = horzCursor;
-        if (horzStart < horzEnd)
+        if (horzStart < horzEnd && root >= 0)
         {
-          int dBase = delStart;
-          int iBase = insStart;
           for (int hIdx = horzStart; hIdx < horzEnd; ++hIdx)
           {
-            int hSegId = horzOrder[hIdx];
-            Seg hSeg = segArr[hSegId];
+            Seg hSeg = segArr[horzOrder[hIdx]];
             phase2aOps++;
-
-            // 3a. Horizontal vs Horizontal overlap on y0
-            for (int h2Idx = hIdx + 1; h2Idx < horzEnd; ++h2Idx)
-            {
-              int h2SegId = horzOrder[h2Idx];
-              Seg h2Seg = segArr[h2SegId];
-              if (h2Seg.MinX > hSeg.MaxX) break;
-              phase2aOps++;
-              if (!P2aSegmentsShareEndpoint(in hSeg, in h2Seg))
-                CollectPairSplits(in hSeg, in h2Seg, hSegId, h2SegId, splits, hotPixels);
-            }
-
-            // 3b. Horizontal vs edges ending at y0 (delBatch sorted by Hi.X)
-            while (dBase < delEnd && edges[delOrder[dBase]].Hi.X < hSeg.MinX)
-              dBase++;
-            for (int k = dBase; k < delEnd && edges[delOrder[k]].Hi.X <= hSeg.MaxX; ++k)
-            {
-              phase2aOps++;
-              int eSegId = edges[delOrder[k]].SegIdx;
-              if (!P2aSegmentsShareEndpoint(in hSeg, in segArr[eSegId]))
-                CollectPairSplits(in hSeg, in segArr[eSegId], hSegId, eSegId, splits, hotPixels);
-            }
-
-            // 3c. Horizontal vs edges starting at y0 (insBatch sorted by Lo.X)
-            while (iBase < insEnd && edges[insOrder[iBase]].Lo.X < hSeg.MinX)
-              iBase++;
-            for (int k = iBase; k < insEnd && edges[insOrder[k]].Lo.X <= hSeg.MaxX; ++k)
-            {
-              phase2aOps++;
-              int eSegId = edges[insOrder[k]].SegIdx;
-              if (!P2aSegmentsShareEndpoint(in hSeg, in segArr[eSegId]))
-                CollectPairSplits(in hSeg, in segArr[eSegId], hSegId, eSegId, splits, hotPixels);
-            }
-
-            // 3d. Horizontal vs continuing active edges in AVL tree spanning y0
             Point64 qMin = new Point64(hSeg.MinX, y0);
             int cur = root;
             int firstNode = -1;
@@ -3288,7 +3034,7 @@ namespace g3.Clipper2.Vendored
             {
               phase2aOps++;
               ref readonly P2aSweepEdge ec = ref edges[nodes[cur].EdgeId];
-              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMin) >= 0)
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMin) > 0)
               {
                 firstNode = cur;
                 cur = nodes[cur].Left;
@@ -3304,63 +3050,45 @@ namespace g3.Clipper2.Vendored
             {
               phase2aOps++;
               ref readonly P2aSweepEdge ec = ref edges[nodes[cur].EdgeId];
-              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMax) > 0)
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qMax) >= 0)
                 break;
-              CollectPairSplits(in hSeg, in segArr[ec.SegIdx], hSegId, ec.SegIdx, splits, hotPixels);
+              hotPixels.Add(HobbyPixelOfHorizontalCrossing(ec.Lo, ec.Hi, y0));
               cur = AvlNextNodeP(nodes, cur);
             }
           }
         }
 
         // 4. Insert edges starting at Lo.Y == y0 and schedule future crossings strictly > y0
-        CrossPoint y0FloorCp = new CrossPoint
+        int insStart = insCursor;
+        while (insCursor < nonHorzCount && edges[insOrder[insCursor]].Lo.Y == y0)
+          insCursor++;
+        int insEnd = insCursor;
+        if (insStart < insEnd)
         {
-          FloorY = y0,
-          FloorX = long.MaxValue,
-          RemY = default,
-          RemX = default,
-          Den = new Int192(1UL, 0UL, 0L)
-        };
-        for (int ii = insStart; ii < insEnd; ++ii)
-        {
-          int id = insOrder[ii];
-          root = AvlInsertP2a(edges, nodes, root, id, nodeOfEdge, ref phase2aOps);
-
-          Point64 loPt = edges[id].Lo;
-          int newSegIdx = edges[id].SegIdx;
-          int predNode = AvlPrevNodeP(nodes, id);
-          int scan = predNode;
-          while (scan >= 0)
+          CrossPoint y0FloorCp = new CrossPoint
           {
-            int ne = nodes[scan].EdgeId;
-            if (!PassesThroughIntP2a(in edges[ne], loPt)) break;
-            if (edges[ne].Lo.Y < y0)
-              CollectPairSplits(in segArr[newSegIdx], in segArr[edges[ne].SegIdx], newSegIdx, edges[ne].SegIdx, splits, hotPixels);
-            scan = AvlPrevNodeP(nodes, scan);
-            phase2aOps++;
-          }
-          int succNode = AvlNextNodeP(nodes, id);
-          scan = succNode;
-          while (scan >= 0)
+            FloorY = y0,
+            FloorX = long.MaxValue,
+            RemY = default,
+            RemX = default,
+            Den = new Int192(1UL, 0UL, 0L)
+          };
+          for (int ii = insStart; ii < insEnd; ++ii)
           {
-            int ne = nodes[scan].EdgeId;
-            if (!PassesThroughIntP2a(in edges[ne], loPt)) break;
-            if (edges[ne].Lo.Y < y0)
-              CollectPairSplits(in segArr[newSegIdx], in segArr[edges[ne].SegIdx], newSegIdx, edges[ne].SegIdx, splits, hotPixels);
-            scan = AvlNextNodeP(nodes, scan);
-            phase2aOps++;
+            int id = insOrder[ii];
+            root = AvlInsertP2a(edges, nodes, root, id, nodeOfEdge, ref phase2aOps);
+            int predNode = AvlPrevNodeP(nodes, id);
+            int succNode = AvlNextNodeP(nodes, id);
+            if (predNode >= 0)
+              TryPushCrossingP2a(edges, nodes[predNode].EdgeId, id, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+            if (succNode >= 0)
+              TryPushCrossingP2a(edges, id, nodes[succNode].EdgeId, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
           }
-
-          if (predNode >= 0)
-            TryPushCrossingP2a(edges, nodes[predNode].EdgeId, id, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
-          if (succNode >= 0)
-            TryPushCrossingP2a(edges, id, nodes[succNode].EdgeId, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2aOps);
         }
       }
     }
 
     private static void ProcessCrossingBundleP2a(
-      Seg[] segArr,
       P2aSweepEdge[] edges,
       AvlNodeP[] nodes,
       int[] nodeOfEdge,
@@ -3372,14 +3100,13 @@ namespace g3.Clipper2.Vendored
       List<int> seedEdges,
       List<int> slotBuf,
       List<(int EdgeId, int OrigPos)> bundleEdges,
-      Dictionary<int, List<Point64>> splits,
-      HashSet<PtKey> hotPixels,
-      ref long phase2aOps)
+      HashSet<PtKey>? hotPixels,
+      ref long ops)
     {
       seedEdges.Clear();
       while (crossHeapCount > 0 && CompareCrossPoint(in crossHeap[0].Pt, in targetPt) == 0)
       {
-        CrossEvent ev = PopCrossEvent(crossHeap, ref crossHeapCount, ref phase2aOps);
+        CrossEvent ev = PopCrossEvent(crossHeap, ref crossHeapCount, ref ops);
         if (nodeOfEdge[ev.EdgeA] >= 0) seedEdges.Add(ev.EdgeA);
         if (nodeOfEdge[ev.EdgeB] >= 0) seedEdges.Add(ev.EdgeB);
       }
@@ -3421,42 +3148,31 @@ namespace g3.Clipper2.Vendored
 
         int k = slotBuf.Count;
         if (k < 2) continue;
-        phase2aOps += k;
+        ops += k;
 
-        int repA = bundleEdges[0].EdgeId;
-        int repB = -1;
-        ref readonly P2aSweepEdge eRepA = ref edges[repA];
-        for (int t = 1; t < k; ++t)
+        if (hotPixels != null)
         {
-          int cand = bundleEdges[t].EdgeId;
-          ref readonly P2aSweepEdge eCand = ref edges[cand];
-          if (FastCrossSign(eRepA.Lo, eRepA.Hi, eCand.Lo, eCand.Hi) != 0)
+          int repA = bundleEdges[0].EdgeId;
+          bool hasCross = false;
+          ref readonly P2aSweepEdge eRepA = ref edges[repA];
+          for (int t = 1; t < k; ++t)
           {
-            repB = cand;
-            break;
-          }
-        }
-        if (repB >= 0)
-        {
-          Seg segA = segArr[eRepA.SegIdx];
-          Seg segB = segArr[edges[repB].SegIdx];
-          if (InternalClipper.GetLineIntersectPt(segA.A, segA.B, segB.A, segB.B, out Point64 ip))
-          {
-            hotPixels.Add(new PtKey(ip));
-            for (int t = 0; t < k; ++t)
+            ref readonly P2aSweepEdge eCand = ref edges[bundleEdges[t].EdgeId];
+            if (FastCrossSign(eRepA.Lo, eRepA.Hi, eCand.Lo, eCand.Hi) != 0)
             {
-              int segIdx = edges[bundleEdges[t].EdgeId].SegIdx;
-              Seg sk = segArr[segIdx];
-              if ((ip.X != sk.A.X || ip.Y != sk.A.Y) && (ip.X != sk.B.X || ip.Y != sk.B.Y))
-                AddSplitPoint(splits, segIdx, ip);
+              hasCross = true;
+              break;
             }
           }
+          if (hasCross)
+            hotPixels.Add(HobbyPixel(in targetPt));
         }
 
         if (k == 2)
         {
           int e0 = bundleEdges[0].EdgeId;
           int e1 = bundleEdges[1].EdgeId;
+          // Swapping two collinear edges (FastCrossSign == 0) would preserve geometric sweep order.
           if (FastCrossSign(edges[e0].Lo, edges[e0].Hi, edges[e1].Lo, edges[e1].Hi) > 0)
           {
             nodes[slotBuf[0]].EdgeId = e1;
@@ -3502,17 +3218,20 @@ namespace g3.Clipper2.Vendored
         if (leftOuter >= 0)
         {
           TryPushCrossingP2a(edges, nodes[leftOuter].EdgeId, nodes[slotBuf[0]].EdgeId,
-            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref ops);
         }
         int rightOuter = AvlNextNodeP(nodes, slotBuf[k - 1]);
         if (rightOuter >= 0)
         {
           TryPushCrossingP2a(edges, nodes[slotBuf[k - 1]].EdgeId, nodes[rightOuter].EdgeId,
-            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref phase2aOps);
+            true, in targetPt, targetPt.FloorY, ref crossHeap, ref crossHeapCount, ref ops);
         }
       }
     }
 
+    // Phase 2b: Directed Bentley-Ottmann hot-pixel routing over original segments.
+    // Every original segment s is split at every hot pixel h whose Hobby half-open pixel
+    // P(h) = [h.X - 1/2, h.X + 1/2) x [h.Y - 1/2, h.Y + 1/2) intersects s.
     private static void CollectHotPixelSplitsBySweep(
       Seg[] segArr,
       HashSet<PtKey> hotPixels,
@@ -3525,13 +3244,14 @@ namespace g3.Clipper2.Vendored
       foreach (PtKey pk in hotPixels)
         hotPts[hCount++] = pk.ToPoint64();
 
-      CollectDirectedHotPixelSplits(segArr, hotPts, swapXY: false, splits, ref phase2bOps);
-      CollectDirectedHotPixelSplits(segArr, hotPts, swapXY: true, splits, ref phase2bOps);
+      CollectDirectedHotPixelSplits(segArr, hotPts, hotPixels, swapXY: false, splits, ref phase2bOps);
+      CollectDirectedHotPixelSplits(segArr, hotPts, hotPixels, swapXY: true, splits, ref phase2bOps);
     }
 
     private static void CollectDirectedHotPixelSplits(
       Seg[] segArr,
       Point64[] hotPts,
+      HashSet<PtKey> hotPixels,
       bool swapXY,
       Dictionary<int, List<Point64>> splits,
       ref long phase2bOps)
@@ -3547,7 +3267,7 @@ namespace g3.Clipper2.Vendored
       }
       if (m == 0) return;
 
-      var edges = new SweepEdge[m];
+      var edges = new P2aSweepEdge[m];
       int ei = 0;
       for (int i = 0; i < segArr.Length; ++i)
       {
@@ -3560,30 +3280,37 @@ namespace g3.Clipper2.Vendored
         Point64 pa = swapXY ? new Point64(s.A.Y, s.A.X) : s.A;
         Point64 pb = swapXY ? new Point64(s.B.Y, s.B.X) : s.B;
         bool down = pa.Y > pb.Y;
-        edges[ei++] = new SweepEdge
+        Point64 lo = down ? pb : pa;
+        Point64 hi = down ? pa : pb;
+        edges[ei++] = new P2aSweepEdge
         {
-          Lo = down ? pb : pa,
-          Hi = down ? pa : pb,
-          Payload = i,
-          IsDownward = down
+          Lo = lo,
+          Hi = hi,
+          SegIdx = i
         };
+
+        // For Y-steep segments (|dy| >= |dx|), the only non-endpoint half-open pixel on row Lo.Y or Hi.Y
+        // that the segment can meet is (Hi.X + 1, Hi.Y) at its bottom-left corner when dx == -dy.
+        // For X-steep segments (|dx| > |dy| strictly), |dy/dx| < 1 so no non-endpoint pixel on Lo.Y/Hi.Y is met.
+        if (!swapXY && hi.X < lo.X && dx == dy && hi.X < long.MaxValue)
+        {
+          var corner = new PtKey(hi.X + 1, hi.Y);
+          if (hotPixels.Contains(corner))
+            AddSplitPoint(splits, i, corner.ToPoint64());
+        }
       }
 
-      var delKeys = new long[m];
       var delOrder = new int[m];
-      var insKeys = new long[m];
       var insOrder = new int[m];
       for (int i = 0; i < m; ++i)
       {
-        delKeys[i] = edges[i].Hi.Y;
         delOrder[i] = i;
-        insKeys[i] = edges[i].Lo.Y;
         insOrder[i] = i;
       }
       if (m > 1)
       {
-        Array.Sort(delKeys, delOrder);
-        Array.Sort(insKeys, insOrder);
+        SortDelOrderP2a(edges, delOrder, m);
+        SortInsOrderP2a(edges, insOrder, m);
       }
 
       int hCount = hotPts.Length;
@@ -3599,40 +3326,86 @@ namespace g3.Clipper2.Vendored
       phase2bOps += m + hCount;
 
       var nodes = new AvlNodeP[m];
-      var dummyMap = new int[m];
-      for (int i = 0; i < m; ++i) dummyMap[i] = i;
+      var nodeOfEdge = new int[m];
+      var seenBundle = new int[m];
+      for (int i = 0; i < m; ++i) nodeOfEdge[i] = -1;
       int root = -1;
+      int bundleStamp = 0;
+      var crossHeap = new CrossEvent[64];
+      int crossHeapCount = 0;
+      var seedEdges = new List<int>(8);
+      var slotBuf = new List<int>(8);
+      var bundleEdges = new List<(int EdgeId, int OrigPos)>(8);
 
       int delCursor = 0;
       int hotCursor = 0;
       int insCursor = 0;
-      while (delCursor < m || insCursor < m)
+      while (delCursor < m || insCursor < m || crossHeapCount > 0)
       {
-        long nextY = long.MaxValue;
-        if (delCursor < m && delKeys[delCursor] < nextY) nextY = delKeys[delCursor];
-        if (insCursor < m && insKeys[insCursor] < nextY) nextY = insKeys[insCursor];
+        long nextIntY = long.MaxValue;
+        if (delCursor < m && edges[delOrder[delCursor]].Hi.Y < nextIntY)
+          nextIntY = edges[delOrder[delCursor]].Hi.Y;
+        if (insCursor < m && edges[insOrder[insCursor]].Lo.Y < nextIntY)
+          nextIntY = edges[insOrder[insCursor]].Lo.Y;
         if (root >= 0)
         {
-          if (hotCursor < hCount && hotKeys[hotCursor] < nextY)
-            nextY = hotKeys[hotCursor];
+          if (hotCursor < hCount && hotKeys[hotCursor] < nextIntY)
+            nextIntY = hotKeys[hotCursor];
         }
         else
         {
-          while (hotCursor < hCount && hotKeys[hotCursor] < nextY)
+          while (hotCursor < hCount && hotKeys[hotCursor] < nextIntY)
             hotCursor++;
         }
+
+        bool hasIntEvent = nextIntY < long.MaxValue || delCursor < m || insCursor < m;
+        if (crossHeapCount > 0)
+        {
+          CrossPoint topPt = crossHeap[0].Pt;
+          if (!hasIntEvent || topPt.FloorY < nextIntY)
+          {
+            ProcessCrossingBundleP2a(
+              edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+              ref crossHeap, ref crossHeapCount, in topPt,
+              seedEdges, slotBuf, bundleEdges, null, ref phase2bOps);
+            continue;
+          }
+        }
+
         if (root < 0 && delCursor >= m && insCursor >= m)
           break;
 
-        long y0 = nextY;
+        long y0 = nextIntY;
 
-        while (delCursor < m && delKeys[delCursor] == y0)
+        // 1. Delete edges ending at Hi.Y == y0 and schedule newly adjacent crossings
+        while (delCursor < m && edges[delOrder[delCursor]].Hi.Y == y0)
         {
-          int id = delOrder[delCursor++];
-          if (dummyMap[id] >= 0)
-            root = AvlDeleteNodeP(nodes, root, dummyMap[id], dummyMap, ref phase2bOps);
+          int delId = delOrder[delCursor++];
+          int u = nodeOfEdge[delId];
+          if (u < 0) continue;
+
+          int predNode = AvlPrevNodeP(nodes, u);
+          int succNode = AvlNextNodeP(nodes, u);
+          int predEdge = predNode >= 0 ? nodes[predNode].EdgeId : -1;
+          int succEdge = succNode >= 0 ? nodes[succNode].EdgeId : -1;
+          root = AvlDeleteNodeP(nodes, root, u, nodeOfEdge, ref phase2bOps);
+          if (predEdge >= 0 && succEdge >= 0 && edges[predEdge].Hi.Y > y0 && edges[succEdge].Hi.Y > y0)
+            TryPushCrossingP2a(edges, predEdge, succEdge, false, default, y0, ref crossHeap, ref crossHeapCount, ref phase2bOps);
         }
 
+        // 2. Process exact-height crossings at y0 so active edges remain sorted at y0
+        while (crossHeapCount > 0 && crossHeap[0].Pt.FloorY == y0 && crossHeap[0].Pt.RemY.IsZero)
+        {
+          CrossPoint topPt = crossHeap[0].Pt;
+          ProcessCrossingBundleP2a(
+            edges, nodes, nodeOfEdge, seenBundle, ref bundleStamp,
+            ref crossHeap, ref crossHeapCount, in topPt,
+            seedEdges, slotBuf, bundleEdges, null, ref phase2bOps);
+        }
+
+        // 3. Query all hot pixels on sweep line y0 against active edges (Lo.Y < y0 < Hi.Y)
+        // Because |dx/dy| <= 1 (swapXY=false) or |dy/dx| < 1 (swapXY=true), any active segment
+        // meeting half-open pixel P(origV) satisfies x_edge(y0) in [tv.X - 1, tv.X + 1).
         while (hotCursor < hCount && hotKeys[hotCursor] == y0)
         {
           int hOrigIdx = hotOrder[hotCursor++];
@@ -3654,8 +3427,8 @@ namespace g3.Clipper2.Vendored
             while (p >= 0)
             {
               phase2bOps++;
-              ref readonly SweepEdge ec = ref edges[nodes[p].EdgeId];
-              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qL) > 0)
+              ref readonly P2aSweepEdge ec = ref edges[nodes[p].EdgeId];
+              if (FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qL) >= 0)
               {
                 cur = p;
                 p = nodes[p].Left;
@@ -3672,17 +3445,17 @@ namespace g3.Clipper2.Vendored
           while (cur >= 0)
           {
             phase2bOps++;
-            ref readonly SweepEdge ec = ref edges[nodes[cur].EdgeId];
+            ref readonly P2aSweepEdge ec = ref edges[nodes[cur].EdgeId];
             if (hasRightBound && FastCrossSign(ec.Lo, ec.Hi, ec.Lo, qR) >= 0)
               break;
 
-            int origSegIdx = ec.Payload;
+            int origSegIdx = ec.SegIdx;
             Seg origS = segArr[origSegIdx];
             if (origV.X >= origS.MinX && origV.X <= origS.MaxX &&
                 origV.Y >= origS.MinY && origV.Y <= origS.MaxY &&
                 (origV.X != origS.A.X || origV.Y != origS.A.Y) &&
                 (origV.X != origS.B.X || origV.Y != origS.B.Y) &&
-                IsInsideOpenUnitPixel(origS.A, origS.B, origV))
+                SegmentMeetsHalfOpenPixel(origS.A, origS.B, origV))
             {
               AddSplitPoint(splits, origSegIdx, origV);
             }
@@ -3690,11 +3463,32 @@ namespace g3.Clipper2.Vendored
           }
         }
 
-        while (insCursor < m && insKeys[insCursor] == y0)
+        // 4. Insert edges starting at Lo.Y == y0 and schedule future crossings strictly > y0
+        int insStart = insCursor;
+        while (insCursor < m && edges[insOrder[insCursor]].Lo.Y == y0)
+          insCursor++;
+        int insEnd = insCursor;
+        if (insStart < insEnd)
         {
-          int id = insOrder[insCursor++];
-          dummyMap[id] = id;
-          root = AvlInsertPhase2b(edges, nodes, root, id, ref phase2bOps);
+          CrossPoint y0FloorCp = new CrossPoint
+          {
+            FloorY = y0,
+            FloorX = long.MaxValue,
+            RemY = default,
+            RemX = default,
+            Den = new Int192(1UL, 0UL, 0L)
+          };
+          for (int ii = insStart; ii < insEnd; ++ii)
+          {
+            int id = insOrder[ii];
+            root = AvlInsertP2a(edges, nodes, root, id, nodeOfEdge, ref phase2bOps);
+            int predNode = AvlPrevNodeP(nodes, id);
+            int succNode = AvlNextNodeP(nodes, id);
+            if (predNode >= 0)
+              TryPushCrossingP2a(edges, nodes[predNode].EdgeId, id, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2bOps);
+            if (succNode >= 0)
+              TryPushCrossingP2a(edges, id, nodes[succNode].EdgeId, true, in y0FloorCp, y0, ref crossHeap, ref crossHeapCount, ref phase2bOps);
+          }
         }
       }
     }
@@ -3723,52 +3517,40 @@ namespace g3.Clipper2.Vendored
 
       segs = CanonicalizeAndFoldSegments(segs);
       if (segs.Count == 0) return new List<RingInfo>();
+      if (maxRounds <= 0) return null;
 
-      // Phase 2: Iterated integer-grid snap-rounding (<= maxRounds rounds)
+      // Phase 2: Exact single-pass Hobby (1999) integer-lattice snap rounding.
+      // Hot pixels H = {input vertices} U {Hobby half-open pixel of every crossing of original segs}.
+      // Routing every original segment through all h in H with s cap P(h) != empty guarantees
+      // zero crossings, zero T-junctions/collinear overlaps (convexity of [-1/2, 1/2)^2), and
+      // L_inf drift <= 0.5 grid units in one single pass.
+      LastRepairRounds = 1;
+      Seg[] segArr = segs.ToArray();
 #if NETSTANDARD2_0
-      var persistentHotPixels = new HashSet<PtKey>();
+      var hotPixels = new HashSet<PtKey>();
 #else
-      var persistentHotPixels = new HashSet<PtKey>(segs.Count * 2);
+      var hotPixels = new HashSet<PtKey>(segArr.Length * 2);
 #endif
-      bool converged = false;
-      for (int round = 0; round < maxRounds; ++round)
+      for (int i = 0; i < segArr.Length; ++i)
       {
-        LastRepairRounds = round + 1;
-        if (segs.Count == 0)
-        {
-          converged = true;
-          break;
-        }
-        Seg[] segArr = segs.ToArray();
-        for (int i = 0; i < segArr.Length; ++i)
-        {
-          persistentHotPixels.Add(new PtKey(segArr[i].A));
-          persistentHotPixels.Add(new PtKey(segArr[i].B));
-        }
+        hotPixels.Add(new PtKey(segArr[i].A));
+        hotPixels.Add(new PtKey(segArr[i].B));
+      }
 
-        var splits = new Dictionary<int, List<Point64>>();
+      // 2a. Collect Hobby hot pixels of all proper crossings of original segments
+      long ops2a = 0;
+      CollectHotPixelsBySweep(segArr, hotPixels, ref ops2a);
+      LastRepairPhase2aOps = ops2a;
 
-        // 2a. Pairwise crossing intersections + collinear segment endpoint overlap splits
-        long round2aOps = 0;
-        CollectPairSplitsBySweep(segArr, splits, persistentHotPixels, ref round2aOps);
-        LastRepairPhase2aOps += round2aOps;
+      // 2b. Route every original segment through all hot pixels whose half-open pixel it meets
+      var splits = new Dictionary<int, List<Point64>>();
+      long ops2b = 0;
+      CollectHotPixelSplitsBySweep(segArr, hotPixels, splits, ref ops2b);
+      LastRepairPhase2bOps = ops2b;
 
-        // 2b. Hot-pixel splits run only on crossing-free & collinear-overlap-free rounds
-        if (splits.Count == 0)
-        {
-          long round2bOps = 0;
-          CollectHotPixelSplitsBySweep(segArr, persistentHotPixels, splits, ref round2bOps);
-          LastRepairPhase2bOps += round2bOps;
-        }
-
-        if (splits.Count == 0)
-        {
-          converged = true;
-          break;
-        }
-
+      if (splits.Count > 0)
+      {
         var nextSegs = new List<Seg>(segArr.Length + splits.Count * 2);
-        bool changed = false;
         for (int i = 0; i < segArr.Length; ++i)
         {
           Seg s = segArr[i];
@@ -3780,12 +3562,19 @@ namespace g3.Clipper2.Vendored
 
           Point64 origin = s.A;
           Point64 dest = s.B;
+          bool xPos = dest.X >= origin.X;
+          bool yPos = dest.Y >= origin.Y;
+          // Half-open pixels visited by s form a monotone lattice staircase along (sign(dx), sign(dy)),
+          // so lexicographic (|x - origin.X|, |y - origin.Y|) is the exact traversal order with no overflow.
           pts.Sort((p1, p2) =>
           {
-            int c = DotDiff(origin, p1, origin, dest).CompareTo(DotDiff(origin, p2, origin, dest));
+            ulong dx1 = xPos ? unchecked((ulong) p1.X - (ulong) origin.X) : unchecked((ulong) origin.X - (ulong) p1.X);
+            ulong dx2 = xPos ? unchecked((ulong) p2.X - (ulong) origin.X) : unchecked((ulong) origin.X - (ulong) p2.X);
+            int c = dx1.CompareTo(dx2);
             if (c != 0) return c;
-            int cx = p1.X.CompareTo(p2.X);
-            return cx != 0 ? cx : p1.Y.CompareTo(p2.Y);
+            ulong dy1 = yPos ? unchecked((ulong) p1.Y - (ulong) origin.Y) : unchecked((ulong) origin.Y - (ulong) p1.Y);
+            ulong dy2 = yPos ? unchecked((ulong) p2.Y - (ulong) origin.Y) : unchecked((ulong) origin.Y - (ulong) p2.Y);
+            return dy1.CompareTo(dy2);
           });
 
           Point64 cur = origin;
@@ -3798,7 +3587,6 @@ namespace g3.Clipper2.Vendored
             sub.ComputeBounds();
             nextSegs.Add(sub);
             cur = pt;
-            changed = true;
           }
           if (cur.X != dest.X || cur.Y != dest.Y)
           {
@@ -3809,14 +3597,8 @@ namespace g3.Clipper2.Vendored
         }
 
         segs = CanonicalizeAndFoldSegments(nextSegs);
-        if (segs.Count == 0 || !changed)
-        {
-          converged = true;
-          break;
-        }
       }
 
-      if (!converged) return null;
       if (segs.Count == 0) return new List<RingInfo>();
 
       // Phase 3: Planar DCEL extraction + exact exterior winding + winding > 0 ring extraction
@@ -3883,68 +3665,6 @@ namespace g3.Clipper2.Vendored
       return result;
     }
 
-    private static void CollectPairSplits(
-      in Seg e1, in Seg e2, int idx1, int idx2,
-      Dictionary<int, List<Point64>> splits, HashSet<PtKey> hotPixels)
-    {
-      if (e1.MaxX < e2.MinX || e1.MinX > e2.MaxX ||
-          e1.MaxY < e2.MinY || e1.MinY > e2.MaxY)
-        return;
-
-      bool shareA = (e1.A.X == e2.A.X && e1.A.Y == e2.A.Y) || (e1.A.X == e2.B.X && e1.A.Y == e2.B.Y);
-      bool shareB = (e1.B.X == e2.A.X && e1.B.Y == e2.A.Y) || (e1.B.X == e2.B.X && e1.B.Y == e2.B.Y);
-
-      if (shareA || shareB)
-      {
-        if (shareA && shareB) return; // already folded
-        Point64 v = shareA ? e1.A : e1.B;
-        Point64 p1 = shareA ? e1.B : e1.A;
-        Point64 p2 = (e2.A.X == v.X && e2.A.Y == v.Y) ? e2.B : e2.A;
-        if (Int192.CrossDiff(v, p1, v, p2).IsZero && DotDiff(v, p1, v, p2).Sign > 0)
-        {
-          if (DotDiff(v, p2, v, p1).CompareTo(DotDiff(v, p1, v, p1)) < 0)
-            AddSplitPoint(splits, idx1, p2);
-          else
-            AddSplitPoint(splits, idx2, p1);
-        }
-        return;
-      }
-
-      int s1 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.A).Sign;
-      int s2 = Int192.CrossDiff(e1.A, e1.B, e1.A, e2.B).Sign;
-      int s3 = Int192.CrossDiff(e2.A, e2.B, e2.A, e1.A).Sign;
-      int s4 = Int192.CrossDiff(e2.A, e2.B, e2.A, e1.B).Sign;
-
-      if (((s1 > 0 && s2 < 0) || (s1 < 0 && s2 > 0)) &&
-          ((s3 > 0 && s4 < 0) || (s3 < 0 && s4 > 0)))
-      {
-        if (InternalClipper.GetLineIntersectPt(e1.A, e1.B, e2.A, e2.B, out Point64 ip))
-        {
-          hotPixels.Add(new PtKey(ip));
-          if ((ip.X != e1.A.X || ip.Y != e1.A.Y) && (ip.X != e1.B.X || ip.Y != e1.B.Y))
-            AddSplitPoint(splits, idx1, ip);
-          if ((ip.X != e2.A.X || ip.Y != e2.A.Y) && (ip.X != e2.B.X || ip.Y != e2.B.Y))
-            AddSplitPoint(splits, idx2, ip);
-        }
-        return;
-      }
-
-      if (s1 == 0 && s2 == 0)
-      {
-        if (PointInStrictInteriorBox(e2.A, in e1)) AddSplitPoint(splits, idx1, e2.A);
-        if (PointInStrictInteriorBox(e2.B, in e1)) AddSplitPoint(splits, idx1, e2.B);
-        if (PointInStrictInteriorBox(e1.A, in e2)) AddSplitPoint(splits, idx2, e1.A);
-        if (PointInStrictInteriorBox(e1.B, in e2)) AddSplitPoint(splits, idx2, e1.B);
-      }
-      else
-      {
-        if (s1 == 0 && PointInClosedBox(e2.A, in e1)) AddSplitPoint(splits, idx1, e2.A);
-        if (s2 == 0 && PointInClosedBox(e2.B, in e1)) AddSplitPoint(splits, idx1, e2.B);
-        if (s3 == 0 && PointInClosedBox(e1.A, in e2)) AddSplitPoint(splits, idx2, e1.A);
-        if (s4 == 0 && PointInClosedBox(e1.B, in e2)) AddSplitPoint(splits, idx2, e1.B);
-      }
-    }
-
     private static void AddSplitPoint(Dictionary<int, List<Point64>> splits, int edgeIdx, Point64 pt)
     {
       if (!splits.TryGetValue(edgeIdx, out List<Point64>? list))
@@ -3955,17 +3675,28 @@ namespace g3.Clipper2.Vendored
       list.Add(pt);
     }
 
+    /// <summary>
+    /// Exact predicate: does closed integer-endpoint segment AB intersect Hobby's half-open unit pixel
+    /// [h.X - 1/2, h.X + 1/2) x [h.Y - 1/2, h.Y + 1/2) (given h in closed bbox of AB and h != A, B)?
+    /// True iff the line enters the open square (2|Cross(A,B,A,h)| &lt; |dx| + |dy|) or passes through
+    /// its closed bottom-left corner (2*Cross(A,B,A,h) == dx - dy).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsInsideOpenUnitPixel(Point64 a, Point64 b, Point64 v)
+    internal static bool SegmentMeetsHalfOpenPixel(Point64 a, Point64 b, Point64 h)
     {
-      Int192 twiceAbsCross = Int192.CrossDiff(v, a, v, b).Abs().ShiftLeft1();
+      Int192 twoC = Int192.CrossDiff(a, b, a, h).ShiftLeft1();
+      Int192 twoAbsC = twoC.Abs();
       ulong dx = b.X < a.X ? unchecked((ulong) a.X - (ulong) b.X) : unchecked((ulong) b.X - (ulong) a.X);
       ulong dy = b.Y < a.Y ? unchecked((ulong) a.Y - (ulong) b.Y) : unchecked((ulong) b.Y - (ulong) a.Y);
       ulong sum = unchecked(dx + dy);
       Int192 manhattan = sum < dx
         ? new Int192(sum, 1UL, 0L)
         : new Int192(sum, 0UL, 0L);
-      return twiceAbsCross < manhattan;
+      int cmp = twoAbsC.CompareTo(manhattan);
+      if (cmp < 0) return true;
+      if (cmp > 0) return false;
+      Int192 dxMinusDy = ((Int192) b.X - (Int192) a.X) - ((Int192) b.Y - (Int192) a.Y);
+      return twoC == dxMinusDy;
     }
 
     // -------------------------------------------------------------------------
@@ -4605,13 +4336,6 @@ namespace g3.Clipper2.Vendored
     private static bool PointInClosedBox(Point64 p, in Seg s)
     {
       return p.X >= s.MinX && p.X <= s.MaxX && p.Y >= s.MinY && p.Y <= s.MaxY;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool PointInStrictInteriorBox(Point64 p, in Seg s)
-    {
-      return PointInClosedBox(p, in s) &&
-             !((p.X == s.A.X && p.Y == s.A.Y) || (p.X == s.B.X && p.Y == s.B.Y));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

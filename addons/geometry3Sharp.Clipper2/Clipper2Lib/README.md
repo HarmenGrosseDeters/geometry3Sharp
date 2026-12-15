@@ -78,7 +78,7 @@ Software License 1.0 ([LICENSE_1_0.txt](LICENSE_1_0.txt), copied from `CSharp/Nu
   `Clipper.Core.cs` adds `Int192` and exact error-bounded `double` fast filters for `RoundAddMulDivToEven`, `TopX`,
   `GetLineIntersectPt`, `SegsIntersect`, and `ExactTwiceArea` (with `Int64` saturation on extrapolated `DoHorizontal` slopes).
   `Clipper.Engine.cs` uses exact areas/slopes in `TopX`, `DoSplitOp`, and `TryMicroFix`, and runs internal `ClipperPlanarRepair`
-  (`Clipper.PlanarRepair.cs`: `HasDefect`, `RepairPaths`, `RepairTree`) after `Execute` to resolve residual crossings via iterated snap-rounding and DCEL extraction.
+  (`Clipper.PlanarRepair.cs`: `HasDefect`, `RepairPaths`, `RepairTree`) after `Execute` to resolve residual crossings via single-pass Hobby (1999) integer-grid snap-rounding (L_inf <= 0.5 grid-unit drift) and DCEL extraction.
 - `.editorconfig` here silences CS8632: upstream compiles with `<Nullable>enable</Nullable>`, this package does not,
   and the annotations of the files without a `#nullable` directive only warn; they do not change the compiled code.
 - Behaviour: `tests/geometry3Sharp.Clipper2.Tests/Clipper2VendoredDifferentialTests.cs` runs these sources and the
