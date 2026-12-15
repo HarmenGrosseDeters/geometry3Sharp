@@ -128,6 +128,24 @@ static partial class Program
                 pb = null;
             }
         }
+        {   // causal intervention of #2208 (throwaway): remove the triangle of largest aspect ratio (when above 1e12) and rerun at 1x and 16x; the triangle's distance from the source
+            int worstT = -1; double worstA = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                var tri = mesh.GetTriangle(tid); Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
+                double lm = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
+                double asp = area2 > 0 ? lm * lm / area2 : double.PositiveInfinity; if (asp > worstA) { worstA = asp; worstT = tid; }
+            }
+            if (worstT >= 0 && worstA > 1e12) {
+                var tri = mesh.GetTriangle(worstT); Vector3d cen = (mesh.GetVertex(tri.a) + mesh.GetVertex(tri.b) + mesh.GetVertex(tri.c)) / 3.0;
+                row["diag_needle_tri_dist_from_source_over_diag"] = (cen - ps).Length / diag; row["diag_needle_dij_to_corner_over_diag"] = Math.Min(dij[tri.a], Math.Min(dij[tri.b], dij[tri.c])) / diag;
+                var cut = new DMesh3(mesh); cut.RemoveTriangle(worstT, true, false);
+                foreach (int mult in new[] { 1, 16 }) {
+                    var pc = new PolyhedralGeodesicDistance(cut) { CancelRequested = Deadline(budgetS * 4), MaxWindows = 64L * cut.VertexCount * mult };
+                    var sc = pc.Compute(new[] { s }); row["diag_cut_x" + mult + "_status"] = sc.ToString(); row["diag_cut_x" + mult + "_windows"] = pc.Windows;
+                    if (sc == PolyhedralGeodesicStatus.Ok) break;
+                }
+            }
+        }
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;
             Bounds("poly", mesh, s, dp, dij, ps, 1e-6, 0, diag);
