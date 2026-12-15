@@ -4,6 +4,7 @@
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir]      (auto mode, UI defaults: writes a new cut list)
+//     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --machines: with machine states
 //
 // Every run first checks the canary (a cut on flat ground with a known volume) and prints the commit; a run whose canary fails is invalid.
 using System;
@@ -22,7 +23,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines]"); return 2; }
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
@@ -31,7 +32,11 @@ static class Program
         Console.WriteLine($"commit {Commit()}  chunk {ExactDigWorld.ChunkCells} m  cores {Environment.ProcessorCount}");
         if (!Canary()) return 1;
 
-        var store = DgmTileStore.DownloadHambach1mAsync(6, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
+        // --ui: what the demo's Auto Mode does with its defaults: the 10 km region the UI loads, and the render loop's step (frame time x time scale 40,
+        // sub-stepped to at most 6 s like MainWindow.Viewport_OnFrameTick)
+        bool ui = Array.IndexOf(args, "--ui") >= 0;
+        int km = int.Parse(Opt("--km", ui ? "10" : "6"), Inv);
+        var store = DgmTileStore.DownloadHambach1mAsync(km, s => Console.Error.WriteLine(s)).GetAwaiter().GetResult();
         store.DigMode = Array.IndexOf(args, "--grid") >= 0 ? DigMode.HeightGrid : DigMode.ExactBoolean;
         var all = new List<DigCutRecord>();   // every cut (the store's own log keeps the last DigLogLimit)
         store.DigLogged += all.Add;
@@ -51,11 +56,24 @@ static class Program
                 HighWindow = (float)Math.Min(30, ExcavatorSpec.Bagger288.MaxBench), DeepWindow = 8, BatterDeg = 38, Terraces = 0, BothDirections = true, Spec = ExcavatorSpec.Bagger288 };   // UI defaults
             var net = new ConveyorNetwork(); var coord = new AutoMineCoordinator();
             Console.WriteLine(coord.BuildAndStart(store, net, 3, 2, opts));
-            int steps = (int)(hours * 3600 / 6.0);
+            Console.WriteLine("dump room at start (loose m3): " + string.Join(", ", coord.DumpRoomAtStartM3.Select(v => v.ToString("F0", Inv))));
+            float frameDt = float.Parse(Opt("--frame-dt", ui ? "0.016667" : "0"), Inv), timeScale = float.Parse(Opt("--time-scale", "40"), Inv);
+            float stepDt = frameDt > 0 ? frameDt * timeScale : 6f;
+            int subSteps = Math.Clamp((int)MathF.Ceiling(stepDt / 6f), 1, 32);
+            int perHour = (int)Math.Round(3600.0 / stepDt);
+            int steps = (int)(hours * perHour);
             for (int i = 0; i < steps; ++i) {
-                coord.Step(6f, 0f, store, net, out _);
-                if ((i + 1) % 14400 == 0)   // every 24 simulated hours
-                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) * 6.0 / 3600:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
+                for (int s = 0; s < subSteps; ++s) coord.Step(stepDt / subSteps, frameDt / subSteps, store, net, out _);
+                bool hourly = Array.IndexOf(args, "--hourly") >= 0 && (i + 1) % perHour == 0;
+                if (hourly && Array.IndexOf(args, "--machines") >= 0) {   // spreaders (buffer, placed volume, stand) and excavators, once per simulated hour
+                    double hr = (i + 1) / (double)perHour;
+                    foreach (var sp in coord.Spreaders)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {sp.id} {sp.agent.Mode} {sp.agent.State}: buffer {sp.agent.PendingBankM3:F0}/{sp.agent.BufferBankM3:F0} m3, placed {sp.agent.PlacedLooseM3:F0} m3 loose, stalled {sp.agent.StalledSeconds:F0} s, planum {sp.agent.BenchPlanumZ:F1} m, at {sp.agent.BswDistanceM:F0}/{sp.dumpBench.LengthM:F0} m of its bench"));
+                    foreach (var e in coord.Excavators)
+                        Console.WriteLine(FormattableString.Invariant($"   {hr:F0} h {e.Id} {e.Phase}: station {e.StationIndex}/{e.Stations.Count}, stand z {e.Z:F1}, slice {e.TerraceIndex + 1}/{e.TerraceCount} floor {e.ActiveTerraceFloorZ:F1}, reach top {e.StationReachTopZ:F1}, blocked by the belt {e.IsBlockedDownstream}, dug {e.ExcavatedBankM3:F0} m3"));
+                }
+                if ((i + 1) % (24 * perHour) == 0 || hourly)   // every 24 simulated hours
+                    Console.WriteLine(FormattableString.Invariant($"  {(i + 1) / (double)perHour:F0} h: {all.Count} cuts, refused {store.RefusedCuts}, fall-backs {store.FallbackCuts}, skipped strips {store.UnreachableStrips}, wall {sw.Elapsed.TotalSeconds:F0} s"));
             }
             var list = new StringBuilder("px,py,axis,lo,hi,rin,rout,floor,window,tanb\n");
             foreach (var r in all)
