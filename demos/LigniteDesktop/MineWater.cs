@@ -2353,6 +2353,13 @@ namespace LigniteDesktop
         /// Same strength reduction as <see cref="EvaluateFemSsrElastoPlastic"/> with quadratic (10-node) tets and a 4-point Gauss rule, which are much less prone to the
         /// volumetric locking of P1 tets under isochoric plastic flow. The mid-edge nodes are added here; the input mesh stays P1. NON-CERTIFIED.
         /// </summary>
+        /// <summary>
+        /// Strength reduction with 10-node tets (docs/design/GEOTECH_ORACLES.md sections 6, 14, 15). Failure of a trial = no convergence, decided by (a) criterion B when
+        /// <paramref name="failureDisplacementFactor"/> &gt; 0 (every 50 iterations: increments of the max displacement stop decaying, or its geometric extrapolation exceeds that factor times the
+        /// elastic displacement), (b) the stall rule when <paramref name="stallRule"/>, (c) the iteration cap. A trial ended by the cap alone is retried once with
+        /// <paramref name="capRaiseFactor"/> times the cap. The result is refused (<c>Ok = false</c>) if a trial still ended at the cap or the last converged trial needed more than 90 % of its cap,
+        /// and flagged <c>IterationLimited</c> above 75 %: a cap must not lower the factor silently. The pre-section-14 behaviour is <c>(…, stallRule: true, failureDisplacementFactor: 0, capRaiseFactor: 1)</c>.
+        /// </summary>
         public static FemSsrResult EvaluateFemSsrElastoPlasticP2(
             TetMesh3 mesh, IReadOnlyList<GeotechLayerProps> tetProps, IReadOnlyList<double> nodalPorePressureKPa,
             int maxIterations = 1000, double residualTol = 1e-3, double fTol = 0.01, bool stallRule = false, double failureDisplacementFactor = 50.0, int capRaiseFactor = 4)
@@ -2558,7 +2565,7 @@ namespace LigniteDesktop
                 capHit = true;
                 return false;
             }
-            int lastCap = maxIterations;
+            int lastCap = maxIterations; bool anyCapFailure = false;
             bool Trial(double F, out int iters, out int yielded, out double maxDisp)
             {
                 capNow = maxIterations; capHit = false;
@@ -2567,6 +2574,7 @@ namespace LigniteDesktop
                     capNow = maxIterations * capRaiseFactor; capHit = false;
                     ok = TrialOnce(F, out iters, out yielded, out maxDisp);
                 }
+                if (!ok && capHit) anyCapFailure = true;   // a trial ended at the (raised) cap: it may have converged with more iterations, so the bisection may have gone low
                 lastCap = capNow;
                 return ok;
             }
@@ -2585,7 +2593,8 @@ namespace LigniteDesktop
             sw.Stop();
             res.StrengthReductionFactor = lo; res.YieldedTets = lastY; res.MaxDisplacementM = lastD; res.Iterations = lastIt;
             res.SolveMs = sw.Elapsed.TotalMilliseconds; res.Converged = true; res.Ok = true;
-            if (lastIt > 0.9 * lastItCap) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor {lo:F3} may be low because of the iteration cap"; }
+            if (anyCapFailure) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: a trial ended at the iteration cap ({lastCap}) without B or the stall rule deciding, the factor {lo:F3} may be low because of the cap"; }
+            else if (lastIt > 0.9 * lastItCap) { res.Ok = false; res.IterationLimited = true; res.Error = $"refused: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor {lo:F3} may be low because of the iteration cap"; }
             else if (lastIt > 0.75 * lastItCap) { res.IterationLimited = true; res.Error = $"iteration-limited: the last converged trial needed {lastIt} of {lastItCap} iterations, the factor may still be low"; }
             return res;
         }

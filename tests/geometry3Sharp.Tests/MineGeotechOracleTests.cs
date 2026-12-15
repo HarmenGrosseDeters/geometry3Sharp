@@ -502,7 +502,7 @@ namespace geometry3Sharp.Tests
             // E3 (published D = 2) is MISSED at the registered 5 % since the cap fix: +3.3 % coarse, +5.2 % fine (docs section 15.4, converged: the same values at cap 4000 and 16000); bounded at 6 % here, not a pass
             double band = dPublished == 2.0 ? 0.06 : 0.05;
             Assert.InRange(coarse / fsRef, 1.0 - band, 1.0 + band); Assert.InRange(fine / fsRef, 1.0 - band, 1.0 + band);
-            // E5 as registered (finer not farther than coarser + 1 point) is NOT met for published D = 2 (coarse +1.8 %, fine +3.8 %); both meshes are within the 5 % and the mesh-to-mesh change is bounded here
+            // E5 as registered (finer not farther than coarser + 1 point) is NOT met for published D = 2 (cap-1000 numbers; superseded by section 15.4: +3.3 % / +5.2 %); both meshes are within the 5 % and the mesh-to-mesh change is bounded here
             Assert.True(Math.Abs(fine - coarse) / fsRef <= 0.03, "mesh-to-mesh change of the factor");
         }
 
@@ -557,10 +557,10 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0)
+        static (double f, int iters, double ms, int tets) RunP2(TetMesh3 mesh, double gamma, double c, int maxIt = 1000, double resTol = 1e-3, double fTol = 0.01, bool stall = true, double failX = 0.0, int capRaise = 1)
         {
             var props = Enumerable.Repeat(new GeotechLayerProps(gamma, c, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
-            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX);
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, maxIt, resTol, fTol, stall, failX, capRaise);
             Assert.True(r.Ok, r.Error);
             return (r.StrengthReductionFactor, r.Iterations, r.SolveMs, mesh.Tets.Count);
         }
@@ -648,6 +648,18 @@ namespace geometry3Sharp.Tests
             Run("K2 tol 0.0025", 3.0, 5.0, 2, 4, 0.0025);
             Run("K3 hMax 2.5", 3.0, 2.5, 2, 4, 0.01);
             foreach (var r in res) Console.WriteLine("E1PROBE " + r);
+        }
+
+        [Fact]
+        public void P2_CapEndedTrial_IsRefused_NotReportedAsALowFactor()
+        {
+            // docs section 15.2 (review of head 11485bf): with B and the stall rule off and no cap raise a trial near the limit ends at the cap; the result must be refused
+            var mesh = SlopeMeshGraded(10.0, 10.0, 1.0, 5.0, 5.0, 4, 8);
+            var props = Enumerable.Repeat(new GeotechLayerProps(20.0, 40.0, 0.0, 100_000.0, 0.3), mesh.Tets.Count).ToList();
+            var r = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 40, 1e-3, 0.05, false, 0.0, 1);
+            Assert.False(r.Ok); Assert.True(r.IterationLimited); Assert.Contains("a trial ended at the iteration cap", r.Error);
+            var easy = SlopeStability3D.EvaluateFemSsrElastoPlasticP2(mesh, props, null, 40, 1e-3, 0.05, false, 0.0, 1);
+            Assert.Equal(r.Error, easy.Error);   // deterministic
         }
 
         [Trait("Category", "Nightly")]
