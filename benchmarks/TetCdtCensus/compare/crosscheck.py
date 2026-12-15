@@ -17,17 +17,16 @@ def read_stl(path):
     for line in data.decode("latin-1").splitlines():
         t = line.split()
         if len(t) == 4 and t[0] == "vertex":
-            pts.append([float(np.float32(x)) for x in t[1:]])
+            pts.append([float(x) for x in t[1:]])   # the library parses ASCII STL as double, so do not round to float32
     return np.array(pts, dtype=np.float64)
 
 def main():
     mesh, rowfile = sys.argv[1], sys.argv[2]
     soup = read_stl(mesh)
-    # identical-vertex weld on the float32 bit patterns
-    f32 = soup.astype(np.float32)
-    uniq, inv = np.unique(f32.view(np.uint32), axis=0, return_inverse=True)
+    # identical-vertex weld on the float64 bit patterns (binary STL values are float32 widened to double, ASCII ones are double)
+    uniq, inv = np.unique(np.ascontiguousarray(soup).view(np.uint64), axis=0, return_inverse=True)
     inv = inv.reshape(-1)
-    P = uniq.view(np.float32).astype(np.float64)
+    P = uniq.view(np.float64)
     T = inv.reshape(-1, 3)
     keep = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
     T = T[keep]
