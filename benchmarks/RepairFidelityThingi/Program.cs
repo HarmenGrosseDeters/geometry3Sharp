@@ -186,6 +186,37 @@ static class Program
             }
             row["far_area_share_" + (fr == 1e-3 ? "1e3" : "1e2")] = area > 0 ? far / area : 0.0;
         }
+        {   // (PROBE of #2602, not for merge) what the far result triangles (centroid farther than 1e-3 of the diagonal) are: vertex distances, shape, clusters
+            double cut = 1e-3 * diag, cut2 = cut * cut;
+            var far = new List<int>();
+            double maxVd = 0, sumA = 0, maxEdge = 0; int vertsNear = 0, vertsTotal = 0, flip = 0;
+            foreach (int tid in result.TriangleIndices()) {
+                Vector3d a0 = Vector3d.Zero, b0 = Vector3d.Zero, c0 = Vector3d.Zero; result.GetTriVertices(tid, ref a0, ref b0, ref c0);
+                tree.FindNearestTriangle((a0 + b0 + c0) / 3, out double dsq);
+                if (dsq <= cut2) continue;
+                far.Add(tid);
+                sumA += Vector3d.Cross(b0 - a0, c0 - a0).Length * 0.5;
+                foreach (var v in new[] { a0, b0, c0 }) {
+                    tree.FindNearestTriangle(v, out double vd2);
+                    double vd = Math.Sqrt(vd2); maxVd = Math.Max(maxVd, vd); ++vertsTotal; if (vd < 1e-6 * diag) ++vertsNear;
+                }
+                maxEdge = Math.Max(maxEdge, Math.Max((a0 - b0).Length, Math.Max((b0 - c0).Length, (c0 - a0).Length)));
+                int nt = tree.FindNearestTriangle((a0 + b0 + c0) / 3, out double _);
+                if (nt >= 0 && Vector3d.Dot(result.GetTriNormal(tid), mesh.GetTriNormal(nt)) < 0) ++flip;
+            }
+            var fset = new HashSet<int>(far); var seen = new HashSet<int>(); var csizes = new List<int>();
+            foreach (int t0 in far) {
+                if (seen.Contains(t0)) continue;
+                int n = 0; var st = new Stack<int>(); st.Push(t0); seen.Add(t0);
+                while (st.Count > 0) { int t = st.Pop(); ++n; Index3i nb = result.GetTriNeighbourTris(t); foreach (int u in new[] { nb.a, nb.b, nb.c }) if (u >= 0 && fset.Contains(u) && seen.Add(u)) st.Push(u); }
+                csizes.Add(n);
+            }
+            csizes.Sort((x, y) => y - x);
+            row["far_tris"] = far.Count; row["far_area_abs_rel"] = sumA / (diag * diag); row["far_vert_max_dist_rel"] = maxVd / diag;
+            row["far_vert_on_input_share"] = vertsTotal > 0 ? (double)vertsNear / vertsTotal : 0.0; row["far_max_edge_rel"] = maxEdge / diag;
+            row["far_normal_opposed"] = flip; row["far_clusters"] = csizes.Count; row["far_cluster_sizes"] = csizes.GetRange(0, Math.Min(8, csizes.Count));
+            row["far_in_parts_total"] = comps.Count;
+        }
         // winding number of the input against that of the result at 20000 seeded points of the input's box: counts[in * 4 + out] with the bins
         // w < -0.5 (inside-out), |w| < 0.5 (outside), 0.5..1.5 (one layer), >= 1.5 (overlap): where the repair keeps, drops or flips space
         Mark("wn_matrix");
