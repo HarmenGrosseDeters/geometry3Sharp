@@ -21,6 +21,7 @@ This directory contains the user-facing CLI/MCP server, build-time Roslyn analyz
 | [coverage/](coverage/README.md) | Changed-line coverage gate configuration, validation data, and unmeasurable-line allowlist | [coverage/README.md](coverage/README.md) |
 | `NativeAotSpike/` | NativeAOT C-ABI interop feasibility prototype (`G3Native`, C driver, `run_spike.sh`) | [NATIVE_AOT_FEASIBILITY.md](../docs/design/NATIVE_AOT_FEASIBILITY.md) |
 | `runtime-watch/` | Input case definitions (`cases.json`) for the nightly extreme-runtime watch job | [QA.md](../docs/QA.md#33-runtime-watch-extreme-cases-nightly) |
+| [DocRender/](DocRender/README.md) | Pure-C# deterministic mesh/tet/poly PNG renderer and code-snippet synchronizer for tutorials and showcases | [DocRender/README.md](DocRender/README.md) |
 
 ---
 

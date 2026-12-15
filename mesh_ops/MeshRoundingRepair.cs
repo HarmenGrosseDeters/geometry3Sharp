@@ -703,12 +703,14 @@ namespace g3
         // for tests: edits that Apply makes in this order instead of the repair, each checked by the drift bound only
         // (not by the defects), then it returns; ScriptAccepted says which were applied. Kind: Collapse (A into B, B
         // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3)
-        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair }
+        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair, MoveMany }
         internal struct ScriptEdit
         {
             public ScriptKind Kind;
             public int A, B;
             public Vector3d P, Q;
+            // (MoveMany: the vertices and their positions, a cluster move)
+            public SortedDictionary<int, Vector3d> Many;
         }
         internal List<ScriptEdit> Script;
         internal readonly List<bool> ScriptAccepted = new List<bool>();
@@ -783,6 +785,9 @@ namespace g3
         // for tests: the rounds of the joint stage that are left out on this thread, bit r for round r (search_pairs; 6: the extension, 2: the pairs with
         // a fixed corner, 4: the free pairs with two levels)
         [ThreadStatic] internal static int SkipJointRoundsOnThisThread;
+        // (spike, #1047 hypothesis H3, off by default) the cluster stage after the joint stage (cluster_stage): on this thread for every
+        // instance (the boolean's repair is made inside the calling thread), or per instance by ClusterMove
+        [ThreadStatic] internal static bool ClusterMoveOnThisThread;
         bool check;
         // the vertices at their exact position (ExactMeshBoolean: the input points of the result), or null: the full search
         // skips the pairs of two triangles that existed at the start with three such vertices and have not changed since
@@ -1069,6 +1074,7 @@ namespace g3
             PositionSearchMoves = 0;
             JointMoves = 0;
             JointMovesWithFixedCorner = 0;
+            ClusterMoves = ClusterProposals = ClusterStageRuns = 0;
             JointSearchProposals = 0;
             JointProbes = 0;
             PositionSearchProposals = 0;
@@ -1350,6 +1356,9 @@ namespace g3
                 // checked in commit_drift)
                 joint_stage(ref pairs, ref bad);
             }
+            // (spike, #1047 H3, off by default) what is still left: the coordinated move of the stuck clusters
+            if ((ClusterMove || ClusterMoveOnThisThread) && MaxPasses > 0 && (pairs.Count > 0 || bad.Count > 0) && stopped == false)
+                cluster_stage(ref pairs, ref bad);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1453,9 +1462,16 @@ namespace g3
         // the vertex a proposed contraction removes, or -1
         int vanishing = -1;
 
+        // the vertices of a cluster move (cluster_stage, #1047 H3) at their proposed positions, or null (every other edit)
+        Dictionary<int, Vector3d> movedMany;
+
         Vector3d pos(int v)
         {
-            return (v == movedV) ? movedPos : (v == movedV2) ? movedPos2 : Mesh.GetVertex(v);
+            if (v == movedV) return movedPos;
+            if (v == movedV2) return movedPos2;
+            Vector3d p;
+            if (movedMany != null && movedMany.TryGetValue(v, out p)) return p;
+            return Mesh.GetVertex(v);
         }
 
         Triangle3d triangle(Index3i t)
@@ -1611,7 +1627,7 @@ namespace g3
             // (v is at its position in the mesh, with the smallest id there in canonId: that one, or the moved vertex
             // if it is proposed there with a smaller id; the dictionary only if the moved vertex is the smallest one
             // at v's position, which it leaves, or v is the moved vertex)
-            if (cached && v != movedV && movedV2 < 0) {
+            if (cached && v != movedV && movedV2 < 0 && movedMany == null) {
                 int least = canonId[v];
                 if (least != movedV) {
                     if (movedV >= 0 && movedV < least && key(movedPos) == key(Mesh.GetVertex(v)))
@@ -1625,7 +1641,7 @@ namespace g3
             List<int> list;
             if (atPosition.TryGetValue(p, out list))
                 foreach (int u in list)
-                    if (u != movedV && u != movedV2 && u < best)
+                    if (u != movedV && u != movedV2 && u < best && (movedMany == null || movedMany.ContainsKey(u) == false))
                         best = u;
             if (movedV >= 0 && movedV < best && key(movedPos) == p)
                 best = movedV;
@@ -1761,10 +1777,13 @@ namespace g3
             if (dirty.Count == 0 || (dirtyTree != null && pending.Count <= 256))
                 return;
             int save = movedV, save2 = movedV2;
+            var saveMany = movedMany;
             movedV = movedV2 = -1;
+            movedMany = null;
             rebuild_dirty_tree();
             movedV = save;
             movedV2 = save2;
+            movedMany = saveMany;
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -1783,7 +1802,9 @@ namespace g3
             if (dirty.Count == 0)
                 return count;
             int save = movedV, save2 = movedV2;
+            var saveMany = movedMany;
             movedV = movedV2 = -1;
+            movedMany = null;
             if (dirtyTree == null || pending.Count > 256)
                 rebuild_dirty_tree();
             // (a triangle in the tree that changed since is in pending, with its current box; one removed since is skipped)
@@ -1817,6 +1838,7 @@ namespace g3
                 check_near(query, result);
             movedV = save;
             movedV2 = save2;
+            movedMany = saveMany;
             return count;
         }
 
@@ -3115,6 +3137,7 @@ namespace g3
             snapshot_before_edit();
             removed.Clear(); added.Clear(); addedFrom.Clear(); addedIds.Clear();
             movedV = movedV2 = -1;
+            movedMany = null;
             vanishing = -1;
         }
 
@@ -3357,6 +3380,8 @@ namespace g3
         // vertex or an edge that is none of the mesh afterwards), plus the edit's own bound, step
         double proposed_drift(double step)
         {
+            if (movedMany != null)
+                return cluster_drift(step);
             editGhosts.Clear(); editLost.Clear();
             editMoves = movedV >= 0;
             editKept = movedV; editGone = vanishing; editKept2 = movedV2;
@@ -4547,7 +4572,9 @@ namespace g3
             batchStar.Clear(); batchRest.Clear(); batchWide.Clear();
             var restBoxes = new List<AxisAlignedBox3d>();
             int saveV = movedV, saveV2 = movedV2;
+            var saveMany = movedMany;
             movedV = movedV2 = -1;
+            movedMany = null;
             foreach (int x in batchNear) {
                 Index3i u = Mesh.GetTriangle(x);
                 if (u.a == h || u.b == h || u.c == h)
@@ -4558,6 +4585,7 @@ namespace g3
                 }
             }
             movedV = saveV; movedV2 = saveV2;
+            movedMany = saveMany;
             batchStarCount = batchStar.Count;
             batchRestTree = restBoxes.Count > 0 ? new TriangleBoxTree(restBoxes) : null;
             // the star's ranges (O3a's cache; h's basis fixed at its first use in the Apply, as there), sorted by their start;
@@ -4795,8 +4823,13 @@ namespace g3
                         return false;
             if (saveV2 >= 0 && key(savePos) == key(savePos2))
                 return false;
+            // (a cluster move: the same for each of its vertices, and no two of them onto one position)
+            var saveMany = movedMany;
+            if (saveMany != null && cluster_touches(saveMany))
+                return false;
             // the cheap tests first: degenerate triangles and orientation, then the intersections
             movedV = movedV2 = -1;
+            movedMany = null;
             int oldI = 0, oldB = 0;
             var oldCross = new Vector3d[removed.Count];
             Vector3d crossSum = Vector3d.Zero;
@@ -4810,13 +4843,14 @@ namespace g3
                 // of the edit, may turn over: tiny folds, intersections are checked)
                 double longest = Math.Max(T.V0.Distance(T.V1), Math.Max(T.V1.Distance(T.V2), T.V2.Distance(T.V0)));
                 // (a joint move: the displacement of this triangle is that of its own moved corners, not the larger of the two moves)
-                double own = saveV2 < 0 ? displacement : own_displacement(t, saveV, savePos, saveV2, savePos2);
+                double own = saveMany != null ? many_displacement(t, saveMany) : saveV2 < 0 ? displacement : own_displacement(t, saveV, savePos, saveV2, savePos2);
                 if (oldCross[i].Length < 2 * OrientedArea * sizeArea_of(t.a) || oldCross[i].Length <= 2 * own * longest)
                     oldCross[i] = Vector3d.Zero;
                 else
                     crossSum += oldCross[i];
             }
             movedV = saveV; movedPos = savePos; movedV2 = saveV2; movedPos2 = savePos2;
+            movedMany = saveMany;
             int newI = 0, newB = 0;
             var tris = new Triangle3d[added.Count];
             var degen = new bool[added.Count];
@@ -4836,6 +4870,7 @@ namespace g3
             }
 
             movedV = movedV2 = -1;
+            movedMany = null;
             var removedSet = new HashSet<int>(removed);
             // (the same triangles were evaluated for the last proposal, eg a move by another distance: the same count)
             bool cached = version == cacheVersion && removed.Count == cacheRemoved.Count;
@@ -4885,6 +4920,7 @@ namespace g3
             cacheVersion = version; cacheOldI = oldI;
             cacheRemoved.Clear(); cacheRemoved.AddRange(removed);
             movedV = saveV; movedPos = savePos; movedV2 = saveV2; movedPos2 = savePos2;
+            movedMany = saveMany;
             // (with as many degenerate triangles as before, it must remove an intersection)
             // (the final stage: a contraction that keeps the counts, AcceptNeutralContractionsInStage; the checks above and below already
             // reject every edit with more degenerate triangles or more intersections than before)
@@ -5048,6 +5084,7 @@ namespace g3
                     case ScriptKind.Collapse: ok = try_collapse(e.A, e.B, e.P); break;
                     case ScriptKind.Move: ok = try_move(e.A, e.P); break;
                     case ScriptKind.MovePair: ok = try_move_pair(e.A, e.P, e.B, e.Q); break;
+                    case ScriptKind.MoveMany: ok = try_move_many(new List<int>(e.Many.Keys), new Dictionary<int, Vector3d>(e.Many)); break;
                     case ScriptKind.Flip: ok = try_flip(Mesh.FindEdge(e.A, e.B)); break;
                     default: ok = try_remove_vertex(e.A); break;
                 }
@@ -6832,6 +6869,372 @@ namespace g3
                     searchFailed.Add(v);
                 }
             return false;
+        }
+
+        // ---- the cluster move (spike, #1047 hypothesis H3; off by default) ----
+        //
+        // What the passes, the position search and the joint stage leave are mostly small clusters of near-coplanar triangles a few to a
+        // few hundred ulps apart, where a move of one corner removes one pair and adds a neighbour's. The cluster stage moves many
+        // vertices as one edit: for each cluster of stuck triangles (the triangles of the intersecting pairs and the degenerate triangles
+        // that are left, linked by the pairs and by shared vertices), the vertices of one of its patches (the parts of the cluster linked by
+        // shared vertices only: one side of the pairs), then those of the whole cluster, by one common translation along the mean normal of
+        // their triangles (+s, then -s, s = 1, 2, 4, ... ulps of their largest coordinate up to the smallest room of the moved vertices),
+        // and the whole cluster projected onto one fitted plane (through the centroid of its vertices, along its mean normal). Each candidate
+        // is one edit, accepted by improves like every other (fewer defects in all, none more of either kind, no triangle turned over
+        // beyond its own corners' displacement, SharedPositionsTouch for every moved vertex), its drift the largest bound of every triangle
+        // at a moved vertex and of the ghosts there at the new positions (cluster_drift), against the bound of the one component all moved
+        // vertices are in. No boundary vertex, bowtie, fixed (is_fixed, FixedVertexF) or hard-fixed vertex moves. Every candidate that
+        // reaches improves is an evaluation; the stage has its own budget (ClusterStageEvaluationsPerDefect, and the pair tests up to
+        // 15/16 of the repair's budget, as the joint stage), and stops before the repair's limit. Serial, in the order of the ids.
+
+        /// <summary> (spike) the cluster stage on this instance (see ClusterMoveOnThisThread); false by default </summary>
+        internal bool ClusterMove = false;
+        /// <summary> (spike) the cluster moves accepted, the candidates that reached improves, and whether the stage ran (last Apply) </summary>
+        internal int ClusterMoves, ClusterProposals, ClusterStageRuns;
+        // the evaluations the stage may use per defect it starts with, and the largest cluster it tries (the largest of 42327 has 54)
+        internal int ClusterStageEvaluationsPerDefect = 256;
+        internal int ClusterMaxTriangles = 64;
+        // the rungs of the ladder: 1, 2, 4, ... ulps, at most this many (2^40 ulps is beyond any room of a coordinate's 2^52)
+        const int ClusterLadderSteps = 48;
+        const int ClusterRounds = 4;
+        long clusterEvaluationsEnd, clusterPairTestsEnd;
+
+        bool cluster_stage_over()
+        {
+            return stopped || evaluations >= clusterEvaluationsEnd || pairTests >= clusterPairTestsEnd;
+        }
+
+        void cluster_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            ClusterStageRuns++;
+            clusterEvaluationsEnd = Math.Min(maxEvaluations, evaluations + (long)ClusterStageEvaluationsPerDefect * (pairs.Count + bad.Count));
+            clusterPairTestsEnd = pairBudget - (pairBudget >> 4);
+            for (int round = 0; round < ClusterRounds && (pairs.Count > 0 || bad.Count > 0) && cluster_stage_over() == false; ++round) {
+                int before = ClusterMoves;
+                foreach (List<int> cluster in stuck_clusters(pairs, bad)) {
+                    if (cluster_stage_over())
+                        break;
+                    try_cluster(cluster, pairs);
+                }
+                if (ClusterMoves == before)
+                    break;
+                bad = degenerate_triangles();
+                pairs = intersecting_pairs();
+            }
+        }
+
+        // the clusters of the stuck triangles (those of the pairs and the degenerate ones): linked by the pairs and by shared vertices; each
+        // sorted by id, the clusters by their smallest id; none with more than ClusterMaxTriangles
+        internal List<List<int>> stuck_clusters(List<Index2i> pairs, List<int> bad)
+        {
+            var seeds = new SortedSet<int>();
+            foreach (Index2i p in pairs)
+                if (Mesh.IsTriangle(p.a) && Mesh.IsTriangle(p.b)) { seeds.Add(p.a); seeds.Add(p.b); }
+            foreach (int t in bad)
+                if (Mesh.IsTriangle(t))
+                    seeds.Add(t);
+            var parent = new Dictionary<int, int>();
+            foreach (int t in seeds)
+                parent[t] = t;
+            Func<int, int> find = null;
+            find = (x) => { int r = x; while (parent[r] != r) r = parent[r]; while (parent[x] != r) { int n = parent[x]; parent[x] = r; x = n; } return r; };
+            Action<int, int> union = (x, y) => { int a = find(x), b = find(y); if (a != b) { if (a < b) parent[b] = a; else parent[a] = b; } };
+            foreach (Index2i p in pairs)
+                if (parent.ContainsKey(p.a) && parent.ContainsKey(p.b))
+                    union(p.a, p.b);
+            var firstAt = new Dictionary<int, int>();
+            foreach (int t in seeds) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    int f;
+                    if (firstAt.TryGetValue(tv[k], out f)) union(f, t);
+                    else firstAt[tv[k]] = t;
+                }
+            }
+            var byRoot = new SortedDictionary<int, List<int>>();
+            foreach (int t in seeds) {
+                int r = find(t);
+                List<int> l;
+                if (byRoot.TryGetValue(r, out l) == false)
+                    byRoot[r] = l = new List<int>();
+                l.Add(t);
+            }
+            var result = new List<List<int>>();
+            foreach (List<int> l in byRoot.Values)
+                if (l.Count <= ClusterMaxTriangles)
+                    result.Add(l);
+            return result;
+        }
+
+        // the patches of a cluster: its parts linked by shared vertices only (sorted, by their smallest id)
+        List<List<int>> cluster_patches(List<int> cluster)
+        {
+            var parent = new Dictionary<int, int>();
+            foreach (int t in cluster)
+                parent[t] = t;
+            Func<int, int> find = (x) => { while (parent[x] != x) x = parent[x]; return x; };
+            var firstAt = new Dictionary<int, int>();
+            foreach (int t in cluster) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k) {
+                    int f;
+                    if (firstAt.TryGetValue(tv[k], out f)) {
+                        int a = find(f), b = find(t);
+                        if (a != b) { if (a < b) parent[b] = a; else parent[a] = b; }
+                    } else firstAt[tv[k]] = t;
+                }
+            }
+            var byRoot = new SortedDictionary<int, List<int>>();
+            foreach (int t in cluster) {
+                int r = find(t);
+                List<int> l;
+                if (byRoot.TryGetValue(r, out l) == false)
+                    byRoot[r] = l = new List<int>();
+                l.Add(t);
+            }
+            return new List<List<int>>(byRoot.Values);
+        }
+
+        // may v move in a cluster move: no boundary vertex (it moves only along the boundary), no bowtie, no fixed or hard-fixed vertex
+        bool cluster_movable(int v)
+        {
+            return Mesh.IsBoundaryVertex(v) == false && Mesh.IsBowtieVertex(v) == false && is_fixed(v) == false && hard_fixed(v) == false;
+        }
+
+        // the movable vertices of the triangles, ascending; empty if they are not all in one component (the bound of an edit is that of one)
+        List<int> cluster_vertices(List<int> tris)
+        {
+            var set = new SortedSet<int>();
+            foreach (int t in tris) {
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k)
+                    if (cluster_movable(tv[k]))
+                        set.Add(tv[k]);
+            }
+            var list = new List<int>(set);
+            if (componentOf != null)
+                foreach (int v in list)
+                    if (v >= componentOf.Length || componentOf[v] != componentOf[list[0]])
+                        return new List<int>();
+            return list;
+        }
+
+        // the unit normal of the plane the triangles are nearest to: their cross products summed, each with the sign that agrees with the
+        // largest of them (the first in the order of the list where two are as large: the sides of a fold or of a closed patch face both
+        // ways, and their plain sum vanishes); zero if it vanishes
+        Vector3d cluster_normal(List<int> tris)
+        {
+            var cross = new Vector3d[tris.Count];
+            int largest = -1;
+            for (int i = 0; i < tris.Count; ++i) {
+                Index3i tv = Mesh.GetTriangle(tris[i]);
+                Vector3d a = Mesh.GetVertex(tv.a);
+                cross[i] = (Mesh.GetVertex(tv.b) - a).Cross(Mesh.GetVertex(tv.c) - a);
+                if (largest < 0 || cross[i].LengthSquared > cross[largest].LengthSquared)
+                    largest = i;
+            }
+            if (largest < 0)
+                return Vector3d.Zero;
+            Vector3d sum = Vector3d.Zero;
+            for (int i = 0; i < tris.Count; ++i)
+                sum += cross[i].Dot(cross[largest]) >= 0 ? cross[i] : -cross[i];
+            return unit(sum);
+        }
+
+        // the triangles that the pairs link to those of the patch and that are not in it, ascending
+        static List<int> partners_of(List<int> patch, List<Index2i> pairs)
+        {
+            var inPatch = new HashSet<int>(patch);
+            var set = new SortedSet<int>();
+            foreach (Index2i p in pairs) {
+                if (inPatch.Contains(p.a) && inPatch.Contains(p.b) == false) set.Add(p.b);
+                if (inPatch.Contains(p.b) && inPatch.Contains(p.a) == false) set.Add(p.a);
+            }
+            return new List<int>(set);
+        }
+
+        // the candidates of one cluster, in order: each patch, then the whole cluster (if it has more than one patch), by the ladder of
+        // translations (a patch along the normal of the triangles its pairs link it to, the sheet it is to leave, or its own where it has
+        // none; the whole cluster along its own); then the whole cluster onto its fitted plane. True at the first accepted one
+        bool try_cluster(List<int> cluster, List<Index2i> pairs)
+        {
+            List<List<int>> patches = cluster_patches(cluster);
+            var variants = new List<List<int>>(patches);
+            if (patches.Count > 1)
+                variants.Add(cluster);
+            foreach (List<int> tris in variants) {
+                if (cluster_stage_over())
+                    return false;
+                List<int> vs = cluster_vertices(tris);
+                if (vs.Count == 0)
+                    continue;
+                List<int> across = tris == cluster ? null : partners_of(tris, pairs);
+                Vector3d n = cluster_normal(across != null && across.Count > 0 ? across : tris);
+                if (n == Vector3d.Zero)
+                    continue;
+                double room = double.PositiveInfinity, largest = 0;
+                foreach (int v in vs) {
+                    room = Math.Min(room, room_at(v));
+                    Vector3d p = Mesh.GetVertex(v);
+                    largest = Math.Max(largest, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
+                }
+                if (!(room > 0) || !(largest > 0))
+                    continue;
+                double s = ulp(largest);
+                for (int step = 0; step < ClusterLadderSteps && s <= room; ++step, s *= 2)
+                    for (int sign = 0; sign < 2; ++sign) {
+                        if (cluster_stage_over())
+                            return false;
+                        Vector3d d = (sign == 0 ? s : -s) * n;
+                        var moved = new Dictionary<int, Vector3d>();
+                        foreach (int v in vs)
+                            moved[v] = Mesh.GetVertex(v) + d;
+                        if (try_move_many(vs, moved))
+                            return true;
+                    }
+            }
+            // the whole cluster onto one plane: through the centroid of its movable vertices, along its mean normal
+            List<int> all = cluster_vertices(cluster);
+            Vector3d nc = cluster_normal(cluster);
+            if (all.Count > 0 && nc != Vector3d.Zero && cluster_stage_over() == false) {
+                Vector3d c = Vector3d.Zero;
+                foreach (int v in all)
+                    c += Mesh.GetVertex(v);
+                c /= all.Count;
+                var moved = new Dictionary<int, Vector3d>();
+                foreach (int v in all) {
+                    Vector3d p = Mesh.GetVertex(v);
+                    moved[v] = p - (p - c).Dot(nc) * nc;
+                }
+                if (try_move_many(all, moved))
+                    return true;
+            }
+            return false;
+        }
+
+        // move the vertices vs (ascending) to their positions in moved as one edit (as try_move_pair for many): the triangles at them
+        // removed and added again with their corners in their order, accepted by improves
+        internal bool try_move_many(List<int> vs, Dictionary<int, Vector3d> moved)
+        {
+            if (stopped)
+                return false;
+            var changedVs = new List<int>();
+            double displacement = 0;
+            foreach (int v in vs) {
+                Vector3d p = moved[v];
+                if (double.IsNaN(p.x + p.y + p.z) || hard_fixed(v) || Mesh.IsVertex(v) == false)
+                    return false;
+                if (p == Mesh.GetVertex(v))
+                    continue;
+                changedVs.Add(v);
+                displacement = Math.Max(displacement, p.Distance(Mesh.GetVertex(v)));
+            }
+            if (changedVs.Count == 0)
+                return false;
+            if (componentOf != null)
+                foreach (int v in changedVs)
+                    if (v >= componentOf.Length || componentOf[v] != componentOf[changedVs[0]])
+                        return false;
+            begin_edit();
+            var seen = new HashSet<int>();
+            var many = new Dictionary<int, Vector3d>();
+            foreach (int v in changedVs) {
+                many[v] = moved[v];
+                foreach (int t in Mesh.VtxTrianglesItr(v))
+                    if (seen.Add(t)) {
+                        removed.Add(t);
+                        added.Add(Mesh.GetTriangle(t));
+                        addedFrom.Add(removed.Count - 1);
+                    }
+            }
+            // (the fast paths of the new side assume at most two moved vertices: the star filter's cached ranges, the hub index and batch, the
+            // added star; off for this evaluation, which then tests every box neighbour exactly)
+            bool sf = useStarFilter, hb = useHubBatch, hi = useHubIndex, ast = useAddedStar;
+            useStarFilter = useHubBatch = useHubIndex = useAddedStar = false;
+            bool ok;
+            ClusterProposals++;
+            try {
+                movedMany = many;
+                ok = improves(displacement);
+            } finally {
+                movedMany = null;
+                useStarFilter = sf; useHubBatch = hb; useHubIndex = hi; useAddedStar = ast;
+            }
+            if (ok == false)
+                return false;
+            foreach (int v in changedVs)
+                set_vertex(v, many[v]);
+            foreach (int t in removed)
+                mark_dirty(t);
+            foreach (int v in changedVs)
+                touched.Add(v);
+            commit_drift();
+            if (check)
+                foreach (int v in changedVs) {
+                    List<Ghost> list;
+                    if (ghostsAt.TryGetValue(v, out list))
+                        foreach (Ghost g in list)
+                            if (g.lost == false && !(ghost_bound(g, -1, -1, Vector3d.Zero) <= editDrift))
+                                throw new InvalidOperationException("MeshRoundingRepair check: the bound of the ghost at " + g.at + " exceeds the cluster move's drift " + editDrift);
+                }
+            Moves++;
+            ClusterMoves++;
+            return true;
+        }
+
+        // the drift of a cluster move: the largest bound of the triangles at the moved vertices (each keeps its reference) and of the ghosts
+        // at them, all at the proposed positions (pos)
+        double cluster_drift(double step)
+        {
+            editGhosts.Clear(); editLost.Clear();
+            editMoves = true;
+            editKept = editGone = editKept2 = -1;
+            editKeptMoved = false;
+            double most = 0;
+            for (int i = 0; i < added.Count; ++i) {
+                Index3i tv = added[i];
+                most = Math.Max(most, triangle_bound(removed[addedFrom[i]], pos(tv.a), pos(tv.b), pos(tv.c)));
+            }
+            foreach (KeyValuePair<int, Vector3d> e in movedMany) {
+                List<Ghost> list;
+                if (ghostsAt.TryGetValue(e.Key, out list) == false)
+                    continue;
+                foreach (Ghost g in list)
+                    if (g.lost == false)
+                        most = Math.Max(most, g.carry + Math.Max(pos(g.at.a).Distance(g.a0), Math.Max(pos(g.at.b).Distance(g.a1), pos(g.at.c).Distance(g.a2))));
+            }
+            return (step >= 0) ? most : double.NaN;
+        }
+
+        // (improves_core, a cluster move) does a moved vertex land on another vertex's position (SharedPositionsTouch: it would touch it
+        // uncounted), or two of them on one
+        bool cluster_touches(Dictionary<int, Vector3d> many)
+        {
+            if (atPosition == null)
+                return false;
+            var keys = new HashSet<Vector3d>();
+            foreach (KeyValuePair<int, Vector3d> e in many) {
+                if (keys.Add(key(e.Value)) == false)
+                    return true;
+                List<int> there;
+                if (atPosition.TryGetValue(key(e.Value), out there))
+                    foreach (int u in there)
+                        if (many.ContainsKey(u) == false)
+                            return true;
+            }
+            return false;
+        }
+
+        // how far the corners of triangle t that a cluster move moves go (the largest)
+        double many_displacement(Index3i t, Dictionary<int, Vector3d> many)
+        {
+            double d = 0;
+            for (int k = 0; k < 3; ++k) {
+                Vector3d p;
+                if (many.TryGetValue(t[k], out p))
+                    d = Math.Max(d, p.Distance(Mesh.GetVertex(t[k])));
+            }
+            return d;
         }
 
         [MethodImpl(JitHints.Optimize)]
