@@ -402,7 +402,6 @@ namespace geometry3Sharp.Tests
                 var leaves = b.Nodes.Where(n => n.IsLeaf && !n.IsOutside && n.MinHeight == 0.0).ToList();
                 Assert.Single(leaves);
                 // the lake of the floor stands from 0 and spills at the rim, where the flat of the rim is a plateau at 10 that reaches the boundary
-                Assert.Equal(0.0, leaves[0].Depth == 0.0 ? 0.0 : 0.0);
                 int lake = b.NodeAtLevel(leaves[0].MinVertex, 5.0);
                 Assert.Equal(leaves[0].Id, lake);
                 var o = new Oracle(m);
@@ -411,6 +410,22 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(o.Measure(new[] { comp }, 5.0).volume, b.VolumeBelow(lake, 5.0), 9);
                 Assert.Equal(10.0, leaves[0].SpillLevel);
             }
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")]   // two 10^6-vertex terrains: the run time of the flat case is compared with the same terrain without a flat
+        public void LargePlateauWithManyPits_RunsInLinearTime()
+        {
+            // an egg crate: a plateau at height 1 with an isolated pit every third node. The plateau is one flat that touches ~1.1e5 lakes (333 x 333 pits); a quadratic list search would cost
+            // about 5x the run time of the same terrain with the plateau tilted a little (no flat)
+            const int n = 1000;
+            DMesh3 Crate(bool flat) => GridMesh(n, n, (i, j) => (i == 0 || j == 0 || i == n || j == n) ? 5.0 : ((i % 3 == 1 && j % 3 == 1) ? 0.0 : (flat ? 1.0 : 1.0 + 1e-3 * (((i * 7 + j * 13) % 17) + 1))));
+            var warm = Run(GridMesh(60, 60, (i, j) => ((i % 3 == 1 && j % 3 == 1) ? 0.0 : 1.0)));
+            var mFlat = Crate(true); var mRough = Crate(false);
+            var sw = System.Diagnostics.Stopwatch.StartNew(); var bf = Run(mFlat); double tFlat = sw.Elapsed.TotalSeconds;
+            sw.Restart(); var br = Run(mRough); double tRough = sw.Elapsed.TotalSeconds;
+            Assert.Equal(333 * 333, bf.Nodes.Count(x => x.IsLeaf && !x.IsOutside && x.MinHeight == 0.0));
+            Assert.True(tFlat < 3.0 * tRough + 0.5, $"flat {tFlat:F2} s against rough {tRough:F2} s");
         }
 
         [Fact]

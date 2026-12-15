@@ -50,7 +50,7 @@ namespace gs
         public bool IsOpen { get; internal set; }
         /// <summary> the height at which this lake overflows into its <see cref="Parent"/> (the parent's <see cref="Level"/>); +infinity for a root </summary>
         public double SpillLevel { get { return spill; } }
-        /// <summary> the saddle vertex at which this lake overflows (the parent's <see cref="SaddleVertex"/>), -1 for a root </summary>
+        /// <summary> the saddle vertex at which this lake overflows (the parent's <see cref="SaddleVertex"/>), -1 for a root. For a saddle on a flat of equal height it is the lowest vertex of that flat in the order (height, vertex id), which need not touch the lake: the lake overflows somewhere on the flat, at this height </summary>
         public int SpillVertex { get; internal set; } = -1;
         internal double spill = double.PositiveInfinity;
         /// <summary> the highest vertex of the lake before it joins its parent is not tracked; the depth is SpillLevel - MinHeight </summary>
@@ -67,7 +67,7 @@ namespace gs
     /// linear surface the critical points are at vertices, so every spill level and merge level is the height of an input vertex and which vertices
     /// are connected below a level follows from comparisons of input heights alone: the tree is exact, and bit-identical under translation and under
     /// scaling by a power of two. A connected set of vertices of equal height (a flat) is one unit: it is a depression of its own only if no member has a lower
-    /// neighbour, and a shelf on the rim of a lake is part of that lake, not a spill. The result does not depend on the vertex ids.
+    /// neighbour, and a shelf on the rim of a lake is part of that lake, not a spill. Spill levels, merge levels and the vertex sets of the lakes do not depend on the vertex ids (the representative vertices, the node numbering and the order of the children do).
     ///
     /// The boundary of the surface is open: the first boundary vertex that a lake reaches gives that lake an outlet (a pseudo leaf,
     /// <see cref="TerrainBasinNode.IsOutside"/>) at the height of that vertex, and the lake is open (<see cref="TerrainBasinNode.IsOpen"/>): it drains there and
@@ -209,6 +209,7 @@ namespace gs
             }
 
             var comps = new List<int>();
+            var listedStamp = new int[maxV];
             Func<bool> cancel = CancelF;
             for (int oi = 0; oi < n; ++oi) {
                 if ((oi & 0xFFFF) == 0 && cancel != null && cancel()) return Fail(TerrainBasinsStatus.Cancelled, "cancelled");
@@ -218,6 +219,7 @@ namespace gs
                 flatDone[fr] = true;
                 comps.Clear();
                 bool boundary = false;
+                int stamp = oi + 1;     // marks the lake roots already listed for this flat: a flat that touches K lakes costs O(K), not O(K^2)
                 for (int q = flatStart[fr]; q < flatStart[fr + 1]; ++q) {
                     int mv = flatMem[q];
                     if (isBoundary[mv]) boundary = true;
@@ -225,7 +227,7 @@ namespace gs
                     for (int k = lowStart[mp]; k < lowStart[mp + 1]; ++k) {
                         if (!(h[lower[k]] < h[mv])) continue;   // a neighbour of equal height is a member of the flat
                         int r = Find(lower[k]);
-                        if (comps.Contains(r) == false) comps.Add(r);
+                        if (listedStamp[r] != stamp) { listedStamp[r] = stamp; comps.Add(r); }
                     }
                 }
                 if (comps.Count == 0) {

@@ -357,7 +357,7 @@ $"{label}: {secPerM:F2} s per 10^6 vertices exceeds the 2 s kill rule (one core)
             // H2: spill vertex and level from the minimax search
             int sv = o.SpillVertexOfMinimum(nd.MinVertex);
             // (the pos-order minimax vertex is only comparable on strictly ordered heights; equal heights are judged by the tie-free oracle below)
-            if (sv >= 0 && o.Z[sv] > nd.SpillLevel) Fail($"{label} basin {leaf}: spill level {nd.SpillLevel} below the pos-order minimax level {o.Z[sv]} is fine, above it is not");
+            if (sv >= 0 && o.Z[sv] > nd.SpillLevel) Fail($"{label} basin {leaf}: the pos-order minimax level {o.Z[sv]} is above the library spill level {nd.SpillLevel} (the library may be higher on flats, never lower)");
             // the spill level must not depend on the tie rule: a second oracle that never orders vertices of equal height (a flat of equal height is one unit; the level is the minimax height to another minimum flat or the boundary)
             double flatLevel = o.SpillLevelFlatAware(nd.MinVertex);
             if (flatLevel != nd.SpillLevel) {
