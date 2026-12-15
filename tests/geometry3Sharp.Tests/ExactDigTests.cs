@@ -278,9 +278,30 @@ namespace geometry3Sharp.Tests
             var copy = live.Clone();
             copy.Carve(482.7, 468.9, 1.5, 0.2, 0.3, 5.0, 60.0, 47.5, 10.0, 1.0, out _);
             copy.Carve(476.2, 474.4, 0.9, 0.3, 0.2, 5.0, 55.0, 48.5, 10.0, 0.8, out _);
-            Assert.All(copy.DigLog, r => Assert.True(r.Clean, r.ToString()));
+            Assert.All(copy.DigLog, r => Assert.True(r.Clean && r.ChunksChanged > 0, r.ToString()));
             foreach (var kv in before) Assert.Same(kv.Value, live.ExactWorld.ChunkMesh(kv.Key.Item1, kv.Key.Item2));
             Assert.Equal(resynced, live.ExactWorld.ResyncedChunks);
+        }
+
+        [Fact]
+        public void NeighbourWithAChangedGrid_IsRebuiltBeforeTheCut()
+        {
+            // a cut across the seam x = 512.5 gives chunks (31,31) and (32,31) exact detail there; then the grid changes under (32,31) (a grid edit) and a
+            // second cut changes (31,31) only. The seam steps read the neighbour: rebuilt from the grid only then, it would also rebuild (31,31) after that
+            // chunk's result was computed from its old mesh, and the seams would disagree (a fall-back). Existing neighbours are brought up to date first.
+            var store = RoughStore();
+            store.Carve(500, 504, 0.0, 0.2, 0.2, 5.0, 20.0, 47.0, 10.0, 0.0, out _);
+            var a = store.DigLog[^1];
+            Assert.True(a.Clean && a.ChunksChanged >= 2, a.ToString());
+            store.ApplyCutHeight(526, 508, store.CellHeight(526, 508) - 0.5, store.ZMax - store.ZMin, new HashSet<int>(), out _, book: false);
+            long resynced = store.ExactWorld.ResyncedChunks;
+            store.Carve(504, 504, Math.PI / 2, 0.3, 0.3, 2.0, 5.0, 47.0, 10.0, 0.0, out _);
+            var b = store.DigLog[^1];
+            _out.WriteLine(b.ToString());
+            Assert.True(b.Clean && b.ChunksChanged >= 1, b.ToString() + " " + b.Reason);
+            Assert.Equal(0, b.SeamMismatches);
+            Assert.True(store.ExactWorld.ResyncedChunks > resynced);
+            Assert.Equal(0, store.ExactWorld.WorldOverhangColumns());
         }
 
         [Fact]
