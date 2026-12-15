@@ -147,6 +147,29 @@ static partial class Program
                     row[key + "_hd_over_alpha"] = dist(rg, re) / alphaU;
                     row[key + "_tris"] = re.TriangleCount;
                 }
+                // (the prototype of an internal centering, #2751: the same two inputs, G and G + T, each moved by the multiple of a power-of-two lattice (>= the diagonal) nearest to its bounding box centre before
+                // the wrap and moved back after; where T is a multiple of the lattice both wraps then see the same bits and must give the same result: "ctr_hd_over_alpha" 0 predicted for every model)
+                {
+                    double diagG = G.GetBounds().DiagonalLength;
+                    double lat = Math.Pow(2, Math.Ceiling(Math.Log(Math.Max(diagG, 1e-300), 2)));
+                    Func<DMesh3, Vector3d, DMesh3> wrapCentered = (src, shift) => {
+                        var Q = new DMesh3(src, true);
+                        Vector3d c = Q.GetBounds().Center;
+                        Vector3d L = new Vector3d(Math.Round(c.x / lat) * lat, Math.Round(c.y / lat) * lat, Math.Round(c.z / lat) * lat);
+                        foreach (int v in Q.VertexIndices()) Q.SetVertex(v, Q.GetVertex(v) - L);
+                        var wq = new MeshAlphaWrap(Q);
+                        if (!wq.Compute() || wq.Result == null) return null;
+                        DMesh3 rq = wq.Result;
+                        foreach (int v in rq.VertexIndices()) rq.SetVertex(v, rq.GetVertex(v) + (L - shift));
+                        return rq;
+                    };
+                    var Gt = new DMesh3(G, true);
+                    foreach (int v in Gt.VertexIndices()) Gt.SetVertex(v, Gt.GetVertex(v) + T);
+                    DMesh3 r0 = wrapCentered(G, Vector3d.Zero), r1 = wrapCentered(Gt, T);
+                    row["ctr_lattice"] = lat;
+                    if (r0 == null || r1 == null) row["ctr_failed"] = true;
+                    else { row["ctr_hd_over_alpha"] = dist(r0, r1) / alphaU; row["ctr_tris_equal"] = r0.TriangleCount == r1.TriangleCount; }
+                }
                 row["ex_shift_not_exact"] = nf;
                 if (nf > 0) Defect("ex_shift_not_exact", nf);
             }
