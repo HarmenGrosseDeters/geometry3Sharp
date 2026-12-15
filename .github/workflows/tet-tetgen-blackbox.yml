@@ -1,0 +1,164 @@
+name: TetGen black-box on Thingi10K (P4(c) reference)
+
+# Black-box comparison of the P4(c) design study (docs/design/TET_CDT_DESIGN.md section 9, issue 2736; owner approval 2026-12-13, 21:04 Berlin):
+# the TetGen binary of the runner's package manager runs as a program on about 100 PLC-valid Thingi10K models (ids chosen from the step 0 census, seeded):
+# success, time, Steiner points, with `-p` and `-pY`. No TetGen source is read, nothing of it enters the repository, no mesh or output is kept (the artifact has
+# numbers per model id only). Canaries: a unit cube (must give 0 Steiner points) and model 112544 (TetGen is reported to fail there; reported, not asserted).
+# Manual only (workflow_dispatch). The scripts come from `ref` (default master).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the scripts'
+        default: 'master'
+      shards:
+        description: 'Number of shard jobs (1 to 4)'
+        default: '4'
+      timeout_s:
+        description: 'Timeout per TetGen run in seconds (10 to 600)'
+        default: '120'
+      ids:
+        description: 'all (the 100 models) or failed (the models that failed or timed out in run 49442700865, plus 112544)'
+        default: 'all'
+      quiet:
+        description: 'true: tetgen -Q (default); false: no -Q, the last 3 output lines of a failed run go into the row'
+        default: 'true'
+
+permissions:
+  contents: read
+
+env:
+  REF: ${{ inputs.ref || 'master' }}
+  SHARDS: ${{ inputs.shards || '4' }}
+  TIMEOUT_S: ${{ inputs.timeout_s || '120' }}
+  IDS_SET: ${{ inputs.ids || 'all' }}
+  QUIET: ${{ inputs.quiet || 'true' }}
+
+concurrency:
+  group: tet-tetgen-blackbox-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - name: Validate the inputs
+        id: m
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, json, re
+          def num(name, lo, hi):
+              v = os.environ[name]
+              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
+                  raise SystemExit("input %s=%r outside %d..%d" % (name, v, lo, hi))
+              return int(v)
+          n = num("SHARDS", 1, 4); num("TIMEOUT_S", 10, 600)
+          if os.environ["IDS_SET"] not in ("all", "failed") or os.environ["QUIET"] not in ("true", "false"):
+              raise SystemExit("inputs ids (all|failed) and quiet (true|false) must be exact")
+          print("matrix=" + json.dumps(list(range(n))))
+          PY
+      - name: Log the commit
+        run: echo "ref=$REF commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  shard:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - name: Install TetGen (package manager binary, used as a black box)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tetgen
+          dpkg -s tetgen | grep -E '^(Package|Version|License)' || true
+          which tetgen
+      - name: Run
+        shell: bash
+        run: |
+          set +e
+          W=$RUNNER_TEMP/bb; mkdir -p "$W" out
+          S=benchmarks/TetCdtCensus/compare
+          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets,msg" > out/rows-${{ matrix.shard }}.csv
+          # canary: unit cube as an STL, written here (no mesh file in the repository)
+          python3 - "$W/cube.stl" <<'PY'
+          import sys
+          v=[(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)]
+          f=[(0,2,1),(0,3,2),(4,5,6),(4,6,7),(0,1,5),(0,5,4),(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,0,4),(3,4,7)]
+          with open(sys.argv[1],"w") as o:
+              o.write("solid c\n")
+              for t in f: o.write("facet normal 0 0 0\nouter loop\n"+"".join("vertex %g %g %g\n"%v[i] for i in t)+"endloop\nendfacet\n")
+              o.write("endsolid\n")
+          PY
+          if [ "${{ matrix.shard }}" = "0" ]; then
+            for var in p pY; do python3 -I $S/tetgen_blackbox.py "$W/cube.stl" cube $var "$TIMEOUT_S" "$W" >> out/rows-${{ matrix.shard }}.csv; done
+          fi
+          if [ "$IDS_SET" = failed ]; then F=$S/blackbox-failed-ids.txt; else F=$S/blackbox-ids.txt; fi
+          { cat "$F"; echo 112544; } > "$W/ids.txt"
+          if [ "$QUIET" = false ]; then export TETGEN_QUIET=0; fi
+          tetgen -h 2>&1 | head -3 | tee -a "$W/version.txt" || true
+          k=0
+          for id in $(cat "$W/ids.txt"); do
+            case "$id" in ''|*[!0-9]*) echo "bad id $id" >&2; exit 2;; esac
+            idx=$k; k=$((k+1))
+            [ $((idx % SHARDS)) -eq ${{ matrix.shard }} ] || continue
+            f=$W/$id.stl
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" 2>>"$W/curl.err" || { echo "$id,-,MISSING_MESH,0,0,0,0,0,0" >> out/rows-${{ matrix.shard }}.csv; continue; }
+            for var in p pY; do
+              timeout -k 20 $((TIMEOUT_S + 60)) python3 -I $S/tetgen_blackbox.py "$f" "$id" $var "$TIMEOUT_S" "$W" >> out/rows-${{ matrix.shard }}.csv 2>>"$W/err.txt" || echo "$id,$var,ERROR,$?,0,0,0,0,0" >> out/rows-${{ matrix.shard }}.csv
+              rm -f "$W"/m$id$var.*
+            done
+            rm -f "$f"
+          done
+          tail -n 5 "$W/err.txt" 2>/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bb-${{ matrix.shard }}
+          path: out/
+          if-no-files-found: error
+
+  summary:
+    needs: [prepare, shard]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Summarize
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p out
+          echo "id,variant,status,rc,secs,nin,nout,steiner,ntets,msg" > out/rows.csv
+          cat art/bb-*/rows-*.csv | { grep -v '^id,variant' || true; } | sort -t, -k1,1 >> out/rows.csv
+          n=$(grep -v '^id,' out/rows.csv | cut -d, -f1 | sort -u | grep -vxE 'cube|112544' | wc -l)
+          exp=100; [ "$IDS_SET" = failed ] && exp=$(wc -l < benchmarks/TetCdtCensus/compare/blackbox-failed-ids.txt)
+          echo "ref=$REF ids=$IDS_SET quiet=$QUIET models with a row: $n of $exp expected" | tee out/SUMMARY.md
+          { python3 -I benchmarks/TetCdtCensus/compare/summarize_blackbox.py out/rows.csv -; } | tee -a out/SUMMARY.md | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$n" -eq "$exp" ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blackbox
+          path: out/
+          if-no-files-found: error

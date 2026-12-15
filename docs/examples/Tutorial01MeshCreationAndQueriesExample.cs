@@ -103,6 +103,7 @@ namespace g3.Examples
         /// </summary>
         public static InspectionReport InspectMesh(DMesh3 mesh)
         {
+            // <snippet:inspect>
             Vector2d va = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex);
             return new InspectionReport {
                 VertexCount = mesh.VertexCount,
@@ -113,6 +114,7 @@ namespace g3.Examples
                 Volume = va.x,
                 Area = va.y
             };
+            // </snippet:inspect>
         }
 
         /// <summary>
@@ -141,6 +143,7 @@ namespace g3.Examples
             };
 
             foreach (var (label, fileName, opts) in specs) {
+                // <snippet:file-io>
                 string path = Path.Combine(directory, fileName);
                 IOWriteResult wrote = StandardMeshWriter.WriteMesh(path, mesh, opts);
                 if (wrote.code != IOCode.Ok)
@@ -157,6 +160,7 @@ namespace g3.Examples
                     refTree.FindNearestTriangle(loaded.GetVertex(vid), out double d2);
                     if (d2 > maxSqr) maxSqr = d2;
                 }
+                // </snippet:file-io>
 
                 results.Add(new IoFormatMetrics {
                     Format = label,
@@ -202,6 +206,7 @@ namespace g3.Examples
             }
 
             // Custom TreeTraversal using exact AxisAlignedBox3d (NextBoxDF) around the north pole of utmSphere.
+            // <snippet:tree-traversal>
             var sphereTree = new DMeshAABBTree3(utmSphere, autoBuild: true);
             AxisAlignedBox3d sb = utmSphere.GetBounds();
             double sphereScale = 0.5 * sb.MaxDim;
@@ -216,6 +221,7 @@ namespace g3.Examples
                         visited.Add(tid);
                 }
             });
+            // </snippet:tree-traversal>
 
             int brute = 0;
             foreach (int tid in utmSphere.TriangleIndices()) {
@@ -336,6 +342,7 @@ namespace g3.Examples
                 double sInMs = sw.Elapsed.TotalMilliseconds;
 
                 // New route: Morton-sorted parallel MeshBatchQueries.
+                // <snippet:batch-queries>
                 sw.Restart();
                 BatchStatus stR = MeshBatchQueries.IntersectBatch(tree, rays, batchRays);
                 double bRayMs = sw.Elapsed.TotalMilliseconds;
@@ -355,6 +362,7 @@ namespace g3.Examples
                 BatchStatus stW = MeshBatchQueries.IsInsideBatch(tree, points, batchInsideWinding, InsideMethod.ExactWindingNumber);
                 double bInWindingMs = sw.Elapsed.TotalMilliseconds;
                 if (stW != BatchStatus.Ok) throw new InvalidOperationException("IsInsideBatch(ExactWindingNumber) failed: " + stW);
+                // </snippet:batch-queries>
 
                 if (pass >= warmupRuns) {
                     int k = pass - warmupRuns;
