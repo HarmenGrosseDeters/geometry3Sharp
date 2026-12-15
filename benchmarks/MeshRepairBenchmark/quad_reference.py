@@ -138,14 +138,45 @@ def run_quadwild(src, dst, faces, timeout):
             out = sorted(glob.glob(os.path.join(tmp, "*quadrangulation_smooth.obj")))
             return r, (out[0] if out else None)
 
-        rc, out = quads(1.0)
-        f1 = len(obj_faces(out) or []) if out else 0
-        extra["qw_faces_pass1"] = f1
-        if out and f1 > 0 and faces > 0:
-            scale = math.sqrt(f1 / float(faces))
-            extra["qw_scale"] = round(scale, 4)
-            if abs(scale - 1.0) > 0.05:
-                rc, out = quads(scale)
+        # scaleFact is not a quad-area power law on this fork (a sphere gave 24 faces at 1 and 248152 at 0.48), so search the scale in log space:
+        # start at 1, then bracket and bisect (at most 7 runs, or the timeout) until the face count is within a factor 1.5 of the target
+        tries = []   # (scale, rc, out, faces)
+
+        def probe(sc):
+            r, o = quads(sc)
+            if o:   # quads() clears the previous outputs, so keep this one under a name its glob does not match
+                keep = os.path.join(tmp, "keep%d.obj" % len(tries))
+                shutil.copyfile(o, keep)
+                o = keep
+            n = len(obj_faces(o) or []) if o else 0
+            tries.append((sc, r, o, n))
+            return n
+
+        def err(t):
+            return abs(math.log(t[3] / float(faces))) if t[3] > 0 and faces > 0 else 1e9
+
+        n = probe(1.0)
+        extra["qw_faces_pass1"] = n
+        lo, hi = None, None   # lo: a scale that gave too many faces or failed (too fine); hi: one that gave too few (too coarse); lo < hi
+        sc = 1.0
+        for _ in range(6):
+            if faces <= 0 or (n > 0 and faces / 1.5 <= n <= faces * 1.5):
+                break
+            if n == 0 or n > faces:
+                lo = sc
+            else:
+                hi = sc
+            sc = math.sqrt(lo * hi) if lo and hi else (lo * 2.0 if lo else hi * 0.5)
+            if t_end - time.monotonic() <= 1:
+                break
+            n = probe(sc)
+        good = [t for t in tries if t[2]]
+        out, rc = (None, tries[-1][1])
+        if good:
+            best = min(good, key=err)
+            rc, out = best[1], best[2]
+            extra["qw_scale"] = round(best[0], 4)
+            extra["qw_tries"] = len(tries)
         if not out:
             return rc if rc != 0 else "no_output", extra
         shutil.copyfile(out, dst)
