@@ -576,6 +576,9 @@ namespace geometry3Sharp.Tests
                     var r = RunP2(mesh, 20.0, 40.0, mi, rt, 0.01, st);
                     Console.WriteLine($"E1PROBE3a {name}: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
                 }
+            } else if (part == "d") {
+                var r = RunP2(SlopeMeshGraded(10.0, 10.0, 1.0, 0.3125, 2.5, 4, 8), 20.0, 40.0);
+                Console.WriteLine($"E1PROBE3d D2 hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsD2 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
             } else if (part == "b") {
                 var r = RunP2(SlopeMeshGraded(10.0, 90.0, 3.0, 0.3125, 2.5), 20.0, 40.0);
                 Console.WriteLine($"E1PROBE3b hMin 0.3125 hMax 2.5: F={r.f:F4} ({(r.f / fsE1 - 1) * 100:+0.0;-0.0} %) iters={r.iters} {r.ms:F0} ms tets={r.tets}");
