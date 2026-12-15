@@ -168,6 +168,8 @@ namespace gs
         public bool RetriedOnSelfIntersections;
         double retryCell = 0;
         int retryDepth = 0;
+        /// <summary> (tests) replaces the exact check of the result: gets the result and the attempt (0 first, 1 at half the cell), returns whether it intersects; the real scenes that do are platform dependent at the margin </summary>
+        [ThreadStatic] internal static Func<DMesh3, int, bool> SelfIntersectionVerdictForTests;
 
         /// <summary> return true to cancel; Compute() then returns false and Result is null (also when the cancel is first seen after the post-processing; FinishPostProcess() leaves Result null then). It is polled until it returns true once, and that is remembered for the Compute(); null counts as never cancelled </summary>
         public Func<bool> CancelF = () => { return false; };
@@ -475,7 +477,7 @@ namespace gs
             if (Cancelled())
                 return false;
             if (RetryOnSelfIntersections && StopIfSelfIntersecting == false && (knownFree == false || CleanupResult)) {      // (a contour that is free can get intersections from the cleanup: 38498, #2665)
-                bool intersects = processed != null && MeshRepairMetrics.HasSelfIntersections(processed);
+                bool intersects = processed != null && (SelfIntersectionVerdictForTests != null ? SelfIntersectionVerdictForTests(processed, retryDepth) : MeshRepairMetrics.HasSelfIntersections(processed));
                 end_phase("selfint");
                 if (intersects) {
                     if (retryDepth > 0) {

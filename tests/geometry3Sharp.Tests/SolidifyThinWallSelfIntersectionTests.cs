@@ -64,13 +64,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(old.UsedCellSize / 2, s.UsedCellSize);
         }
 
+        // (the verdict is forced: whether a real scene self-intersects at both cells differs between platforms at the margin of the contour, scene 4 of the sweep did not on Windows)
+        static T WithVerdict<T>(Func<DMesh3, int, bool> verdict, Func<T> run)
+        {
+            MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = verdict;
+            try { return run(); }
+            finally { MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = null; }
+        }
+
         [Fact]
         public void SelfIntersectingAtBothCells_IsRefused()
         {
-            var s = Run(Scene(4));
+            var s = WithVerdict((m, attempt) => true, () => Run(Scene(5)));
             Assert.True(s.RetriedOnSelfIntersections);
             Assert.Null(s.Result);
             Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, s.ResultReason);
+            // only the first attempt intersects: the half cell result is taken
+            var t = WithVerdict((m, attempt) => attempt == 0, () => Run(Scene(5)));
+            Assert.True(t.RetriedOnSelfIntersections);
+            Assert.NotNull(t.Result);
+            Assert.Equal("", t.ResultReason);
+            Assert.Equal(Run(Scene(5), false).UsedCellSize / 2, t.UsedCellSize);
         }
 
         [Fact]
@@ -87,7 +101,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Similarities_GiveTheSameVerdictAndBits()
         {
-            foreach (int index in new[] { 86, 4 }) {
+            foreach (int index in new[] { 86, 5 }) {
                 DMesh3 scene = Scene(index);
                 var r0 = Run(new DMesh3(scene));
                 foreach (Similarity sim in Similarity.All()) {
@@ -112,9 +126,10 @@ namespace geometry3Sharp.Tests
             Assert.True(s.RetriedOnSelfIntersections);
             Assert.Equal("", Invariance.Difference(first, s.Result));
             // a refusal twice, then the same instance with the retry switched off: the old result, the flag and the reason do not stick
-            var t = new MeshWindingNumberSolidify(Scene(4)) { GridResolution = 64 };
-            Assert.False(t.Compute());
-            Assert.False(t.Compute());
+            var t = new MeshWindingNumberSolidify(Scene(5)) { GridResolution = 64 };
+            MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = (m, attempt) => true;
+            try { Assert.False(t.Compute()); Assert.False(t.Compute()); }
+            finally { MeshWindingNumberSolidify.SelfIntersectionVerdictForTests = null; }
             Assert.Equal(MeshWindingNumberSolidify.SelfIntersectingResult, t.ResultReason);
             Assert.Null(t.Result);
             t.RetryOnSelfIntersections = false;
